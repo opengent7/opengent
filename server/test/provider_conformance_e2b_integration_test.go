@@ -30,7 +30,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
 	"github.com/opengent7/opengent/server/internal/provider/providertest"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/cubesandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/space"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -38,13 +40,14 @@ import (
 )
 
 type e2bHarness struct {
-	p        lifecycle.Provider
-	target   sandbox.Target
-	cert     tls.Certificate
-	image    string
-	tenantID string
-	newEnv   func(t *testing.T, instanceID string) map[string]string
-	allowed  string
+	p         lifecycle.Provider
+	target    sandbox.Target
+	cert      tls.Certificate
+	image     string
+	tenantID  string
+	newEnv    func(t *testing.T, instanceID string) map[string]string
+	allowed   string
+	hostRoute bool
 }
 
 var _ providertest.EgressHarness = (*e2bHarness)(nil)
@@ -149,11 +152,11 @@ func (h *e2bHarness) run(ctx context.Context, inst provider.Instance, cmd string
 		}
 		base = "https://sandbox." + domain
 	}
-	out, status, err := h.runOnce(ctx, base, id, "", sess.EnvdAccessToken, cmd)
-	if (status == http.StatusBadRequest || status == http.StatusNotFound) && sess.Domain != "" {
-		// CubeProxy（400）与 Perplexity SPACE 的数据面（404）只认 Host 路由（与驱动相同的回退）。
-		out, _, err = h.runOnce(ctx, base, id, "49983-"+id+"."+sess.Domain, sess.EnvdAccessToken, cmd)
+	host := ""
+	if h.hostRoute && sess.Domain != "" {
+		host = "49983-" + id + "." + sess.Domain
 	}
+	out, _, err := h.runOnce(ctx, base, id, host, sess.EnvdAccessToken, cmd)
 	return out, err
 }
 
@@ -232,13 +235,37 @@ func (h *e2bHarness) ReadFile(ctx context.Context, inst provider.Instance, path 
 	return h.run(ctx, inst, "cat "+path)
 }
 
-// 真实 E2B 协议平台（E2B Embed/CubeSandbox/SPACE ECW）一致性测试：设 OPENGENT_TEST_E2B_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST}；
+// 真实 E2B 平台（E2B 云 / E2B Embed）一致性测试：设 OPENGENT_TEST_E2B_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST}；
 // egress=platform 检查另设 OPENGENT_TEST_EGRESS_{ALLOWED,METADATA,PRIVATE}_DOMAIN。
 func TestE2BConformance(t *testing.T) {
-	endpoint, sandboxURL, apiKey, image, platformHost := os.Getenv("OPENGENT_TEST_E2B_ENDPOINT"), os.Getenv("OPENGENT_TEST_E2B_SANDBOX_URL"),
-		os.Getenv("OPENGENT_TEST_E2B_API_KEY"), os.Getenv("OPENGENT_TEST_E2B_IMAGE"), os.Getenv("OPENGENT_TEST_E2B_PLATFORM_HOST")
+	runE2BFamilyConformance(t, "e2b", "OPENGENT_TEST_E2B_", false, func(allow []string) (sandbox.Driver, sandbox.Renewer, *e2b.Driver) {
+		d := &e2b.Driver{Allow: allow, TTL: 20 * time.Minute, PlatformEgress: os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN") != ""}
+		return d, d, d
+	})
+}
+
+// 真实 CubeSandbox 一致性测试：设 OPENGENT_TEST_CUBESANDBOX_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST}。
+func TestCubeSandboxConformance(t *testing.T) {
+	runE2BFamilyConformance(t, "cubesandbox", "OPENGENT_TEST_CUBESANDBOX_", true, func(allow []string) (sandbox.Driver, sandbox.Renewer, *e2b.Driver) {
+		d := &cubesandbox.Driver{Allow: allow, TTL: 20 * time.Minute}
+		return d, d, nil
+	})
+}
+
+// 真实 Perplexity SPACE 一致性测试：设 OPENGENT_TEST_SPACE_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST}。
+func TestSpaceConformance(t *testing.T) {
+	runE2BFamilyConformance(t, "space", "OPENGENT_TEST_SPACE_", true, func(allow []string) (sandbox.Driver, sandbox.Renewer, *e2b.Driver) {
+		d := &space.Driver{Allow: allow, TTL: 20 * time.Minute}
+		return d, d, nil
+	})
+}
+
+func runE2BFamilyConformance(t *testing.T, driverName, envPrefix string, hostRoute bool, makeDriver func(allow []string) (sandbox.Driver, sandbox.Renewer, *e2b.Driver)) {
+	t.Helper()
+	endpoint, sandboxURL, apiKey, image, platformHost := os.Getenv(envPrefix+"ENDPOINT"), os.Getenv(envPrefix+"SANDBOX_URL"),
+		os.Getenv(envPrefix+"API_KEY"), os.Getenv(envPrefix+"IMAGE"), os.Getenv(envPrefix+"PLATFORM_HOST")
 	if endpoint == "" || apiKey == "" || image == "" || platformHost == "" {
-		t.Skip("set OPENGENT_TEST_E2B_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST} to run against an E2B-compatible platform")
+		t.Skipf("set %s{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST} to run %s conformance", envPrefix, driverName)
 	}
 	ctx := context.Background()
 	listenOn := func() (listen, public string) {
@@ -289,8 +316,8 @@ func TestE2BConformance(t *testing.T) {
 		return env
 	}
 
-	driver := &e2b.Driver{Allow: []string{enrollPublic, hubPublic}, TTL: 20 * time.Minute, PlatformEgress: os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN") != ""}
-	target := sandbox.Target{ID: ids.New(ids.Target), TenantID: w.tenantA, Driver: "e2b", Endpoint: endpoint, APIKey: apiKey, SandboxURL: sandboxURL}
+	driver, renewer, e2bDrv := makeDriver([]string{enrollPublic, hubPublic})
+	target := sandbox.Target{ID: ids.New(ids.Target), TenantID: w.tenantA, Driver: driverName, Endpoint: endpoint, APIKey: apiKey, SandboxURL: sandboxURL}
 	if c := driver.Check(ctx, target); !c.OK() {
 		t.Fatalf("check: %+v", c)
 	}
@@ -300,7 +327,7 @@ func TestE2BConformance(t *testing.T) {
 		t.Fatalf("check with a wrong key: %+v", c)
 	}
 	router := &sandbox.Router{
-		Drivers: map[string]sandbox.Driver{"e2b": driver},
+		Drivers: map[string]sandbox.Driver{driverName: driver},
 		Lookup:  func(context.Context, string, string) (sandbox.Target, error) { return target, nil },
 		Report: func(_ context.Context, attemptID string, err error) error {
 			if err != nil {
@@ -316,14 +343,16 @@ func TestE2BConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &e2bHarness{p: router, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv, allowed: hubPublic}
-	if domain := os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN"); domain != "" {
-		providertest.Run(t, &e2bPlatformHarness{e2bHarness: h, driver: driver, targets: providertest.PlatformEgressTargets{
+	h := &e2bHarness{p: router, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv, allowed: hubPublic, hostRoute: hostRoute}
+	if domain := os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN"); domain != "" && e2bDrv != nil {
+		providertest.Run(t, &e2bPlatformHarness{e2bHarness: h, driver: e2bDrv, targets: providertest.PlatformEgressTargets{
 			Platform: []string{enrollPublic, hubPublic}, Allowed: domain,
 			MetadataDomain: os.Getenv("OPENGENT_TEST_EGRESS_METADATA_DOMAIN"), PrivateDomain: os.Getenv("OPENGENT_TEST_EGRESS_PRIVATE_DOMAIN"),
 		}})
 	} else {
-		t.Log("egress=platform checks skipped: set OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN (and the metadata / private test domains)")
+		if e2bDrv != nil {
+			t.Log("egress=platform checks skipped: set OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN (and the metadata / private test domains)")
+		}
 		providertest.Run(t, h)
 	}
 
@@ -335,7 +364,7 @@ func TestE2BConformance(t *testing.T) {
 	t.Cleanup(func() {
 		_ = driver.Delete(context.Background(), target, provider.DeleteRequest{Instance: req.Instance})
 	})
-	if err := driver.Renew(ctx, target, req.Instance); err != nil {
+	if err := renewer.Renew(ctx, target, req.Instance); err != nil {
 		t.Fatalf("renew: %v", err)
 	}
 }

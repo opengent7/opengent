@@ -134,3 +134,44 @@ func TestProjectScopesOverlap(t *testing.T) {
 		}
 	}
 }
+
+func TestReorderModelsByDefaults(t *testing.T) {
+	models := map[string][]adapter.Model{
+		adapter.GatewayAnthropic: {
+			{Slug: "claude-haiku-4-5", Name: "Haiku"},
+			{Slug: "claude-sonnet-4-5", Name: "Sonnet"},
+			{Slug: "claude-opus-4-6", Name: "Opus"},
+		},
+		adapter.GatewayResponses: {
+			{Slug: "gpt-4.1", Name: "GPT-4.1"},
+			{Slug: "gpt-5.3-codex", Name: "Codex"},
+		},
+		adapter.GatewayChat: {
+			{Slug: "deepseek-r1", Name: "R1"},
+			{Slug: "qwen3-coder", Name: "Qwen3"},
+		},
+	}
+	tenantDef := domain.ModelGatewayDefaultModels{
+		ClaudeCode: "claude-sonnet-4-5",
+		Codex:      "gpt-5.3-codex",
+		ACP:        "missing-slug",
+	}
+	projDef := domain.ModelGatewayDefaultModels{
+		ClaudeCode: "claude-opus-4-6",
+		ACP:        "qwen3-coder",
+	}
+	reorderModelsByDefaults(models, tenantDef, projDef)
+
+	if got := models[adapter.GatewayAnthropic][0].Slug; got != "claude-opus-4-6" {
+		t.Fatalf("anthropic[0] = %q, want project override claude-opus-4-6", got)
+	}
+	if models[adapter.GatewayAnthropic][1].Slug != "claude-haiku-4-5" || models[adapter.GatewayAnthropic][2].Slug != "claude-sonnet-4-5" {
+		t.Fatalf("anthropic relative order disturbed: %+v", models[adapter.GatewayAnthropic])
+	}
+	if got := models[adapter.GatewayResponses][0].Slug; got != "gpt-5.3-codex" {
+		t.Fatalf("responses[0] = %q, want tenant default gpt-5.3-codex", got)
+	}
+	if got := models[adapter.GatewayChat][0].Slug; got != "qwen3-coder" {
+		t.Fatalf("chat[0] = %q, want project default qwen3-coder", got)
+	}
+}

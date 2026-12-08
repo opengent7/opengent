@@ -51,17 +51,23 @@ func (g *ModelGateway) applyContentRouting(
 	ordered []route.Candidate,
 	reqBody []byte,
 	reqTokens int64,
-) ([]route.Candidate, []byte, bool, bool) {
+) ([]route.Candidate, []byte, string, bool) {
 	if !rt.ContentRoutingEnabled || !rt.ContentRouting.Active() {
-		return ordered, reqBody, false, false
+		return ordered, reqBody, "", false
 	}
 	features := contentroute.ExtractFeatures(proto, reqBody)
+	source := ""
 	dec, ok := contentroute.MatchRule(rt.ContentRouting.Rules, features)
-	if !ok && rt.DecisionTarget != nil {
+	if ok {
+		source = "rule"
+	} else if rt.DecisionTarget != nil {
 		dec, ok = g.runDecisionModel(ctx, p, r, mc, rt, features)
+		if ok {
+			source = "decision_model"
+		}
 	}
 	if !ok {
-		return ordered, reqBody, false, false
+		return ordered, reqBody, "", false
 	}
 	var nextOrdered []route.Candidate
 	if fits, tooSmall := route.RoomySplit(ordered, reqTokens); len(tooSmall) > 0 {
@@ -79,7 +85,7 @@ func (g *ModelGateway) applyContentRouting(
 		nextBody = contentroute.ApplyReasoningEffort(proto, reqBody, dec.ReasoningEffort)
 		appliedEffort = true
 	}
-	return nextOrdered, nextBody, true, appliedEffort
+	return nextOrdered, nextBody, source, appliedEffort
 }
 
 func (g *ModelGateway) runDecisionModel(

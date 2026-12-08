@@ -86,6 +86,9 @@ export function SandboxTargetSettingsEditor({
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:targetSettings.saved"),
   });
+  if (!STRICT_DRIVERS.has(driver) && !driverCustomImage && !vercel) {
+    return null;
+  }
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs font-medium">{t("machines:targetSettings.title")}</p>

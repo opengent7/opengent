@@ -26,11 +26,26 @@ SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 -- Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
 SELECT published_revision_id FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR SHARE;
 
+-- name: ListAllModelRouteGroups :many
+SELECT * FROM model_route_groups
+WHERE tenant_id = $1
+ORDER BY created_at, id;
+
+-- name: LockTenantModelRouteAutoGroups :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_auto:' || sqlc.arg('tenant_id')::text, 0));
+
 -- name: CreateModelRouteGroup :one
 INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
                                 first_token_timeout_sec, patience_sec, manual_member_ref, allowed_project_ids,
-                                created_by, content_routing)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                                created_by, content_routing, pii_masking_override)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+RETURNING *;
+
+-- name: CreateAutoModelRouteGroup :one
+INSERT INTO model_route_groups (id, tenant_id, name, model_slug, description, strategy, affinity_mode, sink_mode,
+                                first_token_timeout_sec, patience_sec, manual_member_ref, allowed_project_ids,
+                                created_by, content_routing, managed_mode, auto_model_key)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'auto', $15)
 RETURNING *;
 
 -- name: UpdateModelRouteGroupDraft :one
@@ -47,6 +62,9 @@ SET name = coalesce(sqlc.narg('name'), name),
     status = coalesce(sqlc.narg('status'), status),
     allowed_project_ids = coalesce(sqlc.narg('allowed_project_ids')::text[], allowed_project_ids),
     content_routing = coalesce(sqlc.narg('content_routing')::jsonb, content_routing),
+    pii_masking_override = coalesce(sqlc.narg('pii_masking_override'), pii_masking_override),
+    managed_mode = coalesce(sqlc.narg('managed_mode'), managed_mode),
+    auto_model_key = coalesce(sqlc.narg('auto_model_key'), auto_model_key),
     draft_version = draft_version + 1,
     published_draft_version = CASE
         WHEN sqlc.arg('keep_published_clean')::boolean
@@ -104,8 +122,13 @@ ORDER BY revision_no DESC LIMIT sqlc.arg('page_limit');
 -- name: GetModelRouteRevision :one
 SELECT * FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2 AND id = $3;
 
+-- name: ListPublishedModelRouteRevisions :many
+SELECT r.* FROM model_route_revisions r
+JOIN model_route_groups g ON g.tenant_id = r.tenant_id AND g.published_revision_id = r.id
+WHERE g.tenant_id = $1 AND g.status = 'published';
+
 -- name: GetPublishedModelRoute :one
-SELECT g.id AS route_group_id, g.allowed_project_ids, r.id AS revision_id, r.strategy_snapshot, r.members_snapshot
+SELECT g.id AS route_group_id, g.allowed_project_ids, g.pii_masking_override, r.id AS revision_id, r.strategy_snapshot, r.members_snapshot
 FROM model_route_groups g
 JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
 WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slug') AND g.status = 'published';
@@ -113,7 +136,7 @@ WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slu
 -- name: ListModelRouteProviders :many
 SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
-       p.inference_base_url, p.status, p.updated_at,
+       p.inference_base_url, p.status, p.updated_at, p.price_rate, p.count_free,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
        coalesce((SELECT g.allow_dedicated_management FROM model_gateway_plugins g WHERE g.plugin_key = p.plugin_key), false)::boolean AS dedicated_allowed
@@ -124,6 +147,26 @@ WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = ANY(sqlc.arg('provider_ids'
 SELECT id, provider_id, backend_model, backend_route_ref, protocols, context_tokens, price_snapshot
 FROM model_catalog_entries
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[]) AND enabled;
+
+-- name: ListEnabledCatalogEntriesForAutoGroups :many
+SELECT e.id, e.provider_id, e.backend_model, e.backend_route_ref, e.model_slug, e.display_name, e.protocols,
+       p.name AS provider_name, p.provider_kind, p.plugin_key, p.upstream_provider, p.upstream_base_url,
+       p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header,
+       p.inference_base_url, p.allowed_project_ids
+FROM model_catalog_entries e
+JOIN model_gateway_providers p ON p.tenant_id = e.tenant_id AND p.id = e.provider_id
+WHERE e.tenant_id = sqlc.arg('tenant_id')
+  AND e.enabled
+  AND p.status = 'active'
+  AND (
+    p.provider_kind = 'external_connector'
+    OR EXISTS (
+      SELECT 1 FROM model_gateway_accounts a
+      WHERE a.tenant_id = p.tenant_id AND a.provider_id = p.id
+        AND a.status = 'active' AND a.secret_id IS NOT NULL
+    )
+  )
+ORDER BY p.created_at, p.id, e.backend_model;
 
 -- name: ListModelRouteAccounts :many
 SELECT id, provider_id, max_concurrency, max_rpm

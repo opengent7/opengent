@@ -191,6 +191,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.serveRouteResetCooldown(w, r, leaf)
 		return
 	}
+	if r.URL.Path == PIITestPath {
+		p.servePIITest(w, r, leaf)
+		return
+	}
 	if r.URL.Path == ManagementPath {
 		p.serveManagement(w, r, leaf)
 		return

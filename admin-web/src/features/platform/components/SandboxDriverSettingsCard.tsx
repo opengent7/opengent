@@ -20,6 +20,8 @@ type HiddenDriver = Settings["hidden_drivers"][number];
 const KNOWN_DRIVERS = [
   "opensandbox",
   "e2b",
+  "cubesandbox",
+  "space",
   "vercel",
   "daytona",
 ] as const satisfies readonly HiddenDriver[];

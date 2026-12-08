@@ -1,29 +1,38 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { can } from "~/features/access/permissions";
-import { useCurrentAccess } from "~/features/shell/context";
-import { isNavActive, sectionTabs, TENANT_NAV, visibleNav } from "~/features/shell/nav";
+import { useCurrentAccess, useCurrentTenant } from "~/features/shell/context";
+import { isNavTabActive, sectionTabs, TENANT_NAV, visibleNav } from "~/features/shell/nav";
+import { tenantQuery } from "~/features/tenants/api";
 import { cn } from "~/lib/utils";
 
 export function SectionTabs() {
   const { t } = useTranslation(["nav", "shell"]);
   const access = useCurrentAccess();
+  const currentTenant = useCurrentTenant();
+  const tenantDetail = useQuery({
+    ...tenantQuery(access?.tenant.slug ?? ""),
+    enabled: Boolean(access),
+    initialData: currentTenant ?? undefined,
+  });
+  const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
   const { pathname } = useLocation();
   const navRef = useRef<HTMLElement>(null);
   const [fade, setFade] = useState({ start: false, end: false });
   const tabs = access
     ? sectionTabs(
-        visibleNav(TENANT_NAV, (action) => !action || can(access, action)),
+        visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }),
         { tenantSlug: access.tenant.slug },
         pathname,
       )
     : [];
 
   const activeKey = access
-    ? tabs.find((tab) => isNavActive(tab.to, { tenantSlug: access.tenant.slug }, pathname))?.key
+    ? tabs.find((tab) => isNavTabActive(tab, { tenantSlug: access.tenant.slug }, pathname))?.key
     : undefined;
 
   useEffect(() => {
@@ -73,7 +82,7 @@ export function SectionTabs() {
         className="no-scrollbar flex w-full gap-1 overflow-x-auto border-b data-[fade=both]:mask-[linear-gradient(to_right,transparent,black_3rem,black_calc(100%-3rem),transparent)] data-[fade=end]:mask-[linear-gradient(to_right,black_calc(100%-3rem),transparent)] data-[fade=start]:mask-[linear-gradient(to_right,transparent,black_3rem)]"
       >
         {tabs.map((tab) => {
-          const active = isNavActive(tab.to, params, pathname);
+          const active = isNavTabActive(tab, params, pathname);
           return (
             <Link
               key={tab.key}

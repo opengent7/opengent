@@ -13,6 +13,10 @@ import (
 // preserving source compatibility for external implementations of ClientInterface.
 type ClientInterfaceExtended interface {
 	ClientInterface
+	CheckK8sCredential(ctx context.Context, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CheckK8sCredentialWithBody(ctx context.Context, params *CheckK8sCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CheckSandboxDriver(ctx context.Context, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CheckSandboxDriverWithBody(ctx context.Context, params *CheckSandboxDriverParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateGatewayMcpServer(ctx context.Context, params *CreateGatewayMcpServerParams, body CreateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateGatewayMcpServerWithBody(ctx context.Context, params *CreateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateModelGatewayPolicy(ctx context.Context, params *CreateModelGatewayPolicyParams, body CreateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -20,23 +24,42 @@ type ClientInterfaceExtended interface {
 	DeleteModelGatewayPolicy(ctx context.Context, policy string, params *DeleteModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	EvaluateModelGatewayPolicies(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	EvaluateModelGatewayPoliciesWithBody(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetK8sRbacManifest(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetModelGatewayPolicy(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetProjectLlmBudget(ctx context.Context, project string, params *GetProjectLlmBudgetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	InstallCapabilityMarketplaceItem(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, body InstallCapabilityMarketplaceItemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	InstallCapabilityMarketplaceItemWithBody(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListCapabilityMarketplace(ctx context.Context, params *ListCapabilityMarketplaceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListLlmUsageRequestAttempts(ctx context.Context, requestId string, params *ListLlmUsageRequestAttemptsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListMcpProxyRequests(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListMcpServerRequests(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListModelGatewayPolicies(ctx context.Context, params *ListModelGatewayPoliciesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListModelRouteGroupsHealth(ctx context.Context, params *ListModelRouteGroupsHealthParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	LookupModelGatewayCatalogMetadata(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ReconcileModelRouteAutoGroups(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SimulateModelGatewayRouting(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SimulateModelGatewayRoutingWithBody(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	TestMcpServer(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	TestModelGatewayPiiMasking(ctx context.Context, params *TestModelGatewayPiiMaskingParams, body TestModelGatewayPiiMaskingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	TestModelGatewayPiiMaskingWithBody(ctx context.Context, params *TestModelGatewayPiiMaskingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateGatewayMcpServer(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, body UpdateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateGatewayMcpServerWithBody(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateMcpServerConfig(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateMcpServerConfigWithBody(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateModelGatewayPolicy(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, body UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateModelGatewayPolicyWithBody(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateProjectLlmBudget(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateProjectLlmBudgetWithBody(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ClientWithResponsesInterfaceExtended extends ClientWithResponsesInterface with operations added after the published baseline,
 // preserving source compatibility for external implementations of ClientWithResponsesInterface.
 type ClientWithResponsesInterfaceExtended interface {
 	ClientWithResponsesInterface
+	CheckK8sCredentialWithBodyWithResponse(ctx context.Context, params *CheckK8sCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckK8sCredentialResp, error)
+	CheckK8sCredentialWithResponse(ctx context.Context, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckK8sCredentialResp, error)
+	CheckSandboxDriverWithBodyWithResponse(ctx context.Context, params *CheckSandboxDriverParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckSandboxDriverResp, error)
+	CheckSandboxDriverWithResponse(ctx context.Context, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckSandboxDriverResp, error)
 	CreateGatewayMcpServerWithBodyWithResponse(ctx context.Context, params *CreateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateGatewayMcpServerResp, error)
 	CreateGatewayMcpServerWithResponse(ctx context.Context, params *CreateGatewayMcpServerParams, body CreateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateGatewayMcpServerResp, error)
 	CreateModelGatewayPolicyWithBodyWithResponse(ctx context.Context, params *CreateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateModelGatewayPolicyResp, error)
@@ -44,17 +67,68 @@ type ClientWithResponsesInterfaceExtended interface {
 	DeleteModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *DeleteModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*DeleteModelGatewayPolicyResp, error)
 	EvaluateModelGatewayPoliciesWithBodyWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error)
 	EvaluateModelGatewayPoliciesWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error)
+	GetK8sRbacManifestWithResponse(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*GetK8sRbacManifestResp, error)
 	GetModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*GetModelGatewayPolicyResp, error)
+	GetProjectLlmBudgetWithResponse(ctx context.Context, project string, params *GetProjectLlmBudgetParams, reqEditors ...RequestEditorFn) (*GetProjectLlmBudgetResp, error)
+	InstallCapabilityMarketplaceItemWithBodyWithResponse(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InstallCapabilityMarketplaceItemResp, error)
+	InstallCapabilityMarketplaceItemWithResponse(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, body InstallCapabilityMarketplaceItemJSONRequestBody, reqEditors ...RequestEditorFn) (*InstallCapabilityMarketplaceItemResp, error)
+	ListCapabilityMarketplaceWithResponse(ctx context.Context, params *ListCapabilityMarketplaceParams, reqEditors ...RequestEditorFn) (*ListCapabilityMarketplaceResp, error)
+	ListLlmUsageRequestAttemptsWithResponse(ctx context.Context, requestId string, params *ListLlmUsageRequestAttemptsParams, reqEditors ...RequestEditorFn) (*ListLlmUsageRequestAttemptsResp, error)
 	ListMcpProxyRequestsWithResponse(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpProxyRequestsResp, error)
 	ListMcpServerRequestsWithResponse(ctx context.Context, mcpServer string, params *ListMcpServerRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpServerRequestsResp, error)
 	ListModelGatewayPoliciesWithResponse(ctx context.Context, params *ListModelGatewayPoliciesParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPoliciesResp, error)
+	ListModelRouteGroupsHealthWithResponse(ctx context.Context, params *ListModelRouteGroupsHealthParams, reqEditors ...RequestEditorFn) (*ListModelRouteGroupsHealthResp, error)
+	LookupModelGatewayCatalogMetadataWithResponse(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*LookupModelGatewayCatalogMetadataResp, error)
+	ReconcileModelRouteAutoGroupsWithResponse(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*ReconcileModelRouteAutoGroupsResp, error)
+	SimulateModelGatewayRoutingWithBodyWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error)
+	SimulateModelGatewayRoutingWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error)
 	TestMcpServerWithResponse(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*TestMcpServerResp, error)
+	TestModelGatewayPiiMaskingWithBodyWithResponse(ctx context.Context, params *TestModelGatewayPiiMaskingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TestModelGatewayPiiMaskingResp, error)
+	TestModelGatewayPiiMaskingWithResponse(ctx context.Context, params *TestModelGatewayPiiMaskingParams, body TestModelGatewayPiiMaskingJSONRequestBody, reqEditors ...RequestEditorFn) (*TestModelGatewayPiiMaskingResp, error)
 	UpdateGatewayMcpServerWithBodyWithResponse(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateGatewayMcpServerResp, error)
 	UpdateGatewayMcpServerWithResponse(ctx context.Context, mcpServer string, params *UpdateGatewayMcpServerParams, body UpdateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateGatewayMcpServerResp, error)
 	UpdateMcpServerConfigWithBodyWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error)
 	UpdateMcpServerConfigWithResponse(ctx context.Context, mcpServer string, params *UpdateMcpServerConfigParams, body UpdateMcpServerConfigJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMcpServerConfigResp, error)
 	UpdateModelGatewayPolicyWithBodyWithResponse(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewayPolicyResp, error)
 	UpdateModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *UpdateModelGatewayPolicyParams, body UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayPolicyResp, error)
+	UpdateProjectLlmBudgetWithBodyWithResponse(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateProjectLlmBudgetResp, error)
+	UpdateProjectLlmBudgetWithResponse(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProjectLlmBudgetResp, error)
+}
+
+// CheckK8sCredential delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CheckK8sCredential(ctx context.Context, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CheckK8sCredential(ctx, params, body, reqEditors...)
+}
+
+// CheckK8sCredentialWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CheckK8sCredentialWithBody(ctx context.Context, params *CheckK8sCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CheckK8sCredentialWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
+// CheckSandboxDriver delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CheckSandboxDriver(ctx context.Context, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CheckSandboxDriver(ctx, params, body, reqEditors...)
+}
+
+// CheckSandboxDriverWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CheckSandboxDriverWithBody(ctx context.Context, params *CheckSandboxDriverParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CheckSandboxDriverWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
 // CreateGatewayMcpServer delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -120,6 +194,15 @@ func (c *ClientWithResponses) EvaluateModelGatewayPoliciesWithBody(ctx context.C
 	return ext.EvaluateModelGatewayPoliciesWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
+// GetK8sRbacManifest delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetK8sRbacManifest(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetK8sRbacManifest(ctx, params, reqEditors...)
+}
+
 // GetModelGatewayPolicy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) GetModelGatewayPolicy(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -127,6 +210,51 @@ func (c *ClientWithResponses) GetModelGatewayPolicy(ctx context.Context, policy 
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.GetModelGatewayPolicy(ctx, policy, params, reqEditors...)
+}
+
+// GetProjectLlmBudget delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetProjectLlmBudget(ctx context.Context, project string, params *GetProjectLlmBudgetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetProjectLlmBudget(ctx, project, params, reqEditors...)
+}
+
+// InstallCapabilityMarketplaceItem delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) InstallCapabilityMarketplaceItem(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, body InstallCapabilityMarketplaceItemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.InstallCapabilityMarketplaceItem(ctx, params, body, reqEditors...)
+}
+
+// InstallCapabilityMarketplaceItemWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) InstallCapabilityMarketplaceItemWithBody(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.InstallCapabilityMarketplaceItemWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
+// ListCapabilityMarketplace delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ListCapabilityMarketplace(ctx context.Context, params *ListCapabilityMarketplaceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ListCapabilityMarketplace(ctx, params, reqEditors...)
+}
+
+// ListLlmUsageRequestAttempts delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ListLlmUsageRequestAttempts(ctx context.Context, requestId string, params *ListLlmUsageRequestAttemptsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ListLlmUsageRequestAttempts(ctx, requestId, params, reqEditors...)
 }
 
 // ListMcpProxyRequests delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -156,6 +284,51 @@ func (c *ClientWithResponses) ListModelGatewayPolicies(ctx context.Context, para
 	return ext.ListModelGatewayPolicies(ctx, params, reqEditors...)
 }
 
+// ListModelRouteGroupsHealth delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ListModelRouteGroupsHealth(ctx context.Context, params *ListModelRouteGroupsHealthParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ListModelRouteGroupsHealth(ctx, params, reqEditors...)
+}
+
+// LookupModelGatewayCatalogMetadata delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) LookupModelGatewayCatalogMetadata(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.LookupModelGatewayCatalogMetadata(ctx, params, reqEditors...)
+}
+
+// ReconcileModelRouteAutoGroups delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ReconcileModelRouteAutoGroups(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ReconcileModelRouteAutoGroups(ctx, params, reqEditors...)
+}
+
+// SimulateModelGatewayRouting delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) SimulateModelGatewayRouting(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.SimulateModelGatewayRouting(ctx, params, body, reqEditors...)
+}
+
+// SimulateModelGatewayRoutingWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) SimulateModelGatewayRoutingWithBody(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.SimulateModelGatewayRoutingWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
 // TestMcpServer delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) TestMcpServer(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -163,6 +336,24 @@ func (c *ClientWithResponses) TestMcpServer(ctx context.Context, mcpServer strin
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.TestMcpServer(ctx, mcpServer, params, reqEditors...)
+}
+
+// TestModelGatewayPiiMasking delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) TestModelGatewayPiiMasking(ctx context.Context, params *TestModelGatewayPiiMaskingParams, body TestModelGatewayPiiMaskingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.TestModelGatewayPiiMasking(ctx, params, body, reqEditors...)
+}
+
+// TestModelGatewayPiiMaskingWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) TestModelGatewayPiiMaskingWithBody(ctx context.Context, params *TestModelGatewayPiiMaskingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.TestModelGatewayPiiMaskingWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
 // UpdateGatewayMcpServer delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -217,6 +408,24 @@ func (c *ClientWithResponses) UpdateModelGatewayPolicyWithBody(ctx context.Conte
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.UpdateModelGatewayPolicyWithBody(ctx, policy, params, contentType, body, reqEditors...)
+}
+
+// UpdateProjectLlmBudget delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateProjectLlmBudget(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateProjectLlmBudget(ctx, project, params, body, reqEditors...)
+}
+
+// UpdateProjectLlmBudgetWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateProjectLlmBudgetWithBody(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateProjectLlmBudgetWithBody(ctx, project, params, contentType, body, reqEditors...)
 }
 
 var (

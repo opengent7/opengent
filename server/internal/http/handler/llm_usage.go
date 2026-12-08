@@ -140,6 +140,42 @@ func llmRequestsDTO(r *service.LLMUsageRequests) gen.LlmUsageRequestList {
 	}
 }
 
+func (a *API) ListLlmUsageRequestAttempts(ctx context.Context, req gen.ListLlmUsageRequestAttemptsRequestObject) (gen.ListLlmUsageRequestAttemptsResponseObject, error) {
+	res, err := a.LLMUsage.ListRequestAttempts(ctx, req.RequestId)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListLlmUsageRequestAttempts200JSONResponse{
+		RequestId: res.RequestID,
+		Items: mapSlice(res.Items, func(it service.LLMRequestAttemptView) gen.LlmRequestAttempt {
+			return gen.LlmRequestAttempt{
+				AttemptId:          it.AttemptID,
+				AttemptNo:          it.AttemptNo,
+				RouteGroupId:       it.RouteGroupID,
+				RouteGroupName:     optStr(it.RouteGroupName),
+				RevisionId:         it.RevisionID,
+				ProviderId:         it.ProviderID,
+				ProviderName:       optStr(it.ProviderName),
+				AccountId:          optStr(it.AccountID),
+				AccountLabel:       optStr(it.AccountLabel),
+				RequestedModel:     it.RequestedModel,
+				Status:             it.Status,
+				ErrorClass:         optStr(it.ErrorClass),
+				StatusCode:         it.StatusCode,
+				Wrote:              it.Wrote,
+				FirstByteMs:        it.FirstByteMS,
+				LatencyMs:          it.LatencyMS,
+				StartedAt:          it.StartedAt.UTC(),
+				FinishedAt:         it.FinishedAt,
+				BackendTraceId:     optStr(it.BackendTraceID),
+				Continuation:       it.Continuation,
+				MatchedPolicyIds:   nonNil(it.MatchedPolicyIDs),
+				ContentRouteSource: optEnum[gen.LlmRequestAttemptContentRouteSource](it.ContentRouteSource),
+			}
+		}),
+	}, nil
+}
+
 func (a *API) ListLlmUsageRequests(ctx context.Context, req gen.ListLlmUsageRequestsRequestObject) (gen.ListLlmUsageRequestsResponseObject, error) {
 	p := req.Params
 	r, err := a.LLMUsage.ListRequests(ctx, llmRequestsInput(p.From, p.To, p.Tz, p.ProjectId, p.UserId, p.Model, enumStr(p.Status), p.PageSize, p.PageToken), a.Clock.Now())

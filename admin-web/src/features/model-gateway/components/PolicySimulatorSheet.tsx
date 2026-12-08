@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { FlaskConicalIcon } from "lucide-react";
+import { AlertTriangleIcon, FlaskConicalIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -30,6 +30,7 @@ import {
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
+type SimulateRoutingResponse = components["schemas"]["SimulateModelGatewayRoutingResponse"];
 
 const ANY = "__any__";
 const MAX_REQUEST_BYTES = 104_857_600;
@@ -40,19 +41,27 @@ type PolicySimulatorSheetProps = {
   canManage: boolean;
   projects: readonly Project[];
   routeGroups: readonly RouteGroup[];
+  initialModelSlug?: string;
   onClose: () => void;
 };
+
+type SimulationView =
+  | { kind: "unified"; data: SimulateRoutingResponse }
+  | { kind: "policyOnly"; data: EvaluatePoliciesResponse };
 
 export function PolicySimulatorSheet({
   canManage,
   projects,
   routeGroups,
+  initialModelSlug,
   onClose,
 }: PolicySimulatorSheetProps) {
   const { t } = useTranslation("modelGateway");
   const [callerKind, setCallerKind] = useState<GatewayPolicyCallerKind>("instance");
   const [protocol, setProtocol] = useState<Protocol>("anthropic");
-  const [modelSlug, setModelSlug] = useState("claude-sonnet-4-5");
+  const [modelSlug, setModelSlug] = useState(
+    initialModelSlug ?? routeGroups[0]?.model_slug ?? "claude-sonnet-4-5",
+  );
   const [projectId, setProjectId] = useState("");
   const [routeGroupId, setRouteGroupId] = useState("");
   const [stream, setStream] = useState(true);
@@ -61,22 +70,45 @@ export function PolicySimulatorSheet({
   const [hasTools, setHasTools] = useState(false);
   const [hasImages, setHasImages] = useState(false);
   const [messageChars, setMessageChars] = useState("500");
+  const [keywordsInput, setKeywordsInput] = useState("");
   const [clientErr, setClientErr] = useState<string | null>(null);
-  const [result, setResult] = useState<EvaluatePoliciesResponse | null>(null);
+  const [simView, setSimView] = useState<SimulationView | null>(null);
 
   const runMutation = useApiMutation({
-    mutationFn: (payload: {
+    mutationFn: async (payload: {
+      modelSlug: string;
       requestBytes: number;
       messageChars: number;
       evaluatedAt?: string;
       projectId?: string;
       routeGroupId?: string;
-    }) =>
-      api.modelGatewayPolicies.evaluate({
+      matchedKeywords: string[];
+    }): Promise<SimulationView> => {
+      if (payload.modelSlug) {
+        const data = await api.modelGatewayPolicies.simulateModelGatewayRouting({
+          body: {
+            caller_kind: callerKind,
+            protocol,
+            model_slug: payload.modelSlug,
+            project_id: payload.projectId,
+            route_group_id: payload.routeGroupId,
+            stream,
+            request_bytes: payload.requestBytes,
+            evaluated_at: payload.evaluatedAt,
+            has_tools: hasTools,
+            has_images: hasImages,
+            message_chars: payload.messageChars,
+            ...(payload.matchedKeywords.length > 0
+              ? { matched_keywords: payload.matchedKeywords }
+              : {}),
+          },
+        });
+        return { kind: "unified", data };
+      }
+      const data = await api.modelGatewayPolicies.evaluate({
         body: {
           caller_kind: callerKind,
           protocol,
-          model_slug: modelSlug.trim() || undefined,
           project_id: payload.projectId,
           route_group_id: payload.routeGroupId,
           stream,
@@ -86,8 +118,10 @@ export function PolicySimulatorSheet({
           has_images: hasImages,
           message_chars: payload.messageChars,
         },
-      }),
-    onSuccess: (res) => setResult(res),
+      });
+      return { kind: "policyOnly", data };
+    },
+    onSuccess: (res) => setSimView(res),
   });
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -97,37 +131,50 @@ export function PolicySimulatorSheet({
 
     const bytesNum = requestBytes.trim() !== "" ? Number(requestBytes) : 0;
     if (!Number.isInteger(bytesNum) || bytesNum < 0 || bytesNum > MAX_REQUEST_BYTES) {
-      setResult(null);
+      setSimView(null);
       setClientErr(t("policies.simulator.validationBytes"));
       return;
     }
 
     const charsNum = messageChars.trim() !== "" ? Number(messageChars) : 0;
     if (!Number.isInteger(charsNum) || charsNum < 0 || charsNum > MAX_MESSAGE_CHARS) {
-      setResult(null);
+      setSimView(null);
       setClientErr(t("policies.simulator.validationChars"));
       return;
     }
 
     const trimmedAt = evaluatedAt.trim();
     if (trimmedAt !== "" && (!RFC3339_RE.test(trimmedAt) || Number.isNaN(Date.parse(trimmedAt)))) {
-      setResult(null);
+      setSimView(null);
       setClientErr(t("policies.simulator.validationEvaluatedAt"));
       return;
     }
 
-    const resolvedProject = projectId.trim() || undefined;
-    const resolvedRouteGroup = routeGroupId.trim() || undefined;
+    const matchedKeywords = keywordsInput
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 16);
 
-    setResult(null);
+    setSimView(null);
     runMutation.mutate({
+      modelSlug: modelSlug.trim(),
       requestBytes: bytesNum,
       messageChars: charsNum,
       evaluatedAt: trimmedAt || undefined,
-      projectId: resolvedProject,
-      routeGroupId: resolvedRouteGroup,
+      projectId: projectId.trim() || undefined,
+      routeGroupId: routeGroupId.trim() || undefined,
+      matchedKeywords,
     });
   };
+
+  const policyResult =
+    simView?.kind === "unified"
+      ? simView.data.policy_stage
+      : simView?.kind === "policyOnly"
+        ? simView.data
+        : null;
+  const unified = simView?.kind === "unified" ? simView.data : null;
 
   return (
     <Sheet
@@ -205,6 +252,23 @@ export function PolicySimulatorSheet({
                   onChange={(e) => setProjectId(e.target.value)}
                   placeholder={t("policies.simulator.projectIdPlaceholder")}
                 />
+                {projects.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                    <span className="text-[11px] text-muted-foreground">
+                      {t("policies.simulator.projectQuickPick")}
+                    </span>
+                    {projects.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setProjectId(p.id)}
+                        className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:bg-muted"
+                      >
+                        {p.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             )}
 
@@ -214,7 +278,12 @@ export function PolicySimulatorSheet({
                 <OptionSelect
                   label={t("policies.simulator.routeGroupId")}
                   value={routeGroupId || ANY}
-                  onChange={(v) => setRouteGroupId(v === ANY ? "" : v)}
+                  onChange={(v) => {
+                    const nextId = v === ANY ? "" : v;
+                    setRouteGroupId(nextId);
+                    const picked = routeGroups.find((rg) => rg.id === nextId);
+                    if (picked) setModelSlug(picked.model_slug);
+                  }}
                   options={[
                     { value: ANY, label: t("policies.simulator.anyOption") },
                     ...routeGroups.map((rg) => ({ value: rg.id, label: rg.name })),
@@ -263,6 +332,16 @@ export function PolicySimulatorSheet({
             </div>
 
             <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <Label htmlFor="sim-keywords">{t("policies.simulator.matchedKeywords")}</Label>
+              <Input
+                id="sim-keywords"
+                value={keywordsInput}
+                onChange={(e) => setKeywordsInput(e.target.value)}
+                placeholder={t("policies.simulator.matchedKeywordsPlaceholder")}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
               <Label htmlFor="sim-at">{t("policies.simulator.evaluatedAt")}</Label>
               <Input
                 id="sim-at"
@@ -301,7 +380,7 @@ export function PolicySimulatorSheet({
 
           {!clientErr && runMutation.isError ? <ErrorAlert error={runMutation.error} /> : null}
 
-          {result ? (
+          {policyResult ? (
             <div
               className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
               data-testid="simulator-result"
@@ -310,75 +389,190 @@ export function PolicySimulatorSheet({
                 <h4 className="text-sm font-medium text-foreground">
                   {t("policies.simulator.resultHeading")}
                 </h4>
-                <Badge variant={result.content_inspection_enabled ? "secondary" : "outline"}>
+                <Badge variant={policyResult.content_inspection_enabled ? "secondary" : "outline"}>
                   {t(
-                    result.content_inspection_enabled
+                    policyResult.content_inspection_enabled
                       ? "policies.simulator.contentOn"
                       : "policies.simulator.contentOff",
                   )}
                 </Badge>
               </div>
 
-              <Alert variant={result.denied ? "destructive" : "default"}>
+              <Alert variant={policyResult.denied ? "destructive" : "default"}>
                 <AlertTitle>
                   {t(
-                    result.denied
+                    policyResult.denied
                       ? "policies.simulator.outcomeDenied"
                       : "policies.simulator.outcomeAllowed",
                   )}
                 </AlertTitle>
-                {result.denied && result.denied_by_policy_name ? (
+                {policyResult.denied && policyResult.denied_by_policy_name ? (
                   <AlertDescription>
                     {t("policies.simulator.deniedBy", {
-                      name: result.denied_by_policy_name,
-                      id: result.denied_by_policy_id ?? "",
+                      name: policyResult.denied_by_policy_name,
+                      id: policyResult.denied_by_policy_id ?? "",
                     })}
                   </AlertDescription>
                 ) : null}
               </Alert>
 
-              {result.skipped_content_policies > 0 ? (
+              {unified && unified.overrides.length > 0 ? (
+                <div className="flex flex-col gap-1.5 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs">
+                  <div className="flex items-center gap-1.5 font-medium text-warning-foreground">
+                    <AlertTriangleIcon className="size-3.5" />
+                    <span>{t("policies.simulator.overridesHeading")}</span>
+                  </div>
+                  <ul className="flex list-disc flex-col gap-0.5 pl-4 text-muted-foreground">
+                    {unified.overrides.map((ov) => (
+                      <li key={ov}>{t(`policies.simulator.overrides.${ov}` as never)}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {unified && !policyResult.denied ? (
+                <div className="flex flex-col gap-2 border-t border-border pt-3 text-xs">
+                  <span className="font-medium text-muted-foreground">
+                    {t("policies.simulator.stageOutcome")}
+                  </span>
+                  {unified.effective_outcome.selected_provider_name ? (
+                    <div className="rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs">
+                      {t("policies.simulator.selectedUpstream", {
+                        provider: unified.effective_outcome.selected_provider_name,
+                        model: unified.effective_outcome.selected_backend_model ?? "",
+                        protocol: unified.effective_outcome.selected_protocol ?? "",
+                      })}
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap gap-1.5">
+                    {unified.effective_outcome.effective_reasoning_effort ? (
+                      <Badge variant="secondary">
+                        {t("policies.simulator.effectiveEffort", {
+                          effort: t(
+                            `policies.efforts.${unified.effective_outcome.effective_reasoning_effort}` as never,
+                          ),
+                        })}
+                      </Badge>
+                    ) : null}
+                    {unified.effective_outcome.cap_max_tokens !== undefined ? (
+                      <Badge variant="secondary">
+                        {t("policies.summary.capTokens", {
+                          tokens: unified.effective_outcome.cap_max_tokens,
+                        })}
+                      </Badge>
+                    ) : null}
+                    {unified.effective_outcome.pii_masking_effective ? (
+                      <Badge variant="secondary">{t("policies.simulator.piiEffectiveOn")}</Badge>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {unified && !policyResult.denied ? (
+                <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-xs">
+                  <span className="font-medium text-muted-foreground">
+                    {t("policies.simulator.stageContentRoute")}
+                  </span>
+                  {unified.content_route_stage.matched ? (
+                    <span className="text-foreground">
+                      {t("policies.simulator.contentRouteMatched", {
+                        name: unified.content_route_stage.rule_name || "rule",
+                        index: (unified.content_route_stage.target_member_index ?? 0) + 1,
+                      })}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      {t("policies.simulator.contentRouteNoMatch")}
+                    </span>
+                  )}
+                </div>
+              ) : null}
+
+              {unified ? (
+                <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-xs">
+                  <span className="font-medium text-muted-foreground">
+                    {t("policies.simulator.stageCandidates")}
+                  </span>
+                  {unified.candidate_order.length === 0 ? (
+                    <span className="text-muted-foreground">
+                      {t("policies.simulator.noCandidates")}
+                    </span>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {unified.candidate_order.map((c, idx) => (
+                        <div
+                          key={`${c.member_index}-${c.provider_id}-${c.backend_model}`}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-1.5"
+                        >
+                          <div className="flex items-center gap-2 font-mono">
+                            <span className="text-muted-foreground">#{idx + 1}</span>
+                            <span className="font-medium text-foreground">{c.provider_name}</span>
+                            <span>/</span>
+                            <span>{c.backend_model}</span>
+                            <Badge variant="outline" className="text-[10px]">
+                              {c.protocol}
+                            </Badge>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {c.promoted_by === "content_rule" ? (
+                              <Badge variant="secondary" className="text-[10px]">
+                                {t("policies.simulator.promotedByRule")}
+                              </Badge>
+                            ) : c.promoted_by === "policy_prefer" ? (
+                              <Badge variant="default" className="text-[10px]">
+                                {t("policies.simulator.promotedByPolicy")}
+                              </Badge>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              {policyResult.skipped_content_policies > 0 ? (
                 <p className="text-xs text-muted-foreground">
                   {t("policies.simulator.skippedContent", {
-                    count: result.skipped_content_policies,
+                    count: policyResult.skipped_content_policies,
                   })}
                 </p>
               ) : null}
 
-              {!result.denied ? (
+              {!unified && !policyResult.denied ? (
                 <div className="flex flex-col gap-1.5">
                   <span className="text-xs font-medium text-muted-foreground">
                     {t("policies.simulator.effectiveActions")}
                   </span>
-                  {result.cap_max_tokens === undefined &&
-                  !result.set_reasoning_effort &&
-                  !result.prefer_provider_ids?.length &&
-                  !result.require_pii_redaction ? (
+                  {policyResult.cap_max_tokens === undefined &&
+                  !policyResult.set_reasoning_effort &&
+                  !policyResult.prefer_provider_ids?.length &&
+                  !policyResult.require_pii_redaction ? (
                     <span className="text-xs text-muted-foreground">
                       {t("policies.simulator.noEffectiveActions")}
                     </span>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
-                      {result.cap_max_tokens !== undefined ? (
+                      {policyResult.cap_max_tokens !== undefined ? (
                         <Badge variant="secondary">
-                          {t("policies.summary.capTokens", { tokens: result.cap_max_tokens })}
+                          {t("policies.summary.capTokens", { tokens: policyResult.cap_max_tokens })}
                         </Badge>
                       ) : null}
-                      {result.set_reasoning_effort ? (
+                      {policyResult.set_reasoning_effort ? (
                         <Badge variant="secondary">
                           {t("policies.summary.effort", {
-                            effort: t(`policies.efforts.${result.set_reasoning_effort}`),
+                            effort: t(`policies.efforts.${policyResult.set_reasoning_effort}`),
                           })}
                         </Badge>
                       ) : null}
-                      {result.prefer_provider_ids?.length ? (
+                      {policyResult.prefer_provider_ids?.length ? (
                         <Badge variant="secondary">
                           {t("policies.summary.preferProviders", {
-                            count: result.prefer_provider_ids.length,
+                            count: policyResult.prefer_provider_ids.length,
                           })}
                         </Badge>
                       ) : null}
-                      {result.require_pii_redaction ? (
+                      {policyResult.require_pii_redaction ? (
                         <Badge variant="secondary">{t("policies.summary.requirePii")}</Badge>
                       ) : null}
                     </div>
@@ -390,13 +584,13 @@ export function PolicySimulatorSheet({
                 <span className="text-xs font-medium text-muted-foreground">
                   {t("policies.simulator.matchedHeading")}
                 </span>
-                {result.matched.length === 0 ? (
+                {policyResult.matched.length === 0 ? (
                   <span className="text-xs text-muted-foreground">
                     {t("policies.simulator.noMatched")}
                   </span>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    {result.matched.map((m) => (
+                    {policyResult.matched.map((m) => (
                       <div
                         key={m.policy_id}
                         className="flex items-center justify-between rounded-md border border-border bg-muted/40 px-3 py-2 text-xs"

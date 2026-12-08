@@ -18,7 +18,43 @@ export const capKeys = {
     [...capKeys.all(tenant), "mcp", "requests", id, status ?? "", pageToken ?? ""] as const,
   assignments: (tenant: string, project?: string) =>
     [...capKeys.all(tenant), "assignments", project ?? ""] as const,
+  marketplace: (
+    tenant: string,
+    params: { kind?: CapabilityKind; category?: string; q?: string; pageToken?: string },
+  ) =>
+    [
+      ...capKeys.all(tenant),
+      "marketplace",
+      params.kind ?? "",
+      params.category ?? "",
+      params.q ?? "",
+      params.pageToken ?? "",
+    ] as const,
 };
+
+export const marketplaceQuery = (
+  tenant: string,
+  params: {
+    kind?: CapabilityKind;
+    category?: string;
+    q?: string;
+    pageToken?: string;
+    pageSize?: number;
+  },
+) =>
+  queryOptions({
+    queryKey: capKeys.marketplace(tenant, params),
+    queryFn: () =>
+      api.capabilities.listMarketplace({
+        query: {
+          kind: params.kind,
+          category: params.category || undefined,
+          q: params.q || undefined,
+          page_token: params.pageToken || undefined,
+          page_size: params.pageSize ?? 24,
+        },
+      }),
+  });
 
 export const skillsQuery = (tenant: string, project?: string) =>
   queryOptions({

@@ -29,6 +29,10 @@ export type CreateModelKeyInput = {
   name: string;
   ttl_days: number;
   model_patterns: string[];
+  budget_usd_daily?: number;
+  budget_usd_monthly?: number;
+  budget_tokens_daily?: number;
+  max_concurrency?: number;
 };
 
 type CreateModelKeyDialogProps = {
@@ -39,7 +43,33 @@ type CreateModelKeyDialogProps = {
   onClose: () => void;
 };
 
-type FormValues = { project_id: string; name: string; ttl_days: number; model_patterns: string };
+type FormValues = {
+  project_id: string;
+  name: string;
+  ttl_days: number;
+  model_patterns: string;
+  budget_usd_daily: string;
+  budget_usd_monthly: string;
+  budget_tokens_daily: string;
+  max_concurrency: string;
+};
+
+function parseOptionalPositiveFloat(raw: string): number | undefined | null {
+  const s = raw.trim();
+  if (!s) return undefined;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0 || n > 1_000_000) return null;
+  return n === 0 ? undefined : n;
+}
+
+function parseOptionalPositiveInt(raw: string, max: number): number | undefined | null {
+  const s = raw.trim();
+  if (!s) return undefined;
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number.parseInt(s, 10);
+  if (!Number.isSafeInteger(n) || n < 0 || n > max) return null;
+  return n === 0 ? undefined : n;
+}
 
 export function CreateModelKeyDialog({
   tenant,
@@ -65,10 +95,37 @@ export function CreateModelKeyDialog({
     model_patterns: z
       .string()
       .refine((v) => parseModelPatterns(v) !== null, t("modelKeys:validation.patterns")),
+    budget_usd_daily: z
+      .string()
+      .refine((v) => parseOptionalPositiveFloat(v) !== null, t("modelKeys:validation.budget")),
+    budget_usd_monthly: z
+      .string()
+      .refine((v) => parseOptionalPositiveFloat(v) !== null, t("modelKeys:validation.budget")),
+    budget_tokens_daily: z
+      .string()
+      .refine(
+        (v) => parseOptionalPositiveInt(v, 1_000_000_000_000) !== null,
+        t("modelKeys:validation.budget"),
+      ),
+    max_concurrency: z
+      .string()
+      .refine(
+        (v) => parseOptionalPositiveInt(v, 1000) !== null,
+        t("modelKeys:validation.concurrency"),
+      ),
   });
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { project_id: "", name: "", ttl_days: defaultTTLDays, model_patterns: "" },
+    defaultValues: {
+      project_id: "",
+      name: "",
+      ttl_days: defaultTTLDays,
+      model_patterns: "",
+      budget_usd_daily: "",
+      budget_usd_monthly: "",
+      budget_tokens_daily: "",
+      max_concurrency: "",
+    },
   });
   const { errors, isSubmitting } = form.formState;
   const close = () => {
@@ -83,7 +140,7 @@ export function CreateModelKeyDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !isSubmitting && close()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("modelKeys:create")}</DialogTitle>
           <DialogDescription>{t("modelKeys:createDescription")}</DialogDescription>
@@ -99,6 +156,15 @@ export function CreateModelKeyDialog({
                   name: values.name.trim(),
                   ttl_days: values.ttl_days,
                   model_patterns: parseModelPatterns(values.model_patterns) ?? [],
+                  budget_usd_daily:
+                    parseOptionalPositiveFloat(values.budget_usd_daily) ?? undefined,
+                  budget_usd_monthly:
+                    parseOptionalPositiveFloat(values.budget_usd_monthly) ?? undefined,
+                  budget_tokens_daily:
+                    parseOptionalPositiveInt(values.budget_tokens_daily, 1_000_000_000_000) ??
+                    undefined,
+                  max_concurrency:
+                    parseOptionalPositiveInt(values.max_concurrency, 1000) ?? undefined,
                 }),
               );
             } catch (err) {
@@ -176,6 +242,78 @@ export function CreateModelKeyDialog({
               <FieldDescription>{t("modelKeys:patternsHelp")}</FieldDescription>
               <FieldError errors={[errors.model_patterns]} />
             </Field>
+            <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3">
+              <p className="text-xs font-medium text-muted-foreground">
+                {t("modelKeys:budgetSection")}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field data-invalid={Boolean(errors.budget_usd_daily)}>
+                  <FieldLabel htmlFor={`${id}-usd-daily`}>
+                    {t("modelKeys:fields.budgetUsdDaily")}
+                  </FieldLabel>
+                  <Input
+                    id={`${id}-usd-daily`}
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    className="tabular-nums"
+                    placeholder={t("modelKeys:unlimited")}
+                    disabled={isSubmitting}
+                    {...form.register("budget_usd_daily")}
+                  />
+                  <FieldError errors={[errors.budget_usd_daily]} />
+                </Field>
+                <Field data-invalid={Boolean(errors.budget_usd_monthly)}>
+                  <FieldLabel htmlFor={`${id}-usd-monthly`}>
+                    {t("modelKeys:fields.budgetUsdMonthly")}
+                  </FieldLabel>
+                  <Input
+                    id={`${id}-usd-monthly`}
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    className="tabular-nums"
+                    placeholder={t("modelKeys:unlimited")}
+                    disabled={isSubmitting}
+                    {...form.register("budget_usd_monthly")}
+                  />
+                  <FieldError errors={[errors.budget_usd_monthly]} />
+                </Field>
+                <Field data-invalid={Boolean(errors.budget_tokens_daily)}>
+                  <FieldLabel htmlFor={`${id}-tok-daily`}>
+                    {t("modelKeys:fields.budgetTokensDaily")}
+                  </FieldLabel>
+                  <Input
+                    id={`${id}-tok-daily`}
+                    type="number"
+                    min={0}
+                    step={1}
+                    className="tabular-nums"
+                    placeholder={t("modelKeys:unlimited")}
+                    disabled={isSubmitting}
+                    {...form.register("budget_tokens_daily")}
+                  />
+                  <FieldError errors={[errors.budget_tokens_daily]} />
+                </Field>
+                <Field data-invalid={Boolean(errors.max_concurrency)}>
+                  <FieldLabel htmlFor={`${id}-max-conc`}>
+                    {t("modelKeys:fields.maxConcurrency")}
+                  </FieldLabel>
+                  <Input
+                    id={`${id}-max-conc`}
+                    type="number"
+                    min={1}
+                    max={1000}
+                    step={1}
+                    className="tabular-nums"
+                    placeholder={t("modelKeys:unlimited")}
+                    disabled={isSubmitting}
+                    {...form.register("max_concurrency")}
+                  />
+                  <FieldError errors={[errors.max_concurrency]} />
+                </Field>
+              </div>
+            </div>
             <DialogFooter>
               <Button type="button" variant="outline" disabled={isSubmitting} onClick={close}>
                 {t("common:actions.cancel")}

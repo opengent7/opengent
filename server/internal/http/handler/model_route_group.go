@@ -37,7 +37,8 @@ func (a *API) CreateModelRouteGroup(ctx context.Context, req gen.CreateModelRout
 			AffinityMode: strPtr(b.AffinityMode), SinkMode: strPtr(b.SinkMode),
 			FirstTokenTimeoutSec: b.FirstTokenTimeoutSec, PatienceSec: b.PatienceSec,
 			ManualMemberRef: b.ManualMemberRef, Publish: deref(b.Publish),
-			Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds,
+			PIIMaskingOverride: strPtr(b.PiiMaskingOverride),
+			Members:            routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds,
 			ContentRoutingSet: b.ContentRouting != nil, ContentRouting: contentRoutingIn(b.ContentRouting),
 		})
 	})
@@ -59,7 +60,9 @@ func (a *API) UpdateModelRouteGroup(ctx context.Context, req gen.UpdateModelRout
 	g, err := requireBody(req.Body, func(b *gen.UpdateModelRouteGroupRequest) (*service.RouteGroup, error) {
 		return a.ModelRouteGroups.Update(ctx, req.RouteGroup, service.RouteGroupInput{
 			Name: b.Name, ModelSlug: b.ModelSlug, Description: b.Description, Strategy: strPtr(b.Strategy), Status: strPtr(b.Status),
-			AffinityMode: strPtr(b.AffinityMode), SinkMode: strPtr(b.SinkMode),
+			ManagedMode:        strPtr(b.ManagedMode),
+			PIIMaskingOverride: strPtr(b.PiiMaskingOverride),
+			AffinityMode:       strPtr(b.AffinityMode), SinkMode: strPtr(b.SinkMode),
 			FirstTokenTimeoutSec: b.FirstTokenTimeoutSec, PatienceSec: b.PatienceSec,
 			ManualMemberRef: b.ManualMemberRef, Publish: deref(b.Publish),
 			Members: routeMembersIn(b.Members), AllowedProjectIDs: b.AllowedProjectIds, ExpectedVersion: b.ExpectedVersion,
@@ -105,6 +108,40 @@ func (a *API) GetModelRouteGroupRevision(ctx context.Context, req gen.GetModelRo
 		return nil, err
 	}
 	return gen.GetModelRouteGroupRevision200JSONResponse(routeRevisionDTO(r)), nil
+}
+
+func (a *API) ReconcileModelRouteAutoGroups(ctx context.Context, _ gen.ReconcileModelRouteAutoGroupsRequestObject) (gen.ReconcileModelRouteAutoGroupsResponseObject, error) {
+	res, err := a.ModelRouteGroups.ReconcileAutoGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ReconcileModelRouteAutoGroups200JSONResponse{
+		Created: res.Created, Updated: res.Updated, Disabled: res.Disabled,
+		SkippedManual: res.SkippedManual, TotalAutoGroups: res.TotalAutoGroups,
+	}, nil
+}
+
+func (a *API) ListModelRouteGroupsHealth(ctx context.Context, _ gen.ListModelRouteGroupsHealthRequestObject) (gen.ListModelRouteGroupsHealthResponseObject, error) {
+	h, err := a.ModelRouteGroups.ListGlobalHealth(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListModelRouteGroupsHealth200JSONResponse{
+		CheckedAt:         h.CheckedAt.UTC(),
+		GatewayReachable:  h.GatewayReachable,
+		GatewayInstanceId: optStr(h.GatewayInstanceID),
+		Items: mapSlice(h.Items, func(it service.GlobalRouteHealthItem) gen.ModelRouteGroupGlobalHealthItem {
+			return gen.ModelRouteGroupGlobalHealthItem{
+				RouteGroupId: it.RouteGroupID,
+				Name:         it.Name,
+				ModelSlug:    it.ModelSlug,
+				Strategy:     gen.ModelRouteStrategy(it.Strategy),
+				Status:       gen.ModelRouteGroupGlobalHealthItemStatus(it.Status),
+				ManagedMode:  optEnum[gen.ModelRouteGroupGlobalHealthItemManagedMode](it.ManagedMode),
+				Health:       routeGroupHealthDTO(it.Health),
+			}
+		}),
+	}, nil
 }
 
 func (a *API) GetModelRouteGroupHealth(ctx context.Context, req gen.GetModelRouteGroupHealthRequestObject) (gen.GetModelRouteGroupHealthResponseObject, error) {
@@ -187,7 +224,9 @@ func routeGroupDTO(g *service.RouteGroup) gen.ModelRouteGroup {
 		AffinityMode: ptr(gen.ModelRouteAffinityMode(g.AffinityMode)), SinkMode: ptr(gen.ModelRouteSinkMode(g.SinkMode)),
 		FirstTokenTimeoutSec: ptr(g.FirstTokenTimeoutSec), PatienceSec: ptr(g.PatienceSec),
 		ManualMemberRef: optStr(g.ManualMemberRef), PublishedDraftVersion: g.PublishedDraftVersion, HasUnpublishedChanges: ptr(g.HasUnpublishedChanges),
-		Status: gen.ModelRouteGroupStatus(g.Status), DraftVersion: g.DraftVersion, Members: routeMembersDTO(g.Members),
+		Status: gen.ModelRouteGroupStatus(g.Status), ManagedMode: optEnum[gen.ModelRouteGroupManagedMode](g.ManagedMode),
+		AutoModelKey: optStr(g.AutoModelKey), PiiMaskingOverride: optEnum[gen.ModelRouteGroupPiiMaskingOverride](g.PIIMaskingOverride),
+		DraftVersion: g.DraftVersion, Members: routeMembersDTO(g.Members),
 		AllowedProjectIds: nonNil(g.AllowedProjectIDs), ContentRouting: contentRoutingDTO(g.ContentRouting),
 		CreatedAt: g.CreatedAt, UpdatedAt: g.UpdatedAt,
 	}

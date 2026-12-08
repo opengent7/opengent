@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { PageHeader } from "~/components/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { CapabilityMarketplaceTab } from "~/features/capabilities/components/CapabilityMarketplaceTab";
 import {
   McpTable,
   PluginsTable,
@@ -37,6 +38,9 @@ export function CapabilitiesPage({ tenant, tab }: CapabilitiesPageProps) {
         </TabsContent>
         <TabsContent value="plugins" className="pt-4">
           <PluginsTable tenant={tenant} />
+        </TabsContent>
+        <TabsContent value="marketplace" className="pt-4">
+          <CapabilityMarketplaceTab tenant={tenant} />
         </TabsContent>
       </Tabs>
     </div>

@@ -32,6 +32,7 @@ type ModelRouteGroupService struct {
 	clock          clock.Clock
 	instanceSync   CapabilitySyncer
 	healthClient   ModelRouteHealthClient
+	piiClient      PIITestClient
 	prepareTimeout time.Duration
 	failedPlugins  []string
 }
@@ -67,6 +68,8 @@ func withActiveContinuations(ctx context.Context, q *sqlc.Queries, tenantID, gro
 
 type RouteGroupInput struct {
 	Name, ModelSlug, Description, Strategy, Status *string
+	ManagedMode                                    *string
+	PIIMaskingOverride                             *string
 	AffinityMode, SinkMode, ManualMemberRef        *string
 	FirstTokenTimeoutSec, PatienceSec              *int32
 	Members                                        *[]domain.RouteMember
@@ -315,6 +318,7 @@ func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID stri
 
 type normalizedGroup struct {
 	name, slug, description, strategy       string
+	piiMaskingOverride                      string
 	affinityMode, sinkMode, manualMemberRef string
 	firstTokenTimeoutSec, patienceSec       int32
 	members                                 []domain.RouteMember
@@ -376,6 +380,13 @@ func normalizeRouteGroup(in RouteGroupInput) (normalizedGroup, error) {
 			return out, invalidArgument("manual_member_ref", errors.New("must be at most 64 characters without control characters"))
 		}
 		out.manualMemberRef = ref
+	}
+	if in.PIIMaskingOverride != nil {
+		ov := domain.NormalizeRoutePIIOverride(*in.PIIMaskingOverride)
+		if !domain.ValidRoutePIIOverride(ov) {
+			return out, invalidArgument("pii_masking_override", errors.New("must be inherit, force_on or bypass"))
+		}
+		out.piiMaskingOverride = ov
 	}
 	if in.Members != nil {
 		if out.members, err = domain.NormalizeRouteMembers(*in.Members); err != nil {
@@ -471,12 +482,16 @@ func (s *ModelRouteGroupService) Create(ctx context.Context, in RouteGroupInput)
 		if err := validateDecisionModelDraft(ctx, q, tenantID, n.contentRouting); err != nil {
 			return false, err
 		}
+		piiOverride := n.piiMaskingOverride
+		if piiOverride == "" {
+			piiOverride = domain.RoutePIIInherit
+		}
 		g, err := q.CreateModelRouteGroup(ctx, sqlc.CreateModelRouteGroupParams{
 			ID: ids.New(ids.ModelRouteGroup), TenantID: tenantID, Name: n.name, ModelSlug: n.slug, Description: n.description,
 			Strategy: n.strategy, AffinityMode: n.affinityMode, SinkMode: n.sinkMode,
 			FirstTokenTimeoutSec: n.firstTokenTimeoutSec, PatienceSec: n.patienceSec, ManualMemberRef: n.manualMemberRef,
 			AllowedProjectIds: allowed, CreatedBy: text(userID),
-			ContentRouting: domain.MarshalContentRouting(n.contentRouting),
+			ContentRouting: domain.MarshalContentRouting(n.contentRouting), PiiMaskingOverride: piiOverride,
 		})
 		if err != nil {
 			return false, routeGroupConflict(err)
@@ -612,6 +627,13 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 			}
 			arg.ManualMemberRef, changed["manual_member_ref"] = text(n.manualMemberRef), n.manualMemberRef
 		}
+		if in.PIIMaskingOverride != nil {
+			curOv := domain.NormalizeRoutePIIOverride(cur.PiiMaskingOverride)
+			if n.piiMaskingOverride != curOv {
+				surfaceChanged = true
+			}
+			arg.PiiMaskingOverride, changed["pii_masking_override"] = text(n.piiMaskingOverride), n.piiMaskingOverride
+		}
 		if in.Status != nil {
 			status, err := domain.RouteGroupStatusChange(*in.Status, cur.PublishedRevisionID.Valid)
 			if err != nil {
@@ -730,6 +752,20 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 			if in.ContentRoutingSet || resolvedCR != crToCheck {
 				arg.ContentRouting = resolvedCRBytes
 			}
+		}
+
+		if in.ManagedMode != nil {
+			mode := strings.TrimSpace(*in.ManagedMode)
+			if !domain.ValidRouteManagedMode(mode) {
+				return false, invalidArgument("managed_mode", domain.ErrInvalidRouteManagedMode)
+			}
+			if mode == domain.RouteGroupManagedAuto && cur.AutoModelKey == "" {
+				return false, invalidArgument("managed_mode", errors.New("only route groups with an auto_model_key can return to auto management"))
+			}
+			arg.ManagedMode, changed["managed_mode"] = text(mode), mode
+		} else if cur.ManagedMode == domain.RouteGroupManagedAuto && (draftContentChanged || surfaceChanged) {
+			// 手工修改自动编组的路由组后，自动脱离自动编组（转为 manual），避免下次调和覆盖管理员改动。
+			arg.ManagedMode, changed["managed_mode"] = text(domain.RouteGroupManagedManual), domain.RouteGroupManagedManual
 		}
 
 		arg.KeepPublishedClean = !draftContentChanged
@@ -893,7 +929,8 @@ func (s *ModelRouteGroupService) publishTx(ctx context.Context, q *sqlc.Queries,
 		return nil, nil, err
 	}
 	if err := s.audit.Record(ctx, q, audit.Entry{
-		Action: "publishModelRouteGroup", ResourceType: "model_route_group", ResourceID: cur.ID,
+		TenantID: tenantID,
+		Action:   "publishModelRouteGroup", ResourceType: "model_route_group", ResourceID: cur.ID,
 		Params: map[string]any{
 			"revision_id": r.ID, "revision_no": r.RevisionNo, "strategy": cur.Strategy,
 			"affinity_mode": cur.AffinityMode, "sink_mode": cur.SinkMode,

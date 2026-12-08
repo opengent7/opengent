@@ -504,6 +504,42 @@ func (e CapabilityEgressStatus) Valid() bool {
 	}
 }
 
+// Defines values for CapabilityMarketplaceMcpRemoteTransport.
+const (
+	CapabilityMarketplaceMcpRemoteTransportSse            CapabilityMarketplaceMcpRemoteTransport = "sse"
+	CapabilityMarketplaceMcpRemoteTransportStreamableHttp CapabilityMarketplaceMcpRemoteTransport = "streamable_http"
+)
+
+// Valid indicates whether the value is a known member of the CapabilityMarketplaceMcpRemoteTransport enum.
+func (e CapabilityMarketplaceMcpRemoteTransport) Valid() bool {
+	switch e {
+	case CapabilityMarketplaceMcpRemoteTransportSse:
+		return true
+	case CapabilityMarketplaceMcpRemoteTransportStreamableHttp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CapabilityMarketplaceMcpStdioRegistryType.
+const (
+	CapabilityMarketplaceMcpStdioRegistryNpm  CapabilityMarketplaceMcpStdioRegistryType = "npm"
+	CapabilityMarketplaceMcpStdioRegistryPypi CapabilityMarketplaceMcpStdioRegistryType = "pypi"
+)
+
+// Valid indicates whether the value is a known member of the CapabilityMarketplaceMcpStdioRegistryType enum.
+func (e CapabilityMarketplaceMcpStdioRegistryType) Valid() bool {
+	switch e {
+	case CapabilityMarketplaceMcpStdioRegistryNpm:
+		return true
+	case CapabilityMarketplaceMcpStdioRegistryPypi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CapabilityMode.
 const (
 	CapabilityModeDefault  CapabilityMode = "default"
@@ -993,6 +1029,27 @@ func (e CreateModelProviderRequestType) Valid() bool {
 	case CreateModelProviderRequestTypeAnthropic:
 		return true
 	case CreateModelProviderRequestTypeOpenai:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateModelRouteGroupRequestPiiMaskingOverride.
+const (
+	CreateModelRouteGroupRequestPiiMaskingOverrideBypass  CreateModelRouteGroupRequestPiiMaskingOverride = "bypass"
+	CreateModelRouteGroupRequestPiiMaskingOverrideForceOn CreateModelRouteGroupRequestPiiMaskingOverride = "force_on"
+	CreateModelRouteGroupRequestPiiMaskingOverrideInherit CreateModelRouteGroupRequestPiiMaskingOverride = "inherit"
+)
+
+// Valid indicates whether the value is a known member of the CreateModelRouteGroupRequestPiiMaskingOverride enum.
+func (e CreateModelRouteGroupRequestPiiMaskingOverride) Valid() bool {
+	switch e {
+	case CreateModelRouteGroupRequestPiiMaskingOverrideBypass:
+		return true
+	case CreateModelRouteGroupRequestPiiMaskingOverrideForceOn:
+		return true
+	case CreateModelRouteGroupRequestPiiMaskingOverrideInherit:
 		return true
 	default:
 		return false
@@ -2049,6 +2106,96 @@ func (e ImagePolicySwitchesVerificationMode) Valid() bool {
 	}
 }
 
+// Defines values for InstallCapabilityMarketplaceRequestDeliveryMode.
+const (
+	InstallCapabilityMarketplaceRequestDeliveryModeDirect  InstallCapabilityMarketplaceRequestDeliveryMode = "direct"
+	InstallCapabilityMarketplaceRequestDeliveryModeGateway InstallCapabilityMarketplaceRequestDeliveryMode = "gateway"
+)
+
+// Valid indicates whether the value is a known member of the InstallCapabilityMarketplaceRequestDeliveryMode enum.
+func (e InstallCapabilityMarketplaceRequestDeliveryMode) Valid() bool {
+	switch e {
+	case InstallCapabilityMarketplaceRequestDeliveryModeDirect:
+		return true
+	case InstallCapabilityMarketplaceRequestDeliveryModeGateway:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallCapabilityMarketplaceRequestMcpTransport.
+const (
+	InstallCapabilityMarketplaceRequestMcpTransportRemote InstallCapabilityMarketplaceRequestMcpTransport = "remote"
+	InstallCapabilityMarketplaceRequestMcpTransportStdio  InstallCapabilityMarketplaceRequestMcpTransport = "stdio"
+)
+
+// Valid indicates whether the value is a known member of the InstallCapabilityMarketplaceRequestMcpTransport enum.
+func (e InstallCapabilityMarketplaceRequestMcpTransport) Valid() bool {
+	switch e {
+	case InstallCapabilityMarketplaceRequestMcpTransportRemote:
+		return true
+	case InstallCapabilityMarketplaceRequestMcpTransportStdio:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallCapabilityMarketplaceRequestMode.
+const (
+	InstallCapabilityMarketplaceRequestModeDefault  InstallCapabilityMarketplaceRequestMode = "default"
+	InstallCapabilityMarketplaceRequestModeOptional InstallCapabilityMarketplaceRequestMode = "optional"
+)
+
+// Valid indicates whether the value is a known member of the InstallCapabilityMarketplaceRequestMode enum.
+func (e InstallCapabilityMarketplaceRequestMode) Valid() bool {
+	switch e {
+	case InstallCapabilityMarketplaceRequestModeDefault:
+		return true
+	case InstallCapabilityMarketplaceRequestModeOptional:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallCapabilityMarketplaceRequestScope.
+const (
+	InstallCapabilityMarketplaceRequestScopeProject InstallCapabilityMarketplaceRequestScope = "project"
+	InstallCapabilityMarketplaceRequestScopeTenant  InstallCapabilityMarketplaceRequestScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the InstallCapabilityMarketplaceRequestScope enum.
+func (e InstallCapabilityMarketplaceRequestScope) Valid() bool {
+	switch e {
+	case InstallCapabilityMarketplaceRequestScopeProject:
+		return true
+	case InstallCapabilityMarketplaceRequestScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallCapabilityMarketplaceResponseStatus.
+const (
+	InstallCapabilityMarketplaceResponseStatusActive        InstallCapabilityMarketplaceResponseStatus = "active"
+	InstallCapabilityMarketplaceResponseStatusPendingReview InstallCapabilityMarketplaceResponseStatus = "pending_review"
+)
+
+// Valid indicates whether the value is a known member of the InstallCapabilityMarketplaceResponseStatus enum.
+func (e InstallCapabilityMarketplaceResponseStatus) Valid() bool {
+	switch e {
+	case InstallCapabilityMarketplaceResponseStatusActive:
+		return true
+	case InstallCapabilityMarketplaceResponseStatusPendingReview:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceDesiredState.
 const (
 	InstanceDesiredStateHibernated InstanceDesiredState = "hibernated"
@@ -2643,6 +2790,27 @@ func (e LlmCostTotalCurrency) Valid() bool {
 	}
 }
 
+// Defines values for LlmRequestAttemptContentRouteSource.
+const (
+	LlmRequestAttemptContentRouteSourceDecisionModel LlmRequestAttemptContentRouteSource = "decision_model"
+	LlmRequestAttemptContentRouteSourceEmpty         LlmRequestAttemptContentRouteSource = ""
+	LlmRequestAttemptContentRouteSourceRule          LlmRequestAttemptContentRouteSource = "rule"
+)
+
+// Valid indicates whether the value is a known member of the LlmRequestAttemptContentRouteSource enum.
+func (e LlmRequestAttemptContentRouteSource) Valid() bool {
+	switch e {
+	case LlmRequestAttemptContentRouteSourceDecisionModel:
+		return true
+	case LlmRequestAttemptContentRouteSourceEmpty:
+		return true
+	case LlmRequestAttemptContentRouteSourceRule:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LlmUsageReportGroupBy.
 const (
 	LlmUsageReportGroupByDay        LlmUsageReportGroupBy = "day"
@@ -3120,6 +3288,24 @@ const (
 func (e ModelCatalogEntryDisabledReason) Valid() bool {
 	switch e {
 	case UpstreamMissing:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelCatalogEntryPriceSource.
+const (
+	ModelCatalogEntryPriceSourceCatalog ModelCatalogEntryPriceSource = "catalog"
+	ModelCatalogEntryPriceSourceManual  ModelCatalogEntryPriceSource = "manual"
+)
+
+// Valid indicates whether the value is a known member of the ModelCatalogEntryPriceSource enum.
+func (e ModelCatalogEntryPriceSource) Valid() bool {
+	switch e {
+	case ModelCatalogEntryPriceSourceCatalog:
+		return true
+	case ModelCatalogEntryPriceSourceManual:
 		return true
 	default:
 		return false
@@ -5400,6 +5586,45 @@ func (e ModelRouteDecisionModelProtocol) Valid() bool {
 	}
 }
 
+// Defines values for ModelRouteGroupManagedMode.
+const (
+	ModelRouteGroupManagedModeAuto   ModelRouteGroupManagedMode = "auto"
+	ModelRouteGroupManagedModeManual ModelRouteGroupManagedMode = "manual"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteGroupManagedMode enum.
+func (e ModelRouteGroupManagedMode) Valid() bool {
+	switch e {
+	case ModelRouteGroupManagedModeAuto:
+		return true
+	case ModelRouteGroupManagedModeManual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteGroupPiiMaskingOverride.
+const (
+	ModelRouteGroupPiiMaskingOverrideBypass  ModelRouteGroupPiiMaskingOverride = "bypass"
+	ModelRouteGroupPiiMaskingOverrideForceOn ModelRouteGroupPiiMaskingOverride = "force_on"
+	ModelRouteGroupPiiMaskingOverrideInherit ModelRouteGroupPiiMaskingOverride = "inherit"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteGroupPiiMaskingOverride enum.
+func (e ModelRouteGroupPiiMaskingOverride) Valid() bool {
+	switch e {
+	case ModelRouteGroupPiiMaskingOverrideBypass:
+		return true
+	case ModelRouteGroupPiiMaskingOverrideForceOn:
+		return true
+	case ModelRouteGroupPiiMaskingOverrideInherit:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelRouteGroupStatus.
 const (
 	ModelRouteGroupStatusDisabled  ModelRouteGroupStatus = "disabled"
@@ -5415,6 +5640,45 @@ func (e ModelRouteGroupStatus) Valid() bool {
 	case ModelRouteGroupStatusDraft:
 		return true
 	case ModelRouteGroupStatusPublished:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteGroupGlobalHealthItemManagedMode.
+const (
+	ModelRouteGroupGlobalHealthItemManagedModeAuto   ModelRouteGroupGlobalHealthItemManagedMode = "auto"
+	ModelRouteGroupGlobalHealthItemManagedModeManual ModelRouteGroupGlobalHealthItemManagedMode = "manual"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteGroupGlobalHealthItemManagedMode enum.
+func (e ModelRouteGroupGlobalHealthItemManagedMode) Valid() bool {
+	switch e {
+	case ModelRouteGroupGlobalHealthItemManagedModeAuto:
+		return true
+	case ModelRouteGroupGlobalHealthItemManagedModeManual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelRouteGroupGlobalHealthItemStatus.
+const (
+	ModelRouteGroupGlobalHealthItemStatusDisabled  ModelRouteGroupGlobalHealthItemStatus = "disabled"
+	ModelRouteGroupGlobalHealthItemStatusDraft     ModelRouteGroupGlobalHealthItemStatus = "draft"
+	ModelRouteGroupGlobalHealthItemStatusPublished ModelRouteGroupGlobalHealthItemStatus = "published"
+)
+
+// Valid indicates whether the value is a known member of the ModelRouteGroupGlobalHealthItemStatus enum.
+func (e ModelRouteGroupGlobalHealthItemStatus) Valid() bool {
+	switch e {
+	case ModelRouteGroupGlobalHealthItemStatusDisabled:
+		return true
+	case ModelRouteGroupGlobalHealthItemStatusDraft:
+		return true
+	case ModelRouteGroupGlobalHealthItemStatusPublished:
 		return true
 	default:
 		return false
@@ -6902,20 +7166,26 @@ func (e SandboxCheckWarnings) Valid() bool {
 
 // Defines values for SandboxDriverDriver.
 const (
+	SandboxDriverDriverCubesandbox SandboxDriverDriver = "cubesandbox"
 	SandboxDriverDriverDaytona     SandboxDriverDriver = "daytona"
 	SandboxDriverDriverE2b         SandboxDriverDriver = "e2b"
 	SandboxDriverDriverOpensandbox SandboxDriverDriver = "opensandbox"
+	SandboxDriverDriverSpace       SandboxDriverDriver = "space"
 	SandboxDriverDriverVercel      SandboxDriverDriver = "vercel"
 )
 
 // Valid indicates whether the value is a known member of the SandboxDriverDriver enum.
 func (e SandboxDriverDriver) Valid() bool {
 	switch e {
+	case SandboxDriverDriverCubesandbox:
+		return true
 	case SandboxDriverDriverDaytona:
 		return true
 	case SandboxDriverDriverE2b:
 		return true
 	case SandboxDriverDriverOpensandbox:
+		return true
+	case SandboxDriverDriverSpace:
 		return true
 	case SandboxDriverDriverVercel:
 		return true
@@ -6944,20 +7214,26 @@ func (e SandboxDriverHosting) Valid() bool {
 
 // Defines values for SandboxDriverSettingsHiddenDrivers.
 const (
+	SandboxDriverSettingsHiddenDriversCubesandbox SandboxDriverSettingsHiddenDrivers = "cubesandbox"
 	SandboxDriverSettingsHiddenDriversDaytona     SandboxDriverSettingsHiddenDrivers = "daytona"
 	SandboxDriverSettingsHiddenDriversE2b         SandboxDriverSettingsHiddenDrivers = "e2b"
 	SandboxDriverSettingsHiddenDriversOpensandbox SandboxDriverSettingsHiddenDrivers = "opensandbox"
+	SandboxDriverSettingsHiddenDriversSpace       SandboxDriverSettingsHiddenDrivers = "space"
 	SandboxDriverSettingsHiddenDriversVercel      SandboxDriverSettingsHiddenDrivers = "vercel"
 )
 
 // Valid indicates whether the value is a known member of the SandboxDriverSettingsHiddenDrivers enum.
 func (e SandboxDriverSettingsHiddenDrivers) Valid() bool {
 	switch e {
+	case SandboxDriverSettingsHiddenDriversCubesandbox:
+		return true
 	case SandboxDriverSettingsHiddenDriversDaytona:
 		return true
 	case SandboxDriverSettingsHiddenDriversE2b:
 		return true
 	case SandboxDriverSettingsHiddenDriversOpensandbox:
+		return true
+	case SandboxDriverSettingsHiddenDriversSpace:
 		return true
 	case SandboxDriverSettingsHiddenDriversVercel:
 		return true
@@ -7022,20 +7298,26 @@ func (e SandboxPlatformEntryMigration) Valid() bool {
 
 // Defines values for SandboxTargetConfigDriver.
 const (
+	SandboxTargetConfigDriverCubesandbox SandboxTargetConfigDriver = "cubesandbox"
 	SandboxTargetConfigDriverDaytona     SandboxTargetConfigDriver = "daytona"
 	SandboxTargetConfigDriverE2b         SandboxTargetConfigDriver = "e2b"
 	SandboxTargetConfigDriverOpensandbox SandboxTargetConfigDriver = "opensandbox"
+	SandboxTargetConfigDriverSpace       SandboxTargetConfigDriver = "space"
 	SandboxTargetConfigDriverVercel      SandboxTargetConfigDriver = "vercel"
 )
 
 // Valid indicates whether the value is a known member of the SandboxTargetConfigDriver enum.
 func (e SandboxTargetConfigDriver) Valid() bool {
 	switch e {
+	case SandboxTargetConfigDriverCubesandbox:
+		return true
 	case SandboxTargetConfigDriverDaytona:
 		return true
 	case SandboxTargetConfigDriverE2b:
 		return true
 	case SandboxTargetConfigDriverOpensandbox:
+		return true
+	case SandboxTargetConfigDriverSpace:
 		return true
 	case SandboxTargetConfigDriverVercel:
 		return true
@@ -7082,20 +7364,26 @@ func (e SandboxTargetConfigHosting) Valid() bool {
 
 // Defines values for SandboxTargetInputDriver.
 const (
+	SandboxTargetInputDriverCubesandbox SandboxTargetInputDriver = "cubesandbox"
 	SandboxTargetInputDriverDaytona     SandboxTargetInputDriver = "daytona"
 	SandboxTargetInputDriverE2b         SandboxTargetInputDriver = "e2b"
 	SandboxTargetInputDriverOpensandbox SandboxTargetInputDriver = "opensandbox"
+	SandboxTargetInputDriverSpace       SandboxTargetInputDriver = "space"
 	SandboxTargetInputDriverVercel      SandboxTargetInputDriver = "vercel"
 )
 
 // Valid indicates whether the value is a known member of the SandboxTargetInputDriver enum.
 func (e SandboxTargetInputDriver) Valid() bool {
 	switch e {
+	case SandboxTargetInputDriverCubesandbox:
+		return true
 	case SandboxTargetInputDriverDaytona:
 		return true
 	case SandboxTargetInputDriverE2b:
 		return true
 	case SandboxTargetInputDriverOpensandbox:
+		return true
+	case SandboxTargetInputDriverSpace:
 		return true
 	case SandboxTargetInputDriverVercel:
 		return true
@@ -7422,6 +7710,48 @@ func (e SignupResultStatus) Valid() bool {
 	case SignupResultStatusApproved:
 		return true
 	case SignupResultStatusPendingApproval:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SimulateContentRouteStageSource.
+const (
+	SimulateContentRouteStageSourceDecisionModel SimulateContentRouteStageSource = "decision_model"
+	SimulateContentRouteStageSourceEmpty         SimulateContentRouteStageSource = ""
+	SimulateContentRouteStageSourceRule          SimulateContentRouteStageSource = "rule"
+)
+
+// Valid indicates whether the value is a known member of the SimulateContentRouteStageSource enum.
+func (e SimulateContentRouteStageSource) Valid() bool {
+	switch e {
+	case SimulateContentRouteStageSourceDecisionModel:
+		return true
+	case SimulateContentRouteStageSourceEmpty:
+		return true
+	case SimulateContentRouteStageSourceRule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SimulatedRouteCandidatePromotedBy.
+const (
+	SimulatedRouteCandidatePromotedByContentRule  SimulatedRouteCandidatePromotedBy = "content_rule"
+	SimulatedRouteCandidatePromotedByEmpty        SimulatedRouteCandidatePromotedBy = ""
+	SimulatedRouteCandidatePromotedByPolicyPrefer SimulatedRouteCandidatePromotedBy = "policy_prefer"
+)
+
+// Valid indicates whether the value is a known member of the SimulatedRouteCandidatePromotedBy enum.
+func (e SimulatedRouteCandidatePromotedBy) Valid() bool {
+	switch e {
+	case SimulatedRouteCandidatePromotedByContentRule:
+		return true
+	case SimulatedRouteCandidatePromotedByEmpty:
+		return true
+	case SimulatedRouteCandidatePromotedByPolicyPrefer:
 		return true
 	default:
 		return false
@@ -8889,6 +9219,45 @@ func (e UpdateModelProviderRequestCredentialMode) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelRouteGroupRequestManagedMode.
+const (
+	UpdateModelRouteGroupRequestManagedModeAuto   UpdateModelRouteGroupRequestManagedMode = "auto"
+	UpdateModelRouteGroupRequestManagedModeManual UpdateModelRouteGroupRequestManagedMode = "manual"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelRouteGroupRequestManagedMode enum.
+func (e UpdateModelRouteGroupRequestManagedMode) Valid() bool {
+	switch e {
+	case UpdateModelRouteGroupRequestManagedModeAuto:
+		return true
+	case UpdateModelRouteGroupRequestManagedModeManual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateModelRouteGroupRequestPiiMaskingOverride.
+const (
+	UpdateModelRouteGroupRequestPiiMaskingOverrideBypass  UpdateModelRouteGroupRequestPiiMaskingOverride = "bypass"
+	UpdateModelRouteGroupRequestPiiMaskingOverrideForceOn UpdateModelRouteGroupRequestPiiMaskingOverride = "force_on"
+	UpdateModelRouteGroupRequestPiiMaskingOverrideInherit UpdateModelRouteGroupRequestPiiMaskingOverride = "inherit"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelRouteGroupRequestPiiMaskingOverride enum.
+func (e UpdateModelRouteGroupRequestPiiMaskingOverride) Valid() bool {
+	switch e {
+	case UpdateModelRouteGroupRequestPiiMaskingOverrideBypass:
+		return true
+	case UpdateModelRouteGroupRequestPiiMaskingOverrideForceOn:
+		return true
+	case UpdateModelRouteGroupRequestPiiMaskingOverrideInherit:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelRouteGroupRequestStatus.
 const (
 	UpdateModelRouteGroupRequestStatusDisabled  UpdateModelRouteGroupRequestStatus = "disabled"
@@ -8930,20 +9299,26 @@ func (e UpdateProjectMemberRequestRole) Valid() bool {
 
 // Defines values for UpdateSandboxTargetRequestDriver.
 const (
+	UpdateSandboxTargetRequestDriverCubesandbox UpdateSandboxTargetRequestDriver = "cubesandbox"
 	UpdateSandboxTargetRequestDriverDaytona     UpdateSandboxTargetRequestDriver = "daytona"
 	UpdateSandboxTargetRequestDriverE2b         UpdateSandboxTargetRequestDriver = "e2b"
 	UpdateSandboxTargetRequestDriverOpensandbox UpdateSandboxTargetRequestDriver = "opensandbox"
+	UpdateSandboxTargetRequestDriverSpace       UpdateSandboxTargetRequestDriver = "space"
 	UpdateSandboxTargetRequestDriverVercel      UpdateSandboxTargetRequestDriver = "vercel"
 )
 
 // Valid indicates whether the value is a known member of the UpdateSandboxTargetRequestDriver enum.
 func (e UpdateSandboxTargetRequestDriver) Valid() bool {
 	switch e {
+	case UpdateSandboxTargetRequestDriverCubesandbox:
+		return true
 	case UpdateSandboxTargetRequestDriverDaytona:
 		return true
 	case UpdateSandboxTargetRequestDriverE2b:
 		return true
 	case UpdateSandboxTargetRequestDriverOpensandbox:
+		return true
+	case UpdateSandboxTargetRequestDriverSpace:
 		return true
 	case UpdateSandboxTargetRequestDriverVercel:
 		return true
@@ -10518,6 +10893,91 @@ type CapabilityEgressList struct {
 	Items []CapabilityEgress `json:"items"`
 }
 
+// CapabilityMarketplaceBindingInput defines model for CapabilityMarketplaceBindingInput.
+type CapabilityMarketplaceBindingInput struct {
+	Name     string  `json:"name"`
+	SecretId *string `json:"secret_id,omitempty"`
+	Value    *string `json:"value,omitempty"`
+}
+
+// CapabilityMarketplaceCounts defines model for CapabilityMarketplaceCounts.
+type CapabilityMarketplaceCounts struct {
+	Mcp    int `json:"mcp"`
+	Plugin int `json:"plugin"`
+	Skill  int `json:"skill"`
+}
+
+// CapabilityMarketplaceGitSource defines model for CapabilityMarketplaceGitSource.
+type CapabilityMarketplaceGitSource struct {
+	Commit *string `json:"commit,omitempty"`
+	Path   *string `json:"path,omitempty"`
+	Ref    *string `json:"ref,omitempty"`
+	Repo   *string `json:"repo,omitempty"`
+	Url    string  `json:"url"`
+}
+
+// CapabilityMarketplaceItem defines model for CapabilityMarketplaceItem.
+type CapabilityMarketplaceItem struct {
+	Author        *string                         `json:"author,omitempty"`
+	Category      *string                         `json:"category,omitempty"`
+	Description   string                          `json:"description"`
+	Git           *CapabilityMarketplaceGitSource `json:"git,omitempty"`
+	HomepageUrl   *string                         `json:"homepage_url,omitempty"`
+	Id            string                          `json:"id"`
+	Installed     bool                            `json:"installed"`
+	InstalledId   *string                         `json:"installed_id,omitempty"`
+	Installs      *int                            `json:"installs,omitempty"`
+	Kind          CapabilityType                  `json:"kind"`
+	McpRemote     *CapabilityMarketplaceMcpRemote `json:"mcp_remote,omitempty"`
+	McpStdio      *CapabilityMarketplaceMcpStdio  `json:"mcp_stdio,omitempty"`
+	RepositoryUrl *string                         `json:"repository_url,omitempty"`
+	SkillId       *string                         `json:"skill_id,omitempty"`
+	Stars         *int                            `json:"stars,omitempty"`
+	SuggestedName string                          `json:"suggested_name"`
+	Title         string                          `json:"title"`
+}
+
+// CapabilityMarketplaceList defines model for CapabilityMarketplaceList.
+type CapabilityMarketplaceList struct {
+	Categories    []string                    `json:"categories"`
+	Counts        CapabilityMarketplaceCounts `json:"counts"`
+	Items         []CapabilityMarketplaceItem `json:"items"`
+	NextPageToken *string                     `json:"next_page_token,omitempty"`
+	Total         int                         `json:"total"`
+}
+
+// CapabilityMarketplaceMcpRemote defines model for CapabilityMarketplaceMcpRemote.
+type CapabilityMarketplaceMcpRemote struct {
+	Headers   *[]CapabilityMarketplaceParam           `json:"headers,omitempty"`
+	Transport CapabilityMarketplaceMcpRemoteTransport `json:"transport"`
+	Url       string                                  `json:"url"`
+}
+
+// CapabilityMarketplaceMcpRemoteTransport defines model for CapabilityMarketplaceMcpRemote.Transport.
+type CapabilityMarketplaceMcpRemoteTransport string
+
+// CapabilityMarketplaceMcpStdio defines model for CapabilityMarketplaceMcpStdio.
+type CapabilityMarketplaceMcpStdio struct {
+	Args         *[]string                                 `json:"args,omitempty"`
+	Command      string                                    `json:"command"`
+	Env          *[]CapabilityMarketplaceParam             `json:"env,omitempty"`
+	Package      string                                    `json:"package"`
+	RegistryType CapabilityMarketplaceMcpStdioRegistryType `json:"registry_type"`
+}
+
+// CapabilityMarketplaceMcpStdioRegistryType defines model for CapabilityMarketplaceMcpStdio.RegistryType.
+type CapabilityMarketplaceMcpStdioRegistryType string
+
+// CapabilityMarketplaceParam defines model for CapabilityMarketplaceParam.
+type CapabilityMarketplaceParam struct {
+	DefaultValue *string `json:"default_value,omitempty"`
+	Description  *string `json:"description,omitempty"`
+	Name         string  `json:"name"`
+	Prefix       *string `json:"prefix,omitempty"`
+	Required     bool    `json:"required"`
+	Secret       bool    `json:"secret"`
+}
+
 // CapabilityMode 下发方式：default 默认启用；optional 可选
 type CapabilityMode string
 
@@ -10528,6 +10988,14 @@ type CapabilityType string
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"current_password"`
 	NewPassword     string `json:"new_password"`
+}
+
+// CheckSandboxDriverRequest defines model for CheckSandboxDriverRequest.
+type CheckSandboxDriverRequest struct {
+	Credential SandboxCredentialInput `json:"credential"`
+
+	// Sandbox `type=sandbox` 时必填（需求文档 §8.8.3）。可在 `createTarget` 中配合 `sandbox_credential` 一次完成校验并接入，也可省略凭据稍后经 `setTargetSandboxCredential` 填写；无未清除实例时支持经 `updateTarget` 修改驱动、托管方式与端点（变更目的地会自动清空原凭据）。
+	Sandbox SandboxTargetInput `json:"sandbox"`
 }
 
 // ClusterInfo K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
@@ -10863,6 +11331,9 @@ type CreateModelGatewayProviderRequest struct {
 	// Conversion 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
 	Conversion *CreateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
 
+	// CountFree 标记为免费/包月套餐（有效单价按 0 计算）；省略时新建为 false、修改时不变
+	CountFree *bool `json:"count_free,omitempty"`
+
 	// DedicatedAttestation 申请 `dedicated` 时租户管理员输入的连接名，确认该后端只服务本租户（记录确认人与时间）。新申请 dedicated，或 dedicated 连接修改推理 /
 	// 管理地址时必填且须与连接名相同（否则 `INVALID_ARGUMENT`）；离开 dedicated 时确认被清除。
 	DedicatedAttestation *string `json:"dedicated_attestation,omitempty"`
@@ -10909,6 +11380,9 @@ type CreateModelGatewayProviderRequest struct {
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	NotifyEmail *bool                                      `json:"notify_email,omitempty"`
 	PluginKey   CreateModelGatewayProviderRequestPluginKey `json:"plugin_key"`
+
+	// PriceRate 供应商价格倍率（0–100，默认 1）；省略时新建为 1、修改时不变
+	PriceRate *float64 `json:"price_rate,omitempty"`
 
 	// ReconcileQuotaPerUnit 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变
 	ReconcileQuotaPerUnit *bool `json:"reconcile_quota_per_unit,omitempty"`
@@ -11000,14 +11474,15 @@ type CreateModelRouteGroupRequest struct {
 	AllowedProjectIds *[]string               `json:"allowed_project_ids,omitempty"`
 
 	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
-	ContentRouting       *ModelRouteContentRouting `json:"content_routing,omitempty"`
-	Description          *string                   `json:"description,omitempty"`
-	FirstTokenTimeoutSec *int32                    `json:"first_token_timeout_sec,omitempty"`
-	ManualMemberRef      *string                   `json:"manual_member_ref,omitempty"`
-	Members              *[]ModelRouteMemberInput  `json:"members,omitempty"`
-	ModelSlug            string                    `json:"model_slug"`
-	Name                 string                    `json:"name"`
-	PatienceSec          *int32                    `json:"patience_sec,omitempty"`
+	ContentRouting       *ModelRouteContentRouting                       `json:"content_routing,omitempty"`
+	Description          *string                                         `json:"description,omitempty"`
+	FirstTokenTimeoutSec *int32                                          `json:"first_token_timeout_sec,omitempty"`
+	ManualMemberRef      *string                                         `json:"manual_member_ref,omitempty"`
+	Members              *[]ModelRouteMemberInput                        `json:"members,omitempty"`
+	ModelSlug            string                                          `json:"model_slug"`
+	Name                 string                                          `json:"name"`
+	PatienceSec          *int32                                          `json:"patience_sec,omitempty"`
+	PiiMaskingOverride   *CreateModelRouteGroupRequestPiiMaskingOverride `json:"pii_masking_override,omitempty"`
 
 	// Publish 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124）
 	Publish *bool `json:"publish,omitempty"`
@@ -11030,13 +11505,27 @@ type CreateModelRouteGroupRequest struct {
 	Strategy *ModelRouteStrategy `json:"strategy,omitempty"`
 }
 
+// CreateModelRouteGroupRequestPiiMaskingOverride defines model for CreateModelRouteGroupRequest.PiiMaskingOverride.
+type CreateModelRouteGroupRequestPiiMaskingOverride string
+
 // CreateModelVirtualKeyRequest defines model for CreateModelVirtualKeyRequest.
 type CreateModelVirtualKeyRequest struct {
-	InstanceId    *string   `json:"instance_id,omitempty"`
-	ModelPatterns *[]string `json:"model_patterns,omitempty"`
-	Name          *string   `json:"name,omitempty"`
-	ProjectId     string    `json:"project_id"`
-	RouteGroupIds *[]string `json:"route_group_ids,omitempty"`
+	// BudgetTokensDaily 可选每日 Token 上限（网关按约 15 秒副本缓存叠加本地增量执行）
+	BudgetTokensDaily *int64 `json:"budget_tokens_daily,omitempty"`
+
+	// BudgetUsdDaily 可选每日 USD 预算上限（最小 0.0001；网关按约 15 秒副本缓存叠加本地增量执行）
+	BudgetUsdDaily *float64 `json:"budget_usd_daily,omitempty"`
+
+	// BudgetUsdMonthly 可选每月 USD 预算上限（最小 0.0001；网关按约 15 秒副本缓存叠加本地增量执行）
+	BudgetUsdMonthly *float64 `json:"budget_usd_monthly,omitempty"`
+	InstanceId       *string  `json:"instance_id,omitempty"`
+
+	// MaxConcurrency 可选单 Gateway 副本最大在途并发请求数（每副本内存独立计数）
+	MaxConcurrency *int32    `json:"max_concurrency,omitempty"`
+	ModelPatterns  *[]string `json:"model_patterns,omitempty"`
+	Name           *string   `json:"name,omitempty"`
+	ProjectId      string    `json:"project_id"`
+	RouteGroupIds  *[]string `json:"route_group_ids,omitempty"`
 
 	// TtlDays 有效期（天）；省略时为 30 天与策略上限中的较小者
 	TtlDays *int `json:"ttl_days,omitempty"`
@@ -11161,6 +11650,9 @@ type CreateTargetRequest struct {
 	// AccessMode 省略时为 `agent`。`api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
 	AccessMode *CreateTargetRequestAccessMode `json:"access_mode,omitempty"`
 
+	// K8sCredential 可选（仅 `type=kubernetes` 且 `access_mode=api`）。传入时先实时校验集群连通性与最小 RBAC 权限，未通过返回 `400 INVALID_ARGUMENT`（`details.check` 为 `K8sCredentialCheck`）且不创建目标；通过后在同一事务内原子写入目标与加密凭据。省略时沿用先创建目标再调用 `setTargetK8sCredential` 的两步流程。
+	K8sCredential *K8sCredentialInput `json:"k8s_credential,omitempty"`
+
 	// Labels 键 1–63 个字符且不含空白，值最多 255 个字符
 	Labels *map[string]string `json:"labels,omitempty"`
 
@@ -11168,9 +11660,15 @@ type CreateTargetRequest struct {
 	MinSandboxLevel *CreateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
 	Name            string                              `json:"name"`
 
-	// Sandbox `type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key 另行填写（`setTargetSandboxCredential`）。
-	Sandbox *SandboxTargetInput     `json:"sandbox,omitempty"`
-	Type    CreateTargetRequestType `json:"type"`
+	// Sandbox `type=sandbox` 时必填（需求文档 §8.8.3）。可在 `createTarget` 中配合 `sandbox_credential` 一次完成校验并接入，也可省略凭据稍后经 `setTargetSandboxCredential` 填写；无未清除实例时支持经 `updateTarget` 修改驱动、托管方式与端点（变更目的地会自动清空原凭据）。
+	Sandbox *SandboxTargetInput `json:"sandbox,omitempty"`
+
+	// SandboxCredential 可选（仅 `type=sandbox`）。传入时先实时校验连接与授权，未通过返回 `400 INVALID_ARGUMENT`（`details.check` 为 `SandboxCheck`）且不创建目标；通过后在同一事务内原子写入目标、配置、加密凭据与检查结果并异步预热模板。省略时沿用先创建目标再调用 `setTargetSandboxCredential` 的两步流程。
+	SandboxCredential *SandboxCredentialInput `json:"sandbox_credential,omitempty"`
+	Type              CreateTargetRequestType `json:"type"`
+
+	// Visibility 可选，省略时默认全租户共享（`mode=tenant`）。`mode=projects` 时在创建同一事务内原子写入项目可见范围；平台资源池目标不支持。
+	Visibility *SetTargetVisibilityRequest `json:"visibility,omitempty"`
 }
 
 // CreateTargetRequestAccessMode 省略时为 `agent`。`api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
@@ -11243,7 +11741,15 @@ type CreatedApiTokenScopes string
 
 // CreatedModelVirtualKey defines model for CreatedModelVirtualKey.
 type CreatedModelVirtualKey struct {
-	CreatedAt time.Time `json:"created_at"`
+	// BudgetTokensDaily 每日 Token 上限；省略表示不限（与每日预算共用约 15 秒副本缓存刷新语义）。
+	BudgetTokensDaily *int64 `json:"budget_tokens_daily,omitempty"`
+
+	// BudgetUsdDaily 每日 USD 预算上限；省略表示不限。网关按约 15 秒周期从用量账本刷新并在单副本内存叠加本副本增量，多副本并发下允许短暂软超限。
+	BudgetUsdDaily *float64 `json:"budget_usd_daily,omitempty"`
+
+	// BudgetUsdMonthly 每月 USD 预算上限；省略表示不限（与每日预算共用约 15 秒副本缓存刷新语义）。
+	BudgetUsdMonthly *float64  `json:"budget_usd_monthly,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
 
 	// Endpoints 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
 	Endpoints *ModelGatewayEndpoints `json:"endpoints,omitempty"`
@@ -11261,6 +11767,9 @@ type CreatedModelVirtualKey struct {
 	// LastUsedAt 最近一次认证通过的时间（异步写入，约每分钟最多更新一次）
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 
+	// MaxConcurrency 单 Gateway 副本的最大在途并发数（内存计数，多副本部署时按副本独立限流）；省略表示不限
+	MaxConcurrency *int32 `json:"max_concurrency,omitempty"`
+
 	// ModelPatterns 允许的模型名模式（`path.Match` 语法）；空为不限制
 	ModelPatterns []string                             `json:"model_patterns"`
 	Name          string                               `json:"name"`
@@ -11275,8 +11784,17 @@ type CreatedModelVirtualKey struct {
 	Status        CreatedModelVirtualKeyStatus `json:"status"`
 
 	// Token 令牌 `ogvk.<id>.<secret>`（只在签发与轮换的响应中返回一次）
-	Token     string  `json:"token"`
-	UserEmail *string `json:"user_email,omitempty"`
+	Token string `json:"token"`
+
+	// UsageTokensDaily 当前 UTC 日已消耗 Token 数
+	UsageTokensDaily *int64 `json:"usage_tokens_daily,omitempty"`
+
+	// UsageUsdDaily 当前 UTC 日已消耗 USD（估算）
+	UsageUsdDaily *float64 `json:"usage_usd_daily,omitempty"`
+
+	// UsageUsdMonthly 当前 UTC 月已消耗 USD（估算）
+	UsageUsdMonthly *float64 `json:"usage_usd_monthly,omitempty"`
+	UserEmail       *string  `json:"user_email,omitempty"`
 
 	// UserId 所属成员或服务账号（`sa_`）
 	UserId   string  `json:"user_id"`
@@ -12165,6 +12683,43 @@ type ImagePolicySwitchesBlockedRuntimeAction string
 // ImagePolicySwitchesVerificationMode defines model for ImagePolicySwitches.VerificationMode.
 type ImagePolicySwitchesVerificationMode string
 
+// InstallCapabilityMarketplaceRequest defines model for InstallCapabilityMarketplaceRequest.
+type InstallCapabilityMarketplaceRequest struct {
+	Bindings     *[]CapabilityMarketplaceBindingInput             `json:"bindings,omitempty"`
+	DeliveryMode *InstallCapabilityMarketplaceRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Id           string                                           `json:"id"`
+	McpTransport *InstallCapabilityMarketplaceRequestMcpTransport `json:"mcp_transport,omitempty"`
+	Mode         *InstallCapabilityMarketplaceRequestMode         `json:"mode,omitempty"`
+	Name         *string                                          `json:"name,omitempty"`
+	ProjectId    *string                                          `json:"project_id,omitempty"`
+	Scope        *InstallCapabilityMarketplaceRequestScope        `json:"scope,omitempty"`
+}
+
+// InstallCapabilityMarketplaceRequestDeliveryMode defines model for InstallCapabilityMarketplaceRequest.DeliveryMode.
+type InstallCapabilityMarketplaceRequestDeliveryMode string
+
+// InstallCapabilityMarketplaceRequestMcpTransport defines model for InstallCapabilityMarketplaceRequest.McpTransport.
+type InstallCapabilityMarketplaceRequestMcpTransport string
+
+// InstallCapabilityMarketplaceRequestMode defines model for InstallCapabilityMarketplaceRequest.Mode.
+type InstallCapabilityMarketplaceRequestMode string
+
+// InstallCapabilityMarketplaceRequestScope defines model for InstallCapabilityMarketplaceRequest.Scope.
+type InstallCapabilityMarketplaceRequestScope string
+
+// InstallCapabilityMarketplaceResponse defines model for InstallCapabilityMarketplaceResponse.
+type InstallCapabilityMarketplaceResponse struct {
+	Kind             CapabilityType                             `json:"kind"`
+	Name             string                                     `json:"name"`
+	ResourceId       string                                     `json:"resource_id"`
+	Status           InstallCapabilityMarketplaceResponseStatus `json:"status"`
+	UncoveredDomains *[]string                                  `json:"uncovered_domains,omitempty"`
+	VersionId        *string                                    `json:"version_id,omitempty"`
+}
+
+// InstallCapabilityMarketplaceResponseStatus defines model for InstallCapabilityMarketplaceResponse.Status.
+type InstallCapabilityMarketplaceResponseStatus string
+
 // Instance defines model for Instance.
 type Instance struct {
 	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
@@ -12957,6 +13512,41 @@ type LlmFailoverUsage struct {
 	WebSearchRequests *int64 `json:"web_search_requests,omitempty"`
 }
 
+// LlmRequestAttempt defines model for LlmRequestAttempt.
+type LlmRequestAttempt struct {
+	AccountId          *string                              `json:"account_id,omitempty"`
+	AccountLabel       *string                              `json:"account_label,omitempty"`
+	AttemptId          string                               `json:"attempt_id"`
+	AttemptNo          int32                                `json:"attempt_no"`
+	BackendTraceId     *string                              `json:"backend_trace_id,omitempty"`
+	ContentRouteSource *LlmRequestAttemptContentRouteSource `json:"content_route_source,omitempty"`
+	Continuation       bool                                 `json:"continuation"`
+	ErrorClass         *string                              `json:"error_class,omitempty"`
+	FinishedAt         *time.Time                           `json:"finished_at,omitempty"`
+	FirstByteMs        *int64                               `json:"first_byte_ms,omitempty"`
+	LatencyMs          *int64                               `json:"latency_ms,omitempty"`
+	MatchedPolicyIds   []string                             `json:"matched_policy_ids"`
+	ProviderId         string                               `json:"provider_id"`
+	ProviderName       *string                              `json:"provider_name,omitempty"`
+	RequestedModel     string                               `json:"requested_model"`
+	RevisionId         string                               `json:"revision_id"`
+	RouteGroupId       string                               `json:"route_group_id"`
+	RouteGroupName     *string                              `json:"route_group_name,omitempty"`
+	StartedAt          time.Time                            `json:"started_at"`
+	Status             string                               `json:"status"`
+	StatusCode         *int32                               `json:"status_code,omitempty"`
+	Wrote              bool                                 `json:"wrote"`
+}
+
+// LlmRequestAttemptContentRouteSource defines model for LlmRequestAttempt.ContentRouteSource.
+type LlmRequestAttemptContentRouteSource string
+
+// LlmRequestAttemptsResponse defines model for LlmRequestAttemptsResponse.
+type LlmRequestAttemptsResponse struct {
+	Items     []LlmRequestAttempt `json:"items"`
+	RequestId string              `json:"request_id"`
+}
+
 // LlmUsageCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 type LlmUsageCost struct {
 	Estimated []LlmCostTotal `json:"estimated"`
@@ -13371,15 +13961,21 @@ type ModelCatalogEntry struct {
 
 	// Price 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
 	// 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
-	Price      *ModelPrice                  `json:"price,omitempty"`
-	Protocols  []ModelCatalogEntryProtocols `json:"protocols"`
-	ProviderId string                       `json:"provider_id"`
-	Source     ModelCatalogEntrySource      `json:"source"`
-	UpdatedAt  time.Time                    `json:"updated_at"`
+	Price *ModelPrice `json:"price,omitempty"`
+
+	// PriceSource 价格来源：`catalog` 表示由离线 models.dev 自动补全，`manual` 表示管理员手动填写或清除
+	PriceSource *ModelCatalogEntryPriceSource `json:"price_source,omitempty"`
+	Protocols   []ModelCatalogEntryProtocols  `json:"protocols"`
+	ProviderId  string                        `json:"provider_id"`
+	Source      ModelCatalogEntrySource       `json:"source"`
+	UpdatedAt   time.Time                     `json:"updated_at"`
 }
 
 // ModelCatalogEntryDisabledReason 停用原因：`upstream_missing` 表示模型同步发现上游已没有该模型而自动停用（管理员启用时清除）；手工停用或启用时省略
 type ModelCatalogEntryDisabledReason string
+
+// ModelCatalogEntryPriceSource 价格来源：`catalog` 表示由离线 models.dev 自动补全，`manual` 表示管理员手动填写或清除
+type ModelCatalogEntryPriceSource string
 
 // ModelCatalogEntryProtocols defines model for ModelCatalogEntry.Protocols.
 type ModelCatalogEntryProtocols string
@@ -13689,6 +14285,19 @@ type ModelGatewayBackendUsageUnit string
 // ModelGatewayBackendUsageWarnings defines model for ModelGatewayBackendUsage.Warnings.
 type ModelGatewayBackendUsageWarnings string
 
+// ModelGatewayCatalogMetadataResponse defines model for ModelGatewayCatalogMetadataResponse.
+type ModelGatewayCatalogMetadataResponse struct {
+	ContextTokens *int64  `json:"context_tokens,omitempty"`
+	DisplayName   *string `json:"display_name,omitempty"`
+	Found         bool    `json:"found"`
+	ModelId       *string `json:"model_id,omitempty"`
+
+	// Price 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
+	// 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
+	Price      *ModelPrice `json:"price,omitempty"`
+	ProviderId *string     `json:"provider_id,omitempty"`
+}
+
 // ModelGatewayConnectionTestResult 连接测试结果（只有分类与耗时，不含上游正文、地址与凭据）。
 type ModelGatewayConnectionTestResult struct {
 	CheckedAt time.Time `json:"checked_at"`
@@ -13709,6 +14318,13 @@ type ModelGatewayConnectionTestResult struct {
 // 未通过、`disabled` 连接已停用、`no_credential` 没有可用凭据（自有供应商没有启用的账户）、`no_address` 没有可用的上游地址、
 // `plugin_unavailable` Gateway 没有注册该插件、`internal` Gateway 内部错误。
 type ModelGatewayConnectionTestResultErrorClass string
+
+// ModelGatewayDefaultModels 按 Agent 协议指定的默认模型名（model_slug），实例模型列表会将命中的模型置顶为默认模型；空串表示清除覆盖
+type ModelGatewayDefaultModels struct {
+	Acp        *string `json:"acp,omitempty"`
+	ClaudeCode *string `json:"claude_code,omitempty"`
+	Codex      *string `json:"codex,omitempty"`
+}
 
 // ModelGatewayEndpoints 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
 type ModelGatewayEndpoints struct {
@@ -13914,6 +14530,30 @@ type ModelGatewayPeakWindow struct {
 	End      string  `json:"end"`
 	Start    string  `json:"start"`
 	Timezone *string `json:"timezone,omitempty"`
+}
+
+// ModelGatewayPiiConfig 租户级纯内存 PII 脱敏细粒度配置（零正则；自定义词与白名单词均为字面精确匹配）
+type ModelGatewayPiiConfig struct {
+	AllowlistTerms *[]string `json:"allowlist_terms,omitempty"`
+
+	// CreditCards 银行卡号（Luhn 校验）脱敏（省略时默认 true）
+	CreditCards *bool     `json:"credit_cards,omitempty"`
+	CustomTerms *[]string `json:"custom_terms,omitempty"`
+
+	// Emails 邮箱脱敏（省略时默认 true）
+	Emails *bool `json:"emails,omitempty"`
+
+	// Ips IPv4/IPv6 地址脱敏（省略时默认 false，避免误伤版本号/内网调试地址）
+	Ips *bool `json:"ips,omitempty"`
+
+	// NationalIds 身份证/SSN 脱敏（省略时默认 true）
+	NationalIds *bool `json:"national_ids,omitempty"`
+
+	// Phones 手机号脱敏（省略时默认 true）
+	Phones *bool `json:"phones,omitempty"`
+
+	// Secrets API Key 与 Bearer/Token 密钥脱敏（省略时默认 true）
+	Secrets *bool `json:"secrets,omitempty"`
 }
 
 // ModelGatewayPlatformPlugin 插件的平台视图（超级管理员）。
@@ -14261,7 +14901,10 @@ type ModelGatewayProvider struct {
 
 	// Conversion 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
 	Conversion ModelGatewayProviderConversion `json:"conversion"`
-	CreatedAt  time.Time                      `json:"created_at"`
+
+	// CountFree 标记该供应商为免费/包月套餐（默认 `false`；有效价格按 0 计算，优先命中 free_first / free_cheapest 路由且后续估算费用记为 0）
+	CountFree *bool     `json:"count_free,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 
 	// DedicatedAttestedAt 租户管理员确认该后端只服务本租户（`dedicated`）的时间；没有确认时省略
 	DedicatedAttestedAt *time.Time `json:"dedicated_attested_at,omitempty"`
@@ -14333,8 +14976,11 @@ type ModelGatewayProvider struct {
 	PluginKey ModelGatewayProviderPluginKey `json:"plugin_key"`
 
 	// PluginVersion 插件版本；插件目录接入前为空
-	PluginVersion string                           `json:"plugin_version"`
-	ProviderKind  ModelGatewayProviderProviderKind `json:"provider_kind"`
+	PluginVersion string `json:"plugin_version"`
+
+	// PriceRate 供应商价格倍率（默认 `1`，`0.5` 表示五折）；作用于 cheapest 路由排序与后续请求的目录估算费用，不追溯历史账单
+	PriceRate    *float64                         `json:"price_rate,omitempty"`
+	ProviderKind ModelGatewayProviderProviderKind `json:"provider_kind"`
 
 	// ReconcileQuotaPerUnit 对账时比较费用（第 179 项，只用于 New API，默认 `false`）：按后端报告的 QuotaPerUnit（每美元的额度点数，`GET /api/status`）把额度点数
 	// 换算为美元，与 OpenGent 的目录估算按 1% 规则比较；后端没有报告可用的 QuotaPerUnit 时报告注明 `quota_per_unit_unavailable` 并跳过费用比较。
@@ -15093,6 +15739,9 @@ type ModelRouteGroup struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
 	AllowedProjectIds []string `json:"allowed_project_ids"`
 
+	// AutoModelKey 自动编组对应的标准化模型标识（`SameModel`）；手工组为空
+	AutoModelKey *string `json:"auto_model_key,omitempty"`
+
 	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
 	ContentRouting *ModelRouteContentRouting `json:"content_routing,omitempty"`
 	CreatedAt      time.Time                 `json:"created_at"`
@@ -15108,6 +15757,9 @@ type ModelRouteGroup struct {
 	HasUnpublishedChanges *bool  `json:"has_unpublished_changes,omitempty"`
 	Id                    string `json:"id"`
 
+	// ManagedMode 路由组维护模式：`manual`（手工维护，不被自动编组覆盖）或 `auto`（由自动编组维护，手工编辑后自动转为 `manual`）
+	ManagedMode *ModelRouteGroupManagedMode `json:"managed_mode,omitempty"`
+
 	// ManualMemberRef `manual` 模式下选中的成员 ID（`mrm_...`）
 	ManualMemberRef *string `json:"manual_member_ref,omitempty"`
 
@@ -15119,8 +15771,11 @@ type ModelRouteGroup struct {
 	Name      string `json:"name"`
 
 	// PatienceSec 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124）
-	PatienceSec *int32     `json:"patience_sec,omitempty"`
-	PublishedAt *time.Time `json:"published_at,omitempty"`
+	PatienceSec *int32 `json:"patience_sec,omitempty"`
+
+	// PiiMaskingOverride 路由组级 PII 脱敏覆盖（`inherit` 继承租户默认、`force_on` 强制开启、`bypass` 跳过脱敏；策略 `require_pii_redaction` 优先级始终最高）
+	PiiMaskingOverride *ModelRouteGroupPiiMaskingOverride `json:"pii_masking_override,omitempty"`
+	PublishedAt        *time.Time                         `json:"published_at,omitempty"`
 
 	// PublishedDraftVersion 最近一次发布对应的草稿版本；未发布时省略
 	PublishedDraftVersion *int64 `json:"published_draft_version,omitempty"`
@@ -15148,8 +15803,53 @@ type ModelRouteGroup struct {
 	UpdatedAt time.Time          `json:"updated_at"`
 }
 
+// ModelRouteGroupManagedMode 路由组维护模式：`manual`（手工维护，不被自动编组覆盖）或 `auto`（由自动编组维护，手工编辑后自动转为 `manual`）
+type ModelRouteGroupManagedMode string
+
+// ModelRouteGroupPiiMaskingOverride 路由组级 PII 脱敏覆盖（`inherit` 继承租户默认、`force_on` 强制开启、`bypass` 跳过脱敏；策略 `require_pii_redaction` 优先级始终最高）
+type ModelRouteGroupPiiMaskingOverride string
+
 // ModelRouteGroupStatus defines model for ModelRouteGroup.Status.
 type ModelRouteGroupStatus string
+
+// ModelRouteGroupGlobalHealthItem defines model for ModelRouteGroupGlobalHealthItem.
+type ModelRouteGroupGlobalHealthItem struct {
+	// Health 路由组实时健康快照（D-125）。
+	Health       ModelRouteGroupHealth                       `json:"health"`
+	ManagedMode  *ModelRouteGroupGlobalHealthItemManagedMode `json:"managed_mode,omitempty"`
+	ModelSlug    string                                      `json:"model_slug"`
+	Name         string                                      `json:"name"`
+	RouteGroupId string                                      `json:"route_group_id"`
+	Status       ModelRouteGroupGlobalHealthItemStatus       `json:"status"`
+
+	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// - `order`：按顺序依次尝试
+	// - `weighted`：按成员权重平滑加权轮转
+	// - `rotate`：轮询，每个新回合轮换到下一候选
+	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+	// - `cheapest`：最便宜优先（按目录价格排序）
+	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_cheapest`：免费优先，再按最便宜
+	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+	// - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+	Strategy ModelRouteStrategy `json:"strategy"`
+}
+
+// ModelRouteGroupGlobalHealthItemManagedMode defines model for ModelRouteGroupGlobalHealthItem.ManagedMode.
+type ModelRouteGroupGlobalHealthItemManagedMode string
+
+// ModelRouteGroupGlobalHealthItemStatus defines model for ModelRouteGroupGlobalHealthItem.Status.
+type ModelRouteGroupGlobalHealthItemStatus string
+
+// ModelRouteGroupGlobalHealthList defines model for ModelRouteGroupGlobalHealthList.
+type ModelRouteGroupGlobalHealthList struct {
+	CheckedAt         time.Time                         `json:"checked_at"`
+	GatewayInstanceId *string                           `json:"gateway_instance_id,omitempty"`
+	GatewayReachable  bool                              `json:"gateway_reachable"`
+	Items             []ModelRouteGroupGlobalHealthItem `json:"items"`
+}
 
 // ModelRouteGroupHealth 路由组实时健康快照（D-125）。
 type ModelRouteGroupHealth struct {
@@ -15350,8 +16050,16 @@ type ModelRouteStrategy string
 
 // ModelVirtualKey 模型网关虚拟 Key（P1）。不含令牌与哈希。
 type ModelVirtualKey struct {
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	// BudgetTokensDaily 每日 Token 上限；省略表示不限（与每日预算共用约 15 秒副本缓存刷新语义）。
+	BudgetTokensDaily *int64 `json:"budget_tokens_daily,omitempty"`
+
+	// BudgetUsdDaily 每日 USD 预算上限；省略表示不限。网关按约 15 秒周期从用量账本刷新并在单副本内存叠加本副本增量，多副本并发下允许短暂软超限。
+	BudgetUsdDaily *float64 `json:"budget_usd_daily,omitempty"`
+
+	// BudgetUsdMonthly 每月 USD 预算上限；省略表示不限（与每日预算共用约 15 秒副本缓存刷新语义）。
+	BudgetUsdMonthly *float64  `json:"budget_usd_monthly,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	ExpiresAt        time.Time `json:"expires_at"`
 
 	// Id Key ID（`mvk_` 前缀），也是令牌 `ogvk.<id>.<secret>` 的中间一段；只用于定位，不是凭据
 	Id string `json:"id"`
@@ -15365,6 +16073,9 @@ type ModelVirtualKey struct {
 	// LastUsedAt 最近一次认证通过的时间（异步写入，约每分钟最多更新一次）
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 
+	// MaxConcurrency 单 Gateway 副本的最大在途并发数（内存计数，多副本部署时按副本独立限流）；省略表示不限
+	MaxConcurrency *int32 `json:"max_concurrency,omitempty"`
+
 	// ModelPatterns 允许的模型名模式（`path.Match` 语法）；空为不限制
 	ModelPatterns []string                      `json:"model_patterns"`
 	Name          string                        `json:"name"`
@@ -15377,7 +16088,16 @@ type ModelVirtualKey struct {
 	// RouteGroupIds 允许的路由组；空为不限制
 	RouteGroupIds []string              `json:"route_group_ids"`
 	Status        ModelVirtualKeyStatus `json:"status"`
-	UserEmail     *string               `json:"user_email,omitempty"`
+
+	// UsageTokensDaily 当前 UTC 日已消耗 Token 数
+	UsageTokensDaily *int64 `json:"usage_tokens_daily,omitempty"`
+
+	// UsageUsdDaily 当前 UTC 日已消耗 USD（估算）
+	UsageUsdDaily *float64 `json:"usage_usd_daily,omitempty"`
+
+	// UsageUsdMonthly 当前 UTC 月已消耗 USD（估算）
+	UsageUsdMonthly *float64 `json:"usage_usd_monthly,omitempty"`
+	UserEmail       *string  `json:"user_email,omitempty"`
 
 	// UserId 所属成员或服务账号（`sa_`）
 	UserId   string  `json:"user_id"`
@@ -15954,6 +16674,9 @@ type Project struct {
 	// MemberImageChoice 项目成员能否在创建实例与 `:upgrade` 时选择镜像（项目管理员与租户管理员总是可以）
 	MemberImageChoice *bool `json:"member_image_choice,omitempty"`
 
+	// ModelGatewayDefaults 按 Agent 协议指定的默认模型名（model_slug），实例模型列表会将命中的模型置顶为默认模型；空串表示清除覆盖
+	ModelGatewayDefaults *ModelGatewayDefaultModels `json:"model_gateway_defaults,omitempty"`
+
 	// ModelKeyIssuers 本项目谁能签发模型 API Key（D-084 第 151 项）：`inherit`（默认）取租户策略 `model_virtual_key_issuers`
 	ModelKeyIssuers *ProjectModelKeyIssuers `json:"model_key_issuers,omitempty"`
 
@@ -16022,6 +16745,18 @@ type ProjectList struct {
 	NextPageToken *string   `json:"next_page_token,omitempty"`
 }
 
+// ProjectLlmBudget defines model for ProjectLlmBudget.
+type ProjectLlmBudget struct {
+	BudgetTokensDaily *int64     `json:"budget_tokens_daily,omitempty"`
+	BudgetUsdDaily    *float64   `json:"budget_usd_daily,omitempty"`
+	BudgetUsdMonthly  *float64   `json:"budget_usd_monthly,omitempty"`
+	ProjectId         string     `json:"project_id"`
+	UpdatedAt         *time.Time `json:"updated_at,omitempty"`
+	UsageTokensDaily  int64      `json:"usage_tokens_daily"`
+	UsageUsdDaily     float64    `json:"usage_usd_daily"`
+	UsageUsdMonthly   float64    `json:"usage_usd_monthly"`
+}
+
 // ProjectMember defines model for ProjectMember.
 type ProjectMember struct {
 	AddedAt time.Time         `json:"added_at"`
@@ -16043,6 +16778,9 @@ type ProjectUpdate struct {
 
 	// MemberImageChoice 是否允许项目成员选择镜像
 	MemberImageChoice *bool `json:"member_image_choice,omitempty"`
+
+	// ModelGatewayDefaults 按 Agent 协议指定的默认模型名（model_slug），实例模型列表会将命中的模型置顶为默认模型；空串表示清除覆盖
+	ModelGatewayDefaults *ModelGatewayDefaultModels `json:"model_gateway_defaults,omitempty"`
 
 	// ModelKeyIssuers 本项目谁能签发模型 API Key（D-084 第 151 项），省略时不修改。项目管理员可以设为 `project_admins`（收紧）或 `inherit`；租户策略为
 	// `project_admins` 时设为 `all_members` 需要租户管理员（否则 `PERMISSION_DENIED`，`details.reason=tenant_admin_required`），
@@ -16215,6 +16953,15 @@ type RebuildInstanceRequest struct {
 
 	// TargetId 重建到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标
 	TargetId *string `json:"target_id,omitempty"`
+}
+
+// ReconcileAutoGroupsResponse defines model for ReconcileAutoGroupsResponse.
+type ReconcileAutoGroupsResponse struct {
+	Created         int32 `json:"created"`
+	Disabled        int32 `json:"disabled"`
+	SkippedManual   int32 `json:"skipped_manual"`
+	TotalAutoGroups int32 `json:"total_auto_groups"`
+	Updated         int32 `json:"updated"`
 }
 
 // RefreshRequest defines model for RefreshRequest.
@@ -16651,7 +17398,7 @@ type SSOTestResult struct {
 // SandboxCapabilities 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
 // `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
 type SandboxCapabilities struct {
-	// CustomImage 能否运行租户的自定义镜像（以平台签发的凭据拉取平台仓库中的镜像）。沙箱驱动（M7-8）：`vercel`（控制面拉取后推送到租户的 Vercel Container Registry）、`daytona`（平台仓库登记为组织的镜像仓库）、`e2b`（模板构建请求带仓库凭据，CubeSandbox 同）、`opensandbox`（创建请求的 `image.auth`）为 true；使用自定义镜像的实例只调度到为 true 且架构相同（linux/amd64）的目标
+	// CustomImage 能否运行租户的自定义镜像（以平台签发的凭据拉取平台仓库中的镜像）。沙箱驱动（M7-8）：`vercel`（控制面拉取后推送到租户的 Vercel Container Registry）、`daytona`（平台仓库登记为组织的镜像仓库）、`e2b`（模板构建带 `fromImageRegistry`）、`cubesandbox`（模板构建带 `registryUsername`/`registryPassword`）、`opensandbox`（创建请求的 `image.auth`）为 true；`space`（不支持私有仓库认证，仅支持公开 Docker Hub 或预登记 AWS ECR）为 false。使用自定义镜像的实例只调度到为 true 且架构相同（linux/amd64）的目标
 	CustomImage bool `json:"custom_image"`
 
 	// Egress 出站方式（沙箱目标为目标的 `egress_mode`：`tunnel` 经实例主动隧道交给 Gateway，`platform` 由沙箱平台的原生策略执行；驱动的默认能力为 `tunnel`）
@@ -16663,7 +17410,7 @@ type SandboxCapabilities struct {
 	// Hosting `self-hosted` / `saas`；驱动没有默认托管方式时为空
 	Hosting string `json:"hosting"`
 
-	// MaxRunSeconds 平台的单次运行上限（秒），0 表示不限。`e2b` 按目标计算：`options.session_cap`，省略时 `saas` 为部署配置 `sandbox.e2b_session_cap`（默认 24 小时）、`self-hosted` 为 0；驱动列表中的默认能力按自托管计算（0）。`vercel` 为 24 小时
+	// MaxRunSeconds 平台的单次运行上限（秒），0 表示不限。`e2b`、`cubesandbox`、`space` 按目标计算：`options.session_cap`，省略时 `e2b` 的 `saas` 为部署配置 `sandbox.e2b_session_cap`（默认 24 小时）、自托管目标为 0；驱动列表中的默认能力按自托管计算（0）。`vercel` 为 24 小时
 	MaxRunSeconds int64 `json:"max_run_seconds"`
 
 	// Persistence 停止后数据保存在哪里：持久卷、平台暂停、平台快照
@@ -16695,7 +17442,7 @@ type SandboxCheck struct {
 	Ok        bool                   `json:"ok"`
 	Reachable bool                   `json:"reachable"`
 
-	// Warnings 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云与 Daytona 的沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`daytona_registry_permission`：Daytona API Key 没有 `write:registries`，不能把平台镜像仓库登记到组织中，使用自定义镜像的实例在该目标上启动失败（`IMAGE_PREPARE_FAILED`），标准镜像不受影响；`vercel_plan_unknown`：读不到 Vercel team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个 team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动
+	// Warnings 不影响 `ok` 的提示。`platform_entry_private`：`e2b` / `space` / `daytona` 目标使用直连入口，而平台公布的地址是私有或保留地址（E2B 云、SPACE 默认网络策略与 Daytona 沙箱访问不到），应改用公网中继（`platform_entry=relay`）或为平台开放公网入口；`daytona_network_tier_unknown`：API Key 读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上；`daytona_api_key_expiring`：Daytona API Key 将在 30 天内到期；`daytona_registry_permission`：Daytona API Key 没有 `write:registries`，不能把平台镜像仓库登记到组织中，使用自定义镜像的实例在该目标上启动失败（`IMAGE_PREPARE_FAILED`），标准镜像不受影响；`vercel_plan_unknown`：读不到 Vercel team 的套餐，按 Pro 的单实例上限处理；`vercel_token_no_expiry`：Vercel Access Token 没有设置过期时间（Token 覆盖整个 team）；`vercel_platform_ip`：平台公布的地址是 IP，Vercel 只能按域名（SNI）放行平台地址，直连入口的实例无法启动
 	Warnings *[]SandboxCheckWarnings `json:"warnings,omitempty"`
 }
 
@@ -16844,7 +17591,7 @@ type SandboxTargetConfig struct {
 
 	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
 	// - `opensandbox`：没有选项（省略或空对象）。
-	// - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
+	// - `e2b`、`cubesandbox`、`space`：`session_cap` 可选（单次运行上限，见该字段）。
 	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
 	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
@@ -16869,7 +17616,7 @@ type SandboxTargetConfig struct {
 	// RunningInstances 当前占用计算资源的实例数
 	RunningInstances int `json:"running_instances"`
 
-	// SandboxUrl 沙箱流量入口（`e2b`）；空表示按平台约定推导
+	// SandboxUrl 沙箱流量入口（`e2b`、`cubesandbox`、`space`）；空表示按平台约定推导
 	SandboxUrl *string `json:"sandbox_url,omitempty"`
 
 	// Settings 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与 `options`（沙箱的寻址，创建后不能修改）
@@ -16878,7 +17625,7 @@ type SandboxTargetConfig struct {
 	// `INVALID_ARGUMENT`。
 	Settings SandboxTargetSettings `json:"settings"`
 
-	// Templates 目标上由 Runtime 镜像构建的模板（`e2b`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建
+	// Templates 目标上由 Runtime 镜像构建的模板或同步记录（`e2b`、`cubesandbox`、`space`、`daytona`、`vercel`；最近更新的在前）。凭据校验通过后预先构建默认 Runtime 版本 × 默认规格的模板，其余在首次启动时构建
 	Templates *[]SandboxTemplate `json:"templates,omitempty"`
 }
 
@@ -16891,7 +17638,7 @@ type SandboxTargetConfigEgressPolicy string
 // SandboxTargetConfigHosting defines model for SandboxTargetConfig.Hosting.
 type SandboxTargetConfigHosting string
 
-// SandboxTargetInput `type=sandbox` 时必填（需求文档 §8.8.3）。创建后驱动与托管方式不能修改；API Key 另行填写（`setTargetSandboxCredential`）。
+// SandboxTargetInput `type=sandbox` 时必填（需求文档 §8.8.3）。可在 `createTarget` 中配合 `sandbox_credential` 一次完成校验并接入，也可省略凭据稍后经 `setTargetSandboxCredential` 填写；无未清除实例时支持经 `updateTarget` 修改驱动、托管方式与端点（变更目的地会自动清空原凭据）。
 type SandboxTargetInput struct {
 	// AcknowledgeDataProcessing `saas` 必须为 true：租户管理员确认代码与密钥将进入第三方平台（§8.8.4）
 	AcknowledgeDataProcessing *bool `json:"acknowledge_data_processing,omitempty"`
@@ -16899,7 +17646,7 @@ type SandboxTargetInput struct {
 	// DataProcessor 数据处理方（`saas` 必填）；超过 200 个字符返回 `INVALID_ARGUMENT`（`details.field=sandbox.data_processor`）
 	DataProcessor *string `json:"data_processor,omitempty"`
 
-	// Driver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
+	// Driver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；未注册或被平台隐藏的驱动返回 `INVALID_ARGUMENT`
 	Driver SandboxTargetInputDriver `json:"driver"`
 
 	// EgressPolicy 省略时为 `sandbox`。实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
@@ -16908,7 +17655,7 @@ type SandboxTargetInput struct {
 	// Endpoint 平台 API 地址（http(s) URL）
 	Endpoint string `json:"endpoint"`
 
-	// Hosting `opensandbox` 只支持 `self-hosted`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
+	// Hosting `opensandbox`、`cubesandbox`、`space` 只支持 `self-hosted`；`e2b` 支持 `self-hosted` 与 `saas`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
 	Hosting SandboxTargetInputHosting `json:"hosting"`
 
 	// MaxConcurrency 平台账号的并发限额（同时占用计算资源的实例数上限，调度按它计算容量）
@@ -16916,7 +17663,7 @@ type SandboxTargetInput struct {
 
 	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
 	// - `opensandbox`：没有选项（省略或空对象）。
-	// - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
+	// - `e2b`、`cubesandbox`、`space`：`session_cap` 可选（单次运行上限，见该字段）。
 	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
 	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
@@ -16931,7 +17678,7 @@ type SandboxTargetInput struct {
 	// Region 数据驻留地域（`saas` 必填）；超过 100 个字符返回 `INVALID_ARGUMENT`（`details.field=sandbox.region`）
 	Region *string `json:"region,omitempty"`
 
-	// SandboxUrl 只用于 `e2b`：沙箱流量入口（自托管平台的 client-proxy，例如 E2B Embed 的 `http://<主机>:3002`）；为空时按平台约定推导。`e2b` 的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http
+	// SandboxUrl 只用于 `e2b`、`cubesandbox`、`space`：沙箱流量入口（E2B Embed 为 `http://<主机>:3002`，CubeSandbox 为 CubeProxy `http://<主机>:80`，Perplexity SPACE 为 `http://<主机>:8090`）；为空时按平台约定推导。这些驱动的 `endpoint` 与 `sandbox_url` 只允许 https，或私有 / 回环 IP 上的 http
 	SandboxUrl *string `json:"sandbox_url,omitempty"`
 
 	// Settings 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与 `options`（沙箱的寻址，创建后不能修改）
@@ -16941,18 +17688,18 @@ type SandboxTargetInput struct {
 	Settings *SandboxTargetSettings `json:"settings,omitempty"`
 }
 
-// SandboxTargetInputDriver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；`vercel`、`daytona` 为 M7 预留（plan-m7-sandbox-drivers.md），注册前创建返回 `INVALID_ARGUMENT`
+// SandboxTargetInputDriver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；未注册或被平台隐藏的驱动返回 `INVALID_ARGUMENT`
 type SandboxTargetInputDriver string
 
 // SandboxTargetInputEgressPolicy 省略时为 `sandbox`。实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
 type SandboxTargetInputEgressPolicy string
 
-// SandboxTargetInputHosting `opensandbox` 只支持 `self-hosted`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
+// SandboxTargetInputHosting `opensandbox`、`cubesandbox`、`space` 只支持 `self-hosted`；`e2b` 支持 `self-hosted` 与 `saas`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
 type SandboxTargetInputHosting string
 
 // SandboxTargetOptions 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
 // - `opensandbox`：没有选项（省略或空对象）。
-// - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
+// - `e2b`、`cubesandbox`、`space`：`session_cap` 可选（单次运行上限，见该字段）。
 // - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 // - `daytona`：`region` 可选（为空时使用组织默认区域）。
 // 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
@@ -16963,7 +17710,7 @@ type SandboxTargetOptions struct {
 	// Region `daytona`：Daytona 区域（例如 `us`、`eu`）；`vercel`：Vercel 区域（例如 `iad1`、`fra1`）
 	Region *string `json:"region,omitempty"`
 
-	// SessionCap `e2b`：一次运行（从创建或恢复起）的上限，Go 时长（例如 `24h`、`90m`、`1h30m`），`0` 表示不限；非 0 时在 1 分钟到 720 小时之间，且必须长于部署的计划内重启窗口（`sandbox.session_restart_window`，默认 30 分钟），否则返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。省略时按托管方式：`saas`（E2B 云）为部署配置 `sandbox.e2b_session_cap`（默认 24 小时，E2B Pro），`self-hosted`（E2B Embed、CubeSandbox 等）不限。有上限的目标在上限前计划内重启运行中的实例；生效值见 `capabilities.max_run_seconds`
+	// SessionCap `e2b`、`cubesandbox`、`space`：一次运行（从创建或恢复起）的上限，Go 时长（例如 `24h`、`90m`、`1h30m`），`0` 表示不限；非 0 时在 1 分钟到 720 小时之间，且必须长于部署的计划内重启窗口（`sandbox.session_restart_window`，默认 30 分钟），否则返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。省略时：`e2b` 的 `saas`（E2B 云）为部署配置 `sandbox.e2b_session_cap`（默认 24 小时，E2B Pro），自托管的 `e2b`（E2B Embed）、`cubesandbox` 与 `space` 不限。有上限的目标在上限前计划内重启运行中的实例；生效值见 `capabilities.max_run_seconds`
 	SessionCap *string `json:"session_cap,omitempty"`
 
 	// TeamId `vercel`：Vercel team ID
@@ -16989,7 +17736,7 @@ type SandboxTargetSettings struct {
 
 	// StrictAccountChecks 严格账号校验。默认 false：驱动无法确认的账号条件只作为提示（`daytona_network_tier_unknown`、`daytona_registry_permission`、
 	// `vercel_plan_unknown`），目标仍为 ready。为 true 时这些提示按校验失败处理，目标为 `not_ready`，`check.error` 以该提示代码开头；
-	// 修改后立即按最近一次校验结果重新判断（不重新访问平台）。对没有这类提示的驱动（`opensandbox`、`e2b`）没有影响
+	// 修改后立即按最近一次校验结果重新判断（不重新访问平台）。对没有这类提示的驱动（`opensandbox`、`e2b`、`cubesandbox`、`space`）没有影响
 	StrictAccountChecks *bool `json:"strict_account_checks,omitempty"`
 }
 
@@ -17242,6 +17989,81 @@ type SignupResult struct {
 
 // SignupResultStatus defines model for SignupResult.Status.
 type SignupResultStatus string
+
+// SimulateContentRouteStage defines model for SimulateContentRouteStage.
+type SimulateContentRouteStage struct {
+	DecisionModelConfigured bool                             `json:"decision_model_configured"`
+	Evaluated               bool                             `json:"evaluated"`
+	Matched                 bool                             `json:"matched"`
+	ReasoningEffort         *string                          `json:"reasoning_effort,omitempty"`
+	RuleName                *string                          `json:"rule_name,omitempty"`
+	Source                  *SimulateContentRouteStageSource `json:"source,omitempty"`
+	TargetMemberId          *string                          `json:"target_member_id,omitempty"`
+	TargetMemberIndex       *int32                           `json:"target_member_index,omitempty"`
+}
+
+// SimulateContentRouteStageSource defines model for SimulateContentRouteStage.Source.
+type SimulateContentRouteStageSource string
+
+// SimulateEffectiveOutcome defines model for SimulateEffectiveOutcome.
+type SimulateEffectiveOutcome struct {
+	Allowed                  bool    `json:"allowed"`
+	CapMaxTokens             *int    `json:"cap_max_tokens,omitempty"`
+	EffectiveReasoningEffort *string `json:"effective_reasoning_effort,omitempty"`
+	PiiMaskingEffective      bool    `json:"pii_masking_effective"`
+	SelectedBackendModel     *string `json:"selected_backend_model,omitempty"`
+	SelectedProtocol         *string `json:"selected_protocol,omitempty"`
+	SelectedProviderId       *string `json:"selected_provider_id,omitempty"`
+	SelectedProviderName     *string `json:"selected_provider_name,omitempty"`
+}
+
+// SimulateModelGatewayRoutingRequest defines model for SimulateModelGatewayRoutingRequest.
+type SimulateModelGatewayRoutingRequest struct {
+	CallerKind  *ModelGatewayPolicyCallerKind `json:"caller_kind,omitempty"`
+	EvaluatedAt *time.Time                    `json:"evaluated_at,omitempty"`
+	HasImages   *bool                         `json:"has_images,omitempty"`
+	HasTools    *bool                         `json:"has_tools,omitempty"`
+
+	// MatchedKeywords 仅用于模拟内容意图规则关键词命中的合成标签列表（不接受真实提示词正文）
+	MatchedKeywords *[]string                  `json:"matched_keywords,omitempty"`
+	MessageChars    *int                       `json:"message_chars,omitempty"`
+	ModelSlug       string                     `json:"model_slug"`
+	ProjectId       *string                    `json:"project_id,omitempty"`
+	Protocol        ModelGatewayPolicyProtocol `json:"protocol"`
+	RequestBytes    *int64                     `json:"request_bytes,omitempty"`
+	RouteGroupId    *string                    `json:"route_group_id,omitempty"`
+	Stream          *bool                      `json:"stream,omitempty"`
+}
+
+// SimulateModelGatewayRoutingResponse defines model for SimulateModelGatewayRoutingResponse.
+type SimulateModelGatewayRoutingResponse struct {
+	CandidateOrder        []SimulatedRouteCandidate            `json:"candidate_order"`
+	ContentRouteStage     SimulateContentRouteStage            `json:"content_route_stage"`
+	ContentRoutingEnabled bool                                 `json:"content_routing_enabled"`
+	EffectiveOutcome      SimulateEffectiveOutcome             `json:"effective_outcome"`
+	Overrides             []string                             `json:"overrides"`
+	PolicyStage           EvaluateModelGatewayPoliciesResponse `json:"policy_stage"`
+	RouteGroupId          *string                              `json:"route_group_id,omitempty"`
+	RouteGroupName        *string                              `json:"route_group_name,omitempty"`
+	Strategy              *string                              `json:"strategy,omitempty"`
+}
+
+// SimulatedRouteCandidate defines model for SimulatedRouteCandidate.
+type SimulatedRouteCandidate struct {
+	BackendModel    string                             `json:"backend_model"`
+	MemberId        *string                            `json:"member_id,omitempty"`
+	MemberIndex     int32                              `json:"member_index"`
+	Priority        int32                              `json:"priority"`
+	PromotedBy      *SimulatedRouteCandidatePromotedBy `json:"promoted_by,omitempty"`
+	Protocol        ModelGatewayPolicyProtocol         `json:"protocol"`
+	ProviderId      string                             `json:"provider_id"`
+	ProviderName    string                             `json:"provider_name"`
+	ReasoningEffort *string                            `json:"reasoning_effort,omitempty"`
+	Weight          int32                              `json:"weight"`
+}
+
+// SimulatedRouteCandidatePromotedBy defines model for SimulatedRouteCandidate.PromotedBy.
+type SimulatedRouteCandidatePromotedBy string
 
 // Skill defines model for Skill.
 type Skill struct {
@@ -17845,15 +18667,41 @@ type TenantSecurityPolicy struct {
 	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
 	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
 
+	// ModelGatewayAutoGroupMinProviders 自动编组所需的最少供应商数（1–20，默认 2；设为 1 时单供应商模型也可自动建组发布）。省略时保持当前值。
+	ModelGatewayAutoGroupMinProviders *int `json:"model_gateway_auto_group_min_providers,omitempty"`
+
+	// ModelGatewayAutoGroupStrategy 路由模式（D-124，与 Magpie 对齐）：
+	// - `order`：按顺序依次尝试
+	// - `weighted`：按成员权重平滑加权轮转
+	// - `rotate`：轮询，每个新回合轮换到下一候选
+	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
+	// - `cheapest`：最便宜优先（按目录价格排序）
+	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_cheapest`：免费优先，再按最便宜
+	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
+	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
+	// - `manual`：手动指定（固定发往 `manual_member_ref` 对应成员及其账户，暂不评估规则）
+	ModelGatewayAutoGroupStrategy *ModelRouteStrategy `json:"model_gateway_auto_group_strategy,omitempty"`
+
+	// ModelGatewayAutoGroups 是否启用自动路由组（对齐 Magpie Auto-Groups，默认 false）。开启后在保存策略及后续供应商/模型目录变更时按同名模型跨供应商自动编组并发布，手工创建的路由组永远优先且不被覆盖；关闭仅暂停后续自动调和（且 `:reconcile-auto` 返回 `INVALID_STATE`），不会停用已发布路由组。省略时保持当前值。
+	ModelGatewayAutoGroups *bool `json:"model_gateway_auto_groups,omitempty"`
+
 	// ModelGatewayContentRouting 模型网关内容路由与决策模型开关（D-122，默认 false）。开启后，已发布路由组中配置的规则意图路由（按工具/图片/消息长度/关键词选择成员与推理强度）
 	// 与可选的自有连接决策模型（仅允许本租户已授权给该项目的原生连接，排除第三方外部服务，决策调用独立记账，不持久化回合判定）生效。
 	// 启用按回合内容路由的路由组与 D-085 有状态 continuation 互斥。省略时保持当前值；下一个请求即生效。
 	ModelGatewayContentRouting *bool `json:"model_gateway_content_routing,omitempty"`
 
+	// ModelGatewayDefaultModels 按 Agent 协议指定的默认模型名（model_slug），实例模型列表会将命中的模型置顶为默认模型；空串表示清除覆盖
+	ModelGatewayDefaultModels *ModelGatewayDefaultModels `json:"model_gateway_default_models,omitempty"`
+
 	// ModelGatewayLoopGuard 模型网关死循环检测开关（D-122，默认 false）。开启后，模型网关对流式与翻译路径的回复在内存中做无状态指纹检测：当模型反复输出
 	// 高度重复的文本或推理片段（死循环）时，立即中止上游请求并向客户端返回固定错误事件，同时正常保留截断前已消耗的 Token 计量，
 	// 请求错误分类记为 `loop_detected`。检测只保留滑动窗口内的哈希计数，不保存、不回显、不记录任何回复正文。省略时保持当前值；下一个请求即生效。
 	ModelGatewayLoopGuard *bool `json:"model_gateway_loop_guard,omitempty"`
+
+	// ModelGatewayPiiConfig 租户级纯内存 PII 脱敏细粒度配置（零正则；自定义词与白名单词均为字面精确匹配）
+	ModelGatewayPiiConfig *ModelGatewayPiiConfig `json:"model_gateway_pii_config,omitempty"`
 
 	// ModelGatewayPiiMasking 模型网关纯内存规则 PII 脱敏回填开关（D-122，默认 false）。开启后，网关仅使用内置确定性规则（不下载模型、不调用外部服务）
 	// 在内存中识别邮箱、中国大陆手机号、18 位身份证号、美国 SSN、信用卡号与常见 API 密钥，使用按租户隔离的纯内存随机密钥 HMAC
@@ -18009,6 +18857,20 @@ type TenantUpdate struct {
 
 // TenantUpdateDefaultLocale defines model for TenantUpdate.DefaultLocale.
 type TenantUpdateDefaultLocale string
+
+// TestModelGatewayPiiRequest defines model for TestModelGatewayPiiRequest.
+type TestModelGatewayPiiRequest struct {
+	// Config 租户级纯内存 PII 脱敏细粒度配置（零正则；自定义词与白名单词均为字面精确匹配）
+	Config *ModelGatewayPiiConfig `json:"config,omitempty"`
+	Text   string                 `json:"text"`
+}
+
+// TestModelGatewayPiiResponse defines model for TestModelGatewayPiiResponse.
+type TestModelGatewayPiiResponse struct {
+	CategoriesHit    []string `json:"categories_hit"`
+	MaskedText       string   `json:"masked_text"`
+	ReplacementCount int32    `json:"replacement_count"`
+}
 
 // TokenResponse defines model for TokenResponse.
 type TokenResponse struct {
@@ -18218,6 +19080,9 @@ type UpdateModelGatewayProviderRequest struct {
 	// Conversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
 	Conversion *UpdateModelGatewayProviderRequestConversion `json:"conversion,omitempty"`
 
+	// CountFree 标记为免费/包月套餐（有效单价按 0 计算）；省略时新建为 false、修改时不变
+	CountFree *bool `json:"count_free,omitempty"`
+
 	// DedicatedAttestation 申请 `dedicated` 时租户管理员输入的连接名，确认该后端只服务本租户（记录确认人与时间）。新申请 dedicated，或 dedicated 连接修改推理 /
 	// 管理地址时必填且须与连接名相同（否则 `INVALID_ARGUMENT`）；离开 dedicated 时确认被清除。
 	DedicatedAttestation *string `json:"dedicated_attestation,omitempty"`
@@ -18256,6 +19121,9 @@ type UpdateModelGatewayProviderRequest struct {
 
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	NotifyEmail *bool `json:"notify_email,omitempty"`
+
+	// PriceRate 供应商价格倍率（0–100，默认 1）；省略时新建为 1、修改时不变
+	PriceRate *float64 `json:"price_rate,omitempty"`
 
 	// ReconcileQuotaPerUnit 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变
 	ReconcileQuotaPerUnit *bool `json:"reconcile_quota_per_unit,omitempty"`
@@ -18336,13 +19204,17 @@ type UpdateModelRouteGroupRequest struct {
 	Description    *string                   `json:"description,omitempty"`
 
 	// ExpectedVersion 提供时要求等于当前 `draft_version`
-	ExpectedVersion      *int64                   `json:"expected_version,omitempty"`
-	FirstTokenTimeoutSec *int32                   `json:"first_token_timeout_sec,omitempty"`
-	ManualMemberRef      *string                  `json:"manual_member_ref,omitempty"`
-	Members              *[]ModelRouteMemberInput `json:"members,omitempty"`
-	ModelSlug            *string                  `json:"model_slug,omitempty"`
-	Name                 *string                  `json:"name,omitempty"`
-	PatienceSec          *int32                   `json:"patience_sec,omitempty"`
+	ExpectedVersion      *int64 `json:"expected_version,omitempty"`
+	FirstTokenTimeoutSec *int32 `json:"first_token_timeout_sec,omitempty"`
+
+	// ManagedMode 可选切换维护模式（例如将已脱离的自动组重新恢复为 `auto`，需具备 `auto_model_key`）
+	ManagedMode        *UpdateModelRouteGroupRequestManagedMode        `json:"managed_mode,omitempty"`
+	ManualMemberRef    *string                                         `json:"manual_member_ref,omitempty"`
+	Members            *[]ModelRouteMemberInput                        `json:"members,omitempty"`
+	ModelSlug          *string                                         `json:"model_slug,omitempty"`
+	Name               *string                                         `json:"name,omitempty"`
+	PatienceSec        *int32                                          `json:"patience_sec,omitempty"`
+	PiiMaskingOverride *UpdateModelRouteGroupRequestPiiMaskingOverride `json:"pii_masking_override,omitempty"`
 
 	// Publish 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124）
 	Publish *bool `json:"publish,omitempty"`
@@ -18366,8 +19238,26 @@ type UpdateModelRouteGroupRequest struct {
 	Strategy *ModelRouteStrategy `json:"strategy,omitempty"`
 }
 
+// UpdateModelRouteGroupRequestManagedMode 可选切换维护模式（例如将已脱离的自动组重新恢复为 `auto`，需具备 `auto_model_key`）
+type UpdateModelRouteGroupRequestManagedMode string
+
+// UpdateModelRouteGroupRequestPiiMaskingOverride defines model for UpdateModelRouteGroupRequest.PiiMaskingOverride.
+type UpdateModelRouteGroupRequestPiiMaskingOverride string
+
 // UpdateModelRouteGroupRequestStatus defines model for UpdateModelRouteGroupRequest.Status.
 type UpdateModelRouteGroupRequestStatus string
+
+// UpdateProjectLlmBudgetRequest 更新项目级 LLM 预算。网关按约 15 秒副本缓存从用量账本刷新并叠加本地增量，多副本并发下为软实时护栏；有效非零金额须 ≥ 0.0001 USD。
+type UpdateProjectLlmBudgetRequest struct {
+	// BudgetTokensDaily 设为 0 或省略清除每日 Token 预算限制
+	BudgetTokensDaily *int64 `json:"budget_tokens_daily,omitempty"`
+
+	// BudgetUsdDaily 设为 0 或省略清除每日 USD 预算限制；非零值须 ≥ 0.0001
+	BudgetUsdDaily *float64 `json:"budget_usd_daily,omitempty"`
+
+	// BudgetUsdMonthly 设为 0 或省略清除每月 USD 预算限制；非零值须 ≥ 0.0001
+	BudgetUsdMonthly *float64 `json:"budget_usd_monthly,omitempty"`
+}
 
 // UpdateProjectMemberRequest defines model for UpdateProjectMemberRequest.
 type UpdateProjectMemberRequest struct {
@@ -18406,7 +19296,7 @@ type UpdateSandboxTargetRequest struct {
 
 	// Options 按驱动校验的非机密选项（M7-1），创建后不能修改；凭据不得放在这里（只经 `setTargetSandboxCredential` 写入）。值为 1–100 个字母、数字、`_`、`.` 或 `-`。
 	// - `opensandbox`：没有选项（省略或空对象）。
-	// - `e2b`：`session_cap` 可选（单次运行上限，见该字段）。
+	// - `e2b`、`cubesandbox`、`space`：`session_cap` 可选（单次运行上限，见该字段）。
 	// - `vercel`：`team_id`、`project_id` 必填（Access Token 覆盖整个 team，沙箱按 team + project 寻址）；`region` 可选（Vercel 区域，例如 `iad1`、`fra1`；为空时使用项目的默认区域，再其次 `iad1`；快照只在所在区域，创建后不能修改）。
 	// - `daytona`：`region` 可选（为空时使用组织默认区域）。
 	// 其他键返回 `INVALID_ARGUMENT`（`details.field=sandbox.options`）。
@@ -18415,7 +19305,7 @@ type UpdateSandboxTargetRequest struct {
 	// Region 数据驻留地域（`saas` 必填）
 	Region *string `json:"region,omitempty"`
 
-	// SandboxUrl 只用于 `e2b`：沙箱流量入口；传空字符串表示清空并按平台约定推导
+	// SandboxUrl 只用于 `e2b`、`cubesandbox`、`space`：沙箱流量入口；传空字符串表示清空并按平台约定推导
 	SandboxUrl *string `json:"sandbox_url,omitempty"`
 }
 
@@ -19012,6 +19902,30 @@ type DenyBreakGlassGrantParams struct {
 
 // RevokeBreakGlassGrantParams defines parameters for RevokeBreakGlassGrant.
 type RevokeBreakGlassGrantParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListCapabilityMarketplaceParams defines parameters for ListCapabilityMarketplace.
+type ListCapabilityMarketplaceParams struct {
+	Kind      *CapabilityType `form:"kind,omitempty" json:"kind,omitempty"`
+	Category  *string         `form:"category,omitempty" json:"category,omitempty"`
+	Q         *string         `form:"q,omitempty" json:"q,omitempty"`
+	ProjectId *string         `form:"project_id,omitempty" json:"project_id,omitempty"`
+	PageSize  *PageSize       `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// InstallCapabilityMarketplaceItemParams defines parameters for InstallCapabilityMarketplaceItem.
+type InstallCapabilityMarketplaceItemParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -19798,6 +20712,21 @@ type WakeInstanceParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// CheckK8sCredentialParams defines parameters for CheckK8sCredential.
+type CheckK8sCredentialParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetK8sRbacManifestParams defines parameters for GetK8sRbacManifest.
+type GetK8sRbacManifestParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListLifecyclePoliciesParams defines parameters for ListLifecyclePolicies.
 type ListLifecyclePoliciesParams struct {
 	Level *LifecyclePolicyLevel `form:"level,omitempty" json:"level,omitempty"`
@@ -20095,10 +21024,31 @@ type RevokeMySessionParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// LookupModelGatewayCatalogMetadataParams defines parameters for LookupModelGatewayCatalogMetadata.
+type LookupModelGatewayCatalogMetadataParams struct {
+	// BackendModel 上游模型名（如 `claude-sonnet-4-5`、`deepseek/deepseek-r1`）
+	BackendModel string `form:"backend_model" json:"backend_model"`
+
+	// ProviderHint 可选供应商提示（如 `anthropic`、`openai`、`openrouter`、`deepseek`）
+	ProviderHint *string `form:"provider_hint,omitempty" json:"provider_hint,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetModelGatewayOperationParams defines parameters for GetModelGatewayOperation.
 type GetModelGatewayOperationParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// TestModelGatewayPiiMaskingParams defines parameters for TestModelGatewayPiiMasking.
+type TestModelGatewayPiiMaskingParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // ListModelGatewayPluginsParams defines parameters for ListModelGatewayPlugins.
@@ -20456,6 +21406,15 @@ type FetchModelGatewayUpstreamModelsParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// SimulateModelGatewayRoutingParams defines parameters for SimulateModelGatewayRouting.
+type SimulateModelGatewayRoutingParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListModelVirtualKeysParams defines parameters for ListModelVirtualKeys.
 type ListModelVirtualKeysParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -20619,6 +21578,21 @@ type PublishModelRouteGroupParams struct {
 
 // ResetModelRouteGroupCooldownParams defines parameters for ResetModelRouteGroupCooldown.
 type ResetModelRouteGroupCooldownParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListModelRouteGroupsHealthParams defines parameters for ListModelRouteGroupsHealth.
+type ListModelRouteGroupsHealthParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ReconcileModelRouteAutoGroupsParams defines parameters for ReconcileModelRouteAutoGroups.
+type ReconcileModelRouteAutoGroupsParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -20913,6 +21887,21 @@ type ListProjectImagesParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetProjectLlmBudgetParams defines parameters for GetProjectLlmBudget.
+type GetProjectLlmBudgetParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateProjectLlmBudgetParams defines parameters for UpdateProjectLlmBudget.
+type UpdateProjectLlmBudgetParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListProjectMembersParams defines parameters for ListProjectMembers.
 type ListProjectMembersParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
@@ -21106,6 +22095,15 @@ type VerifyRuntimeParams struct {
 
 // ListSandboxDriversParams defines parameters for ListSandboxDrivers.
 type ListSandboxDriversParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CheckSandboxDriverParams defines parameters for CheckSandboxDriver.
+type CheckSandboxDriverParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -21842,6 +22840,12 @@ type ListLlmUsageRequestsParams struct {
 // ListLlmUsageRequestsParamsStatus defines parameters for ListLlmUsageRequests.
 type ListLlmUsageRequestsParamsStatus string
 
+// ListLlmUsageRequestAttemptsParams defines parameters for ListLlmUsageRequestAttempts.
+type ListLlmUsageRequestAttemptsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetUsageReportParams defines parameters for GetUsageReport.
 type GetUsageReportParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -21948,6 +22952,9 @@ type SignupJSONRequestBody = SignupRequest
 // VerifySignupJSONRequestBody defines body for VerifySignup for application/json ContentType.
 type VerifySignupJSONRequestBody VerifySignupJSONBody
 
+// InstallCapabilityMarketplaceItemJSONRequestBody defines body for InstallCapabilityMarketplaceItem for application/json ContentType.
+type InstallCapabilityMarketplaceItemJSONRequestBody = InstallCapabilityMarketplaceRequest
+
 // SetCapabilityAssignmentJSONRequestBody defines body for SetCapabilityAssignment for application/json ContentType.
 type SetCapabilityAssignmentJSONRequestBody = SetCapabilityAssignmentRequest
 
@@ -22053,6 +23060,9 @@ type AcceptInvitationJSONRequestBody = AcceptInvitationRequest
 // PreviewInvitationJSONRequestBody defines body for PreviewInvitation for application/json ContentType.
 type PreviewInvitationJSONRequestBody = InvitationTokenRequest
 
+// CheckK8sCredentialJSONRequestBody defines body for CheckK8sCredential for application/json ContentType.
+type CheckK8sCredentialJSONRequestBody = K8sCredentialInput
+
 // SetLifecyclePolicyJSONRequestBody defines body for SetLifecyclePolicy for application/json ContentType.
 type SetLifecyclePolicyJSONRequestBody = LifecycleSettings
 
@@ -22089,6 +23099,9 @@ type RotateMyModelKeyJSONRequestBody = RotateModelVirtualKeyRequest
 // ChangeMyPasswordJSONRequestBody defines body for ChangeMyPassword for application/json ContentType.
 type ChangeMyPasswordJSONRequestBody = ChangePasswordRequest
 
+// TestModelGatewayPiiMaskingJSONRequestBody defines body for TestModelGatewayPiiMasking for application/json ContentType.
+type TestModelGatewayPiiMaskingJSONRequestBody = TestModelGatewayPiiRequest
+
 // CreateModelGatewayPolicyJSONRequestBody defines body for CreateModelGatewayPolicy for application/json ContentType.
 type CreateModelGatewayPolicyJSONRequestBody = CreateModelGatewayPolicyRequest
 
@@ -22124,6 +23137,9 @@ type DetectModelGatewayProtocolsJSONRequestBody = DetectModelGatewayProtocolsReq
 
 // FetchModelGatewayUpstreamModelsJSONRequestBody defines body for FetchModelGatewayUpstreamModels for application/json ContentType.
 type FetchModelGatewayUpstreamModelsJSONRequestBody = FetchModelGatewayUpstreamModelsRequest
+
+// SimulateModelGatewayRoutingJSONRequestBody defines body for SimulateModelGatewayRouting for application/json ContentType.
+type SimulateModelGatewayRoutingJSONRequestBody = SimulateModelGatewayRoutingRequest
 
 // UpdateModelProviderSettingsJSONRequestBody defines body for UpdateModelProviderSettings for application/json ContentType.
 type UpdateModelProviderSettingsJSONRequestBody = ModelProviderSettingsUpdate
@@ -22191,6 +23207,9 @@ type CreateProjectJSONRequestBody = CreateProjectRequest
 // UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
 type UpdateProjectJSONRequestBody = ProjectUpdate
 
+// UpdateProjectLlmBudgetJSONRequestBody defines body for UpdateProjectLlmBudget for application/json ContentType.
+type UpdateProjectLlmBudgetJSONRequestBody = UpdateProjectLlmBudgetRequest
+
 // AddProjectMemberJSONRequestBody defines body for AddProjectMember for application/json ContentType.
 type AddProjectMemberJSONRequestBody = AddProjectMemberRequest
 
@@ -22217,6 +23236,9 @@ type BlockRuntimeJSONRequestBody = BlockRequest
 
 // SetDefaultRuntimeJSONRequestBody defines body for SetDefaultRuntime for application/json ContentType.
 type SetDefaultRuntimeJSONRequestBody = RuntimeVerificationOverride
+
+// CheckSandboxDriverJSONRequestBody defines body for CheckSandboxDriver for application/json ContentType.
+type CheckSandboxDriverJSONRequestBody = CheckSandboxDriverRequest
 
 // CreateSecretJSONRequestBody defines body for CreateSecret for application/json ContentType.
 type CreateSecretJSONRequestBody = CreateSecretRequest
@@ -26900,14 +27922,18 @@ type ClientInterface interface {
 
 	// CreateTargetWithBody 接入机器
 	//
-	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
-	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
-	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
-	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+	// 租户管理员。支持 `docker`（安装 Node Agent）、`kubernetes`（`access_mode=agent` 安装 Operator，`access_mode=api` 直连 K8s API）、
+	// `ssh`（受信任主机，通过 SSH 或手工安装 Node Agent）与 `sandbox`（沙箱平台）。
+	// 新机器默认租户共享，也可通过可选 `visibility` 在创建时一次指定可见项目。
+	// 节点型目标创建后生成注册令牌，令牌响应中的 `install_command` 按机器类型生成。
+	// `sandbox` 目标需要 `sandbox` 配置（无节点与注册令牌），可通过可选 `sandbox_credential` 在创建前实时校验并原子保存凭据，
+	// 校验未通过时返回 `400 INVALID_ARGUMENT`（`details.check` 为诊断结果）且不创建目标；省略 `sandbox_credential` 时可离线预建并稍后经 `setTargetSandboxCredential` 填写。
+	// `kubernetes` API 直连目标可通过可选 `k8s_credential` 在创建前实时校验并原子保存凭据，校验未通过时同样返回 `400 INVALID_ARGUMENT`（`details.check`）且不创建目标；省略时可稍后经 `setTargetK8sCredential` 填写。
+	// `saas` 托管需要套餐开放（否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+	// `sandbox.platform_entry=relay` 受中继设置 `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、`details.reason=driver_not_offered`）；
+	// `sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）、`RATE_LIMITED`（探测触发租户频率或并发限制）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -26916,14 +27942,18 @@ type ClientInterface interface {
 
 	// CreateTarget 接入机器
 	//
-	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
-	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
-	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
-	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+	// 租户管理员。支持 `docker`（安装 Node Agent）、`kubernetes`（`access_mode=agent` 安装 Operator，`access_mode=api` 直连 K8s API）、
+	// `ssh`（受信任主机，通过 SSH 或手工安装 Node Agent）与 `sandbox`（沙箱平台）。
+	// 新机器默认租户共享，也可通过可选 `visibility` 在创建时一次指定可见项目。
+	// 节点型目标创建后生成注册令牌，令牌响应中的 `install_command` 按机器类型生成。
+	// `sandbox` 目标需要 `sandbox` 配置（无节点与注册令牌），可通过可选 `sandbox_credential` 在创建前实时校验并原子保存凭据，
+	// 校验未通过时返回 `400 INVALID_ARGUMENT`（`details.check` 为诊断结果）且不创建目标；省略 `sandbox_credential` 时可离线预建并稍后经 `setTargetSandboxCredential` 填写。
+	// `kubernetes` API 直连目标可通过可选 `k8s_credential` 在创建前实时校验并原子保存凭据，校验未通过时同样返回 `400 INVALID_ARGUMENT`（`details.check`）且不创建目标；省略时可稍后经 `setTargetK8sCredential` 填写。
+	// `saas` 托管需要套餐开放（否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+	// `sandbox.platform_entry=relay` 受中继设置 `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、`details.reason=driver_not_offered`）；
+	// `sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）、`RATE_LIMITED`（探测触发租户频率或并发限制）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -29103,6 +30133,68 @@ func (c *Client) DenyBreakGlassGrant(ctx context.Context, grant string, params *
 // Corresponds with POST /break-glass-grants/{grant}:revoke (the `RevokeBreakGlassGrant` operationId).
 func (c *Client) RevokeBreakGlassGrant(ctx context.Context, grant string, params *RevokeBreakGlassGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeBreakGlassGrantRequest(c.Server, grant, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListCapabilityMarketplace 浏览内置 Magpie 能力市场（MCP / Skill / 插件）
+//
+// 浏览随 OpenGent 离线内置的 Magpie 市场目录（MCP 服务器、Agent Skill 与 Claude Code 插件），
+// 支持按类型（`kind`）、分类（`category`）与关键词（`q`）筛选及游标分页，并标注当前租户/项目是否已安装同名能力。
+//
+// Corresponds with GET /capabilities/marketplace (the `ListCapabilityMarketplace` operationId).
+func (c *Client) ListCapabilityMarketplace(ctx context.Context, params *ListCapabilityMarketplaceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListCapabilityMarketplaceRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InstallCapabilityMarketplaceItemWithBody 一键安装市场条目（MCP / Skill / 插件）
+//
+// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+// - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
+// - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
+// - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /capabilities/marketplace:install (the `InstallCapabilityMarketplaceItem` operationId).
+func (c *Client) InstallCapabilityMarketplaceItemWithBody(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInstallCapabilityMarketplaceItemRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InstallCapabilityMarketplaceItem 一键安装市场条目（MCP / Skill / 插件）
+//
+// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+// - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
+// - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
+// - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /capabilities/marketplace:install (the `InstallCapabilityMarketplaceItem` operationId).
+func (c *Client) InstallCapabilityMarketplaceItem(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, body InstallCapabilityMarketplaceItemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInstallCapabilityMarketplaceItemRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -31714,6 +32806,64 @@ func (c *Client) PreviewInvitation(ctx context.Context, body PreviewInvitationJS
 	return c.Client.Do(req)
 }
 
+// CheckK8sCredentialWithBody 预检 K8s API 直连凭据与权限
+//
+// 租户管理员。不创建目标、不保存凭据，仅解析凭据（含出口安全与生产禁跳 TLS 检查）并对目标集群执行一次实时连通性与 RBAC 权限校验，
+// 受租户探测限流与并发上限约束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /k8s-credential:check (the `CheckK8sCredential` operationId).
+func (c *Client) CheckK8sCredentialWithBody(ctx context.Context, params *CheckK8sCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckK8sCredentialRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckK8sCredential 预检 K8s API 直连凭据与权限
+//
+// 租户管理员。不创建目标、不保存凭据，仅解析凭据（含出口安全与生产禁跳 TLS 检查）并对目标集群执行一次实时连通性与 RBAC 权限校验，
+// 受租户探测限流与并发上限约束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /k8s-credential:check (the `CheckK8sCredential` operationId).
+func (c *Client) CheckK8sCredential(ctx context.Context, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckK8sCredentialRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetK8sRbacManifest 获取 K8s API 直连最小权限 RBAC 清单（接入前）
+//
+// 租户管理员。无需先创建机器目标，直接返回在集群中执行的最小权限 RBAC 清单（命名空间 opengent-system、ServiceAccount、
+// 长期 Token Secret、ClusterRole / Role 与绑定）。错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /k8s-rbac (the `GetK8sRbacManifest` operationId).
+func (c *Client) GetK8sRbacManifest(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetK8sRbacManifestRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListLifecyclePolicies 生命周期策略列表
 //
 // 租户管理员查看本租户各层级保存的策略（需求文档 §10.2.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
@@ -32702,6 +33852,24 @@ func (c *Client) RevokeMySession(ctx context.Context, session string, params *Re
 	return c.Client.Do(req)
 }
 
+// LookupModelGatewayCatalogMetadata 查询离线 models.dev 模型参考元数据与价格
+//
+// 租户管理员（`model_gateway.manage`）。按模型名称与可选供应商提示从内嵌离线 `models.dev` 目录查询参考显示名、
+// 上下文窗口与每百万 Token 参考单价，用于添加模型时的预览与自动补全，不发外网请求。
+//
+// Corresponds with GET /model-gateway/catalog-metadata (the `LookupModelGatewayCatalogMetadata` operationId).
+func (c *Client) LookupModelGatewayCatalogMetadata(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewLookupModelGatewayCatalogMetadataRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetModelGatewayOperation 读取模型网关的异步操作
 //
 // 租户管理员。读取托管轮换等操作的状态（Admin Web 在操作结束前轮询它）。不在本租户的操作为 `404`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
@@ -32709,6 +33877,46 @@ func (c *Client) RevokeMySession(ctx context.Context, session string, params *Re
 // Corresponds with GET /model-gateway/operations/{operation} (the `GetModelGatewayOperation` operationId).
 func (c *Client) GetModelGatewayOperation(ctx context.Context, operation string, params *GetModelGatewayOperationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetModelGatewayOperationRequest(c.Server, operation, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestModelGatewayPiiMaskingWithBody 纯内存试运行 PII 脱敏规则（经 Gateway 数据面执行）
+//
+// 租户管理员（`model_gateway.manage`）。将示例文本经控制面→Gateway mTLS 通道送入 Gateway 纯内存 PII 引擎试跑，
+// 立即清零内存缓冲，不记录日志、不落盘、不发外网。请求体上限 16 KiB。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/pii:test (the `TestModelGatewayPiiMasking` operationId).
+func (c *Client) TestModelGatewayPiiMaskingWithBody(ctx context.Context, params *TestModelGatewayPiiMaskingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestModelGatewayPiiMaskingRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestModelGatewayPiiMasking 纯内存试运行 PII 脱敏规则（经 Gateway 数据面执行）
+//
+// 租户管理员（`model_gateway.manage`）。将示例文本经控制面→Gateway mTLS 通道送入 Gateway 纯内存 PII 引擎试跑，
+// 立即清零内存缓冲，不记录日志、不落盘、不发外网。请求体上限 16 KiB。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/pii:test (the `TestModelGatewayPiiMasking` operationId).
+func (c *Client) TestModelGatewayPiiMasking(ctx context.Context, params *TestModelGatewayPiiMaskingParams, body TestModelGatewayPiiMaskingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestModelGatewayPiiMaskingRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -33878,6 +35086,48 @@ func (c *Client) FetchModelGatewayUpstreamModels(ctx context.Context, params *Fe
 	return c.Client.Do(req)
 }
 
+// SimulateModelGatewayRoutingWithBody 统一干跑模拟路由组、内容规则与策略规则的完整派发链
+//
+// 租户管理员与审计员。仅接受合成请求元数据（无提示词正文），按真实网关派发顺序依次模拟：
+// ① 策略评估（`policies`）→ ② 路由组解析与内容意图规则匹配（`content_routing.rules`）→ ③ 策略优先连接（`prefer_provider_ids`）
+// → ④ 最终候选顺序、生效推理强度与冲突覆盖说明（`overrides`）。不调用任何上游 LLM，也不保存输入。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/routing:simulate (the `SimulateModelGatewayRouting` operationId).
+func (c *Client) SimulateModelGatewayRoutingWithBody(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSimulateModelGatewayRoutingRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SimulateModelGatewayRouting 统一干跑模拟路由组、内容规则与策略规则的完整派发链
+//
+// 租户管理员与审计员。仅接受合成请求元数据（无提示词正文），按真实网关派发顺序依次模拟：
+// ① 策略评估（`policies`）→ ② 路由组解析与内容意图规则匹配（`content_routing.rules`）→ ③ 策略优先连接（`prefer_provider_ids`）
+// → ④ 最终候选顺序、生效推理强度与冲突覆盖说明（`overrides`）。不调用任何上游 LLM，也不保存输入。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/routing:simulate (the `SimulateModelGatewayRouting` operationId).
+func (c *Client) SimulateModelGatewayRouting(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSimulateModelGatewayRoutingRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListModelVirtualKeys 本租户的模型 API Key（虚拟 Key）
 //
 // 租户管理员。本租户全部成员与服务账号的虚拟 Key（新的在前，游标分页），可按项目与成员筛选；不返回令牌与哈希。
@@ -34419,6 +35669,45 @@ func (c *Client) ResetModelRouteGroupCooldownWithBody(ctx context.Context, route
 // Corresponds with POST /model-route-groups/{route_group}:reset-cooldown (the `ResetModelRouteGroupCooldown` operationId).
 func (c *Client) ResetModelRouteGroupCooldown(ctx context.Context, routeGroup ModelRouteGroupPath, params *ResetModelRouteGroupCooldownParams, body ResetModelRouteGroupCooldownJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewResetModelRouteGroupCooldownRequest(c.Server, routeGroup, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModelRouteGroupsHealth 全局聚合路由组实时健康状态
+//
+// 租户管理员（`model_route_group.manage`）。一次请求返回租户下所有已发布路由组的实时健康快照（服务端单事务读取元数据并用
+// 有界并发向 Gateway 采样），替代前端对每个路由组发起 N 次轮询请求，并保留每个组的 `revision_id` 与 `gateway_instance_id`
+// 供冷却重置使用。
+//
+// Corresponds with GET /model-route-groups:health (the `ListModelRouteGroupsHealth` operationId).
+func (c *Client) ListModelRouteGroupsHealth(ctx context.Context, params *ListModelRouteGroupsHealthParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModelRouteGroupsHealthRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReconcileModelRouteAutoGroups 立即调和自动路由组
+//
+// 租户管理员。扫描当前租户所有活跃供应商下已启用且可路由的模型目录条目，按标准化模型标识（SameModel）自动创建、更新或停用 `managed_mode=auto` 路由组并发布。
+// 要求租户已开启 `model_gateway_auto_groups`（关闭时返回 `INVALID_STATE`）；关闭开关仅暂停后续自动调和，不会自动停用已发布路由组，以免影响在途流量。
+// 绝不覆盖管理员手工维护（`managed_mode=manual`）的同名路由组。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_STATE`、`UNAVAILABLE`。
+//
+// Corresponds with POST /model-route-groups:reconcile-auto (the `ReconcileModelRouteAutoGroups` operationId).
+func (c *Client) ReconcileModelRouteAutoGroups(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReconcileModelRouteAutoGroupsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -35601,6 +36890,61 @@ func (c *Client) ListProjectImages(ctx context.Context, project string, params *
 	return c.Client.Do(req)
 }
 
+// GetProjectLlmBudget 查看项目 LLM 预算限额与当前窗口用量
+//
+// 项目管理员、租户管理员或超级管理员。返回项目每日/每月 USD 与每日 Token 预算及当前 UTC 日/月累计消耗。.
+//
+// Corresponds with GET /projects/{project}/llm-budget (the `GetProjectLlmBudget` operationId).
+func (c *Client) GetProjectLlmBudget(ctx context.Context, project string, params *GetProjectLlmBudgetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetProjectLlmBudgetRequest(c.Server, project, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateProjectLlmBudgetWithBody 设置项目 LLM 预算限额
+//
+// 项目管理员、租户管理员或超级管理员。将字段设为 0 或省略可清除对应限额；所有变更写入审计日志。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /projects/{project}/llm-budget (the `UpdateProjectLlmBudget` operationId).
+func (c *Client) UpdateProjectLlmBudgetWithBody(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateProjectLlmBudgetRequestWithBody(c.Server, project, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateProjectLlmBudget 设置项目 LLM 预算限额
+//
+// 项目管理员、租户管理员或超级管理员。将字段设为 0 或省略可清除对应限额；所有变更写入审计日志。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /projects/{project}/llm-budget (the `UpdateProjectLlmBudget` operationId).
+func (c *Client) UpdateProjectLlmBudget(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateProjectLlmBudgetRequest(c.Server, project, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListProjectMembers 项目成员列表
 //
 // 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
@@ -36261,6 +37605,48 @@ func (c *Client) VerifyRuntime(ctx context.Context, runtimeVersion string, param
 // Corresponds with GET /sandbox-drivers (the `ListSandboxDrivers` operationId).
 func (c *Client) ListSandboxDrivers(ctx context.Context, params *ListSandboxDriversParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListSandboxDriversRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckSandboxDriverWithBody 预检沙箱平台连接与凭据
+//
+// 租户管理员。不创建目标、不保存凭据、不触发模板构建，仅校验沙箱平台配置（套餐 SaaS 开放、驱动供应状态、Relay 权限与出口安全）
+// 并用传入的一次性 `credential.api_key` 执行一次实时连通性与授权探测（含入口警告与严格账号校验判定），受租户探测限流与并发上限约束。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /sandbox-drivers:check (the `CheckSandboxDriver` operationId).
+func (c *Client) CheckSandboxDriverWithBody(ctx context.Context, params *CheckSandboxDriverParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckSandboxDriverRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckSandboxDriver 预检沙箱平台连接与凭据
+//
+// 租户管理员。不创建目标、不保存凭据、不触发模板构建，仅校验沙箱平台配置（套餐 SaaS 开放、驱动供应状态、Relay 权限与出口安全）
+// 并用传入的一次性 `credential.api_key` 执行一次实时连通性与授权探测（含入口警告与严格账号校验判定），受租户探测限流与并发上限约束。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /sandbox-drivers:check (the `CheckSandboxDriver` operationId).
+func (c *Client) CheckSandboxDriver(ctx context.Context, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckSandboxDriverRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -36982,14 +38368,18 @@ func (c *Client) ListTargets(ctx context.Context, params *ListTargetsParams, req
 
 // CreateTargetWithBody 接入机器
 //
-// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
-// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
-// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
-// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+// 租户管理员。支持 `docker`（安装 Node Agent）、`kubernetes`（`access_mode=agent` 安装 Operator，`access_mode=api` 直连 K8s API）、
+// `ssh`（受信任主机，通过 SSH 或手工安装 Node Agent）与 `sandbox`（沙箱平台）。
+// 新机器默认租户共享，也可通过可选 `visibility` 在创建时一次指定可见项目。
+// 节点型目标创建后生成注册令牌，令牌响应中的 `install_command` 按机器类型生成。
+// `sandbox` 目标需要 `sandbox` 配置（无节点与注册令牌），可通过可选 `sandbox_credential` 在创建前实时校验并原子保存凭据，
+// 校验未通过时返回 `400 INVALID_ARGUMENT`（`details.check` 为诊断结果）且不创建目标；省略 `sandbox_credential` 时可离线预建并稍后经 `setTargetSandboxCredential` 填写。
+// `kubernetes` API 直连目标可通过可选 `k8s_credential` 在创建前实时校验并原子保存凭据，校验未通过时同样返回 `400 INVALID_ARGUMENT`（`details.check`）且不创建目标；省略时可稍后经 `setTargetK8sCredential` 填写。
+// `saas` 托管需要套餐开放（否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+// `sandbox.platform_entry=relay` 受中继设置 `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、`details.reason=driver_not_offered`）；
+// `sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）、`RATE_LIMITED`（探测触发租户频率或并发限制）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -37008,14 +38398,18 @@ func (c *Client) CreateTargetWithBody(ctx context.Context, params *CreateTargetP
 
 // CreateTarget 接入机器
 //
-// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
-// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
-// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
-// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+// 租户管理员。支持 `docker`（安装 Node Agent）、`kubernetes`（`access_mode=agent` 安装 Operator，`access_mode=api` 直连 K8s API）、
+// `ssh`（受信任主机，通过 SSH 或手工安装 Node Agent）与 `sandbox`（沙箱平台）。
+// 新机器默认租户共享，也可通过可选 `visibility` 在创建时一次指定可见项目。
+// 节点型目标创建后生成注册令牌，令牌响应中的 `install_command` 按机器类型生成。
+// `sandbox` 目标需要 `sandbox` 配置（无节点与注册令牌），可通过可选 `sandbox_credential` 在创建前实时校验并原子保存凭据，
+// 校验未通过时返回 `400 INVALID_ARGUMENT`（`details.check` 为诊断结果）且不创建目标；省略 `sandbox_credential` 时可离线预建并稍后经 `setTargetSandboxCredential` 填写。
+// `kubernetes` API 直连目标可通过可选 `k8s_credential` 在创建前实时校验并原子保存凭据，校验未通过时同样返回 `400 INVALID_ARGUMENT`（`details.check`）且不创建目标；省略时可稍后经 `setTargetK8sCredential` 填写。
+// `saas` 托管需要套餐开放（否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+// `sandbox.platform_entry=relay` 受中继设置 `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、`details.reason=driver_not_offered`）；
+// `sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）、`RATE_LIMITED`（探测触发租户频率或并发限制）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -38739,6 +40133,25 @@ func (c *Client) ExportLlmUsageReport(ctx context.Context, params *ExportLlmUsag
 // Corresponds with GET /usage/llm/requests (the `ListLlmUsageRequests` operationId).
 func (c *Client) ListLlmUsageRequests(ctx context.Context, params *ListLlmUsageRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListLlmUsageRequestsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListLlmUsageRequestAttempts 查看单次 LLM 请求的上游尝试与故障切换时间线
+//
+// 租户管理员（`model_route_group.manage`）。返回单次模型网关请求的逐次上游尝试元数据（成员/供应商/账户、首字耗时、总耗时、
+// HTTP 状态码、错误分类、上游追踪 ID `backend_trace_id`、命中的策略 ID 列表与内容路由决策来源）。仅返回 D-076 / D-122
+// 白名单元数据，不含请求/响应正文或凭据，每次读取写入审计日志。
+//
+// Corresponds with GET /usage/llm/requests/{request_id}/attempts (the `ListLlmUsageRequestAttempts` operationId).
+func (c *Client) ListLlmUsageRequestAttempts(ctx context.Context, requestId string, params *ListLlmUsageRequestAttemptsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListLlmUsageRequestAttemptsRequest(c.Server, requestId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -41350,6 +42763,197 @@ func NewRevokeBreakGlassGrantRequest(server string, grant string, params *Revoke
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListCapabilityMarketplaceRequest constructs an http.Request for the ListCapabilityMarketplace method
+func NewListCapabilityMarketplaceRequest(server string, params *ListCapabilityMarketplaceParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/capabilities/marketplace")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Kind != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "kind", *params.Kind, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Category != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "category", *params.Category, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Q != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewInstallCapabilityMarketplaceItemRequest calls the generic InstallCapabilityMarketplaceItem builder with application/json body
+func NewInstallCapabilityMarketplaceItemRequest(server string, params *InstallCapabilityMarketplaceItemParams, body InstallCapabilityMarketplaceItemJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewInstallCapabilityMarketplaceItemRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewInstallCapabilityMarketplaceItemRequestWithBody constructs an http.Request for the InstallCapabilityMarketplaceItem method, with any body, and a specified content type
+func NewInstallCapabilityMarketplaceItemRequestWithBody(server string, params *InstallCapabilityMarketplaceItemParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/capabilities/marketplace:install")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -47091,6 +48695,110 @@ func NewPreviewInvitationRequestWithBody(server string, contentType string, body
 	return req, nil
 }
 
+// NewCheckK8sCredentialRequest calls the generic CheckK8sCredential builder with application/json body
+func NewCheckK8sCredentialRequest(server string, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCheckK8sCredentialRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCheckK8sCredentialRequestWithBody constructs an http.Request for the CheckK8sCredential method, with any body, and a specified content type
+func NewCheckK8sCredentialRequestWithBody(server string, params *CheckK8sCredentialParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/k8s-credential:check")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetK8sRbacManifestRequest constructs an http.Request for the GetK8sRbacManifest method
+func NewGetK8sRbacManifestRequest(server string, params *GetK8sRbacManifestParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/k8s-rbac")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListLifecyclePoliciesRequest constructs an http.Request for the ListLifecyclePolicies method
 func NewListLifecyclePoliciesRequest(server string, params *ListLifecyclePoliciesParams) (*http.Request, error) {
 	var err error
@@ -49425,6 +51133,81 @@ func NewRevokeMySessionRequest(server string, session string, params *RevokeMySe
 	return req, nil
 }
 
+// NewLookupModelGatewayCatalogMetadataRequest constructs an http.Request for the LookupModelGatewayCatalogMetadata method
+func NewLookupModelGatewayCatalogMetadataRequest(server string, params *LookupModelGatewayCatalogMetadataParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/catalog-metadata")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "backend_model", params.BackendModel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.ProviderHint != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "provider_hint", *params.ProviderHint, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetModelGatewayOperationRequest constructs an http.Request for the GetModelGatewayOperation method
 func NewGetModelGatewayOperationRequest(server string, operation string, params *GetModelGatewayOperationParams) (*http.Request, error) {
 	var err error
@@ -49466,6 +51249,70 @@ func NewGetModelGatewayOperationRequest(server string, operation string, params 
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewTestModelGatewayPiiMaskingRequest calls the generic TestModelGatewayPiiMasking builder with application/json body
+func NewTestModelGatewayPiiMaskingRequest(server string, params *TestModelGatewayPiiMaskingParams, body TestModelGatewayPiiMaskingJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewTestModelGatewayPiiMaskingRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewTestModelGatewayPiiMaskingRequestWithBody constructs an http.Request for the TestModelGatewayPiiMasking method, with any body, and a specified content type
+func NewTestModelGatewayPiiMaskingRequestWithBody(server string, params *TestModelGatewayPiiMaskingParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/pii:test")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+		if params.IdempotencyKey != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam1)
+		}
 
 	}
 
@@ -52114,6 +53961,70 @@ func NewFetchModelGatewayUpstreamModelsRequestWithBody(server string, params *Fe
 	return req, nil
 }
 
+// NewSimulateModelGatewayRoutingRequest calls the generic SimulateModelGatewayRouting builder with application/json body
+func NewSimulateModelGatewayRoutingRequest(server string, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSimulateModelGatewayRoutingRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewSimulateModelGatewayRoutingRequestWithBody constructs an http.Request for the SimulateModelGatewayRouting method, with any body, and a specified content type
+func NewSimulateModelGatewayRoutingRequestWithBody(server string, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/routing:simulate")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+		if params.IdempotencyKey != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListModelVirtualKeysRequest constructs an http.Request for the ListModelVirtualKeys method
 func NewListModelVirtualKeysRequest(server string, params *ListModelVirtualKeysParams) (*http.Request, error) {
 	var err error
@@ -53337,6 +55248,97 @@ func NewResetModelRouteGroupCooldownRequestWithBody(server string, routeGroup Mo
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListModelRouteGroupsHealthRequest constructs an http.Request for the ListModelRouteGroupsHealth method
+func NewListModelRouteGroupsHealthRequest(server string, params *ListModelRouteGroupsHealthParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups:health")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewReconcileModelRouteAutoGroupsRequest constructs an http.Request for the ReconcileModelRouteAutoGroups method
+func NewReconcileModelRouteAutoGroupsRequest(server string, params *ReconcileModelRouteAutoGroupsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups:reconcile-auto")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	if params != nil {
 
@@ -55832,6 +57834,124 @@ func NewListProjectImagesRequest(server string, project string, params *ListProj
 	return req, nil
 }
 
+// NewGetProjectLlmBudgetRequest constructs an http.Request for the GetProjectLlmBudget method
+func NewGetProjectLlmBudgetRequest(server string, project string, params *GetProjectLlmBudgetParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/projects/%s/llm-budget", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewUpdateProjectLlmBudgetRequest calls the generic UpdateProjectLlmBudget builder with application/json body
+func NewUpdateProjectLlmBudgetRequest(server string, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateProjectLlmBudgetRequestWithBody(server, project, params, "application/json", bodyReader)
+}
+
+// NewUpdateProjectLlmBudgetRequestWithBody constructs an http.Request for the UpdateProjectLlmBudget method, with any body, and a specified content type
+func NewUpdateProjectLlmBudgetRequestWithBody(server string, project string, params *UpdateProjectLlmBudgetParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project", project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/projects/%s/llm-budget", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewListProjectMembersRequest constructs an http.Request for the ListProjectMembers method
 func NewListProjectMembersRequest(server string, project ProjectPath, params *ListProjectMembersParams) (*http.Request, error) {
 	var err error
@@ -57423,6 +59543,70 @@ func NewListSandboxDriversRequest(server string, params *ListSandboxDriversParam
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCheckSandboxDriverRequest calls the generic CheckSandboxDriver builder with application/json body
+func NewCheckSandboxDriverRequest(server string, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCheckSandboxDriverRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCheckSandboxDriverRequestWithBody constructs an http.Request for the CheckSandboxDriver method, with any body, and a specified content type
+func NewCheckSandboxDriverRequestWithBody(server string, params *CheckSandboxDriverParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/sandbox-drivers:check")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
 
 	}
 
@@ -63101,6 +65285,53 @@ func NewListLlmUsageRequestsRequest(server string, params *ListLlmUsageRequestsP
 	return req, nil
 }
 
+// NewListLlmUsageRequestAttemptsRequest constructs an http.Request for the ListLlmUsageRequestAttempts method
+func NewListLlmUsageRequestAttemptsRequest(server string, requestId string, params *ListLlmUsageRequestAttemptsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "request_id", requestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/usage/llm/requests/%s/attempts", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetUsageReportRequest constructs an http.Request for the GetUsageReport method
 func NewGetUsageReportRequest(server string, params *GetUsageReportParams) (*http.Request, error) {
 	var err error
@@ -68299,14 +70530,18 @@ type ClientWithResponsesInterface interface {
 
 	// CreateTargetWithBodyWithResponse 接入机器
 	//
-	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
-	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
-	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
-	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+	// 租户管理员。支持 `docker`（安装 Node Agent）、`kubernetes`（`access_mode=agent` 安装 Operator，`access_mode=api` 直连 K8s API）、
+	// `ssh`（受信任主机，通过 SSH 或手工安装 Node Agent）与 `sandbox`（沙箱平台）。
+	// 新机器默认租户共享，也可通过可选 `visibility` 在创建时一次指定可见项目。
+	// 节点型目标创建后生成注册令牌，令牌响应中的 `install_command` 按机器类型生成。
+	// `sandbox` 目标需要 `sandbox` 配置（无节点与注册令牌），可通过可选 `sandbox_credential` 在创建前实时校验并原子保存凭据，
+	// 校验未通过时返回 `400 INVALID_ARGUMENT`（`details.check` 为诊断结果）且不创建目标；省略 `sandbox_credential` 时可离线预建并稍后经 `setTargetSandboxCredential` 填写。
+	// `kubernetes` API 直连目标可通过可选 `k8s_credential` 在创建前实时校验并原子保存凭据，校验未通过时同样返回 `400 INVALID_ARGUMENT`（`details.check`）且不创建目标；省略时可稍后经 `setTargetK8sCredential` 填写。
+	// `saas` 托管需要套餐开放（否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+	// `sandbox.platform_entry=relay` 受中继设置 `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、`details.reason=driver_not_offered`）；
+	// `sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）、`RATE_LIMITED`（探测触发租户频率或并发限制）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -68315,14 +70550,18 @@ type ClientWithResponsesInterface interface {
 
 	// CreateTargetWithResponse 接入机器
 	//
-	// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-	// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-	// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-	// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
-	// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
-	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
-	// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+	// 租户管理员。支持 `docker`（安装 Node Agent）、`kubernetes`（`access_mode=agent` 安装 Operator，`access_mode=api` 直连 K8s API）、
+	// `ssh`（受信任主机，通过 SSH 或手工安装 Node Agent）与 `sandbox`（沙箱平台）。
+	// 新机器默认租户共享，也可通过可选 `visibility` 在创建时一次指定可见项目。
+	// 节点型目标创建后生成注册令牌，令牌响应中的 `install_command` 按机器类型生成。
+	// `sandbox` 目标需要 `sandbox` 配置（无节点与注册令牌），可通过可选 `sandbox_credential` 在创建前实时校验并原子保存凭据，
+	// 校验未通过时返回 `400 INVALID_ARGUMENT`（`details.check` 为诊断结果）且不创建目标；省略 `sandbox_credential` 时可离线预建并稍后经 `setTargetSandboxCredential` 填写。
+	// `kubernetes` API 直连目标可通过可选 `k8s_credential` 在创建前实时校验并原子保存凭据，校验未通过时同样返回 `400 INVALID_ARGUMENT`（`details.check`）且不创建目标；省略时可稍后经 `setTargetK8sCredential` 填写。
+	// `saas` 托管需要套餐开放（否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+	// `sandbox.platform_entry=relay` 受中继设置 `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+	// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、`details.reason=driver_not_offered`）；
+	// `sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
+	// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）、`RATE_LIMITED`（探测触发租户频率或并发限制）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -72284,6 +74523,151 @@ func (r RevokeBreakGlassGrantResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RevokeBreakGlassGrantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListCapabilityMarketplaceResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CapabilityMarketplaceList
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListCapabilityMarketplaceResp) GetJSON200() *CapabilityMarketplaceList {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListCapabilityMarketplaceResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListCapabilityMarketplaceResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListCapabilityMarketplaceResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListCapabilityMarketplaceResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListCapabilityMarketplaceResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListCapabilityMarketplaceResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListCapabilityMarketplaceResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type InstallCapabilityMarketplaceItemResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *InstallCapabilityMarketplaceResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r InstallCapabilityMarketplaceItemResp) GetJSON201() *InstallCapabilityMarketplaceResponse {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r InstallCapabilityMarketplaceItemResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r InstallCapabilityMarketplaceItemResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r InstallCapabilityMarketplaceItemResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r InstallCapabilityMarketplaceItemResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r InstallCapabilityMarketplaceItemResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r InstallCapabilityMarketplaceItemResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r InstallCapabilityMarketplaceItemResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r InstallCapabilityMarketplaceItemResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r InstallCapabilityMarketplaceItemResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r InstallCapabilityMarketplaceItemResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -78389,6 +80773,141 @@ func (r PreviewInvitationResp) ContentType() string {
 	return ""
 }
 
+type CheckK8sCredentialResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *K8sCredentialCheck
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckK8sCredentialResp) GetJSON200() *K8sCredentialCheck {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CheckK8sCredentialResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CheckK8sCredentialResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CheckK8sCredentialResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r CheckK8sCredentialResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CheckK8sCredentialResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckK8sCredentialResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckK8sCredentialResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckK8sCredentialResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckK8sCredentialResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetK8sRbacManifestResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Manifest string `json:"manifest"`
+	}
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetK8sRbacManifestResp) GetJSON200() *struct {
+	Manifest string `json:"manifest"`
+} {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetK8sRbacManifestResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetK8sRbacManifestResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetK8sRbacManifestResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetK8sRbacManifestResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetK8sRbacManifestResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetK8sRbacManifestResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListLifecyclePoliciesResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -80734,6 +83253,75 @@ func (r RevokeMySessionResp) ContentType() string {
 	return ""
 }
 
+type LookupModelGatewayCatalogMetadataResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayCatalogMetadataResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r LookupModelGatewayCatalogMetadataResp) GetJSON200() *ModelGatewayCatalogMetadataResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r LookupModelGatewayCatalogMetadataResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r LookupModelGatewayCatalogMetadataResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r LookupModelGatewayCatalogMetadataResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r LookupModelGatewayCatalogMetadataResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r LookupModelGatewayCatalogMetadataResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r LookupModelGatewayCatalogMetadataResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r LookupModelGatewayCatalogMetadataResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r LookupModelGatewayCatalogMetadataResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetModelGatewayOperationResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -80790,6 +83378,75 @@ func (r GetModelGatewayOperationResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetModelGatewayOperationResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type TestModelGatewayPiiMaskingResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TestModelGatewayPiiResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TestModelGatewayPiiMaskingResp) GetJSON200() *TestModelGatewayPiiResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r TestModelGatewayPiiMaskingResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r TestModelGatewayPiiMaskingResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r TestModelGatewayPiiMaskingResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r TestModelGatewayPiiMaskingResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r TestModelGatewayPiiMaskingResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TestModelGatewayPiiMaskingResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TestModelGatewayPiiMaskingResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestModelGatewayPiiMaskingResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -83750,6 +86407,75 @@ func (r FetchModelGatewayUpstreamModelsResp) ContentType() string {
 	return ""
 }
 
+type SimulateModelGatewayRoutingResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SimulateModelGatewayRoutingResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SimulateModelGatewayRoutingResp) GetJSON200() *SimulateModelGatewayRoutingResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SimulateModelGatewayRoutingResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SimulateModelGatewayRoutingResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SimulateModelGatewayRoutingResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SimulateModelGatewayRoutingResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r SimulateModelGatewayRoutingResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SimulateModelGatewayRoutingResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SimulateModelGatewayRoutingResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SimulateModelGatewayRoutingResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListModelVirtualKeysResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -85138,6 +87864,144 @@ func (r ResetModelRouteGroupCooldownResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ResetModelRouteGroupCooldownResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModelRouteGroupsHealthResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelRouteGroupGlobalHealthList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModelRouteGroupsHealthResp) GetJSON200() *ModelRouteGroupGlobalHealthList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListModelRouteGroupsHealthResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListModelRouteGroupsHealthResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListModelRouteGroupsHealthResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModelRouteGroupsHealthResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModelRouteGroupsHealthResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModelRouteGroupsHealthResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModelRouteGroupsHealthResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReconcileModelRouteAutoGroupsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ReconcileAutoGroupsResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ReconcileModelRouteAutoGroupsResp) GetJSON200() *ReconcileAutoGroupsResponse {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ReconcileModelRouteAutoGroupsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ReconcileModelRouteAutoGroupsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ReconcileModelRouteAutoGroupsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ReconcileModelRouteAutoGroupsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ReconcileModelRouteAutoGroupsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ReconcileModelRouteAutoGroupsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReconcileModelRouteAutoGroupsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReconcileModelRouteAutoGroupsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReconcileModelRouteAutoGroupsResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -87911,6 +90775,137 @@ func (r ListProjectImagesResp) ContentType() string {
 	return ""
 }
 
+type GetProjectLlmBudgetResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProjectLlmBudget
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetProjectLlmBudgetResp) GetJSON200() *ProjectLlmBudget {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetProjectLlmBudgetResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetProjectLlmBudgetResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetProjectLlmBudgetResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetProjectLlmBudgetResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetProjectLlmBudgetResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetProjectLlmBudgetResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetProjectLlmBudgetResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateProjectLlmBudgetResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProjectLlmBudget
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateProjectLlmBudgetResp) GetJSON200() *ProjectLlmBudget {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateProjectLlmBudgetResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateProjectLlmBudgetResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateProjectLlmBudgetResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UpdateProjectLlmBudgetResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateProjectLlmBudgetResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateProjectLlmBudgetResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateProjectLlmBudgetResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateProjectLlmBudgetResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListProjectMembersResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -89808,6 +92803,89 @@ func (r ListSandboxDriversResp) ContentType() string {
 	return ""
 }
 
+type CheckSandboxDriverResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SandboxCheck
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckSandboxDriverResp) GetJSON200() *SandboxCheck {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CheckSandboxDriverResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CheckSandboxDriverResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CheckSandboxDriverResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CheckSandboxDriverResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r CheckSandboxDriverResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CheckSandboxDriverResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckSandboxDriverResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckSandboxDriverResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckSandboxDriverResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckSandboxDriverResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListSecretsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -91642,6 +94720,10 @@ type CreateTargetResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
 }
 
 // GetJSON201 returns the response for an HTTP 201 `application/json` response
@@ -91672,6 +94754,16 @@ func (r CreateTargetResp) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r CreateTargetResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r CreateTargetResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CreateTargetResp) GetJSON503() *Error {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -91916,6 +95008,10 @@ type GetTargetEgressTranslationResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -91941,6 +95037,16 @@ func (r GetTargetEgressTranslationResp) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r GetTargetEgressTranslationResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r GetTargetEgressTranslationResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetTargetEgressTranslationResp) GetJSON503() *Error {
+	return r.JSON503
 }
 
 // GetBody returns the raw response body bytes
@@ -96125,6 +99231,68 @@ func (r ListLlmUsageRequestsResp) ContentType() string {
 	return ""
 }
 
+type ListLlmUsageRequestAttemptsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LlmRequestAttemptsResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListLlmUsageRequestAttemptsResp) GetJSON200() *LlmRequestAttemptsResponse {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListLlmUsageRequestAttemptsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListLlmUsageRequestAttemptsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListLlmUsageRequestAttemptsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListLlmUsageRequestAttemptsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListLlmUsageRequestAttemptsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListLlmUsageRequestAttemptsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListLlmUsageRequestAttemptsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetUsageReportResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -97356,6 +100524,58 @@ func (c *ClientWithResponses) RevokeBreakGlassGrantWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseRevokeBreakGlassGrantResp(rsp)
+}
+
+// ListCapabilityMarketplaceWithResponse 浏览内置 Magpie 能力市场（MCP / Skill / 插件）
+//
+// 浏览随 OpenGent 离线内置的 Magpie 市场目录（MCP 服务器、Agent Skill 与 Claude Code 插件），
+// 支持按类型（`kind`）、分类（`category`）与关键词（`q`）筛选及游标分页，并标注当前租户/项目是否已安装同名能力。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /capabilities/marketplace (the `ListCapabilityMarketplace` operationId).
+func (c *ClientWithResponses) ListCapabilityMarketplaceWithResponse(ctx context.Context, params *ListCapabilityMarketplaceParams, reqEditors ...RequestEditorFn) (*ListCapabilityMarketplaceResp, error) {
+	rsp, err := c.ListCapabilityMarketplace(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListCapabilityMarketplaceResp(rsp)
+}
+
+// InstallCapabilityMarketplaceItemWithBodyWithResponse 一键安装市场条目（MCP / Skill / 插件）
+//
+// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+// - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
+// - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
+// - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /capabilities/marketplace:install (the `InstallCapabilityMarketplaceItem` operationId).
+func (c *ClientWithResponses) InstallCapabilityMarketplaceItemWithBodyWithResponse(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InstallCapabilityMarketplaceItemResp, error) {
+	rsp, err := c.InstallCapabilityMarketplaceItemWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseInstallCapabilityMarketplaceItemResp(rsp)
+}
+
+// InstallCapabilityMarketplaceItemWithResponse 一键安装市场条目（MCP / Skill / 插件）
+//
+// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+// - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
+// - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
+// - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /capabilities/marketplace:install (the `InstallCapabilityMarketplaceItem` operationId).
+func (c *ClientWithResponses) InstallCapabilityMarketplaceItemWithResponse(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, body InstallCapabilityMarketplaceItemJSONRequestBody, reqEditors ...RequestEditorFn) (*InstallCapabilityMarketplaceItemResp, error) {
+	rsp, err := c.InstallCapabilityMarketplaceItem(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseInstallCapabilityMarketplaceItemResp(rsp)
 }
 
 // ListCapabilityAssignmentsWithResponse 下发方式
@@ -99575,6 +102795,54 @@ func (c *ClientWithResponses) PreviewInvitationWithResponse(ctx context.Context,
 	return ParsePreviewInvitationResp(rsp)
 }
 
+// CheckK8sCredentialWithBodyWithResponse 预检 K8s API 直连凭据与权限
+//
+// 租户管理员。不创建目标、不保存凭据，仅解析凭据（含出口安全与生产禁跳 TLS 检查）并对目标集群执行一次实时连通性与 RBAC 权限校验，
+// 受租户探测限流与并发上限约束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /k8s-credential:check (the `CheckK8sCredential` operationId).
+func (c *ClientWithResponses) CheckK8sCredentialWithBodyWithResponse(ctx context.Context, params *CheckK8sCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckK8sCredentialResp, error) {
+	rsp, err := c.CheckK8sCredentialWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckK8sCredentialResp(rsp)
+}
+
+// CheckK8sCredentialWithResponse 预检 K8s API 直连凭据与权限
+//
+// 租户管理员。不创建目标、不保存凭据，仅解析凭据（含出口安全与生产禁跳 TLS 检查）并对目标集群执行一次实时连通性与 RBAC 权限校验，
+// 受租户探测限流与并发上限约束。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /k8s-credential:check (the `CheckK8sCredential` operationId).
+func (c *ClientWithResponses) CheckK8sCredentialWithResponse(ctx context.Context, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckK8sCredentialResp, error) {
+	rsp, err := c.CheckK8sCredential(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckK8sCredentialResp(rsp)
+}
+
+// GetK8sRbacManifestWithResponse 获取 K8s API 直连最小权限 RBAC 清单（接入前）
+//
+// 租户管理员。无需先创建机器目标，直接返回在集群中执行的最小权限 RBAC 清单（命名空间 opengent-system、ServiceAccount、
+// 长期 Token Secret、ClusterRole / Role 与绑定）。错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /k8s-rbac (the `GetK8sRbacManifest` operationId).
+func (c *ClientWithResponses) GetK8sRbacManifestWithResponse(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*GetK8sRbacManifestResp, error) {
+	rsp, err := c.GetK8sRbacManifest(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetK8sRbacManifestResp(rsp)
+}
+
 // ListLifecyclePoliciesWithResponse 生命周期策略列表
 //
 // 租户管理员查看本租户各层级保存的策略（需求文档 §10.2.7）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
@@ -100419,6 +103687,22 @@ func (c *ClientWithResponses) RevokeMySessionWithResponse(ctx context.Context, s
 	return ParseRevokeMySessionResp(rsp)
 }
 
+// LookupModelGatewayCatalogMetadataWithResponse 查询离线 models.dev 模型参考元数据与价格
+//
+// 租户管理员（`model_gateway.manage`）。按模型名称与可选供应商提示从内嵌离线 `models.dev` 目录查询参考显示名、
+// 上下文窗口与每百万 Token 参考单价，用于添加模型时的预览与自动补全，不发外网请求。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/catalog-metadata (the `LookupModelGatewayCatalogMetadata` operationId).
+func (c *ClientWithResponses) LookupModelGatewayCatalogMetadataWithResponse(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*LookupModelGatewayCatalogMetadataResp, error) {
+	rsp, err := c.LookupModelGatewayCatalogMetadata(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseLookupModelGatewayCatalogMetadataResp(rsp)
+}
+
 // GetModelGatewayOperationWithResponse 读取模型网关的异步操作
 //
 // 租户管理员。读取托管轮换等操作的状态（Admin Web 在操作结束前轮询它）。不在本租户的操作为 `404`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
@@ -100432,6 +103716,38 @@ func (c *ClientWithResponses) GetModelGatewayOperationWithResponse(ctx context.C
 		return nil, err
 	}
 	return ParseGetModelGatewayOperationResp(rsp)
+}
+
+// TestModelGatewayPiiMaskingWithBodyWithResponse 纯内存试运行 PII 脱敏规则（经 Gateway 数据面执行）
+//
+// 租户管理员（`model_gateway.manage`）。将示例文本经控制面→Gateway mTLS 通道送入 Gateway 纯内存 PII 引擎试跑，
+// 立即清零内存缓冲，不记录日志、不落盘、不发外网。请求体上限 16 KiB。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/pii:test (the `TestModelGatewayPiiMasking` operationId).
+func (c *ClientWithResponses) TestModelGatewayPiiMaskingWithBodyWithResponse(ctx context.Context, params *TestModelGatewayPiiMaskingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TestModelGatewayPiiMaskingResp, error) {
+	rsp, err := c.TestModelGatewayPiiMaskingWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestModelGatewayPiiMaskingResp(rsp)
+}
+
+// TestModelGatewayPiiMaskingWithResponse 纯内存试运行 PII 脱敏规则（经 Gateway 数据面执行）
+//
+// 租户管理员（`model_gateway.manage`）。将示例文本经控制面→Gateway mTLS 通道送入 Gateway 纯内存 PII 引擎试跑，
+// 立即清零内存缓冲，不记录日志、不落盘、不发外网。请求体上限 16 KiB。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/pii:test (the `TestModelGatewayPiiMasking` operationId).
+func (c *ClientWithResponses) TestModelGatewayPiiMaskingWithResponse(ctx context.Context, params *TestModelGatewayPiiMaskingParams, body TestModelGatewayPiiMaskingJSONRequestBody, reqEditors ...RequestEditorFn) (*TestModelGatewayPiiMaskingResp, error) {
+	rsp, err := c.TestModelGatewayPiiMasking(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestModelGatewayPiiMaskingResp(rsp)
 }
 
 // ListModelGatewayPluginsWithResponse 本租户的模型网关插件目录
@@ -101437,6 +104753,40 @@ func (c *ClientWithResponses) FetchModelGatewayUpstreamModelsWithResponse(ctx co
 	return ParseFetchModelGatewayUpstreamModelsResp(rsp)
 }
 
+// SimulateModelGatewayRoutingWithBodyWithResponse 统一干跑模拟路由组、内容规则与策略规则的完整派发链
+//
+// 租户管理员与审计员。仅接受合成请求元数据（无提示词正文），按真实网关派发顺序依次模拟：
+// ① 策略评估（`policies`）→ ② 路由组解析与内容意图规则匹配（`content_routing.rules`）→ ③ 策略优先连接（`prefer_provider_ids`）
+// → ④ 最终候选顺序、生效推理强度与冲突覆盖说明（`overrides`）。不调用任何上游 LLM，也不保存输入。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/routing:simulate (the `SimulateModelGatewayRouting` operationId).
+func (c *ClientWithResponses) SimulateModelGatewayRoutingWithBodyWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error) {
+	rsp, err := c.SimulateModelGatewayRoutingWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSimulateModelGatewayRoutingResp(rsp)
+}
+
+// SimulateModelGatewayRoutingWithResponse 统一干跑模拟路由组、内容规则与策略规则的完整派发链
+//
+// 租户管理员与审计员。仅接受合成请求元数据（无提示词正文），按真实网关派发顺序依次模拟：
+// ① 策略评估（`policies`）→ ② 路由组解析与内容意图规则匹配（`content_routing.rules`）→ ③ 策略优先连接（`prefer_provider_ids`）
+// → ④ 最终候选顺序、生效推理强度与冲突覆盖说明（`overrides`）。不调用任何上游 LLM，也不保存输入。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/routing:simulate (the `SimulateModelGatewayRouting` operationId).
+func (c *ClientWithResponses) SimulateModelGatewayRoutingWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error) {
+	rsp, err := c.SimulateModelGatewayRouting(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSimulateModelGatewayRoutingResp(rsp)
+}
+
 // ListModelVirtualKeysWithResponse 本租户的模型 API Key（虚拟 Key）
 //
 // 租户管理员。本租户全部成员与服务账号的虚拟 Key（新的在前，游标分页），可按项目与成员筛选；不返回令牌与哈希。
@@ -101904,6 +105254,41 @@ func (c *ClientWithResponses) ResetModelRouteGroupCooldownWithResponse(ctx conte
 		return nil, err
 	}
 	return ParseResetModelRouteGroupCooldownResp(rsp)
+}
+
+// ListModelRouteGroupsHealthWithResponse 全局聚合路由组实时健康状态
+//
+// 租户管理员（`model_route_group.manage`）。一次请求返回租户下所有已发布路由组的实时健康快照（服务端单事务读取元数据并用
+// 有界并发向 Gateway 采样），替代前端对每个路由组发起 N 次轮询请求，并保留每个组的 `revision_id` 与 `gateway_instance_id`
+// 供冷却重置使用。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-route-groups:health (the `ListModelRouteGroupsHealth` operationId).
+func (c *ClientWithResponses) ListModelRouteGroupsHealthWithResponse(ctx context.Context, params *ListModelRouteGroupsHealthParams, reqEditors ...RequestEditorFn) (*ListModelRouteGroupsHealthResp, error) {
+	rsp, err := c.ListModelRouteGroupsHealth(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModelRouteGroupsHealthResp(rsp)
+}
+
+// ReconcileModelRouteAutoGroupsWithResponse 立即调和自动路由组
+//
+// 租户管理员。扫描当前租户所有活跃供应商下已启用且可路由的模型目录条目，按标准化模型标识（SameModel）自动创建、更新或停用 `managed_mode=auto` 路由组并发布。
+// 要求租户已开启 `model_gateway_auto_groups`（关闭时返回 `INVALID_STATE`）；关闭开关仅暂停后续自动调和，不会自动停用已发布路由组，以免影响在途流量。
+// 绝不覆盖管理员手工维护（`managed_mode=manual`）的同名路由组。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）、`INVALID_STATE`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-route-groups:reconcile-auto (the `ReconcileModelRouteAutoGroups` operationId).
+func (c *ClientWithResponses) ReconcileModelRouteAutoGroupsWithResponse(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*ReconcileModelRouteAutoGroupsResp, error) {
+	rsp, err := c.ReconcileModelRouteAutoGroups(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReconcileModelRouteAutoGroupsResp(rsp)
 }
 
 // ListOperationsWithResponse 租户内的操作记录列表
@@ -102900,6 +106285,51 @@ func (c *ClientWithResponses) ListProjectImagesWithResponse(ctx context.Context,
 	return ParseListProjectImagesResp(rsp)
 }
 
+// GetProjectLlmBudgetWithResponse 查看项目 LLM 预算限额与当前窗口用量
+//
+// 项目管理员、租户管理员或超级管理员。返回项目每日/每月 USD 与每日 Token 预算及当前 UTC 日/月累计消耗。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /projects/{project}/llm-budget (the `GetProjectLlmBudget` operationId).
+func (c *ClientWithResponses) GetProjectLlmBudgetWithResponse(ctx context.Context, project string, params *GetProjectLlmBudgetParams, reqEditors ...RequestEditorFn) (*GetProjectLlmBudgetResp, error) {
+	rsp, err := c.GetProjectLlmBudget(ctx, project, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetProjectLlmBudgetResp(rsp)
+}
+
+// UpdateProjectLlmBudgetWithBodyWithResponse 设置项目 LLM 预算限额
+//
+// 项目管理员、租户管理员或超级管理员。将字段设为 0 或省略可清除对应限额；所有变更写入审计日志。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /projects/{project}/llm-budget (the `UpdateProjectLlmBudget` operationId).
+func (c *ClientWithResponses) UpdateProjectLlmBudgetWithBodyWithResponse(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateProjectLlmBudgetResp, error) {
+	rsp, err := c.UpdateProjectLlmBudgetWithBody(ctx, project, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateProjectLlmBudgetResp(rsp)
+}
+
+// UpdateProjectLlmBudgetWithResponse 设置项目 LLM 预算限额
+//
+// 项目管理员、租户管理员或超级管理员。将字段设为 0 或省略可清除对应限额；所有变更写入审计日志。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /projects/{project}/llm-budget (the `UpdateProjectLlmBudget` operationId).
+func (c *ClientWithResponses) UpdateProjectLlmBudgetWithResponse(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProjectLlmBudgetResp, error) {
+	rsp, err := c.UpdateProjectLlmBudget(ctx, project, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateProjectLlmBudgetResp(rsp)
+}
+
 // ListProjectMembersWithResponse 项目成员列表
 //
 // 能看到该项目的人都可以查看；`q` 按邮箱或姓名搜索，`user_id`（可重复）只返回这些成员，按加入时间游标分页。
@@ -103460,6 +106890,40 @@ func (c *ClientWithResponses) ListSandboxDriversWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseListSandboxDriversResp(rsp)
+}
+
+// CheckSandboxDriverWithBodyWithResponse 预检沙箱平台连接与凭据
+//
+// 租户管理员。不创建目标、不保存凭据、不触发模板构建，仅校验沙箱平台配置（套餐 SaaS 开放、驱动供应状态、Relay 权限与出口安全）
+// 并用传入的一次性 `credential.api_key` 执行一次实时连通性与授权探测（含入口警告与严格账号校验判定），受租户探测限流与并发上限约束。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /sandbox-drivers:check (the `CheckSandboxDriver` operationId).
+func (c *ClientWithResponses) CheckSandboxDriverWithBodyWithResponse(ctx context.Context, params *CheckSandboxDriverParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckSandboxDriverResp, error) {
+	rsp, err := c.CheckSandboxDriverWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckSandboxDriverResp(rsp)
+}
+
+// CheckSandboxDriverWithResponse 预检沙箱平台连接与凭据
+//
+// 租户管理员。不创建目标、不保存凭据、不触发模板构建，仅校验沙箱平台配置（套餐 SaaS 开放、驱动供应状态、Relay 权限与出口安全）
+// 并用传入的一次性 `credential.api_key` 执行一次实时连通性与授权探测（含入口警告与严格账号校验判定），受租户探测限流与并发上限约束。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /sandbox-drivers:check (the `CheckSandboxDriver` operationId).
+func (c *ClientWithResponses) CheckSandboxDriverWithResponse(ctx context.Context, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckSandboxDriverResp, error) {
+	rsp, err := c.CheckSandboxDriver(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckSandboxDriverResp(rsp)
 }
 
 // ListSecretsWithResponse 密钥列表
@@ -104061,14 +107525,18 @@ func (c *ClientWithResponses) ListTargetsWithResponse(ctx context.Context, param
 
 // CreateTargetWithBodyWithResponse 接入机器
 //
-// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
-// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
-// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
-// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+// 租户管理员。支持 `docker`（安装 Node Agent）、`kubernetes`（`access_mode=agent` 安装 Operator，`access_mode=api` 直连 K8s API）、
+// `ssh`（受信任主机，通过 SSH 或手工安装 Node Agent）与 `sandbox`（沙箱平台）。
+// 新机器默认租户共享，也可通过可选 `visibility` 在创建时一次指定可见项目。
+// 节点型目标创建后生成注册令牌，令牌响应中的 `install_command` 按机器类型生成。
+// `sandbox` 目标需要 `sandbox` 配置（无节点与注册令牌），可通过可选 `sandbox_credential` 在创建前实时校验并原子保存凭据，
+// 校验未通过时返回 `400 INVALID_ARGUMENT`（`details.check` 为诊断结果）且不创建目标；省略 `sandbox_credential` 时可离线预建并稍后经 `setTargetSandboxCredential` 填写。
+// `kubernetes` API 直连目标可通过可选 `k8s_credential` 在创建前实时校验并原子保存凭据，校验未通过时同样返回 `400 INVALID_ARGUMENT`（`details.check`）且不创建目标；省略时可稍后经 `setTargetK8sCredential` 填写。
+// `saas` 托管需要套餐开放（否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+// `sandbox.platform_entry=relay` 受中继设置 `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、`details.reason=driver_not_offered`）；
+// `sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）、`RATE_LIMITED`（探测触发租户频率或并发限制）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -104083,14 +107551,18 @@ func (c *ClientWithResponses) CreateTargetWithBodyWithResponse(ctx context.Conte
 
 // CreateTargetWithResponse 接入机器
 //
-// 租户管理员。支持 `docker`（在主机上执行安装命令，安装 Node Agent）与 `kubernetes`（K8s / K3s 模式 A：在能访问集群的终端执行
-// 安装命令，用 Helm 安装 Operator）；`ssh` 在后续阶段。新机器默认租户共享。创建后生成注册令牌，令牌响应中的 `install_command`
-// 按机器类型生成。`sandbox`（沙箱平台，M2 U5）需要 `sandbox` 配置，没有节点与注册令牌，API Key 另行填写；`saas` 托管需要套餐开放
-// （否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。`sandbox.platform_entry=relay` 受中继设置
-// `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
-// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、
-// `details.reason=driver_not_offered`）；`sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
-// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）。
+// 租户管理员。支持 `docker`（安装 Node Agent）、`kubernetes`（`access_mode=agent` 安装 Operator，`access_mode=api` 直连 K8s API）、
+// `ssh`（受信任主机，通过 SSH 或手工安装 Node Agent）与 `sandbox`（沙箱平台）。
+// 新机器默认租户共享，也可通过可选 `visibility` 在创建时一次指定可见项目。
+// 节点型目标创建后生成注册令牌，令牌响应中的 `install_command` 按机器类型生成。
+// `sandbox` 目标需要 `sandbox` 配置（无节点与注册令牌），可通过可选 `sandbox_credential` 在创建前实时校验并原子保存凭据，
+// 校验未通过时返回 `400 INVALID_ARGUMENT`（`details.check` 为诊断结果）且不创建目标；省略 `sandbox_credential` 时可离线预建并稍后经 `setTargetSandboxCredential` 填写。
+// `kubernetes` API 直连目标可通过可选 `k8s_credential` 在创建前实时校验并原子保存凭据，校验未通过时同样返回 `400 INVALID_ARGUMENT`（`details.check`）且不创建目标；省略时可稍后经 `setTargetK8sCredential` 填写。
+// `saas` 托管需要套餐开放（否则 `INVALID_STATE`，`details.reason=saas_not_allowed`）并设置 `acknowledge_data_processing`。
+// `sandbox.platform_entry=relay` 受中继设置 `platform_entry_chooser` 约束（`PERMISSION_DENIED`，`details.reason` 为 `platform_entry_super_admin_only` / `relay_not_in_plan`）。
+// 超级管理员不再提供的驱动（`updateSandboxDriverSettings`）不能用于新目标（`INVALID_ARGUMENT`，`details.field=sandbox.driver`、`details.reason=driver_not_offered`）；
+// `sandbox.settings` 不符合驱动要求时为 `INVALID_ARGUMENT`（`details.field=sandbox.settings`）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`（`sandbox.endpoint` / `sandbox.sandbox_url` 指向云元数据或链路本地地址）、`INVALID_STATE`、`CONFLICT`（名称已存在）、`RATE_LIMITED`（探测触发租户频率或并发限制）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -105554,6 +109026,23 @@ func (c *ClientWithResponses) ListLlmUsageRequestsWithResponse(ctx context.Conte
 		return nil, err
 	}
 	return ParseListLlmUsageRequestsResp(rsp)
+}
+
+// ListLlmUsageRequestAttemptsWithResponse 查看单次 LLM 请求的上游尝试与故障切换时间线
+//
+// 租户管理员（`model_route_group.manage`）。返回单次模型网关请求的逐次上游尝试元数据（成员/供应商/账户、首字耗时、总耗时、
+// HTTP 状态码、错误分类、上游追踪 ID `backend_trace_id`、命中的策略 ID 列表与内容路由决策来源）。仅返回 D-076 / D-122
+// 白名单元数据，不含请求/响应正文或凭据，每次读取写入审计日志。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /usage/llm/requests/{request_id}/attempts (the `ListLlmUsageRequestAttempts` operationId).
+func (c *ClientWithResponses) ListLlmUsageRequestAttemptsWithResponse(ctx context.Context, requestId string, params *ListLlmUsageRequestAttemptsParams, reqEditors ...RequestEditorFn) (*ListLlmUsageRequestAttemptsResp, error) {
+	rsp, err := c.ListLlmUsageRequestAttempts(ctx, requestId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListLlmUsageRequestAttemptsResp(rsp)
 }
 
 // GetUsageReportWithResponse 用量报表
@@ -107976,6 +111465,121 @@ func ParseRevokeBreakGlassGrantResp(rsp *http.Response) (*RevokeBreakGlassGrantR
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListCapabilityMarketplaceResp parses an HTTP response from a ListCapabilityMarketplaceWithResponse call
+func ParseListCapabilityMarketplaceResp(rsp *http.Response) (*ListCapabilityMarketplaceResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListCapabilityMarketplaceResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CapabilityMarketplaceList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseInstallCapabilityMarketplaceItemResp parses an HTTP response from a InstallCapabilityMarketplaceItemWithResponse call
+func ParseInstallCapabilityMarketplaceItemResp(rsp *http.Response) (*InstallCapabilityMarketplaceItemResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &InstallCapabilityMarketplaceItemResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest InstallCapabilityMarketplaceResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -112810,6 +116414,109 @@ func ParsePreviewInvitationResp(rsp *http.Response) (*PreviewInvitationResp, err
 	return response, nil
 }
 
+// ParseCheckK8sCredentialResp parses an HTTP response from a CheckK8sCredentialWithResponse call
+func ParseCheckK8sCredentialResp(rsp *http.Response) (*CheckK8sCredentialResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckK8sCredentialResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest K8sCredentialCheck
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetK8sRbacManifestResp parses an HTTP response from a GetK8sRbacManifestWithResponse call
+func ParseGetK8sRbacManifestResp(rsp *http.Response) (*GetK8sRbacManifestResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetK8sRbacManifestResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Manifest string `json:"manifest"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListLifecyclePoliciesResp parses an HTTP response from a ListLifecyclePoliciesWithResponse call
 func ParseListLifecyclePoliciesResp(rsp *http.Response) (*ListLifecyclePoliciesResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -114632,6 +118339,60 @@ func ParseRevokeMySessionResp(rsp *http.Response) (*RevokeMySessionResp, error) 
 	return response, nil
 }
 
+// ParseLookupModelGatewayCatalogMetadataResp parses an HTTP response from a LookupModelGatewayCatalogMetadataWithResponse call
+func ParseLookupModelGatewayCatalogMetadataResp(rsp *http.Response) (*LookupModelGatewayCatalogMetadataResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &LookupModelGatewayCatalogMetadataResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayCatalogMetadataResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetModelGatewayOperationResp parses an HTTP response from a GetModelGatewayOperationWithResponse call
 func ParseGetModelGatewayOperationResp(rsp *http.Response) (*GetModelGatewayOperationResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -114673,6 +118434,60 @@ func ParseGetModelGatewayOperationResp(rsp *http.Response) (*GetModelGatewayOper
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTestModelGatewayPiiMaskingResp parses an HTTP response from a TestModelGatewayPiiMaskingWithResponse call
+func ParseTestModelGatewayPiiMaskingResp(rsp *http.Response) (*TestModelGatewayPiiMaskingResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TestModelGatewayPiiMaskingResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TestModelGatewayPiiResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -117015,6 +120830,60 @@ func ParseFetchModelGatewayUpstreamModelsResp(rsp *http.Response) (*FetchModelGa
 	return response, nil
 }
 
+// ParseSimulateModelGatewayRoutingResp parses an HTTP response from a SimulateModelGatewayRoutingWithResponse call
+func ParseSimulateModelGatewayRoutingResp(rsp *http.Response) (*SimulateModelGatewayRoutingResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SimulateModelGatewayRoutingResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SimulateModelGatewayRoutingResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListModelVirtualKeysResp parses an HTTP response from a ListModelVirtualKeysWithResponse call
 func ParseListModelVirtualKeysResp(rsp *http.Response) (*ListModelVirtualKeysResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -118074,6 +121943,114 @@ func ParseResetModelRouteGroupCooldownResp(rsp *http.Response) (*ResetModelRoute
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModelRouteGroupsHealthResp parses an HTTP response from a ListModelRouteGroupsHealthWithResponse call
+func ParseListModelRouteGroupsHealthResp(rsp *http.Response) (*ListModelRouteGroupsHealthResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModelRouteGroupsHealthResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelRouteGroupGlobalHealthList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReconcileModelRouteAutoGroupsResp parses an HTTP response from a ReconcileModelRouteAutoGroupsWithResponse call
+func ParseReconcileModelRouteAutoGroupsResp(rsp *http.Response) (*ReconcileModelRouteAutoGroupsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReconcileModelRouteAutoGroupsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ReconcileAutoGroupsResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error
@@ -120226,6 +124203,107 @@ func ParseListProjectImagesResp(rsp *http.Response) (*ListProjectImagesResp, err
 	return response, nil
 }
 
+// ParseGetProjectLlmBudgetResp parses an HTTP response from a GetProjectLlmBudgetWithResponse call
+func ParseGetProjectLlmBudgetResp(rsp *http.Response) (*GetProjectLlmBudgetResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetProjectLlmBudgetResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectLlmBudget
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateProjectLlmBudgetResp parses an HTTP response from a UpdateProjectLlmBudgetWithResponse call
+func ParseUpdateProjectLlmBudgetResp(rsp *http.Response) (*UpdateProjectLlmBudgetResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateProjectLlmBudgetResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectLlmBudget
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListProjectMembersResp parses an HTTP response from a ListProjectMembersWithResponse call
 func ParseListProjectMembersResp(rsp *http.Response) (*ListProjectMembersResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -121708,6 +125786,74 @@ func ParseListSandboxDriversResp(rsp *http.Response) (*ListSandboxDriversResp, e
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckSandboxDriverResp parses an HTTP response from a CheckSandboxDriverWithResponse call
+func ParseCheckSandboxDriverResp(rsp *http.Response) (*CheckSandboxDriverResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckSandboxDriverResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SandboxCheck
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -123199,6 +127345,20 @@ func ParseCreateTargetResp(rsp *http.Response) (*CreateTargetResp, error) {
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
 	}
 
 	return response, nil
@@ -123410,6 +127570,20 @@ func ParseGetTargetEgressTranslationResp(rsp *http.Response) (*GetTargetEgressTr
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -126671,6 +130845,53 @@ func ParseListLlmUsageRequestsResp(rsp *http.Response) (*ListLlmUsageRequestsRes
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListLlmUsageRequestAttemptsResp parses an HTTP response from a ListLlmUsageRequestAttemptsWithResponse call
+func ParseListLlmUsageRequestAttemptsResp(rsp *http.Response) (*ListLlmUsageRequestAttemptsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListLlmUsageRequestAttemptsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LlmRequestAttemptsResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

@@ -1,25 +1,51 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowRightIcon, PlusIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   allCatalogEntriesQuery,
   allGatewayProvidersQuery,
   MAX_DECISION_TIMEOUT_MS,
   MIN_DECISION_TIMEOUT_MS,
+  POLICY_EFFORTS,
   type Protocol,
-  REASONING_EFFORTS,
   type RouteContentRouting,
   type RouteContentRule,
   type RouteMemberInput,
 } from "~/features/model-gateway/api";
-import { cn } from "~/lib/utils";
+import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
+import { tenantQuery } from "~/features/tenants/api";
+
+export type ContentRoutingValidationError =
+  | { kind: "charRange"; ruleName: string }
+  | { kind: "decisionModel" };
+
+export function validateContentRouting(
+  cr: RouteContentRouting | undefined,
+): ContentRoutingValidationError | null {
+  if (!cr) return null;
+  for (const r of cr.rules ?? []) {
+    if (
+      r.min_message_chars !== undefined &&
+      r.max_message_chars !== undefined &&
+      r.min_message_chars > r.max_message_chars
+    ) {
+      return { kind: "charRange", ruleName: r.name || "rule" };
+    }
+  }
+  if (cr.decision_model?.provider_id && !cr.decision_model.backend_model?.trim()) {
+    return { kind: "decisionModel" };
+  }
+  return null;
+}
 
 type ContentRoutingEditorProps = {
   tenant: string;
@@ -28,6 +54,8 @@ type ContentRoutingEditorProps = {
   value: RouteContentRouting | undefined;
   onChange: (next: RouteContentRouting | undefined) => void;
 };
+
+type ConditionKind = "tools" | "images" | "chars" | "keywords";
 
 let ruleKeySeq = 0;
 function nextRuleKey(): string {
@@ -47,11 +75,18 @@ export function ContentRoutingEditor({
   const decisionModel = value?.decision_model;
   const [ruleIds, setRuleIds] = useState<string[]>(() => rules.map(() => nextRuleKey()));
   const [rawKeywords, setRawKeywords] = useState<Record<string, string>>({});
+  const [shownChars, setShownChars] = useState<Record<string, boolean>>({});
+  const [shownKeywords, setShownKeywords] = useState<Record<string, boolean>>({});
+  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+
   const stableKeys = ruleIds.slice(0, rules.length);
   while (stableKeys.length < rules.length) {
     stableKeys.push(`cr_ext_${stableKeys.length}`);
   }
 
+  const tenantDetail = useQuery(tenantQuery(tenant));
+  const contentRoutingOff =
+    tenantDetail.data?.security_policy.model_gateway_content_routing === false;
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
   const nativeProviders = (providersQuery.data ?? []).filter(
     (p) => p.status === "active" && p.provider_kind === "native" && p.plugin_key === "opengent",
@@ -118,6 +153,18 @@ export function ContentRoutingEditor({
         delete next[removedKey];
         return next;
       });
+      setShownChars((prev) => {
+        if (!(removedKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[removedKey];
+        return next;
+      });
+      setShownKeywords((prev) => {
+        if (!(removedKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[removedKey];
+        return next;
+      });
     }
     setRuleIds((prev) => prev.filter((_, i) => i !== idx));
     emit(
@@ -126,8 +173,32 @@ export function ContentRoutingEditor({
     );
   };
 
+  const addCondition = (idx: number, ruleKey: string, kind: ConditionKind) => {
+    setOpenMenuKey(null);
+    if (kind === "tools") {
+      updateRule(idx, { has_tools: true });
+    } else if (kind === "images") {
+      updateRule(idx, { has_images: true });
+    } else if (kind === "chars") {
+      setShownChars((prev) => ({ ...prev, [ruleKey]: true }));
+      updateRule(idx, { min_message_chars: 1000 });
+    } else if (kind === "keywords") {
+      setShownKeywords((prev) => ({ ...prev, [ruleKey]: true }));
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
+      {contentRoutingOff && (rules.length > 0 || Boolean(decisionModel?.provider_id)) ? (
+        <Alert data-testid="content-routing-off-warning">
+          <TriangleAlertIcon className="text-warning-foreground" />
+          <AlertTitle>{t("modelGateway:routeEditor.contentRoutingOffTitle")}</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>{t("modelGateway:routeEditor.contentRoutingOffDesc")}</span>
+            <GatewaySettingsButton tenant={tenant} focusSection="protection" variant="outline" />
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <Label className="text-xs font-medium">{t("modelGateway:routeEditor.rulesTitle")}</Label>
@@ -150,148 +221,272 @@ export function ContentRoutingEditor({
         ) : (
           <div className="flex flex-col gap-2">
             {rules.map((rule, idx) => {
+              const ruleKey = stableKeys[idx]!;
               const targetIdx = resolveRuleMemberIdx(rule);
+              const hasToolsCond = rule.has_tools !== undefined;
+              const hasImagesCond = rule.has_images !== undefined;
+              const hasCharsCond =
+                Boolean(shownChars[ruleKey]) ||
+                rule.min_message_chars !== undefined ||
+                rule.max_message_chars !== undefined;
+              const hasKeywordsCond =
+                Boolean(shownKeywords[ruleKey]) ||
+                ruleKey in rawKeywords ||
+                (rule.keywords?.length ?? 0) > 0;
+
+              const unusedConditions: { kind: ConditionKind; label: string }[] = [
+                ...(!hasToolsCond
+                  ? [{ kind: "tools" as const, label: t("modelGateway:routeEditor.ruleCondTools") }]
+                  : []),
+                ...(!hasImagesCond
+                  ? [
+                      {
+                        kind: "images" as const,
+                        label: t("modelGateway:routeEditor.ruleCondImages"),
+                      },
+                    ]
+                  : []),
+                ...(!hasCharsCond
+                  ? [{ kind: "chars" as const, label: t("modelGateway:routeEditor.ruleCondChars") }]
+                  : []),
+                ...(!hasKeywordsCond
+                  ? [
+                      {
+                        kind: "keywords" as const,
+                        label: t("modelGateway:routeEditor.ruleCondKeywords"),
+                      },
+                    ]
+                  : []),
+              ];
+
+              const anyActiveCondition =
+                hasToolsCond || hasImagesCond || hasCharsCond || hasKeywordsCond;
+
               return (
                 <div
-                  key={stableKeys[idx]}
+                  key={ruleKey}
+                  data-testid={`content-rule-row-${idx}`}
                   className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline" className="text-[11px]">
-                        {t("modelGateway:routeEditor.ruleWhen")}
-                      </Badge>
+                  {/* Magpie progressive single-line sentence: When [pills ×] [+ Add condition] → [member] [effort] */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="outline" className="shrink-0 text-[11px]">
+                      {t("modelGateway:routeEditor.ruleWhen")}
+                    </Badge>
+
+                    {!anyActiveCondition ? (
+                      <span className="text-xs text-muted-foreground">
+                        {t("modelGateway:routeEditor.ruleAnyRequest")}
+                      </span>
+                    ) : null}
+
+                    {hasToolsCond ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => updateRule(idx, { has_tools: !rule.has_tools })}
+                          className="font-medium text-foreground"
+                        >
+                          {rule.has_tools
+                            ? t("modelGateway:routeEditor.ruleHasTools")
+                            : t("modelGateway:routeEditor.ruleNoTools")}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t("modelGateway:routeEditor.ruleRemoveCondition")}
+                          onClick={() => updateRule(idx, { has_tools: undefined })}
+                          className="text-muted-foreground hover:text-foreground"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </span>
+                    ) : null}
+
+                    {hasImagesCond ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => updateRule(idx, { has_images: !rule.has_images })}
+                          className="font-medium text-foreground"
+                        >
+                          {rule.has_images
+                            ? t("modelGateway:routeEditor.ruleHasImages")
+                            : t("modelGateway:routeEditor.ruleNoImages")}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t("modelGateway:routeEditor.ruleRemoveCondition")}
+                          onClick={() => updateRule(idx, { has_images: undefined })}
+                          className="text-muted-foreground hover:text-foreground"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </span>
+                    ) : null}
+
+                    {hasCharsCond ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs">
+                        <span className="text-muted-foreground">
+                          {t("modelGateway:routeEditor.ruleMinChars")}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          className="w-14 bg-transparent text-xs outline-none tabular-nums"
+                          placeholder="—"
+                          value={rule.min_message_chars ?? ""}
+                          onChange={(e) => {
+                            if (e.target.value === "") {
+                              updateRule(idx, { min_message_chars: undefined });
+                              return;
+                            }
+                            const parsed = Number.parseInt(e.target.value, 10);
+                            if (!Number.isNaN(parsed) && parsed >= 0) {
+                              updateRule(idx, { min_message_chars: parsed });
+                            }
+                          }}
+                        />
+                        <span className="text-muted-foreground">–</span>
+                        <span className="text-muted-foreground">
+                          {t("modelGateway:routeEditor.ruleMaxChars")}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          className="w-14 bg-transparent text-xs outline-none tabular-nums"
+                          placeholder="—"
+                          value={rule.max_message_chars ?? ""}
+                          onChange={(e) => {
+                            if (e.target.value === "") {
+                              updateRule(idx, { max_message_chars: undefined });
+                              return;
+                            }
+                            const parsed = Number.parseInt(e.target.value, 10);
+                            if (!Number.isNaN(parsed) && parsed >= 0) {
+                              updateRule(idx, { max_message_chars: parsed });
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          aria-label={t("modelGateway:routeEditor.ruleRemoveCondition")}
+                          onClick={() => {
+                            setShownChars((prev) => {
+                              const next = { ...prev };
+                              delete next[ruleKey];
+                              return next;
+                            });
+                            updateRule(idx, {
+                              min_message_chars: undefined,
+                              max_message_chars: undefined,
+                            });
+                          }}
+                          className="text-muted-foreground hover:text-foreground"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </span>
+                    ) : null}
+
+                    {hasKeywordsCond ? (
+                      <span className="inline-flex min-w-44 items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2.5 py-0.5 text-xs">
+                        <span className="shrink-0 text-muted-foreground">
+                          {t("modelGateway:routeEditor.ruleKeywords")}
+                        </span>
+                        <input
+                          type="text"
+                          className="w-32 bg-transparent text-xs outline-none"
+                          placeholder={t("modelGateway:routeEditor.ruleKeywordsPlaceholder")}
+                          value={rawKeywords[ruleKey] ?? (rule.keywords ?? []).join(", ")}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setRawKeywords((prev) => ({ ...prev, [ruleKey]: raw }));
+                            const kws = raw
+                              .split(/[,，]/)
+                              .map((s) => s.trim())
+                              .filter(Boolean);
+                            updateRule(idx, { keywords: kws.length > 0 ? kws : undefined });
+                          }}
+                          onBlur={() => {
+                            setRawKeywords((prev) => {
+                              if (!(ruleKey in prev)) return prev;
+                              const next = { ...prev };
+                              delete next[ruleKey];
+                              return next;
+                            });
+                          }}
+                        />
+                        <button
+                          type="button"
+                          aria-label={t("modelGateway:routeEditor.ruleRemoveCondition")}
+                          onClick={() => {
+                            setShownKeywords((prev) => {
+                              const next = { ...prev };
+                              delete next[ruleKey];
+                              return next;
+                            });
+                            setRawKeywords((prev) => {
+                              const next = { ...prev };
+                              delete next[ruleKey];
+                              return next;
+                            });
+                            updateRule(idx, { keywords: undefined });
+                          }}
+                          className="text-muted-foreground hover:text-foreground"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </span>
+                    ) : null}
+
+                    {unusedConditions.length > 0 ? (
+                      <Popover
+                        open={openMenuKey === ruleKey}
+                        onOpenChange={(o) => setOpenMenuKey(o ? ruleKey : null)}
+                      >
+                        <PopoverTrigger
+                          render={
+                            <button
+                              type="button"
+                              className="rounded-full border border-dashed px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+                            />
+                          }
+                        >
+                          {t("modelGateway:routeEditor.ruleAddCondition")}
+                        </PopoverTrigger>
+                        <PopoverContent align="start" className="w-44 p-1">
+                          <div className="flex flex-col gap-0.5">
+                            {unusedConditions.map((c) => (
+                              <button
+                                key={c.kind}
+                                type="button"
+                                onClick={() => addCondition(idx, ruleKey, c.kind)}
+                                className="rounded px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+                              >
+                                {c.label}
+                              </button>
+                            ))}
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    ) : null}
+
+                    <div className="ml-auto flex items-center gap-1.5">
                       <Input
-                        className="h-7 w-40 text-xs"
+                        className="h-7 w-28 text-xs"
                         value={rule.name}
                         placeholder={t("modelGateway:routeEditor.ruleNamePlaceholder")}
                         onChange={(e) => updateRule(idx, { name: e.target.value })}
                       />
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={t("common:actions.delete")}
-                      onClick={() => removeRule(idx)}
-                    >
-                      <Trash2Icon className="size-3.5 text-muted-foreground hover:text-destructive" />
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateRule(idx, {
-                          has_tools:
-                            rule.has_tools === true
-                              ? false
-                              : rule.has_tools === false
-                                ? undefined
-                                : true,
-                        })
-                      }
-                      className={cn(
-                        "rounded-full border px-2.5 py-0.5 text-xs transition-colors",
-                        rule.has_tools !== undefined
-                          ? "border-primary/60 bg-primary/10 font-medium text-foreground"
-                          : "border-border text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {rule.has_tools === false
-                        ? t("modelGateway:routeEditor.ruleNoTools")
-                        : t("modelGateway:routeEditor.ruleHasTools")}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateRule(idx, {
-                          has_images: rule.has_images === true ? undefined : true,
-                        })
-                      }
-                      className={cn(
-                        "rounded-full border px-2.5 py-0.5 text-xs transition-colors",
-                        rule.has_images === true
-                          ? "border-primary/60 bg-primary/10 font-medium text-foreground"
-                          : "border-border text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {t("modelGateway:routeEditor.ruleHasImages")}
-                    </button>
-
-                    <div className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs">
-                      <span className="text-muted-foreground">
-                        {t("modelGateway:routeEditor.ruleMinChars")}
-                      </span>
-                      <input
-                        type="number"
-                        min={0}
-                        className="w-16 bg-transparent text-xs outline-none tabular-nums"
-                        placeholder="—"
-                        value={rule.min_message_chars ?? ""}
-                        onChange={(e) =>
-                          updateRule(idx, {
-                            min_message_chars:
-                              e.target.value === ""
-                                ? undefined
-                                : Number.parseInt(e.target.value, 10),
-                          })
-                        }
-                      />
-                    </div>
-
-                    <div className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs">
-                      <span className="text-muted-foreground">
-                        {t("modelGateway:routeEditor.ruleMaxChars")}
-                      </span>
-                      <input
-                        type="number"
-                        min={0}
-                        className="w-16 bg-transparent text-xs outline-none tabular-nums"
-                        placeholder="—"
-                        value={rule.max_message_chars ?? ""}
-                        onChange={(e) =>
-                          updateRule(idx, {
-                            max_message_chars:
-                              e.target.value === ""
-                                ? undefined
-                                : Number.parseInt(e.target.value, 10),
-                          })
-                        }
-                      />
-                    </div>
-
-                    <div className="inline-flex min-w-44 flex-1 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs">
-                      <span className="shrink-0 text-muted-foreground">
-                        {t("modelGateway:routeEditor.ruleKeywords")}
-                      </span>
-                      <input
-                        type="text"
-                        className="w-full bg-transparent text-xs outline-none"
-                        placeholder={t("modelGateway:routeEditor.ruleKeywordsPlaceholder")}
-                        value={rawKeywords[stableKeys[idx]!] ?? (rule.keywords ?? []).join(", ")}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          const ruleKey = stableKeys[idx]!;
-                          setRawKeywords((prev) => ({ ...prev, [ruleKey]: raw }));
-                          const kws = raw
-                            .split(/[,，]/)
-                            .map((s) => s.trim())
-                            .filter(Boolean);
-                          updateRule(idx, { keywords: kws.length > 0 ? kws : undefined });
-                        }}
-                        onBlur={() => {
-                          const ruleKey = stableKeys[idx]!;
-                          setRawKeywords((prev) => {
-                            if (!(ruleKey in prev)) return prev;
-                            const next = { ...prev };
-                            delete next[ruleKey];
-                            return next;
-                          });
-                        }}
-                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t("common:actions.delete")}
+                        onClick={() => removeRule(idx)}
+                      >
+                        <Trash2Icon className="size-3.5 text-muted-foreground hover:text-destructive" />
+                      </Button>
                     </div>
                   </div>
 
@@ -323,7 +518,7 @@ export function ContentRoutingEditor({
                       className="w-32"
                       options={[
                         { value: "__default__", label: t("modelGateway:effort.default") },
-                        ...REASONING_EFFORTS.map((e) => ({
+                        ...POLICY_EFFORTS.map((e) => ({
                           value: e,
                           label: t(`modelGateway:effort.${e}`),
                         })),
@@ -338,6 +533,15 @@ export function ContentRoutingEditor({
                       }
                     />
                   </div>
+                  {rule.min_message_chars !== undefined &&
+                  rule.max_message_chars !== undefined &&
+                  rule.min_message_chars > rule.max_message_chars ? (
+                    <p role="alert" className="text-xs text-destructive">
+                      {t("modelGateway:routeEditor.validationCharRange", {
+                        name: rule.name || `rule-${idx + 1}`,
+                      })}
+                    </p>
+                  ) : null}
                 </div>
               );
             })}
@@ -414,6 +618,11 @@ export function ContentRoutingEditor({
             </>
           ) : null}
         </div>
+        {decisionModel?.provider_id && !decisionModel.backend_model?.trim() ? (
+          <p role="alert" className="text-xs text-destructive">
+            {t("modelGateway:routeEditor.validationDecisionModel")}
+          </p>
+        ) : null}
       </div>
     </div>
   );

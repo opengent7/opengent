@@ -39,6 +39,8 @@ type GatewayProvider struct {
 	LastSyncedAt              *time.Time
 	LastSyncResult            string
 	EffortRounding            string
+	PriceRate                 float64
+	CountFree                 bool
 	ManagementScope           string
 	ManagementIdentity        string
 	ManagementResult          string
@@ -65,7 +67,8 @@ func newGatewayProvider(p sqlc.ModelGatewayProvider, inferenceLast4, managementL
 		ExternalScopeRef: p.ExternalScopeRef, Status: p.Status, AllowedProjectIDs: p.AllowedProjectIds,
 		ModelSync: p.ModelSync, AutoDisableMissing: p.AutoDisableMissing, DisableOnEmptyList: p.DisableOnEmptyList,
 		NotifyEmail: p.NotifyEmail, LastSyncedAt: utcTimePtr(p.LastSyncedAt), LastSyncResult: p.LastSyncResult,
-		EffortRounding: p.EffortRounding, ManagementScope: p.ManagementScope, ManagementIdentity: p.ManagementIdentity,
+		EffortRounding: p.EffortRounding, PriceRate: numericToPriceRate(p.PriceRate), CountFree: p.CountFree,
+		ManagementScope: p.ManagementScope, ManagementIdentity: p.ManagementIdentity,
 		ManagementResult: p.ManagementResult, ManagementCheckedAt: utcTimePtr(p.ManagementCheckedAt),
 		DedicatedAttestedBy: p.DedicatedAttestedBy.String, DedicatedAttestedAt: utcTimePtr(p.DedicatedAttestedAt),
 		ReconcileQuotaPerUnit: p.ReconcileQuotaPerUnit, ReconcileScope: p.ReconcileScope,
@@ -111,6 +114,7 @@ type CatalogEntryView struct {
 	Protocols       []string
 	ContextTokens   *int64
 	Price           *domain.ModelPrice
+	PriceSource     string
 	Source          string
 	Enabled         bool
 	DisabledReason  string
@@ -122,7 +126,7 @@ type CatalogEntryView struct {
 func newCatalogEntryView(e sqlc.ModelCatalogEntry) CatalogEntryView {
 	v := CatalogEntryView{
 		ID: e.ID, ProviderID: e.ProviderID, BackendModel: e.BackendModel, BackendRouteRef: e.BackendRouteRef,
-		ModelSlug: e.ModelSlug, DisplayName: e.DisplayName, Protocols: e.Protocols, Source: e.Source, Enabled: e.Enabled,
+		ModelSlug: e.ModelSlug, DisplayName: e.DisplayName, Protocols: e.Protocols, PriceSource: e.PriceSource, Source: e.Source, Enabled: e.Enabled,
 		CreatedAt: e.CreatedAt.Time.UTC(), UpdatedAt: e.UpdatedAt.Time.UTC(),
 	}
 	if e.DisabledReason != "" && !e.Enabled {
@@ -210,6 +214,9 @@ type RouteGroup struct {
 	PatienceSec           int32
 	ManualMemberRef       string
 	Status                string
+	ManagedMode           string
+	AutoModelKey          string
+	PIIMaskingOverride    string
 	DraftVersion          int64
 	PublishedDraftVersion *int64
 	HasUnpublishedChanges bool
@@ -232,11 +239,15 @@ func newRouteGroup(g sqlc.ModelRouteGroup, members []domain.RouteMember) *RouteG
 	if sink == "" {
 		sink = domain.RouteSinkSink
 	}
+	managedMode := g.ManagedMode
+	if managedMode == "" {
+		managedMode = domain.RouteGroupManagedManual
+	}
 	v := &RouteGroup{
 		ID: g.ID, Name: g.Name, ModelSlug: g.ModelSlug, Description: g.Description, Strategy: g.Strategy,
 		AffinityMode: affinity, SinkMode: sink, FirstTokenTimeoutSec: g.FirstTokenTimeoutSec,
 		PatienceSec: g.PatienceSec, ManualMemberRef: g.ManualMemberRef,
-		Status: g.Status, DraftVersion: g.DraftVersion, AllowedProjectIDs: g.AllowedProjectIds, Members: members, ContentRouting: cr,
+		Status: g.Status, ManagedMode: managedMode, AutoModelKey: g.AutoModelKey, PIIMaskingOverride: domain.NormalizeRoutePIIOverride(g.PiiMaskingOverride), DraftVersion: g.DraftVersion, AllowedProjectIDs: g.AllowedProjectIds, Members: members, ContentRouting: cr,
 		CreatedAt: g.CreatedAt.Time.UTC(), UpdatedAt: g.UpdatedAt.Time.UTC(),
 	}
 	if g.PublishedDraftVersion.Valid {
@@ -280,24 +291,31 @@ func newRouteRevision(r sqlc.ModelRouteRevision, snap domain.RouteStrategySnapsh
 }
 
 type ModelVirtualKeyView struct {
-	ID            string
-	UserID        string
-	UserEmail     string
-	UserName      string
-	ProjectID     string
-	ProjectName   string
-	InstanceID    string
-	Name          string
-	RouteGroupIDs []string
-	ModelPatterns []string
-	Last4         string
-	Status        string
-	RevokedReason string
-	ExpiresAt     time.Time
-	RevokedAt     *time.Time
-	RotatedAt     *time.Time
-	LastUsedAt    *time.Time
-	CreatedAt     time.Time
+	ID                string
+	UserID            string
+	UserEmail         string
+	UserName          string
+	ProjectID         string
+	ProjectName       string
+	InstanceID        string
+	Name              string
+	RouteGroupIDs     []string
+	ModelPatterns     []string
+	Last4             string
+	Status            string
+	RevokedReason     string
+	BudgetUSDDaily    *float64
+	BudgetUSDMonthly  *float64
+	BudgetTokensDaily *int64
+	MaxConcurrency    *int32
+	UsageUSDDaily     *float64
+	UsageUSDMonthly   *float64
+	UsageTokensDaily  *int64
+	ExpiresAt         time.Time
+	RevokedAt         *time.Time
+	RotatedAt         *time.Time
+	LastUsedAt        *time.Time
+	CreatedAt         time.Time
 }
 
 func keyView(r sqlc.ListModelVirtualKeysRow, now time.Time) ModelVirtualKeyView {
@@ -305,7 +323,12 @@ func keyView(r sqlc.ListModelVirtualKeysRow, now time.Time) ModelVirtualKeyView 
 		ID: r.ID, UserID: r.UserID, UserEmail: r.UserEmail, UserName: r.UserName, ProjectID: r.ProjectID,
 		ProjectName: r.ProjectName, InstanceID: r.InstanceID.String, Name: r.Name, RouteGroupIDs: r.RouteGroupIds,
 		ModelPatterns: r.ModelPatterns, Last4: r.Last4, Status: domain.VirtualKeyStatusAt(r.ExpiresAt.Time, r.RevokedAt.Valid, now),
-		RevokedReason: r.RevokedReason.String, ExpiresAt: r.ExpiresAt.Time.UTC(), RevokedAt: utcTimePtr(r.RevokedAt),
+		RevokedReason:     r.RevokedReason.String,
+		BudgetUSDDaily:    numericOptFloat64(r.BudgetUsdDaily),
+		BudgetUSDMonthly:  numericOptFloat64(r.BudgetUsdMonthly),
+		BudgetTokensDaily: int8OptPtr(r.BudgetTokensDaily),
+		MaxConcurrency:    int4OptPtr(r.MaxConcurrency),
+		ExpiresAt:         r.ExpiresAt.Time.UTC(), RevokedAt: utcTimePtr(r.RevokedAt),
 		RotatedAt: utcTimePtr(r.RotatedAt), LastUsedAt: utcTimePtr(r.LastUsedAt), CreatedAt: r.CreatedAt.Time.UTC(),
 	}
 }

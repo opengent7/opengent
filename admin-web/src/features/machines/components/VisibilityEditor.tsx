@@ -13,10 +13,11 @@ export type Visibility = { mode: "tenant" | "projects"; project_ids: string[] };
 type VisibilityEditorProps = {
   tenant: string;
   value: Visibility;
+  disabled?: boolean;
   onChange: (v: Visibility) => void;
 };
 
-export function VisibilityEditor({ tenant, value, onChange }: VisibilityEditorProps) {
+export function VisibilityEditor({ tenant, value, disabled, onChange }: VisibilityEditorProps) {
   const { t } = useTranslation("machines");
   const projects = useQuery(tenantProjectsQuery(tenant));
   const active = (projects.data ?? []).filter(
@@ -27,6 +28,7 @@ export function VisibilityEditor({ tenant, value, onChange }: VisibilityEditorPr
       <ToggleGroup
         variant="outline"
         aria-label={t("visibility.label")}
+        disabled={disabled}
         value={[value.mode]}
         onValueChange={(v) => {
           const mode = v[0] as Visibility["mode"] | undefined;
@@ -48,6 +50,7 @@ export function VisibilityEditor({ tenant, value, onChange }: VisibilityEditorPr
             <Field key={p.id} orientation="horizontal">
               <Checkbox
                 id={`vis-${p.id}`}
+                disabled={disabled}
                 checked={value.project_ids.includes(p.id)}
                 onCheckedChange={(checked) =>
                   onChange({

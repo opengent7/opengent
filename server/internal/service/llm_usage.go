@@ -16,6 +16,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -41,7 +42,7 @@ func NewLLMUsageServiceWithUnknownAfter(s Store, logger *slog.Logger, after time
 	if after <= 0 {
 		after = LLMAttemptUnknownAfter
 	}
-	return &LLMUsageService{store: s, logger: logger, attemptUnknownAfter: after}
+	return &LLMUsageService{store: s, logger: logger, audit: audit.NewRecorder(clock.Real{}), attemptUnknownAfter: after}
 }
 
 var (
@@ -57,6 +58,14 @@ func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttem
 		(a.TargetScope != domain.LLMTargetTenant && a.TargetScope != domain.LLMTargetPlatform) {
 		return domain.ErrInvalidLLMRequest
 	}
+	policyIDs := a.MatchedPolicyIDs
+	if policyIDs == nil {
+		policyIDs = []string{}
+	}
+	crSource := a.ContentRouteSource
+	if crSource != "" && crSource != "rule" && crSource != "decision_model" {
+		crSource = ""
+	}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: a.TenantID}, func(q *sqlc.Queries) error {
 		return q.StartLLMAttempt(ctx, sqlc.StartLLMAttemptParams{
 			AttemptID: a.AttemptID, TenantID: a.TenantID, RequestID: a.RequestID, AttemptNo: int32(a.AttemptNo), //nolint:gosec // 上面已校验 1..MaxInt32
@@ -64,6 +73,7 @@ func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttem
 			VirtualKeyID: optText(a.VirtualKeyID), TargetScope: a.TargetScope,
 			RouteGroupID: a.RouteGroupID, RevisionID: a.RevisionID, ProviderID: a.ProviderID, AccountID: a.AccountID,
 			RequestedModel: a.RequestedModel, StartedAt: ts(a.StartedAt.UTC()), Continuation: a.Continuation,
+			MatchedPolicyIds: policyIDs, ContentRouteSource: crSource,
 		})
 	})
 	if err != nil {

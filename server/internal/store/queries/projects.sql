@@ -93,3 +93,12 @@ DELETE FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id
 
 -- name: UserInAnyProject :one
 SELECT EXISTS (SELECT 1 FROM project_members WHERE tenant_id = $1 AND user_id = $2)::boolean;
+
+-- name: SetProjectModelGatewayDefaults :one
+UPDATE projects
+SET model_gateway_defaults = $3, updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING *;
+
+-- name: GetProjectModelGatewayDefaults :one
+SELECT model_gateway_defaults FROM projects WHERE tenant_id = $1 AND id = $2;

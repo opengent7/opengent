@@ -104,6 +104,8 @@ type ProjectService interface {
 	AddMember(ctx context.Context, projectID, userID, role string) (*service.ProjectMember, error)
 	UpdateMemberRole(ctx context.Context, projectID, userID, role string) error
 	RemoveMember(ctx context.Context, projectID, userID string) error
+	GetLLMBudget(ctx context.Context, projectID string) (service.ProjectLLMBudgetView, error)
+	UpdateLLMBudget(ctx context.Context, projectID string, in service.UpdateProjectLLMBudgetInput) (service.ProjectLLMBudgetView, error)
 }
 
 type MemberService interface {

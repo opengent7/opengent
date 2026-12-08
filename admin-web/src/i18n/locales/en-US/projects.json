@@ -100,5 +100,27 @@
     "selected": "Selected projects",
     "none": "No projects yet",
     "pickOne": "Select at least one project; otherwise all projects are included"
+  },
+  "modelDefaults": {
+    "title": "Project default model overrides",
+    "description": "Override tenant Agent default models for instances in this project.",
+    "inherit": "Inherit tenant default ({value})",
+    "inheritAuto": "Inherit tenant default (automatic)",
+    "placeholder": "Leave blank to inherit tenant default ({value})",
+    "placeholderAuto": "Leave blank to inherit tenant default"
+  },
+  "llmBudget": {
+    "title": "Project LLM budget",
+    "description": "Cap daily/monthly estimated USD spend and daily tokens across all instances and virtual keys in this project; the model gateway returns 429 once exceeded (refreshed per replica every ~15s as a soft real-time guardrail). Leave blank or enter 0 for unlimited.",
+    "budgetUsdDaily": "Daily USD cap",
+    "budgetUsdMonthly": "Monthly USD cap",
+    "budgetTokensDaily": "Daily token cap",
+    "unlimited": "Unlimited",
+    "usageDaily": "Today spend: ${used}",
+    "usageMonthly": "Month spend: ${used}",
+    "usageTokensDaily": "Today tokens: {used}",
+    "usageLimit": "cap {limit}",
+    "saved": "Project LLM budget saved",
+    "invalidNumber": "Enter a valid non-negative number"
   }
 }

@@ -16,9 +16,14 @@ import { machineKeys, sandboxDriversQuery, tenantHeaders } from "~/features/mach
 import {
   applyDriverSwitch,
   saasDefaults,
+  sandboxEndpointPlaceholder,
   sandboxInputValid,
+  sandboxUrlHelpKey,
+  sandboxUrlPlaceholder,
   secureOrPrivate,
-  sessionCapPattern,
+  sessionCapValid,
+  supportsSessionCap,
+  usesSandboxTrafficUrl,
   type SandboxInput,
 } from "~/features/machines/components/SandboxTargetFields";
 import {
@@ -57,6 +62,16 @@ function initialSandboxInput(sb: SandboxConfig): SandboxInput {
   };
 }
 
+function needsSaasAck(value: SandboxInput, current: SandboxConfig): boolean {
+  return (
+    value.hosting === "saas" &&
+    (current.hosting !== "saas" ||
+      value.driver !== current.driver ||
+      value.region.trim() !== current.region ||
+      value.dataProcessor.trim() !== current.data_processor)
+  );
+}
+
 function buildUpdateBody(value: SandboxInput, current: SandboxConfig): UpdateSandboxBody {
   const options: components["schemas"]["SandboxTargetOptions"] =
     value.driver === "vercel"
@@ -65,16 +80,19 @@ function buildUpdateBody(value: SandboxInput, current: SandboxConfig): UpdateSan
         ? value.platformRegion !== ""
           ? { region: value.platformRegion }
           : {}
-        : value.driver === "e2b"
+        : supportsSessionCap(value.driver)
           ? value.sessionCap !== ""
             ? { session_cap: value.sessionCap }
             : {}
           : {};
+  const requireAck = needsSaasAck(value, current);
   return {
     driver: value.driver as NonNullable<UpdateSandboxBody["driver"]>,
     hosting: value.hosting,
     endpoint: value.endpoint.trim(),
-    ...(value.driver === "e2b" ? { sandbox_url: value.sandboxUrl.trim() } : {}),
+    ...(usesSandboxTrafficUrl(value.driver)
+      ? { sandbox_url: value.hosting === "saas" ? "" : value.sandboxUrl.trim() }
+      : {}),
     egress_policy: value.driver === "opensandbox" ? value.egressPolicy : "sandbox",
     max_concurrency: Number(value.maxConcurrency),
     options,
@@ -82,9 +100,7 @@ function buildUpdateBody(value: SandboxInput, current: SandboxConfig): UpdateSan
       ? {
           region: value.region.trim(),
           data_processor: value.dataProcessor.trim(),
-          ...(current.hosting !== "saas"
-            ? { acknowledge_data_processing: value.acknowledged }
-            : {}),
+          ...(requireAck ? { acknowledge_data_processing: value.acknowledged } : {}),
         }
       : {}),
   };
@@ -96,7 +112,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
   const [value, setValue] = useState<SandboxInput>(() => initialSandboxInput(sb));
   const [error, setError] = useState<unknown>(null);
   const driversQuery = useQuery(sandboxDriversQuery(tenant));
-  const fetched = driversQuery.data?.items ?? [];
+  const fetched = (driversQuery.data?.items ?? []).filter((d) => d.hosting.length > 0);
   const drivers: Driver[] = fetched.some((d) => d.driver === sb.driver)
     ? fetched
     : [
@@ -113,10 +129,10 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
   const addressingLocked = sb.running_instances > 0;
   const set = (patch: Partial<SandboxInput>) => setValue((prev) => ({ ...prev, ...patch }));
   const plainHttp =
-    value.driver === "e2b" &&
+    usesSandboxTrafficUrl(value.driver) &&
     /^https?:\/\/\S+$/.test(value.endpoint) &&
     (!secureOrPrivate(value.endpoint) || !secureOrPrivate(value.sandboxUrl));
-  const needsAck = value.hosting === "saas" && sb.hosting !== "saas";
+  const needsAck = needsSaasAck(value, sb);
   const valid = sandboxInputValid(needsAck ? value : { ...value, acknowledged: true });
 
   const save = useApiMutation({
@@ -156,9 +172,15 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
               if (next) {
                 const patch = applyDriverSwitch(value, next);
                 const nextHosting = patch.hosting ?? value.hosting;
+                const sameSaas =
+                  nextHosting === "saas" &&
+                  sb.hosting === "saas" &&
+                  next.driver === sb.driver &&
+                  (patch.region ?? value.region).trim() === sb.region &&
+                  (patch.dataProcessor ?? value.dataProcessor).trim() === sb.data_processor;
                 set({
                   ...patch,
-                  acknowledged: nextHosting === "saas" ? sb.hosting === "saas" : false,
+                  acknowledged: sameSaas,
                 });
               }
             }}
@@ -184,10 +206,45 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
               value={[value.hosting]}
               onValueChange={(v) => {
                 if (v[0] === "self-hosted" || v[0] === "saas") {
-                  set({
-                    hosting: v[0],
-                    acknowledged: v[0] === "saas" ? sb.hosting === "saas" : false,
-                  });
+                  const defaults = saasDefaults[value.driver as Driver["driver"]];
+                  if (v[0] === "saas") {
+                    const nextDataProcessor = defaults
+                      ? value.dataProcessor || defaults.dataProcessor
+                      : value.dataProcessor;
+                    const nextRegion = defaults
+                      ? value.region || defaults.region || ""
+                      : value.region;
+                    const sameSaas =
+                      sb.hosting === "saas" &&
+                      value.driver === sb.driver &&
+                      nextRegion.trim() === sb.region &&
+                      nextDataProcessor.trim() === sb.data_processor;
+                    set({
+                      hosting: "saas",
+                      sandboxUrl: "",
+                      ...(defaults
+                        ? {
+                            endpoint: defaults.endpoint,
+                            dataProcessor: nextDataProcessor,
+                            region: nextRegion,
+                          }
+                        : {}),
+                      acknowledged: sameSaas,
+                    });
+                  } else {
+                    set({
+                      hosting: "self-hosted",
+                      ...(defaults && value.endpoint === defaults.endpoint
+                        ? {
+                            endpoint:
+                              sb.driver === value.driver && sb.hosting === "self-hosted"
+                                ? sb.endpoint
+                                : "",
+                          }
+                        : {}),
+                      acknowledged: false,
+                    });
+                  }
                 }
               }}
             >
@@ -206,15 +263,13 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
             className="font-mono"
             maxLength={500}
             disabled={save.isPending}
-            placeholder={
-              saasDefaults[value.driver as Driver["driver"]]?.endpoint ?? "http://10.0.0.5:8090"
-            }
+            placeholder={sandboxEndpointPlaceholder(value.driver, value.hosting)}
             value={value.endpoint}
             onChange={(e) => set({ endpoint: e.target.value.trim() })}
           />
           {plainHttp ? <FieldError>{t("machines:sandbox.plainHttp")}</FieldError> : null}
         </Field>
-        {value.driver === "e2b" ? (
+        {usesSandboxTrafficUrl(value.driver) && value.hosting !== "saas" ? (
           <Field>
             <FieldLabel htmlFor="sandbox-edit-url">{t("machines:sandbox.sandboxUrl")}</FieldLabel>
             <Input
@@ -222,14 +277,14 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
               className="font-mono"
               maxLength={500}
               disabled={save.isPending}
-              placeholder="http://10.0.0.5:3002"
+              placeholder={sandboxUrlPlaceholder(value.driver)}
               value={value.sandboxUrl}
               onChange={(e) => set({ sandboxUrl: e.target.value.trim() })}
             />
-            <FieldDescription>{t("machines:sandbox.sandboxUrlHelp")}</FieldDescription>
+            <FieldDescription>{t(`machines:${sandboxUrlHelpKey(value.driver)}`)}</FieldDescription>
           </Field>
         ) : null}
-        {value.driver === "e2b" ? (
+        {supportsSessionCap(value.driver) ? (
           <Field>
             <FieldLabel htmlFor="sandbox-edit-session-cap">
               {t("machines:sandbox.options.session_cap")}
@@ -249,7 +304,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
                   : "machines:sandbox.options.sessionCapHelp.selfHosted",
               )}
             </FieldDescription>
-            {value.sessionCap !== "" && !sessionCapPattern.test(value.sessionCap) ? (
+            {!sessionCapValid(value.sessionCap) ? (
               <FieldError>{t("machines:sandbox.options.sessionCapInvalid")}</FieldError>
             ) : null}
           </Field>
@@ -326,7 +381,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
                 maxLength={100}
                 disabled={save.isPending}
                 value={value.region}
-                onChange={(e) => set({ region: e.target.value })}
+                onChange={(e) => set({ region: e.target.value, acknowledged: false })}
               />
             </Field>
             <Field>
@@ -338,7 +393,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
                 maxLength={200}
                 disabled={save.isPending}
                 value={value.dataProcessor}
-                onChange={(e) => set({ dataProcessor: e.target.value })}
+                onChange={(e) => set({ dataProcessor: e.target.value, acknowledged: false })}
               />
             </Field>
             {needsAck ? (

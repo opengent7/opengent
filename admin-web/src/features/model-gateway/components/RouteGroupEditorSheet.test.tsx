@@ -80,6 +80,12 @@ const GROUP: RouteGroup = {
 };
 
 function setup(initial: RouteGroup | null = GROUP) {
+  vi.spyOn(api.tenants, "get").mockResolvedValue({
+    id: "tnt_1",
+    slug: "acme",
+    name: "Acme",
+    security_policy: { model_gateway_content_routing: true },
+  } as never);
   vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
   vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [PROVIDER] });
   vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
@@ -159,5 +165,37 @@ describe("RouteGroupEditorSheet", () => {
     await user.click(screen.getByRole("button", { name: "仅保存草稿" }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0].body.expected_version).toBe(2);
+  });
+
+  it("disables Save & publish for disabled groups, allows clearing weight input, and reconciles content rules on member delete", async () => {
+    const user = userEvent.setup();
+    const { update } = setup({
+      ...GROUP,
+      status: "disabled",
+      strategy: "weighted",
+      content_routing: {
+        rules: [
+          { name: "to-first", target_member_index: 0, target_member_ref: "mrm_1" },
+          { name: "to-second", target_member_index: 1, target_member_ref: "mrm_2" },
+        ],
+      },
+    });
+
+    expect(screen.getByRole("button", { name: "保存并发布" })).toBeDisabled();
+    await screen.findAllByText("基元律动");
+
+    const firstWeight = screen.getByRole("spinbutton", { name: "第 1 个成员的权重" });
+    await user.clear(firstWeight);
+    expect(firstWeight).toHaveValue(null);
+    await user.type(firstWeight, "10");
+    expect(firstWeight).toHaveValue(10);
+
+    await user.click(screen.getByRole("button", { name: "移除第 1 个成员" }));
+    await user.click(screen.getByRole("button", { name: "仅保存草稿" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].body.content_routing).toEqual({
+      rules: [{ name: "to-second", target_member_index: 0, target_member_ref: "mrm_2" }],
+    });
   });
 });

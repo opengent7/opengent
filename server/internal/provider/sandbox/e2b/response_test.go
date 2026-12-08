@@ -23,7 +23,7 @@ func TestResponseReadFailure(t *testing.T) {
 			if decode {
 				out = &map[string]any{}
 			}
-			err := d.do(context.Background(), target, http.MethodPost, "/sandboxes", nil, out)
+			err := d.wire().Do(context.Background(), target, http.MethodPost, "/sandboxes", nil, out)
 			if !errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Fatalf("expected response read error, got %v", err)
 			}
@@ -61,7 +61,7 @@ func TestRecordFailureRedactsAPIKey(t *testing.T) {
 	recorder := &failureRecorder{}
 	d := &Driver{Templates: recorder}
 	cause := errors.New("build failed with credential " + key)
-	err := d.recordFailure(context.Background(), sandbox.Target{APIKey: key}, sandbox.Template{Name: "tpl-test"}, cause)
+	err := d.wire().RecordFailure(context.Background(), sandbox.Target{APIKey: key}, sandbox.Template{Name: "tpl-test"}, cause)
 	if !errors.Is(err, cause) || strings.Contains(err.Error(), key) {
 		t.Fatalf("expected redacted error preserving cause, got %v", err)
 	}

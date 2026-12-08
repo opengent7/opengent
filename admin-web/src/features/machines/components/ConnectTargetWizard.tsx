@@ -1,11 +1,19 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { CheckIcon, CircleIcon, CopyIcon, LoaderCircleIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CircleIcon,
+  CopyIcon,
+  LoaderCircleIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -20,37 +28,57 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
+import { toast } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
+  k8sRbacManifestQuery,
   machineKeys,
   nodesQuery,
   sandboxDriversQuery,
   tenantHeaders,
 } from "~/features/machines/api";
-import { K8sCredentialForm } from "~/features/machines/components/K8sCredentialForm";
-import { SandboxCredentialForm } from "~/features/machines/components/SandboxCredentialForm";
-import { SSHInstallForm } from "~/features/machines/components/SSHInstallForm";
 import {
+  emptyK8sCredential,
+  extractK8sCheckError,
+  k8sCredentialBody,
+  K8sCredentialFields,
+  k8sCredentialValid,
+  K8sCheckResult,
+  type K8sCredentialInputState,
+} from "~/features/machines/components/K8sCredentialForm";
+import {
+  extractSandboxCheckError,
+  SandboxCheckResult,
+} from "~/features/machines/components/SandboxCredentialForm";
+import {
+  applyPlatformChoice,
   emptySandboxInput,
+  flattenSandboxOptions,
+  sandboxAdvancedHasErrors,
+  SandboxAdvancedFields,
   sandboxBody,
   sandboxInputValid,
   SandboxTargetFields,
+  suggestSandboxName,
+  usesSandboxTrafficUrl,
   type SandboxInput,
+  type SandboxPlatformOption,
 } from "~/features/machines/components/SandboxTargetFields";
+import { SSHInstallForm } from "~/features/machines/components/SSHInstallForm";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
 import { parseLabels } from "~/features/machines/labels";
-import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { cn } from "~/lib/utils";
 
 type Target = components["schemas"]["Target"];
 type Token = components["schemas"]["RegistrationToken"];
-type Step = "type" | "basics" | "visibility" | "install";
-const STEPS: Step[] = ["type", "basics", "visibility", "install"];
+type SandboxCheck = components["schemas"]["SandboxCheck"];
+type K8sCheck = components["schemas"]["K8sCredentialCheck"];
+type View = "configure" | "install";
+const AGENT_STEPS: View[] = ["configure", "install"];
 const TYPES = ["docker", "kubernetes", "sandbox", "ssh"] as const;
 type TargetType = (typeof TYPES)[number];
 const POOL_TYPES: readonly TargetType[] = ["docker", "kubernetes"];
-const POOL_STEPS: Step[] = ["type", "basics", "install"];
 
 type ConnectTargetWizardProps = {
   tenant: string;
@@ -70,114 +98,416 @@ export function ConnectTargetWizard({
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["machines", "common"]);
   const navigate = useNavigate();
-  const [step, setStep] = useState<Step>(existing ? "install" : "type");
+  const queryClient = useQueryClient();
+
+  const [view, setView] = useState<View>(existing ? "install" : "configure");
   const [type, setType] = useState<TargetType>("docker");
   const [accessMode, setAccessMode] = useState<"agent" | "api">("agent");
-  const [credentialOk, setCredentialOk] = useState(false);
   const [installMethod, setInstallMethod] = useState<"manual" | "ssh">("manual");
   const [sshInstalling, setSSHInstalling] = useState(false);
+
   const [sandbox, setSandbox] = useState<SandboxInput>(emptySandboxInput);
-  const drivers = useQuery({
-    ...sandboxDriversQuery(tenant),
-    enabled: open && !existing && !pool,
-  });
-  const steps = pool ? POOL_STEPS : STEPS;
-  const types = pool ? POOL_TYPES : TYPES;
-  const setupDone: Step = pool ? "basics" : "visibility";
-  const driverList = drivers.data?.items ?? [];
-  const available = (x: TargetType) => x !== "sandbox" || driverList.length > 0;
-  const kind: TargetType = existing?.type ?? type;
+  const [sandboxApiKey, setSandboxApiKey] = useState("");
+  const [sandboxCheck, setSandboxCheck] = useState<SandboxCheck | null>(null);
+
+  const [k8sCred, setK8sCred] = useState<K8sCredentialInputState>(emptyK8sCredential);
+  const [k8sCheck, setK8sCheck] = useState<K8sCheck | null>(null);
+
   const [name, setName] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
   const [labelsText, setLabelsText] = useState("");
   const [visibility, setVisibility] = useState<Visibility>({ mode: "tenant", project_ids: [] });
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
   const [target, setTarget] = useState<Target | null>(existing ?? null);
   const [token, setToken] = useState<Token | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<unknown>(null);
+
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const probeSeqRef = useRef(0);
+  const sessionSeqRef = useRef(0);
+  const targetRef = useRef<Target | null>(existing ?? null);
+
+  useEffect(
+    () => () => {
+      sessionSeqRef.current += 1;
+      probeSeqRef.current += 1;
+    },
+    [],
+  );
+
+  const drivers = useQuery({
+    ...sandboxDriversQuery(tenant),
+    enabled: open && !existing && !pool,
+  });
+  const k8sRbac = useQuery({
+    ...k8sRbacManifestQuery(tenant),
+    enabled: open && !existing && !pool && type === "kubernetes" && accessMode === "api",
+  });
+
+  const existingTargetNames =
+    queryClient
+      .getQueryData<{ items: Target[] }>(machineKeys.targetList(tenant))
+      ?.items.map((x) => x.name) ?? [];
+
+  const types = pool ? POOL_TYPES : TYPES;
+  const driverList = drivers.data?.items ?? [];
+  const sandboxOptions = flattenSandboxOptions(driverList);
+  const sandboxUnavailable = !drivers.isPending && !drivers.isError && sandboxOptions.length === 0;
+  const available = (x: TargetType) => x !== "sandbox" || !sandboxUnavailable;
+  const kind: TargetType = target?.type ?? existing?.type ?? type;
+  const isDirectSandbox = !existing && type === "sandbox";
+  const isDirectK8s = !existing && !pool && type === "kubernetes" && accessMode === "api";
+  const isDirectSingleScreen = isDirectSandbox || isDirectK8s;
+  const selectedSandboxOptionValid =
+    !drivers.isError &&
+    !drivers.isPending &&
+    sandboxOptions.some((o) => o.driver === sandbox.driver && o.hosting === sandbox.hosting);
+
   const labels = parseLabels(labelsText);
+  const nameInvalid = name.trim() === "" ? t("machines:validation.name") : null;
+  const visibilityInvalid =
+    !pool && visibility.mode === "projects" && visibility.project_ids.length === 0;
+  const advancedHasErrors =
+    labels.invalid.length > 0 ||
+    visibilityInvalid ||
+    (isDirectSandbox && sandboxAdvancedHasErrors(sandbox));
 
   const nodes = useQuery({
     ...nodesQuery(tenant, target?.id ?? "", true),
-    enabled: open && step === "install" && Boolean(target && (token || kind === "ssh")),
+    enabled: open && view === "install" && Boolean(target && (token || kind === "ssh")),
   });
   const registered = nodes.data?.items ?? [];
   const connected = registered.length > 0;
   const ready = registered.some((n) => n.status === "ready");
 
-  const create = useApiMutation({
-    mutationFn: async () => {
-      const created =
-        target ??
-        (await api.targets.create({
-          headers: tenantHeaders(tenant),
-          body: {
-            name: name.trim(),
-            type,
-            min_sandbox_level: pool ? "gvisor" : "standard",
-            labels: labels.labels,
-            access_mode: type === "kubernetes" ? accessMode : "agent",
-            ...(type === "sandbox" ? { sandbox: sandboxBody(sandbox) } : {}),
-          },
-        }));
-      setTarget(created);
-      if (!pool && visibility.mode === "projects") {
-        await api.targets.setVisibility({
-          path: { target: created.id },
-          headers: tenantHeaders(tenant),
-          body: visibility,
-        });
+  function invalidateProbes() {
+    probeSeqRef.current += 1;
+    setSandboxCheck(null);
+    setK8sCheck(null);
+    setError(null);
+  }
+
+  function handleTypeChange(next: TargetType) {
+    if (next === type) return;
+    invalidateProbes();
+    setType(next);
+    if (next === "sandbox") {
+      if (sandbox.driver === "" && sandboxOptions.length === 1 && sandboxOptions[0]) {
+        const only = sandboxOptions[0];
+        setSandbox((prev) => applyPlatformChoice(prev, only));
+        if (!nameTouched) {
+          setName(suggestSandboxName(only.driver, only.hosting, existingTargetNames));
+        }
       }
-      if (created.access_mode === "api" || created.type === "sandbox") return null;
-      return api.targets.createRegistrationToken({
+      return;
+    }
+    setSandboxApiKey("");
+  }
+
+  function handleAccessModeChange(next: "agent" | "api") {
+    if (next === accessMode) return;
+    invalidateProbes();
+    setAccessMode(next);
+  }
+
+  function handleSandboxChange(next: SandboxInput) {
+    invalidateProbes();
+    setSandbox(next);
+  }
+
+  function handleSandboxPlatformSelect(opt: SandboxPlatformOption) {
+    invalidateProbes();
+    setSandboxApiKey("");
+    if (!nameTouched) {
+      setName(suggestSandboxName(opt.driver, opt.hosting, existingTargetNames));
+    }
+  }
+
+  function handleSandboxApiKeyChange(nextKey: string) {
+    invalidateProbes();
+    setSandboxApiKey(nextKey);
+  }
+
+  function handleK8sCredChange(next: K8sCredentialInputState) {
+    invalidateProbes();
+    setK8sCred(next);
+  }
+
+  // 节点型机器（Docker / K8s Operator / SSH / 资源池）：创建成功后立即绑定该目标进入安装页；令牌失败时在安装页单独重试，绝不误改已创建目标配置。
+  const createAgent = useMutation({
+    mutationFn: async (sessionSeq: number) => {
+      const created = await api.targets.create({
+        headers: tenantHeaders(tenant),
+        body: {
+          name: name.trim(),
+          type,
+          min_sandbox_level: pool ? "gvisor" : "standard",
+          labels: labels.labels,
+          access_mode: "agent",
+          ...(!pool && visibility.mode === "projects" ? { visibility } : {}),
+        },
+      });
+      void queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+      if (sessionSeq === sessionSeqRef.current) {
+        targetRef.current = created;
+        setTarget(created);
+        setView("install");
+      }
+      const tok = await api.targets.createRegistrationToken({
         path: { target: created.id },
         headers: tenantHeaders(tenant),
       });
+      return { created, tok };
     },
-    invalidate: [machineKeys.targets(tenant)],
-    onSuccess: (tok) => {
+    onSuccess: ({ tok }, sessionSeq) => {
+      if (sessionSeq !== sessionSeqRef.current) return;
+      setError(null);
       setToken(tok);
-      setStep("install");
+    },
+    onError: (err, sessionSeq) => {
+      if (sessionSeq !== sessionSeqRef.current) return;
+      setError(err);
+      if (isApiError(err, "CONFLICT")) {
+        nameInputRef.current?.focus();
+      }
     },
   });
-  const issueToken = useApiMutation({
-    mutationFn: () =>
+
+  const issueToken = useMutation({
+    mutationFn: async ({ targetId }: { sessionSeq: number; targetId: string }) =>
       api.targets.createRegistrationToken({
-        path: { target: target!.id },
+        path: { target: targetId },
         headers: tenantHeaders(tenant),
       }),
-    onSuccess: (tok) => setToken(tok),
+    onSuccess: (tok, vars) => {
+      if (vars.sessionSeq !== sessionSeqRef.current || targetRef.current?.id !== vars.targetId) {
+        return;
+      }
+      setError(null);
+      setToken(tok);
+    },
+    onError: (err, vars) => {
+      if (vars.sessionSeq !== sessionSeqRef.current || targetRef.current?.id !== vars.targetId) {
+        return;
+      }
+      setError(err);
+    },
   });
 
-  function close(next: boolean) {
-    if (!next && sshInstalling) return;
-    if (!next) {
-      setStep(existing ? "install" : "type");
-      setType("docker");
-      setAccessMode("agent");
-      setCredentialOk(false);
-      setInstallMethod("manual");
-      setSSHInstalling(false);
-      setSandbox(emptySandboxInput);
-      setName("");
-      setLabelsText("");
-      setVisibility({ mode: "tenant", project_ids: [] });
-      setTarget(existing ?? null);
-      setToken(null);
-      setCopied(false);
+  // 沙箱平台：仅测试（无副作用预检）
+  const testSandbox = useMutation({
+    mutationFn: async (_seq: number) =>
+      api.targets.checkSandboxDriver({
+        headers: tenantHeaders(tenant),
+        body: {
+          sandbox: sandboxBody(sandbox),
+          credential: { api_key: sandboxApiKey.trim() },
+        },
+      }),
+    onSuccess: (check, seq) => {
+      if (seq !== probeSeqRef.current) return;
       setError(null);
-    }
-    onOpenChange(next);
+      setSandboxCheck(check);
+    },
+    onError: (err, seq) => {
+      if (seq !== probeSeqRef.current) return;
+      setSandboxCheck(null);
+      setError(err);
+    },
+  });
+
+  // 沙箱平台：原子测试并保存（提交后始终刷新列表并提示结果；仅在当前会话仍打开时关闭并跳转）
+  const saveSandbox = useMutation({
+    mutationFn: async (_sessionSeq: number) =>
+      api.targets.create({
+        headers: tenantHeaders(tenant),
+        body: {
+          name: name.trim(),
+          type: "sandbox",
+          min_sandbox_level: "standard",
+          labels: labels.labels,
+          access_mode: "agent",
+          sandbox: sandboxBody(sandbox),
+          sandbox_credential: { api_key: sandboxApiKey.trim() },
+          ...(visibility.mode === "projects" ? { visibility } : {}),
+        },
+      }),
+    onSuccess: async (created, sessionSeq) => {
+      await queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+      const warnings = created.sandbox?.check?.warnings ?? [];
+      toast.add({
+        type: warnings.length > 0 ? "warning" : "success",
+        title: t(
+          warnings.length > 0 ? "machines:wizard.savedWithWarnings" : "machines:wizard.saved",
+        ),
+      });
+      if (sessionSeq !== sessionSeqRef.current) return;
+      resetAndClose();
+      void navigate({
+        to: "/t/$tenantSlug/targets/$targetId",
+        params: { tenantSlug: tenant, targetId: created.id },
+      });
+    },
+    onError: (err, sessionSeq) => {
+      if (sessionSeq !== sessionSeqRef.current) return;
+      const failedCheck = extractSandboxCheckError(err);
+      if (failedCheck) {
+        setError(null);
+        setSandboxCheck(failedCheck);
+        return;
+      }
+      setSandboxCheck(null);
+      setError(err);
+      if (isApiError(err, "CONFLICT")) {
+        nameInputRef.current?.focus();
+      }
+    },
+  });
+
+  // K8s API 直连：仅测试（无副作用预检）
+  const testK8s = useMutation({
+    mutationFn: async (_seq: number) =>
+      api.targets.checkK8sCredential({
+        headers: tenantHeaders(tenant),
+        body: k8sCredentialBody(k8sCred),
+      }),
+    onSuccess: (check, seq) => {
+      if (seq !== probeSeqRef.current) return;
+      setError(null);
+      setK8sCheck(check);
+    },
+    onError: (err, seq) => {
+      if (seq !== probeSeqRef.current) return;
+      setK8sCheck(null);
+      setError(err);
+    },
+  });
+
+  // K8s API 直连：原子测试并保存
+  const saveK8s = useMutation({
+    mutationFn: async (_sessionSeq: number) =>
+      api.targets.create({
+        headers: tenantHeaders(tenant),
+        body: {
+          name: name.trim(),
+          type: "kubernetes",
+          min_sandbox_level: "standard",
+          labels: labels.labels,
+          access_mode: "api",
+          k8s_credential: k8sCredentialBody(k8sCred),
+          ...(visibility.mode === "projects" ? { visibility } : {}),
+        },
+      }),
+    onSuccess: async (created, sessionSeq) => {
+      await queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+      const savedCred = await api.targets
+        .getK8sCredential({
+          path: { target: created.id },
+          headers: tenantHeaders(tenant),
+        })
+        .catch(() => null);
+      const hasWarnings = (savedCred?.check.warnings?.length ?? 0) > 0;
+      toast.add({
+        type: hasWarnings ? "warning" : "success",
+        title: t(hasWarnings ? "machines:wizard.savedWithWarnings" : "machines:wizard.saved"),
+      });
+      if (sessionSeq !== sessionSeqRef.current) return;
+      resetAndClose();
+      void navigate({
+        to: "/t/$tenantSlug/targets/$targetId",
+        params: { tenantSlug: tenant, targetId: created.id },
+      });
+    },
+    onError: (err, sessionSeq) => {
+      if (sessionSeq !== sessionSeqRef.current) return;
+      const failedCheck = extractK8sCheckError(err);
+      if (failedCheck) {
+        setError(null);
+        setK8sCheck(failedCheck);
+        return;
+      }
+      setK8sCheck(null);
+      setError(err);
+      if (isApiError(err, "CONFLICT")) {
+        nameInputRef.current?.focus();
+      }
+    },
+  });
+
+  const saving = createAgent.isPending || saveSandbox.isPending || saveK8s.isPending;
+  const closeBlocked = sshInstalling || saving || issueToken.isPending;
+  const busy = saving || testSandbox.isPending || testK8s.isPending;
+
+  function resetAndClose() {
+    sessionSeqRef.current += 1;
+    probeSeqRef.current += 1;
+    targetRef.current = existing ?? null;
+    setView(existing ? "install" : "configure");
+    setType("docker");
+    setAccessMode("agent");
+    setInstallMethod("manual");
+    setSSHInstalling(false);
+    setSandbox(emptySandboxInput);
+    setSandboxApiKey("");
+    setSandboxCheck(null);
+    setK8sCred(emptyK8sCredential);
+    setK8sCheck(null);
+    setName("");
+    setNameTouched(false);
+    setLabelsText("");
+    setVisibility({ mode: "tenant", project_ids: [] });
+    setAdvancedOpen(false);
+    setTarget(existing ?? null);
+    setToken(null);
+    setCopied(false);
+    setError(null);
+    onOpenChange(false);
   }
 
-  const index = steps.indexOf(step);
-  const nameInvalid = name.trim() === "" ? t("machines:validation.name") : null;
-  const visibilityInvalid = visibility.mode === "projects" && visibility.project_ids.length === 0;
+  function close(next: boolean) {
+    if (!next && closeBlocked) return;
+    if (!next) {
+      resetAndClose();
+      return;
+    }
+    onOpenChange(true);
+  }
+
+  const sandboxCanTest =
+    isDirectSandbox &&
+    selectedSandboxOptionValid &&
+    sandboxInputValid(sandbox) &&
+    sandboxApiKey.trim() !== "" &&
+    !busy;
+  const sandboxCanSave =
+    sandboxCanTest && !nameInvalid && labels.invalid.length === 0 && !visibilityInvalid;
+
+  const k8sCanTest = isDirectK8s && k8sCredentialValid(k8sCred) && !busy;
+  const k8sCanSave =
+    k8sCanTest && !nameInvalid && labels.invalid.length === 0 && !visibilityInvalid;
+
+  const agentCanCreate =
+    !isDirectSingleScreen &&
+    !nameInvalid &&
+    labels.invalid.length === 0 &&
+    !visibilityInvalid &&
+    !busy;
+
+  const canQuickSwitchRelay =
+    isDirectSandbox &&
+    sandbox.platformEntry === "direct" &&
+    drivers.data?.relay_available === true &&
+    drivers.data?.relay_selectable === true;
+
+  const stepIndex = AGENT_STEPS.indexOf(view);
 
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
         className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
-        showCloseButton={!sshInstalling}
+        showCloseButton={!closeBlocked}
       >
         <DialogHeader>
           <DialogTitle>
@@ -188,154 +518,274 @@ export function ConnectTargetWizard({
                 : t("machines:wizard.title")}
           </DialogTitle>
         </DialogHeader>
-        {existing ? null : (
+
+        {!existing && !isDirectSingleScreen ? (
           <ol
             className="flex items-center gap-2 text-xs"
             aria-label={t("machines:wizard.progress")}
           >
-            {steps.map((s, i) => (
+            {AGENT_STEPS.map((s, i) => (
               <li
                 key={s}
-                aria-current={s === step ? "step" : undefined}
-                className={cn("flex items-center gap-1.5", i > index && "text-muted-foreground")}
+                aria-current={s === view ? "step" : undefined}
+                className={cn(
+                  "flex items-center gap-1.5",
+                  i > stepIndex && "text-muted-foreground",
+                )}
               >
                 <span
                   className={cn(
                     "flex size-5 items-center justify-center rounded-full border text-[0.625rem] tabular-nums",
-                    i < index && "border-primary bg-primary text-primary-foreground",
-                    i === index && "border-primary",
+                    i < stepIndex && "border-primary bg-primary text-primary-foreground",
+                    i === stepIndex && "border-primary",
                   )}
                 >
-                  {i < index ? <CheckIcon className="size-3" /> : i + 1}
+                  {i < stepIndex ? <CheckIcon className="size-3" /> : i + 1}
                 </span>
-                {s === "install" &&
-                (kind === "sandbox" || (kind === "kubernetes" && accessMode === "api"))
-                  ? t("machines:wizard.steps.credentials.title")
-                  : t(`machines:wizard.steps.${s}.title`)}
-                {i < steps.length - 1 ? (
+                {t(`machines:wizard.steps.${s}.title`)}
+                {i < AGENT_STEPS.length - 1 ? (
                   <span className="mx-1 h-px w-4 bg-border" aria-hidden />
                 ) : null}
               </li>
             ))}
           </ol>
-        )}
+        ) : null}
 
         {error ? <ErrorAlert error={error} /> : null}
 
-        {step === "type" ? (
-          <ToggleGroup
-            variant="outline"
-            orientation="vertical"
-            className="w-full"
-            aria-label={t("machines:fields.type")}
-            value={[type]}
-            onValueChange={(v) => {
-              const next = v[0];
-              if (
-                next === "docker" ||
-                next === "kubernetes" ||
-                next === "sandbox" ||
-                next === "ssh"
-              )
-                setType(next);
-            }}
-          >
-            {types.map((x) => (
-              <ToggleGroupItem
-                key={x}
-                value={x}
-                disabled={!available(x)}
-                className="h-auto justify-start py-2"
-              >
-                <div className="flex w-full items-center justify-between gap-2 text-left">
-                  <div className="flex flex-col">
-                    <span className="font-medium">{t(`machines:types.${x}`)}</span>
-                    <span className="font-normal text-wrap text-muted-foreground">
-                      {t(`machines:typeHelp.${x}`)}
-                    </span>
-                  </div>
-                  {available(x) ? null : (
-                    <Badge variant="outline">{t("machines:sandbox.noDriver")}</Badge>
-                  )}
-                </div>
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        ) : null}
-        {step === "type" && pool ? (
-          <p className="text-xs text-muted-foreground">{t("machines:pool.wizardHelp")}</p>
-        ) : null}
-        {step === "type" && type === "ssh" ? (
-          <p className="text-xs text-muted-foreground">{t("machines:trustedHost.description")}</p>
-        ) : null}
-        {step === "type" && type === "kubernetes" && !pool ? (
-          <Field>
-            <FieldLabel>{t("machines:k8sApi.accessMode")}</FieldLabel>
+        {view === "configure" ? (
+          <div className="flex flex-col gap-4">
             <ToggleGroup
               variant="outline"
-              size="sm"
-              aria-label={t("machines:k8sApi.accessMode")}
-              value={[accessMode]}
+              orientation="vertical"
+              className="w-full"
+              aria-label={t("machines:fields.type")}
+              disabled={saving}
+              value={[type]}
               onValueChange={(v) => {
-                if (v[0] === "agent" || v[0] === "api") setAccessMode(v[0]);
+                const next = v[0];
+                if (
+                  next === "docker" ||
+                  next === "kubernetes" ||
+                  next === "sandbox" ||
+                  next === "ssh"
+                ) {
+                  handleTypeChange(next);
+                }
               }}
             >
-              {(["agent", "api"] as const).map((m) => (
-                <ToggleGroupItem key={m} value={m}>
-                  {t(`machines:k8sApi.accessModes.${m}`)}
+              {types.map((x) => (
+                <ToggleGroupItem
+                  key={x}
+                  value={x}
+                  disabled={!available(x)}
+                  className="h-auto justify-start py-2"
+                >
+                  <div className="flex w-full items-center justify-between gap-2 text-left">
+                    <div className="flex flex-col">
+                      <span className="font-medium">{t(`machines:types.${x}`)}</span>
+                      <span className="font-normal text-wrap text-muted-foreground">
+                        {t(`machines:typeHelp.${x}`)}
+                      </span>
+                    </div>
+                    {available(x) ? null : (
+                      <Badge variant="outline">{t("machines:sandbox.noDriver")}</Badge>
+                    )}
+                  </div>
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            <FieldDescription>{t(`machines:k8sApi.accessModeHelp.${accessMode}`)}</FieldDescription>
-          </Field>
-        ) : null}
 
-        {step === "type" && type === "sandbox" ? (
-          <SandboxTargetFields
-            drivers={driverList}
-            relayAvailable={drivers.data?.relay_available ?? false}
-            relaySelectable={drivers.data?.relay_selectable ?? false}
-            value={sandbox}
-            onChange={setSandbox}
-          />
-        ) : null}
+            {pool ? (
+              <p className="text-xs text-muted-foreground">{t("machines:pool.wizardHelp")}</p>
+            ) : null}
+            {type === "ssh" ? (
+              <p className="text-xs text-muted-foreground">
+                {t("machines:trustedHost.description")}
+              </p>
+            ) : null}
 
-        {step === "basics" ? (
-          <FieldGroup>
-            <Field data-invalid={Boolean(nameInvalid && name !== "")}>
-              <FieldLabel htmlFor="target-name">{t("machines:fields.name")}</FieldLabel>
-              <Input
-                id="target-name"
-                autoFocus
-                maxLength={100}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
+            {type === "kubernetes" && !pool ? (
+              <Field>
+                <FieldLabel>{t("machines:k8sApi.accessMode")}</FieldLabel>
+                <ToggleGroup
+                  variant="outline"
+                  size="sm"
+                  aria-label={t("machines:k8sApi.accessMode")}
+                  disabled={saving}
+                  value={[accessMode]}
+                  onValueChange={(v) => {
+                    if (v[0] === "agent" || v[0] === "api") handleAccessModeChange(v[0]);
+                  }}
+                >
+                  {(["agent", "api"] as const).map((m) => (
+                    <ToggleGroupItem key={m} value={m}>
+                      {t(`machines:k8sApi.accessModes.${m}`)}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+                <FieldDescription>
+                  {t(`machines:k8sApi.accessModeHelp.${accessMode}`)}
+                </FieldDescription>
+              </Field>
+            ) : null}
+
+            {isDirectSandbox ? (
+              drivers.isError ? (
+                <div className="flex flex-col items-start gap-2">
+                  <ErrorAlert
+                    error={drivers.error}
+                    title={t("machines:sandbox.driversLoadError")}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void drivers.refetch()}
+                  >
+                    {t("common:actions.retry")}
+                  </Button>
+                </div>
+              ) : (
+                <SandboxTargetFields
+                  drivers={driverList}
+                  value={sandbox}
+                  apiKey={sandboxApiKey}
+                  disabled={saving}
+                  onChange={handleSandboxChange}
+                  onApiKeyChange={handleSandboxApiKeyChange}
+                  onPlatformSelect={handleSandboxPlatformSelect}
+                />
+              )
+            ) : null}
+
+            {!isDirectSandbox || selectedSandboxOptionValid ? (
+              <Field data-invalid={Boolean(nameInvalid && nameTouched)}>
+                <FieldLabel htmlFor="target-name">{t("machines:fields.name")}</FieldLabel>
+                <Input
+                  ref={nameInputRef}
+                  id="target-name"
+                  maxLength={100}
+                  disabled={saving}
+                  value={name}
+                  onChange={(e) => {
+                    setNameTouched(true);
+                    setName(e.target.value);
+                  }}
+                />
+              </Field>
+            ) : null}
+
+            {isDirectK8s ? (
+              <K8sCredentialFields
+                rbac={k8sRbac}
+                value={k8sCred}
+                disabled={saving}
+                onChange={handleK8sCredChange}
               />
-            </Field>
-            <Field data-invalid={labels.invalid.length > 0}>
-              <FieldLabel htmlFor="target-labels">{t("machines:fields.labels")}</FieldLabel>
-              <Textarea
-                id="target-labels"
-                rows={2}
-                placeholder="env=prod, zone=sh-a"
-                value={labelsText}
-                onChange={(e) => setLabelsText(e.target.value)}
+            ) : null}
+
+            {!isDirectSandbox || selectedSandboxOptionValid ? (
+              <div className="flex flex-col gap-3 rounded-md border px-3 py-2">
+                <button
+                  type="button"
+                  className="flex w-full items-center justify-between text-xs font-medium"
+                  aria-expanded={advancedOpen}
+                  onClick={() => setAdvancedOpen((v) => !v)}
+                >
+                  <span className="flex items-center gap-1.5">
+                    {advancedOpen ? (
+                      <ChevronDownIcon className="size-3.5" aria-hidden />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5" aria-hidden />
+                    )}
+                    {t("machines:wizard.advanced")}
+                  </span>
+                  {advancedHasErrors ? (
+                    <Badge variant="destructive">{t("machines:wizard.advancedHasErrors")}</Badge>
+                  ) : null}
+                </button>
+                {advancedOpen ? (
+                  <div className="flex flex-col gap-4 border-t pt-3">
+                    {isDirectSandbox ? (
+                      <SandboxAdvancedFields
+                        value={sandbox}
+                        relayAvailable={drivers.data?.relay_available ?? false}
+                        relaySelectable={drivers.data?.relay_selectable ?? false}
+                        disabled={saving}
+                        onChange={handleSandboxChange}
+                      />
+                    ) : null}
+                    <FieldGroup>
+                      <Field data-invalid={labels.invalid.length > 0}>
+                        <FieldLabel htmlFor="target-labels">
+                          {t("machines:fields.labels")}
+                        </FieldLabel>
+                        <Textarea
+                          id="target-labels"
+                          rows={2}
+                          disabled={saving}
+                          placeholder="env=prod, zone=sh-a"
+                          value={labelsText}
+                          onChange={(e) => setLabelsText(e.target.value)}
+                        />
+                        <FieldDescription>{t("machines:labelsHelp")}</FieldDescription>
+                        {labels.invalid.length > 0 ? (
+                          <FieldError>
+                            {t("machines:validation.labels", {
+                              items: labels.invalid.join(", "),
+                            })}
+                          </FieldError>
+                        ) : null}
+                      </Field>
+                    </FieldGroup>
+                    {pool ? null : (
+                      <VisibilityEditor
+                        tenant={tenant}
+                        value={visibility}
+                        disabled={saving}
+                        onChange={setVisibility}
+                      />
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {isDirectSandbox && sandboxCheck ? (
+              <SandboxCheckResult
+                check={sandboxCheck}
+                selfHostedTrafficNote={
+                  usesSandboxTrafficUrl(sandbox.driver) && sandbox.hosting === "self-hosted"
+                }
+                onSwitchToRelay={
+                  canQuickSwitchRelay && !saving
+                    ? () => handleSandboxChange({ ...sandbox, platformEntry: "relay" })
+                    : undefined
+                }
               />
-              <FieldDescription>{t("machines:labelsHelp")}</FieldDescription>
-              {labels.invalid.length > 0 ? (
-                <FieldError>
-                  {t("machines:validation.labels", { items: labels.invalid.join(", ") })}
-                </FieldError>
-              ) : null}
-            </Field>
-          </FieldGroup>
+            ) : null}
+
+            {isDirectK8s && k8sCheck ? <K8sCheckResult check={k8sCheck} /> : null}
+          </div>
         ) : null}
 
-        {step === "visibility" ? (
-          <VisibilityEditor tenant={tenant} value={visibility} onChange={setVisibility} />
+        {view === "install" && !existing && target ? (
+          <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+            {t("machines:wizard.createdSummary", {
+              name: target.name,
+              type: t(`machines:types.${target.type}`),
+              visibility:
+                target.visibility === "projects"
+                  ? t("machines:wizard.visibilityProjectsCount", {
+                      count: target.project_ids.length,
+                    })
+                  : t("machines:visibility.tenant"),
+            })}
+          </p>
         ) : null}
 
-        {step === "install" && kind === "ssh" && target ? (
+        {view === "install" && kind === "ssh" && target ? (
           <>
             <ToggleGroup
               variant="outline"
@@ -362,19 +812,7 @@ export function ConnectTargetWizard({
           </>
         ) : null}
 
-        {step === "install" && target?.type === "sandbox" ? (
-          <SandboxCredentialForm
-            tenant={tenant}
-            targetId={target.id}
-            onSaved={(c) => setCredentialOk(c.check.ok)}
-          />
-        ) : step === "install" && target?.access_mode === "api" ? (
-          <K8sCredentialForm
-            tenant={tenant}
-            targetId={target.id}
-            onSaved={(c) => setCredentialOk(c.check.ok)}
-          />
-        ) : step === "install" && (kind !== "ssh" || installMethod === "manual") ? (
+        {view === "install" && (kind !== "ssh" || installMethod === "manual") ? (
           token ? (
             <div className="flex flex-col gap-4">
               <Field>
@@ -438,8 +876,17 @@ export function ConnectTargetWizard({
           ) : (
             <div className="flex flex-col items-start gap-3">
               <p className="text-xs text-muted-foreground">{t("machines:wizard.issueHelp")}</p>
-              <Button disabled={issueToken.isPending} onClick={() => issueToken.mutate()}>
-                {issueToken.isPending ? <Spinner data-icon="inline-start" /> : null}
+              <Button
+                disabled={!target || issueToken.isPending || createAgent.isPending}
+                onClick={() => {
+                  if (!target) return;
+                  setError(null);
+                  issueToken.mutate({ sessionSeq: sessionSeqRef.current, targetId: target.id });
+                }}
+              >
+                {issueToken.isPending || createAgent.isPending ? (
+                  <Spinner data-icon="inline-start" />
+                ) : null}
                 {t("machines:wizard.issue")}
               </Button>
             </div>
@@ -447,50 +894,77 @@ export function ConnectTargetWizard({
         ) : null}
 
         <DialogFooter>
-          {step !== "install" && index > 0 ? (
-            <Button variant="outline" onClick={() => setStep(steps[index - 1]!)}>
-              {t("common:actions.back")}
-            </Button>
+          {view === "configure" && isDirectSandbox ? (
+            <>
+              <Button
+                variant="outline"
+                disabled={!sandboxCanTest}
+                onClick={() => {
+                  setError(null);
+                  testSandbox.mutate(++probeSeqRef.current);
+                }}
+              >
+                {testSandbox.isPending ? <Spinner data-icon="inline-start" /> : null}
+                {t("machines:wizard.testOnly")}
+              </Button>
+              <Button
+                disabled={!sandboxCanSave}
+                onClick={() => {
+                  setError(null);
+                  saveSandbox.mutate(sessionSeqRef.current);
+                }}
+              >
+                {saveSandbox.isPending ? <Spinner data-icon="inline-start" /> : null}
+                {t("machines:wizard.testAndSave")}
+              </Button>
+            </>
           ) : null}
-          {step === "type" ? (
-            <Button
-              disabled={type === "sandbox" && !sandboxInputValid(sandbox)}
-              onClick={() => setStep("basics")}
-            >
-              {t("common:actions.next")}
-            </Button>
+
+          {view === "configure" && isDirectK8s ? (
+            <>
+              <Button
+                variant="outline"
+                disabled={!k8sCanTest}
+                onClick={() => {
+                  setError(null);
+                  testK8s.mutate(++probeSeqRef.current);
+                }}
+              >
+                {testK8s.isPending ? <Spinner data-icon="inline-start" /> : null}
+                {t("machines:wizard.testOnly")}
+              </Button>
+              <Button
+                disabled={!k8sCanSave}
+                onClick={() => {
+                  setError(null);
+                  saveK8s.mutate(sessionSeqRef.current);
+                }}
+              >
+                {saveK8s.isPending ? <Spinner data-icon="inline-start" /> : null}
+                {t("machines:wizard.testAndSave")}
+              </Button>
+            </>
           ) : null}
-          {step === "basics" && step !== setupDone ? (
+
+          {view === "configure" && !isDirectSingleScreen ? (
             <Button
-              disabled={Boolean(nameInvalid) || labels.invalid.length > 0}
-              onClick={() => setStep("visibility")}
-            >
-              {t("common:actions.next")}
-            </Button>
-          ) : null}
-          {step === setupDone ? (
-            <Button
-              disabled={
-                create.isPending ||
-                (pool ? Boolean(nameInvalid) || labels.invalid.length > 0 : visibilityInvalid)
-              }
+              disabled={!agentCanCreate}
               onClick={() => {
                 setError(null);
-                create.mutate(undefined, { onError: setError });
+                createAgent.mutate(sessionSeqRef.current);
               }}
             >
-              {create.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {(type === "kubernetes" && accessMode === "api") || type === "sandbox"
-                ? t("machines:wizard.createApi")
-                : t("machines:wizard.create")}
+              {createAgent.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {t("machines:wizard.create")}
             </Button>
           ) : null}
-          {step === "install" ? (
-            (ready || credentialOk) && target && !existing ? (
+
+          {view === "install" ? (
+            ready && target && !existing ? (
               <Button
-                disabled={sshInstalling}
+                disabled={closeBlocked}
                 onClick={() => {
-                  close(false);
+                  resetAndClose();
                   void (pool
                     ? navigate({ to: "/platform/pool/$targetId", params: { targetId: target.id } })
                     : navigate({
@@ -504,7 +978,7 @@ export function ConnectTargetWizard({
             ) : (
               <Button
                 variant={ready ? "default" : "outline"}
-                disabled={sshInstalling}
+                disabled={closeBlocked}
                 onClick={() => close(false)}
               >
                 {ready ? t("common:actions.done") : t("machines:wizard.later")}

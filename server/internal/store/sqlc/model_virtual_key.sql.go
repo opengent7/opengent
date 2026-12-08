@@ -48,28 +48,34 @@ func (q *Queries) CountTenantRouteGroups(ctx context.Context, arg CountTenantRou
 const createModelVirtualKey = `-- name: CreateModelVirtualKey :one
 INSERT INTO model_virtual_keys (
     id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4,
-    expires_at, created_by, created_at, updated_at
+    expires_at, created_by, created_at, updated_at,
+    budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
-    $11, $12, $13, $13
-) RETURNING id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at
+    $11, $12, $13, $13,
+    $14, $15, $16, $17
+) RETURNING id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at, budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency
 `
 
 type CreateModelVirtualKeyParams struct {
-	ID            string
-	TenantID      string
-	UserID        string
-	ProjectID     string
-	InstanceID    pgtype.Text
-	Name          string
-	RouteGroupIds []string
-	ModelPatterns []string
-	SecretHash    string
-	Last4         string
-	ExpiresAt     pgtype.Timestamptz
-	CreatedBy     pgtype.Text
-	Now           pgtype.Timestamptz
+	ID                string
+	TenantID          string
+	UserID            string
+	ProjectID         string
+	InstanceID        pgtype.Text
+	Name              string
+	RouteGroupIds     []string
+	ModelPatterns     []string
+	SecretHash        string
+	Last4             string
+	ExpiresAt         pgtype.Timestamptz
+	CreatedBy         pgtype.Text
+	Now               pgtype.Timestamptz
+	BudgetUsdDaily    pgtype.Numeric
+	BudgetUsdMonthly  pgtype.Numeric
+	BudgetTokensDaily pgtype.Int8
+	MaxConcurrency    pgtype.Int4
 }
 
 func (q *Queries) CreateModelVirtualKey(ctx context.Context, arg CreateModelVirtualKeyParams) (ModelVirtualKey, error) {
@@ -87,6 +93,10 @@ func (q *Queries) CreateModelVirtualKey(ctx context.Context, arg CreateModelVirt
 		arg.ExpiresAt,
 		arg.CreatedBy,
 		arg.Now,
+		arg.BudgetUsdDaily,
+		arg.BudgetUsdMonthly,
+		arg.BudgetTokensDaily,
+		arg.MaxConcurrency,
 	)
 	var i ModelVirtualKey
 	err := row.Scan(
@@ -109,6 +119,10 @@ func (q *Queries) CreateModelVirtualKey(ctx context.Context, arg CreateModelVirt
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BudgetUsdDaily,
+		&i.BudgetUsdMonthly,
+		&i.BudgetTokensDaily,
+		&i.MaxConcurrency,
 	)
 	return i, err
 }
@@ -116,6 +130,7 @@ func (q *Queries) CreateModelVirtualKey(ctx context.Context, arg CreateModelVirt
 const getModelVirtualKeyAuth = `-- name: GetModelVirtualKeyAuth :one
 SELECT k.id, k.tenant_id, k.user_id, k.project_id, coalesce(k.instance_id, '')::text AS instance_id,
        k.route_group_ids, k.model_patterns, k.secret_hash, k.expires_at, k.revoked_at, k.last_used_at,
+       k.budget_usd_daily, k.budget_usd_monthly, k.budget_tokens_daily, k.max_concurrency,
        t.status AS tenant_status, t.security_policy,
        p.status AS project_status,
        coalesce(u.status, '')::text AS user_status,
@@ -152,6 +167,10 @@ type GetModelVirtualKeyAuthRow struct {
 	ExpiresAt         pgtype.Timestamptz
 	RevokedAt         pgtype.Timestamptz
 	LastUsedAt        pgtype.Timestamptz
+	BudgetUsdDaily    pgtype.Numeric
+	BudgetUsdMonthly  pgtype.Numeric
+	BudgetTokensDaily pgtype.Int8
+	MaxConcurrency    pgtype.Int4
 	TenantStatus      string
 	SecurityPolicy    []byte
 	ProjectStatus     string
@@ -179,6 +198,10 @@ func (q *Queries) GetModelVirtualKeyAuth(ctx context.Context, arg GetModelVirtua
 		&i.ExpiresAt,
 		&i.RevokedAt,
 		&i.LastUsedAt,
+		&i.BudgetUsdDaily,
+		&i.BudgetUsdMonthly,
+		&i.BudgetTokensDaily,
+		&i.MaxConcurrency,
 		&i.TenantStatus,
 		&i.SecurityPolicy,
 		&i.ProjectStatus,
@@ -194,7 +217,7 @@ func (q *Queries) GetModelVirtualKeyAuth(ctx context.Context, arg GetModelVirtua
 }
 
 const getModelVirtualKeyForUpdate = `-- name: GetModelVirtualKeyForUpdate :one
-SELECT id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at FROM model_virtual_keys WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at, budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency FROM model_virtual_keys WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetModelVirtualKeyForUpdateParams struct {
@@ -225,6 +248,10 @@ func (q *Queries) GetModelVirtualKeyForUpdate(ctx context.Context, arg GetModelV
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BudgetUsdDaily,
+		&i.BudgetUsdMonthly,
+		&i.BudgetTokensDaily,
+		&i.MaxConcurrency,
 	)
 	return i, err
 }
@@ -232,6 +259,7 @@ func (q *Queries) GetModelVirtualKeyForUpdate(ctx context.Context, arg GetModelV
 const getModelVirtualKeyView = `-- name: GetModelVirtualKeyView :one
 SELECT k.id, k.tenant_id, k.user_id, k.project_id, k.instance_id, k.name, k.route_group_ids, k.model_patterns, k.last4,
        k.expires_at, k.revoked_at, k.revoked_reason, k.rotated_at, k.last_used_at, k.created_at,
+       k.budget_usd_daily, k.budget_usd_monthly, k.budget_tokens_daily, k.max_concurrency,
        coalesce(u.email, '')::text AS user_email, coalesce(u.name, '')::text AS user_name,
        p.name AS project_name
 FROM model_virtual_keys k
@@ -246,24 +274,28 @@ type GetModelVirtualKeyViewParams struct {
 }
 
 type GetModelVirtualKeyViewRow struct {
-	ID            string
-	TenantID      string
-	UserID        string
-	ProjectID     string
-	InstanceID    pgtype.Text
-	Name          string
-	RouteGroupIds []string
-	ModelPatterns []string
-	Last4         string
-	ExpiresAt     pgtype.Timestamptz
-	RevokedAt     pgtype.Timestamptz
-	RevokedReason pgtype.Text
-	RotatedAt     pgtype.Timestamptz
-	LastUsedAt    pgtype.Timestamptz
-	CreatedAt     pgtype.Timestamptz
-	UserEmail     string
-	UserName      string
-	ProjectName   string
+	ID                string
+	TenantID          string
+	UserID            string
+	ProjectID         string
+	InstanceID        pgtype.Text
+	Name              string
+	RouteGroupIds     []string
+	ModelPatterns     []string
+	Last4             string
+	ExpiresAt         pgtype.Timestamptz
+	RevokedAt         pgtype.Timestamptz
+	RevokedReason     pgtype.Text
+	RotatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	BudgetUsdDaily    pgtype.Numeric
+	BudgetUsdMonthly  pgtype.Numeric
+	BudgetTokensDaily pgtype.Int8
+	MaxConcurrency    pgtype.Int4
+	UserEmail         string
+	UserName          string
+	ProjectName       string
 }
 
 func (q *Queries) GetModelVirtualKeyView(ctx context.Context, arg GetModelVirtualKeyViewParams) (GetModelVirtualKeyViewRow, error) {
@@ -285,6 +317,10 @@ func (q *Queries) GetModelVirtualKeyView(ctx context.Context, arg GetModelVirtua
 		&i.RotatedAt,
 		&i.LastUsedAt,
 		&i.CreatedAt,
+		&i.BudgetUsdDaily,
+		&i.BudgetUsdMonthly,
+		&i.BudgetTokensDaily,
+		&i.MaxConcurrency,
 		&i.UserEmail,
 		&i.UserName,
 		&i.ProjectName,
@@ -324,6 +360,7 @@ func (q *Queries) InsertModelVirtualKeyEvent(ctx context.Context, arg InsertMode
 const listModelVirtualKeys = `-- name: ListModelVirtualKeys :many
 SELECT k.id, k.tenant_id, k.user_id, k.project_id, k.instance_id, k.name, k.route_group_ids, k.model_patterns, k.last4,
        k.expires_at, k.revoked_at, k.revoked_reason, k.rotated_at, k.last_used_at, k.created_at,
+       k.budget_usd_daily, k.budget_usd_monthly, k.budget_tokens_daily, k.max_concurrency,
        coalesce(u.email, '')::text AS user_email, coalesce(u.name, '')::text AS user_name,
        p.name AS project_name
 FROM model_virtual_keys k
@@ -348,24 +385,28 @@ type ListModelVirtualKeysParams struct {
 }
 
 type ListModelVirtualKeysRow struct {
-	ID            string
-	TenantID      string
-	UserID        string
-	ProjectID     string
-	InstanceID    pgtype.Text
-	Name          string
-	RouteGroupIds []string
-	ModelPatterns []string
-	Last4         string
-	ExpiresAt     pgtype.Timestamptz
-	RevokedAt     pgtype.Timestamptz
-	RevokedReason pgtype.Text
-	RotatedAt     pgtype.Timestamptz
-	LastUsedAt    pgtype.Timestamptz
-	CreatedAt     pgtype.Timestamptz
-	UserEmail     string
-	UserName      string
-	ProjectName   string
+	ID                string
+	TenantID          string
+	UserID            string
+	ProjectID         string
+	InstanceID        pgtype.Text
+	Name              string
+	RouteGroupIds     []string
+	ModelPatterns     []string
+	Last4             string
+	ExpiresAt         pgtype.Timestamptz
+	RevokedAt         pgtype.Timestamptz
+	RevokedReason     pgtype.Text
+	RotatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	BudgetUsdDaily    pgtype.Numeric
+	BudgetUsdMonthly  pgtype.Numeric
+	BudgetTokensDaily pgtype.Int8
+	MaxConcurrency    pgtype.Int4
+	UserEmail         string
+	UserName          string
+	ProjectName       string
 }
 
 func (q *Queries) ListModelVirtualKeys(ctx context.Context, arg ListModelVirtualKeysParams) ([]ListModelVirtualKeysRow, error) {
@@ -400,6 +441,10 @@ func (q *Queries) ListModelVirtualKeys(ctx context.Context, arg ListModelVirtual
 			&i.RotatedAt,
 			&i.LastUsedAt,
 			&i.CreatedAt,
+			&i.BudgetUsdDaily,
+			&i.BudgetUsdMonthly,
+			&i.BudgetTokensDaily,
+			&i.MaxConcurrency,
 			&i.UserEmail,
 			&i.UserName,
 			&i.ProjectName,
@@ -531,7 +576,7 @@ const revokeModelVirtualKey = `-- name: RevokeModelVirtualKey :one
 UPDATE model_virtual_keys SET revoked_at = $1, revoked_reason = $2,
     revoked_by = $3, updated_at = $1
 WHERE tenant_id = $4 AND id = $5 AND revoked_at IS NULL
-RETURNING id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at
+RETURNING id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at, budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency
 `
 
 type RevokeModelVirtualKeyParams struct {
@@ -571,6 +616,10 @@ func (q *Queries) RevokeModelVirtualKey(ctx context.Context, arg RevokeModelVirt
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BudgetUsdDaily,
+		&i.BudgetUsdMonthly,
+		&i.BudgetTokensDaily,
+		&i.MaxConcurrency,
 	)
 	return i, err
 }
@@ -622,7 +671,7 @@ const rotateModelVirtualKey = `-- name: RotateModelVirtualKey :one
 UPDATE model_virtual_keys SET secret_hash = $1, last4 = $2,
     expires_at = $3, rotated_at = $4, updated_at = $4
 WHERE tenant_id = $5 AND id = $6 AND revoked_at IS NULL
-RETURNING id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at
+RETURNING id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at, budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency
 `
 
 type RotateModelVirtualKeyParams struct {
@@ -664,6 +713,10 @@ func (q *Queries) RotateModelVirtualKey(ctx context.Context, arg RotateModelVirt
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BudgetUsdDaily,
+		&i.BudgetUsdMonthly,
+		&i.BudgetTokensDaily,
+		&i.MaxConcurrency,
 	)
 	return i, err
 }

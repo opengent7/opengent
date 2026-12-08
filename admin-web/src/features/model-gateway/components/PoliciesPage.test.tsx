@@ -66,23 +66,57 @@ function renderPage(access: TenantAccess) {
 }
 
 describe("PoliciesPage", () => {
-  it("renders policy table and lets tenant admins run dry-run simulator", async () => {
-    const evalSpy = vi.spyOn(api.modelGatewayPolicies, "evaluate").mockResolvedValue({
-      content_inspection_enabled: false,
-      skipped_content_policies: 0,
-      denied: false,
-      cap_max_tokens: 4096,
-      require_pii_redaction: false,
-      matched: [
-        {
-          policy_id: POLICY.id,
-          name: POLICY.name,
-          priority: POLICY.priority,
-          mode: POLICY.mode,
-          actions: POLICY.actions,
+  it("renders policy table and lets tenant admins run unified routing+policy simulator", async () => {
+    const simSpy = vi
+      .spyOn(api.modelGatewayPolicies, "simulateModelGatewayRouting")
+      .mockResolvedValue({
+        route_group_id: "mrg_1",
+        route_group_name: "Claude Sonnet",
+        strategy: "order",
+        content_routing_enabled: false,
+        policy_stage: {
+          content_inspection_enabled: false,
+          skipped_content_policies: 0,
+          denied: false,
+          cap_max_tokens: 4096,
+          require_pii_redaction: false,
+          matched: [
+            {
+              policy_id: POLICY.id,
+              name: POLICY.name,
+              priority: POLICY.priority,
+              mode: POLICY.mode,
+              actions: POLICY.actions,
+            },
+          ],
         },
-      ],
-    });
+        content_route_stage: {
+          evaluated: false,
+          matched: false,
+          decision_model_configured: false,
+        },
+        candidate_order: [
+          {
+            member_index: 0,
+            provider_id: "mgw_a",
+            provider_name: "Anthropic",
+            backend_model: "claude-sonnet-4-5",
+            protocol: "anthropic",
+            priority: 1,
+            weight: 1,
+          },
+        ],
+        effective_outcome: {
+          allowed: true,
+          selected_provider_id: "mgw_a",
+          selected_provider_name: "Anthropic",
+          selected_backend_model: "claude-sonnet-4-5",
+          selected_protocol: "anthropic",
+          cap_max_tokens: 4096,
+          pii_masking_effective: false,
+        },
+        overrides: [],
+      });
 
     renderPage(ADMIN);
     expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
@@ -92,19 +126,35 @@ describe("PoliciesPage", () => {
     expect(await screen.findByText("策略干跑模拟器")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "运行模拟" }));
 
-    await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(simSpy).toHaveBeenCalledTimes(1));
     expect(await screen.findByTestId("simulator-result")).toBeVisible();
     expect(screen.getByText("允许放行")).toBeVisible();
   });
 
   it("renders read-only view and lets auditors dry-run with manual project_id and route_group_id", async () => {
-    const evalSpy = vi.spyOn(api.modelGatewayPolicies, "evaluate").mockResolvedValue({
-      content_inspection_enabled: false,
-      skipped_content_policies: 0,
-      denied: false,
-      require_pii_redaction: false,
-      matched: [],
-    });
+    const simSpy = vi
+      .spyOn(api.modelGatewayPolicies, "simulateModelGatewayRouting")
+      .mockResolvedValue({
+        content_routing_enabled: false,
+        policy_stage: {
+          content_inspection_enabled: false,
+          skipped_content_policies: 0,
+          denied: false,
+          require_pii_redaction: false,
+          matched: [],
+        },
+        content_route_stage: {
+          evaluated: false,
+          matched: false,
+          decision_model_configured: false,
+        },
+        candidate_order: [],
+        effective_outcome: {
+          allowed: true,
+          pii_masking_effective: false,
+        },
+        overrides: [],
+      });
 
     renderPage(AUDITOR);
     expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
@@ -119,7 +169,7 @@ describe("PoliciesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "运行模拟" }));
 
     await waitFor(() =>
-      expect(evalSpy).toHaveBeenCalledWith({
+      expect(simSpy).toHaveBeenCalledWith({
         body: expect.objectContaining({
           project_id: "prj_01j9example0000000000000001",
           route_group_id: "mrg_01j9example0000000000000002",
@@ -134,7 +184,7 @@ describe("PoliciesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "运行模拟" }));
     expect(await screen.findByText(/RFC 3339/)).toBeVisible();
     expect(screen.queryByTestId("simulator-result")).not.toBeInTheDocument();
-    expect(evalSpy).toHaveBeenCalledTimes(1);
+    expect(simSpy).toHaveBeenCalledTimes(1);
   });
 
   it("exposes stale deleted IDs in edit dialog so admins can remove them and save", async () => {
@@ -187,13 +237,29 @@ describe("PoliciesPage", () => {
     vi.spyOn(api.projects, "list").mockResolvedValue({
       items: [{ id: "prj_own", name: "Own Project", slug: "own", status: "active" } as never],
     });
-    const evalSpy = vi.spyOn(api.modelGatewayPolicies, "evaluate").mockResolvedValue({
-      content_inspection_enabled: false,
-      skipped_content_policies: 0,
-      denied: false,
-      require_pii_redaction: false,
-      matched: [],
-    });
+    const simSpy = vi
+      .spyOn(api.modelGatewayPolicies, "simulateModelGatewayRouting")
+      .mockResolvedValue({
+        content_routing_enabled: false,
+        policy_stage: {
+          content_inspection_enabled: false,
+          skipped_content_policies: 0,
+          denied: false,
+          require_pii_redaction: false,
+          matched: [],
+        },
+        content_route_stage: {
+          evaluated: false,
+          matched: false,
+          decision_model_configured: false,
+        },
+        candidate_order: [],
+        effective_outcome: {
+          allowed: true,
+          pii_masking_effective: false,
+        },
+        overrides: [],
+      });
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -209,7 +275,7 @@ describe("PoliciesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "运行模拟" }));
 
     await waitFor(() =>
-      expect(evalSpy).toHaveBeenCalledWith({
+      expect(simSpy).toHaveBeenCalledWith({
         body: expect.objectContaining({ project_id: "prj_other_0000000000000000000" }),
       }),
     );

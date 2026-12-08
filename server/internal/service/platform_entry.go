@@ -19,7 +19,7 @@ type PlatformAddrs struct {
 	Credential string
 }
 
-// 仅提示不阻断校验：E2B/Daytona 云沙箱无法直连私有/保留地址，而 CubeSandbox 等自建平台可能放行。
+// 仅提示不阻断校验：E2B/SPACE/Daytona 默认无法直连私有/保留地址，而 CubeSandbox 可显式放行私网。
 const WarningPlatformEntryPrivate = "platform_entry_private"
 
 func (i InstallInfo) RelayAvailable() bool { return i.Relay.Enroll != "" }
@@ -66,7 +66,7 @@ func (s *TargetService) setSandboxPlatformEntry(ctx context.Context, q *sqlc.Que
 }
 
 func (s *TargetService) entryWarnings(ctx context.Context, cfg sqlc.TargetSandboxConfig) []string {
-	if (cfg.Driver != domain.SandboxDriverE2B && cfg.Driver != domain.SandboxDriverDaytona) || cfg.PlatformEntry == domain.PlatformEntryRelay {
+	if (cfg.Driver != domain.SandboxDriverE2B && cfg.Driver != domain.SandboxDriverSpace && cfg.Driver != domain.SandboxDriverDaytona) || cfg.PlatformEntry == domain.PlatformEntryRelay {
 		return nil
 	}
 	for _, a := range []string{s.install.EnrollAddr, s.install.HubAddr, s.install.CredentialAddr} {

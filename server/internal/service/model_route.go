@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
@@ -68,6 +69,9 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 			return gateway.ErrModelRouteNotFound
 		}
 		out, err = s.buildModelRoute(ctx, q, caller, g.RouteGroupID, model, g.RevisionID, g.StrategySnapshot, g.MembersSnapshot)
+		if err == nil {
+			out.PIIMaskingOverride = domain.NormalizeRoutePIIOverride(g.PiiMaskingOverride)
+		}
 		return err
 	})
 	if err != nil && !errors.Is(err, gateway.ErrModelRouteNotFound) {
@@ -137,6 +141,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	out.LoopGuard = policy.ModelGatewayLoopGuard
 	out.StreamContinuation = policy.ModelGatewayStreamContinuation
 	out.PIIMasking = policy.ModelGatewayPIIMasking
+	out.PIIConfig = policy.ModelGatewayPIIConfig
 	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
 	out.ContentRouting = strategy.ContentRouting
 	policyRows, err := q.ListEnabledModelGatewayPolicies(ctx, tid)
@@ -193,7 +198,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		if !ok || !served {
 			continue
 		}
-		priceSnap := entryPrice(entry)
+		priceSnap := entryPrice(entry, p.PriceRate, p.CountFree)
 		pricePerM, cacheReadPerM, hasPrice := blendedPricePerMillion(priceSnap)
 		var ctxTokens int64
 		if entry.ContextTokens.Valid && entry.ContextTokens.Int32 > 0 {
@@ -232,7 +237,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 					Accounts:     byProvider[dm.ProviderID],
 					TimeoutMS:    dm.TimeoutMS,
 					Hints:        dm.Hints,
-					Price:        entryPrice(entry),
+					Price:        entryPrice(entry, p.PriceRate, p.CountFree),
 				}
 			}
 		}
@@ -296,12 +301,17 @@ func catalogServes(entries []sqlc.ListModelRouteCatalogEntriesRow, m domain.Rout
 }
 
 // Invalid stored prices return nil so the request is unpriced rather than mispriced.
-func entryPrice(e sqlc.ListModelRouteCatalogEntriesRow) *gateway.ModelPriceSnapshot {
+// Provider price_rate and count_free scale the effective price snapshot for routing and future billing.
+func entryPrice(e sqlc.ListModelRouteCatalogEntriesRow, priceRate pgtype.Numeric, countFree bool) *gateway.ModelPriceSnapshot {
+	if countFree {
+		return &gateway.ModelPriceSnapshot{CatalogEntryID: e.ID, Price: domain.ZeroModelPrice()}
+	}
 	price, ok := decodePrice(e.PriceSnapshot)
 	if !ok {
 		return nil
 	}
-	return &gateway.ModelPriceSnapshot{CatalogEntryID: e.ID, Price: price}
+	rate := numericToPriceRate(priceRate)
+	return &gateway.ModelPriceSnapshot{CatalogEntryID: e.ID, Price: price.Scale(rate, false)}
 }
 
 func decodePrice(raw []byte) (domain.ModelPrice, bool) {

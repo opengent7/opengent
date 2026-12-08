@@ -2,19 +2,26 @@ package domain
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"math/big"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 // unpriced 金额必须为空（落库 NULL），严禁当作 0。
 const (
-	LLMCostEstimated     = "estimated"
-	LLMCostUnpriced      = "unpriced"
-	LLMCostSourceCatalog = "catalog_estimate"
-	DefaultCostCurrency  = "USD"
-	LLMCostScale         = 12
-	MaxPriceScale        = 10
+	LLMCostEstimated         = "estimated"
+	LLMCostUnpriced          = "unpriced"
+	LLMCostSourceCatalog     = "catalog_estimate"
+	DefaultCostCurrency      = "USD"
+	LLMCostScale             = 12
+	MaxPriceScale            = 10
+	PriceSourceManual        = "manual"
+	PriceSourceCatalog       = "catalog"
+	DefaultProviderPriceRate = 1.0
+	MaxProviderPriceRate     = 100.0
 )
 
 var maxPricePerMTok = big.NewRat(1_000_000, 1)
@@ -131,4 +138,64 @@ func EstimateLLMCost(price *ModelPrice, usageStatus string, t LLMTokens) (LLMCos
 		Status: LLMCostEstimated, Source: LLMCostSourceCatalog, Currency: price.Currency,
 		Amount: FormatDecimal(total, LLMCostScale),
 	}, nil
+}
+
+func ValidateProviderPriceRate(rate float64) error {
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 || rate > MaxProviderPriceRate {
+		return gatewayErr("price_rate", fmt.Sprintf("must be between 0 and %g", MaxProviderPriceRate))
+	}
+	return nil
+}
+
+func ZeroModelPrice() ModelPrice {
+	return ModelPrice{
+		Currency:          DefaultCostCurrency,
+		InputPerMTok:      "0",
+		OutputPerMTok:     "0",
+		CacheReadPerMTok:  "0",
+		CacheWritePerMTok: "0",
+	}
+}
+
+// Scale applies a provider's price_rate multiplier and count_free override to a normalized ModelPrice.
+func (p ModelPrice) Scale(rate float64, countFree bool) ModelPrice {
+	if countFree {
+		out := p
+		if out.Currency == "" {
+			out.Currency = DefaultCostCurrency
+		}
+		out.InputPerMTok = "0"
+		out.OutputPerMTok = "0"
+		out.CacheReadPerMTok = "0"
+		out.CacheWritePerMTok = "0"
+		return out
+	}
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 || rate == 1 {
+		return p
+	}
+	factor, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'f', 4, 64))
+	if !ok {
+		return p
+	}
+	scaleField := func(s string) string {
+		if s == "" {
+			return ""
+		}
+		r, ok := new(big.Rat).SetString(s)
+		if !ok {
+			return s
+		}
+		r.Mul(r, factor)
+		if r.Cmp(maxPricePerMTok) > 0 {
+			r.Set(maxPricePerMTok)
+		}
+		return FormatDecimal(r, MaxPriceScale)
+	}
+	return ModelPrice{
+		Currency:          p.Currency,
+		InputPerMTok:      scaleField(p.InputPerMTok),
+		OutputPerMTok:     scaleField(p.OutputPerMTok),
+		CacheReadPerMTok:  scaleField(p.CacheReadPerMTok),
+		CacheWritePerMTok: scaleField(p.CacheWritePerMTok),
+	}
 }

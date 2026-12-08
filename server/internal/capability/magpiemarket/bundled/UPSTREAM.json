@@ -1,0 +1,32 @@
+{
+  "upstream_commit": "588ad98b8aa4",
+  "synced_at": "2026-12-07T16:40:35.292Z",
+  "assets": [
+    "server/internal/modelgateway/modelmeta/bundled/api.json.gz",
+    "server/internal/capability/magpiemarket/bundled/market_servers.json",
+    "server/internal/capability/magpiemarket/bundled/market_skills.json",
+    "server/internal/capability/magpiemarket/bundled/market_claude.json"
+  ],
+  "checksums": [
+    {
+      "path": "server/internal/modelgateway/modelmeta/bundled/api.json.gz",
+      "sha256": "c15852eee5361ba0e9729aef952fa41df79c7230759a1a4eb2dce8126bcd5884",
+      "bytes": 692036
+    },
+    {
+      "path": "server/internal/capability/magpiemarket/bundled/market_servers.json",
+      "sha256": "9dc9c7bb135c9f34b9987a9570157ef64fbde1190561feb0f6774059045a36b3",
+      "bytes": 408022
+    },
+    {
+      "path": "server/internal/capability/magpiemarket/bundled/market_skills.json",
+      "sha256": "84d6857c79922bb4e373407853800e307bc2892c74466c7c99f4cc5cc4a2b58d",
+      "bytes": 91830
+    },
+    {
+      "path": "server/internal/capability/magpiemarket/bundled/market_claude.json",
+      "sha256": "1fb25d00a9393bfa420887238551e2e85c89e7ccf89190498118ce64758cf6a9",
+      "bytes": 191682
+    }
+  ]
+}

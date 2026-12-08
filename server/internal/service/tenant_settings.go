@@ -35,7 +35,72 @@ type SecurityPolicyOptions struct {
 	ModelGatewayLoopGuard                                  *bool
 	ModelGatewayStreamContinuation                         *bool
 	ModelGatewayPIIMasking                                 *bool
+	ModelGatewayPIIConfig                                  *domain.PIIMaskingConfig
 	ModelGatewayContentRouting                             *bool
+	ModelGatewayAutoGroups                                 *bool
+	ModelGatewayAutoGroupMinProviders                      *int
+	ModelGatewayAutoGroupStrategy                          *string
+	ModelGatewayDefaultModels                              *domain.ModelGatewayDefaultModels
+}
+
+func (o SecurityPolicyOptions) applyModelGatewayPIIConfig(cur *domain.PIIMaskingConfig, params map[string]any) (*domain.PIIMaskingConfig, error) {
+	out := cur
+	if o.ModelGatewayPIIConfig != nil {
+		normPII, err := o.ModelGatewayPIIConfig.NormalizeAndValidate()
+		if err != nil {
+			return cur, invalidArgument("model_gateway_pii_config", err)
+		}
+		out = normPII
+	}
+	if out != nil {
+		params["model_gateway_pii_config_emails"] = out.EmailsEnabled()
+		params["model_gateway_pii_config_phones"] = out.PhonesEnabled()
+		params["model_gateway_pii_config_ips"] = out.IPsEnabled()
+		params["model_gateway_pii_config_secrets"] = out.SecretsEnabled()
+		params["model_gateway_pii_config_credit_cards"] = out.CreditCardsEnabled()
+		params["model_gateway_pii_config_national_ids"] = out.NationalIDsEnabled()
+		params["model_gateway_pii_config_custom_terms_count"] = len(out.CustomTerms)
+		params["model_gateway_pii_config_allowlist_terms_count"] = len(out.AllowlistTerms)
+	}
+	return out, nil
+}
+
+func (o SecurityPolicyOptions) applyModelGatewayRoutingDefaults(cur domain.ModelGatewayRoutingDefaults, params map[string]any) (domain.ModelGatewayRoutingDefaults, error) {
+	out := cur
+	if o.ModelGatewayAutoGroups != nil {
+		out.ModelGatewayAutoGroups = *o.ModelGatewayAutoGroups
+	}
+	if o.ModelGatewayAutoGroupMinProviders != nil {
+		if *o.ModelGatewayAutoGroupMinProviders < 1 || *o.ModelGatewayAutoGroupMinProviders > domain.MaxAutoGroupMinProviders {
+			return cur, invalidArgument("model_gateway_auto_group_min_providers", domain.ErrInvalidAutoGroupMinProvs)
+		}
+		out.ModelGatewayAutoGroupMinProviders = *o.ModelGatewayAutoGroupMinProviders
+	}
+	if o.ModelGatewayAutoGroupStrategy != nil {
+		if *o.ModelGatewayAutoGroupStrategy == "" {
+			return cur, invalidArgument("model_gateway_auto_group_strategy", domain.ErrInvalidAutoGroupStrategy)
+		}
+		out.ModelGatewayAutoGroupStrategy = *o.ModelGatewayAutoGroupStrategy
+	}
+	if o.ModelGatewayDefaultModels != nil {
+		norm, err := o.ModelGatewayDefaultModels.NormalizeAndValidate()
+		if err != nil {
+			return cur, invalidArgument("model_gateway_default_models", err)
+		}
+		out.ModelGatewayDefaultModels = norm
+	}
+	if err := out.Validate(); err != nil {
+		field := "model_gateway_auto_group_strategy"
+		if errors.Is(err, domain.ErrInvalidAutoGroupMinProvs) {
+			field = "model_gateway_auto_group_min_providers"
+		}
+		return cur, invalidArgument(field, err)
+	}
+	params["model_gateway_auto_groups"] = out.ModelGatewayAutoGroups
+	params["model_gateway_auto_group_min_providers"] = out.ModelGatewayAutoGroupMinProviders
+	params["model_gateway_auto_group_strategy"] = out.ModelGatewayAutoGroupStrategy
+	params["model_gateway_default_models"] = out.ModelGatewayDefaultModels
+	return out, nil
 }
 
 func (o SecurityPolicyOptions) applyVisibilitySwitches(cur domain.VisibilitySwitches, params map[string]any) domain.VisibilitySwitches {
@@ -257,11 +322,17 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			p.ModelGatewayPIIMasking = *opt.ModelGatewayPIIMasking
 		}
 		params["model_gateway_pii_masking"] = p.ModelGatewayPIIMasking
+		if p.ModelGatewayPIIConfig, err = opt.applyModelGatewayPIIConfig(cur.ModelGatewayPIIConfig, params); err != nil {
+			return err
+		}
 		p.ModelGatewayContentRouting = cur.ModelGatewayContentRouting
 		if opt.ModelGatewayContentRouting != nil {
 			p.ModelGatewayContentRouting = *opt.ModelGatewayContentRouting
 		}
 		params["model_gateway_content_routing"] = p.ModelGatewayContentRouting
+		if p.ModelGatewayRoutingDefaults, err = opt.applyModelGatewayRoutingDefaults(cur.ModelGatewayRoutingDefaults, params); err != nil {
+			return err
+		}
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
 				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {
@@ -314,6 +385,14 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.autoGroups != nil && v.SecurityPolicy.ModelGatewayAutoGroups &&
+		(opt.ModelGatewayAutoGroups != nil || opt.ModelGatewayAutoGroupMinProviders != nil || opt.ModelGatewayAutoGroupStrategy != nil) {
+		reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		if _, rerr := s.autoGroups.ReconcileAutoGroupsIfEnabled(reconcileCtx); rerr != nil && s.logger != nil {
+			s.logger.WarnContext(reconcileCtx, "auto-group reconciliation after security policy update failed", "tenant_id", v.ID, "error", rerr)
+		}
 	}
 	if s.notifier.MailEnabled() {
 		for _, m := range mails {

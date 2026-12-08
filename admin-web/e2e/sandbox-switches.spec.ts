@@ -63,7 +63,7 @@ test.describe("sandbox instance switches", () => {
   });
 
   test("tenant admin re-applies egress rules to existing sandboxes", async ({ page }) => {
-    await mockApi(page, { persona: "tenantAdmin" });
+    const state = await mockApi(page, { persona: "tenantAdmin" });
     const sw = await mockSandboxSwitches(page);
     sw.reapply.items = [
       { instance_id: "ins_a", name: "dev", state: "running", status: "applied" },
@@ -73,18 +73,14 @@ test.describe("sandbox instance switches", () => {
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();
-    await dialog.getByRole("button", { name: "E2B 兼容", exact: true }).click();
+    await dialog.getByRole("button", { name: "E2B 自托管", exact: true }).click();
     await dialog.getByLabel("平台 API 地址").fill("http://192.168.31.234:3000");
-    await dialog.getByLabel("并发限额").fill("2");
-    await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByLabel("名称").fill("native");
-    await dialog.getByRole("button", { name: "下一步" }).click();
-    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
     await dialog.getByLabel("API Key").fill("good-key");
-    await dialog.getByRole("button", { name: "保存并校验" }).click();
-    await expect(dialog.getByText("校验通过")).toBeVisible();
-    await dialog.getByRole("button", { name: "查看机器" }).click();
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
     await expect(page).toHaveURL(/targets\/tgt_native/);
+    state.targets.find((t) => t.id === "tgt_native")!.sandbox!.hosting = "saas";
+    await page.reload();
     await page.getByRole("button", { name: "重新下发", exact: true }).click();
     await expect(page.getByRole("row", { name: /dev/ }).getByText("已下发")).toBeVisible();
     await expect(page.getByRole("row", { name: /old/ }).getByText("未运行，未更改")).toBeVisible();

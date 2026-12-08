@@ -1,16 +1,19 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ListIcon, SearchIcon } from "lucide-react";
+import { ListIcon, SearchIcon, StethoscopeIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
-import { isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
+import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { llmUsageRequestsQuery } from "~/features/usage/api";
+import { RequestDiagnosticsDrawer } from "~/features/usage/components/RequestDiagnosticsDrawer";
 import {
   formatCurrency,
   formatDuration,
@@ -48,6 +51,8 @@ type LlmRequestsTableProps = {
 export function LlmRequestsTable({ access, filters, search, onSearch }: LlmRequestsTableProps) {
   const { t, i18n } = useTranslation(["llmUsage", "status"]);
   const locale = i18n.language;
+  const canDiagnose = can(access, "model_gateway.manage");
+  const [inspecting, setInspecting] = useState<LlmRequest | null>(null);
   const requestFilters: LlmRequestFilters = {
     ...filters,
     ...(search.llm_user ? { user_id: search.llm_user } : {}),
@@ -213,6 +218,18 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
                 : ""}
             </span>
           ) : null}
+          {canDiagnose && r.protocol_path === "model_gateway" ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mt-0.5 h-6 px-1.5 text-xs"
+              onClick={() => setInspecting(r)}
+            >
+              <StethoscopeIcon data-icon="inline-start" />
+              {t("requests.diagnostics.trigger")}
+            </Button>
+          ) : null}
         </div>
       ),
     },
@@ -277,6 +294,14 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
           description: t("requests.empty.description"),
         }}
       />
+      {canDiagnose ? (
+        <RequestDiagnosticsDrawer
+          tenantId={access.tenant.id}
+          tenantSlug={access.tenant.slug}
+          request={inspecting}
+          onClose={() => setInspecting(null)}
+        />
+      ) : null}
     </div>
   );
 }

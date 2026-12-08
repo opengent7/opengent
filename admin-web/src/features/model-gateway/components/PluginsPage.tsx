@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { BlocksIcon, CircleAlertIcon } from "lucide-react";
+import { ArrowRightIcon, BlocksIcon, CircleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,6 +25,11 @@ import {
   modelGatewayKeys,
   type TenantPlugin,
 } from "~/features/model-gateway/api";
+import {
+  EXTERNAL_PLUGIN_KEYS,
+  type ExternalPluginKey,
+} from "~/features/model-gateway/components/ExternalConnectorEditor";
+import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { PluginDetails, PluginKindBadge } from "~/features/model-gateway/components/PluginDetails";
@@ -38,13 +43,17 @@ export function PluginsPage({ tenant }: PluginsPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader title={t("items.modelGatewayPlugins")} />
       <ModelGatewayGate>
+        <GatewayDisabledNotice tenant={tenant} />
         <PluginList tenant={tenant} />
       </ModelGatewayGate>
     </div>
   );
 }
 
-function PluginList({ tenant }: PluginsPageProps) {
+export function PluginList({
+  tenant,
+  onAddConnector,
+}: PluginsPageProps & { onAddConnector?: (pluginKey: ExternalPluginKey) => void }) {
   const { t } = useTranslation("modelGateway");
   const query = useQuery(gatewayPluginsQuery(tenant));
   if (query.isPending) {
@@ -78,15 +87,19 @@ function PluginList({ tenant }: PluginsPageProps) {
   return (
     <div className="flex flex-col gap-4">
       {sorted.map((p) => (
-        <PluginCard key={p.id} tenant={tenant} plugin={p} />
+        <PluginCard key={p.id} tenant={tenant} plugin={p} onAddConnector={onAddConnector} />
       ))}
     </div>
   );
 }
 
-type PluginCardProps = { tenant: string; plugin: TenantPlugin };
+type PluginCardProps = {
+  tenant: string;
+  plugin: TenantPlugin;
+  onAddConnector?: (pluginKey: ExternalPluginKey) => void;
+};
 
-function PluginCard({ tenant, plugin }: PluginCardProps) {
+function PluginCard({ tenant, plugin, onAddConnector }: PluginCardProps) {
   const { t } = useTranslation("modelGateway");
   const canManage = useCan("model_gateway.manage");
   const [confirm, setConfirm] = useState<"enable" | "disable" | null>(null);
@@ -125,19 +138,33 @@ function PluginCard({ tenant, plugin }: PluginCardProps) {
           </CardDescription>
         </div>
         {canManage ? (
-          enabled ? (
-            <Button variant="outline" size="sm" onClick={() => setConfirm("disable")}>
-              {t("pluginCatalog.actions.disable")}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              disabled={denied || plugin.unavailable_reason === "digest_mismatch"}
-              onClick={() => setConfirm("enable")}
-            >
-              {t("pluginCatalog.actions.enable")}
-            </Button>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            {enabled &&
+            onAddConnector &&
+            (EXTERNAL_PLUGIN_KEYS as readonly string[]).includes(plugin.plugin_key) ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => onAddConnector(plugin.plugin_key as ExternalPluginKey)}
+              >
+                {t("pluginCatalog.actions.addConnector")}
+                <ArrowRightIcon data-icon="inline-end" />
+              </Button>
+            ) : null}
+            {enabled ? (
+              <Button variant="outline" size="sm" onClick={() => setConfirm("disable")}>
+                {t("pluginCatalog.actions.disable")}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                disabled={denied || plugin.unavailable_reason === "digest_mismatch"}
+                onClick={() => setConfirm("enable")}
+              >
+                {t("pluginCatalog.actions.enable")}
+              </Button>
+            )}
+          </div>
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

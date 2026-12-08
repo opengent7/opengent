@@ -51,6 +51,7 @@ export function SandboxCredentialForm({ tenant, targetId, onSaved }: SandboxCred
           id="sandbox-api-key"
           type="password"
           autoComplete="off"
+          disabled={save.isPending}
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
         />
@@ -83,28 +84,57 @@ export function SandboxCredentialForm({ tenant, targetId, onSaved }: SandboxCred
   );
 }
 
+export function extractSandboxCheckError(err: unknown): Check | null {
+  if (!isApiError(err, "INVALID_ARGUMENT")) return null;
+  const details = err.details as { field?: string; check?: Check } | undefined;
+  if (!details?.check) return null;
+  return details.field === "sandbox_credential" || details.field === "api_key"
+    ? details.check
+    : null;
+}
+
 function rejectedCheck(err: unknown): Check | null {
   if (!isApiError(err, "INVALID_ARGUMENT")) return null;
   const details = err.details as { field?: string; check?: Check } | undefined;
   return details?.field === "api_key" && details.check ? details.check : null;
 }
 
-type SandboxCheckResultProps = { check: Check };
+type SandboxCheckResultProps = {
+  check: Check;
+  selfHostedTrafficNote?: boolean;
+  onSwitchToRelay?: () => void;
+};
 
-export function SandboxCheckResult({ check }: SandboxCheckResultProps) {
+export function SandboxCheckResult({
+  check,
+  selfHostedTrafficNote = false,
+  onSwitchToRelay,
+}: SandboxCheckResultProps) {
   const { t } = useTranslation("machines");
   if (check.ok) {
     return (
       <>
         <Alert>
           <CheckIcon />
-          <AlertTitle>{t("sandbox.checkOk")}</AlertTitle>
+          <AlertTitle>
+            {t(selfHostedTrafficNote ? "sandbox.checkApiOk" : "sandbox.checkOk")}
+          </AlertTitle>
+          {selfHostedTrafficNote ? (
+            <AlertDescription>{t("sandbox.checkTrafficDeferred")}</AlertDescription>
+          ) : null}
         </Alert>
         {check.warnings?.map((w) => (
           <Alert key={w} className="*:[svg]:text-warning">
             <TriangleAlertIcon />
             <AlertTitle>{t(`sandbox.checkWarnings.${w}.title`)}</AlertTitle>
-            <AlertDescription>{t(`sandbox.checkWarnings.${w}.description`)}</AlertDescription>
+            <AlertDescription className="flex flex-col items-start gap-2">
+              <p>{t(`sandbox.checkWarnings.${w}.description`)}</p>
+              {w === "platform_entry_private" && onSwitchToRelay ? (
+                <Button variant="outline" size="sm" onClick={onSwitchToRelay}>
+                  {t("sandbox.switchToRelay")}
+                </Button>
+              ) : null}
+            </AlertDescription>
           </Alert>
         ))}
       </>

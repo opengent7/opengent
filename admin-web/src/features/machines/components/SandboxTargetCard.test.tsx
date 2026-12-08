@@ -456,3 +456,273 @@ it("allows editing sandbox platform endpoint, sandbox URL, session cap and concu
     }),
   );
 });
+
+it("displays dedicated CubeSandbox and SPACE custom image explanations and hides empty settings for SPACE", () => {
+  const baseTarget = {
+    id: "tgt_space",
+    name: "space-local",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-12-07T00:00:00Z",
+    sandbox: {
+      driver: "space",
+      hosting: "self-hosted",
+      endpoint: "http://10.0.0.5:8080",
+      sandbox_url: "http://10.0.0.5:8090",
+      region: "",
+      data_processor: "",
+      max_concurrency: 4,
+      running_instances: 0,
+      key_last4: "abcd",
+      egress_policy: "sandbox",
+      platform_entry: "direct",
+      relay_available: false,
+      instances_on_other_entry: 0,
+      platform_entry_migration: "keep_until_rebuild",
+      settings: { strict_account_checks: false, custom_images: true },
+      driver_offered: true,
+      platform_entry_editable: true,
+      relay_selectable: false,
+      options: {},
+      egress_mode: "tunnel",
+      egress_modes: ["tunnel"],
+      egress_pending: 0,
+      capabilities: {
+        persistence: "pause",
+        hibernate: "pause",
+        egress: "tunnel",
+        hosting: "self-hosted",
+        user_isolation: true,
+        custom_image: false,
+        max_run_seconds: 0,
+      },
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+    },
+  } as Target;
+  const { unmount } = wrap(<SandboxTargetCard tenant="acme" target={baseTarget} />);
+  expect(screen.getByText(i18n.t("machines:sandbox.drivers.space"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.space"))).toBeVisible();
+  expect(screen.queryByText(i18n.t("machines:targetSettings.title"))).toBeNull();
+  unmount();
+
+  const cubeTarget = {
+    ...baseTarget,
+    id: "tgt_cube",
+    name: "cube-local",
+    sandbox: {
+      ...baseTarget.sandbox!,
+      driver: "cubesandbox" as const,
+      endpoint: "http://10.0.0.5:80",
+      sandbox_url: "http://10.0.0.5:80",
+      capabilities: { ...baseTarget.sandbox!.capabilities, custom_image: true },
+    },
+  } as Target;
+  wrap(<SandboxTargetCard tenant="acme" target={cubeTarget} />);
+  expect(screen.getByText(i18n.t("machines:sandbox.drivers.cubesandbox"))).toBeVisible();
+  expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.cubesandbox"))).toBeVisible();
+});
+
+it("filters out unavailable drivers with empty hostings and prefills SaaS defaults when switching hosting", async () => {
+  const target = {
+    id: "tgt_e2b_host_switch",
+    name: "e2b-local",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-12-08T00:00:00Z",
+    sandbox: {
+      driver: "e2b",
+      hosting: "self-hosted",
+      endpoint: "http://10.0.0.5:3000",
+      sandbox_url: "http://10.0.0.5:3002",
+      region: "",
+      data_processor: "",
+      max_concurrency: 5,
+      running_instances: 0,
+      key_last4: "abcd",
+      egress_policy: "sandbox",
+      platform_entry: "direct",
+      relay_available: false,
+      instances_on_other_entry: 0,
+      platform_entry_migration: "keep_until_rebuild",
+      settings: { strict_account_checks: false, custom_images: true },
+      driver_offered: true,
+      platform_entry_editable: true,
+      relay_selectable: false,
+      options: {},
+      egress_mode: "tunnel",
+      egress_modes: ["tunnel"],
+      egress_pending: 0,
+      capabilities: {
+        persistence: "pause",
+        hibernate: "pause",
+        egress: "tunnel",
+        hosting: "self-hosted",
+        user_isolation: true,
+        custom_image: true,
+        max_run_seconds: 0,
+      },
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+    },
+  } as Target;
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [
+      {
+        driver: "e2b",
+        hosting: ["self-hosted", "saas"],
+        capabilities: target.sandbox!.capabilities,
+        limits: target.sandbox!.limits,
+        egress_modes: ["tunnel"],
+      },
+      {
+        driver: "vercel",
+        hosting: [],
+        capabilities: target.sandbox!.capabilities,
+        limits: target.sandbox!.limits,
+        egress_modes: ["tunnel"],
+      },
+    ],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  const user = userEvent.setup();
+  wrap(<SandboxTargetCard tenant="acme" target={target} />);
+
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.editConfig") }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.saas") }),
+    ).toBeVisible(),
+  );
+  // Vercel has hosting: [] and must not be selectable in the editor.
+  expect(
+    screen.queryByRole("button", { name: i18n.t("machines:sandbox.drivers.vercel") }),
+  ).toBeNull();
+
+  // Switching E2B hosting to SaaS populates official defaults and requires acknowledgement.
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.saas") }));
+  expect(screen.getByLabelText(i18n.t("machines:sandbox.endpoint"))).toHaveValue(
+    "https://api.e2b.app",
+  );
+  expect(screen.getByLabelText(i18n.t("machines:sandbox.dataProcessor"))).toHaveValue("E2B");
+  expect(screen.getByLabelText(i18n.t("machines:sandbox.region"))).toHaveValue("us-east");
+  expect(screen.getByRole("button", { name: saveLabel() })).toBeDisabled();
+
+  // Switching back to self-hosted restores the original self-hosted endpoint.
+  await user.click(
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.self-hosted") }),
+  );
+  expect(screen.getByLabelText(i18n.t("machines:sandbox.endpoint"))).toHaveValue(
+    "http://10.0.0.5:3000",
+  );
+});
+
+it("requires re-acknowledgement when editing SaaS region or data processor on an existing SaaS target", async () => {
+  const target = {
+    id: "tgt_e2b_saas_edit",
+    name: "e2b-cloud",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-12-08T00:00:00Z",
+    sandbox: {
+      driver: "e2b",
+      hosting: "saas",
+      endpoint: "https://api.e2b.app",
+      region: "us-east",
+      data_processor: "E2B",
+      max_concurrency: 5,
+      running_instances: 0,
+      key_last4: "abcd",
+      egress_policy: "sandbox",
+      platform_entry: "direct",
+      relay_available: false,
+      instances_on_other_entry: 0,
+      platform_entry_migration: "keep_until_rebuild",
+      settings: { strict_account_checks: false, custom_images: true },
+      driver_offered: true,
+      platform_entry_editable: true,
+      relay_selectable: false,
+      options: {},
+      egress_mode: "tunnel",
+      egress_modes: ["tunnel"],
+      egress_pending: 0,
+      capabilities: {
+        persistence: "pause",
+        hibernate: "pause",
+        egress: "tunnel",
+        hosting: "saas",
+        user_isolation: true,
+        custom_image: true,
+        max_run_seconds: 86400,
+      },
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+    },
+  } as Target;
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [
+      {
+        driver: "e2b",
+        hosting: ["self-hosted", "saas"],
+        capabilities: target.sandbox!.capabilities,
+        limits: target.sandbox!.limits,
+        egress_modes: ["tunnel"],
+      },
+    ],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  const update = vi.spyOn(api.targets, "update").mockResolvedValue(target);
+  const user = userEvent.setup();
+  wrap(<SandboxTargetCard tenant="acme" target={target} />);
+
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.editConfig") }));
+  const regionInput = screen.getByLabelText(i18n.t("machines:sandbox.region"));
+  await user.clear(regionInput);
+  await user.type(regionInput, "eu-central");
+  // Editing region on a SaaS target must require re-acknowledgement, even after toggling hosting away and back.
+  expect(screen.getByRole("button", { name: saveLabel() })).toBeDisabled();
+  await user.click(
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.self-hosted") }),
+  );
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.saas") }));
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(screen.getByRole("button", { name: saveLabel() })).toBeDisabled();
+  await user.click(screen.getByRole("checkbox"));
+  expect(screen.getByRole("button", { name: saveLabel() })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: saveLabel() }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: {
+          sandbox: expect.objectContaining({
+            region: "eu-central",
+            acknowledge_data_processing: true,
+          }),
+        },
+      }),
+    ),
+  );
+});

@@ -37,8 +37,11 @@ import {
   type GatewayPolicy,
   modelGatewayKeys,
 } from "~/features/model-gateway/api";
+import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
+import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { PolicyDialog } from "~/features/model-gateway/components/PolicyDialog";
 import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
+import { RoutingSectionTabs } from "~/features/model-gateway/components/RoutingSectionTabs";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
@@ -110,7 +113,8 @@ export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
         title={t("nav:items.modelGatewayPolicies")}
         description={t("modelGateway:policies.subtitle")}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {canManage ? <GatewaySettingsButton tenant={tenant} focusSection="protection" /> : null}
             <Button variant="outline" onClick={() => setSimOpen(true)}>
               <FlaskConicalIcon className="mr-1.5 size-4" />
               {t("modelGateway:policies.actions.simulate")}
@@ -124,6 +128,9 @@ export function PoliciesPage({ tenant, cursor }: PoliciesPageProps) {
           </div>
         }
       />
+
+      {canManage ? <RoutingSectionTabs tenant={tenant} active="policies" /> : null}
+      {canManage ? <GatewayDisabledNotice tenant={tenant} /> : null}
 
       {!canManage ? (
         <Alert>

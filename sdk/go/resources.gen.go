@@ -376,6 +376,11 @@ func (r *BreakGlassResource) RevokeGrant(ctx context.Context, grant string, reqE
 // CapabilitiesResource 是 Capabilities 命名空间的接口。
 type CapabilitiesResource struct{ c *Client }
 
+// InstallMarketplaceItem 调用 installCapabilityMarketplaceItem（POST /capabilities/marketplace:install）。
+func (r *CapabilitiesResource) InstallMarketplaceItem(ctx context.Context, body gen.InstallCapabilityMarketplaceItemJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstallCapabilityMarketplaceResponse, error) {
+	return doJSON[gen.InstallCapabilityMarketplaceResponse](r.c.raw.InstallCapabilityMarketplaceItem(ctx, nil, body, reqEditors...))
+}
+
 // ListAssignments 调用 listCapabilityAssignments（GET /capability-assignments）。
 func (r *CapabilitiesResource) ListAssignments(ctx context.Context, params *gen.ListCapabilityAssignmentsParams, reqEditors ...gen.RequestEditorFn) (*gen.CapabilityAssignmentList, error) {
 	return doJSON[gen.CapabilityAssignmentList](r.c.raw.ListCapabilityAssignments(ctx, params, reqEditors...))
@@ -384,6 +389,11 @@ func (r *CapabilitiesResource) ListAssignments(ctx context.Context, params *gen.
 // ListInstance 调用 listInstanceCapabilities（GET /instances/{instance}/capabilities）。
 func (r *CapabilitiesResource) ListInstance(ctx context.Context, instance string, reqEditors ...gen.RequestEditorFn) (*gen.InstanceCapabilityList, error) {
 	return doJSON[gen.InstanceCapabilityList](r.c.raw.ListInstanceCapabilities(ctx, instance, nil, reqEditors...))
+}
+
+// ListMarketplace 调用 listCapabilityMarketplace（GET /capabilities/marketplace）。
+func (r *CapabilitiesResource) ListMarketplace(ctx context.Context, params *gen.ListCapabilityMarketplaceParams, reqEditors ...gen.RequestEditorFn) (*gen.CapabilityMarketplaceList, error) {
+	return doJSON[gen.CapabilityMarketplaceList](r.c.raw.ListCapabilityMarketplace(ctx, params, reqEditors...))
 }
 
 // SetAssignment 调用 setCapabilityAssignment（PUT /capability-assignments）。
@@ -886,6 +896,11 @@ func (r *LlmUsageResource) ListMyRequests(ctx context.Context, params *gen.ListM
 	return doJSON[gen.LlmUsageRequestList](r.c.raw.ListMyLlmUsageRequests(ctx, params, reqEditors...))
 }
 
+// ListRequestAttempts 调用 listLlmUsageRequestAttempts（GET /usage/llm/requests/{request_id}/attempts）。
+func (r *LlmUsageResource) ListRequestAttempts(ctx context.Context, requestId string, reqEditors ...gen.RequestEditorFn) (*gen.LlmRequestAttemptsResponse, error) {
+	return doJSON[gen.LlmRequestAttemptsResponse](r.c.raw.ListLlmUsageRequestAttempts(ctx, requestId, nil, reqEditors...))
+}
+
 // ListRequests 调用 listLlmUsageRequests（GET /usage/llm/requests）。
 func (r *LlmUsageResource) ListRequests(ctx context.Context, params *gen.ListLlmUsageRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmUsageRequestList, error) {
 	return doJSON[gen.LlmUsageRequestList](r.c.raw.ListLlmUsageRequests(ctx, params, reqEditors...))
@@ -1197,6 +1212,11 @@ func (r *ModelGatewayResource) ListProviders(ctx context.Context, params *gen.Li
 	return doJSON[gen.ModelGatewayProviderList](r.c.raw.ListModelGatewayProviders(ctx, params, reqEditors...))
 }
 
+// LookupCatalogMetadata 调用 lookupModelGatewayCatalogMetadata（GET /model-gateway/catalog-metadata）。
+func (r *ModelGatewayResource) LookupCatalogMetadata(ctx context.Context, params *gen.LookupModelGatewayCatalogMetadataParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayCatalogMetadataResponse, error) {
+	return doJSON[gen.ModelGatewayCatalogMetadataResponse](r.c.raw.LookupModelGatewayCatalogMetadata(ctx, params, reqEditors...))
+}
+
 // RotateProviderInferenceKey 调用 rotateModelGatewayProviderInferenceKey（POST /model-gateway/providers/{provider}:rotate-inference-key）。
 func (r *ModelGatewayResource) RotateProviderInferenceKey(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperation, error) {
 	return doJSON[gen.ModelGatewayOperation](r.c.raw.RotateModelGatewayProviderInferenceKey(ctx, provider, nil, reqEditors...))
@@ -1303,6 +1323,16 @@ func (r *ModelGatewayPoliciesResource) List(ctx context.Context, params *gen.Lis
 	return doJSON[gen.ModelGatewayPolicyList](r.c.raw.ListModelGatewayPolicies(ctx, params, reqEditors...))
 }
 
+// SimulateModelGatewayRouting 调用 simulateModelGatewayRouting（POST /model-gateway/routing:simulate）。
+func (r *ModelGatewayPoliciesResource) SimulateModelGatewayRouting(ctx context.Context, body gen.SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SimulateModelGatewayRoutingResponse, error) {
+	return doJSON[gen.SimulateModelGatewayRoutingResponse](r.c.raw.SimulateModelGatewayRouting(ctx, nil, body, reqEditors...))
+}
+
+// TestModelGatewayPiiMasking 调用 testModelGatewayPiiMasking（POST /model-gateway/pii:test）。
+func (r *ModelGatewayPoliciesResource) TestModelGatewayPiiMasking(ctx context.Context, body gen.TestModelGatewayPiiMaskingJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TestModelGatewayPiiResponse, error) {
+	return doJSON[gen.TestModelGatewayPiiResponse](r.c.raw.TestModelGatewayPiiMasking(ctx, nil, body, reqEditors...))
+}
+
 // Update 调用 updateModelGatewayPolicy（PATCH /model-gateway/policies/{policy}）。
 func (r *ModelGatewayPoliciesResource) Update(ctx context.Context, policy string, body gen.UpdateModelGatewayPolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPolicy, error) {
 	return doJSON[gen.ModelGatewayPolicy](r.c.raw.UpdateModelGatewayPolicy(ctx, policy, nil, body, reqEditors...))
@@ -1384,6 +1414,11 @@ func (r *ModelRouteGroupsResource) List(ctx context.Context, params *gen.ListMod
 	return doJSON[gen.ModelRouteGroupList](r.c.raw.ListModelRouteGroups(ctx, params, reqEditors...))
 }
 
+// ListHealth 调用 listModelRouteGroupsHealth（GET /model-route-groups:health）。
+func (r *ModelRouteGroupsResource) ListHealth(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroupGlobalHealthList, error) {
+	return doJSON[gen.ModelRouteGroupGlobalHealthList](r.c.raw.ListModelRouteGroupsHealth(ctx, nil, reqEditors...))
+}
+
 // ListRevisions 调用 listModelRouteGroupRevisions（GET /model-route-groups/{route_group}/revisions）。
 func (r *ModelRouteGroupsResource) ListRevisions(ctx context.Context, routeGroup gen.ModelRouteGroupPath, params *gen.ListModelRouteGroupRevisionsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteRevisionList, error) {
 	return doJSON[gen.ModelRouteRevisionList](r.c.raw.ListModelRouteGroupRevisions(ctx, routeGroup, params, reqEditors...))
@@ -1392,6 +1427,11 @@ func (r *ModelRouteGroupsResource) ListRevisions(ctx context.Context, routeGroup
 // Publish 调用 publishModelRouteGroup（POST /model-route-groups/{route_group}:publish）。
 func (r *ModelRouteGroupsResource) Publish(ctx context.Context, routeGroup gen.ModelRouteGroupPath, body gen.PublishModelRouteGroupJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.PublishModelRouteGroupResponse, error) {
 	return doJSON[gen.PublishModelRouteGroupResponse](r.c.raw.PublishModelRouteGroup(ctx, routeGroup, nil, body, reqEditors...))
+}
+
+// ReconcileModelRouteAutoGroups 调用 reconcileModelRouteAutoGroups（POST /model-route-groups:reconcile-auto）。
+func (r *ModelRouteGroupsResource) ReconcileModelRouteAutoGroups(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ReconcileAutoGroupsResponse, error) {
+	return doJSON[gen.ReconcileAutoGroupsResponse](r.c.raw.ReconcileModelRouteAutoGroups(ctx, nil, reqEditors...))
 }
 
 // ResetCooldown 调用 resetModelRouteGroupCooldown（POST /model-route-groups/{route_group}:reset-cooldown）。
@@ -1664,6 +1704,11 @@ func (r *ProjectsResource) Get(ctx context.Context, project string, reqEditors .
 	return doJSON[gen.Project](r.c.raw.GetProject(ctx, project, nil, reqEditors...))
 }
 
+// GetLlmBudget 调用 getProjectLlmBudget（GET /projects/{project}/llm-budget）。
+func (r *ProjectsResource) GetLlmBudget(ctx context.Context, project string, reqEditors ...gen.RequestEditorFn) (*gen.ProjectLlmBudget, error) {
+	return doJSON[gen.ProjectLlmBudget](r.c.raw.GetProjectLlmBudget(ctx, project, nil, reqEditors...))
+}
+
 // List 调用 listProjects（GET /projects）。
 func (r *ProjectsResource) List(ctx context.Context, params *gen.ListProjectsParams, reqEditors ...gen.RequestEditorFn) (*gen.ProjectList, error) {
 	return doJSON[gen.ProjectList](r.c.raw.ListProjects(ctx, params, reqEditors...))
@@ -1696,6 +1741,11 @@ func (r *ProjectsResource) Unarchive(ctx context.Context, project gen.ProjectPat
 // Update 调用 updateProject（PATCH /projects/{project}）。
 func (r *ProjectsResource) Update(ctx context.Context, project string, body gen.UpdateProjectJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Project, error) {
 	return doJSON[gen.Project](r.c.raw.UpdateProject(ctx, project, nil, body, reqEditors...))
+}
+
+// UpdateLlmBudget 调用 updateProjectLlmBudget（PUT /projects/{project}/llm-budget）。
+func (r *ProjectsResource) UpdateLlmBudget(ctx context.Context, project string, body gen.UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ProjectLlmBudget, error) {
+	return doJSON[gen.ProjectLlmBudget](r.c.raw.UpdateProjectLlmBudget(ctx, project, nil, body, reqEditors...))
 }
 
 // UpdateMember 调用 updateProjectMember（PATCH /projects/{project}/members/{user}）。
@@ -1986,6 +2036,16 @@ func (r *SystemResource) GetStatus(ctx context.Context, reqEditors ...gen.Reques
 // TargetsResource 是 Targets 命名空间的接口。
 type TargetsResource struct{ c *Client }
 
+// CheckK8sCredential 调用 checkK8sCredential（POST /k8s-credential:check）。
+func (r *TargetsResource) CheckK8sCredential(ctx context.Context, body gen.CheckK8sCredentialJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.K8sCredentialCheck, error) {
+	return doJSON[gen.K8sCredentialCheck](r.c.raw.CheckK8sCredential(ctx, nil, body, reqEditors...))
+}
+
+// CheckSandboxDriver 调用 checkSandboxDriver（POST /sandbox-drivers:check）。
+func (r *TargetsResource) CheckSandboxDriver(ctx context.Context, body gen.CheckSandboxDriverJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SandboxCheck, error) {
+	return doJSON[gen.SandboxCheck](r.c.raw.CheckSandboxDriver(ctx, nil, body, reqEditors...))
+}
+
 // CordonNode 调用 cordonNode（POST /targets/{target}/nodes/{node}:cordon）。
 func (r *TargetsResource) CordonNode(ctx context.Context, target string, node string, reqEditors ...gen.RequestEditorFn) (*gen.Node, error) {
 	return doJSON[gen.Node](r.c.raw.CordonNode(ctx, target, node, nil, reqEditors...))
@@ -2041,6 +2101,14 @@ func (r *TargetsResource) GetK8sRbac(ctx context.Context, target string, reqEdit
 	Manifest string `json:"manifest"`
 }, err error) {
 	resp, err := r.c.raw.GetTargetK8sRbac(ctx, target, nil, reqEditors...)
+	return doJSONFor(out, resp, err)
+}
+
+// GetK8sRbacManifest 调用 getK8sRbacManifest（GET /k8s-rbac）。
+func (r *TargetsResource) GetK8sRbacManifest(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
+	Manifest string `json:"manifest"`
+}, err error) {
+	resp, err := r.c.raw.GetK8sRbacManifest(ctx, nil, reqEditors...)
 	return doJSONFor(out, resp, err)
 }
 
@@ -2251,7 +2319,9 @@ var operationTable = map[string]struct {
 	"cancelRuntimeRollout":                     {"POST", "/runtime-rollouts/{rollout}:cancel", true},
 	"changeMyPassword":                         {"PUT", "/me/password", true},
 	"changeTenantPlan":                         {"POST", "/tenants/{tenant}:change-plan", true},
+	"checkK8sCredential":                       {"POST", "/k8s-credential:check", true},
 	"checkModelGatewayProviderManagement":      {"POST", "/model-gateway/providers/{provider}:check-management", true},
+	"checkSandboxDriver":                       {"POST", "/sandbox-drivers:check", true},
 	"connectBreakGlassGrant":                   {"POST", "/break-glass-grants/{grant}:connect", false},
 	"connectInstance":                          {"POST", "/instances/{instance}:connect", false},
 	"cordonNode":                               {"POST", "/targets/{target}/nodes/{node}:cordon", true},
@@ -2358,6 +2428,7 @@ var operationTable = map[string]struct {
 	"getInstanceLogs":                          {"GET", "/instances/{instance}/logs", false},
 	"getInstanceSnapshot":                      {"GET", "/instances/{instance}/snapshots/{snapshot}", false},
 	"getInstanceStats":                         {"GET", "/instance-stats", false},
+	"getK8sRbacManifest":                       {"GET", "/k8s-rbac", false},
 	"getLifecyclePolicy":                       {"GET", "/lifecycle-policies/{level}/{scope_id}", false},
 	"getLlmUsageOverview":                      {"GET", "/usage/llm", false},
 	"getLlmUsageReport":                        {"GET", "/usage/llm/report", false},
@@ -2389,6 +2460,7 @@ var operationTable = map[string]struct {
 	"getOperation":                             {"GET", "/operations/{operation}", false},
 	"getPlatformOverview":                      {"GET", "/platform/overview", false},
 	"getProject":                               {"GET", "/projects/{project}", false},
+	"getProjectLlmBudget":                      {"GET", "/projects/{project}/llm-budget", false},
 	"getProjectQuota":                          {"GET", "/projects/{project}/quota", false},
 	"getPublicBranding":                        {"GET", "/branding", false},
 	"getRelaySettings":                         {"GET", "/platform/relay-settings", false},
@@ -2416,6 +2488,7 @@ var operationTable = map[string]struct {
 	"getTenantSSO":                             {"GET", "/tenants/{tenant}/sso", false},
 	"getUsageReport":                           {"GET", "/usage/report", false},
 	"hibernateInstance":                        {"POST", "/instances/{instance}:hibernate", true},
+	"installCapabilityMarketplaceItem":         {"POST", "/capabilities/marketplace:install", true},
 	"inviteTenantMember":                       {"POST", "/tenants/{tenant}/members", true},
 	"issueRegistryToken":                       {"GET", "/registry/token", false},
 	"keepInstanceAwake":                        {"POST", "/instances/{instance}:keep-awake", true},
@@ -2427,6 +2500,7 @@ var operationTable = map[string]struct {
 	"listAvailablePlans":                       {"GET", "/tenants/{tenant}/available-plans", false},
 	"listBreakGlassGrants":                     {"GET", "/break-glass-grants", false},
 	"listCapabilityAssignments":                {"GET", "/capability-assignments", false},
+	"listCapabilityMarketplace":                {"GET", "/capabilities/marketplace", false},
 	"listCustomImageBuilds":                    {"GET", "/custom-images/{custom_image}/builds", false},
 	"listCustomImageRevisions":                 {"GET", "/custom-images/{custom_image}/revisions", false},
 	"listCustomImages":                         {"GET", "/custom-images", false},
@@ -2445,6 +2519,7 @@ var operationTable = map[string]struct {
 	"listInvitations":                          {"GET", "/tenants/{tenant}/invitations", false},
 	"listLifecyclePolicies":                    {"GET", "/lifecycle-policies", false},
 	"listLlmUsageBackendCosts":                 {"GET", "/usage/llm/backend-costs", false},
+	"listLlmUsageRequestAttempts":              {"GET", "/usage/llm/requests/{request_id}/attempts", false},
 	"listLlmUsageRequests":                     {"GET", "/usage/llm/requests", false},
 	"listMcpProxyRequests":                     {"GET", "/mcp-proxy/requests", false},
 	"listMcpServerRequests":                    {"GET", "/mcp-servers/{mcp_server}/requests", false},
@@ -2460,6 +2535,7 @@ var operationTable = map[string]struct {
 	"listModelProviders":                       {"GET", "/model-providers", false},
 	"listModelRouteGroupRevisions":             {"GET", "/model-route-groups/{route_group}/revisions", false},
 	"listModelRouteGroups":                     {"GET", "/model-route-groups", false},
+	"listModelRouteGroupsHealth":               {"GET", "/model-route-groups:health", false},
 	"listModelVirtualKeys":                     {"GET", "/model-gateway/virtual-keys", false},
 	"listMyAPITokens":                          {"GET", "/me/api-tokens", false},
 	"listMyLlmUsageRequests":                   {"GET", "/me/llm-usage/requests", false},
@@ -2497,6 +2573,7 @@ var operationTable = map[string]struct {
 	"listTenants":                              {"GET", "/tenants", false},
 	"login":                                    {"POST", "/auth/login", false},
 	"logout":                                   {"POST", "/auth/logout", false},
+	"lookupModelGatewayCatalogMetadata":        {"GET", "/model-gateway/catalog-metadata", false},
 	"markAllNotificationsRead":                 {"POST", "/me/notifications:read-all", true},
 	"markNotificationRead":                     {"POST", "/me/notifications/{notification}:read", true},
 	"oidcAuthorize":                            {"GET", "/auth/oidc/{tenant_slug}/authorize", false},
@@ -2514,6 +2591,7 @@ var operationTable = map[string]struct {
 	"putTenantSSO":                             {"PUT", "/tenants/{tenant}/sso", true},
 	"reapplyTargetSandboxEgress":               {"POST", "/targets/{target}:reapply-egress", true},
 	"rebuildInstance":                          {"POST", "/instances/{instance}:rebuild", true},
+	"reconcileModelRouteAutoGroups":            {"POST", "/model-route-groups:reconcile-auto", true},
 	"refreshToken":                             {"POST", "/auth/refresh", false},
 	"rejectCustomImageRevision":                {"POST", "/custom-images/{custom_image}/revisions/{revision}:reject", true},
 	"rejectEgressRuleRequest":                  {"POST", "/egress-rule-requests/{egress_request}:reject", true},
@@ -2559,6 +2637,7 @@ var operationTable = map[string]struct {
 	"setTenantPlan":                            {"PUT", "/tenants/{tenant}/plan", true},
 	"setTenantSecurityPolicy":                  {"PUT", "/tenants/{tenant}/security-policy", true},
 	"signup":                                   {"POST", "/auth/signup", false},
+	"simulateModelGatewayRouting":              {"POST", "/model-gateway/routing:simulate", true},
 	"snapshotInstance":                         {"POST", "/instances/{instance}:snapshot", true},
 	"startInstance":                            {"POST", "/instances/{instance}:start", true},
 	"stopInstance":                             {"POST", "/instances/{instance}:stop", true},
@@ -2567,6 +2646,7 @@ var operationTable = map[string]struct {
 	"syncModelGatewayProviderBackendCosts":     {"POST", "/model-gateway/providers/{provider}:sync-backend-costs", true},
 	"syncModelGatewayProviderModels":           {"POST", "/model-gateway/providers/{provider}:sync-models", true},
 	"testMcpServer":                            {"POST", "/mcp-servers/{mcp_server}:test", true},
+	"testModelGatewayPiiMasking":               {"POST", "/model-gateway/pii:test", true},
 	"testModelGatewayProvider":                 {"POST", "/model-gateway/providers/{provider}:test", true},
 	"testModelProvider":                        {"POST", "/model-providers/{provider}:test", true},
 	"testTenantSSO":                            {"POST", "/tenants/{tenant}/sso:test", true},
@@ -2598,6 +2678,7 @@ var operationTable = map[string]struct {
 	"updateModelRouteGroup":                    {"PATCH", "/model-route-groups/{route_group}", true},
 	"updatePlan":                               {"PATCH", "/plans/{plan}", true},
 	"updateProject":                            {"PATCH", "/projects/{project}", true},
+	"updateProjectLlmBudget":                   {"PUT", "/projects/{project}/llm-budget", true},
 	"updateProjectMember":                      {"PATCH", "/projects/{project}/members/{user}", true},
 	"updateRelaySettings":                      {"PUT", "/platform/relay-settings", true},
 	"updateSandboxDriverSettings":              {"PUT", "/platform/sandbox-driver-settings", true},

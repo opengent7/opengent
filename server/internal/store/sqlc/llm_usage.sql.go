@@ -573,6 +573,97 @@ func (q *Queries) ListKnownLLMAttemptTraceIDs(ctx context.Context, arg ListKnown
 	return items, nil
 }
 
+const listLLMAttemptsByRequest = `-- name: ListLLMAttemptsByRequest :many
+SELECT a.attempt_id, a.request_id, a.attempt_no, a.route_group_id, a.revision_id,
+       a.provider_id, a.account_id, a.requested_model, a.status, a.error_class, a.status_code,
+       a.wrote, a.first_byte_ms, a.latency_ms, a.started_at, a.finished_at, a.backend_trace_id,
+       a.continuation, a.matched_policy_ids, a.content_route_source,
+       coalesce(rg.name, '')::text AS route_group_name,
+       coalesce(p.name, '')::text AS provider_name,
+       coalesce(ac.account_label, '')::text AS account_label
+FROM llm_attempts a
+LEFT JOIN model_route_groups rg ON rg.tenant_id = a.tenant_id AND rg.id = a.route_group_id
+LEFT JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
+LEFT JOIN model_gateway_accounts ac ON ac.tenant_id = a.tenant_id AND ac.provider_id = a.provider_id AND ac.id = a.account_id
+WHERE a.tenant_id = $1 AND a.request_id = $2
+ORDER BY a.attempt_no ASC, a.started_at ASC
+`
+
+type ListLLMAttemptsByRequestParams struct {
+	TenantID  string
+	RequestID string
+}
+
+type ListLLMAttemptsByRequestRow struct {
+	AttemptID          string
+	RequestID          string
+	AttemptNo          int32
+	RouteGroupID       string
+	RevisionID         string
+	ProviderID         string
+	AccountID          string
+	RequestedModel     string
+	Status             string
+	ErrorClass         pgtype.Text
+	StatusCode         pgtype.Int4
+	Wrote              bool
+	FirstByteMs        pgtype.Int8
+	LatencyMs          pgtype.Int8
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	BackendTraceID     pgtype.Text
+	Continuation       bool
+	MatchedPolicyIds   []string
+	ContentRouteSource string
+	RouteGroupName     string
+	ProviderName       string
+	AccountLabel       string
+}
+
+func (q *Queries) ListLLMAttemptsByRequest(ctx context.Context, arg ListLLMAttemptsByRequestParams) ([]ListLLMAttemptsByRequestRow, error) {
+	rows, err := q.db.Query(ctx, listLLMAttemptsByRequest, arg.TenantID, arg.RequestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLLMAttemptsByRequestRow{}
+	for rows.Next() {
+		var i ListLLMAttemptsByRequestRow
+		if err := rows.Scan(
+			&i.AttemptID,
+			&i.RequestID,
+			&i.AttemptNo,
+			&i.RouteGroupID,
+			&i.RevisionID,
+			&i.ProviderID,
+			&i.AccountID,
+			&i.RequestedModel,
+			&i.Status,
+			&i.ErrorClass,
+			&i.StatusCode,
+			&i.Wrote,
+			&i.FirstByteMs,
+			&i.LatencyMs,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.BackendTraceID,
+			&i.Continuation,
+			&i.MatchedPolicyIds,
+			&i.ContentRouteSource,
+			&i.RouteGroupName,
+			&i.ProviderName,
+			&i.AccountLabel,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLLMAttemptsForReconciliation = `-- name: ListLLMAttemptsForReconciliation :many
 SELECT a.attempt_id, a.request_id, a.backend_trace_id, a.status, a.started_at, a.requested_model,
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cost_amount, e.cost_currency, e.cost_status
@@ -1124,37 +1215,60 @@ func (q *Queries) PruneModelUsageHourly(ctx context.Context, arg PruneModelUsage
 	return result.RowsAffected(), nil
 }
 
+const resolveLLMUsageRequestID = `-- name: ResolveLLMUsageRequestID :one
+SELECT request_id FROM llm_usage_events
+WHERE tenant_id = $1
+  AND (event_id = $2 OR request_id = $2)
+LIMIT 1
+`
+
+type ResolveLLMUsageRequestIDParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) ResolveLLMUsageRequestID(ctx context.Context, arg ResolveLLMUsageRequestIDParams) (string, error) {
+	row := q.db.QueryRow(ctx, resolveLLMUsageRequestID, arg.TenantID, arg.ID)
+	var request_id string
+	err := row.Scan(&request_id)
+	return request_id, err
+}
+
 const startLLMAttempt = `-- name: StartLLMAttempt :exec
 INSERT INTO llm_attempts (
     attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
-    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at, continuation
+    route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at, continuation,
+    matched_policy_ids, content_route_source
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11,
     $12, $13, $14, $15, 'dispatching',
-    $16, $17
+    $16, $17,
+    $18::text[], $19
 )
 `
 
 type StartLLMAttemptParams struct {
-	AttemptID      string
-	TenantID       string
-	RequestID      string
-	AttemptNo      int32
-	ProjectID      string
-	UserID         string
-	InstanceID     string
-	CallerKind     string
-	VirtualKeyID   pgtype.Text
-	TargetScope    string
-	RouteGroupID   string
-	RevisionID     string
-	ProviderID     string
-	AccountID      string
-	RequestedModel string
-	StartedAt      pgtype.Timestamptz
-	Continuation   bool
+	AttemptID          string
+	TenantID           string
+	RequestID          string
+	AttemptNo          int32
+	ProjectID          string
+	UserID             string
+	InstanceID         string
+	CallerKind         string
+	VirtualKeyID       pgtype.Text
+	TargetScope        string
+	RouteGroupID       string
+	RevisionID         string
+	ProviderID         string
+	AccountID          string
+	RequestedModel     string
+	StartedAt          pgtype.Timestamptz
+	Continuation       bool
+	MatchedPolicyIds   []string
+	ContentRouteSource string
 }
 
 func (q *Queries) StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams) error {
@@ -1176,6 +1290,8 @@ func (q *Queries) StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams
 		arg.RequestedModel,
 		arg.StartedAt,
 		arg.Continuation,
+		arg.MatchedPolicyIds,
+		arg.ContentRouteSource,
 	)
 	return err
 }

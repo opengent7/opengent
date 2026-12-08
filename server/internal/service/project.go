@@ -70,7 +70,7 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 			for _, r := range listed {
 				rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
 					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
-					Status: r.Status, CreatedAt: r.CreatedAt,
+					Status: r.Status, ModelGatewayDefaults: r.ModelGatewayDefaults, CreatedAt: r.CreatedAt,
 				}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
 			}
 		} else {
@@ -81,7 +81,7 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 			for _, r := range listed {
 				rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
 					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
-					Status: r.Status, CreatedAt: r.CreatedAt,
+					Status: r.Status, ModelGatewayDefaults: r.ModelGatewayDefaults, CreatedAt: r.CreatedAt,
 				}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
 			}
 		}
@@ -125,6 +125,7 @@ type ProjectUpdate struct {
 	MemberImageChoice    *bool
 	StandardImageChoice  *bool
 	ModelKeyIssuers      *string
+	ModelGatewayDefaults *domain.ModelGatewayDefaultModels
 }
 
 func (s *ProjectService) Update(ctx context.Context, projectID string, in ProjectUpdate) (ProjectView, error) {
@@ -184,6 +185,18 @@ func (s *ProjectService) Update(ctx context.Context, projectID string, in Projec
 				return err
 			}
 			changed["model_key_issuers"] = *in.ModelKeyIssuers
+		}
+		if in.ModelGatewayDefaults != nil {
+			norm, nerr := in.ModelGatewayDefaults.NormalizeAndValidate()
+			if nerr != nil {
+				return invalidArgument("model_gateway_defaults", nerr)
+			}
+			if out, err = q.SetProjectModelGatewayDefaults(ctx, sqlc.SetProjectModelGatewayDefaultsParams{
+				TenantID: p.TenantID, ID: p.ID, ModelGatewayDefaults: norm.JSON(),
+			}); err != nil {
+				return err
+			}
+			changed["model_gateway_defaults"] = norm
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateProject", ResourceType: "project", ResourceID: p.ID, Params: changed,

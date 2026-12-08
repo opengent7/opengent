@@ -3,11 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/service"
 )
@@ -31,23 +33,66 @@ func (a *API) ListTargets(ctx context.Context, req gen.ListTargetsRequestObject)
 	return gen.ListTargets200JSONResponse{Items: items}, nil
 }
 
+func sandboxTargetInputFromDTO(sb *gen.SandboxTargetInput) *domain.SandboxTarget {
+	if sb == nil {
+		return nil
+	}
+	return &domain.SandboxTarget{
+		Driver: string(sb.Driver), Hosting: string(sb.Hosting), Endpoint: sb.Endpoint, Region: deref(sb.Region),
+		DataProcessor: deref(sb.DataProcessor), MaxConcurrency: int32(min(max(sb.MaxConcurrency, 0), 1<<20)), //nolint:gosec // 已截断
+		Acknowledged: deref(sb.AcknowledgeDataProcessing), SandboxURL: deref(sb.SandboxUrl),
+		EgressPolicy: enumStr(sb.EgressPolicy), PlatformEntry: enumStr(sb.PlatformEntry),
+		PlatformEntryMigration: enumStr(sb.PlatformEntryMigration),
+		Options:                sandboxOptionsIn(sb.Options), Settings: sandboxSettingsIn(sb.Settings),
+	}
+}
+
+func k8sCredentialInputFromDTO(b *gen.K8sCredentialInput) service.K8sCredentialInput {
+	return service.K8sCredentialInput{
+		Kind: string(b.Kind), Kubeconfig: deref(b.Kubeconfig), APIServer: deref(b.ApiServer), CAPEM: deref(b.CaPem),
+		Token: deref(b.Token), Insecure: deref(b.InsecureSkipTlsVerify),
+	}
+}
+
+func (a *API) mapTargetCheckError(ctx context.Context, err error) error {
+	var sbErr *service.SandboxCheckFailedError
+	if errors.As(err, &sbErr) {
+		return errs.New(errs.CodeInvalidArgument, sbErr.Error()).
+			WithDetails(map[string]any{"field": sbErr.FieldName(), "check": sandboxCheckDTO(sbErr.Check)})
+	}
+	var k8sErr *service.K8sCheckFailedError
+	if errors.As(err, &k8sErr) {
+		return errs.New(errs.CodeInvalidArgument, k8sErr.Error()).
+			WithDetails(map[string]any{"field": k8sErr.FieldName(), "check": a.k8sCheckDTO(ctx, k8sErr.Check)})
+	}
+	return err
+}
+
 func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObject) (gen.CreateTargetResponseObject, error) {
 	dto, err := requireBody(req.Body, func(b *gen.CreateTargetRequest) (gen.Target, error) {
 		in := service.CreateTargetInput{
 			Name: b.Name, Type: string(b.Type), Labels: deref(b.Labels),
 			AccessMode: enumStr(b.AccessMode), MinSandboxLevel: enumStr(b.MinSandboxLevel),
+			Sandbox: sandboxTargetInputFromDTO(b.Sandbox),
 		}
-		if sb := b.Sandbox; sb != nil {
-			in.Sandbox = &domain.SandboxTarget{
-				Driver: string(sb.Driver), Hosting: string(sb.Hosting), Endpoint: sb.Endpoint, Region: deref(sb.Region),
-				DataProcessor: deref(sb.DataProcessor), MaxConcurrency: int32(min(max(sb.MaxConcurrency, 0), 1<<20)), //nolint:gosec // 已截断
-				Acknowledged: deref(sb.AcknowledgeDataProcessing), SandboxURL: deref(sb.SandboxUrl),
-				EgressPolicy: enumStr(sb.EgressPolicy), PlatformEntry: enumStr(sb.PlatformEntry),
-				PlatformEntryMigration: enumStr(sb.PlatformEntryMigration),
-				Options:                sandboxOptionsIn(sb.Options), Settings: sandboxSettingsIn(sb.Settings),
+		if b.Visibility != nil {
+			in.Visibility = &service.TargetVisibilityInput{
+				Mode: string(b.Visibility.Mode), ProjectIDs: deref(b.Visibility.ProjectIds),
 			}
 		}
-		return targetResp(a.Targets.Create(ctx, in))
+		if b.SandboxCredential != nil {
+			key := deref(b.SandboxCredential.ApiKey)
+			in.SandboxCredential = &key
+		}
+		if b.K8sCredential != nil {
+			k := k8sCredentialInputFromDTO(b.K8sCredential)
+			in.K8sCredential = &k
+		}
+		v, err := a.Targets.Create(ctx, in)
+		if err != nil {
+			return gen.Target{}, a.mapTargetCheckError(ctx, err)
+		}
+		return targetDTO(v)
 	})
 	if err != nil {
 		return nil, err
@@ -293,6 +338,43 @@ func sandboxCredentialDTO(v *service.SandboxCredentialView) gen.SandboxCredentia
 	return gen.SandboxCredential{KeyLast4: v.KeyLast4, Check: sandboxCheckDTO(v.Check), UpdatedAt: v.UpdatedAt}
 }
 
+func (a *API) CheckSandboxDriver(ctx context.Context, req gen.CheckSandboxDriverRequestObject) (gen.CheckSandboxDriverResponseObject, error) {
+	dto, err := requireBody(req.Body, func(b *gen.CheckSandboxDriverRequest) (gen.SandboxCheck, error) {
+		sb := sandboxTargetInputFromDTO(&b.Sandbox)
+		c, err := a.Targets.CheckSandboxDriver(ctx, *sb, deref(b.Credential.ApiKey))
+		if err != nil {
+			return gen.SandboxCheck{}, err
+		}
+		return sandboxCheckDTO(*c), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CheckSandboxDriver200JSONResponse(dto), nil
+}
+
+func (a *API) GetK8sRbacManifest(ctx context.Context, _ gen.GetK8sRbacManifestRequestObject) (gen.GetK8sRbacManifestResponseObject, error) {
+	m, err := a.Targets.K8sRBACManifestDefault(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetK8sRbacManifest200JSONResponse{Manifest: m}, nil
+}
+
+func (a *API) CheckK8sCredential(ctx context.Context, req gen.CheckK8sCredentialRequestObject) (gen.CheckK8sCredentialResponseObject, error) {
+	dto, err := requireBody(req.Body, func(b *gen.K8sCredentialInput) (gen.K8sCredentialCheck, error) {
+		c, err := a.Targets.CheckK8sCredential(ctx, k8sCredentialInputFromDTO(b))
+		if err != nil {
+			return gen.K8sCredentialCheck{}, err
+		}
+		return a.k8sCheckDTO(ctx, *c), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CheckK8sCredential200JSONResponse(dto), nil
+}
+
 func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRequestObject) (gen.ListSandboxDriversResponseObject, error) {
 	drivers, err := a.Targets.ListSandboxDrivers(ctx)
 	if err != nil {
@@ -334,7 +416,7 @@ func (a *API) SetTargetSandboxCredential(ctx context.Context, req gen.SetTargetS
 		return a.Targets.SetSandboxCredential(ctx, req.Target, deref(b.ApiKey))
 	})
 	if err != nil {
-		return nil, err
+		return nil, a.mapTargetCheckError(ctx, err)
 	}
 	return gen.SetTargetSandboxCredential200JSONResponse(sandboxCredentialDTO(v)), nil
 }
@@ -406,13 +488,10 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 
 func (a *API) SetTargetK8sCredential(ctx context.Context, req gen.SetTargetK8sCredentialRequestObject) (gen.SetTargetK8sCredentialResponseObject, error) {
 	v, err := requireBody(req.Body, func(b *gen.K8sCredentialInput) (*service.K8sCredentialView, error) {
-		return a.Targets.SetK8sCredential(ctx, req.Target, service.K8sCredentialInput{
-			Kind: string(b.Kind), Kubeconfig: deref(b.Kubeconfig), APIServer: deref(b.ApiServer), CAPEM: deref(b.CaPem),
-			Token: deref(b.Token), Insecure: deref(b.InsecureSkipTlsVerify),
-		})
+		return a.Targets.SetK8sCredential(ctx, req.Target, k8sCredentialInputFromDTO(b))
 	})
 	if err != nil {
-		return nil, err
+		return nil, a.mapTargetCheckError(ctx, err)
 	}
 	return gen.SetTargetK8sCredential200JSONResponse(a.k8sCredentialDTO(ctx, v)), nil
 }
@@ -441,16 +520,19 @@ func (a *API) GetTargetK8sRbac(ctx context.Context, req gen.GetTargetK8sRbacRequ
 	return gen.GetTargetK8sRbac200JSONResponse{Manifest: m}, nil
 }
 
+func (a *API) k8sCheckDTO(ctx context.Context, c service.K8sCheckResult) gen.K8sCredentialCheck {
+	return gen.K8sCredentialCheck{
+		Ok: c.OK(), Reachable: c.Reachable, Missing: nonNil(c.Missing), StorageClasses: nonNil(c.StorageClasses),
+		RuntimeClasses: nonNil(c.RuntimeClasses), Warnings: a.k8sWarnings(ctx, c.Warnings), CheckedAt: c.CheckedAt.UTC(),
+		Version: optStr(c.Version), Error: optStr(c.Error),
+	}
+}
+
 func (a *API) k8sCredentialDTO(ctx context.Context, v *service.K8sCredentialView) gen.K8sCredential {
-	c := v.Check
 	return gen.K8sCredential{
 		Kind: gen.K8sCredentialKind(v.Kind), ApiServer: v.APIServer, TokenLast4: v.TokenLast4, InsecureSkipTlsVerify: v.Insecure,
 		UpdatedAt: v.UpdatedAt,
-		Check: gen.K8sCredentialCheck{
-			Ok: c.OK(), Reachable: c.Reachable, Missing: nonNil(c.Missing), StorageClasses: nonNil(c.StorageClasses),
-			RuntimeClasses: nonNil(c.RuntimeClasses), Warnings: a.k8sWarnings(ctx, c.Warnings), CheckedAt: c.CheckedAt.UTC(),
-			Version: optStr(c.Version), Error: optStr(c.Error),
-		},
+		Check:     a.k8sCheckDTO(ctx, v.Check),
 	}
 }
 

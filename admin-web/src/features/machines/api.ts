@@ -21,6 +21,7 @@ export const machineKeys = {
   sshInstall: (tenant: string, target: string, install: string | undefined) =>
     [...machineKeys.target(tenant, target), "ssh-installs", install ?? ""] as const,
   sandboxDrivers: (tenant: string) => [...machineKeys.targets(tenant), "sandbox-drivers"] as const,
+  k8sRbacManifest: (tenant: string) => [...machineKeys.targets(tenant), "k8s-rbac"] as const,
   egressTranslation: (tenant: string, target: string) =>
     [...machineKeys.target(tenant, target), "egress-translation"] as const,
 };
@@ -37,6 +38,12 @@ export const sandboxDriversQuery = (tenant: string) =>
   queryOptions({
     queryKey: machineKeys.sandboxDrivers(tenant),
     queryFn: () => api.targets.listSandboxDrivers({ headers: tenantHeaders(tenant) }),
+  });
+
+export const k8sRbacManifestQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: machineKeys.k8sRbacManifest(tenant),
+    queryFn: () => api.targets.getK8sRbacManifest({ headers: tenantHeaders(tenant) }),
   });
 
 export const targetsQuery = (tenant: string, project?: string) =>

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -46,8 +47,24 @@ type ModelGatewayService struct {
 	logger              *slog.Logger
 	failedPlugins       []string
 	instanceSync        CapabilitySyncer
+	autoGroups          AutoGroupReconciler
 	bundledKeys         []string
 	opQueue             ModelGatewayOperationQueue
+}
+
+func (s *ModelGatewayService) SetAutoGroupReconciler(r AutoGroupReconciler) {
+	s.autoGroups = r
+}
+
+func (s *ModelGatewayService) reconcileAutoGroupsBestEffort(ctx context.Context) {
+	if s.autoGroups == nil {
+		return
+	}
+	reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if _, err := s.autoGroups.ReconcileAutoGroupsIfEnabled(reconcileCtx); err != nil {
+		s.log().WarnContext(reconcileCtx, "auto-group reconciliation failed", "error", err)
+	}
 }
 
 func (s *ModelGatewayService) WithPluginIntegrityFailures(keys []string) *ModelGatewayService {
@@ -644,6 +661,8 @@ type GatewayProviderInput struct {
 	DisableOnEmptyList          *bool
 	NotifyEmail                 *bool
 	EffortRounding              *string
+	PriceRate                   *float64
+	CountFree                   *bool
 	ManagementScope             *string
 	DedicatedAttestation        *string
 	ReconcileQuotaPerUnit       *bool
@@ -763,6 +782,8 @@ type providerExtraUpdates struct {
 	syncChanged           bool
 	syncOpts              domain.ModelSyncOptions
 	effortRounding        *string
+	priceRate             *float64
+	countFree             *bool
 	optsChanged           bool
 	curOpts, nextOpts     domain.ConnectionManagementOptions
 	singleUpstreamAccount *bool
@@ -789,6 +810,39 @@ func (s *ModelGatewayService) applyProviderExtras(
 		}
 		if changed != nil {
 			changed["effort_rounding"] = *u.effortRounding
+		}
+	}
+	if u.priceRate != nil || u.countFree != nil {
+		curRate := numericToPriceRate(p.PriceRate)
+		prevFree := p.CountFree
+		nextRate := curRate
+		if u.priceRate != nil {
+			nextRate = math.Round(*u.priceRate*10000) / 10000
+		}
+		nextFree := prevFree
+		if u.countFree != nil {
+			nextFree = *u.countFree
+		}
+		rateChanged := math.Round(nextRate*10000) != math.Round(curRate*10000)
+		freeChanged := nextFree != prevFree
+		if rateChanged || freeChanged {
+			rateNum, err := priceRateToNumeric(nextRate)
+			if err != nil {
+				return p, err
+			}
+			if p, err = q.SetModelGatewayProviderPricing(ctx, sqlc.SetModelGatewayProviderPricingParams{
+				TenantID: tenantID, ID: p.ID, PriceRate: rateNum, CountFree: nextFree,
+			}); err != nil {
+				return p, err
+			}
+			if changed != nil {
+				if rateChanged {
+					changed["price_rate"] = nextRate
+				}
+				if freeChanged {
+					changed["count_free"] = nextFree
+				}
+			}
 		}
 	}
 	if u.optsChanged {
@@ -892,10 +946,11 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		limits                          domain.AccountLimits
 	}
 	type initModel struct {
-		spec     domain.CatalogEntrySpec
-		enabled  bool
-		price    *domain.ModelPrice
-		priceRaw []byte
+		spec        domain.CatalogEntrySpec
+		enabled     bool
+		price       *domain.ModelPrice
+		priceRaw    []byte
+		priceSource string
 	}
 	var initAccounts []initAccount
 	var initModels []initModel
@@ -989,7 +1044,9 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			if err != nil {
 				return nil, invalidArgument(field+".price", err)
 			}
-			initModels = append(initModels, initModel{spec: ms, enabled: en, price: pr, priceRaw: prRaw})
+			hint := providerMetaHint(spec.UpstreamProvider, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL)
+			ms, pr, prRaw, prSrc := enrichCatalogFromModelsDev(ms, hint, pr, prRaw, false)
+			initModels = append(initModels, initModel{spec: ms, enabled: en, price: pr, priceRaw: prRaw, priceSource: prSrc})
 		}
 	}
 	fetchModels := in.FetchModels == nil || *in.FetchModels
@@ -1073,14 +1130,15 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			}
 		}
 		for _, m := range initModels {
-			if _, err := s.insertCatalogEntryTx(ctx, q, tenantID, userID, id, m.spec, m.enabled, m.price, m.priceRaw, false); err != nil {
+			if _, err := s.insertCatalogEntryTx(ctx, q, tenantID, userID, id, m.spec, m.enabled, m.price, m.priceRaw, m.priceSource, false); err != nil {
 				return err
 			}
 		}
 		if p, err = s.applyProviderExtras(ctx, q, tenantID, userID, p, providerExtraUpdates{
 			syncChanged: syncOpts != (domain.ModelSyncOptions{}), syncOpts: syncOpts,
 			effortRounding: in.EffortRounding,
-			optsChanged:    opts != defOpts, curOpts: defOpts, nextOpts: opts,
+			priceRate:      in.PriceRate, countFree: in.CountFree,
+			optsChanged: opts != defOpts, curOpts: defOpts, nextOpts: opts,
 			singleUpstreamAccount: in.SingleUpstreamAccount,
 			setScope:              mscope != domain.GatewayManagementScopeNone, mscope: mscope, probeResult: domain.GatewayManagementProbePending,
 			setAttest: dedicated,
@@ -1110,8 +1168,12 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		out, err = gatewayProviderView(ctx, q, p)
 		return err
 	})
-	if err != nil || mscope == domain.GatewayManagementScopeNone {
+	if err != nil {
 		return out, err
+	}
+	s.reconcileAutoGroupsBestEffort(ctx)
+	if mscope == domain.GatewayManagementScopeNone {
+		return out, nil
 	}
 	return s.probeAfterSave(ctx, out)
 }
@@ -1352,7 +1414,8 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		if p, err = s.applyProviderExtras(ctx, q, tenantID, userID, p, providerExtraUpdates{
 			syncChanged: syncOpts != curOpts, syncOpts: syncOpts,
 			effortRounding: in.EffortRounding,
-			optsChanged:    options != curOptions, curOpts: curOptions, nextOpts: options,
+			priceRate:      in.PriceRate, countFree: in.CountFree,
+			optsChanged: options != curOptions, curOpts: curOptions, nextOpts: options,
 			singleUpstreamAccount: in.SingleUpstreamAccount,
 			setScope:              reprobe || clearProbe, mscope: mscope, probeResult: probeResult,
 			setAttest: attest, clearAttest: clearAttest,
@@ -1367,8 +1430,12 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		out, err = gatewayProviderView(ctx, q, p)
 		return err
 	})
-	if err != nil || !reprobe {
+	if err != nil {
 		return out, err
+	}
+	s.reconcileAutoGroupsBestEffort(ctx)
+	if !reprobe {
+		return out, nil
 	}
 	return s.probeAfterSave(ctx, out)
 }
@@ -1550,6 +1617,7 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, del
 	if err != nil {
 		return nil, err
 	}
+	s.reconcileAutoGroupsBestEffort(ctx)
 	return out, nil
 }
 
@@ -1899,13 +1967,16 @@ func loadCatalogEntry(ctx context.Context, q *sqlc.Queries, tenantID, providerID
 
 func (s *ModelGatewayService) insertCatalogEntryTx(
 	ctx context.Context, q *sqlc.Queries, tenantID, userID, providerID string,
-	spec domain.CatalogEntrySpec, enabled bool, price *domain.ModelPrice, priceRaw []byte, auditPrice bool,
+	spec domain.CatalogEntrySpec, enabled bool, price *domain.ModelPrice, priceRaw []byte, priceSource string, auditPrice bool,
 ) (sqlc.ModelCatalogEntry, error) {
+	if priceSource == "" {
+		priceSource = domain.PriceSourceManual
+	}
 	out, err := q.CreateModelCatalogEntry(ctx, sqlc.CreateModelCatalogEntryParams{
 		ID: ids.New(ids.ModelCatalogEntry), TenantID: tenantID, ProviderID: providerID, BackendModel: spec.BackendModel,
 		BackendRouteRef: spec.BackendRouteRef, ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName, Protocols: spec.Protocols,
 		ContextTokens: contextTokens(spec.ContextTokens), Source: "manual", Enabled: enabled, CreatedBy: text(userID),
-		PriceSnapshot: priceRaw,
+		PriceSnapshot: priceRaw, PriceSource: priceSource,
 	})
 	if err != nil {
 		return sqlc.ModelCatalogEntry{}, conflictOr(err, "this backend model is already in the catalog", "backend_model")
@@ -1988,12 +2059,16 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 		if spec, err = spec.Normalize(p.ProviderKind); err != nil {
 			return gatewayFieldErr(err)
 		}
-		out, err = s.insertCatalogEntryTx(ctx, q, tenantID, userID, providerID, spec, enabled, price, priceRaw, true)
+		hint := providerMetaHint(p.UpstreamProvider, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl)
+		var prSrc string
+		spec, price, priceRaw, prSrc = enrichCatalogFromModelsDev(spec, hint, price, priceRaw, false)
+		out, err = s.insertCatalogEntryTx(ctx, q, tenantID, userID, providerID, spec, enabled, price, priceRaw, prSrc, true)
 		return err
 	})
 	if err != nil {
 		return CatalogEntryView{}, err
 	}
+	s.reconcileAutoGroupsBestEffort(ctx)
 	return newCatalogEntryView(out), nil
 }
 
@@ -2051,22 +2126,28 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 			changed["enabled"] = enabled
 		}
 		snapshot := cur.PriceSnapshot
+		priceSource := cur.PriceSource
+		if priceSource == "" {
+			priceSource = domain.PriceSourceManual
+		}
 		switch {
 		case in.ClearPrice:
 			if len(snapshot) > 0 {
 				changed["price"] = nil
 			}
 			snapshot = nil
+			priceSource = domain.PriceSourceManual
 		case price != nil:
 			if old, ok := decodePrice(cur.PriceSnapshot); !ok || old != *price {
 				changed["price"] = price
 			}
 			snapshot = priceRaw
+			priceSource = domain.PriceSourceManual
 		}
 		out, err = q.UpdateModelCatalogEntry(ctx, sqlc.UpdateModelCatalogEntryParams{
 			TenantID: tenantID, ProviderID: providerID, ID: id, ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName,
 			Protocols: spec.Protocols, ContextTokens: contextTokens(spec.ContextTokens), Enabled: enabled,
-			PriceSnapshot: snapshot,
+			PriceSnapshot: snapshot, PriceSource: priceSource,
 		})
 		if err != nil {
 			return err
@@ -2078,11 +2159,12 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 	if err != nil {
 		return CatalogEntryView{}, err
 	}
+	s.reconcileAutoGroupsBestEffort(ctx)
 	return newCatalogEntryView(out), nil
 }
 
 func (s *ModelGatewayService) DeleteCatalogEntry(ctx context.Context, providerID, id string) error {
-	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	if err := s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadCatalogEntry(ctx, q, tenantID, providerID, id)
 		if err != nil {
 			return err
@@ -2103,5 +2185,9 @@ func (s *ModelGatewayService) DeleteCatalogEntry(ctx context.Context, providerID
 			Action: "deleteModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: id,
 			Params: map[string]any{"provider_id": providerID, "backend_model": cur.BackendModel, "model_slug": cur.ModelSlug},
 		})
-	})
+	}); err != nil {
+		return err
+	}
+	s.reconcileAutoGroupsBestEffort(ctx)
+	return nil
 }

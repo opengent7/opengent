@@ -19,6 +19,8 @@ export type RouteMember = components["schemas"]["ModelRouteMember"];
 export type RouteMemberInput = components["schemas"]["ModelRouteMemberInput"];
 export type RouteRevision = components["schemas"]["ModelRouteRevision"];
 export type RouteGroupHealth = components["schemas"]["ModelRouteGroupHealth"];
+export type GlobalRouteHealthList = components["schemas"]["ModelRouteGroupGlobalHealthList"];
+export type GlobalRouteHealthItem = components["schemas"]["ModelRouteGroupGlobalHealthItem"];
 export type RouteMemberHealth = components["schemas"]["ModelRouteMemberHealth"];
 export type RouteAccountHealth = components["schemas"]["ModelRouteAccountHealth"];
 export type RouteCooldown = components["schemas"]["ModelRouteCooldown"];
@@ -170,6 +172,7 @@ export const modelGatewayKeys = {
     [...modelGatewayKeys.all(tenant), "route-group", id] as const,
   routeGroupHealth: (tenant: string, id: string) =>
     [...modelGatewayKeys.routeGroup(tenant, id), "health"] as const,
+  globalHealth: (tenant: string) => [...modelGatewayKeys.all(tenant), "global-health"] as const,
   revisions: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "revisions", id] as const,
   capabilities: (tenant: string, id: string) =>
@@ -381,6 +384,14 @@ export const routeGroupHealthQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.routeGroupHealth(tenant, id),
     queryFn: () => api.modelRouteGroups.getHealth({ path: { route_group: id } }),
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
+export const globalRouteHealthQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.globalHealth(tenant),
+    queryFn: () => api.modelRouteGroups.listHealth(),
     refetchOnWindowFocus: false,
     retry: false,
   });

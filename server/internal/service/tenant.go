@@ -31,16 +31,19 @@ type PasswordHasher interface {
 }
 
 type TenantService struct {
-	store    Store
-	audit    *audit.Recorder
-	hasher   PasswordHasher
-	stops    InstanceStopper
-	notifier *notify.Notifier
-	capSync  CapabilitySyncer
-	logger   *slog.Logger
+	store      Store
+	audit      *audit.Recorder
+	hasher     PasswordHasher
+	stops      InstanceStopper
+	notifier   *notify.Notifier
+	capSync    CapabilitySyncer
+	autoGroups AutoGroupReconciler
+	logger     *slog.Logger
 }
 
 func (s *TenantService) SetCapabilitySyncer(syncer CapabilitySyncer) { s.capSync = syncer }
+
+func (s *TenantService) SetAutoGroupReconciler(r AutoGroupReconciler) { s.autoGroups = r }
 
 func (s *TenantService) SetNotifier(n *notify.Notifier, logger *slog.Logger) {
 	s.notifier, s.logger = n, logger

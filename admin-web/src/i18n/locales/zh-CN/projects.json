@@ -100,5 +100,27 @@
     "selected": "指定项目",
     "none": "还没有项目",
     "pickOne": "至少选择一个项目，否则视为全部项目"
+  },
+  "modelDefaults": {
+    "title": "项目默认模型覆盖",
+    "description": "覆盖租户级 Agent 默认模型，仅对本项目新建或同步配置后的实例生效。",
+    "inherit": "继承租户默认（{value}）",
+    "inheritAuto": "继承租户默认（自动）",
+    "placeholder": "留空以继承租户默认（{value}）",
+    "placeholderAuto": "留空以继承租户默认"
+  },
+  "llmBudget": {
+    "title": "项目 LLM 预算控制",
+    "description": "限制本项目下所有实例与虚拟 Key 的每日/每月估算费用与每日 Token 总量，超限时模型网关返回 429（网关按约 15 秒副本缓存刷新，多副本并发下为软实时护栏）。留空或填 0 表示不限制。",
+    "budgetUsdDaily": "每日 USD 预算上限",
+    "budgetUsdMonthly": "每月 USD 预算上限",
+    "budgetTokensDaily": "每日 Token 上限",
+    "unlimited": "不限",
+    "usageDaily": "今日费用：${used}",
+    "usageMonthly": "本月费用：${used}",
+    "usageTokensDaily": "今日 Token：{used}",
+    "usageLimit": "上限 {limit}",
+    "saved": "项目 LLM 预算已保存",
+    "invalidNumber": "请输入有效的非负数字"
   }
 }

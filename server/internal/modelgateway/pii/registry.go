@@ -61,6 +61,7 @@ func (r *Registry) NewSession(tenantID string) *Session {
 type Session struct {
 	key  [32]byte
 	orig map[string]string
+	cfg  *Config
 }
 
 func (s *Session) HasReplacements() bool {

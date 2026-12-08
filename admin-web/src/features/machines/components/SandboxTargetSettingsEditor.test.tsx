@@ -115,6 +115,19 @@ describe("SandboxTargetSettingsEditor", () => {
       screen.queryByRole("switch", { name: i18n.t("machines:targetSettings.customImages") }),
     ).toBeNull();
   });
+
+  it("renders nothing when no setting applies to the driver (SPACE)", () => {
+    const { container } = wrap(
+      <SandboxTargetSettingsEditor
+        tenant="acme"
+        targetId="tgt_space"
+        driver="space"
+        settings={{ strict_account_checks: false, custom_images: true }}
+        driverCustomImage={false}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
 });
 
 describe("strictCheckReason", () => {

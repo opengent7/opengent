@@ -23,57 +23,68 @@ type Credential = components["schemas"]["K8sCredential"];
 type Check = components["schemas"]["K8sCredentialCheck"];
 const KINDS = ["kubeconfig", "token"] as const;
 
-type K8sCredentialFormProps = {
-  tenant: string;
-  targetId: string;
-  onSaved?: (c: Credential) => void;
+export type K8sCredentialInputState = {
+  kind: (typeof KINDS)[number];
+  kubeconfig: string;
+  apiServer: string;
+  ca: string;
+  token: string;
 };
 
-export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFormProps) {
-  const { t } = useTranslation(["machines", "common"]);
-  const rbac = useQuery({
-    queryKey: [...machineKeys.target(tenant, targetId), "k8s-rbac"],
-    queryFn: () =>
-      api.targets.getK8sRbac({ path: { target: targetId }, headers: tenantHeaders(tenant) }),
-  });
-  const [kind, setKind] = useState<(typeof KINDS)[number]>("token");
-  const [kubeconfig, setKubeconfig] = useState("");
-  const [apiServer, setApiServer] = useState("");
-  const [ca, setCa] = useState("");
-  const [token, setToken] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [result, setResult] = useState<Credential | null>(null);
-  const rejected = rejectedCheck(error);
-  const valid =
-    kind === "kubeconfig"
-      ? kubeconfig.trim() !== ""
-      : /^https:\/\/\S+$/.test(apiServer) && ca.trim() !== "" && token.trim() !== "";
-  const save = useApiMutation({
-    mutationFn: () =>
-      api.targets.setK8sCredential({
-        path: { target: targetId },
-        headers: tenantHeaders(tenant),
-        body:
-          kind === "kubeconfig"
-            ? { kind, kubeconfig, insecure_skip_tls_verify: false }
-            : {
-                kind,
-                api_server: apiServer,
-                ca_pem: ca,
-                token: token.trim(),
-                insecure_skip_tls_verify: false,
-              },
-      }),
-    invalidate: [machineKeys.target(tenant, targetId)],
-    onSuccess: (c) => {
-      setResult(c);
-      setToken("");
-      setKubeconfig("");
-      onSaved?.(c);
-    },
-  });
+export const emptyK8sCredential: K8sCredentialInputState = {
+  kind: "token",
+  kubeconfig: "",
+  apiServer: "",
+  ca: "",
+  token: "",
+};
 
+export function k8sCredentialValid(v: K8sCredentialInputState): boolean {
+  return v.kind === "kubeconfig"
+    ? v.kubeconfig.trim() !== ""
+    : /^https:\/\/\S+$/.test(v.apiServer) && v.ca.trim() !== "" && v.token.trim() !== "";
+}
+
+export function k8sCredentialBody(
+  v: K8sCredentialInputState,
+): components["schemas"]["K8sCredentialInput"] {
+  return v.kind === "kubeconfig"
+    ? { kind: v.kind, kubeconfig: v.kubeconfig, insecure_skip_tls_verify: false }
+    : {
+        kind: v.kind,
+        api_server: v.apiServer,
+        ca_pem: v.ca,
+        token: v.token.trim(),
+        insecure_skip_tls_verify: false,
+      };
+}
+
+export function extractK8sCheckError(err: unknown): Check | null {
+  if (!isApiError(err, "INVALID_ARGUMENT")) return null;
+  const details = err.details as { field?: string; check?: Check } | undefined;
+  if (!details?.check) return null;
+  return details.field === "k8s_credential" || details.field === "credential"
+    ? details.check
+    : null;
+}
+
+type K8sCredentialFieldsProps = {
+  rbac: {
+    isPending: boolean;
+    isError: boolean;
+    error: unknown;
+    data?: { manifest: string };
+    refetch?: () => unknown;
+  };
+  value: K8sCredentialInputState;
+  onChange: (next: K8sCredentialInputState) => void;
+  disabled?: boolean;
+};
+
+export function K8sCredentialFields({ rbac, value, onChange, disabled }: K8sCredentialFieldsProps) {
+  const { t } = useTranslation(["machines", "common"]);
+  const [copied, setCopied] = useState(false);
+  const set = (patch: Partial<K8sCredentialInputState>) => onChange({ ...value, ...patch });
   return (
     <FieldGroup>
       <Field>
@@ -81,14 +92,26 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
         {rbac.isPending ? (
           <Skeleton className="h-24" />
         ) : rbac.isError ? (
-          <ErrorAlert error={rbac.error} />
+          <div className="flex flex-col items-start gap-2">
+            <ErrorAlert error={rbac.error} />
+            {rbac.refetch ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void rbac.refetch?.()}
+              >
+                {t("common:actions.retry")}
+              </Button>
+            ) : null}
+          </div>
         ) : (
           <>
             <Textarea
               id="k8s-rbac"
               readOnly
               rows={4}
-              value={rbac.data.manifest}
+              value={rbac.data?.manifest ?? ""}
               className="font-mono text-xs"
             />
             <FieldDescription>{t("machines:k8sApi.rbacHelp")}</FieldDescription>
@@ -97,7 +120,9 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
               size="sm"
               className="self-start"
               onClick={() =>
-                void navigator.clipboard.writeText(rbac.data.manifest).then(() => setCopied(true))
+                void navigator.clipboard
+                  .writeText(rbac.data?.manifest ?? "")
+                  .then(() => setCopied(true))
               }
             >
               {copied ? (
@@ -116,8 +141,9 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
           variant="outline"
           size="sm"
           aria-label={t("machines:k8sApi.kind")}
-          value={[kind]}
-          onValueChange={(v) => v[0] && setKind(v[0] as (typeof KINDS)[number])}
+          disabled={disabled}
+          value={[value.kind]}
+          onValueChange={(v) => v[0] && set({ kind: v[0] as (typeof KINDS)[number] })}
         >
           {KINDS.map((k) => (
             <ToggleGroupItem key={k} value={k}>
@@ -126,15 +152,16 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
           ))}
         </ToggleGroup>
       </Field>
-      {kind === "kubeconfig" ? (
+      {value.kind === "kubeconfig" ? (
         <Field>
           <FieldLabel htmlFor="k8s-kubeconfig">kubeconfig</FieldLabel>
           <Textarea
             id="k8s-kubeconfig"
             rows={5}
             className="font-mono text-xs"
-            value={kubeconfig}
-            onChange={(e) => setKubeconfig(e.target.value)}
+            disabled={disabled}
+            value={value.kubeconfig}
+            onChange={(e) => set({ kubeconfig: e.target.value })}
           />
           <FieldDescription>{t("machines:k8sApi.kubeconfigHelp")}</FieldDescription>
         </Field>
@@ -146,8 +173,9 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
               id="k8s-server"
               className="font-mono"
               placeholder="https://203.0.113.10:6443"
-              value={apiServer}
-              onChange={(e) => setApiServer(e.target.value.trim())}
+              disabled={disabled}
+              value={value.apiServer}
+              onChange={(e) => set({ apiServer: e.target.value.trim() })}
             />
           </Field>
           <Field>
@@ -156,8 +184,9 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
               id="k8s-ca"
               rows={3}
               className="font-mono text-xs"
-              value={ca}
-              onChange={(e) => setCa(e.target.value)}
+              disabled={disabled}
+              value={value.ca}
+              onChange={(e) => set({ ca: e.target.value })}
             />
           </Field>
           <Field>
@@ -166,13 +195,59 @@ export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFo
               id="k8s-token"
               type="password"
               autoComplete="off"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
+              disabled={disabled}
+              value={value.token}
+              onChange={(e) => set({ token: e.target.value })}
             />
             <FieldDescription>{t("machines:k8sApi.tokenHelp")}</FieldDescription>
           </Field>
         </>
       )}
+    </FieldGroup>
+  );
+}
+
+type K8sCredentialFormProps = {
+  tenant: string;
+  targetId: string;
+  onSaved?: (c: Credential) => void;
+};
+
+export function K8sCredentialForm({ tenant, targetId, onSaved }: K8sCredentialFormProps) {
+  const { t } = useTranslation(["machines", "common"]);
+  const rbac = useQuery({
+    queryKey: [...machineKeys.target(tenant, targetId), "k8s-rbac"],
+    queryFn: () =>
+      api.targets.getK8sRbac({ path: { target: targetId }, headers: tenantHeaders(tenant) }),
+  });
+  const [value, setValue] = useState<K8sCredentialInputState>(emptyK8sCredential);
+  const [error, setError] = useState<unknown>(null);
+  const [result, setResult] = useState<Credential | null>(null);
+  const rejected = rejectedCheck(error);
+  const valid = k8sCredentialValid(value);
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.targets.setK8sCredential({
+        path: { target: targetId },
+        headers: tenantHeaders(tenant),
+        body: k8sCredentialBody(value),
+      }),
+    invalidate: [machineKeys.target(tenant, targetId)],
+    onSuccess: (c) => {
+      setResult(c);
+      setValue((prev) => ({ ...prev, token: "", kubeconfig: "" }));
+      onSaved?.(c);
+    },
+  });
+
+  return (
+    <FieldGroup>
+      <K8sCredentialFields
+        rbac={rbac}
+        value={value}
+        onChange={setValue}
+        disabled={save.isPending}
+      />
       {rejected ? (
         <>
           <Alert variant="destructive">
@@ -221,6 +296,9 @@ export function K8sCheckResult({ check }: K8sCheckResultProps) {
 
 function K8sCheckStatus({ check }: K8sCheckResultProps) {
   const { t } = useTranslation("machines");
+  const missing = check.missing ?? [];
+  const storageClasses = check.storage_classes ?? [];
+  const runtimeClasses = check.runtime_classes ?? [];
   if (check.ok) {
     return (
       <Alert>
@@ -228,12 +306,12 @@ function K8sCheckStatus({ check }: K8sCheckResultProps) {
         <AlertTitle>{t("k8sApi.checkOk", { version: check.version ?? "" })}</AlertTitle>
         <AlertDescription>
           <div className="flex flex-wrap gap-1.5">
-            {check.storage_classes.map((s) => (
+            {storageClasses.map((s) => (
               <Badge key={s} variant="outline">
                 {s}
               </Badge>
             ))}
-            {check.runtime_classes.map((r) => (
+            {runtimeClasses.map((r) => (
               <Badge key={r} variant="secondary">
                 {r}
               </Badge>
@@ -248,14 +326,14 @@ function K8sCheckStatus({ check }: K8sCheckResultProps) {
       <CircleAlertIcon />
       <AlertTitle>
         {check.reachable
-          ? t("k8sApi.checkMissing", { count: check.missing.length })
+          ? t("k8sApi.checkMissing", { count: missing.length })
           : t("k8sApi.checkUnreachable")}
       </AlertTitle>
       <AlertDescription>
         {check.error ? <p className="break-all">{check.error}</p> : null}
-        {check.missing.length > 0 ? (
+        {missing.length > 0 ? (
           <ul aria-label={t("k8sApi.missing")} className="list-inside list-disc font-mono text-xs">
-            {check.missing.map((m) => (
+            {missing.map((m) => (
               <li key={m}>{m}</li>
             ))}
           </ul>

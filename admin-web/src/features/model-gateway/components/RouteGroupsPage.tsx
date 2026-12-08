@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
+  FlaskConicalIcon,
   PencilIcon,
   PlusIcon,
   RouteIcon,
@@ -33,15 +34,24 @@ import { Switch } from "~/components/ui/switch";
 import { toast } from "~/components/ui/toast";
 import {
   allGatewayProvidersQuery,
+  globalRouteHealthQuery,
   modelGatewayKeys,
   ROUTE_STRATEGIES,
   type RouteGroup,
   type RouteStrategy,
   routeGroupsPageQuery,
 } from "~/features/model-gateway/api";
+import { AutoGroupsAndDefaultsCard } from "~/features/model-gateway/components/AutoGroupsAndDefaultsCard";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
+import {
+  summarizeGroupHealth,
+  type SummaryStatus,
+} from "~/features/model-gateway/components/GatewayHealthOverviewPage";
+import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
+import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
 import { RouteGroupEditorSheet } from "~/features/model-gateway/components/RouteGroupEditorSheet";
+import { RoutingSectionTabs } from "~/features/model-gateway/components/RoutingSectionTabs";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -55,8 +65,12 @@ export function RouteGroupsPage({ tenant, cursor }: RouteGroupsPageProps) {
   const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("items.routeGroups")} />
+      <PageHeader
+        title={t("items.routeGroups")}
+        actions={<GatewaySettingsButton tenant={tenant} focusSection="protection" />}
+      />
       <ModelGatewayGate>
+        <RoutingSectionTabs tenant={tenant} active="groups" />
         <GatewayDisabledNotice tenant={tenant} />
         <RouteGroupsBoard tenant={tenant} cursor={cursor} />
       </ModelGatewayGate>
@@ -72,6 +86,13 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
 
   const query = useQuery(routeGroupsPageQuery(tenant, cursor));
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
+  const globalHealthQuery = useQuery(globalRouteHealthQuery(tenant));
+  const healthStatusByGroup = new Map<string, SummaryStatus>(
+    (globalHealthQuery.data?.items ?? []).map((it) => [
+      it.route_group_id,
+      summarizeGroupHealth(it.health).status,
+    ]),
+  );
   const pagination = useCursorPage(
     cursor,
     setCursor,
@@ -82,6 +103,7 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
 
   const [filter, setFilter] = useState("");
   const [editorTarget, setEditorTarget] = useState<"create" | RouteGroup | null>(null);
+  const [simOpen, setSimOpen] = useState(false);
 
   const providerNames = new Map((providersQuery.data ?? []).map((p) => [p.id, p.name]));
 
@@ -98,6 +120,7 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
 
   return (
     <div className="flex flex-col gap-4">
+      <AutoGroupsAndDefaultsCard tenant={tenant} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative min-w-56 flex-1 sm:max-w-sm">
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -108,10 +131,16 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
             placeholder={t("modelGateway:routeEditor.filterPlaceholder")}
           />
         </div>
-        <Button size="sm" onClick={() => setEditorTarget("create")}>
-          <PlusIcon data-icon="inline-start" />
-          {t("modelGateway:routeGroups.create")}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setSimOpen(true)}>
+            <FlaskConicalIcon data-icon="inline-start" />
+            {t("modelGateway:policies.simulator.simulateRouteBtn")}
+          </Button>
+          <Button size="sm" onClick={() => setEditorTarget("create")}>
+            <PlusIcon data-icon="inline-start" />
+            {t("modelGateway:routeGroups.create")}
+          </Button>
+        </div>
       </div>
 
       {query.isPending ? (
@@ -157,6 +186,7 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
               tenant={tenant}
               group={group}
               providerNames={providerNames}
+              healthStatus={healthStatusByGroup.get(group.id)}
               onEdit={() => setEditorTarget(group)}
             />
           ))}
@@ -191,6 +221,14 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
           onClose={() => setEditorTarget(null)}
         />
       ) : null}
+      {simOpen ? (
+        <PolicySimulatorSheet
+          canManage
+          projects={[]}
+          routeGroups={items}
+          onClose={() => setSimOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -199,10 +237,17 @@ type RouteGroupCardProps = {
   tenant: string;
   group: RouteGroup;
   providerNames: Map<string, string>;
+  healthStatus?: SummaryStatus;
   onEdit: () => void;
 };
 
-function RouteGroupCard({ tenant, group: g, providerNames, onEdit }: RouteGroupCardProps) {
+function RouteGroupCard({
+  tenant,
+  group: g,
+  providerNames,
+  healthStatus,
+  onEdit,
+}: RouteGroupCardProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const [strategyOpen, setStrategyOpen] = useState(false);
@@ -302,6 +347,29 @@ function RouteGroupCard({ tenant, group: g, providerNames, onEdit }: RouteGroupC
               {g.model_slug}
             </span>
             <StatusBadge kind="routeGroup" status={g.status} />
+            {g.status === "published" && healthStatus && healthStatus !== "unknown" ? (
+              <span
+                title={t(`modelGateway:healthOverview.status.${healthStatus}`)}
+                aria-label={t(`modelGateway:healthOverview.status.${healthStatus}`)}
+                className={cn(
+                  "inline-block size-2 rounded-full",
+                  healthStatus === "healthy"
+                    ? "bg-success"
+                    : healthStatus === "degraded"
+                      ? "bg-warning"
+                      : "bg-destructive",
+                )}
+              />
+            ) : null}
+            {g.managed_mode === "auto" ? (
+              <Badge
+                variant="secondary"
+                title={t("modelGateway:autoGroups.badgeTitle")}
+                className="text-[11px] font-normal"
+              >
+                {t("modelGateway:autoGroups.badge")}
+              </Badge>
+            ) : null}
             {hasDirtyDraft ? (
               <Badge
                 variant="outline"

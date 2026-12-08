@@ -641,33 +641,35 @@ type LifecyclePolicy struct {
 }
 
 type LlmAttempt struct {
-	AttemptID      string
-	TenantID       string
-	RequestID      string
-	AttemptNo      int32
-	ProjectID      string
-	UserID         string
-	InstanceID     string
-	CallerKind     string
-	TargetScope    string
-	RouteGroupID   string
-	RevisionID     string
-	ProviderID     string
-	AccountID      string
-	RequestedModel string
-	Status         string
-	ErrorClass     pgtype.Text
-	StatusCode     pgtype.Int4
-	Wrote          bool
-	FirstByteMs    pgtype.Int8
-	LatencyMs      pgtype.Int8
-	StartedAt      pgtype.Timestamptz
-	FinishedAt     pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
-	VirtualKeyID   pgtype.Text
-	BackendTraceID pgtype.Text
-	Continuation   bool
+	AttemptID          string
+	TenantID           string
+	RequestID          string
+	AttemptNo          int32
+	ProjectID          string
+	UserID             string
+	InstanceID         string
+	CallerKind         string
+	TargetScope        string
+	RouteGroupID       string
+	RevisionID         string
+	ProviderID         string
+	AccountID          string
+	RequestedModel     string
+	Status             string
+	ErrorClass         pgtype.Text
+	StatusCode         pgtype.Int4
+	Wrote              bool
+	FirstByteMs        pgtype.Int8
+	LatencyMs          pgtype.Int8
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	VirtualKeyID       pgtype.Text
+	BackendTraceID     pgtype.Text
+	Continuation       bool
+	MatchedPolicyIds   []string
+	ContentRouteSource string
 }
 
 type LlmAttemptUsageEvent struct {
@@ -887,6 +889,7 @@ type ModelCatalogEntry struct {
 	UpdatedAt       pgtype.Timestamptz
 	DisabledReason  string
 	DisabledAt      pgtype.Timestamptz
+	PriceSource     string
 }
 
 type ModelContinuationBinding struct {
@@ -1045,6 +1048,8 @@ type ModelGatewayProvider struct {
 	ModelsUrl                 string
 	AuthHeader                string
 	FetchModels               bool
+	PriceRate                 pgtype.Numeric
+	CountFree                 bool
 }
 
 type ModelProvider struct {
@@ -1091,6 +1096,9 @@ type ModelRouteGroup struct {
 	PatienceSec           int32
 	ManualMemberRef       string
 	PublishedDraftVersion pgtype.Int8
+	ManagedMode           string
+	AutoModelKey          string
+	PiiMaskingOverride    string
 }
 
 type ModelRouteMember struct {
@@ -1124,25 +1132,29 @@ type ModelRouteRevision struct {
 }
 
 type ModelVirtualKey struct {
-	ID            string
-	TenantID      string
-	UserID        string
-	ProjectID     string
-	InstanceID    pgtype.Text
-	Name          string
-	RouteGroupIds []string
-	ModelPatterns []string
-	SecretHash    string
-	Last4         string
-	ExpiresAt     pgtype.Timestamptz
-	RevokedAt     pgtype.Timestamptz
-	RevokedReason pgtype.Text
-	RevokedBy     pgtype.Text
-	RotatedAt     pgtype.Timestamptz
-	LastUsedAt    pgtype.Timestamptz
-	CreatedBy     pgtype.Text
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	ID                string
+	TenantID          string
+	UserID            string
+	ProjectID         string
+	InstanceID        pgtype.Text
+	Name              string
+	RouteGroupIds     []string
+	ModelPatterns     []string
+	SecretHash        string
+	Last4             string
+	ExpiresAt         pgtype.Timestamptz
+	RevokedAt         pgtype.Timestamptz
+	RevokedReason     pgtype.Text
+	RevokedBy         pgtype.Text
+	RotatedAt         pgtype.Timestamptz
+	LastUsedAt        pgtype.Timestamptz
+	CreatedBy         pgtype.Text
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	BudgetUsdDaily    pgtype.Numeric
+	BudgetUsdMonthly  pgtype.Numeric
+	BudgetTokensDaily pgtype.Int8
+	MaxConcurrency    pgtype.Int4
 }
 
 type ModelVirtualKeyEvent struct {
@@ -1311,6 +1323,17 @@ type Project struct {
 	MemberImageChoice      bool
 	StandardImageChoice    bool
 	ModelKeyIssuers        string
+	ModelGatewayDefaults   []byte
+}
+
+type ProjectLlmBudget struct {
+	ProjectID         string
+	TenantID          string
+	BudgetUsdDaily    pgtype.Numeric
+	BudgetUsdMonthly  pgtype.Numeric
+	BudgetTokensDaily pgtype.Int8
+	UpdatedBy         pgtype.Text
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type ProjectMember struct {
@@ -1676,6 +1699,21 @@ type TargetPoolGrant struct {
 	CreatedBy pgtype.Text
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type TargetProbeBucket struct {
+	TenantID    string
+	WindowStart pgtype.Timestamptz
+	UsedCount   int32
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type TargetProbeLease struct {
+	ID        string
+	TenantID  string
+	ExpiresAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
 }
 
 type TargetProjectAssignment struct {

@@ -1,18 +1,12 @@
 package e2b
 
 import (
-	"cmp"
 	"context"
-	"net/http"
-	"net/url"
 
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire"
 )
-
-const pinScript = `if [ "$#" -gt 0 ] && ! grep -q ' # opengent-platform$' /etc/hosts 2>/dev/null; then
-  for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done >>/etc/hosts || exit 1
-fi`
 
 var _ sandbox.TunnelEgressReapplier = (*Driver)(nil)
 
@@ -21,7 +15,8 @@ func (d *Driver) ReapplyTunnelEgress(ctx context.Context, t sandbox.Target, inst
 	if t.Hosting != provider.HostingSaaS {
 		return sandbox.ErrEgressReapplyUnsupported
 	}
-	s, err := d.find(ctx, t, inst.ID)
+	w := d.wire()
+	s, err := w.Find(ctx, t, inst.ID)
 	if err != nil {
 		return err
 	}
@@ -31,20 +26,19 @@ func (d *Driver) ReapplyTunnelEgress(ctx context.Context, t sandbox.Target, inst
 	if len(platform) == 0 {
 		platform = d.Allow
 	}
-	eg, err := d.platformEgress(ctx, platform)
+	eg, err := w.PlatformEgress(ctx, platform)
 	if err != nil {
 		return err
 	}
 	// connect 对运行中的沙箱只延长剩余时长，返回 envd 令牌。
-	var sess session
-	if err := d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.SandboxID)+"/connect", map[string]any{"timeout": d.ttlSeconds()}, &sess); err != nil {
+	sess, err := w.Connect(ctx, t, s.SandboxID)
+	if err != nil {
 		return err
 	}
-	sess.SandboxID = cmp.Or(sess.SandboxID, s.SandboxID)
-	if len(eg.pins) > 0 {
-		if err := d.runScript(ctx, t, sess, pinScript, map[string]string{}, eg.pins); err != nil {
+	if len(eg.Pins) > 0 {
+		if err := w.RunScript(ctx, t, sess, e2bwire.PinScript, map[string]string{}, eg.Pins, e2bwire.RouteHeader); err != nil {
 			return err
 		}
 	}
-	return d.updateNetwork(ctx, t, sess.SandboxID, eg.allow, nil)
+	return d.updateNetwork(ctx, t, sess.SandboxID, eg.Allow, nil)
 }

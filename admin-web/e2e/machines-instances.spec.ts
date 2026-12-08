@@ -9,10 +9,9 @@ test.describe("machines", () => {
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("button", { name: /SSH/ })).toBeEnabled();
-    await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByLabel("名称").fill("edge");
+    await dialog.getByRole("button", { name: "高级选项" }).click();
     await dialog.getByLabel("标签").fill("zone=sh-a");
-    await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByRole("button", { name: "指定项目" }).click();
     await expect(dialog.getByRole("button", { name: "创建并生成安装命令" })).toBeDisabled();
     await dialog.getByRole("checkbox", { name: "Web" }).click();
@@ -34,9 +33,7 @@ test.describe("machines", () => {
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /Kubernetes/ }).click();
-    await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByLabel("名称").fill("prod");
-    await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByRole("button", { name: "创建并生成安装命令" }).click();
 
     const command = dialog.getByLabel("安装命令");
@@ -56,7 +53,7 @@ test.describe("machines", () => {
     await expect(page.getByRole("button", { name: "添加节点" })).toHaveCount(0);
   });
 
-  test("connects a Kubernetes cluster through the API and lists missing permissions", async ({
+  test("connects a Kubernetes cluster through the API in a single screen and lists missing permissions", async ({
     page,
   }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
@@ -65,33 +62,35 @@ test.describe("machines", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /Kubernetes/ }).click();
     await dialog.getByRole("button", { name: "API 直连（填写凭据）" }).click();
-    await dialog.getByRole("button", { name: "下一步" }).click();
-    await dialog.getByLabel("名称").fill("direct");
-    await dialog.getByRole("button", { name: "下一步" }).click();
-    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
 
     await expect(dialog.getByLabel("最小权限 RBAC 清单")).toHaveValue(/opengent-platform/);
+    await dialog.getByLabel("名称").fill("direct");
     await dialog.getByLabel("API Server 地址").fill("https://203.0.113.10:6443");
     await dialog.getByLabel("CA 证书（PEM）").fill("-----BEGIN CERTIFICATE-----");
-    await dialog.getByLabel("ServiceAccount Token").fill("sa-token-9xYz");
-    await dialog.getByRole("button", { name: "保存并校验" }).click();
+    await dialog.getByLabel("ServiceAccount Token").fill("missing-token-0000");
+    await dialog.getByRole("button", { name: "仅测试" }).click();
     await expect(dialog.getByText("缺少 1 项权限")).toBeVisible();
     await expect(dialog.getByRole("list", { name: "缺少的权限" })).toContainText(
       "create daemonsets.apps in opengent-system",
     );
-    expect(state.targets.find((x) => x.id === "tgt_direct")?.access_mode).toBe("api");
-    expect(
-      state.writes.find((w) => w.key === "PUT /targets/tgt_direct/k8s-credential")?.body,
-    ).toMatchObject({
-      kind: "token",
-      api_server: "https://203.0.113.10:6443",
-    });
-    await dialog.getByRole("button", { name: "稍后完成" }).click();
+    expect(state.targets.find((x) => x.id === "tgt_direct")).toBeUndefined();
 
-    await page.goto("./t/acme/targets/tgt_direct");
+    await dialog.getByLabel("ServiceAccount Token").fill("sa-token-9xYz");
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
+    await expect(page).toHaveURL(/\/t\/acme\/targets\/tgt_direct$/);
+    expect(state.targets.find((x) => x.id === "tgt_direct")?.access_mode).toBe("api");
+    expect(state.writes.find((w) => w.key === "POST /targets")?.body).toMatchObject({
+      name: "direct",
+      type: "kubernetes",
+      access_mode: "api",
+      k8s_credential_meta: {
+        kind: "token",
+        api_server: "https://203.0.113.10:6443",
+      },
+    });
+
     await expect(page.getByText("••••9xYz")).toBeVisible();
     await expect(page.getByRole("button", { name: "生成安装命令" })).toHaveCount(0);
-    await page.getByRole("button", { name: "重新校验" }).click();
     await expect(page.getByText("校验通过（v1.31.2）")).toBeVisible();
     await expect(page.getByText("自定义镜像的实例无法在该集群启动")).toBeVisible();
     await expect(page.getByText(/重新获取 RBAC 清单并在集群中执行/)).toBeVisible();
@@ -108,20 +107,26 @@ test.describe("machines", () => {
     expect(state.k8sCredentials["tgt_direct"]?.token_last4).toBe("9xYz");
   });
 
-  test("connects a sandbox platform and checks its API key", async ({ page }) => {
+  test("connects a sandbox platform in one screen and checks its API key", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/targets");
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();
     await dialog.getByRole("button", { name: "OpenSandbox", exact: true }).click();
-    await expect(dialog.getByRole("button", { name: "下一步" })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "测试并保存" })).toBeDisabled();
     await dialog.getByLabel("平台 API 地址").fill("http://10.0.0.5:8090");
-    await dialog.getByLabel("并发限额").fill("3");
-    await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByLabel("名称").fill("osb");
-    await dialog.getByRole("button", { name: "下一步" }).click();
-    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
+    await dialog.getByRole("button", { name: "高级选项" }).click();
+    await dialog.getByLabel("并发限额").fill("3");
+    await dialog.getByLabel("API Key").fill("bad-key-1111");
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
+    await expect(dialog.getByText("API Key 被拒绝")).toBeVisible();
+    expect(state.targets.find((x) => x.id === "tgt_osb")).toBeUndefined();
+
+    await dialog.getByLabel("API Key").fill("good-key");
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
+    await expect(page).toHaveURL(/targets\/tgt_osb/);
     expect(state.writes.find((w) => w.key === "POST /targets")?.body).toMatchObject({
       type: "sandbox",
       sandbox: {
@@ -130,17 +135,9 @@ test.describe("machines", () => {
         endpoint: "http://10.0.0.5:8090",
         max_concurrency: 3,
       },
+      sandbox_credential_last4: "-key",
     });
 
-    await dialog.getByLabel("API Key").fill("bad-key-1111");
-    await dialog.getByRole("button", { name: "保存并校验" }).click();
-    await expect(dialog.getByText("API Key 被拒绝")).toBeVisible();
-    await dialog.getByLabel("API Key").fill("good-key");
-    await dialog.getByRole("button", { name: "保存并校验" }).click();
-    await expect(dialog.getByText("校验通过")).toBeVisible();
-    await dialog.getByRole("button", { name: "查看机器" }).click();
-
-    await expect(page).toHaveURL(/targets\/tgt_osb/);
     await expect(page.getByText("http://10.0.0.5:8090")).toBeVisible();
     await expect(page.getByText("0 / 3")).toBeVisible();
     await expect(page.getByText("••••-key")).toBeVisible();
@@ -160,40 +157,130 @@ test.describe("machines", () => {
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();
-    await dialog.getByRole("button", { name: "E2B 兼容", exact: true }).click();
+    await dialog.getByRole("button", { name: "E2B 自托管", exact: true }).click();
+    await expect(dialog.getByLabel("名称")).toHaveValue("e2b");
     await dialog.getByLabel("平台 API 地址").fill("http://e2b.example.com:3000");
     await expect(
-      dialog.getByText("E2B 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。"),
+      dialog.getByText(
+        "E2B / CubeSandbox / SPACE 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。",
+      ),
     ).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "下一步" })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "测试并保存" })).toBeDisabled();
     await dialog.getByLabel("平台 API 地址").fill("http://192.168.31.234:3000");
-    await dialog.getByLabel("沙箱流量地址").fill("http://192.168.31.234:3002");
-    await dialog.getByLabel("并发限额").fill("4");
-    await dialog.getByRole("button", { name: "下一步" }).click();
+    await expect(dialog.getByLabel("沙箱流量地址")).toHaveValue("http://192.168.31.234:3002");
     await dialog.getByLabel("名称").fill("embed");
-    await dialog.getByRole("button", { name: "下一步" }).click();
-    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
+    await dialog.getByLabel("API Key").fill("good-key");
+    await dialog.getByRole("button", { name: "仅测试" }).click();
+    await expect(dialog.getByText("平台 API 检查通过")).toBeVisible();
+    await expect(dialog.getByText("沙箱流量地址将在首次启动实例时验证。")).toBeVisible();
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
+
+    await expect(page).toHaveURL(/targets\/tgt_embed/);
     expect(state.writes.find((w) => w.key === "POST /targets")?.body).toMatchObject({
       type: "sandbox",
       sandbox: {
         driver: "e2b",
         endpoint: "http://192.168.31.234:3000",
         sandbox_url: "http://192.168.31.234:3002",
-        max_concurrency: 4,
+        max_concurrency: 5,
       },
     });
-    await dialog.getByLabel("API Key").fill("good-key");
-    await dialog.getByRole("button", { name: "保存并校验" }).click();
-    await expect(dialog.getByText("校验通过")).toBeVisible();
-    await dialog.getByRole("button", { name: "查看机器" }).click();
-
-    await expect(page).toHaveURL(/targets\/tgt_embed/);
     await expect(page.getByText("http://192.168.31.234:3002")).toBeVisible();
     const template = page
       .getByRole("listitem")
       .filter({ hasText: "registry.example.com/opengent/runtime:1.0.0" });
     await expect(template.getByText("2 vCPU · 4096 MiB")).toBeVisible();
     await expect(template.getByText("就绪", { exact: true })).toBeVisible();
+  });
+
+  test("connects a CubeSandbox platform with one URL and API key and shows custom image support", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/targets");
+    await page.getByRole("button", { name: "接入机器" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /沙箱平台/ }).click();
+    await dialog.getByRole("button", { name: "CubeSandbox", exact: true }).click();
+    await expect(dialog.getByLabel("平台 API 地址")).toHaveAttribute(
+      "placeholder",
+      "http://10.0.0.5:80",
+    );
+    await dialog.getByLabel("平台 API 地址").fill("http://cube.example.com:80");
+    await expect(
+      dialog.getByText(
+        "E2B / CubeSandbox / SPACE 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。",
+      ),
+    ).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "测试并保存" })).toBeDisabled();
+    await dialog.getByLabel("平台 API 地址").fill("http://10.0.0.12:80");
+    await expect(dialog.getByText("沙箱流量使用此地址")).toBeVisible();
+    await dialog.getByLabel("名称").fill("cube");
+    await dialog.getByLabel("API Key").fill("good-key");
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
+
+    await expect(page).toHaveURL(/targets\/tgt_cube/);
+    expect(state.writes.find((w) => w.key === "POST /targets")?.body).toMatchObject({
+      type: "sandbox",
+      sandbox: {
+        driver: "cubesandbox",
+        hosting: "self-hosted",
+        endpoint: "http://10.0.0.12:80",
+        sandbox_url: "http://10.0.0.12:80",
+        max_concurrency: 5,
+      },
+    });
+    await expect(page.getByText("CubeSandbox", { exact: true })).toBeVisible();
+    await expect(page.getByText("http://10.0.0.12:80").first()).toBeVisible();
+    await expect(page.getByText(/registryUsername \/ registryPassword/)).toBeVisible();
+    await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toBeChecked();
+    await expect(page.getByRole("button", { name: "平台原生" })).toBeDisabled();
+    await expect(page.getByText("该沙箱驱动不能下发原生网络策略，只能经平台出站。")).toBeVisible();
+    const template = page
+      .getByRole("listitem")
+      .filter({ hasText: "registry.example.com/opengent/runtime:1.0.0" });
+    await expect(template.getByText("就绪", { exact: true })).toBeVisible();
+  });
+
+  test("connects a Perplexity SPACE platform and explains unsupported custom images", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/targets");
+    await page.getByRole("button", { name: "接入机器" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /沙箱平台/ }).click();
+    await dialog.getByRole("button", { name: "Perplexity SPACE", exact: true }).click();
+    await expect(dialog.getByText(/Perplexity SPACE 不支持私有仓库自定义镜像/)).toBeVisible();
+    await expect(dialog.getByLabel("沙箱流量地址")).toHaveAttribute(
+      "placeholder",
+      "http://10.0.0.5:8090",
+    );
+    await dialog.getByLabel("平台 API 地址").fill("http://10.0.0.15:8080");
+    await expect(dialog.getByLabel("沙箱流量地址")).toHaveValue("http://10.0.0.15:8090");
+    await dialog.getByLabel("名称").fill("space-k8s");
+    await dialog.getByLabel("API Key").fill("good-key");
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
+
+    await expect(page).toHaveURL(/targets\/tgt_space-k8s/);
+    expect(state.writes.find((w) => w.key === "POST /targets")?.body).toMatchObject({
+      type: "sandbox",
+      sandbox: {
+        driver: "space",
+        hosting: "self-hosted",
+        endpoint: "http://10.0.0.15:8080",
+        sandbox_url: "http://10.0.0.15:8090",
+        max_concurrency: 5,
+      },
+    });
+    await expect(page.getByText("Perplexity SPACE", { exact: true })).toBeVisible();
+    await expect(page.getByText("http://10.0.0.15:8090")).toBeVisible();
+    await expect(page.getByText("不支持", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Perplexity SPACE 不支持私有仓库认证/)).toBeVisible();
+    await expect(page.getByText("目标设置", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "平台原生" })).toBeDisabled();
+    await expect(page.getByText("该沙箱驱动不能下发原生网络策略，只能经平台出站。")).toBeVisible();
   });
 
   test("switches an E2B target to platform-native egress after reviewing the losses", async ({
@@ -204,17 +291,11 @@ test.describe("machines", () => {
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();
-    await dialog.getByRole("button", { name: "E2B 兼容", exact: true }).click();
+    await dialog.getByRole("button", { name: "E2B 自托管", exact: true }).click();
     await dialog.getByLabel("平台 API 地址").fill("http://192.168.31.234:3000");
-    await dialog.getByLabel("并发限额").fill("2");
-    await dialog.getByRole("button", { name: "下一步" }).click();
     await dialog.getByLabel("名称").fill("native");
-    await dialog.getByRole("button", { name: "下一步" }).click();
-    await dialog.getByRole("button", { name: "创建并填写凭据" }).click();
     await dialog.getByLabel("API Key").fill("good-key");
-    await dialog.getByRole("button", { name: "保存并校验" }).click();
-    await expect(dialog.getByText("校验通过")).toBeVisible();
-    await dialog.getByRole("button", { name: "查看机器" }).click();
+    await dialog.getByRole("button", { name: "测试并保存" }).click();
     await expect(page).toHaveURL(/targets\/tgt_native/);
 
     await expect(page.getByRole("button", { name: "经平台" })).toHaveAttribute(

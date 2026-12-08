@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -63,13 +66,84 @@ type TargetService struct {
 	lookupHost     func(ctx context.Context, host string) ([]netip.Addr, error)
 	egress         EgressTranslator
 	sessionWindow  time.Duration
+	probeMu        sync.Mutex
+	probeBudget    TargetProbeBudget
+}
+
+func (s *TargetService) SetProbeBudget(b TargetProbeBudget) {
+	s.probeMu.Lock()
+	s.probeBudget = b
+	s.probeMu.Unlock()
+}
+
+func (s *TargetService) SetProbeLimiter(l ProbeLimiter) {
+	s.probeMu.Lock()
+	if l == nil {
+		s.probeBudget = defaultTargetProbeBudget(s.clock)
+	} else {
+		s.probeBudget = newMemoryTargetProbeBudget(l, targetProbeMaxConcurrent)
+	}
+	s.probeMu.Unlock()
+}
+
+// acquireProbeSlot 对租户级的预检与凭据探测统一施加频率与并发预算（生产环境经 PGTargetProbeBudget 多副本共享）。
+func (s *TargetService) acquireProbeSlot(ctx context.Context, tenantID string) (func(), error) {
+	s.probeMu.Lock()
+	if s.probeBudget == nil {
+		s.probeBudget = defaultTargetProbeBudget(s.clock)
+	}
+	budget := s.probeBudget
+	s.probeMu.Unlock()
+	return budget.Acquire(ctx, tenantID)
+}
+
+func (s *TargetService) runSandboxProbe(ctx context.Context, tenantID string, cfg sqlc.TargetSandboxConfig, apiKey string) (provider.SandboxCheck, error) {
+	release, err := s.acquireProbeSlot(ctx, tenantID)
+	if err != nil {
+		return provider.SandboxCheck{}, err
+	}
+	defer release()
+	return s.checkSandbox(ctx, cfg, apiKey), nil
+}
+
+func (s *TargetService) runK8sProbe(ctx context.Context, tenantID string, parsed *k8s.Parsed) (k8s.CheckResult, error) {
+	release, err := s.acquireProbeSlot(ctx, tenantID)
+	if err != nil {
+		return k8s.CheckResult{}, err
+	}
+	defer release()
+	return s.checkK8s(ctx, parsed), nil
+}
+
+// recordProbeAudit 使用脱离客户端取消的有界上下文落盘探测审计，防止探测发出后客户端断连导致漏审。
+func (s *TargetService) recordProbeAudit(ctx context.Context, entry audit.Entry) error {
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return s.manage(auditCtx, func(q *sqlc.Queries, _ tenantScope) error {
+		return s.audit.Record(auditCtx, q, entry)
+	})
+}
+
+// sanitizeAuditURL 剥离可能携带凭据的用户信息、查询参数与片段，仅保留 scheme://host/path 记入审计。
+func sanitizeAuditURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
 }
 
 func NewTargetService(s Store, rec *audit.Recorder, c clock.Clock, install InstallInfo, queue *lifecycle.Queue) *TargetService {
 	if install.RegistrationTTL <= 0 {
 		install.RegistrationTTL = 24 * time.Hour
 	}
-	return &TargetService{store: s, audit: rec, clock: c, install: install, queue: queue}
+	return &TargetService{
+		store: s, audit: rec, clock: c, install: install, queue: queue,
+		probeBudget: defaultTargetProbeBudget(c),
+	}
 }
 
 func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget) (*TargetView, error) {
@@ -269,13 +343,59 @@ func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, 
 	return out, nil
 }
 
+type TargetVisibilityInput struct {
+	Mode       string
+	ProjectIDs []string
+}
+
+type SandboxCheckFailedError struct {
+	Field   string
+	Message string
+	Check   provider.SandboxCheck
+}
+
+func (e *SandboxCheckFailedError) FieldName() string {
+	return cmp.Or(e.Field, "sandbox_credential")
+}
+
+func (e *SandboxCheckFailedError) Error() string {
+	return cmp.Or(e.Message, "sandbox connection check failed")
+}
+
+func (e *SandboxCheckFailedError) Unwrap() error {
+	return errs.New(errs.CodeInvalidArgument, e.Error()).
+		WithDetails(map[string]any{"field": e.FieldName(), "check": e.Check})
+}
+
+type K8sCheckFailedError struct {
+	Field   string
+	Message string
+	Check   k8s.CheckResult
+}
+
+func (e *K8sCheckFailedError) FieldName() string {
+	return cmp.Or(e.Field, "k8s_credential")
+}
+
+func (e *K8sCheckFailedError) Error() string {
+	return cmp.Or(e.Message, "kubernetes credential check failed")
+}
+
+func (e *K8sCheckFailedError) Unwrap() error {
+	return errs.New(errs.CodeInvalidArgument, e.Error()).
+		WithDetails(map[string]any{"field": e.FieldName(), "check": e.Check})
+}
+
 type CreateTargetInput struct {
-	Name            string
-	Type            string
-	MinSandboxLevel string
-	Labels          map[string]string
-	AccessMode      string
-	Sandbox         *domain.SandboxTarget
+	Name              string
+	Type              string
+	MinSandboxLevel   string
+	Labels            map[string]string
+	AccessMode        string
+	Sandbox           *domain.SandboxTarget
+	Visibility        *TargetVisibilityInput
+	SandboxCredential *string
+	K8sCredential     *K8sCredentialInput
 }
 
 func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*TargetView, error) {
@@ -297,7 +417,9 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 	if in.AccessMode != AccessModeAgent && (in.AccessMode != AccessModeAPI || in.Type != "kubernetes") {
 		return nil, invalidArgument("access_mode", errors.New("access_mode must be agent, or api for kubernetes targets"))
 	}
+	isPool := false
 	if sc, ok := tenant.FromContext(ctx); ok && sc.TenantID == ids.PoolTenant {
+		isPool = true
 		if err := domain.ValidatePoolTarget(in.Type, in.AccessMode); err != nil {
 			return nil, invalidArgument("type", err)
 		}
@@ -311,6 +433,38 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 	case in.Sandbox != nil:
 		return nil, invalidArgument("sandbox", errors.New("sandbox configuration is only for sandbox targets"))
 	}
+	var visMode string
+	var visProjects []string
+	if in.Visibility != nil {
+		if isPool {
+			return nil, invalidArgument("visibility", errors.New("visibility is not supported for platform pool targets"))
+		}
+		visMode = in.Visibility.Mode
+		visProjects = dedupe(in.Visibility.ProjectIDs)
+		if err := domain.ValidateVisibility(visMode, visProjects); err != nil {
+			return nil, invalidArgument("visibility", err)
+		}
+	}
+	if in.SandboxCredential != nil {
+		if in.Type != "sandbox" {
+			return nil, invalidArgument("sandbox_credential", errors.New("sandbox_credential is only for sandbox targets"))
+		}
+		if s.box == nil || !s.box.Configured() {
+			return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
+		}
+		if strings.TrimSpace(*in.SandboxCredential) == "" || len(*in.SandboxCredential) > 4096 {
+			return nil, invalidArgument("sandbox_credential.api_key", errors.New("api_key is required"))
+		}
+	}
+	var parsedK8s *k8s.Parsed
+	if in.K8sCredential != nil {
+		if in.Type != "kubernetes" || in.AccessMode != AccessModeAPI {
+			return nil, invalidArgument("k8s_credential", errors.New("k8s_credential is only for kubernetes API targets"))
+		}
+		if s.box == nil || !s.box.Configured() {
+			return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
+		}
+	}
 	name, err := domain.NormalizeName(in.Name)
 	if err != nil {
 		return nil, invalidArgument("name", err)
@@ -319,8 +473,111 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 	if err != nil {
 		return nil, err
 	}
+
+	// 若携带初始凭据，先鉴权并校验策略/重名，再在事务外完成网络探测，未通过直接失败、不留脏目标。
+	var (
+		rawSandboxCheck provider.SandboxCheck
+		effSandboxCheck provider.SandboxCheck
+		k8sCheck        k8s.CheckResult
+	)
+	if in.SandboxCredential != nil {
+		var synthCfg sqlc.TargetSandboxConfig
+		var tenantID string
+		if err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+			exists, err := q.TargetNameExists(ctx, sqlc.TargetNameExistsParams{TenantID: sc.tenantID, Name: name})
+			if err != nil {
+				return err
+			}
+			if exists {
+				return errs.New(errs.CodeConflict, "a target with this name already exists").WithDetails(map[string]any{"field": "name"})
+			}
+			if err := s.verifySandboxCreationPolicy(ctx, q, sc, *in.Sandbox); err != nil {
+				return err
+			}
+			if visMode == "projects" {
+				if err := verifyProjectsBelongToTenant(ctx, q, sc.tenantID, visProjects); err != nil {
+					return err
+				}
+			}
+			synthCfg, err = syntheticSandboxConfig(sc.tenantID, *in.Sandbox)
+			if err != nil {
+				return err
+			}
+			tenantID = sc.tenantID
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		rawSandboxCheck, err = s.runSandboxProbe(ctx, tenantID, synthCfg, *in.SandboxCredential)
+		if err != nil {
+			return nil, err
+		}
+		effSandboxCheck = s.effectiveCheck(synthCfg, rawSandboxCheck)
+		if !effSandboxCheck.OK() {
+			if auditErr := s.recordProbeAudit(ctx, audit.Entry{
+				Action: "createTarget", ResourceType: "target",
+				Params: map[string]any{
+					"name": name, "type": in.Type, "driver": in.Sandbox.Driver, "hosting": in.Sandbox.Hosting,
+					"endpoint": sanitizeAuditURL(in.Sandbox.Endpoint), "check_ok": false, "created": false,
+				},
+			}); auditErr != nil {
+				s.log().WarnContext(ctx, "record failed target probe audit", "type", in.Type, "error", auditErr)
+			}
+			return nil, &SandboxCheckFailedError{Check: effSandboxCheck}
+		}
+	} else if in.K8sCredential != nil {
+		var tenantID string
+		if err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+			exists, err := q.TargetNameExists(ctx, sqlc.TargetNameExistsParams{TenantID: sc.tenantID, Name: name})
+			if err != nil {
+				return err
+			}
+			if exists {
+				return errs.New(errs.CodeConflict, "a target with this name already exists").WithDetails(map[string]any{"field": "name"})
+			}
+			if visMode == "projects" {
+				if err := verifyProjectsBelongToTenant(ctx, q, sc.tenantID, visProjects); err != nil {
+					return err
+				}
+			}
+			tenantID = sc.tenantID
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		parsedK8s, err = parseK8sCredentialInput(*in.K8sCredential, s.install.Development)
+		if err != nil {
+			return nil, err
+		}
+		k8sCheck, err = s.runK8sProbe(ctx, tenantID, parsedK8s)
+		if err != nil {
+			return nil, err
+		}
+		if !k8sCheck.OK() {
+			if auditErr := s.recordProbeAudit(ctx, audit.Entry{
+				Action: "createTarget", ResourceType: "target",
+				Params: map[string]any{
+					"name": name, "type": in.Type, "access_mode": in.AccessMode,
+					"k8s_kind": in.K8sCredential.Kind, "k8s_api_server": sanitizeAuditURL(parsedK8s.APIServer),
+					"check_ok": false, "created": false,
+				},
+			}); auditErr != nil {
+				s.log().WarnContext(ctx, "record failed target probe audit", "type", in.Type, "error", auditErr)
+			}
+			return nil, &K8sCheckFailedError{Check: k8sCheck}
+		}
+	}
+
 	var out *TargetView
+	var prepareTemplate bool
+	var createdTargetID string
+	var pendingMails []pendingMail
 	err = s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
+		if visMode == "projects" {
+			if err := verifyProjectsBelongToTenant(ctx, q, sc.tenantID, visProjects); err != nil {
+				return err
+			}
+		}
 		t, err := q.CreateTarget(ctx, sqlc.CreateTargetParams{
 			ID: ids.New(ids.Target), TenantID: sc.tenantID, Name: name, Type: in.Type,
 			MinSandboxLevel: in.MinSandboxLevel, Labels: labels, CreatedBy: text(sc.userID), AccessMode: in.AccessMode,
@@ -329,14 +586,69 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 			return conflictOr(err, "a target with this name already exists", "name")
 		}
 		params := map[string]any{"name": name, "type": in.Type, "access_mode": in.AccessMode}
+		if visMode == "projects" {
+			if err := q.SetTargetVisibility(ctx, sqlc.SetTargetVisibilityParams{TenantID: sc.tenantID, ID: t.ID, Visibility: visMode}); err != nil {
+				return err
+			}
+			for _, pid := range visProjects {
+				if err := q.AddTargetAssignment(ctx, sqlc.AddTargetAssignmentParams{TargetID: t.ID, ProjectID: pid, TenantID: sc.tenantID}); err != nil {
+					return err
+				}
+			}
+			t.Visibility = visMode
+			params["visibility"], params["project_ids"] = visMode, visProjects
+		}
 		if in.Sandbox != nil {
 			if err := s.createSandboxConfig(ctx, q, sc, t.ID, *in.Sandbox); err != nil {
 				return err
 			}
-			params["driver"], params["hosting"], params["endpoint"] = in.Sandbox.Driver, in.Sandbox.Hosting, in.Sandbox.Endpoint
+			params["driver"], params["hosting"], params["endpoint"] = in.Sandbox.Driver, in.Sandbox.Hosting, sanitizeAuditURL(in.Sandbox.Endpoint)
 			params["region"], params["data_processor"] = in.Sandbox.Region, in.Sandbox.DataProcessor
 			params["platform_entry"] = cmp.Or(in.Sandbox.PlatformEntry, domain.PlatformEntryDirect)
 			params["platform_entry_migration"] = cmp.Or(in.Sandbox.PlatformEntryMigration, domain.PlatformEntryKeepUntilRebuild)
+			if in.SandboxCredential != nil {
+				enc, err := s.box.Seal([]byte(*in.SandboxCredential), sandboxCredentialPurpose(sc.tenantID, t.ID))
+				if err != nil {
+					return err
+				}
+				rawJSON, _ := json.Marshal(rawSandboxCheck)
+				if _, err := q.SetTargetSandboxCredential(ctx, sqlc.SetTargetSandboxCredentialParams{
+					TenantID: sc.tenantID, TargetID: t.ID, CredentialEnc: enc, KeyLast4: secret.Last4(*in.SandboxCredential),
+					CheckResult: rawJSON, CheckedAt: ts(effSandboxCheck.CheckedAt), Healthy: effSandboxCheck.OK(),
+				}); err != nil {
+					return err
+				}
+				params["credential_saved"], params["check_ok"] = true, effSandboxCheck.OK()
+				prepareTemplate, createdTargetID = effSandboxCheck.OK(), t.ID
+			}
+		}
+		if in.K8sCredential != nil {
+			rawCred, err := json.Marshal(*in.K8sCredential)
+			if err != nil {
+				return err
+			}
+			defer clear(rawCred)
+			enc, err := s.box.Seal(rawCred, k8sCredentialPurpose(sc.tenantID, t.ID))
+			if err != nil {
+				return err
+			}
+			checkJSON, _ := json.Marshal(k8sCheck)
+			if _, err := q.UpsertTargetK8sCredential(ctx, sqlc.UpsertTargetK8sCredentialParams{
+				TargetID: t.ID, TenantID: sc.tenantID, Kind: in.K8sCredential.Kind, ApiServer: parsedK8s.APIServer,
+				TokenLast4: parsedK8s.TokenLast4, Insecure: parsedK8s.Insecure, CredentialEnc: enc,
+				CheckResult: checkJSON, CheckedAt: ts(k8sCheck.CheckedAt), CreatedBy: text(sc.userID), Healthy: k8sCheck.OK(),
+			}); err != nil {
+				return err
+			}
+			params["k8s_credential_saved"] = true
+			params["k8s_kind"], params["k8s_api_server"], params["check_ok"] = in.K8sCredential.Kind, sanitizeAuditURL(parsedK8s.APIServer), k8sCheck.OK()
+			if k8sCheck.OK() {
+				mails, err := s.recordK8sWarnings(ctx, q, sqlc.ListK8sAPITargetsRow{ID: t.ID, TenantID: sc.tenantID, Name: t.Name}, nil, k8sCheck)
+				if err != nil {
+					return err
+				}
+				pendingMails = append(pendingMails, mails...)
+			}
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "createTarget", ResourceType: "target", ResourceID: t.ID, Params: params,
@@ -346,7 +658,24 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 		out, err = s.view(ctx, q, t)
 		return err
 	})
+	if err == nil {
+		s.sendPendingMails(ctx, pendingMails)
+		if prepareTemplate {
+			s.prepareSandboxTemplate(ctx, createdTargetID)
+		}
+	}
 	return out, err
+}
+
+func verifyProjectsBelongToTenant(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
+	n, err := q.CountProjectsByIDs(ctx, sqlc.CountProjectsByIDsParams{TenantID: tenantID, Ids: projectIDs})
+	if err != nil {
+		return err
+	}
+	if n != int64(len(projectIDs)) {
+		return errs.NotFound("project")
+	}
+	return nil
 }
 
 type TargetUpdate struct {
@@ -414,6 +743,14 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 			changed["acknowledge_egress_losses"] = true
 		}
 	}
+	var precheckedSandbox *precheckedSandboxUpdate
+	if in.Sandbox != nil {
+		var err error
+		precheckedSandbox, err = s.precheckSandboxUpdate(ctx, targetID, *in.Sandbox)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var out *TargetView
 	var prepareTemplate bool
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
@@ -426,7 +763,7 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 			return conflictOr(err, "a target with this name already exists", "name")
 		}
 		if in.Sandbox != nil {
-			prep, err := s.updateSandboxConfig(ctx, q, sc, t, *in.Sandbox, changed)
+			prep, err := s.updateSandboxConfig(ctx, q, sc, t, *in.Sandbox, changed, precheckedSandbox)
 			if err != nil {
 				return err
 			}

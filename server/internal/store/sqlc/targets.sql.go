@@ -26,6 +26,23 @@ func (q *Queries) AddTargetAssignment(ctx context.Context, arg AddTargetAssignme
 	return err
 }
 
+const countActiveTargetProbeLeases = `-- name: CountActiveTargetProbeLeases :one
+SELECT count(*) FROM target_probe_leases
+WHERE tenant_id = $1 AND expires_at > $2
+`
+
+type CountActiveTargetProbeLeasesParams struct {
+	TenantID  string
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) CountActiveTargetProbeLeases(ctx context.Context, arg CountActiveTargetProbeLeasesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveTargetProbeLeases, arg.TenantID, arg.ExpiresAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countLiveInstancesOnTarget = `-- name: CountLiveInstancesOnTarget :one
 SELECT count(*) FROM agent_instances WHERE target_id = $1 AND state <> 'purged'
 `
@@ -305,6 +322,21 @@ func (q *Queries) CreateTargetNode(ctx context.Context, arg CreateTargetNodePara
 	return err
 }
 
+const deleteExpiredTargetProbeLeases = `-- name: DeleteExpiredTargetProbeLeases :exec
+DELETE FROM target_probe_leases
+WHERE tenant_id = $1 AND expires_at <= $2
+`
+
+type DeleteExpiredTargetProbeLeasesParams struct {
+	TenantID  string
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) DeleteExpiredTargetProbeLeases(ctx context.Context, arg DeleteExpiredTargetProbeLeasesParams) error {
+	_, err := q.db.Exec(ctx, deleteExpiredTargetProbeLeases, arg.TenantID, arg.ExpiresAt)
+	return err
+}
+
 const deletePoolGrant = `-- name: DeletePoolGrant :one
 DELETE FROM target_pool_grants WHERE id = $1 RETURNING id, target_id, tenant_id, plan_id, created_by, created_at, updated_at
 `
@@ -398,6 +430,21 @@ func (q *Queries) DeleteTargetNode(ctx context.Context, arg DeleteTargetNodePara
 	return result.RowsAffected(), nil
 }
 
+const deleteTargetProbeLease = `-- name: DeleteTargetProbeLease :exec
+DELETE FROM target_probe_leases
+WHERE tenant_id = $1 AND id = $2
+`
+
+type DeleteTargetProbeLeaseParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) DeleteTargetProbeLease(ctx context.Context, arg DeleteTargetProbeLeaseParams) error {
+	_, err := q.db.Exec(ctx, deleteTargetProbeLease, arg.TenantID, arg.ID)
+	return err
+}
+
 const deleteTargetSandboxTemplates = `-- name: DeleteTargetSandboxTemplates :exec
 DELETE FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2
 `
@@ -410,6 +457,33 @@ type DeleteTargetSandboxTemplatesParams struct {
 func (q *Queries) DeleteTargetSandboxTemplates(ctx context.Context, arg DeleteTargetSandboxTemplatesParams) error {
 	_, err := q.db.Exec(ctx, deleteTargetSandboxTemplates, arg.TenantID, arg.TargetID)
 	return err
+}
+
+const ensureTargetProbeBucket = `-- name: EnsureTargetProbeBucket :exec
+INSERT INTO target_probe_buckets (tenant_id, window_start, used_count, updated_at)
+VALUES ($1, $2, 0, now())
+ON CONFLICT (tenant_id) DO NOTHING
+`
+
+type EnsureTargetProbeBucketParams struct {
+	TenantID    string
+	WindowStart pgtype.Timestamptz
+}
+
+func (q *Queries) EnsureTargetProbeBucket(ctx context.Context, arg EnsureTargetProbeBucketParams) error {
+	_, err := q.db.Exec(ctx, ensureTargetProbeBucket, arg.TenantID, arg.WindowStart)
+	return err
+}
+
+const getDatabaseClockTimestamp = `-- name: GetDatabaseClockTimestamp :one
+SELECT clock_timestamp()::timestamptz AS db_now
+`
+
+func (q *Queries) GetDatabaseClockTimestamp(ctx context.Context) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getDatabaseClockTimestamp)
+	var db_now pgtype.Timestamptz
+	err := row.Scan(&db_now)
+	return db_now, err
 }
 
 const getInstanceNode = `-- name: GetInstanceNode :one
@@ -671,6 +745,32 @@ func (q *Queries) GetTargetNode(ctx context.Context, arg GetTargetNodeParams) (T
 	return i, err
 }
 
+const getTargetProbeBucketForUpdate = `-- name: GetTargetProbeBucketForUpdate :one
+SELECT tenant_id, window_start, used_count, updated_at
+FROM target_probe_buckets
+WHERE tenant_id = $1
+FOR UPDATE
+`
+
+type GetTargetProbeBucketForUpdateRow struct {
+	TenantID    string
+	WindowStart pgtype.Timestamptz
+	UsedCount   int32
+	UpdatedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) GetTargetProbeBucketForUpdate(ctx context.Context, tenantID string) (GetTargetProbeBucketForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getTargetProbeBucketForUpdate, tenantID)
+	var i GetTargetProbeBucketForUpdateRow
+	err := row.Scan(
+		&i.TenantID,
+		&i.WindowStart,
+		&i.UsedCount,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getTargetSandboxConfig = `-- name: GetTargetSandboxConfig :one
 SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
 `
@@ -766,6 +866,22 @@ func (q *Queries) GetTargetType(ctx context.Context, arg GetTargetTypeParams) (s
 	var type_ string
 	err := row.Scan(&type_)
 	return type_, err
+}
+
+const insertTargetProbeLease = `-- name: InsertTargetProbeLease :exec
+INSERT INTO target_probe_leases (id, tenant_id, expires_at)
+VALUES ($1, $2, $3)
+`
+
+type InsertTargetProbeLeaseParams struct {
+	ID        string
+	TenantID  string
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) InsertTargetProbeLease(ctx context.Context, arg InsertTargetProbeLeaseParams) error {
+	_, err := q.db.Exec(ctx, insertTargetProbeLease, arg.ID, arg.TenantID, arg.ExpiresAt)
+	return err
 }
 
 const insertTargetSandboxConfig = `-- name: InsertTargetSandboxConfig :one
@@ -1892,6 +2008,71 @@ func (q *Queries) SetTargetK8sCredentialCheck(ctx context.Context, arg SetTarget
 	return i, err
 }
 
+const setTargetK8sCredentialCheckIfMatches = `-- name: SetTargetK8sCredentialCheckIfMatches :one
+UPDATE target_k8s_credentials c
+SET check_result = $1, checked_at = $2, healthy = $3, updated_at = now()
+FROM (SELECT o.target_id, o.check_result FROM target_k8s_credentials o
+      WHERE o.tenant_id = $4 AND o.target_id = $6 FOR UPDATE) old
+WHERE c.tenant_id = $4 AND c.target_id = old.target_id AND c.credential_enc = $5
+RETURNING c.target_id, c.tenant_id, c.kind, c.api_server, c.token_last4, c.insecure, c.credential_enc, c.check_result, c.checked_at, c.created_by, c.created_at, c.updated_at, c.healthy, old.check_result AS was_check_result
+`
+
+type SetTargetK8sCredentialCheckIfMatchesParams struct {
+	CheckResult   []byte
+	CheckedAt     pgtype.Timestamptz
+	Healthy       bool
+	TenantID      string
+	CredentialEnc []byte
+	TargetID      string
+}
+
+type SetTargetK8sCredentialCheckIfMatchesRow struct {
+	TargetID       string
+	TenantID       string
+	Kind           string
+	ApiServer      string
+	TokenLast4     string
+	Insecure       bool
+	CredentialEnc  []byte
+	CheckResult    []byte
+	CheckedAt      pgtype.Timestamptz
+	CreatedBy      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	Healthy        bool
+	WasCheckResult []byte
+}
+
+// 手动重新校验在行锁内按凭据密文条件写回，并返回写入前的 check_result，防止并发验证重复发送同一告警。
+func (q *Queries) SetTargetK8sCredentialCheckIfMatches(ctx context.Context, arg SetTargetK8sCredentialCheckIfMatchesParams) (SetTargetK8sCredentialCheckIfMatchesRow, error) {
+	row := q.db.QueryRow(ctx, setTargetK8sCredentialCheckIfMatches,
+		arg.CheckResult,
+		arg.CheckedAt,
+		arg.Healthy,
+		arg.TenantID,
+		arg.CredentialEnc,
+		arg.TargetID,
+	)
+	var i SetTargetK8sCredentialCheckIfMatchesRow
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Kind,
+		&i.ApiServer,
+		&i.TokenLast4,
+		&i.Insecure,
+		&i.CredentialEnc,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Healthy,
+		&i.WasCheckResult,
+	)
+	return i, err
+}
+
 const setTargetSandboxCheck = `-- name: SetTargetSandboxCheck :one
 UPDATE target_sandbox_configs SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
@@ -1913,6 +2094,83 @@ func (q *Queries) SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandbo
 		arg.CheckResult,
 		arg.CheckedAt,
 		arg.Healthy,
+	)
+	var i TargetSandboxConfig
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Driver,
+		&i.Hosting,
+		&i.Endpoint,
+		&i.Region,
+		&i.DataProcessor,
+		&i.MaxConcurrency,
+		&i.CredentialEnc,
+		&i.KeyLast4,
+		&i.CheckResult,
+		&i.CheckedAt,
+		&i.Healthy,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxUrl,
+		&i.EgressPolicy,
+		&i.PlatformEntry,
+		&i.Options,
+		&i.EgressMode,
+		&i.PlatformEntryMigration,
+		&i.Settings,
+	)
+	return i, err
+}
+
+const setTargetSandboxCheckIfCredentialMatches = `-- name: SetTargetSandboxCheckIfCredentialMatches :one
+UPDATE target_sandbox_configs
+SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
+WHERE tenant_id = $1 AND target_id = $2
+  AND credential_enc = $6
+  AND driver = $7
+  AND hosting = $8
+  AND endpoint = $9
+  AND sandbox_url = $10
+  AND platform_entry = $11
+  AND options = $12
+  AND settings = $13
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+`
+
+type SetTargetSandboxCheckIfCredentialMatchesParams struct {
+	TenantID      string
+	TargetID      string
+	CheckResult   []byte
+	CheckedAt     pgtype.Timestamptz
+	Healthy       bool
+	CredentialEnc []byte
+	Driver        string
+	Hosting       string
+	Endpoint      string
+	SandboxUrl    string
+	PlatformEntry string
+	Options       []byte
+	Settings      []byte
+}
+
+// 手动重新校验仅在凭据密文与影响探测/健康判定的配置均未变更时写回，避免旧探测覆盖并发轮换或配置变更结果。
+func (q *Queries) SetTargetSandboxCheckIfCredentialMatches(ctx context.Context, arg SetTargetSandboxCheckIfCredentialMatchesParams) (TargetSandboxConfig, error) {
+	row := q.db.QueryRow(ctx, setTargetSandboxCheckIfCredentialMatches,
+		arg.TenantID,
+		arg.TargetID,
+		arg.CheckResult,
+		arg.CheckedAt,
+		arg.Healthy,
+		arg.CredentialEnc,
+		arg.Driver,
+		arg.Hosting,
+		arg.Endpoint,
+		arg.SandboxUrl,
+		arg.PlatformEntry,
+		arg.Options,
+		arg.Settings,
 	)
 	var i TargetSandboxConfig
 	err := row.Scan(
@@ -2141,6 +2399,24 @@ type SetTargetVisibilityParams struct {
 func (q *Queries) SetTargetVisibility(ctx context.Context, arg SetTargetVisibilityParams) error {
 	_, err := q.db.Exec(ctx, setTargetVisibility, arg.TenantID, arg.ID, arg.Visibility)
 	return err
+}
+
+const targetNameExists = `-- name: TargetNameExists :one
+SELECT EXISTS (
+    SELECT 1 FROM execution_targets WHERE tenant_id = $1 AND name = $2
+) AS exists
+`
+
+type TargetNameExistsParams struct {
+	TenantID string
+	Name     string
+}
+
+func (q *Queries) TargetNameExists(ctx context.Context, arg TargetNameExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, targetNameExists, arg.TenantID, arg.Name)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const tenantAllowsSaaSSandbox = `-- name: TenantAllowsSaaSSandbox :one
@@ -2505,4 +2781,31 @@ func (q *Queries) UpsertTargetK8sCredential(ctx context.Context, arg UpsertTarge
 		&i.Healthy,
 	)
 	return i, err
+}
+
+const upsertTargetProbeBucket = `-- name: UpsertTargetProbeBucket :exec
+INSERT INTO target_probe_buckets (tenant_id, window_start, used_count, updated_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (tenant_id) DO UPDATE
+SET window_start = EXCLUDED.window_start,
+    used_count = EXCLUDED.used_count,
+    updated_at = EXCLUDED.updated_at
+WHERE target_probe_buckets.tenant_id = $1
+`
+
+type UpsertTargetProbeBucketParams struct {
+	TenantID    string
+	WindowStart pgtype.Timestamptz
+	UsedCount   int32
+	UpdatedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertTargetProbeBucket(ctx context.Context, arg UpsertTargetProbeBucketParams) error {
+	_, err := q.db.Exec(ctx, upsertTargetProbeBucket,
+		arg.TenantID,
+		arg.WindowStart,
+		arg.UsedCount,
+		arg.UpdatedAt,
+	)
+	return err
 }

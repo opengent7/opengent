@@ -515,15 +515,15 @@ func TestContentRoutingPreservesRoomyPartition(t *testing.T) {
 	body := []byte(`{"model":"auto","messages":[{"role":"user","content":"urgent request"}]}`)
 	got, _, matched, _ := g.applyContentRouting(context.Background(), p, httptest.NewRequest(http.MethodPost, "/m/chat/v1/chat/completions", nil),
 		wire.Chat, ModelCaller{Upstream: Upstream{TenantID: "tnt_1"}}, rt, []route.Candidate{large, small}, body, 50_000)
-	if !matched {
-		t.Fatal("expected content routing rule to match")
+	if matched != "rule" {
+		t.Fatalf("expected content routing rule to match, got %q", matched)
 	}
 	if got[0].ProviderID != "p_large" || got[1].ProviderID != "p_small" {
 		t.Fatalf("content routing must NOT promote too-small member ahead of fitting member, got %+v", got)
 	}
 	gotSmallReq, _, matched, _ := g.applyContentRouting(context.Background(), p, httptest.NewRequest(http.MethodPost, "/m/chat/v1/chat/completions", nil),
 		wire.Chat, ModelCaller{Upstream: Upstream{TenantID: "tnt_1"}}, rt, []route.Candidate{large, small}, body, 1_000)
-	if !matched || gotSmallReq[0].ProviderID != "p_small" {
-		t.Fatalf("content routing should promote fitting target member, got %+v", gotSmallReq)
+	if matched != "rule" || gotSmallReq[0].ProviderID != "p_small" {
+		t.Fatalf("content routing should promote fitting target member, got %+v (source=%q)", gotSmallReq, matched)
 	}
 }

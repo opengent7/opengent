@@ -81,6 +81,104 @@ func (a *API) DeleteModelGatewayPolicy(ctx context.Context, req gen.DeleteModelG
 	return gen.DeleteModelGatewayPolicy204Response{}, nil
 }
 
+func (a *API) TestModelGatewayPiiMasking(ctx context.Context, req gen.TestModelGatewayPiiMaskingRequestObject) (gen.TestModelGatewayPiiMaskingResponseObject, error) {
+	res, err := requireBody(req.Body, func(b *gen.TestModelGatewayPiiRequest) (service.TestPIIMaskingResult, error) {
+		return a.ModelRouteGroups.TestPIIMasking(ctx, b.Text, piiConfigFromDTO(b.Config))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.TestModelGatewayPiiMasking200JSONResponse{
+		MaskedText:       res.MaskedText,
+		ReplacementCount: res.ReplacementCount,
+		CategoriesHit:    nonNil(res.CategoriesHit),
+	}, nil
+}
+
+func (a *API) SimulateModelGatewayRouting(ctx context.Context, req gen.SimulateModelGatewayRoutingRequestObject) (gen.SimulateModelGatewayRoutingResponseObject, error) {
+	res, err := requireBody(req.Body, func(b *gen.SimulateModelGatewayRoutingRequest) (service.SimulateRoutingResult, error) {
+		return a.ModelGatewayPolicies.SimulateRouting(ctx, service.SimulateRoutingInput{
+			CallerKind:      enumStr(b.CallerKind),
+			ProjectID:       deref(b.ProjectId),
+			RouteGroupID:    deref(b.RouteGroupId),
+			ModelSlug:       b.ModelSlug,
+			Protocol:        string(b.Protocol),
+			Stream:          deref(b.Stream),
+			RequestBytes:    deref(b.RequestBytes),
+			EvaluatedAt:     b.EvaluatedAt,
+			HasTools:        deref(b.HasTools),
+			HasImages:       deref(b.HasImages),
+			MessageChars:    deref(b.MessageChars),
+			MatchedKeywords: slices.Clone(deref(b.MatchedKeywords)),
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	matched := make([]gen.ModelGatewayPolicyMatch, len(res.PolicyStage.Result.Matched))
+	for i, m := range res.PolicyStage.Result.Matched {
+		matched[i] = gen.ModelGatewayPolicyMatch{
+			PolicyId: m.PolicyID, Name: m.Name, Priority: m.Priority,
+			Mode: gen.ModelGatewayPolicyMode(m.Mode), Actions: policyActionsDTO(m.Actions),
+		}
+	}
+	policyStage := gen.EvaluateModelGatewayPoliciesResponse{
+		ContentInspectionEnabled: res.PolicyStage.ContentInspectionEnabled,
+		SkippedContentPolicies:   res.PolicyStage.Result.SkippedContentPolicies,
+		Denied:                   res.PolicyStage.Result.Denied,
+		CapMaxTokens:             res.PolicyStage.Result.CapMaxTokens,
+		RequirePiiRedaction:      res.PolicyStage.Result.RequirePIIRedaction,
+		DeniedByPolicyId:         optStr(res.PolicyStage.Result.DeniedByPolicyID),
+		DeniedByPolicyName:       optStr(res.PolicyStage.Result.DeniedByPolicyName),
+		SetReasoningEffort:       optEnum[gen.ModelGatewayPolicyEffort](res.PolicyStage.Result.SetReasoningEffort),
+		PreferProviderIds:        optSliceClone(res.PolicyStage.Result.PreferProviderIDs),
+		Matched:                  matched,
+	}
+	candidates := mapSlice(res.CandidateOrder, func(c service.SimulatedRouteCandidateView) gen.SimulatedRouteCandidate {
+		return gen.SimulatedRouteCandidate{
+			MemberIndex:     c.MemberIndex,
+			MemberId:        optStr(c.MemberID),
+			ProviderId:      c.ProviderID,
+			ProviderName:    c.ProviderName,
+			BackendModel:    c.BackendModel,
+			Protocol:        gen.ModelGatewayPolicyProtocol(c.Protocol),
+			Priority:        c.Priority,
+			Weight:          c.Weight,
+			ReasoningEffort: optStr(c.ReasoningEffort),
+			PromotedBy:      optEnum[gen.SimulatedRouteCandidatePromotedBy](c.PromotedBy),
+		}
+	})
+	return gen.SimulateModelGatewayRouting200JSONResponse{
+		RouteGroupId:          optStr(res.RouteGroupID),
+		RouteGroupName:        optStr(res.RouteGroupName),
+		Strategy:              optStr(res.Strategy),
+		ContentRoutingEnabled: res.ContentRoutingEnabled,
+		PolicyStage:           policyStage,
+		ContentRouteStage: gen.SimulateContentRouteStage{
+			Evaluated:               res.ContentRouteStage.Evaluated,
+			Matched:                 res.ContentRouteStage.Matched,
+			Source:                  optEnum[gen.SimulateContentRouteStageSource](res.ContentRouteStage.Source),
+			RuleName:                optStr(res.ContentRouteStage.RuleName),
+			TargetMemberIndex:       res.ContentRouteStage.TargetMemberIndex,
+			TargetMemberId:          optStr(res.ContentRouteStage.TargetMemberID),
+			ReasoningEffort:         optStr(res.ContentRouteStage.ReasoningEffort),
+			DecisionModelConfigured: res.ContentRouteStage.DecisionModelConfigured,
+		},
+		CandidateOrder: candidates,
+		EffectiveOutcome: gen.SimulateEffectiveOutcome{
+			Allowed:                  res.EffectiveOutcome.Allowed,
+			SelectedProviderId:       optStr(res.EffectiveOutcome.SelectedProviderID),
+			SelectedProviderName:     optStr(res.EffectiveOutcome.SelectedProviderName),
+			SelectedBackendModel:     optStr(res.EffectiveOutcome.SelectedBackendModel),
+			SelectedProtocol:         optStr(res.EffectiveOutcome.SelectedProtocol),
+			EffectiveReasoningEffort: optStr(res.EffectiveOutcome.EffectiveReasoningEffort),
+			CapMaxTokens:             res.EffectiveOutcome.CapMaxTokens,
+			PiiMaskingEffective:      res.EffectiveOutcome.PIIMaskingEffective,
+		},
+		Overrides: nonNil(res.Overrides),
+	}, nil
+}
+
 func (a *API) EvaluateModelGatewayPolicies(ctx context.Context, req gen.EvaluateModelGatewayPoliciesRequestObject) (gen.EvaluateModelGatewayPoliciesResponseObject, error) {
 	res, err := requireBody(req.Body, func(b *gen.EvaluateModelGatewayPoliciesRequest) (service.EvaluatePolicyResult, error) {
 		if b.CallerKind != nil && strings.TrimSpace(string(*b.CallerKind)) == "" {

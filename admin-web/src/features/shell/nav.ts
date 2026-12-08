@@ -1,4 +1,5 @@
 import {
+  ActivityIcon,
   ChartNoAxesCombinedIcon,
   BlocksIcon,
   BotIcon,
@@ -43,14 +44,17 @@ export type TenantRoute =
   | "/t/$tenantSlug/instances"
   | "/t/$tenantSlug/agents"
   | "/t/$tenantSlug/capabilities"
+  | "/t/$tenantSlug/config/secrets"
   | "/t/$tenantSlug/config/instance-classes"
   | "/t/$tenantSlug/config/custom-images"
   | "/t/$tenantSlug/config/lifecycle"
   | "/t/$tenantSlug/config/quotas"
   | "/t/$tenantSlug/config/model-providers"
   | "/t/$tenantSlug/config/model-gateway"
+  | "/t/$tenantSlug/config/model-gateway-health"
   | "/t/$tenantSlug/config/route-groups"
   | "/t/$tenantSlug/config/model-gateway-policies"
+  | "/t/$tenantSlug/config/model-gateway-pii"
   | "/t/$tenantSlug/config/model-gateway-plugins"
   | "/t/$tenantSlug/config/model-virtual-keys"
   | "/t/$tenantSlug/config/egress"
@@ -77,12 +81,22 @@ export type NavItem<To extends string = TenantRoute | PlatformRoute> = {
   to: To;
   icon: LucideIcon;
   action?: Action;
+  /** 仅在调用方缺少该权限时显示（例如只读审计员直达策略规则页）。 */
+  onlyWithoutAction?: Action;
+  /** 仅在租户关闭模型网关或无网关权限时作为子 Tab 显示。 */
+  legacyOnly?: boolean;
+  /** 关联子路由（不在主 Tab 栏重复占位，但保持父级导航与同组 Tab 激活）。 */
+  extraPaths?: readonly To[];
   children?: NavItem<To>[];
 };
 export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
   key: string;
   hideLabel?: boolean;
   items: NavItem<To>[];
+};
+export type VisibleNavOptions = {
+  /** 是否开启模型网关（默认 true）。关闭时显示兼容模式供应商入口。 */
+  gatewayEnabled?: boolean;
 };
 
 export const TENANT_NAV: NavGroup<TenantRoute>[] = [
@@ -118,23 +132,29 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
             to: "/t/$tenantSlug/config/model-gateway",
             icon: CableIcon,
             action: "model_gateway.manage",
+            extraPaths: ["/t/$tenantSlug/config/model-gateway-plugins"],
           },
           {
             key: "routeGroups",
             to: "/t/$tenantSlug/config/route-groups",
             icon: RouteIcon,
             action: "model_gateway.manage",
+            extraPaths: [
+              "/t/$tenantSlug/config/model-gateway-policies",
+              "/t/$tenantSlug/config/model-gateway-pii",
+            ],
           },
           {
             key: "modelGatewayPolicies",
             to: "/t/$tenantSlug/config/model-gateway-policies",
             icon: ShieldCheckIcon,
             action: "model_gateway_policy.read",
+            onlyWithoutAction: "model_gateway.manage",
           },
           {
-            key: "modelGatewayPlugins",
-            to: "/t/$tenantSlug/config/model-gateway-plugins",
-            icon: PlugIcon,
+            key: "modelGatewayHealth",
+            to: "/t/$tenantSlug/config/model-gateway-health",
+            icon: ActivityIcon,
             action: "model_gateway.manage",
           },
           {
@@ -146,10 +166,17 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
           {
             key: "modelProviders",
             to: "/t/$tenantSlug/config/model-providers",
-            icon: KeyRoundIcon,
+            icon: PlugIcon,
             action: "config.view",
+            legacyOnly: true,
           },
         ],
+      },
+      {
+        key: "secrets",
+        to: "/t/$tenantSlug/config/secrets",
+        icon: KeyRoundIcon,
+        action: "config.view",
       },
     ],
   },
@@ -249,20 +276,44 @@ export function navLeaves<To extends string>(groups: NavGroup<To>[]): NavItem<To
   return groups.flatMap((g) => g.items.flatMap((i) => i.children ?? [i]));
 }
 
+function isChildVisible<To extends string>(
+  item: NavItem<To>,
+  allowed: (action: Action | undefined) => boolean,
+  options?: VisibleNavOptions,
+): boolean {
+  if (!allowed(item.action)) return false;
+  if (item.onlyWithoutAction && allowed(item.onlyWithoutAction)) return false;
+  if (item.legacyOnly) {
+    const gatewayOn = options?.gatewayEnabled ?? true;
+    if (gatewayOn && allowed("model_gateway.manage")) return false;
+  }
+  return true;
+}
+
 export function visibleNav<To extends string>(
   groups: NavGroup<To>[],
   allowed: (action: Action | undefined) => boolean,
+  options?: VisibleNavOptions,
 ): NavGroup<To>[] {
   return groups
     .map((g) => ({
       ...g,
       items: g.items.flatMap((item): NavItem<To>[] => {
-        if (!item.children) return allowed(item.action) ? [item] : [];
-        const children = item.children.filter((c) => allowed(c.action));
+        if (!item.children) return isChildVisible(item, allowed, options) ? [item] : [];
+        const children = item.children.filter((c) => isChildVisible(c, allowed, options));
         return children.length > 0 ? [{ ...item, to: children[0]!.to, children }] : [];
       }),
     }))
     .filter((g) => g.items.length > 0);
+}
+
+export function isNavTabActive(
+  item: NavItem,
+  params: { tenantSlug?: string },
+  pathname: string,
+): boolean {
+  if (isNavActive(item.to, params, pathname)) return true;
+  return (item.extraPaths ?? []).some((p) => isNavActive(p, params, pathname));
 }
 
 export function isNavItemActive(
@@ -271,8 +322,8 @@ export function isNavItemActive(
   pathname: string,
 ): boolean {
   return item.children
-    ? item.children.some((c) => isNavActive(c.to, params, pathname))
-    : isNavActive(item.to, params, pathname);
+    ? item.children.some((c) => isNavTabActive(c, params, pathname))
+    : isNavTabActive(item, params, pathname);
 }
 
 export function sectionTabs<To extends string>(
@@ -283,9 +334,13 @@ export function sectionTabs<To extends string>(
   const normalized = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
   for (const item of groups.flatMap((g) => g.items)) {
     const children = item.children ?? [];
-    const here = children.some(
-      (c) => c.to.replace("$tenantSlug", params.tenantSlug ?? "") === normalized,
-    );
+    const here = children.some((c) => {
+      const exact = c.to.replace("$tenantSlug", params.tenantSlug ?? "") === normalized;
+      if (exact) return true;
+      return (c.extraPaths ?? []).some(
+        (p) => p.replace("$tenantSlug", params.tenantSlug ?? "") === normalized,
+      );
+    });
     if (here && children.length > 1) return children;
   }
   return [];
@@ -341,8 +396,11 @@ export function tenantSection(pathname: string): TenantRoute {
   const item = navLeaves(TENANT_NAV)
     .filter((i) => i.to !== "/t/$tenantSlug")
     .find((i) => {
-      const path = i.to.slice("/t/$tenantSlug".length);
-      return rest === path || rest.startsWith(`${path}/`);
+      const candidates = [i.to, ...(i.extraPaths ?? [])];
+      return candidates.some((target) => {
+        const path = target.slice("/t/$tenantSlug".length);
+        return rest === path || rest.startsWith(`${path}/`);
+      });
     });
   return item?.to ?? "/t/$tenantSlug";
 }

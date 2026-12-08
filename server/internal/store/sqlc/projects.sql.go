@@ -76,7 +76,7 @@ func (q *Queries) CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDs
 const createProject = `-- name: CreateProject :one
 INSERT INTO projects (id, tenant_id, name, slug, description, created_by)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers
+RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers, model_gateway_defaults
 `
 
 type CreateProjectParams struct {
@@ -114,6 +114,7 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 		&i.MemberImageChoice,
 		&i.StandardImageChoice,
 		&i.ModelKeyIssuers,
+		&i.ModelGatewayDefaults,
 	)
 	return i, err
 }
@@ -136,7 +137,7 @@ func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) (i
 }
 
 const getProject = `-- name: GetProject :one
-SELECT id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers FROM projects WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers, model_gateway_defaults FROM projects WHERE tenant_id = $1 AND id = $2
 `
 
 type GetProjectParams struct {
@@ -163,6 +164,7 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (Project
 		&i.MemberImageChoice,
 		&i.StandardImageChoice,
 		&i.ModelKeyIssuers,
+		&i.ModelGatewayDefaults,
 	)
 	return i, err
 }
@@ -212,6 +214,22 @@ func (q *Queries) GetProjectMemberRole(ctx context.Context, arg GetProjectMember
 	var role string
 	err := row.Scan(&role)
 	return role, err
+}
+
+const getProjectModelGatewayDefaults = `-- name: GetProjectModelGatewayDefaults :one
+SELECT model_gateway_defaults FROM projects WHERE tenant_id = $1 AND id = $2
+`
+
+type GetProjectModelGatewayDefaultsParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetProjectModelGatewayDefaults(ctx context.Context, arg GetProjectModelGatewayDefaultsParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getProjectModelGatewayDefaults, arg.TenantID, arg.ID)
+	var model_gateway_defaults []byte
+	err := row.Scan(&model_gateway_defaults)
+	return model_gateway_defaults, err
 }
 
 const listMyProjectRoles = `-- name: ListMyProjectRoles :many
@@ -314,7 +332,7 @@ func (q *Queries) ListProjectMembers(ctx context.Context, arg ListProjectMembers
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers FROM projects WHERE tenant_id = $1 ORDER BY created_at, id
+SELECT id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers, model_gateway_defaults FROM projects WHERE tenant_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListProjects(ctx context.Context, tenantID string) ([]Project, error) {
@@ -342,6 +360,7 @@ func (q *Queries) ListProjects(ctx context.Context, tenantID string) ([]Project,
 			&i.MemberImageChoice,
 			&i.StandardImageChoice,
 			&i.ModelKeyIssuers,
+			&i.ModelGatewayDefaults,
 		); err != nil {
 			return nil, err
 		}
@@ -354,7 +373,7 @@ func (q *Queries) ListProjects(ctx context.Context, tenantID string) ([]Project,
 }
 
 const listProjectsForMemberPage = `-- name: ListProjectsForMemberPage :many
-SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at, p.default_custom_image_id, p.member_image_choice, p.standard_image_choice, p.model_key_issuers,
+SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at, p.default_custom_image_id, p.member_image_choice, p.standard_image_choice, p.model_key_issuers, p.model_gateway_defaults,
        (SELECT count(*) FROM project_members m WHERE m.tenant_id = p.tenant_id AND m.project_id = p.id AND NOT starts_with(m.user_id, 'sa_')) AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
 FROM projects p
@@ -390,6 +409,7 @@ type ListProjectsForMemberPageRow struct {
 	MemberImageChoice      bool
 	StandardImageChoice    bool
 	ModelKeyIssuers        string
+	ModelGatewayDefaults   []byte
 	MemberCount            int64
 	InstanceCount          int64
 }
@@ -425,6 +445,7 @@ func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProject
 			&i.MemberImageChoice,
 			&i.StandardImageChoice,
 			&i.ModelKeyIssuers,
+			&i.ModelGatewayDefaults,
 			&i.MemberCount,
 			&i.InstanceCount,
 		); err != nil {
@@ -439,7 +460,7 @@ func (q *Queries) ListProjectsForMemberPage(ctx context.Context, arg ListProject
 }
 
 const listProjectsPage = `-- name: ListProjectsPage :many
-SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at, p.default_custom_image_id, p.member_image_choice, p.standard_image_choice, p.model_key_issuers,
+SELECT p.id, p.tenant_id, p.name, p.slug, p.description, p.status, p.quota_overrides, p.allowed_instance_classes, p.created_by, p.created_at, p.updated_at, p.default_custom_image_id, p.member_image_choice, p.standard_image_choice, p.model_key_issuers, p.model_gateway_defaults,
        (SELECT count(*) FROM project_members pm WHERE pm.tenant_id = p.tenant_id AND pm.project_id = p.id AND NOT starts_with(pm.user_id, 'sa_')) AS member_count,
        (SELECT count(*) FROM agent_instances i WHERE i.tenant_id = p.tenant_id AND i.project_id = p.id AND i.state <> 'purged') AS instance_count
 FROM projects p
@@ -473,6 +494,7 @@ type ListProjectsPageRow struct {
 	MemberImageChoice      bool
 	StandardImageChoice    bool
 	ModelKeyIssuers        string
+	ModelGatewayDefaults   []byte
 	MemberCount            int64
 	InstanceCount          int64
 }
@@ -507,6 +529,7 @@ func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPagePara
 			&i.MemberImageChoice,
 			&i.StandardImageChoice,
 			&i.ModelKeyIssuers,
+			&i.ModelGatewayDefaults,
 			&i.MemberCount,
 			&i.InstanceCount,
 		); err != nil {
@@ -548,13 +571,50 @@ func (q *Queries) RemoveProjectMember(ctx context.Context, arg RemoveProjectMemb
 	return result.RowsAffected(), nil
 }
 
+const setProjectModelGatewayDefaults = `-- name: SetProjectModelGatewayDefaults :one
+UPDATE projects
+SET model_gateway_defaults = $3, updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers, model_gateway_defaults
+`
+
+type SetProjectModelGatewayDefaultsParams struct {
+	TenantID             string
+	ID                   string
+	ModelGatewayDefaults []byte
+}
+
+func (q *Queries) SetProjectModelGatewayDefaults(ctx context.Context, arg SetProjectModelGatewayDefaultsParams) (Project, error) {
+	row := q.db.QueryRow(ctx, setProjectModelGatewayDefaults, arg.TenantID, arg.ID, arg.ModelGatewayDefaults)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Slug,
+		&i.Description,
+		&i.Status,
+		&i.QuotaOverrides,
+		&i.AllowedInstanceClasses,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DefaultCustomImageID,
+		&i.MemberImageChoice,
+		&i.StandardImageChoice,
+		&i.ModelKeyIssuers,
+		&i.ModelGatewayDefaults,
+	)
+	return i, err
+}
+
 const updateProject = `-- name: UpdateProject :one
 UPDATE projects
 SET name = coalesce($1, name),
     description = coalesce($2, description),
     updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers
+RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers, model_gateway_defaults
 `
 
 type UpdateProjectParams struct {
@@ -588,6 +648,7 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		&i.MemberImageChoice,
 		&i.StandardImageChoice,
 		&i.ModelKeyIssuers,
+		&i.ModelGatewayDefaults,
 	)
 	return i, err
 }
@@ -618,7 +679,7 @@ func (q *Queries) UpdateProjectMemberRole(ctx context.Context, arg UpdateProject
 }
 
 const updateProjectStatus = `-- name: UpdateProjectStatus :one
-UPDATE projects SET status = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers
+UPDATE projects SET status = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers, model_gateway_defaults
 `
 
 type UpdateProjectStatusParams struct {
@@ -646,6 +707,7 @@ func (q *Queries) UpdateProjectStatus(ctx context.Context, arg UpdateProjectStat
 		&i.MemberImageChoice,
 		&i.StandardImageChoice,
 		&i.ModelKeyIssuers,
+		&i.ModelGatewayDefaults,
 	)
 	return i, err
 }

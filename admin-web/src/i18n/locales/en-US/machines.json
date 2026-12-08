@@ -34,7 +34,7 @@
   },
   "typeHelp": {
     "docker": "Install the Node Agent on a Linux host; instances run as containers.",
-    "kubernetes": "Install the operator in the cluster with Helm; instances run as pods (API access comes later).",
+    "kubernetes": "Install the operator with Helm or connect directly via the Kubernetes API; instances run as pods.",
     "ssh": "Linux host with systemd ≥ 245 and cgroup v2; no Docker required.",
     "sandbox": "Instances run on sandbox platforms such as OpenSandbox (needs an available driver)."
   },
@@ -83,31 +83,26 @@
     "finish": "View machine",
     "later": "Finish later",
     "steps": {
-      "type": {
-        "title": "Type",
-        "description": "Choose the kind of machine to connect."
-      },
-      "basics": {
-        "title": "Details",
-        "description": "Name the machine and add labels."
-      },
-      "visibility": {
-        "title": "Visibility",
-        "description": "Choose which projects can use this machine."
+      "configure": {
+        "title": "Configure",
+        "description": "Choose the machine type and enter connection details."
       },
       "install": {
         "title": "Install",
         "description": "Run the install command on the host; the node is usable once it registers."
-      },
-      "credentials": {
-        "title": "Credentials",
-        "description": "Enter platform credentials and run a connectivity check to mark this target ready."
       }
     },
     "tokenExpiresKubernetes": "Run it in a terminal that can reach the cluster with helm and curl installed; the operator goes into the opengent-system namespace. The token works once and expires {when}.",
     "waitConnectedKubernetes": "Waiting for the operator to connect",
     "waitReadyKubernetes": "Cluster reported and ready",
-    "createApi": "Create and enter credentials"
+    "advanced": "Advanced options",
+    "advancedHasErrors": "Needs attention",
+    "testOnly": "Test connection",
+    "testAndSave": "Test and save",
+    "saved": "Machine connected",
+    "savedWithWarnings": "Machine connected with connection warnings",
+    "createdSummary": "Created machine “{name}” ({type}, {visibility})",
+    "visibilityProjectsCount": "{count} selected projects"
   },
   "node": {
     "hostname": "Node",
@@ -224,10 +219,34 @@
     "driverHelp": "Lists sandbox platform drivers currently offered by this platform.",
     "drivers": {
       "opensandbox": "OpenSandbox",
-      "e2b": "E2B-compatible",
+      "e2b": "E2B",
+      "cubesandbox": "CubeSandbox",
+      "space": "Perplexity SPACE",
       "vercel": "Vercel Sandbox",
       "daytona": "Daytona"
     },
+    "platform": "Platform",
+    "platformChoices": {
+      "e2b_saas": "E2B Cloud",
+      "e2b_self_hosted": "E2B Self-Hosted",
+      "cubesandbox_self_hosted": "CubeSandbox",
+      "space_self_hosted": "Perplexity SPACE",
+      "opensandbox_self_hosted": "OpenSandbox",
+      "vercel_saas": "Vercel Sandbox",
+      "daytona_saas": "Daytona"
+    },
+    "driversLoadError": "Failed to load available drivers",
+    "accessToken": "Access Token",
+    "sandboxUrlSameAsApi": "Sandbox traffic uses this URL",
+    "sandboxUrlEdit": "Edit",
+    "sandboxUrlUseSame": "Same as API URL",
+    "saasAckSummary": "I understand that code, sessions and secrets in instances will be sent to this third-party platform (processor: {processor}, region: {region}).",
+    "saasAckEdit": "Edit",
+    "saasAckDone": "Done",
+    "checkApiOk": "Platform API check passed",
+    "checkTrafficDeferred": "The sandbox traffic URL will be verified on first instance start.",
+    "switchToRelay": "Switch to public relay",
+    "spaceRequirements": "Perplexity SPACE does not support private registry credentials for custom images; template images must be pulled from public Docker Hub or pre-registered AWS ECR repositories, and egress is tunnel-only.",
     "hosting": "Hosting",
     "hostings": {
       "self-hosted": "Self-hosted",
@@ -235,7 +254,12 @@
     },
     "endpoint": "Platform API URL",
     "sandboxUrl": "Sandbox traffic URL",
-    "sandboxUrlHelp": "For a self-hosted E2B platform, enter its client-proxy address (http://<host>:3002 for E2B Embed); leave empty for E2B Cloud.",
+    "sandboxUrlHelp": "For self-hosted E2B, CubeSandbox, or Perplexity SPACE, enter the sandbox data-plane address; leave empty for E2B Cloud.",
+    "sandboxUrlHelpByDriver": {
+      "e2b": "For self-hosted E2B Embed, enter its client-proxy address (for example http://<host>:3002); leave empty for E2B Cloud.",
+      "cubesandbox": "Enter the CubeProxy entry address (port 80 by default in standalone mode, for example http://<host>:80).",
+      "space": "Enter the Perplexity SPACE data-plane address (for example http://<host>:8090 in the reference Kind deployment)."
+    },
     "egressPolicy": "Egress network limit",
     "egressPolicies": {
       "sandbox": "Enforced by the sandbox platform",
@@ -245,7 +269,7 @@
       "sandbox": "The platform sends a network policy that only allows platform addresses when it creates a sandbox (default).",
       "cluster": "The platform sends no network policy (OpenSandbox's gVisor runtime rejects it); limit sandbox egress to platform addresses with a NetworkPolicy in your cluster. Instance egress rules are still enforced by the platform."
     },
-    "plainHttp": "E2B platforms must use https, or http on a private or loopback IP address.",
+    "plainHttp": "E2B, CubeSandbox, and SPACE platforms must use https, or http on a private or loopback IP address.",
     "concurrency": "Concurrency limit",
     "concurrencyHelp": "Instances the platform account may run at once; instances go here only when your own machines are full.",
     "concurrencyValue": "{running} / {max}",
@@ -292,7 +316,7 @@
     "checkWarnings": {
       "platform_entry_private": {
         "title": "Platform addresses are private",
-        "description": "This E2B or Daytona target connects directly, but the server's published enrollment / tunnel / credential addresses (OPENGENT_ENROLL_PUBLIC_ADDR, OPENGENT_HUB_PUBLIC_ADDR, OPENGENT_CREDENTIAL_PUBLIC_ADDR) are private or loopback. E2B Cloud and Daytona sandboxes cannot reach them, so instances will fail to start. Expose public addresses in the platform server deployment config (not in target labels), or switch the platform entry to the public relay."
+        "description": "This E2B, Perplexity SPACE, or Daytona target connects directly, but the server's published enrollment / tunnel / credential addresses (OPENGENT_ENROLL_PUBLIC_ADDR, OPENGENT_HUB_PUBLIC_ADDR, OPENGENT_CREDENTIAL_PUBLIC_ADDR) are private or loopback. These platforms block private addresses by default, so instances will fail to start. Expose public addresses in the platform server deployment config (not in target labels), or switch the platform entry to the public relay."
       },
       "daytona_network_tier_unknown": {
         "title": "The Daytona organization's tier is unknown",
@@ -331,7 +355,7 @@
       "session_cap": "Session limit",
       "sessionCapHelp": {
         "saas": "Optional. E2B Cloud limits how long a sandbox runs depending on the plan (leave empty for the deployment default, usually 24h for Pro; enter 1h for Base). Instances are restarted while idle before the limit. 0 means no limit.",
-        "selfHosted": "Optional. Self-hosted E2B Embed and CubeSandbox have no run limit by default, so no planned restarts happen; set one (for example 6h) only if your platform enforces it."
+        "selfHosted": "Optional. Self-hosted E2B Embed, CubeSandbox, and Perplexity SPACE have no run limit by default, so no planned restarts happen; set one (for example 6h) only if your platform enforces it."
       },
       "sessionCapInvalid": "Enter 0, or hours / minutes such as 24h, 90m or 1h30m."
     },
@@ -359,7 +383,9 @@
     "customImageHelp": {
       "vercel": "The control plane pulls the build from the platform registry and pushes it to the tenant's Vercel Container Registry (opengent-images) with this machine's access token; platform registry credentials never go to Vercel.",
       "daytona": "The platform registry is registered in the Daytona organization with a credential that can only pull this tenant's images (requires write:registries); the credential rotates every 60 days and the entry is updated. Daytona must be able to reach the platform registry.",
-      "e2b": "Template builds carry a registry credential that can only pull this tenant's images (E2B fromImageRegistry, CubeSandbox registryUsername); the sandbox platform must be able to reach the platform registry.",
+      "e2b": "Template builds carry a registry credential that can only pull this tenant's images (fromImageRegistry); the sandbox platform must be able to reach the platform registry.",
+      "cubesandbox": "Template builds carry a registry credential that can only pull this tenant's images (registryUsername / registryPassword); CubeSandbox must be able to reach the platform registry.",
+      "space": "Perplexity SPACE does not support private registry authentication (only public Docker Hub images or pre-registered AWS ECR repositories); instances using custom images are not scheduled here.",
       "opensandbox": "The create request carries a registry credential in image.auth that can only pull this tenant's images; the OpenSandbox hosts or cluster must be able to reach the platform registry.",
       "unsupported": "This machine cannot run custom images; instances using custom images are not scheduled here."
     },

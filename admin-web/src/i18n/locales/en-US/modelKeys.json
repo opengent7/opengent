@@ -5,7 +5,19 @@
   "tenantDescription": "Model API keys that members and service accounts issued for calls from outside instances. You can revoke them but never see the keys themselves.",
   "tenantPolicyOff": "Model API keys are currently off for this tenant (Tenant settings → Security policy); all issued keys are rejected.",
   "create": "Create model API key",
+  "issueMine": "Issue my key",
+  "openKeySettings": "Enable model API keys",
   "createDescription": "The key is shown only once. Copy it before closing.",
+  "connect": {
+    "title": "Quick connect",
+    "description": "Copy a gateway endpoint or client snippet to connect from outside instances using a model API key.",
+    "tabs": {
+      "claudeCode": "Claude Code",
+      "codex": "Codex",
+      "curl": "curl",
+      "python": "Python"
+    }
+  },
   "revoked": "Key revoked",
   "rotated": "Key rotated",
   "neverUsed": "Never used",
@@ -28,8 +40,19 @@
     "status": "Status",
     "ttlDays": "Lifetime (days)",
     "expiresAt": "Expires",
-    "lastUsed": "Last used"
+    "lastUsed": "Last used",
+    "budget": "Budget & concurrency",
+    "budgetUsdDaily": "Daily USD cap",
+    "budgetUsdMonthly": "Monthly USD cap",
+    "budgetTokensDaily": "Daily token cap",
+    "maxConcurrency": "Max concurrency"
   },
+  "budgetSection": "Budget & concurrency limits (optional, blank for unlimited; budgets refresh every ~15s, concurrency is per gateway replica)",
+  "unlimited": "Unlimited",
+  "dailyUsage": "Today ${used} / ${limit}",
+  "monthlyUsage": "Month ${used} / ${limit}",
+  "tokensDailyUsage": "Today {used} / {limit} tok",
+  "concurrencyCap": "≤ {max} concurrent",
   "endpoints": {
     "anthropic": "Anthropic Messages URL",
     "anthropicHelp": "For example Claude Code's ANTHROPIC_BASE_URL (put the key in ANTHROPIC_AUTH_TOKEN).",
@@ -52,7 +75,9 @@
     "project": "Select a project.",
     "name": "Use at most 100 characters.",
     "ttl": "Enter a whole number of days between 1 and {max}.",
-    "patterns": "Use at most 20 patterns of up to 128 characters each, with balanced brackets."
+    "patterns": "Use at most 20 patterns of up to 128 characters each, with balanced brackets.",
+    "budget": "Enter a valid non-negative limit.",
+    "concurrency": "Max concurrency must be a whole number between 1 and 1000."
   },
   "empty": {
     "title": "No model API keys",

@@ -273,6 +273,13 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 	if err != nil {
 		return nil, err
 	}
+	if out != nil && len(out.Disabled) > 0 && s.autoGroups != nil {
+		reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		if _, rerr := s.autoGroups.ReconcileAutoGroupsForTenant(reconcileCtx, tenantID); rerr != nil {
+			s.log().WarnContext(reconcileCtx, "auto-group reconciliation after model sync failed", "tenant_id", tenantID, "provider_id", id, "error", rerr)
+		}
+	}
 	for _, m := range mails {
 		if err := s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data); err != nil {
 			s.log().WarnContext(ctx, "model catalog auto-disable mail not sent", "tenant_id", tenantID, "provider_id", id, "error", err)

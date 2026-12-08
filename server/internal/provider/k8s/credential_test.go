@@ -12,8 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/yaml"
 )
 
@@ -467,5 +469,229 @@ func TestCheckWarnsWhenTheTunnelCannotWriteTheRegistrySecret(t *testing.T) {
 				t.Fatalf("reviews = %d, want create and patch", len(reviews))
 			}
 		})
+	}
+}
+
+func TestParseRejectsQueryFragmentAndReportsFieldErrors(t *testing.T) {
+	ca := "certificate-authority-data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K"
+	// Valid path prefix and 512-byte boundary (matching OpenAPI maxLength=512) must be accepted.
+	p, err := Parse(Credential{
+		Kind: CredentialToken, APIServer: "https://rancher.example.com/k8s/clusters/c-123", Token: "secret-token-9876", CAPEM: "-----BEGIN CERTIFICATE-----",
+	}, false)
+	if err != nil || p.APIServer != "https://rancher.example.com/k8s/clusters/c-123" {
+		t.Fatalf("valid path prefix should be preserved: %+v %v", p, err)
+	}
+	exact512 := "https://k8s.example.com/" + strings.Repeat("a", MaxAPIServerChars-len("https://k8s.example.com/"))
+	if utf8.RuneCountInString(exact512) != 512 {
+		t.Fatalf("expected 512-char URL, got %d", utf8.RuneCountInString(exact512))
+	}
+	if _, err := Parse(Credential{Kind: CredentialToken, APIServer: exact512, Token: "t", CAPEM: "ca"}, false); err != nil {
+		t.Fatalf("512-char api_server should be accepted per OpenAPI contract, got %v", err)
+	}
+	// OpenAPI maxLength counts Unicode characters, not UTF-8 bytes: 220 chars / 620 bytes and exact 512 multibyte chars must pass.
+	multibyte220 := "https://k8s.example/" + strings.Repeat("界", 200)
+	if utf8.RuneCountInString(multibyte220) != 220 || len(multibyte220) <= MaxAPIServerChars {
+		t.Fatalf("unexpected multibyte220 dimensions: chars=%d bytes=%d", utf8.RuneCountInString(multibyte220), len(multibyte220))
+	}
+	if _, err := Parse(Credential{Kind: CredentialToken, APIServer: multibyte220, Token: "t", CAPEM: "ca"}, false); err != nil {
+		t.Fatalf("220-char multibyte token api_server should be accepted, got %v", err)
+	}
+	if _, err := Parse(Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig(multibyte220, ca, "token: t")}, false); err != nil {
+		t.Fatalf("220-char multibyte kubeconfig server should be accepted, got %v", err)
+	}
+	multibyte512 := "https://k8s.example/" + strings.Repeat("界", MaxAPIServerChars-utf8.RuneCountInString("https://k8s.example/"))
+	if utf8.RuneCountInString(multibyte512) != 512 {
+		t.Fatalf("expected 512-char multibyte URL, got %d", utf8.RuneCountInString(multibyte512))
+	}
+	if _, err := Parse(Credential{Kind: CredentialToken, APIServer: multibyte512, Token: "t", CAPEM: "ca"}, false); err != nil {
+		t.Fatalf("512-char multibyte api_server should be accepted, got %v", err)
+	}
+	if _, err := Parse(Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig(multibyte512, ca, "token: t")}, false); err != nil {
+		t.Fatalf("512-char multibyte kubeconfig server should be accepted, got %v", err)
+	}
+	// Outer whitespace within limit is trimmed consistently in both token and kubeconfig modes (never percent-encoded to %20).
+	if pTok, err := Parse(Credential{Kind: CredentialToken, APIServer: "https://k8s.example.com/v1 ", Token: "t", CAPEM: "ca"}, false); err != nil || pTok.APIServer != "https://k8s.example.com/v1" {
+		t.Fatalf("token api_server trailing space should trim cleanly: %+v %v", pTok, err)
+	}
+	if pKC, err := Parse(Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig(`"https://k8s.example.com/v1 "`, ca, "token: t")}, false); err != nil || pKC.APIServer != "https://k8s.example.com/v1" {
+		t.Fatalf("kubeconfig server trailing space should trim cleanly without %%20: %+v %v", pKC, err)
+	}
+
+	cases := []struct {
+		name      string
+		cred      Credential
+		wantField string
+	}{
+		{"token api_server with query", Credential{Kind: CredentialToken, APIServer: "https://k8s.example.com:6443?token=leak", Token: "t", CAPEM: "ca"}, "api_server"},
+		{"token api_server with fragment", Credential{Kind: CredentialToken, APIServer: "https://k8s.example.com:6443#frag", Token: "t", CAPEM: "ca"}, "api_server"},
+		{"kubeconfig server with query", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig("https://k8s.example.com:6443?token=leak", ca, "token: t")}, "kubeconfig"},
+		{"kubeconfig server with path and query", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig("https://rancher.example.com/k8s/clusters/c-123?token=leak", ca, "token: t")}, "kubeconfig"},
+		{"missing ca_pem", Credential{Kind: CredentialToken, APIServer: "https://k8s.example.com:6443", Token: "t"}, "ca_pem"},
+		{"missing token", Credential{Kind: CredentialToken, APIServer: "https://k8s.example.com:6443", CAPEM: "ca"}, "token"},
+		{"oversized kubeconfig", Credential{Kind: CredentialKubeconfig, Kubeconfig: strings.Repeat("a", MaxKubeconfigChars+1)}, "kubeconfig"},
+		{"oversized api_server 513", Credential{Kind: CredentialToken, APIServer: exact512 + "b", Token: "t", CAPEM: "ca"}, "api_server"},
+		{"oversized token api_server 512+space", Credential{Kind: CredentialToken, APIServer: exact512 + " ", Token: "t", CAPEM: "ca"}, "api_server"},
+		{"oversized kubeconfig server 512+space", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig(`"`+exact512+` "`, ca, "token: t")}, "kubeconfig"},
+		{"oversized multibyte api_server 513", Credential{Kind: CredentialToken, APIServer: multibyte512 + "界", Token: "t", CAPEM: "ca"}, "api_server"},
+		{"oversized multibyte kubeconfig server 513", Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig(multibyte512+"界", ca, "token: t")}, "kubeconfig"},
+		{"oversized ca_pem", Credential{Kind: CredentialToken, APIServer: "https://k8s.example.com", Token: "t", CAPEM: strings.Repeat("a", MaxCAPEMChars+1)}, "ca_pem"},
+		{"oversized token", Credential{Kind: CredentialToken, APIServer: "https://k8s.example.com", Token: strings.Repeat("a", MaxTokenChars+1), CAPEM: "ca"}, "token"},
+		{"unknown kind", Credential{Kind: "password"}, "kind"},
+		{"insecure in prod", Credential{Kind: CredentialToken, APIServer: "https://k8s.example.com", Token: "t", Insecure: true}, "insecure_skip_tls_verify"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse(tc.cred, false)
+			var fe *CredentialFieldError
+			if !errors.As(err, &fe) || fe.Field != tc.wantField {
+				t.Fatalf("Parse() err = %v (field=%v), want field %q", err, fe, tc.wantField)
+			}
+		})
+	}
+}
+
+func TestCheckRejectsRedirectsAndIgnoresEnvProxy(t *testing.T) {
+	const bearerToken = "super-secret-sa-token-xyz123"
+	var leakedAuth string
+	var sinkHits int
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sinkHits++
+		leakedAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer sink.Close()
+
+	redirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, sink.URL+"/steal", http.StatusFound)
+	}))
+	defer redirector.Close()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: redirector.Certificate().Raw})
+
+	// Even with HTTPS_PROXY pointing to an unreachable proxy, Parse must disable ProxyFromEnvironment.
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	p, err := Parse(Credential{Kind: CredentialToken, APIServer: redirector.URL, Token: bearerToken, CAPEM: string(caPEM)}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Check(context.Background(), p.Config, time.Now())
+	if res.Reachable || !strings.Contains(res.Error, "redirects are not allowed") {
+		t.Fatalf("expected redirect rejection without reaching sink, got %+v", res)
+	}
+	if sinkHits != 0 || leakedAuth != "" {
+		t.Fatalf("redirect target was hit (%d) or received Authorization %q", sinkHits, leakedAuth)
+	}
+}
+
+func TestCheckSanitizesPermissionAndWarningErrors(t *testing.T) {
+	const secret = "upstream-leaked-bearer-9999"
+	for _, tc := range []struct {
+		name     string
+		failSSAR bool
+		failSAR  bool
+	}{
+		{"required permission error sanitized", true, false},
+		{"optional warning error sanitized", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/version":
+					_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+				case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+					if tc.failSSAR {
+						w.WriteHeader(http.StatusInternalServerError)
+						_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","code":500,"message":"echo `+secret+`"}`)
+						return
+					}
+					var review authorizationv1.SelfSubjectAccessReview
+					_ = json.NewDecoder(r.Body).Decode(&review)
+					review.Status.Allowed = true
+					review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+					_ = json.NewEncoder(w).Encode(review)
+				case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+					if tc.failSAR {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","code":503,"message":"proxy echo `+secret+`"}`)
+						return
+					}
+					var review authorizationv1.SubjectAccessReview
+					_ = json.NewDecoder(r.Body).Decode(&review)
+					review.Status.Allowed = true
+					review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+					_ = json.NewEncoder(w).Encode(review)
+				default:
+					_, _ = io.WriteString(w, `{"kind":"List","apiVersion":"v1","items":[]}`)
+				}
+			}))
+			defer srv.Close()
+			caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+			p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := Check(context.Background(), p.Config, time.Now())
+			if tc.failSSAR {
+				if res.OK() || !strings.Contains(res.Error, "HTTP 500") || strings.Contains(res.Error, secret) {
+					t.Fatalf("expected sanitized HTTP 500 permission error without secret, got %+v", res)
+				}
+			}
+			if tc.failSAR {
+				if !res.OK() || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Message, "HTTP 503") || strings.Contains(res.Warnings[0].Message, secret) {
+					t.Fatalf("expected sanitized HTTP 503 warning without secret, got %+v", res)
+				}
+			}
+		})
+	}
+}
+
+type spyWarningHandler struct {
+	messages []string
+}
+
+func (s *spyWarningHandler) HandleWarningHeader(_ int, _ string, message string) {
+	s.messages = append(s.messages, message)
+}
+
+func TestCheckSuppressesUpstreamHTTPWarningHeaders(t *testing.T) {
+	spy := &spyWarningHandler{}
+	rest.SetDefaultWarningHandler(spy)
+	t.Cleanup(func() { rest.SetDefaultWarningHandler(rest.WarningLogger{}) })
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Warning", `299 - "upstream-warning-leaked-secret-token"`)
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+			var review authorizationv1.SelfSubjectAccessReview
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			review.Status.Allowed = true
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+			var review authorizationv1.SubjectAccessReview
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			review.Status.Allowed = false
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		default:
+			_, _ = io.WriteString(w, `{"kind":"List","apiVersion":"v1","items":[]}`)
+		}
+	}))
+	defer srv.Close()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Check(context.Background(), p.Config, time.Now())
+	if len(spy.messages) != 0 {
+		t.Fatalf("HTTP Warning headers must never be forwarded to default logger, got %v", spy.messages)
+	}
+	if !res.OK() || len(res.Warnings) != 1 || res.Warnings[0].Code != WarningCustomImagePullSecret {
+		t.Fatalf("structured application warnings must still be preserved, got %+v", res)
 	}
 }

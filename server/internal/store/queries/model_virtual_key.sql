@@ -5,6 +5,7 @@ SELECT id, tenant_id FROM model_virtual_keys WHERE id = sqlc.arg('id');
 -- name: GetModelVirtualKeyAuth :one
 SELECT k.id, k.tenant_id, k.user_id, k.project_id, coalesce(k.instance_id, '')::text AS instance_id,
        k.route_group_ids, k.model_patterns, k.secret_hash, k.expires_at, k.revoked_at, k.last_used_at,
+       k.budget_usd_daily, k.budget_usd_monthly, k.budget_tokens_daily, k.max_concurrency,
        t.status AS tenant_status, t.security_policy,
        p.status AS project_status,
        coalesce(u.status, '')::text AS user_status,
@@ -31,11 +32,13 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 -- name: CreateModelVirtualKey :one
 INSERT INTO model_virtual_keys (
     id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4,
-    expires_at, created_by, created_at, updated_at
+    expires_at, created_by, created_at, updated_at,
+    budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency
 ) VALUES (
     sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('user_id'), sqlc.arg('project_id'), sqlc.narg('instance_id'),
     sqlc.arg('name'), sqlc.arg('route_group_ids'), sqlc.arg('model_patterns'), sqlc.arg('secret_hash'), sqlc.arg('last4'),
-    sqlc.arg('expires_at'), sqlc.narg('created_by'), sqlc.arg('now'), sqlc.arg('now')
+    sqlc.arg('expires_at'), sqlc.narg('created_by'), sqlc.arg('now'), sqlc.arg('now'),
+    sqlc.narg('budget_usd_daily'), sqlc.narg('budget_usd_monthly'), sqlc.narg('budget_tokens_daily'), sqlc.narg('max_concurrency')
 ) RETURNING *;
 
 -- name: CountActiveModelVirtualKeys :one
@@ -72,6 +75,7 @@ RETURNING id;
 -- name: ListModelVirtualKeys :many
 SELECT k.id, k.tenant_id, k.user_id, k.project_id, k.instance_id, k.name, k.route_group_ids, k.model_patterns, k.last4,
        k.expires_at, k.revoked_at, k.revoked_reason, k.rotated_at, k.last_used_at, k.created_at,
+       k.budget_usd_daily, k.budget_usd_monthly, k.budget_tokens_daily, k.max_concurrency,
        coalesce(u.email, '')::text AS user_email, coalesce(u.name, '')::text AS user_name,
        p.name AS project_name
 FROM model_virtual_keys k
@@ -93,6 +97,7 @@ VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('virtual_key_id'), sqlc.
 -- name: GetModelVirtualKeyView :one
 SELECT k.id, k.tenant_id, k.user_id, k.project_id, k.instance_id, k.name, k.route_group_ids, k.model_patterns, k.last4,
        k.expires_at, k.revoked_at, k.revoked_reason, k.rotated_at, k.last_used_at, k.created_at,
+       k.budget_usd_daily, k.budget_usd_monthly, k.budget_tokens_daily, k.max_concurrency,
        coalesce(u.email, '')::text AS user_email, coalesce(u.name, '')::text AS user_name,
        p.name AS project_name
 FROM model_virtual_keys k

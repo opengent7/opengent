@@ -84,7 +84,7 @@ func TestSandboxDriverOfferingSwitch(t *testing.T) {
 
 	r := c.do(http.MethodGet, "/platform/sandbox-driver-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
-	if len(r.body["hidden_drivers"].([]any)) != 0 || len(r.body["registered_drivers"].([]any)) != 4 {
+	if len(r.body["hidden_drivers"].([]any)) != 0 || len(r.body["registered_drivers"].([]any)) != 6 {
 		t.Fatalf("defaults: %v", r.body)
 	}
 	if got := listed(); !slices.Equal(got, []string{"e2b", "opensandbox"}) {

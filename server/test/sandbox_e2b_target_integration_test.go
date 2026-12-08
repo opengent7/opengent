@@ -225,3 +225,116 @@ func TestE2BSessionCapByHosting(t *testing.T) {
 		}
 	}
 }
+
+func TestCubeSandboxAndSpaceTargets(t *testing.T) {
+	c, built := newNodeClientWith(t, func(cfg *config.Server) {
+		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+		cfg.Tunnel.EnrollPublicAddr = "10.1.6.6:8443"
+		cfg.Tunnel.HubPublicAddr = "10.1.6.6:8444"
+		cfg.Sandbox.E2BPlatformEgress = true
+		cfg.Sandbox.SessionRestartWindow = 30 * time.Minute
+	})
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+
+	// 验证 /sandbox-drivers 按驱动如实声明能力、托管方式与出站模式。
+	r := c.do(http.MethodGet, "/sandbox-drivers", nil, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	byDriver := map[string]map[string]any{}
+	for _, it := range r.body["items"].([]any) {
+		m := it.(map[string]any)
+		byDriver[m["driver"].(string)] = m
+	}
+	cubeDrv, okCube := byDriver["cubesandbox"]
+	spaceDrv, okSpace := byDriver["space"]
+	if !okCube || !okSpace {
+		t.Fatalf("expected cubesandbox and space in /sandbox-drivers, got %v", byDriver)
+	}
+	if cubeDrv["capabilities"].(map[string]any)["custom_image"] != true || len(cubeDrv["egress_modes"].([]any)) != 1 || cubeDrv["egress_modes"].([]any)[0] != "tunnel" {
+		t.Fatalf("unexpected cubesandbox driver view: %v", cubeDrv)
+	}
+	if spaceDrv["capabilities"].(map[string]any)["custom_image"] != false || len(spaceDrv["egress_modes"].([]any)) != 1 || spaceDrv["egress_modes"].([]any)[0] != "tunnel" {
+		t.Fatalf("unexpected space driver view: %v", spaceDrv)
+	}
+
+	create := func(name string, sb map[string]any) response {
+		return c.do(http.MethodPost, "/targets", map[string]any{"name": name, "type": "sandbox", "sandbox": sb}, bearer(w.adminA), h)
+	}
+	// SaaS 托管、公网明文 HTTP 与 cluster 出站均被拒绝。
+	for _, drv := range []string{"cubesandbox", "space"} {
+		expect(t, create(drv+"-saas", map[string]any{
+			"driver": drv, "hosting": "saas", "endpoint": "https://sandbox.example.com", "max_concurrency": 2,
+			"region": "us", "data_processor": "Vendor", "acknowledge_data_processing": true,
+		}), http.StatusBadRequest, "INVALID_ARGUMENT")
+		expect(t, create(drv+"-public-http", map[string]any{
+			"driver": drv, "hosting": "self-hosted", "endpoint": "http://sandbox.example.com:8080", "max_concurrency": 2,
+		}), http.StatusBadRequest, "INVALID_ARGUMENT")
+		expect(t, create(drv+"-cluster", map[string]any{
+			"driver": drv, "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8080", "max_concurrency": 2, "egress_policy": "cluster",
+		}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	}
+
+	// 正常创建 cubesandbox（带 session_cap）与 space 目标。
+	cubeRes := create("cube-local", map[string]any{
+		"driver": "cubesandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:80",
+		"sandbox_url": "http://10.0.0.5:80", "max_concurrency": 4, "options": map[string]any{"session_cap": "6h"},
+	})
+	expect(t, cubeRes, http.StatusCreated, "")
+	cubeID := cubeRes.str("id")
+	if caps := cubeRes.body["sandbox"].(map[string]any)["capabilities"].(map[string]any); caps["custom_image"] != true || caps["max_run_seconds"] != (6*time.Hour).Seconds() {
+		t.Fatalf("cubesandbox target caps: %v", caps)
+	}
+
+	spaceRes := create("space-local", map[string]any{
+		"driver": "space", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8080",
+		"sandbox_url": "http://10.0.0.5:8090", "max_concurrency": 4,
+	})
+	expect(t, spaceRes, http.StatusCreated, "")
+	spaceID := spaceRes.str("id")
+	if caps := spaceRes.body["sandbox"].(map[string]any)["capabilities"].(map[string]any); caps["custom_image"] != false || caps["max_run_seconds"] != float64(0) {
+		t.Fatalf("space target caps: %v", caps)
+	}
+
+	// 替换驱动为可校验的 fake 驱动以检查私网入口警告差异（space 告警，cubesandbox 不告警）。
+	built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{
+		"opensandbox": fakeSandboxDriver{},
+		"e2b":         fakeSandboxDriver{},
+		"cubesandbox": fakeSandboxDriver{},
+		"space":       fakeSandboxDriver{},
+	})
+	cubeCred := c.do(http.MethodPut, "/targets/"+cubeID+"/sandbox-credential", map[string]any{"api_key": "cube-key"}, bearer(w.adminA), h)
+	expect(t, cubeCred, http.StatusOK, "")
+	if warns, _ := cubeCred.body["check"].(map[string]any)["warnings"].([]any); len(warns) != 0 {
+		t.Fatalf("cubesandbox must not emit platform_entry_private, got %v", warns)
+	}
+
+	spaceCred := c.do(http.MethodPut, "/targets/"+spaceID+"/sandbox-credential", map[string]any{"api_key": "space-key"}, bearer(w.adminA), h)
+	expect(t, spaceCred, http.StatusOK, "")
+	spaceWarns, _ := spaceCred.body["check"].(map[string]any)["warnings"].([]any)
+	if len(spaceWarns) != 1 || spaceWarns[0] != "platform_entry_private" {
+		t.Fatalf("space direct private entry must emit platform_entry_private, got %v", spaceWarns)
+	}
+
+	// 即使部署开启 E2BPlatformEgress，cubesandbox 与 space 也拒绝切换到 platform 出站模式。
+	for _, id := range []string{cubeID, spaceID} {
+		r := c.do(http.MethodPatch, "/targets/"+id, map[string]any{"egress_mode": "platform", "acknowledge_egress_losses": true}, bearer(w.adminA), h)
+		expect(t, r, http.StatusConflict, "INVALID_STATE")
+	}
+
+	// 无未清除实例时可从旧 e2b 目标迁移切换驱动至 cubesandbox，并清空旧凭据。
+	legacy := create("legacy-e2b", map[string]any{
+		"driver": "e2b", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:3000", "sandbox_url": "http://10.0.0.5:3002", "max_concurrency": 2,
+	})
+	expect(t, legacy, http.StatusCreated, "")
+	legacyID := legacy.str("id")
+	expect(t, c.do(http.MethodPut, "/targets/"+legacyID+"/sandbox-credential", map[string]any{"api_key": "old-key"}, bearer(w.adminA), h), http.StatusOK, "")
+
+	migrated := c.do(http.MethodPatch, "/targets/"+legacyID, map[string]any{"sandbox": map[string]any{
+		"driver": "cubesandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:80", "sandbox_url": "http://10.0.0.5:80", "max_concurrency": 2,
+	}}, bearer(w.adminA), h)
+	expect(t, migrated, http.StatusOK, "")
+	sb := migrated.body["sandbox"].(map[string]any)
+	if sb["driver"] != "cubesandbox" || sb["key_last4"] != "" || migrated.str("status") != "pending" {
+		t.Fatalf("migrated target: %v", migrated.body)
+	}
+}

@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { PlusIcon, SearchIcon } from "lucide-react";
+import { CheckIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -143,17 +143,20 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
                         weight: 1,
                         enabled: true,
                       });
-                      setOpen(false);
-                      setSearch("");
                     }}
                     className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-45"
                   >
-                    <div className="flex min-w-0 flex-col">
-                      <span className="truncate font-mono font-medium">{o.backendModel}</span>
-                      <span className="truncate text-[11px] text-muted-foreground">
-                        {o.providerName}
-                        {o.backendRouteRef ? ` · ${o.backendRouteRef}` : ""}
-                      </span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      {o.alreadyAdded ? (
+                        <CheckIcon className="size-3.5 shrink-0 text-primary" />
+                      ) : null}
+                      <div className="flex min-w-0 flex-col">
+                        <span className="truncate font-mono font-medium">{o.backendModel}</span>
+                        <span className="truncate text-[11px] text-muted-foreground">
+                          {o.providerName}
+                          {o.backendRouteRef ? ` · ${o.backendRouteRef}` : ""}
+                        </span>
+                      </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {ctx ? (
@@ -170,6 +173,23 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
               })}
             </div>
           )}
+        </div>
+        <div className="flex items-center justify-between border-t pt-2">
+          <span className="text-[11px] text-muted-foreground">
+            {t("routeEditor.pickerMultiHint")}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={() => {
+              setOpen(false);
+              setSearch("");
+            }}
+          >
+            {t("routeEditor.pickerDone")}
+          </Button>
         </div>
       </PopoverContent>
     </Popover>

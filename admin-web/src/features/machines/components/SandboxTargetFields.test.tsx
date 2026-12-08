@@ -1,13 +1,21 @@
 import type { components } from "@opengent/sdk";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { expect, it } from "vite-plus/test";
 
 import {
   emptySandboxInput,
+  flattenSandboxOptions,
+  sandboxAdvancedHasErrors,
+  SandboxAdvancedFields,
   sandboxBody,
   sandboxInputValid,
   SandboxTargetFields,
+  secureOrPrivate,
+  sessionCapValid,
+  suggestSandboxName,
+  type SandboxInput,
 } from "~/features/machines/components/SandboxTargetFields";
 import { i18n } from "~/i18n";
 
@@ -19,19 +27,33 @@ const caps = (hibernate: "pause" | "stop"): Driver["capabilities"] => ({
   egress: "tunnel",
   hosting: "saas",
   user_isolation: true,
-  custom_image: false,
+  custom_image: true,
   max_run_seconds: 0,
 });
 
-const vercel = {
+const vercel: SandboxInput = {
   ...emptySandboxInput,
-  driver: "vercel" as const,
-  hosting: "saas" as const,
+  driver: "vercel",
+  hosting: "saas",
   endpoint: "https://api.vercel.com",
   region: "iad1",
   dataProcessor: "Vercel Inc.",
   acknowledged: true,
 };
+
+function StatefulSandboxFields({ drivers, initial }: { drivers: Driver[]; initial: SandboxInput }) {
+  const [value, setValue] = useState(initial);
+  const [apiKey, setApiKey] = useState("");
+  return (
+    <SandboxTargetFields
+      drivers={drivers}
+      value={value}
+      apiKey={apiKey}
+      onChange={setValue}
+      onApiKeyChange={setApiKey}
+    />
+  );
+}
 
 it("requires and sends the Vercel team and project options (M7-1)", () => {
   expect(sandboxInputValid(vercel)).toBe(false);
@@ -55,24 +77,55 @@ it("applies the request length limits (endpoint 500, region 100, data processor 
 });
 
 it("sends the optional Daytona region and no options for existing drivers", () => {
-  const daytona = { ...vercel, driver: "daytona" as const, endpoint: "https://app.daytona.io/api" };
+  const daytona: SandboxInput = {
+    ...vercel,
+    driver: "daytona",
+    endpoint: "https://app.daytona.io/api",
+  };
   expect(sandboxInputValid(daytona)).toBe(true);
   expect(sandboxBody(daytona).options).toBeUndefined();
   expect(sandboxBody({ ...daytona, platformRegion: "eu" }).options).toEqual({ region: "eu" });
-  const osb = {
+  const osb: SandboxInput = {
     ...emptySandboxInput,
-    driver: "opensandbox" as const,
+    driver: "opensandbox",
     endpoint: "http://10.0.0.5:8090",
     teamId: "ignored",
   };
   expect(sandboxBody(osb).options).toBeUndefined();
 });
 
-it("sends the optional E2B session limit and explains the default by hosting (item 136)", async () => {
+it("flattens (driver, hosting) into one-click choices and drops empty-hosting drivers", () => {
+  const drivers: Driver[] = [
+    {
+      driver: "vercel",
+      hosting: [],
+      capabilities: caps("stop"),
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+      egress_modes: ["tunnel"],
+    },
+    {
+      driver: "e2b",
+      hosting: ["self-hosted", "saas"],
+      capabilities: caps("pause"),
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+      egress_modes: ["tunnel"],
+    },
+  ];
+  const opts = flattenSandboxOptions(drivers);
+  expect(opts.map((o) => o.key)).toEqual(["e2b:saas", "e2b:self-hosted"]);
+});
+
+it("deduplicates suggested target names case-insensitively", () => {
+  expect(suggestSandboxName("e2b", "saas", [])).toBe("e2b-cloud");
+  expect(suggestSandboxName("e2b", "self-hosted", ["E2B", "e2b-2"])).toBe("e2b-3");
+  expect(suggestSandboxName("cubesandbox", "self-hosted", ["cubesandbox"])).toBe("cubesandbox-2");
+});
+
+it("keeps session cap and relay options in SandboxAdvancedFields and explains defaults by hosting", async () => {
   const user = userEvent.setup();
-  const e2b = {
+  const e2b: SandboxInput = {
     ...emptySandboxInput,
-    driver: "e2b" as const,
+    driver: "e2b",
     endpoint: "http://10.0.0.5:3000",
     sandboxUrl: "http://10.0.0.5:3002",
   };
@@ -82,21 +135,30 @@ it("sends the optional E2B session limit and explains the default by hosting (it
     expect(sandboxInputValid({ ...e2b, sessionCap: v })).toBe(true);
   }
   expect(sandboxBody({ ...e2b, sessionCap: "6h" }).options).toEqual({ session_cap: "6h" });
-  for (const v of ["6", "1d", "-1h", "abc"]) {
+  for (const v of ["6", "1d", "-1h", "abc", "721h", "720h1m"]) {
     expect(sandboxInputValid({ ...e2b, sessionCap: v })).toBe(false);
+    expect(sessionCapValid(v)).toBe(false);
+    expect(sandboxAdvancedHasErrors({ ...e2b, sessionCap: v })).toBe(true);
   }
-  const drivers: Driver[] = [
-    {
-      driver: "e2b",
-      hosting: ["self-hosted", "saas"],
-      capabilities: caps("pause"),
-      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
-      egress_modes: ["tunnel"],
-    },
-  ];
+  expect(sessionCapValid("720h")).toBe(true);
+  expect(secureOrPrivate("http://[fd00::1]:3000")).toBe(true);
+  expect(secureOrPrivate("http://[::1]:3000")).toBe(true);
+  expect(
+    sandboxInputValid({
+      ...e2b,
+      endpoint: "http://[fd00::1]:3000",
+      sandboxUrl: "http://[fd00::1]:3002",
+    }),
+  ).toBe(true);
+  expect(sandboxInputValid({ ...e2b, endpoint: "http://10.0.0.5:3000?api_key=leak" })).toBe(false);
+  expect(sandboxInputValid({ ...e2b, endpoint: "http://10.0.0.5:3000#frag" })).toBe(false);
+  expect(sandboxInputValid({ ...e2b, sandboxUrl: "http://10.0.0.5:3002?tok=leak" })).toBe(false);
+
   const { rerender } = render(
-    <SandboxTargetFields drivers={drivers} relayAvailable value={e2b} onChange={() => {}} />,
+    <SandboxAdvancedFields value={e2b} relayAvailable={false} onChange={() => {}} />,
   );
+  // 未配置公网中继时不展示平台入口选择器
+  expect(screen.queryByText(i18n.t("machines:sandbox.platformEntry"))).toBeNull();
   const sessionCapInput = screen.getByLabelText(i18n.t("machines:sandbox.options.session_cap"));
   expect(sessionCapInput).toBeVisible();
   const sessionCapField = sessionCapInput.closest('[data-slot="field"]') as HTMLElement;
@@ -106,28 +168,24 @@ it("sends the optional E2B session limit and explains the default by hosting (it
   expect(
     await screen.findByText(i18n.t("machines:sandbox.options.sessionCapHelp.selfHosted")),
   ).toBeVisible();
+
   rerender(
-    <SandboxTargetFields
-      drivers={drivers}
-      relayAvailable
+    <SandboxAdvancedFields
       value={{ ...e2b, hosting: "saas", sessionCap: "1d" }}
+      relayAvailable
+      relaySelectable
       onChange={() => {}}
     />,
   );
+  expect(screen.getByText(i18n.t("machines:sandbox.platformEntry"))).toBeVisible();
   expect(
     await screen.findByText(i18n.t("machines:sandbox.options.sessionCapHelp.saas")),
   ).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.options.sessionCapInvalid"))).toBeVisible();
-  expect(screen.queryByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toBeNull();
 });
 
-it("prefills E2B Cloud defaults when switching hosting to saas", async () => {
+it("prefills E2B Cloud defaults and renders a single-line editable compliance acknowledgement", async () => {
   const user = userEvent.setup();
-  let state: Parameters<typeof SandboxTargetFields>[0]["value"] = {
-    ...emptySandboxInput,
-    driver: "e2b",
-    hosting: "self-hosted",
-  };
   const drivers: Driver[] = [
     {
       driver: "e2b",
@@ -137,62 +195,124 @@ it("prefills E2B Cloud defaults when switching hosting to saas", async () => {
       egress_modes: ["tunnel"],
     },
   ];
-  render(
-    <SandboxTargetFields
-      drivers={drivers}
-      relayAvailable={false}
-      value={state}
-      onChange={(next) => {
-        state = next;
-      }}
-    />,
+  render(<StatefulSandboxFields drivers={drivers} initial={emptySandboxInput} />);
+
+  await user.click(
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.platformChoices.e2b_saas") }),
   );
-  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.saas") }));
-  expect(state.hosting).toBe("saas");
-  expect(state.endpoint).toBe("https://api.e2b.app");
-  expect(state.dataProcessor).toBe("E2B");
-  expect(state.region).toBe("us-east");
-  expect(state.sandboxUrl).toBe("");
+  // 首屏无需再填 API 地址，直接输入 API Key + 勾选单行合规确认
+  expect(screen.queryByLabelText(i18n.t("machines:sandbox.endpoint"))).toBeNull();
+  expect(screen.getByLabelText(i18n.t("machines:sandbox.apiKey"))).toBeVisible();
+  const ack = screen.getByRole("checkbox");
+  expect(ack).not.toBeChecked();
+  expect(
+    screen.getByText(
+      i18n.t("machines:sandbox.saasAckSummary", { processor: "E2B", region: "us-east" }),
+    ),
+  ).toBeVisible();
+  await user.click(ack);
+  expect(ack).toBeChecked();
+
+  // 点击“修改”并修改地域后应自动取消勾选，要求重新确认
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.saasAckEdit") }));
+  const region = screen.getByLabelText(/数据驻留地域|Data residency region/);
+  await user.clear(region);
+  await user.type(region, "eu-central");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
 
-it("labels drivers that hibernate by stopping and shows their limits", () => {
+it("auto-syncs CubeSandbox simple-origin traffic URL and suggests ports for E2B Embed & SPACE", async () => {
+  const user = userEvent.setup();
   const drivers: Driver[] = [
     {
-      driver: "vercel",
-      hosting: ["saas"],
-      capabilities: caps("stop"),
-      limits: { max_cpu_millis: 8000, max_memory_bytes: 16 * 2 ** 30, max_disk_bytes: 0 },
+      driver: "cubesandbox",
+      hosting: ["self-hosted"],
       egress_modes: ["tunnel"],
+      capabilities: caps("pause"),
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
     },
     {
       driver: "e2b",
       hosting: ["self-hosted"],
+      egress_modes: ["tunnel"],
       capabilities: caps("pause"),
       limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
-      egress_modes: ["tunnel", "platform"],
+    },
+    {
+      driver: "space",
+      hosting: ["self-hosted"],
+      egress_modes: ["tunnel"],
+      capabilities: { ...caps("pause"), custom_image: false },
+      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
     },
   ];
-  const { rerender } = render(
-    <SandboxTargetFields drivers={drivers} relayAvailable value={vercel} onChange={() => {}} />,
+  let latest: SandboxInput = emptySandboxInput;
+  function Harness() {
+    const [val, setVal] = useState(emptySandboxInput);
+    const [key, setKey] = useState("");
+    return (
+      <SandboxTargetFields
+        drivers={drivers}
+        value={val}
+        apiKey={key}
+        onChange={(next) => {
+          latest = next;
+          setVal(next);
+        }}
+        onApiKeyChange={setKey}
+      />
+    );
+  }
+  render(<Harness />);
+
+  // CubeSandbox 单入口默认隐藏重复的流量地址输入框并自动同步提交同一地址
+  await user.click(
+    screen.getByRole("button", {
+      name: i18n.t("machines:sandbox.platformChoices.cubesandbox_self_hosted"),
+    }),
   );
-  expect(screen.getByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeVisible();
-  expect(
-    screen.getByText(i18n.t("machines:sandbox.driverLimits", { limits: "8 vCPU · 16 GiB" })),
-  ).toBeVisible();
-  expect(screen.getByLabelText(i18n.t("machines:sandbox.options.team_id"))).toBeVisible();
-  rerender(
-    <SandboxTargetFields
-      drivers={drivers}
-      relayAvailable
-      value={{ ...emptySandboxInput, driver: "e2b" }}
-      onChange={() => {}}
-    />,
+  await user.type(screen.getByLabelText(i18n.t("machines:sandbox.endpoint")), "http://10.0.0.5:80");
+  expect(latest.sandboxUrl).toBe("http://10.0.0.5:80");
+  expect(screen.getByText(i18n.t("machines:sandbox.sandboxUrlSameAsApi"))).toBeVisible();
+  expect(screen.queryByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toBeNull();
+
+  // 点击“修改”后可展开独立流量地址
+  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.sandboxUrlEdit") }));
+  expect(screen.getByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toHaveValue(
+    "http://10.0.0.5:80",
   );
-  expect(screen.queryByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeNull();
-  expect(screen.queryByLabelText(i18n.t("machines:sandbox.options.team_id"))).toBeNull();
+
+  // E2B 自托管输入 :3000 自动建议 :3002
+  await user.click(
+    screen.getByRole("button", {
+      name: i18n.t("machines:sandbox.platformChoices.e2b_self_hosted"),
+    }),
+  );
+  await user.type(
+    screen.getByLabelText(i18n.t("machines:sandbox.endpoint")),
+    "http://10.0.0.5:3000",
+  );
+  expect(screen.getByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toHaveValue(
+    "http://10.0.0.5:3002",
+  );
+
+  // Perplexity SPACE 输入 :8080 自动建议 :8090 并展示前置说明
+  await user.click(
+    screen.getByRole("button", {
+      name: i18n.t("machines:sandbox.platformChoices.space_self_hosted"),
+    }),
+  );
+  expect(screen.getByText(i18n.t("machines:sandbox.spaceRequirements"))).toBeVisible();
+  await user.type(
+    screen.getByLabelText(i18n.t("machines:sandbox.endpoint")),
+    "http://10.0.0.5:8080",
+  );
+  expect(screen.getByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toHaveValue(
+    "http://10.0.0.5:8090",
+  );
 });
 
-it("fills the Daytona endpoint and data processor and lists its requirements (M7-3)", async () => {
+it("fills Daytona defaults and prompts inline for unknown data residency region", async () => {
   const user = userEvent.setup();
   const daytonaDriver: Driver = {
     driver: "daytona",
@@ -201,38 +321,50 @@ it("fills the Daytona endpoint and data processor and lists its requirements (M7
     capabilities: { ...caps("stop"), persistence: "disk" },
     limits: { max_cpu_millis: 4000, max_memory_bytes: 8 * 2 ** 30, max_disk_bytes: 10 * 2 ** 30 },
   };
-  let value = emptySandboxInput;
-  const { rerender } = render(
-    <SandboxTargetFields
-      drivers={[daytonaDriver]}
-      relayAvailable={false}
-      value={value}
-      onChange={(v) => (value = v)}
-    />,
-  );
+  let latest: SandboxInput = emptySandboxInput;
+  function Harness() {
+    const [val, setVal] = useState(emptySandboxInput);
+    const [key, setKey] = useState("");
+    return (
+      <>
+        <SandboxTargetFields
+          drivers={[daytonaDriver]}
+          value={val}
+          apiKey={key}
+          onChange={(next) => {
+            latest = next;
+            setVal(next);
+          }}
+          onApiKeyChange={setKey}
+        />
+        <SandboxAdvancedFields value={val} relayAvailable={false} onChange={setVal} />
+      </>
+    );
+  }
+  render(<Harness />);
   await user.click(
-    screen.getByRole("button", { name: i18n.t("machines:sandbox.drivers.daytona") }),
+    screen.getByRole("button", { name: i18n.t("machines:sandbox.platformChoices.daytona_saas") }),
   );
-  expect(value).toMatchObject({
+  expect(latest).toMatchObject({
     driver: "daytona",
     hosting: "saas",
     endpoint: "https://app.daytona.io/api",
     dataProcessor: "Daytona Platforms Inc.",
   });
-  rerender(
-    <SandboxTargetFields
-      drivers={[daytonaDriver]}
-      relayAvailable={false}
-      value={value}
-      onChange={() => {}}
-    />,
-  );
-  const daytonaRegionField = screen
-    .getByLabelText(i18n.t("machines:sandbox.options.region"))
-    .closest('[data-slot="field"]') as HTMLElement;
-  await user.click(
-    within(daytonaRegionField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),
-  );
+  // Daytona 没有默认驻留地域，主表单应就地展示数据驻留地域输入框，输入多字符期间不得卸载，确认框在填完后启用
+  expect(screen.getByRole("checkbox")).toHaveAttribute("aria-disabled", "true");
+  const residency = screen.getByLabelText(/数据驻留地域|Data residency region/);
+  await user.type(residency, "us-east-1");
+  expect(screen.getByLabelText(/数据驻留地域|Data residency region/)).toHaveValue("us-east-1");
+  expect(latest.region).toBe("us-east-1");
+  await user.click(screen.getByRole("checkbox"));
+  expect(sandboxBody(latest).region).toBe("us-east-1");
+  expect(screen.getByRole("checkbox")).not.toHaveAttribute("aria-disabled", "true");
+
+  // 高级选项中保留 Daytona 平台执行区域与要求说明
+  const execRegion = screen.getByLabelText(i18n.t("machines:sandbox.options.region"));
+  const field = execRegion.closest('[data-slot="field"]') as HTMLElement;
+  await user.click(within(field).getByRole("button", { name: i18n.t("common:actions.helpTip") }));
   expect(
     await screen.findByText(i18n.t("machines:sandbox.options.daytonaRequirements")),
   ).toBeVisible();
@@ -242,64 +374,4 @@ it("fills the Daytona endpoint and data processor and lists its requirements (M7
       i18n.t("machines:sandbox.driverLimits", { limits: "4 vCPU · 8 GiB · 10 GiB" }),
     ),
   ).toBeVisible();
-  expect(sandboxInputValid({ ...value, region: "us", acknowledged: true })).toBe(true);
-});
-
-it("clears the Daytona default endpoint when switching to another driver, while keeping custom URLs", async () => {
-  const user = userEvent.setup();
-  const drivers: Driver[] = [
-    {
-      driver: "daytona",
-      hosting: ["saas"],
-      egress_modes: ["tunnel"],
-      capabilities: { ...caps("stop"), persistence: "disk" },
-      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
-    },
-    {
-      driver: "e2b",
-      hosting: ["self-hosted", "saas"],
-      egress_modes: ["tunnel"],
-      capabilities: caps("pause"),
-      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
-    },
-  ];
-  let value = emptySandboxInput;
-  const { rerender } = render(
-    <SandboxTargetFields
-      drivers={drivers}
-      relayAvailable={false}
-      value={value}
-      onChange={(v) => (value = v)}
-    />,
-  );
-  await user.click(
-    screen.getByRole("button", { name: i18n.t("machines:sandbox.drivers.daytona") }),
-  );
-  expect(value.endpoint).toBe("https://app.daytona.io/api");
-  rerender(
-    <SandboxTargetFields
-      drivers={drivers}
-      relayAvailable={false}
-      value={value}
-      onChange={(v) => (value = v)}
-    />,
-  );
-  await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.drivers.e2b") }));
-  expect(value.driver).toBe("e2b");
-  expect(value.endpoint).toBe("");
-  expect(value.dataProcessor).toBe("");
-
-  const custom = { ...value, endpoint: "http://10.0.0.5:3000" };
-  rerender(
-    <SandboxTargetFields
-      drivers={drivers}
-      relayAvailable={false}
-      value={custom}
-      onChange={(v) => (value = v)}
-    />,
-  );
-  await user.click(
-    screen.getByRole("button", { name: i18n.t("machines:sandbox.drivers.daytona") }),
-  );
-  expect(value.endpoint).toBe("http://10.0.0.5:3000");
 });

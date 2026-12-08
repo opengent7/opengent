@@ -16,6 +16,7 @@ import (
 
 type ModelGatewayService interface {
 	ListPresets(ctx context.Context) ([]domain.GatewayPreset, error)
+	LookupCatalogMetadata(ctx context.Context, backendModel, providerHint string) (service.CatalogMetadataView, error)
 	ListProviders(ctx context.Context, pageSize int, pageToken string) (*service.Page[*service.GatewayProvider], error)
 	GetProvider(ctx context.Context, id string) (*service.GatewayProvider, error)
 	CreateProvider(ctx context.Context, in service.GatewayProviderInput) (*service.GatewayProvider, error)
@@ -50,6 +51,27 @@ type ModelGatewayService interface {
 	CreateCatalogEntry(ctx context.Context, providerID string, in service.CatalogEntryInput) (service.CatalogEntryView, error)
 	UpdateCatalogEntry(ctx context.Context, providerID, id string, in service.CatalogEntryInput) (service.CatalogEntryView, error)
 	DeleteCatalogEntry(ctx context.Context, providerID, id string) error
+}
+
+func (a *API) LookupModelGatewayCatalogMetadata(ctx context.Context, req gen.LookupModelGatewayCatalogMetadataRequestObject) (gen.LookupModelGatewayCatalogMetadataResponseObject, error) {
+	meta, err := a.ModelGateway.LookupCatalogMetadata(ctx, req.Params.BackendModel, deref(req.Params.ProviderHint))
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ModelGatewayCatalogMetadataResponse{
+		Found:         meta.Found,
+		ProviderId:    optStr(meta.ProviderID),
+		ModelId:       optStr(meta.ModelID),
+		DisplayName:   optStr(meta.DisplayName),
+		ContextTokens: meta.ContextTokens,
+	}
+	if p := meta.Price; p != nil {
+		out.Price = &gen.ModelPrice{
+			Currency: ptr(gen.ModelPriceCurrency(p.Currency)), InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
+			CacheReadPerMtok: optStr(p.CacheReadPerMTok), CacheWritePerMtok: optStr(p.CacheWritePerMTok),
+		}
+	}
+	return gen.LookupModelGatewayCatalogMetadata200JSONResponse(out), nil
 }
 
 func (a *API) ListModelGatewayPresets(ctx context.Context, _ gen.ListModelGatewayPresetsRequestObject) (gen.ListModelGatewayPresetsResponseObject, error) {
@@ -123,6 +145,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 			ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 			ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 			DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
+			PriceRate: b.PriceRate, CountFree: b.CountFree,
 			ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
 			ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
 			SingleUpstreamAccount: b.SingleUpstreamAccount,
@@ -153,6 +176,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 			ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 			ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 			DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
+			PriceRate: b.PriceRate, CountFree: b.CountFree,
 			ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
 			ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
 			SingleUpstreamAccount: b.SingleUpstreamAccount,
@@ -450,7 +474,8 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		ModelSync: gen.ModelGatewayProviderModelSync(p.ModelSync), AutoDisableMissing: p.AutoDisableMissing,
 		DisableOnEmptyList: p.DisableOnEmptyList, NotifyEmail: p.NotifyEmail,
 		LastSyncedAt: p.LastSyncedAt, LastSyncResult: syncResult(p.LastSyncResult),
-		EffortRounding: ptr(gen.ModelGatewayProviderEffortRounding(p.EffortRounding)), ManagementScope: gen.ModelGatewayManagementScope(p.ManagementScope),
+		EffortRounding: ptr(gen.ModelGatewayProviderEffortRounding(p.EffortRounding)), PriceRate: ptr(p.PriceRate), CountFree: ptr(p.CountFree),
+		ManagementScope:    gen.ModelGatewayManagementScope(p.ManagementScope),
 		ManagementIdentity: p.ManagementIdentity, ManagementResult: probeResult(p.ManagementResult),
 		ManagementCheckedAt: p.ManagementCheckedAt, DedicatedAttestedAt: p.DedicatedAttestedAt, DedicatedAttestedBy: optStr(p.DedicatedAttestedBy),
 		ReconcileQuotaPerUnit: &p.ReconcileQuotaPerUnit, ReconcileScope: ptr(gen.ModelGatewayProviderReconcileScope(p.ReconcileScope)),
@@ -494,7 +519,8 @@ func catalogEntryDTO(e service.CatalogEntryView) gen.ModelCatalogEntry {
 	out := gen.ModelCatalogEntry{
 		Id: e.ID, ProviderId: e.ProviderID, BackendModel: e.BackendModel, BackendRouteRef: e.BackendRouteRef, ModelSlug: e.ModelSlug,
 		DisplayName: e.DisplayName, Protocols: typed[gen.ModelCatalogEntryProtocols](e.Protocols), ContextTokens: e.ContextTokens,
-		Source: gen.ModelCatalogEntrySource(e.Source), Enabled: e.Enabled, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
+		PriceSource: optEnum[gen.ModelCatalogEntryPriceSource](e.PriceSource),
+		Source:      gen.ModelCatalogEntrySource(e.Source), Enabled: e.Enabled, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 		DisabledReason: optEnum[gen.ModelCatalogEntryDisabledReason](e.DisabledReason),
 	}
 	if e.DisabledReason != "" {

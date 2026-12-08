@@ -2,7 +2,8 @@
   "tabs": {
     "skills": "Skill",
     "mcp": "MCP Server",
-    "plugins": "Agent 插件"
+    "plugins": "Agent 插件",
+    "marketplace": "Magpie 市场"
   },
   "fields": {
     "name": "名称",
@@ -246,5 +247,47 @@
     "noShared": "没有租户公用条目",
     "ownSkills": "项目自用 Skill",
     "ownMcp": "项目自用 MCP Server"
+  },
+  "marketplace": {
+    "description": "离线内置 Magpie 社区目录，支持一键导入 MCP Server、Agent Skill 与 Claude Code 插件到当前租户能力库。",
+    "searchPlaceholder": "搜索名称、描述或仓库…",
+    "allCategories": "全部分类",
+    "totalCount": "共 {total} 项",
+    "kindCounts": {
+      "mcp": "MCP Server ({count})",
+      "skill": "Skill ({count})",
+      "plugin": "Agent 插件 ({count})"
+    },
+    "installed": "已安装",
+    "install": "安装",
+    "emptyTitle": "没有匹配的市场条目",
+    "emptyDescription": "尝试切换分类或清空搜索词。",
+    "stars": "{count} 星",
+    "installs": "{count} 次安装",
+    "transportRemote": "远程 HTTPS",
+    "transportStdio": "stdio 本地包",
+    "repoLink": "查看仓库",
+    "prevPage": "上一页",
+    "nextPage": "下一页",
+    "dialog": {
+      "title": "安装 {name}",
+      "nameLabel": "能力名称",
+      "nameHelp": "1–64 位小写字母、数字或连字符。",
+      "transportLabel": "连接方式",
+      "deliveryModeLabel": "远程交付方式",
+      "deliveryDirect": "实例直连（direct）",
+      "deliveryGateway": "Gateway 代理（gateway，密钥不出控制面/网关）",
+      "paramsLabel": "参数与密钥绑定",
+      "requiredTag": "必填",
+      "secretTag": "密钥",
+      "pickSecret": "选择平台密钥（必填）",
+      "pickSecretOptional": "不绑定（可选）",
+      "noSecretsHint": "请先在“密钥”页面创建租户级密钥后再绑定。",
+      "pluginReviewNotice": "安全提示：安装后将从 Git 拉取并解析清单，创建“待审查”版本，不会自动审批下发；请前往“Agent 插件”页签完成审查并发布。",
+      "skillGitNotice": "安装时将自动从 Git 仓库按 Skill 标识定位 SKILL.md 并打包创建首个版本。",
+      "submit": "确认安装",
+      "installedToast": "{name} 已安装",
+      "pluginPendingToast": "{name} 已导入待审查，请前往“Agent 插件”页签审批发布"
+    }
   }
 }

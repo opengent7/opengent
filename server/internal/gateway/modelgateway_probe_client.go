@@ -92,6 +92,14 @@ func (c *ConnectionTestClient) ResetRouteGroupCooldown(ctx context.Context, req 
 	return out, nil
 }
 
+func (c *ConnectionTestClient) TestPIIMasking(ctx context.Context, req PIITestRequest) (PIITestResponse, error) {
+	var out PIITestResponse
+	if err := c.postJSON(ctx, PIITestPath, req, 64<<10, piiTestClientTimeout, &out); err != nil {
+		return PIITestResponse{}, err
+	}
+	return out, nil
+}
+
 func (c *ConnectionTestClient) ManageModelConnection(ctx context.Context, req ManagementRequest) (ManagementResult, error) {
 	var out ManagementResult
 	timeout := connectionTestClientTimeout

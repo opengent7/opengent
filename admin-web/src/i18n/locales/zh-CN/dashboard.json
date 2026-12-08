@@ -16,7 +16,10 @@
     "modelAction": "前往模型配置",
     "modelGatewayTitle": "在模型网关中添加供应商并发布路由组",
     "modelGatewayDescription": "在平台默认模型网关中配置上游供应商、账户与模型目录，并发布至少一个路由组供实例使用。",
-    "modelGatewayAction": "前往模型网关"
+    "modelGatewayAction": "前往供应商",
+    "routeGroupOnlyTitle": "发布至少一个模型路由组",
+    "routeGroupOnlyDescription": "已配置上游供应商，但尚未发布任何路由组；实例仅能使用已发布的路由组。",
+    "routeGroupOnlyAction": "前往路由与策略"
   },
   "metrics": {
     "targets": "执行目标",

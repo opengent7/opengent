@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
@@ -193,7 +196,63 @@ func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, pr
 			out.RouteGroupIDs = append(out.RouteGroupIDs, g.row.RouteGroupID)
 		}
 	}
+	if err := applyDefaultModelOrdering(ctx, q, tenantID, projectID, out.Models); err != nil {
+		return out, err
+	}
 	return out, nil
+}
+
+func applyDefaultModelOrdering(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, modelsByProto map[string][]adapter.Model) error {
+	if len(modelsByProto) == 0 {
+		return nil
+	}
+	var tenantDef, projDef domain.ModelGatewayDefaultModels
+	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if pol, perr := domain.ParseSecurityPolicy(rawPolicy); perr == nil {
+		tenantDef = pol.ModelGatewayDefaultModels
+	}
+	if projectID != "" {
+		rawProj, perr := q.GetProjectModelGatewayDefaults(ctx, sqlc.GetProjectModelGatewayDefaultsParams{
+			TenantID: tenantID, ID: projectID,
+		})
+		if perr != nil && !errors.Is(perr, pgx.ErrNoRows) {
+			return perr
+		}
+		if perr == nil {
+			if parsed, derr := domain.ParseModelGatewayDefaultModels(rawProj); derr == nil {
+				projDef = parsed
+			}
+		}
+	}
+	reorderModelsByDefaults(modelsByProto, tenantDef, projDef)
+	return nil
+}
+
+func reorderModelsByDefaults(modelsByProto map[string][]adapter.Model, tenantDef, projectDef domain.ModelGatewayDefaultModels) {
+	eff := tenantDef.Overlay(projectDef)
+	for _, proto := range instanceGatewayProtocols {
+		list := modelsByProto[proto]
+		if len(list) <= 1 {
+			continue
+		}
+		preferred := eff.ForProtocol(proto)
+		if preferred == "" {
+			continue
+		}
+		idx := slices.IndexFunc(list, func(m adapter.Model) bool { return m.Slug == preferred })
+		if idx <= 0 {
+			continue
+		}
+		picked := list[idx]
+		reordered := make([]adapter.Model, 0, len(list))
+		reordered = append(reordered, picked)
+		reordered = append(reordered, list[:idx]...)
+		reordered = append(reordered, list[idx+1:]...)
+		modelsByProto[proto] = reordered
+	}
 }
 
 func projectScopesOverlap(a, b []string) bool {

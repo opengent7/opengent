@@ -20,6 +20,8 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { useCan } from "~/features/access/useCan";
 import { projectKeys } from "~/features/projects/api";
+import { ProjectLlmBudgetCard } from "~/features/projects/components/ProjectLlmBudgetCard";
+import { ProjectModelDefaultsCard } from "~/features/projects/components/ProjectModelDefaultsCard";
 import { ProjectModelKeysCard } from "~/features/projects/components/ProjectModelKeysCard";
 import { useProjectActions } from "~/features/projects/useProjectActions";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -95,6 +97,12 @@ export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps)
         </form>
       </Card>
       <ProjectModelKeysCard key={project.model_key_issuers} tenant={tenant} project={project} />
+      <ProjectModelDefaultsCard
+        key={JSON.stringify(project.model_gateway_defaults ?? {})}
+        tenant={tenant}
+        project={project}
+      />
+      <ProjectLlmBudgetCard tenant={tenant} project={project} />
       {canAdmin ? (
         <Card className="ring-destructive/40">
           <CardHeader>

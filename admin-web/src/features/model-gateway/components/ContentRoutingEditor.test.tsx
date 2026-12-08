@@ -117,7 +117,9 @@ describe("ContentRoutingEditor", () => {
       </QueryClientProvider>,
     );
 
-    const kwInput = screen.getByPlaceholderText(/逗号分隔/);
+    await user.click(screen.getByRole("button", { name: "+ 添加条件" }));
+    await user.click(await screen.findByRole("button", { name: "关键词" }));
+    const kwInput = await screen.findByPlaceholderText(/逗号分隔/);
     await user.type(kwInput, "翻译,");
     expect(kwInput).toHaveValue("翻译,");
     await user.type(kwInput, "总结");
@@ -129,5 +131,34 @@ describe("ContentRoutingEditor", () => {
     await user.click(await screen.findByRole("option", { name: "不使用决策模型" }));
     expect(onEmit.mock.lastCall?.[0]?.decision_model).toBeUndefined();
     expect(onEmit.mock.lastCall?.[0]?.rules).toHaveLength(1);
+  });
+
+  it("supports progressive condition adding, 2-state flip + removal for has_images", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [NATIVE_PROVIDER] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const onEmit = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <Harness
+          initial={{
+            rules: [{ name: "img-rule", target_member_index: 0, target_member_ref: "mrm_1" }],
+          }}
+          onEmit={onEmit}
+        />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "+ 添加条件" }));
+    await user.click(await screen.findByRole("button", { name: "图片 / 文件" }));
+    expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.has_images).toBe(true);
+    await user.click(screen.getByRole("button", { name: "含图片" }));
+    expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.has_images).toBe(false);
+    expect(screen.getByRole("button", { name: "不含图片" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "移除条件" }));
+    expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.has_images).toBeUndefined();
   });
 });
