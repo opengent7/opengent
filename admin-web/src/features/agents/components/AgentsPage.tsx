@@ -22,6 +22,8 @@ import {
   tenantProviderKeys,
 } from "~/features/agents/api";
 import { AgentPackagePolicyCard } from "~/features/agents/components/AgentPackagePolicyCard";
+import { ProviderRequestsSection } from "~/features/agents/components/ProviderRequestsSection";
+import { TenantPersonalLoginCard } from "~/features/agents/components/TenantPersonalLoginCard";
 import { TenantProvidersSection } from "~/features/agents/components/TenantProvidersSection";
 import { describePackages, pinnableVersions, tenantAgentHint } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -66,6 +68,8 @@ export function AgentsPage({ tenant }: AgentsPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.agents")} description={t("nav:descriptions.agents")} />
       <TenantProvidersSection tenant={tenant} />
+      <ProviderRequestsSection tenant={tenant} />
+      <TenantPersonalLoginCard tenant={tenant} />
       <section className="flex flex-col gap-4" aria-labelledby="agent-catalog-section-heading">
         <div className="flex flex-col gap-1">
           <h2 id="agent-catalog-section-heading" className="text-lg font-semibold tracking-tight">

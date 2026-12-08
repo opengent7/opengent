@@ -215,9 +215,12 @@ func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, in
 	}
 	var allowedDrivers map[string]bool
 	if cfg.DriverPolicyEnforced {
-		allowedDrivers = make(map[string]bool, len(cfg.DriverPolicies))
+		allowedDrivers = make(map[string]bool, len(cfg.DriverPolicies)+len(cfg.PersonalLoginDrivers))
 		for _, dp := range cfg.DriverPolicies {
 			allowedDrivers[dp.Driver] = true
+		}
+		for _, drv := range cfg.PersonalLoginDrivers {
+			allowedDrivers[drv] = true
 		}
 	}
 	seenDriver := map[string]bool{}

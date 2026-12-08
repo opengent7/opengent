@@ -142,6 +142,31 @@ other = """Hello,
 
 Your egress request for project {{.Project}} ({{.Target}}) was {{if .Approved}}approved; the rule takes effect within 60 seconds{{else}}rejected. Reason: {{.Reason}}{{end}}.
 """
+[notification.provider_request_created.title]
+other = "Provider request: {{.Provider}} ({{.Mode}})"
+[notification.provider_request_created.body]
+other = "{{.Requester}} requested enabling {{.Provider}} ({{.Mode}}) for project {{.Project}}. Reason: {{.Reason}}"
+[mail.provider_request_created.subject]
+other = "Provider enable request awaiting approval: {{.Provider}}"
+[mail.provider_request_created.body]
+other = """Hello,
+
+{{.Requester}} requested enabling provider {{.Provider}} (mode: {{.Mode}}) for project {{.Project}}.
+Reason: {{.Reason}}
+
+Review in Admin Console: {{.URL}}
+"""
+[notification.provider_request_decided.title]
+other = "Provider request {{if .Approved}}approved{{else}}rejected{{end}}: {{.Provider}}"
+[notification.provider_request_decided.body]
+other = "Your request to enable {{.Provider}} ({{.Mode}}) for project {{.Project}} was {{if .Approved}}approved{{else}}rejected. Reason: {{.Reason}}{{end}}."
+[mail.provider_request_decided.subject]
+other = "Provider request {{if .Approved}}approved{{else}}rejected{{end}}: {{.Provider}}"
+[mail.provider_request_decided.body]
+other = """Hello,
+
+Your request to enable provider {{.Provider}} (mode: {{.Mode}}) for project {{.Project}} was {{if .Approved}}approved{{else}}rejected. Reason: {{.Reason}}{{end}}.
+"""
 [notification.egress_rule_expiring.title]
 other = "Egress rule expiring: {{.Target}}"
 [notification.egress_rule_expiring.body]

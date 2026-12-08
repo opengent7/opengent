@@ -181,3 +181,70 @@ func TestWriteRuntimeManifestScriptRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeWrappersD129PersonalLoginSwitch(t *testing.T) {
+	binDir := filepath.Join(repoRootFromOGInit(t), "runtime", "bin")
+	home := t.TempDir()
+	for _, key := range []string{"claude-code", "codex", "opencode", "pi", "antigravity"} {
+		entry := filepath.Join(home, ".opengent", "cli", key, "current", "opengent-entry")
+		if err := os.MkdirAll(filepath.Dir(entry), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(entry, []byte("#!/bin/sh\necho \"EXEC:$*\"\n"), 0o700); err != nil { //nolint:gosec // 测试可执行桩脚本
+			t.Fatal(err)
+		}
+	}
+
+	runWrapper := func(script, allowEnv string, args ...string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), filepath.Join(binDir, script), args...) //nolint:gosec // 仓库固定脚本路径
+		cmd.Env = []string{
+			"PATH=/usr/bin:/bin",
+			"HOME=" + home,
+		}
+		if allowEnv != "" {
+			cmd.Env = append(cmd.Env, domain.EnvPersonalLoginDrivers+"="+allowEnv)
+		}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	cases := []struct {
+		script   string
+		driver   string
+		otherDrv string
+		args     []string
+	}{
+		{script: "claude", driver: domain.ProviderDriverClaudeAgent, otherDrv: domain.ProviderDriverAntigravity, args: []string{"auth", "login"}},
+		{script: "claude", driver: domain.ProviderDriverClaudeAgent, otherDrv: domain.ProviderDriverCodex, args: []string{"setup-token"}},
+		{script: "codex", driver: domain.ProviderDriverCodex, otherDrv: domain.ProviderDriverClaudeAgent, args: []string{"login"}},
+		{script: "opencode", driver: domain.ProviderDriverOpenCode, otherDrv: domain.ProviderDriverPi, args: []string{"auth", "login"}},
+		{script: "pi", driver: domain.ProviderDriverPi, otherDrv: domain.ProviderDriverOpenCode, args: []string{"auth", "login"}},
+		{script: "agy", driver: domain.ProviderDriverAntigravity, otherDrv: domain.ProviderDriverClaudeAgent, args: []string{"acp", "--login"}},
+		{script: "agy", driver: domain.ProviderDriverAntigravity, otherDrv: domain.ProviderDriverCodex, args: []string{"login"}},
+	}
+
+	for _, tc := range cases {
+		// 1. Default R8 baseline (unset): must block login.
+		if out, err := runWrapper(tc.script, "", tc.args...); err == nil {
+			t.Fatalf("%s %v: expected default R8 block, got success: %s", tc.script, tc.args, out)
+		}
+		// 2. Different driver allowed: must STILL block login (strict per-driver isolation).
+		if out, err := runWrapper(tc.script, tc.otherDrv, tc.args...); err == nil {
+			t.Fatalf("%s %v: expected block when only %s allowed, got success: %s", tc.script, tc.args, tc.otherDrv, out)
+		}
+		// 3. Matching driver allowed (in CSV list): must pass through to entry binary.
+		out, err := runWrapper(tc.script, tc.otherDrv+","+tc.driver, tc.args...)
+		if err != nil {
+			t.Fatalf("%s %v: expected pass-through when %s allowed, got err=%v out=%s", tc.script, tc.args, tc.driver, err, out)
+		}
+		want := "EXEC:" + strings.Join(tc.args, " ")
+		if !strings.Contains(out, want) {
+			t.Fatalf("%s %v: output %q does not contain %q", tc.script, tc.args, out, want)
+		}
+	}
+
+	// qwen (acpRegistry) NEVER allows personal login regardless of OPENGENT_PERSONAL_LOGIN_DRIVERS.
+	if out, err := runWrapper("qwen", "acpRegistry,qwen-code,claudeAgent,antigravity", "login"); err == nil {
+		t.Fatalf("qwen login must never be allowed under D-129, got success: %s", out)
+	}
+}

@@ -1796,9 +1796,10 @@ func (e EgressRuleAction) Valid() bool {
 
 // Defines values for EgressRuleSource.
 const (
-	EgressRuleSourceCapability EgressRuleSource = "capability"
-	EgressRuleSourceManual     EgressRuleSource = "manual"
-	EgressRuleSourceRequest    EgressRuleSource = "request"
+	EgressRuleSourceCapability     EgressRuleSource = "capability"
+	EgressRuleSourceManual         EgressRuleSource = "manual"
+	EgressRuleSourceProviderPreset EgressRuleSource = "provider_preset"
+	EgressRuleSourceRequest        EgressRuleSource = "request"
 )
 
 // Valid indicates whether the value is a known member of the EgressRuleSource enum.
@@ -1807,6 +1808,8 @@ func (e EgressRuleSource) Valid() bool {
 	case EgressRuleSourceCapability:
 		return true
 	case EgressRuleSourceManual:
+		return true
+	case EgressRuleSourceProviderPreset:
 		return true
 	case EgressRuleSourceRequest:
 		return true
@@ -6765,6 +6768,45 @@ func (e ProviderDriverKind) Valid() bool {
 	}
 }
 
+// Defines values for ProviderRequestMode.
+const (
+	ProviderRequestModeGateway       ProviderRequestMode = "gateway"
+	ProviderRequestModePersonalLogin ProviderRequestMode = "personal_login"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRequestMode enum.
+func (e ProviderRequestMode) Valid() bool {
+	switch e {
+	case ProviderRequestModeGateway:
+		return true
+	case ProviderRequestModePersonalLogin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderRequestStatus.
+const (
+	ProviderRequestStatusApproved ProviderRequestStatus = "approved"
+	ProviderRequestStatusPending  ProviderRequestStatus = "pending"
+	ProviderRequestStatusRejected ProviderRequestStatus = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRequestStatus enum.
+func (e ProviderRequestStatus) Valid() bool {
+	switch e {
+	case ProviderRequestStatusApproved:
+		return true
+	case ProviderRequestStatusPending:
+		return true
+	case ProviderRequestStatusRejected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProviderRewriteSpecMode.
 const (
 	ProviderRewriteSpecModeDisabled      ProviderRewriteSpecMode = "disabled"
@@ -10975,6 +11017,16 @@ type ApproveAgentPluginVersionRequest struct {
 	AllowDomains *[]string `json:"allow_domains,omitempty"`
 }
 
+// ApproveProviderEnableRequest defines model for ApproveProviderEnableRequest.
+type ApproveProviderEnableRequest struct {
+	// ApplyEgressPreset 仅 requested_mode=personal_login 生效，默认 true：自动同步写入该驱动官方认证/API 域名出站规则（source=provider_preset）
+	ApplyEgressPreset *bool   `json:"apply_egress_preset,omitempty"`
+	DecisionReason    *string `json:"decision_reason,omitempty"`
+
+	// EgressToTenant 仅 apply_egress_preset=true 生效，默认 true：创建租户级出站规则；设为 false 时仅绑定申请所属项目
+	EgressToTenant *bool `json:"egress_to_tenant,omitempty"`
+}
+
 // ArchiveInstanceRequest defines model for ArchiveInstanceRequest.
 type ArchiveInstanceRequest struct {
 	Reason string `json:"reason"`
@@ -11805,6 +11857,16 @@ type CreateProjectRequest struct {
 	Slug string `json:"slug"`
 }
 
+// CreateProviderEnableRequest defines model for CreateProviderEnableRequest.
+type CreateProviderEnableRequest struct {
+	// AcpKey 仅当 driver=acpRegistry 时必填（如 qwen-code）
+	AcpKey        *string             `json:"acp_key,omitempty"`
+	Driver        ProviderDriverKind  `json:"driver"`
+	ProjectId     string              `json:"project_id"`
+	Reason        string              `json:"reason"`
+	RequestedMode ProviderRequestMode `json:"requested_mode"`
+}
+
 // CreateRuntimeCliOverrideRequest defines model for CreateRuntimeCliOverrideRequest.
 type CreateRuntimeCliOverrideRequest struct {
 	Driver CreateRuntimeCliOverrideRequestDriver `json:"driver"`
@@ -12620,14 +12682,14 @@ type EgressRule struct {
 	// ProjectId 租户级规则缺省
 	ProjectId *string `json:"project_id,omitempty"`
 
-	// Source manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
+	// Source manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加；provider_preset 为 D-129 个人订阅 Provider 放行时自动同步的官方认证/API 域名预设
 	Source EgressRuleSource `json:"source"`
 }
 
 // EgressRuleAction defines model for EgressRule.Action.
 type EgressRuleAction string
 
-// EgressRuleSource manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
+// EgressRuleSource manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加；provider_preset 为 D-129 个人订阅 Provider 放行时自动同步的官方认证/API 域名预设
 type EgressRuleSource string
 
 // EgressRuleApproval 均为可选：提供 domain 或 cidr 时替换申请的范围（只能收窄，不能扩大）；to_tenant 为真时创建租户级规则。字段上限与新增规则相同，超出时返回 `INVALID_ARGUMENT`（`details.field` 为 `domain`、`cidr` 或 `ports`）
@@ -16418,14 +16480,23 @@ type ModelVirtualKeyPolicyIssuers string
 
 // MyProviderConfigsResponse defines model for MyProviderConfigsResponse.
 type MyProviderConfigsResponse struct {
-	AllProvidersDisabled bool                 `json:"all_providers_disabled"`
-	DisabledDrivers      []ProviderDriverKind `json:"disabled_drivers"`
+	AllProvidersDisabled bool `json:"all_providers_disabled"`
+
+	// AllowMemberProviderRequests 本租户是否允许成员发起 Provider 启用申请
+	AllowMemberProviderRequests *bool                `json:"allow_member_provider_requests,omitempty"`
+	DisabledDrivers             []ProviderDriverKind `json:"disabled_drivers"`
 
 	// Endpoints 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
 	Endpoints        *ModelGatewayEndpoints `json:"endpoints,omitempty"`
 	GatewayAvailable bool                   `json:"gateway_available"`
 	Items            []ProviderRewriteSpec  `json:"items"`
-	ProjectId        string                 `json:"project_id"`
+
+	// PersonalLoginAllowedDrivers 本租户经平台与租户 D-129 双层开关同时放行个人订阅登录的生效驱动列表
+	PersonalLoginAllowedDrivers *[]ProviderDriverKind `json:"personal_login_allowed_drivers,omitempty"`
+
+	// PlatformPersonalLoginDrivers 平台级 D-129 总闸门当前允许租户申请个人订阅登录的驱动列表（平台总闸门关闭时为空）
+	PlatformPersonalLoginDrivers *[]ProviderDriverKind `json:"platform_personal_login_drivers,omitempty"`
+	ProjectId                    string                `json:"project_id"`
 }
 
 // NativeAuthorization defines model for NativeAuthorization.
@@ -16832,6 +16903,12 @@ type PlatformProjectList struct {
 	NextPageToken *string           `json:"next_page_token,omitempty"`
 }
 
+// PlatformProviderPolicy defines model for PlatformProviderPolicy.
+type PlatformProviderPolicy struct {
+	AllowPersonalProviderLogin  bool                 `json:"allow_personal_provider_login"`
+	AllowedPersonalLoginDrivers []ProviderDriverKind `json:"allowed_personal_login_drivers"`
+}
+
 // PlatformTenantUsageSummary defines model for PlatformTenantUsageSummary.
 type PlatformTenantUsageSummary struct {
 	CreatedAt          time.Time                        `json:"created_at"`
@@ -17118,21 +17195,52 @@ type ProviderCategory string
 // ProviderDefinition defines model for ProviderDefinition.
 type ProviderDefinition struct {
 	// AgentKey 关联的内置 CLI 或旧版 agent_key（非 CLI 驱动省略）
-	AgentKey              *string            `json:"agent_key,omitempty"`
-	Category              ProviderCategory   `json:"category"`
-	DefaultEnabled        bool               `json:"default_enabled"`
-	DefaultProtocol       *GatewayProtocol   `json:"default_protocol,omitempty"`
-	DisplayName           string             `json:"display_name"`
-	Driver                ProviderDriverKind `json:"driver"`
-	LockFields            []string           `json:"lock_fields"`
-	PreinstalledByDefault bool               `json:"preinstalled_by_default"`
-	SupportedProtocols    []GatewayProtocol  `json:"supported_protocols"`
-	SupportsPersonalLogin bool               `json:"supports_personal_login"`
-	WrapperPath           *string            `json:"wrapper_path,omitempty"`
+	AgentKey        *string            `json:"agent_key,omitempty"`
+	Category        ProviderCategory   `json:"category"`
+	DefaultEnabled  bool               `json:"default_enabled"`
+	DefaultProtocol *GatewayProtocol   `json:"default_protocol,omitempty"`
+	DisplayName     string             `json:"display_name"`
+	Driver          ProviderDriverKind `json:"driver"`
+	LockFields      []string           `json:"lock_fields"`
+
+	// PersonalLoginEgressDomains 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443）
+	PersonalLoginEgressDomains *[]string         `json:"personal_login_egress_domains,omitempty"`
+	PreinstalledByDefault      bool              `json:"preinstalled_by_default"`
+	SupportedProtocols         []GatewayProtocol `json:"supported_protocols"`
+	SupportsPersonalLogin      bool              `json:"supports_personal_login"`
+	WrapperPath                *string           `json:"wrapper_path,omitempty"`
 }
 
 // ProviderDriverKind defines model for ProviderDriverKind.
 type ProviderDriverKind string
+
+// ProviderEnableRequest defines model for ProviderEnableRequest.
+type ProviderEnableRequest struct {
+	AcpKey               *string            `json:"acp_key,omitempty"`
+	AppliedEgressRuleIds []string           `json:"applied_egress_rule_ids"`
+	CreatedAt            time.Time          `json:"created_at"`
+	DecidedAt            *time.Time         `json:"decided_at,omitempty"`
+	DecidedBy            *string            `json:"decided_by,omitempty"`
+	DecisionReason       string             `json:"decision_reason"`
+	Driver               ProviderDriverKind `json:"driver"`
+
+	// EgressPresetDomains 仅 requested_mode=personal_login 时返回该驱动对应的官方出站域名预设清单
+	EgressPresetDomains *[]string             `json:"egress_preset_domains,omitempty"`
+	Id                  string                `json:"id"`
+	ProjectId           string                `json:"project_id"`
+	Reason              string                `json:"reason"`
+	RequestedBy         string                `json:"requested_by"`
+	RequestedMode       ProviderRequestMode   `json:"requested_mode"`
+	Status              ProviderRequestStatus `json:"status"`
+	UpdatedAt           time.Time             `json:"updated_at"`
+}
+
+// ProviderEnableRequestPage defines model for ProviderEnableRequestPage.
+type ProviderEnableRequestPage struct {
+	Items         []ProviderEnableRequest `json:"items"`
+	NextPageToken *string                 `json:"next_page_token,omitempty"`
+	Total         *int64                  `json:"total,omitempty"`
+}
 
 // ProviderModel defines model for ProviderModel.
 type ProviderModel struct {
@@ -17142,6 +17250,12 @@ type ProviderModel struct {
 	// Slug 模型 ID；列表中的第一个为默认模型
 	Slug string `json:"slug"`
 }
+
+// ProviderRequestMode defines model for ProviderRequestMode.
+type ProviderRequestMode string
+
+// ProviderRequestStatus defines model for ProviderRequestStatus.
+type ProviderRequestStatus string
 
 // ProviderRewriteEnv defines model for ProviderRewriteEnv.
 type ProviderRewriteEnv struct {
@@ -17379,6 +17493,11 @@ type RegistryToken struct {
 
 // RejectCustomImageRevisionRequest defines model for RejectCustomImageRevisionRequest.
 type RejectCustomImageRevisionRequest struct {
+	Reason string `json:"reason"`
+}
+
+// RejectProviderEnableRequest defines model for RejectProviderEnableRequest.
+type RejectProviderEnableRequest struct {
 	Reason string `json:"reason"`
 }
 
@@ -19045,26 +19164,29 @@ type TenantMembershipStatus string
 // TenantProvider defines model for TenantProvider.
 type TenantProvider struct {
 	// AcpKey 仅当 driver=acpRegistry 时非空（如 qwen-code）
-	AcpKey                *string            `json:"acp_key,omitempty"`
-	AgentKey              *string            `json:"agent_key,omitempty"`
-	AvailableProtocols    []GatewayProtocol  `json:"available_protocols"`
-	Category              ProviderCategory   `json:"category"`
-	Configured            bool               `json:"configured"`
-	DefaultEnabled        bool               `json:"default_enabled"`
-	DefaultModel          *string            `json:"default_model,omitempty"`
-	DefaultProtocol       *GatewayProtocol   `json:"default_protocol,omitempty"`
-	DisplayName           string             `json:"display_name"`
-	Driver                ProviderDriverKind `json:"driver"`
-	EffectiveProtocol     *GatewayProtocol   `json:"effective_protocol,omitempty"`
-	Enabled               bool               `json:"enabled"`
-	LockFields            []string           `json:"lock_fields"`
-	PersonalLoginAllowed  bool               `json:"personal_login_allowed"`
-	PreinstalledByDefault bool               `json:"preinstalled_by_default"`
-	ProviderAvailable     bool               `json:"provider_available"`
-	RouteProtocolOverride *GatewayProtocol   `json:"route_protocol_override,omitempty"`
-	SupportedProtocols    []GatewayProtocol  `json:"supported_protocols"`
-	SupportsPersonalLogin bool               `json:"supports_personal_login"`
-	UpdatedAt             *time.Time         `json:"updated_at,omitempty"`
+	AcpKey               *string            `json:"acp_key,omitempty"`
+	AgentKey             *string            `json:"agent_key,omitempty"`
+	AvailableProtocols   []GatewayProtocol  `json:"available_protocols"`
+	Category             ProviderCategory   `json:"category"`
+	Configured           bool               `json:"configured"`
+	DefaultEnabled       bool               `json:"default_enabled"`
+	DefaultModel         *string            `json:"default_model,omitempty"`
+	DefaultProtocol      *GatewayProtocol   `json:"default_protocol,omitempty"`
+	DisplayName          string             `json:"display_name"`
+	Driver               ProviderDriverKind `json:"driver"`
+	EffectiveProtocol    *GatewayProtocol   `json:"effective_protocol,omitempty"`
+	Enabled              bool               `json:"enabled"`
+	LockFields           []string           `json:"lock_fields"`
+	PersonalLoginAllowed bool               `json:"personal_login_allowed"`
+
+	// PersonalLoginEgressDomains 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443）
+	PersonalLoginEgressDomains *[]string         `json:"personal_login_egress_domains,omitempty"`
+	PreinstalledByDefault      bool              `json:"preinstalled_by_default"`
+	ProviderAvailable          bool              `json:"provider_available"`
+	RouteProtocolOverride      *GatewayProtocol  `json:"route_protocol_override,omitempty"`
+	SupportedProtocols         []GatewayProtocol `json:"supported_protocols"`
+	SupportsPersonalLogin      bool              `json:"supports_personal_login"`
+	UpdatedAt                  *time.Time        `json:"updated_at,omitempty"`
 }
 
 // TenantQuota defines model for TenantQuota.
@@ -19095,9 +19217,16 @@ type TenantSecurityPolicy struct {
 	// AllowMemberCapabilities 是否允许成员在实例内自行添加 Skill / MCP（需求文档 §9.8）
 	AllowMemberCapabilities bool `json:"allow_member_capabilities"`
 
+	// AllowMemberProviderRequests 是否允许项目成员在客户端发起启用 Provider 申请（默认 true）。省略时保持当前值。
+	AllowMemberProviderRequests *bool `json:"allow_member_provider_requests,omitempty"`
+
 	// AllowModelVirtualKeys 是否允许成员与服务账号签发模型网关虚拟 Key（P1，实例外调用方），默认 false；省略时保持当前值。关闭时不能签发与轮换，
 	// 已签发的 Key 在网关被拒绝（保留，重新开启后恢复，过期与吊销的除外）。
 	AllowModelVirtualKeys *bool `json:"allow_model_virtual_keys,omitempty"`
+
+	// AllowPersonalProviderLogin 租户级 D-129 个人订阅登录开关（默认 false）。仅当平台总闸门 `platform_settings.provider_policy.allow_personal_provider_login`
+	// 同时开启时才可启用或生效；开启后由本租户自行承担对应 Agent CLI 个人订阅服务条款与数据合规责任。省略时保持当前值。
+	AllowPersonalProviderLogin *bool `json:"allow_personal_provider_login,omitempty"`
 
 	// BreakGlassApproval 受控访问的审批方式（需求文档 §7.3）：`notify`（默认）申请后立即生效并通知实例所有者；`owner_approval` 需所有者在
 	// 30 分钟内批准，超时自动拒绝。
@@ -19216,6 +19345,10 @@ type TenantSecurityPolicy struct {
 	// 项目 `model_key_issuers` 改为 `all_members` 需要租户管理员（`PERMISSION_DENIED`，`details.reason=tenant_admin_required`）；
 	// 开启后该项目的项目管理员也可以。收紧与回到 `inherit` 一直不受限制。修改写在 `updateProject` 的审计参数中。省略时保持当前值。
 	ModelVirtualKeyProjectAdminsLoosen *bool `json:"model_virtual_key_project_admins_loosen,omitempty"`
+
+	// PersonalLoginDrivers 本租户允许在沙箱内执行个人订阅登录的驱动白名单（默认空数组），须为平台允许列表的子集且不含 `acpRegistry`。
+	// 仅命中的驱动会联动放行凭据清理、CLI 包装脚本登录命令、T3 登录引导与官方出站预设；其余驱动保持 R8 基线。省略时保持当前值。
+	PersonalLoginDrivers *[]ProviderDriverKind `json:"personal_login_drivers,omitempty"`
 
 	// RebuildSnapshotFallback 原为 `failed` 的 OpenSandbox 沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
 	// 从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
@@ -19721,6 +19854,12 @@ type UpdateModelRouteGroupRequestPiiMaskingOverride string
 
 // UpdateModelRouteGroupRequestStatus defines model for UpdateModelRouteGroupRequest.Status.
 type UpdateModelRouteGroupRequestStatus string
+
+// UpdatePlatformProviderPolicyRequest 支持局部更新；省略的字段保持当前值。
+type UpdatePlatformProviderPolicyRequest struct {
+	AllowPersonalProviderLogin  *bool                 `json:"allow_personal_provider_login,omitempty"`
+	AllowedPersonalLoginDrivers *[]ProviderDriverKind `json:"allowed_personal_login_drivers,omitempty"`
+}
 
 // UpdateProjectLlmBudgetRequest 更新项目级 LLM 预算。网关按约 15 秒副本缓存从用量账本刷新并叠加本地增量，多副本并发下为软实时护栏；有效非零金额须 ≥ 0.0001 USD。
 type UpdateProjectLlmBudgetRequest struct {
@@ -22288,6 +22427,12 @@ type ListPlatformProjectsParams struct {
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
 
+// UpdatePlatformProviderPolicyParams defines parameters for UpdatePlatformProviderPolicy.
+type UpdatePlatformProviderPolicyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListRelayCertRenewalsParams defines parameters for ListRelayCertRenewals.
 type ListRelayCertRenewalsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -22503,6 +22648,49 @@ type ArchiveProjectParams struct {
 
 // UnarchiveProjectParams defines parameters for UnarchiveProject.
 type UnarchiveProjectParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListProviderRequestsParams defines parameters for ListProviderRequests.
+type ListProviderRequestsParams struct {
+	ProjectId *string                `form:"project_id,omitempty" json:"project_id,omitempty"`
+	Status    *ProviderRequestStatus `form:"status,omitempty" json:"status,omitempty"`
+	PageSize  *PageSize              `form:"page_size,omitempty" json:"page_size,omitempty"`
+
+	// PageToken 上一页响应中的 `next_page_token`
+	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// IncludeTotal 为真时在响应中返回 `total`
+	IncludeTotal *bool `form:"include_total,omitempty" json:"include_total,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateProviderRequestParams defines parameters for CreateProviderRequest.
+type CreateProviderRequestParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ApproveProviderRequestParams defines parameters for ApproveProviderRequest.
+type ApproveProviderRequestParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RejectProviderRequestParams defines parameters for RejectProviderRequest.
+type RejectProviderRequestParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -23753,6 +23941,9 @@ type SetModelGatewayPluginDedicatedManagementJSONRequestBody = ModelGatewayPlugi
 // SetModelGatewayPluginTenantDefaultJSONRequestBody defines body for SetModelGatewayPluginTenantDefault for application/json ContentType.
 type SetModelGatewayPluginTenantDefaultJSONRequestBody = ModelGatewayPluginTenantDefaultRequest
 
+// UpdatePlatformProviderPolicyJSONRequestBody defines body for UpdatePlatformProviderPolicy for application/json ContentType.
+type UpdatePlatformProviderPolicyJSONRequestBody = UpdatePlatformProviderPolicyRequest
+
 // UpdateRelaySettingsJSONRequestBody defines body for UpdateRelaySettings for application/json ContentType.
 type UpdateRelaySettingsJSONRequestBody = RelaySettings
 
@@ -23788,6 +23979,15 @@ type UpdateProjectMemberJSONRequestBody = UpdateProjectMemberRequest
 
 // SetProjectQuotaJSONRequestBody defines body for SetProjectQuota for application/json ContentType.
 type SetProjectQuotaJSONRequestBody = QuotaLimits
+
+// CreateProviderRequestJSONRequestBody defines body for CreateProviderRequest for application/json ContentType.
+type CreateProviderRequestJSONRequestBody = CreateProviderEnableRequest
+
+// ApproveProviderRequestJSONRequestBody defines body for ApproveProviderRequest for application/json ContentType.
+type ApproveProviderRequestJSONRequestBody = ApproveProviderEnableRequest
+
+// RejectProviderRequestJSONRequestBody defines body for RejectProviderRequest for application/json ContentType.
+type RejectProviderRequestJSONRequestBody = RejectProviderEnableRequest
 
 // SetMemberQuotaDefaultsJSONRequestBody defines body for SetMemberQuotaDefaults for application/json ContentType.
 type SetMemberQuotaDefaultsJSONRequestBody = QuotaLimits
@@ -37101,6 +37301,68 @@ func (c *Client) ListPlatformProjects(ctx context.Context, params *ListPlatformP
 	return c.Client.Do(req)
 }
 
+// GetPlatformProviderPolicy 平台级 D-129 个人订阅登录策略（D-131）
+//
+// 超级管理员。查看平台级个人订阅登录总闸门（`allow_personal_provider_login`，默认 `false`）
+// 与允许租户放行的驱动白名单（`allowed_personal_login_drivers`，默认空数组）。
+// 下限覆盖：当总闸门关闭时，所有租户即使历史开启过也立即按关闭处理。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Corresponds with GET /platform/provider-policy (the `GetPlatformProviderPolicy` operationId).
+func (c *Client) GetPlatformProviderPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPlatformProviderPolicyRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdatePlatformProviderPolicyWithBody 修改平台级 D-129 个人订阅登录策略（D-131）
+//
+// 超级管理员，写跨租户审计。支持局部更新：省略的字段保持当前值。
+// 驱动白名单仅允许支持个人订阅登录的已知驱动（拒绝 `acpRegistry` 与未知驱动）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /platform/provider-policy (the `UpdatePlatformProviderPolicy` operationId).
+func (c *Client) UpdatePlatformProviderPolicyWithBody(ctx context.Context, params *UpdatePlatformProviderPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdatePlatformProviderPolicyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdatePlatformProviderPolicy 修改平台级 D-129 个人订阅登录策略（D-131）
+//
+// 超级管理员，写跨租户审计。支持局部更新：省略的字段保持当前值。
+// 驱动白名单仅允许支持个人订阅登录的已知驱动（拒绝 `acpRegistry` 与未知驱动）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /platform/provider-policy (the `UpdatePlatformProviderPolicy` operationId).
+func (c *Client) UpdatePlatformProviderPolicy(ctx context.Context, params *UpdatePlatformProviderPolicyParams, body UpdatePlatformProviderPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdatePlatformProviderPolicyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListRelayCertRenewals 中继证书续期申请
 //
 // 超级管理员：`cert_renewal=manual` 时 Gateway 登记的中继证书续期申请（新的在前）。每个中继同时只有一条未结束的申请
@@ -37953,6 +38215,156 @@ func (c *Client) ArchiveProject(ctx context.Context, project ProjectPath, params
 // Corresponds with POST /projects/{project}:unarchive (the `UnarchiveProject` operationId).
 func (c *Client) UnarchiveProject(ctx context.Context, project ProjectPath, params *UnarchiveProjectParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUnarchiveProjectRequest(c.Server, project, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListProviderRequests Provider 启用申请列表（D-131）
+//
+// 租户管理员可查看全租户或指定项目的 Provider 启用申请；项目成员/项目管理员仅可查看本人提交的申请。
+// 支持按 `project_id`、`status` 过滤及游标分页。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Corresponds with GET /provider-requests (the `ListProviderRequests` operationId).
+func (c *Client) ListProviderRequests(ctx context.Context, params *ListProviderRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListProviderRequestsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateProviderRequestWithBody 提交启用 Provider 申请（D-131）
+//
+// 项目成员或项目管理员申请为本租户启用指定 T3 Provider 驱动（`gateway` 或 `personal_login` 模式）；
+// 须租户 `allow_member_provider_requests = true`。同一 `(tenant_id, driver, acp_key, requested_mode)` 下
+// 已存在待审批记录时返回 `CONFLICT`。提交后通知租户管理员并写入审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /provider-requests (the `CreateProviderRequest` operationId).
+func (c *Client) CreateProviderRequestWithBody(ctx context.Context, params *CreateProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateProviderRequestRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateProviderRequest 提交启用 Provider 申请（D-131）
+//
+// 项目成员或项目管理员申请为本租户启用指定 T3 Provider 驱动（`gateway` 或 `personal_login` 模式）；
+// 须租户 `allow_member_provider_requests = true`。同一 `(tenant_id, driver, acp_key, requested_mode)` 下
+// 已存在待审批记录时返回 `CONFLICT`。提交后通知租户管理员并写入审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /provider-requests (the `CreateProviderRequest` operationId).
+func (c *Client) CreateProviderRequest(ctx context.Context, params *CreateProviderRequestParams, body CreateProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateProviderRequestRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveProviderRequestWithBody 批准 Provider 启用申请（D-131）
+//
+// 租户管理员审批通过申请。事务内原子执行：
+// 1) 启用 `tenant_providers`（若为 `acpRegistry` 同步写 `tenant_agents`）；
+// 2) 若 `requested_mode = personal_login`（须平台 D-129 总闸门及白名单已放行），将该驱动加入租户 `personal_login_drivers` 并开启租户个人登录开关；
+// 3) 若 `requested_mode = personal_login` 且 `apply_egress_preset` 为真（默认真），自动补充该驱动官方认证/API 域名出站规则（`source = provider_preset`）并触发出站同步；
+// 4) 写入审计与站内通知，并在提交后触发租户在线实例配置同步。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /provider-requests/{provider_request}:approve (the `ApproveProviderRequest` operationId).
+func (c *Client) ApproveProviderRequestWithBody(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveProviderRequestRequestWithBody(c.Server, providerRequest, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveProviderRequest 批准 Provider 启用申请（D-131）
+//
+// 租户管理员审批通过申请。事务内原子执行：
+// 1) 启用 `tenant_providers`（若为 `acpRegistry` 同步写 `tenant_agents`）；
+// 2) 若 `requested_mode = personal_login`（须平台 D-129 总闸门及白名单已放行），将该驱动加入租户 `personal_login_drivers` 并开启租户个人登录开关；
+// 3) 若 `requested_mode = personal_login` 且 `apply_egress_preset` 为真（默认真），自动补充该驱动官方认证/API 域名出站规则（`source = provider_preset`）并触发出站同步；
+// 4) 写入审计与站内通知，并在提交后触发租户在线实例配置同步。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /provider-requests/{provider_request}:approve (the `ApproveProviderRequest` operationId).
+func (c *Client) ApproveProviderRequest(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, body ApproveProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveProviderRequestRequest(c.Server, providerRequest, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RejectProviderRequestWithBody 拒绝 Provider 启用申请（D-131）
+//
+// 租户管理员拒绝待审批的 Provider 启用申请（必须填写拒绝原因），写审计并发送站内通知给申请人。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /provider-requests/{provider_request}:reject (the `RejectProviderRequest` operationId).
+func (c *Client) RejectProviderRequestWithBody(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRejectProviderRequestRequestWithBody(c.Server, providerRequest, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RejectProviderRequest 拒绝 Provider 启用申请（D-131）
+//
+// 租户管理员拒绝待审批的 Provider 启用申请（必须填写拒绝原因），写审计并发送站内通知给申请人。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /provider-requests/{provider_request}:reject (the `RejectProviderRequest` operationId).
+func (c *Client) RejectProviderRequest(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, body RejectProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRejectProviderRequestRequest(c.Server, providerRequest, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -57918,6 +58330,88 @@ func NewListPlatformProjectsRequest(server string, params *ListPlatformProjectsP
 	return req, nil
 }
 
+// NewGetPlatformProviderPolicyRequest constructs an http.Request for the GetPlatformProviderPolicy method
+func NewGetPlatformProviderPolicyRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/provider-policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdatePlatformProviderPolicyRequest calls the generic UpdatePlatformProviderPolicy builder with application/json body
+func NewUpdatePlatformProviderPolicyRequest(server string, params *UpdatePlatformProviderPolicyParams, body UpdatePlatformProviderPolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdatePlatformProviderPolicyRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdatePlatformProviderPolicyRequestWithBody constructs an http.Request for the UpdatePlatformProviderPolicy method, with any body, and a specified content type
+func NewUpdatePlatformProviderPolicyRequestWithBody(server string, params *UpdatePlatformProviderPolicyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/provider-policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListRelayCertRenewalsRequest constructs an http.Request for the ListRelayCertRenewals method
 func NewListRelayCertRenewalsRequest(server string, params *ListRelayCertRenewalsParams) (*http.Request, error) {
 	var err error
@@ -59754,6 +60248,327 @@ func NewUnarchiveProjectRequest(server string, project ProjectPath, params *Unar
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListProviderRequestsRequest constructs an http.Request for the ListProviderRequests method
+func NewListProviderRequestsRequest(server string, params *ListProviderRequestsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/provider-requests")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageSize != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_size", *params.PageSize, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.PageToken != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page_token", *params.PageToken, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.IncludeTotal != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "include_total", *params.IncludeTotal, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateProviderRequestRequest calls the generic CreateProviderRequest builder with application/json body
+func NewCreateProviderRequestRequest(server string, params *CreateProviderRequestParams, body CreateProviderRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateProviderRequestRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateProviderRequestRequestWithBody constructs an http.Request for the CreateProviderRequest method, with any body, and a specified content type
+func NewCreateProviderRequestRequestWithBody(server string, params *CreateProviderRequestParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/provider-requests")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewApproveProviderRequestRequest calls the generic ApproveProviderRequest builder with application/json body
+func NewApproveProviderRequestRequest(server string, providerRequest string, params *ApproveProviderRequestParams, body ApproveProviderRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewApproveProviderRequestRequestWithBody(server, providerRequest, params, "application/json", bodyReader)
+}
+
+// NewApproveProviderRequestRequestWithBody constructs an http.Request for the ApproveProviderRequest method, with any body, and a specified content type
+func NewApproveProviderRequestRequestWithBody(server string, providerRequest string, params *ApproveProviderRequestParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider_request", providerRequest, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/provider-requests/%s:approve", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewRejectProviderRequestRequest calls the generic RejectProviderRequest builder with application/json body
+func NewRejectProviderRequestRequest(server string, providerRequest string, params *RejectProviderRequestParams, body RejectProviderRequestJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRejectProviderRequestRequestWithBody(server, providerRequest, params, "application/json", bodyReader)
+}
+
+// NewRejectProviderRequestRequestWithBody constructs an http.Request for the RejectProviderRequest method, with any body, and a specified content type
+func NewRejectProviderRequestRequestWithBody(server string, providerRequest string, params *RejectProviderRequestParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider_request", providerRequest, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/provider-requests/%s:reject", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -91255,6 +92070,123 @@ func (r ListPlatformProjectsResp) ContentType() string {
 	return ""
 }
 
+type GetPlatformProviderPolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PlatformProviderPolicy
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetPlatformProviderPolicyResp) GetJSON200() *PlatformProviderPolicy {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetPlatformProviderPolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetPlatformProviderPolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetPlatformProviderPolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetPlatformProviderPolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetPlatformProviderPolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetPlatformProviderPolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdatePlatformProviderPolicyResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PlatformProviderPolicy
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdatePlatformProviderPolicyResp) GetJSON200() *PlatformProviderPolicy {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdatePlatformProviderPolicyResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdatePlatformProviderPolicyResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdatePlatformProviderPolicyResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdatePlatformProviderPolicyResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdatePlatformProviderPolicyResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdatePlatformProviderPolicyResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdatePlatformProviderPolicyResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListRelayCertRenewalsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -93375,6 +94307,303 @@ func (r UnarchiveProjectResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UnarchiveProjectResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListProviderRequestsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProviderEnableRequestPage
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListProviderRequestsResp) GetJSON200() *ProviderEnableRequestPage {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListProviderRequestsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListProviderRequestsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListProviderRequestsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListProviderRequestsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListProviderRequestsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListProviderRequestsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListProviderRequestsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListProviderRequestsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateProviderRequestResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ProviderEnableRequest
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateProviderRequestResp) GetJSON201() *ProviderEnableRequest {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateProviderRequestResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateProviderRequestResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateProviderRequestResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateProviderRequestResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateProviderRequestResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateProviderRequestResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateProviderRequestResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateProviderRequestResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateProviderRequestResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveProviderRequestResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProviderEnableRequest
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveProviderRequestResp) GetJSON200() *ProviderEnableRequest {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ApproveProviderRequestResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ApproveProviderRequestResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ApproveProviderRequestResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ApproveProviderRequestResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ApproveProviderRequestResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveProviderRequestResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveProviderRequestResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveProviderRequestResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveProviderRequestResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RejectProviderRequestResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProviderEnableRequest
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RejectProviderRequestResp) GetJSON200() *ProviderEnableRequest {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r RejectProviderRequestResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RejectProviderRequestResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RejectProviderRequestResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RejectProviderRequestResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RejectProviderRequestResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r RejectProviderRequestResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RejectProviderRequestResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RejectProviderRequestResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RejectProviderRequestResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -98820,6 +100049,12 @@ type ListTenantProvidersResp struct {
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *struct {
 		Items []TenantProvider `json:"items"`
+
+		// PlatformAllowedPersonalLoginDrivers 平台允许开启个人订阅登录的驱动白名单（仅当平台总闸门开启时生效）
+		PlatformAllowedPersonalLoginDrivers *[]ProviderDriverKind `json:"platform_allowed_personal_login_drivers,omitempty"`
+
+		// PlatformPersonalLoginEnabled 平台级 D-129 个人订阅登录总闸门是否开启（下限覆盖）
+		PlatformPersonalLoginEnabled *bool `json:"platform_personal_login_enabled,omitempty"`
 	}
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Error
@@ -98832,6 +100067,12 @@ type ListTenantProvidersResp struct {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListTenantProvidersResp) GetJSON200() *struct {
 	Items []TenantProvider `json:"items"`
+
+	// PlatformAllowedPersonalLoginDrivers 平台允许开启个人订阅登录的驱动白名单（仅当平台总闸门开启时生效）
+	PlatformAllowedPersonalLoginDrivers *[]ProviderDriverKind `json:"platform_allowed_personal_login_drivers,omitempty"`
+
+	// PlatformPersonalLoginEnabled 平台级 D-129 个人订阅登录总闸门是否开启（下限覆盖）
+	PlatformPersonalLoginEnabled *bool `json:"platform_personal_login_enabled,omitempty"`
 } {
 	return r.JSON200
 }
@@ -108149,6 +109390,58 @@ func (c *ClientWithResponses) ListPlatformProjectsWithResponse(ctx context.Conte
 	return ParseListPlatformProjectsResp(rsp)
 }
 
+// GetPlatformProviderPolicyWithResponse 平台级 D-129 个人订阅登录策略（D-131）
+//
+// 超级管理员。查看平台级个人订阅登录总闸门（`allow_personal_provider_login`，默认 `false`）
+// 与允许租户放行的驱动白名单（`allowed_personal_login_drivers`，默认空数组）。
+// 下限覆盖：当总闸门关闭时，所有租户即使历史开启过也立即按关闭处理。
+// 错误码：`PERMISSION_DENIED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/provider-policy (the `GetPlatformProviderPolicy` operationId).
+func (c *ClientWithResponses) GetPlatformProviderPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPlatformProviderPolicyResp, error) {
+	rsp, err := c.GetPlatformProviderPolicy(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetPlatformProviderPolicyResp(rsp)
+}
+
+// UpdatePlatformProviderPolicyWithBodyWithResponse 修改平台级 D-129 个人订阅登录策略（D-131）
+//
+// 超级管理员，写跨租户审计。支持局部更新：省略的字段保持当前值。
+// 驱动白名单仅允许支持个人订阅登录的已知驱动（拒绝 `acpRegistry` 与未知驱动）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/provider-policy (the `UpdatePlatformProviderPolicy` operationId).
+func (c *ClientWithResponses) UpdatePlatformProviderPolicyWithBodyWithResponse(ctx context.Context, params *UpdatePlatformProviderPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdatePlatformProviderPolicyResp, error) {
+	rsp, err := c.UpdatePlatformProviderPolicyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdatePlatformProviderPolicyResp(rsp)
+}
+
+// UpdatePlatformProviderPolicyWithResponse 修改平台级 D-129 个人订阅登录策略（D-131）
+//
+// 超级管理员，写跨租户审计。支持局部更新：省略的字段保持当前值。
+// 驱动白名单仅允许支持个人订阅登录的已知驱动（拒绝 `acpRegistry` 与未知驱动）。
+// 错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/provider-policy (the `UpdatePlatformProviderPolicy` operationId).
+func (c *ClientWithResponses) UpdatePlatformProviderPolicyWithResponse(ctx context.Context, params *UpdatePlatformProviderPolicyParams, body UpdatePlatformProviderPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdatePlatformProviderPolicyResp, error) {
+	rsp, err := c.UpdatePlatformProviderPolicy(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdatePlatformProviderPolicyResp(rsp)
+}
+
 // ListRelayCertRenewalsWithResponse 中继证书续期申请
 //
 // 超级管理员：`cert_renewal=manual` 时 Gateway 登记的中继证书续期申请（新的在前）。每个中继同时只有一条未结束的申请
@@ -108871,6 +110164,130 @@ func (c *ClientWithResponses) UnarchiveProjectWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseUnarchiveProjectResp(rsp)
+}
+
+// ListProviderRequestsWithResponse Provider 启用申请列表（D-131）
+//
+// 租户管理员可查看全租户或指定项目的 Provider 启用申请；项目成员/项目管理员仅可查看本人提交的申请。
+// 支持按 `project_id`、`status` 过滤及游标分页。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /provider-requests (the `ListProviderRequests` operationId).
+func (c *ClientWithResponses) ListProviderRequestsWithResponse(ctx context.Context, params *ListProviderRequestsParams, reqEditors ...RequestEditorFn) (*ListProviderRequestsResp, error) {
+	rsp, err := c.ListProviderRequests(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListProviderRequestsResp(rsp)
+}
+
+// CreateProviderRequestWithBodyWithResponse 提交启用 Provider 申请（D-131）
+//
+// 项目成员或项目管理员申请为本租户启用指定 T3 Provider 驱动（`gateway` 或 `personal_login` 模式）；
+// 须租户 `allow_member_provider_requests = true`。同一 `(tenant_id, driver, acp_key, requested_mode)` 下
+// 已存在待审批记录时返回 `CONFLICT`。提交后通知租户管理员并写入审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /provider-requests (the `CreateProviderRequest` operationId).
+func (c *ClientWithResponses) CreateProviderRequestWithBodyWithResponse(ctx context.Context, params *CreateProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateProviderRequestResp, error) {
+	rsp, err := c.CreateProviderRequestWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateProviderRequestResp(rsp)
+}
+
+// CreateProviderRequestWithResponse 提交启用 Provider 申请（D-131）
+//
+// 项目成员或项目管理员申请为本租户启用指定 T3 Provider 驱动（`gateway` 或 `personal_login` 模式）；
+// 须租户 `allow_member_provider_requests = true`。同一 `(tenant_id, driver, acp_key, requested_mode)` 下
+// 已存在待审批记录时返回 `CONFLICT`。提交后通知租户管理员并写入审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /provider-requests (the `CreateProviderRequest` operationId).
+func (c *ClientWithResponses) CreateProviderRequestWithResponse(ctx context.Context, params *CreateProviderRequestParams, body CreateProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateProviderRequestResp, error) {
+	rsp, err := c.CreateProviderRequest(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateProviderRequestResp(rsp)
+}
+
+// ApproveProviderRequestWithBodyWithResponse 批准 Provider 启用申请（D-131）
+//
+// 租户管理员审批通过申请。事务内原子执行：
+// 1) 启用 `tenant_providers`（若为 `acpRegistry` 同步写 `tenant_agents`）；
+// 2) 若 `requested_mode = personal_login`（须平台 D-129 总闸门及白名单已放行），将该驱动加入租户 `personal_login_drivers` 并开启租户个人登录开关；
+// 3) 若 `requested_mode = personal_login` 且 `apply_egress_preset` 为真（默认真），自动补充该驱动官方认证/API 域名出站规则（`source = provider_preset`）并触发出站同步；
+// 4) 写入审计与站内通知，并在提交后触发租户在线实例配置同步。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /provider-requests/{provider_request}:approve (the `ApproveProviderRequest` operationId).
+func (c *ClientWithResponses) ApproveProviderRequestWithBodyWithResponse(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveProviderRequestResp, error) {
+	rsp, err := c.ApproveProviderRequestWithBody(ctx, providerRequest, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveProviderRequestResp(rsp)
+}
+
+// ApproveProviderRequestWithResponse 批准 Provider 启用申请（D-131）
+//
+// 租户管理员审批通过申请。事务内原子执行：
+// 1) 启用 `tenant_providers`（若为 `acpRegistry` 同步写 `tenant_agents`）；
+// 2) 若 `requested_mode = personal_login`（须平台 D-129 总闸门及白名单已放行），将该驱动加入租户 `personal_login_drivers` 并开启租户个人登录开关；
+// 3) 若 `requested_mode = personal_login` 且 `apply_egress_preset` 为真（默认真），自动补充该驱动官方认证/API 域名出站规则（`source = provider_preset`）并触发出站同步；
+// 4) 写入审计与站内通知，并在提交后触发租户在线实例配置同步。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /provider-requests/{provider_request}:approve (the `ApproveProviderRequest` operationId).
+func (c *ClientWithResponses) ApproveProviderRequestWithResponse(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, body ApproveProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveProviderRequestResp, error) {
+	rsp, err := c.ApproveProviderRequest(ctx, providerRequest, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveProviderRequestResp(rsp)
+}
+
+// RejectProviderRequestWithBodyWithResponse 拒绝 Provider 启用申请（D-131）
+//
+// 租户管理员拒绝待审批的 Provider 启用申请（必须填写拒绝原因），写审计并发送站内通知给申请人。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /provider-requests/{provider_request}:reject (the `RejectProviderRequest` operationId).
+func (c *ClientWithResponses) RejectProviderRequestWithBodyWithResponse(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RejectProviderRequestResp, error) {
+	rsp, err := c.RejectProviderRequestWithBody(ctx, providerRequest, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectProviderRequestResp(rsp)
+}
+
+// RejectProviderRequestWithResponse 拒绝 Provider 启用申请（D-131）
+//
+// 租户管理员拒绝待审批的 Provider 启用申请（必须填写拒绝原因），写审计并发送站内通知给申请人。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /provider-requests/{provider_request}:reject (the `RejectProviderRequest` operationId).
+func (c *ClientWithResponses) RejectProviderRequestWithResponse(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, body RejectProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*RejectProviderRequestResp, error) {
+	rsp, err := c.RejectProviderRequest(ctx, providerRequest, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRejectProviderRequestResp(rsp)
 }
 
 // ListProviderDefinitionsWithResponse 平台权威 T3 Provider 能力矩阵（D-131）
@@ -125902,6 +127319,93 @@ func ParseListPlatformProjectsResp(rsp *http.Response) (*ListPlatformProjectsRes
 	return response, nil
 }
 
+// ParseGetPlatformProviderPolicyResp parses an HTTP response from a GetPlatformProviderPolicyWithResponse call
+func ParseGetPlatformProviderPolicyResp(rsp *http.Response) (*GetPlatformProviderPolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetPlatformProviderPolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PlatformProviderPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdatePlatformProviderPolicyResp parses an HTTP response from a UpdatePlatformProviderPolicyWithResponse call
+func ParseUpdatePlatformProviderPolicyResp(rsp *http.Response) (*UpdatePlatformProviderPolicyResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdatePlatformProviderPolicyResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PlatformProviderPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListRelayCertRenewalsResp parses an HTTP response from a ListRelayCertRenewalsWithResponse call
 func ParseListRelayCertRenewalsResp(rsp *http.Response) (*ListRelayCertRenewalsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -127506,6 +129010,243 @@ func ParseUnarchiveProjectResp(rsp *http.Response) (*UnarchiveProjectResp, error
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListProviderRequestsResp parses an HTTP response from a ListProviderRequestsWithResponse call
+func ParseListProviderRequestsResp(rsp *http.Response) (*ListProviderRequestsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListProviderRequestsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProviderEnableRequestPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateProviderRequestResp parses an HTTP response from a CreateProviderRequestWithResponse call
+func ParseCreateProviderRequestResp(rsp *http.Response) (*CreateProviderRequestResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateProviderRequestResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ProviderEnableRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveProviderRequestResp parses an HTTP response from a ApproveProviderRequestWithResponse call
+func ParseApproveProviderRequestResp(rsp *http.Response) (*ApproveProviderRequestResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveProviderRequestResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProviderEnableRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRejectProviderRequestResp parses an HTTP response from a RejectProviderRequestWithResponse call
+func ParseRejectProviderRequestResp(rsp *http.Response) (*RejectProviderRequestResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RejectProviderRequestResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProviderEnableRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error
@@ -131828,6 +133569,12 @@ func ParseListTenantProvidersResp(rsp *http.Response) (*ListTenantProvidersResp,
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
 			Items []TenantProvider `json:"items"`
+
+			// PlatformAllowedPersonalLoginDrivers 平台允许开启个人订阅登录的驱动白名单（仅当平台总闸门开启时生效）
+			PlatformAllowedPersonalLoginDrivers *[]ProviderDriverKind `json:"platform_allowed_personal_login_drivers,omitempty"`
+
+			// PlatformPersonalLoginEnabled 平台级 D-129 个人订阅登录总闸门是否开启（下限覆盖）
+			PlatformPersonalLoginEnabled *bool `json:"platform_personal_login_enabled,omitempty"`
 		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err

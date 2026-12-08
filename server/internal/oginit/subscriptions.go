@@ -13,23 +13,29 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-const ScrubDryRunFlag = "--dry-run"
+const (
+	ScrubDryRunFlag       = "--dry-run"
+	ScrubAllowDriversFlag = "--allow-drivers="
+)
 
 // 平台模式禁止个人订阅登录：清理绕过包装脚本产生的订阅凭据，不动 API Key 配置。
+// 开启 D-129 双层开关时仅跳过命中的 driver（acpRegistry / qwen 永不放行）。
 var subscriptionFiles = []subscriptionFile{
-	{path: ".claude/.credentials.json"},
+	{driver: domain.ProviderDriverClaudeAgent, path: ".claude/.credentials.json"},
 	// Codex 的 auth.json：ChatGPT 登录写入 tokens；只含 API Key 的文件保留。
-	{path: ".codex/auth.json", isSubscription: codexChatGPTAuth},
-	{path: ".qwen/oauth_creds.json"},
+	{driver: domain.ProviderDriverCodex, path: ".codex/auth.json", isSubscription: codexChatGPTAuth},
+	{driver: domain.ProviderDriverACPRegistry, path: ".qwen/oauth_creds.json"},
 	// OpenCode 与 Pi 的 auth.json 同时可存 OAuth 与 API Key：仅清理含 OAuth / refresh 令牌的文件。
-	{path: ".local/share/opencode/auth.json", isSubscription: hasOAuthCredentials},
-	{path: ".pi/agent/auth.json", isSubscription: hasOAuthCredentials},
+	{driver: domain.ProviderDriverOpenCode, path: ".local/share/opencode/auth.json", isSubscription: hasOAuthCredentials},
+	{driver: domain.ProviderDriverPi, path: ".pi/agent/auth.json", isSubscription: hasOAuthCredentials},
 	// Antigravity（agy）默认 OAuth 凭据。
-	{path: ".gemini/oauth_creds.json"},
-	{path: ".gemini/google_accounts.json"},
-	{path: ".gemini/antigravity-acp/oauth_creds.json"},
+	{driver: domain.ProviderDriverAntigravity, path: ".gemini/oauth_creds.json"},
+	{driver: domain.ProviderDriverAntigravity, path: ".gemini/google_accounts.json"},
+	{driver: domain.ProviderDriverAntigravity, path: ".gemini/antigravity-acp/oauth_creds.json"},
 }
 
 func hasOAuthCredentials(content []byte) bool {
@@ -115,6 +121,7 @@ func codexInstanceIDs(home string) []string {
 }
 
 type subscriptionFile struct {
+	driver         string
 	path           string
 	isSubscription func([]byte) bool
 }
@@ -122,13 +129,13 @@ type subscriptionFile struct {
 func subscriptionCandidates(home string) []subscriptionFile {
 	out := append([]subscriptionFile(nil), subscriptionFiles...)
 	for _, id := range codexInstanceIDs(home) {
-		out = append(out, subscriptionFile{path: t3CodexCredentialFile(id)})
+		out = append(out, subscriptionFile{driver: domain.ProviderDriverCodex, path: t3CodexCredentialFile(id)})
 	}
 	shadows, _ := filepath.Glob(filepath.Join(home, t3StateDir, "providers", "codex", "*", "shadow", "auth.json"))
 	slices.Sort(shadows)
 	for _, p := range shadows {
 		if rel, err := filepath.Rel(home, p); err == nil {
-			out = append(out, subscriptionFile{path: filepath.ToSlash(rel), isSubscription: codexChatGPTAuth})
+			out = append(out, subscriptionFile{driver: domain.ProviderDriverCodex, path: filepath.ToSlash(rel), isSubscription: codexChatGPTAuth})
 		}
 	}
 	var agyPaths []string
@@ -143,19 +150,49 @@ func subscriptionCandidates(home string) []subscriptionFile {
 	slices.Sort(agyPaths)
 	for _, p := range agyPaths {
 		if rel, err := filepath.Rel(home, p); err == nil {
-			out = append(out, subscriptionFile{path: filepath.ToSlash(rel)})
+			out = append(out, subscriptionFile{driver: domain.ProviderDriverAntigravity, path: filepath.ToSlash(rel)})
 		}
 	}
 	return out
 }
 
-func ScrubSubscriptions(home string) ([]string, error) { return scrubSubscriptions(home, false) }
+func ScrubSubscriptions(home string) ([]string, error) {
+	return scrubSubscriptions(home, false, nil)
+}
 
-func FindSubscriptions(home string) ([]string, error) { return scrubSubscriptions(home, true) }
+func FindSubscriptions(home string) ([]string, error) {
+	return scrubSubscriptions(home, true, nil)
+}
 
-func scrubSubscriptions(home string, dryRun bool) ([]string, error) {
+func ScrubSubscriptionsWithAllowlist(home string, allowDrivers []string) ([]string, error) {
+	return scrubSubscriptions(home, false, allowDrivers)
+}
+
+func FindSubscriptionsWithAllowlist(home string, allowDrivers []string) ([]string, error) {
+	return scrubSubscriptions(home, true, allowDrivers)
+}
+
+func allowedSubscriptionDriverSet(allowDrivers []string) map[string]bool {
+	if len(allowDrivers) == 0 {
+		return nil
+	}
+	allowed := make(map[string]bool, len(allowDrivers))
+	for _, raw := range allowDrivers {
+		d := strings.TrimSpace(raw)
+		if def, ok := domain.LookupProviderDefinition(d); ok && def.SupportsPersonalLogin && def.Driver != domain.ProviderDriverACPRegistry {
+			allowed[def.Driver] = true
+		}
+	}
+	return allowed
+}
+
+func scrubSubscriptions(home string, dryRun bool, allowDrivers []string) ([]string, error) {
+	allowed := allowedSubscriptionDriverSet(allowDrivers)
 	var found []string
 	for _, f := range subscriptionCandidates(home) {
+		if f.driver != "" && allowed[f.driver] {
+			continue
+		}
 		p := filepath.Join(home, f.path)
 		if f.isSubscription != nil {
 			content, err := os.ReadFile(p) //nolint:gosec // 固定路径
@@ -190,8 +227,8 @@ func scrubSubscriptions(home string, dryRun bool) ([]string, error) {
 	return found, nil
 }
 
-func ScrubSubscriptionsCommand(home string, dryRun bool) error {
-	found, err := scrubSubscriptions(home, dryRun)
+func ScrubSubscriptionsCommand(home string, dryRun bool, allowDrivers []string) error {
+	found, err := scrubSubscriptions(home, dryRun, allowDrivers)
 	if err != nil {
 		return err
 	}
@@ -201,10 +238,13 @@ func ScrubSubscriptionsCommand(home string, dryRun bool) error {
 	return json.NewEncoder(os.Stdout).Encode(found)
 }
 
-func (a *AgentExec) ScrubSubscriptions(ctx context.Context, dryRun bool) ([]string, error) {
+func (a *AgentExec) ScrubSubscriptions(ctx context.Context, dryRun bool, allowDrivers []string) ([]string, error) {
 	args := []string{"scrub-subscriptions"}
 	if dryRun {
 		args = append(args, ScrubDryRunFlag)
+	}
+	if csv := domain.FormatPersonalLoginDriversEnv(allowDrivers); csv != "" {
+		args = append(args, ScrubAllowDriversFlag+csv)
 	}
 	out, err := a.run(ctx, nil, a.Self, args...)
 	if err != nil {

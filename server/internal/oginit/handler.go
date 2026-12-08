@@ -12,8 +12,11 @@ import (
 	"log/slog"
 	"net"
 	"path"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
 )
 
 type Runtime interface {
@@ -37,7 +40,7 @@ type Agent interface {
 	NextScheduledRun(ctx context.Context) (*time.Time, error)
 	InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult
 	InstallCLI(ctx context.Context, in []ACPInstall, sync bool, env map[string]string) []ACPInstallResult
-	ScrubSubscriptions(ctx context.Context, dryRun bool) ([]string, error)
+	ScrubSubscriptions(ctx context.Context, dryRun bool, allowDrivers []string) ([]string, error)
 }
 
 type PeerUID func(conn net.Conn) (uint32, error)
@@ -56,10 +59,30 @@ type Server struct {
 	applyMu        sync.Mutex
 	latestRevision int64
 	// 去版本号的已应用计划摘要（applyMu 保护），防止每 15m 周期补偿同步重复触发 T3 重建会话。
-	appliedPlan        string
-	drain              DrainTracker
-	baselineMu         sync.Mutex
-	capabilityBaseline json.RawMessage
+	appliedPlan          string
+	drain                DrainTracker
+	baselineMu           sync.Mutex
+	capabilityBaseline   json.RawMessage
+	policyMu             sync.Mutex
+	policyApplied        bool
+	personalLoginDrivers []string
+}
+
+func (s *Server) setPersonalLoginDrivers(drivers []string) {
+	s.policyMu.Lock()
+	s.policyApplied = true
+	s.personalLoginDrivers = slices.Clone(drivers)
+	s.policyMu.Unlock()
+}
+
+// PersonalLoginDrivers 返回已生效的 D-129 个人订阅登录白名单与是否已由控制面下发过策略。
+func (s *Server) PersonalLoginDrivers() ([]string, bool) {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	if !s.policyApplied {
+		return nil, false
+	}
+	return slices.Clone(s.personalLoginDrivers), true
 }
 
 func (s *Server) setCapabilityBaseline(raw json.RawMessage) {
@@ -214,6 +237,10 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateSecrets(req.Secrets); err != nil {
 			return fail(err)
 		}
+		personalLoginDrivers, err := domain.ValidatePersonalLoginDrivers(req.PersonalLoginDrivers)
+		if err != nil {
+			return fail(fmt.Errorf("invalid personal_login_drivers: %w", err))
+		}
 		if len(req.ManagedPolicy) > 0 {
 			if err := ValidateManagedPolicy(req.ManagedPolicy); err != nil {
 				return fail(err)
@@ -235,9 +262,10 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if s.acceptCapabilityRevision(req.Capabilities) {
 			return Response{OK: true, Stale: true}
 		}
-		if err := s.migrateSubscriptionState(ctx); err != nil {
+		if err := s.migrateSubscriptionState(ctx, personalLoginDrivers); err != nil {
 			return fail(err)
 		}
+		s.setPersonalLoginDrivers(personalLoginDrivers)
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
 		}
@@ -442,8 +470,8 @@ func (s *Server) managedPolicyAvailable() bool {
 }
 
 // 有残留订阅凭据时先停 T3 防写回，删除失败保持停机；无残留则空操作。
-func (s *Server) migrateSubscriptionState(ctx context.Context) error {
-	found, err := s.Agent.ScrubSubscriptions(ctx, true)
+func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []string) error {
+	found, err := s.Agent.ScrubSubscriptions(ctx, true, allowDrivers)
 	if err != nil {
 		return fmt.Errorf("check personal subscription credentials: %w", err)
 	}
@@ -451,7 +479,7 @@ func (s *Server) migrateSubscriptionState(ctx context.Context) error {
 		return nil
 	}
 	s.Runtime.Stop()
-	removed, err := s.Agent.ScrubSubscriptions(ctx, false)
+	removed, err := s.Agent.ScrubSubscriptions(ctx, false, allowDrivers)
 	if err != nil {
 		return fmt.Errorf("remove personal subscription credentials: %w", err)
 	}

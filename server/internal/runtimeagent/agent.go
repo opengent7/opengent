@@ -283,8 +283,10 @@ type ConfigRequest struct {
 	DriverPolicyEnforced bool                   `json:"driver_policy_enforced,omitempty"`
 	DriverPolicies       []adapter.DriverPolicy `json:"driver_policies,omitempty"`
 	// 为 true 时生成并由 og-init 写入只读 T3Code ManagedPolicy（D-131 Phase 3）；旧版 Runtime 不置位以平滑回退。
-	ManagedPolicy bool     `json:"managed_policy,omitempty"`
-	Secrets       []Secret `json:"secrets,omitempty"`
+	ManagedPolicy bool `json:"managed_policy,omitempty"`
+	// 经平台与租户 D-129 双层开关同时放行的个人订阅登录驱动白名单（仅包含有效且允许个人登录的驱动）。
+	PersonalLoginDrivers []string `json:"personal_login_drivers,omitempty"`
+	Secrets              []Secret `json:"secrets,omitempty"`
 	// nil 表示移除全部托管条目。
 	Capabilities *Capabilities         `json:"capabilities,omitempty"`
 	ACPAgents    []adapter.ACPAgent    `json:"acp_agents,omitempty"`
@@ -402,14 +404,15 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
 	cliStatuses := a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
 	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{
-		Op:                 oginit.OpStartRuntime,
-		RunOpID:            req.RunOpID,
-		Env:                ex.Env,
-		Files:              ex.Files,
-		Secrets:            secrets,
-		Capabilities:       plan,
-		CapabilityBaseline: rawBaseline,
-		ManagedPolicy:      ex.ManagedPolicy,
+		Op:                   oginit.OpStartRuntime,
+		RunOpID:              req.RunOpID,
+		Env:                  ex.Env,
+		Files:                ex.Files,
+		Secrets:              secrets,
+		Capabilities:         plan,
+		CapabilityBaseline:   rawBaseline,
+		ManagedPolicy:        ex.ManagedPolicy,
+		PersonalLoginDrivers: ex.PersonalLoginDrivers,
 	})
 	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {

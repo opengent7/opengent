@@ -19,8 +19,10 @@ type ModelsRequest struct {
 	// 需重启时仍立即清空被移除协议或被禁用驱动的 T3 列表（环境不变、仍报 restart_required）；旧版忽略。
 	ApplyRemovals bool `json:"apply_removals,omitempty"`
 	// 随热同步透传最新租户 Provider 策略，确保运行中实例禁用/启用驱动时能及时触发重启与模型裁剪（D-131）。
-	DriverPolicyEnforced bool                   `json:"driver_policy_enforced,omitempty"`
-	DriverPolicies       []adapter.DriverPolicy `json:"driver_policies,omitempty"`
+	DriverPolicyEnforced   bool                   `json:"driver_policy_enforced,omitempty"`
+	DriverPolicies         []adapter.DriverPolicy `json:"driver_policies,omitempty"`
+	PersonalLoginPolicySet bool                   `json:"personal_login_policy_set,omitempty"`
+	PersonalLoginDrivers   []string               `json:"personal_login_drivers,omitempty"`
 }
 
 // T3 每回合显式传所选模型，默认模型环境变量运行中不热更新（不触发重启）。
@@ -72,6 +74,9 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	if req.DriverPolicyEnforced {
 		next.DriverPolicyEnforced = true
 		next.DriverPolicies = req.DriverPolicies
+	}
+	if req.PersonalLoginPolicySet {
+		next.PersonalLoginDrivers = req.PersonalLoginDrivers
 	}
 	ex, err := Expand(next)
 	if err != nil {

@@ -292,7 +292,8 @@
     "sources": {
       "manual": "手动",
       "request": "申请",
-      "capability": "Skill / MCP / 插件"
+      "capability": "Skill / MCP / 插件",
+      "provider_preset": "Provider 预设"
     },
     "fields": {
       "scope": "范围",

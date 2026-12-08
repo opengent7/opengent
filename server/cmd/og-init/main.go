@@ -102,7 +102,17 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "scrub-subscriptions" {
-		if err := oginit.ScrubSubscriptionsCommand(agentHome, len(os.Args) > 2 && os.Args[2] == oginit.ScrubDryRunFlag); err != nil {
+		dryRun := false
+		var allowDrivers []string
+		for _, arg := range os.Args[2:] {
+			switch {
+			case arg == oginit.ScrubDryRunFlag:
+				dryRun = true
+			case strings.HasPrefix(arg, oginit.ScrubAllowDriversFlag):
+				allowDrivers = strings.Split(strings.TrimPrefix(arg, oginit.ScrubAllowDriversFlag), ",")
+			}
+		}
+		if err := oginit.ScrubSubscriptionsCommand(agentHome, dryRun, allowDrivers); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
 		}
@@ -196,7 +206,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	go scrubSubscriptions(ctx, agent, logger)
+	go scrubSubscriptions(ctx, srv, agent, logger)
 	<-ctx.Done()
 	logger.Info("stopping")
 	// 先停 T3（让在途事件落库），再停 Runtime Agent。
@@ -216,17 +226,20 @@ func runtimeAgentEnv() []string {
 	return env
 }
 
-// 定期清除实例内个人订阅凭据（平台模式禁用个人订阅）；日志仅记录文件名。
-func scrubSubscriptions(ctx context.Context, agent *oginit.AgentExec, logger *slog.Logger) {
+// 定期清除实例内个人订阅凭据（默认全禁，D-129 放行的驱动除外）；日志仅记录文件名。
+// 首次清理在 OpStartRuntime 启动 T3 前同步完成，此处仅在策略就绪后按最新白名单巡检，避免唤醒时误删已放行凭据。
+func scrubSubscriptions(ctx context.Context, srv *oginit.Server, agent *oginit.AgentExec, logger *slog.Logger) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
-		removed, err := agent.ScrubSubscriptions(ctx, false)
-		switch {
-		case err != nil && ctx.Err() == nil:
-			logger.Warn("subscription credential check failed", "error", err)
-		case len(removed) > 0:
-			logger.Warn("removed personal subscription credentials", "files", removed)
+		if allowDrivers, ready := srv.PersonalLoginDrivers(); ready {
+			removed, err := agent.ScrubSubscriptions(ctx, false, allowDrivers)
+			switch {
+			case err != nil && ctx.Err() == nil:
+				logger.Warn("subscription credential check failed", "error", err)
+			case len(removed) > 0:
+				logger.Warn("removed personal subscription credentials", "files", removed)
+			}
 		}
 		select {
 		case <-ctx.Done():

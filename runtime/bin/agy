@@ -3,35 +3,41 @@
 real=/usr/local/bin/agy
 override="${HOME:-/home/agent}/.opengent/cli/antigravity/current/opengent-entry"
 [ -x "$override" ] && real="$override"
-in_subcommand=0
-for arg in "$@"; do
-  case "$arg" in
-    --)
-      break
-      ;;
-    --login | --login=*)
-      echo "OpenGent: personal OAuth sign-in is disabled in this workspace by default (R8 / D-131)." >&2
-      echo "OpenGent：此工作区默认不允许个人 OAuth 登录（R8 / D-131）。" >&2
-      exit 1
-      ;;
-    acp | run | exec | -p | --prompt)
-      in_subcommand=1
-      continue
-      ;;
-    -*)
-      continue
-      ;;
-  esac
-  if [ "$in_subcommand" = 0 ]; then
+personal_login_allowed=0
+case ",${OPENGENT_PERSONAL_LOGIN_DRIVERS:-}," in
+  *,antigravity,*) personal_login_allowed=1 ;;
+esac
+if [ "$personal_login_allowed" != 1 ]; then
+  in_subcommand=0
+  for arg in "$@"; do
     case "$arg" in
-      login | auth)
+      --)
+        break
+        ;;
+      --login | --login=*)
         echo "OpenGent: personal OAuth sign-in is disabled in this workspace by default (R8 / D-131)." >&2
         echo "OpenGent：此工作区默认不允许个人 OAuth 登录（R8 / D-131）。" >&2
         exit 1
         ;;
+      acp | run | exec | -p | --prompt)
+        in_subcommand=1
+        continue
+        ;;
+      -*)
+        continue
+        ;;
     esac
-  fi
-done
+    if [ "$in_subcommand" = 0 ]; then
+      case "$arg" in
+        login | auth)
+          echo "OpenGent: personal OAuth sign-in is disabled in this workspace by default (R8 / D-131)." >&2
+          echo "OpenGent：此工作区默认不允许个人 OAuth 登录（R8 / D-131）。" >&2
+          exit 1
+          ;;
+      esac
+    fi
+  done
+fi
 AGY_CLI_DISABLE_AUTO_UPDATE=true
 export AGY_CLI_DISABLE_AUTO_UPDATE
 exec "$real" "$@"

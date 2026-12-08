@@ -558,4 +558,48 @@ describe("TenantProvidersSection", () => {
     // Disabled unavailable provider does not display the enabled-unavailable warning alert.
     expect(screen.queryByTestId("provider-unavailable-opencode")).toBeNull();
   });
+
+  it("allows toggling non-gateway drivers when personal_login_allowed is true while keeping disallowed ones read-only", async () => {
+    const user = userEvent.setup();
+    const providers = ALL_PROVIDERS.map((p) =>
+      p.driver === "antigravity"
+        ? {
+            ...p,
+            personal_login_allowed: true,
+            enabled: false,
+            personal_login_egress_domains: ["oauth2.googleapis.com", "cloudcode-pa.googleapis.com"],
+          }
+        : p,
+    );
+    const update = vi.spyOn(api.providers, "updateTenant").mockResolvedValue({
+      ...providers.find((p) => p.driver === "antigravity")!,
+      enabled: true,
+      configured: true,
+    });
+    setup(providers);
+
+    // Non-gateway section auto-expands when at least one non-gateway driver allows personal login.
+    const agyRow = await screen.findByTestId("non-gateway-provider-antigravity");
+    expect(within(agyRow).getByText(i18n.t("agents:providers.personalLoginAllowed"))).toBeVisible();
+    expect(agyRow).toHaveTextContent("oauth2.googleapis.com, cloudcode-pa.googleapis.com");
+
+    const agySwitch = within(agyRow).getByRole("switch", {
+      name: i18n.t("agents:providers.enableAria", { name: "Antigravity" }),
+    });
+    expect(agySwitch).not.toBeChecked();
+    await user.click(agySwitch);
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { driver: "antigravity" },
+        body: { enabled: true },
+      }),
+    );
+
+    // Disallowed non-gateway driver stays read-only without a switch.
+    const cursorRow = screen.getByTestId("non-gateway-provider-cursor");
+    expect(within(cursorRow).queryByRole("switch")).toBeNull();
+    expect(
+      within(cursorRow).getByText(i18n.t("agents:providers.nonGateway.statusReadOnly")),
+    ).toBeVisible();
+  });
 });

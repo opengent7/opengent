@@ -1103,6 +1103,11 @@ export const operations = {
       operationId: "getModelGatewaySettings",
     },
     getOverview: { method: "get", path: "/platform/overview", operationId: "getPlatformOverview" },
+    getProviderPolicy: {
+      method: "get",
+      path: "/platform/provider-policy",
+      operationId: "getPlatformProviderPolicy",
+    },
     getRelaySettings: {
       method: "get",
       path: "/platform/relay-settings",
@@ -1185,6 +1190,11 @@ export const operations = {
       path: "/platform/model-gateway-settings",
       operationId: "updateModelGatewaySettings",
     },
+    updateProviderPolicy: {
+      method: "put",
+      path: "/platform/provider-policy",
+      operationId: "updatePlatformProviderPolicy",
+    },
     updateRelaySettings: {
       method: "put",
       path: "/platform/relay-settings",
@@ -1266,8 +1276,28 @@ export const operations = {
     },
   },
   providers: {
+    approveRequest: {
+      method: "post",
+      path: "/provider-requests/{provider_request}:approve",
+      operationId: "approveProviderRequest",
+    },
+    createRequest: {
+      method: "post",
+      path: "/provider-requests",
+      operationId: "createProviderRequest",
+    },
     listDefinitions: { method: "get", path: "/providers", operationId: "listProviderDefinitions" },
+    listRequests: {
+      method: "get",
+      path: "/provider-requests",
+      operationId: "listProviderRequests",
+    },
     listTenant: { method: "get", path: "/tenant-providers", operationId: "listTenantProviders" },
+    rejectRequest: {
+      method: "post",
+      path: "/provider-requests/{provider_request}:reject",
+      operationId: "rejectProviderRequest",
+    },
     updateTenant: {
       method: "patch",
       path: "/tenant-providers/{driver}",

@@ -1306,6 +1306,7 @@ type PlatformSetting struct {
 	EnvironmentIDResyncSeq int64
 	McpGatewayWritesFrozen bool
 	RuntimeRegistration    []byte
+	ProviderPolicy         []byte
 }
 
 type Project struct {
@@ -1345,6 +1346,24 @@ type ProjectMember struct {
 	AddedBy   pgtype.Text
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type ProviderEnableRequest struct {
+	ID                   string
+	TenantID             string
+	ProjectID            string
+	RequestedBy          string
+	Driver               string
+	AcpKey               string
+	RequestedMode        string
+	Reason               string
+	Status               string
+	DecidedBy            pgtype.Text
+	DecidedAt            pgtype.Timestamptz
+	DecisionReason       string
+	AppliedEgressRuleIds []string
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
 }
 
 type RegistrationToken struct {

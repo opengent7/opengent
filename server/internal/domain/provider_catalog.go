@@ -299,6 +299,10 @@ func ValidateTenantProviderKey(driver, acpKey string) (ProviderDefinition, error
 }
 
 func ValidateTenantProviderUpdate(def ProviderDefinition, acpKey string, enabled bool, routeProtocolOverride, defaultModel string) error {
+	return ValidateTenantProviderUpdateWithPolicy(def, acpKey, enabled, routeProtocolOverride, defaultModel, false)
+}
+
+func ValidateTenantProviderUpdateWithPolicy(def ProviderDefinition, acpKey string, enabled bool, routeProtocolOverride, defaultModel string, personalLoginAllowed bool) error {
 	if _, err := ValidateTenantProviderKey(def.Driver, acpKey); err != nil {
 		return err
 	}
@@ -312,7 +316,7 @@ func ValidateTenantProviderUpdate(def ProviderDefinition, acpKey string, enabled
 			return fmt.Errorf("%w: %q", ErrUnsupportedProviderProtocol, proto)
 		}
 	}
-	if enabled && len(def.SupportedProtocols) == 0 {
+	if enabled && len(def.SupportedProtocols) == 0 && !personalLoginAllowed {
 		return ErrProviderGatewayNotSupported
 	}
 	model := strings.TrimSpace(defaultModel)

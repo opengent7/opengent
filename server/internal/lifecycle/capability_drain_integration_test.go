@@ -442,7 +442,7 @@ func (*testDirectOGInitAgent) InstallCLI(context.Context, []oginit.ACPInstall, b
 	return nil
 }
 
-func (*testDirectOGInitAgent) ScrubSubscriptions(context.Context, bool) ([]string, error) {
+func (*testDirectOGInitAgent) ScrubSubscriptions(context.Context, bool, []string) ([]string, error) {
 	return nil, nil
 }
 

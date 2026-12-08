@@ -76,8 +76,9 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
   const nonGatewayProviders = items.filter(
     (p) => p.category === "hybrid" || p.category === "account_only",
   );
-  const allGatewayDisabled =
-    gatewayProviders.length > 0 && gatewayProviders.every((p) => !p.enabled);
+  const allProvidersDisabled =
+    (gatewayProviders.length > 0 || nonGatewayProviders.some((p) => p.personal_login_allowed)) &&
+    items.every((p) => !p.enabled);
 
   const publishedSlugs = Array.from(
     new Set(
@@ -95,7 +96,7 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
           <CardDescription>{t("providers.description")}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          {allGatewayDisabled ? (
+          {allProvidersDisabled ? (
             <Alert data-testid="all-providers-disabled-alert">
               <TriangleAlertIcon className="text-warning-foreground" />
               <AlertTitle>{t("providers.allDisabledTitle")}</AlertTitle>
@@ -121,7 +122,7 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
       </Card>
 
       {nonGatewayProviders.length > 0 ? (
-        <NonGatewayProvidersCard items={nonGatewayProviders} />
+        <NonGatewayProvidersCard tenant={tenant} items={nonGatewayProviders} />
       ) : null}
     </section>
   );
@@ -204,6 +205,12 @@ function GatewayProviderRow({
               {t("providers.gatewayUnavailable")}
             </Badge>
           )}
+          {item.personal_login_allowed ? (
+            <Badge variant="ghost" className="bg-info/10 text-info-foreground">
+              <CircleCheckIcon data-icon="inline-start" />
+              {t("providers.personalLoginAllowed")}
+            </Badge>
+          ) : null}
         </div>
 
         <Field orientation="horizontal" className="w-auto shrink-0">
@@ -408,9 +415,29 @@ function DefaultModelControl({
   );
 }
 
-function NonGatewayProvidersCard({ items }: { items: TenantProvider[] }) {
+function NonGatewayProvidersCard({ tenant, items }: { tenant: string; items: TenantProvider[] }) {
+  const hasPersonalLoginAllowed = items.some((item) => item.personal_login_allowed);
+  return (
+    <NonGatewayProvidersCardContent
+      key={hasPersonalLoginAllowed ? "allowed" : "locked"}
+      tenant={tenant}
+      items={items}
+      defaultExpanded={hasPersonalLoginAllowed}
+    />
+  );
+}
+
+function NonGatewayProvidersCardContent({
+  tenant,
+  items,
+  defaultExpanded,
+}: {
+  tenant: string;
+  items: TenantProvider[];
+  defaultExpanded: boolean;
+}) {
   const { t } = useTranslation("agents");
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
 
   return (
     <Card>
@@ -444,36 +471,80 @@ function NonGatewayProvidersCard({ items }: { items: TenantProvider[] }) {
         {expanded ? (
           <div className="flex flex-col gap-2">
             {items.map((item) => (
-              <div
-                key={providerRowKey(item)}
-                data-testid={`non-gateway-provider-${item.driver}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2.5"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-foreground">{item.display_name}</span>
-                  <Badge variant="outline" className="font-mono">
-                    {item.driver}
-                  </Badge>
-                  <Badge variant="outline">
-                    {t(
-                      item.category === "hybrid"
-                        ? "providers.nonGateway.categories.hybrid"
-                        : "providers.nonGateway.categories.account_only",
-                    )}
-                  </Badge>
-                  {item.preinstalled_by_default ? (
-                    <Badge variant="secondary">{t("providers.preinstalled")}</Badge>
-                  ) : null}
-                </div>
-                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <LockIcon className="size-3.5 shrink-0" />
-                  {t("providers.nonGateway.statusReadOnly")}
-                </span>
-              </div>
+              <NonGatewayProviderRow key={providerRowKey(item)} tenant={tenant} item={item} />
             ))}
           </div>
         ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+function NonGatewayProviderRow({ tenant, item }: { tenant: string; item: TenantProvider }) {
+  const { t } = useTranslation("agents");
+  const switchId = `non-gateway-provider-switch-${providerRowKey(item)}`;
+  const update = useApiMutation({
+    mutationFn: (enabled: boolean) =>
+      api.providers.updateTenant({
+        path: { driver: item.driver },
+        body: buildPatchBody(item, { enabled }),
+      }),
+    invalidate: [tenantProviderKeys.all(tenant), tenantAgentKeys.all(tenant)],
+    success: t("providers.saved"),
+  });
+  const domains = item.personal_login_egress_domains ?? [];
+
+  return (
+    <div
+      data-testid={`non-gateway-provider-${item.driver}`}
+      className="flex flex-col gap-2 rounded-lg border bg-muted/30 px-3 py-2.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-foreground">{item.display_name}</span>
+          <Badge variant="outline" className="font-mono">
+            {item.driver}
+          </Badge>
+          <Badge variant="outline">
+            {t(
+              item.category === "hybrid"
+                ? "providers.nonGateway.categories.hybrid"
+                : "providers.nonGateway.categories.account_only",
+            )}
+          </Badge>
+          {item.preinstalled_by_default ? (
+            <Badge variant="secondary">{t("providers.preinstalled")}</Badge>
+          ) : null}
+          {item.personal_login_allowed ? (
+            <Badge variant="ghost" className="bg-success/10 text-success-foreground">
+              <CircleCheckIcon data-icon="inline-start" />
+              {t("providers.personalLoginAllowed")}
+            </Badge>
+          ) : null}
+        </div>
+        {item.personal_login_allowed ? (
+          <Field orientation="horizontal" className="w-auto shrink-0">
+            <Switch
+              id={switchId}
+              aria-label={t("providers.enableAria", { name: item.display_name })}
+              checked={item.enabled}
+              disabled={update.isPending}
+              onCheckedChange={(enabled) => update.mutate(enabled)}
+            />
+            <FieldLabel htmlFor={switchId}>{t("providers.enabled")}</FieldLabel>
+          </Field>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <LockIcon className="size-3.5 shrink-0" />
+            {t("providers.nonGateway.statusReadOnly")}
+          </span>
+        )}
+      </div>
+      {item.personal_login_allowed && domains.length > 0 ? (
+        <p className="font-mono text-xs break-all text-muted-foreground">
+          {t("providers.nonGateway.egressDomains", { domains: domains.join(", ") })}
+        </p>
+      ) : null}
+    </div>
   );
 }

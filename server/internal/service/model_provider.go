@@ -643,6 +643,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			if err != nil {
 				return err
 			}
+			cfg.PersonalLoginDrivers = providerPol.personalLoginDrivers
 			if providerPol.enforced {
 				cfg.DriverPolicyEnforced = true
 				cfg.DriverPolicies = providerPol.driverPolicies
@@ -703,6 +704,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			if err != nil {
 				return err
 			}
+			cfg.PersonalLoginDrivers = providerPol.personalLoginDrivers
 			var neededTypes map[string]bool
 			if providerPol.enforced {
 				cfg.DriverPolicyEnforced = true

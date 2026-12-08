@@ -754,5 +754,19 @@
         "help": "A job every 6 hours deletes package objects no longer referenced by any version (after a re-fetch or re-upload). Objects being uploaded or fetched, written in the last 24 hours, or unreferenced for less than 24 hours are kept. Each run is audited. Off by default."
       }
     }
+  },
+  "providerPolicy": {
+    "title": "Personal subscription login master gate (D-129)",
+    "description": "Controls whether tenants may opt in to Agent CLI personal subscription login across the platform and which drivers are eligible. Turning off the master switch enforces a floor override: all tenants are immediately treated as disabled even if historically enabled.",
+    "warningTitle": "D-129 compliance & floor override",
+    "warningDescription": "Personal subscription login is off by default (R8 baseline). Even after enabling this master gate and selecting allowed drivers, each tenant must explicitly opt in under AI Providers & Model Policy and assume responsibility for the respective Agent CLI personal subscription Terms of Service and data compliance. Turning this gate off immediately overrides all tenants to disabled.",
+    "masterSwitch": "Allow tenants to enable personal subscription login",
+    "masterSwitchHelp": "Platform-wide D-129 master switch; when off, all tenants are overridden to disabled.",
+    "driversLabel": "Allowed personal login drivers",
+    "driversDescription": "Only drivers supporting personal subscription login are listed (ACP drivers are excluded). Tenants may only allow a subset of this list.",
+    "driversEmpty": "No drivers supporting personal subscription login are available.",
+    "egressDomains": "Preset egress domains (HTTPS 443): {domains}",
+    "noEgressDomains": "No preset egress domains",
+    "saved": "Platform personal login policy saved"
   }
 }

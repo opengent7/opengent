@@ -46,6 +46,9 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 			ModelGatewayAutoGroupMinProviders: b.ModelGatewayAutoGroupMinProviders,
 			ModelGatewayAutoGroupStrategy:     strPtr(b.ModelGatewayAutoGroupStrategy),
 			ModelGatewayDefaultModels:         defaultModelsFromDTO(b.ModelGatewayDefaultModels),
+			AllowPersonalProviderLogin:        b.AllowPersonalProviderLogin,
+			PersonalLoginDrivers:              providerDriversFromDTO(b.PersonalLoginDrivers),
+			AllowMemberProviderRequests:       b.AllowMemberProviderRequests,
 		})
 	})
 	if err != nil {
@@ -128,7 +131,30 @@ func applySecurityPolicySwitches(p gen.TenantSecurityPolicy, s domain.SecurityPo
 	}
 	p.ModelGatewayDefaultModels = defaultModelsDTO(s.ModelGatewayDefaultModels)
 	p.ModelGatewayPiiConfig = piiConfigDTO(s.ModelGatewayPIIConfig)
+	p.AllowPersonalProviderLogin = &s.AllowPersonalProviderLogin
+	personalDrivers := providerDriverKindsDTO(s.PersonalLoginDrivers)
+	p.PersonalLoginDrivers = &personalDrivers
+	p.AllowMemberProviderRequests = &s.AllowMemberProviderRequests
 	return p
+}
+
+func providerDriversFromDTO(in *[]gen.ProviderDriverKind) *[]string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, len(*in))
+	for i, d := range *in {
+		out[i] = string(d)
+	}
+	return &out
+}
+
+func providerDriverKindsDTO(in []string) []gen.ProviderDriverKind {
+	out := make([]gen.ProviderDriverKind, len(in))
+	for i, d := range in {
+		out[i] = gen.ProviderDriverKind(d)
+	}
+	return out
 }
 
 func piiConfigFromDTO(in *gen.ModelGatewayPiiConfig) *domain.PIIMaskingConfig {

@@ -104,7 +104,32 @@ const DEFAULT_PROVIDERS: TenantProvider[] = [
 ];
 
 function mockApi(qwen: Partial<TenantAgent>, providers: TenantProvider[] = DEFAULT_PROVIDERS) {
-  vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: providers });
+  vi.spyOn(api.providers, "listTenant").mockResolvedValue({
+    items: providers,
+    platform_personal_login_enabled: false,
+    platform_allowed_personal_login_drivers: [],
+  });
+  vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [] });
+  vi.spyOn(api.tenants, "get").mockResolvedValue({
+    id: "ten_1",
+    name: "Acme",
+    slug: "acme",
+    plan_id: "pln_default",
+    status: "active",
+    default_locale: "zh-CN",
+    default_timezone: "UTC",
+    security_policy: {
+      min_sandbox_level: "standard",
+      allow_member_capabilities: true,
+      allow_personal_provider_login: false,
+      personal_login_drivers: [],
+      allow_member_provider_requests: true,
+    },
+    quota_overrides: {},
+    quotas: {},
+    branding: {},
+    created_at: "2026-10-01T00:00:00Z",
+  } as components["schemas"]["Tenant"]);
   vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
   vi.spyOn(api.agents, "list").mockResolvedValue({ items: [CLAUDE, QWEN] });
   vi.spyOn(api.agents, "getTenantPackagePolicy").mockResolvedValue({
@@ -201,6 +226,8 @@ describe("AgentsPage (tenant)", () => {
     setup();
 
     expect(await screen.findByRole("heading", { name: i18n.t("nav:items.agents") })).toBeVisible();
+    expect(await screen.findByTestId("provider-requests-section")).toBeVisible();
+    expect(await screen.findByTestId("tenant-personal-login-card")).toBeVisible();
     const codexSwitch = await screen.findByRole("switch", {
       name: i18n.t("agents:providers.enableAria", { name: "Codex" }),
     });

@@ -501,9 +501,27 @@ func TestPlatformRuntimeRegisterCommand(t *testing.T) {
 		"createRuntimeCliOverride",
 		"blockRuntimeCliOverride",
 		"deleteRuntimeCliOverride",
+		"updatePlatformProviderPolicy",
 	} {
 		if cat.platform[id].Risk != riskHigh {
 			t.Fatalf("%s risk = %q, want high", id, cat.platform[id].Risk)
+		}
+	}
+	for _, id := range []string{"getPlatformProviderPolicy", "updatePlatformProviderPolicy"} {
+		op, ok := cat.platform[id]
+		if !ok || op.Domain != "agents" {
+			t.Fatalf("%s platform placement = %+v (ok=%v), want domain agents", id, op, ok)
+		}
+	}
+	for _, id := range []string{"listProviderRequests", "createProviderRequest", "approveProviderRequest", "rejectProviderRequest"} {
+		op, ok := cat.tenant[id]
+		if !ok || op.Domain != "agents" {
+			t.Fatalf("%s tenant placement = %+v (ok=%v), want domain agents", id, op, ok)
+		}
+	}
+	for _, id := range []string{"approveProviderRequest", "rejectProviderRequest"} {
+		if cat.tenant[id].Risk != riskHigh {
+			t.Fatalf("%s risk = %q, want high", id, cat.tenant[id].Risk)
 		}
 	}
 

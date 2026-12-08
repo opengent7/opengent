@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/domain"
 )
 
 func TestScrubSubscriptions(t *testing.T) {
@@ -181,6 +183,47 @@ func TestScrubCodexManagedState(t *testing.T) {
 	for range 2 {
 		if again, err := ScrubSubscriptions(home); err != nil || len(again) != 0 {
 			t.Fatalf("repeated scrub: %v %v", again, err)
+		}
+	}
+}
+
+func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
+	home := t.TempDir()
+	write := func(rel, content string) {
+		p := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".claude/.credentials.json", `{"token":"a"}`)
+	write(".codex/auth.json", `{"auth_mode":"chatgpt","tokens":{"access_token":"b"}}`)
+	write(".qwen/oauth_creds.json", `{"access_token":"q"}`)
+	write(".local/share/opencode/auth.json", `{"anthropic":{"type":"oauth","refresh":"r"}}`)
+	write(".pi/agent/auth.json", `{"anthropic":{"type":"oauth","refreshToken":"r"}}`)
+	write(".gemini/oauth_creds.json", `{"access_token":"g"}`)
+	write(".t3/userdata/providers/antigravity/default/oauth_creds.json", `{"access_token":"g2"}`)
+
+	// Allowing antigravity (and attempting to pass acpRegistry) must preserve ONLY antigravity creds and scrub everything else (including qwen!).
+	removed, err := ScrubSubscriptionsWithAllowlist(home, []string{domain.ProviderDriverAntigravity, domain.ProviderDriverACPRegistry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRemoved := []string{
+		".claude/.credentials.json",
+		".codex/auth.json",
+		".qwen/oauth_creds.json",
+		".local/share/opencode/auth.json",
+		".pi/agent/auth.json",
+	}
+	if !reflect.DeepEqual(removed, wantRemoved) {
+		t.Fatalf("removed = %v, want %v", removed, wantRemoved)
+	}
+	for _, kept := range []string{".gemini/oauth_creds.json", ".t3/userdata/providers/antigravity/default/oauth_creds.json"} {
+		if _, err := os.Stat(filepath.Join(home, kept)); err != nil {
+			t.Fatalf("allowed antigravity credential %s was unexpectedly scrubbed: %v", kept, err)
 		}
 	}
 }

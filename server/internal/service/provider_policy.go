@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -12,9 +13,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/notify"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -25,6 +30,10 @@ type ProviderPolicyService struct {
 	store          Store
 	audit          *audit.Recorder
 	instanceSync   CapabilitySyncer
+	egressQueue    *lifecycle.Queue
+	notifier       *notify.Notifier
+	clock          clock.Clock
+	logger         *slog.Logger
 	gatewayEnabled bool
 	publicURL      string
 }
@@ -33,34 +42,58 @@ func NewProviderPolicyService(s Store, rec *audit.Recorder, gatewayEnabled bool,
 	return &ProviderPolicyService{
 		store:          s,
 		audit:          rec,
+		clock:          clock.Real{},
 		gatewayEnabled: gatewayEnabled,
 		publicURL:      publicURL,
 	}
 }
 
 func (s *ProviderPolicyService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
+func (s *ProviderPolicyService) SetEgressQueue(q *lifecycle.Queue)         { s.egressQueue = q }
+func (s *ProviderPolicyService) SetNotifier(n *notify.Notifier)            { s.notifier = n }
+func (s *ProviderPolicyService) SetLogger(l *slog.Logger)                  { s.logger = l }
+func (s *ProviderPolicyService) SetClock(c clock.Clock)                    { s.clock = c }
+
+func (s *ProviderPolicyService) now() time.Time {
+	if s.clock != nil {
+		return s.clock.Now().UTC()
+	}
+	return time.Now().UTC()
+}
 
 type TenantProviderView struct {
-	Driver                string
-	ACPKey                string
-	AgentKey              string
-	DisplayName           string
-	Category              string
-	PreinstalledByDefault bool
-	DefaultEnabled        bool
-	Enabled               bool
-	Configured            bool
-	SupportedProtocols    []string
-	DefaultProtocol       string
-	RouteProtocolOverride string
-	EffectiveProtocol     string
-	DefaultModel          string
-	AvailableProtocols    []string
-	ProviderAvailable     bool
-	SupportsPersonalLogin bool
-	PersonalLoginAllowed  bool
-	LockFields            []string
-	UpdatedAt             *time.Time
+	Driver                     string
+	ACPKey                     string
+	AgentKey                   string
+	DisplayName                string
+	Category                   string
+	PreinstalledByDefault      bool
+	DefaultEnabled             bool
+	Enabled                    bool
+	Configured                 bool
+	SupportedProtocols         []string
+	DefaultProtocol            string
+	RouteProtocolOverride      string
+	EffectiveProtocol          string
+	DefaultModel               string
+	AvailableProtocols         []string
+	ProviderAvailable          bool
+	SupportsPersonalLogin      bool
+	PersonalLoginAllowed       bool
+	PersonalLoginEgressDomains []string
+	LockFields                 []string
+	UpdatedAt                  *time.Time
+}
+
+type TenantProviderListView struct {
+	Items                               []TenantProviderView
+	PlatformPersonalLoginEnabled        bool
+	PlatformAllowedPersonalLoginDrivers []string
+}
+
+type UpdatePlatformProviderPolicyInput struct {
+	AllowPersonalProviderLogin  *bool
+	AllowedPersonalLoginDrivers *[]string
 }
 
 type UpdateTenantProviderInput struct {
@@ -71,12 +104,110 @@ type UpdateTenantProviderInput struct {
 }
 
 type MyProviderConfigsView struct {
-	ProjectID            string
-	GatewayAvailable     bool
-	Endpoints            *ModelGatewayEndpoints
-	AllProvidersDisabled bool
-	DisabledDrivers      []string
-	Items                []domain.ProviderRewriteSpec
+	ProjectID                    string
+	GatewayAvailable             bool
+	Endpoints                    *ModelGatewayEndpoints
+	AllProvidersDisabled         bool
+	DisabledDrivers              []string
+	PersonalLoginAllowedDrivers  []string
+	PlatformPersonalLoginDrivers []string
+	AllowMemberProviderRequests  bool
+	Items                        []domain.ProviderRewriteSpec
+}
+
+func (s *ProviderPolicyService) GetPlatformProviderPolicy(ctx context.Context) (domain.PlatformProviderPolicy, error) {
+	id, ok := auth.FromContext(ctx)
+	if !ok {
+		return domain.PlatformProviderPolicy{}, errs.New(errs.CodeUnauthenticated, "authentication required")
+	}
+	if err := authz.CanPlatform(authz.Principal{UserID: id.UserID, SuperAdmin: id.IsSuperAdmin}, authz.PlatformManageCatalog); err != nil {
+		return domain.PlatformProviderPolicy{}, err
+	}
+	var out domain.PlatformProviderPolicy
+	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+		var err error
+		out, err = loadPlatformProviderPolicy(ctx, q)
+		return err
+	})
+	if err != nil {
+		return domain.PlatformProviderPolicy{}, fmt.Errorf("get platform provider policy: %w", err)
+	}
+	return out, nil
+}
+
+func (s *ProviderPolicyService) UpdatePlatformProviderPolicy(ctx context.Context, in UpdatePlatformProviderPolicyInput) (domain.PlatformProviderPolicy, error) {
+	id, ok := auth.FromContext(ctx)
+	if !ok {
+		return domain.PlatformProviderPolicy{}, errs.New(errs.CodeUnauthenticated, "authentication required")
+	}
+	if err := authz.CanPlatform(authz.Principal{UserID: id.UserID, SuperAdmin: id.IsSuperAdmin}, authz.PlatformManageCatalog); err != nil {
+		return domain.PlatformProviderPolicy{}, err
+	}
+	var out domain.PlatformProviderPolicy
+	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+		raw, err := q.LockPlatformProviderPolicy(ctx)
+		if err != nil {
+			return err
+		}
+		cur, err := domain.ParsePlatformProviderPolicy(raw)
+		if err != nil {
+			return err
+		}
+		next := cur
+		if in.AllowPersonalProviderLogin != nil {
+			next.AllowPersonalProviderLogin = *in.AllowPersonalProviderLogin
+		}
+		if in.AllowedPersonalLoginDrivers != nil {
+			next.AllowedPersonalLoginDrivers = slices.Clone(*in.AllowedPersonalLoginDrivers)
+		}
+		norm, err := next.NormalizeAndValidate()
+		if err != nil {
+			return invalidArgument("allowed_personal_login_drivers", err)
+		}
+		saved, err := q.UpdatePlatformProviderPolicy(ctx, norm.JSON())
+		if err != nil {
+			return err
+		}
+		out, err = domain.ParsePlatformProviderPolicy(saved)
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "updatePlatformProviderPolicy", ResourceType: "platform_settings", ResourceID: "default",
+			Params: map[string]any{
+				"allow_personal_provider_login":  out.AllowPersonalProviderLogin,
+				"allowed_personal_login_drivers": out.AllowedPersonalLoginDrivers,
+			},
+		})
+	})
+	if err != nil {
+		return domain.PlatformProviderPolicy{}, fmt.Errorf("update platform provider policy: %w", err)
+	}
+	return out, nil
+}
+
+func loadPlatformProviderPolicy(ctx context.Context, q *sqlc.Queries) (domain.PlatformProviderPolicy, error) {
+	raw, err := q.GetPlatformProviderPolicy(ctx)
+	if err != nil {
+		return domain.PlatformProviderPolicy{}, err
+	}
+	return domain.ParsePlatformProviderPolicy(raw)
+}
+
+func loadTenantEffectivePersonalLogin(ctx context.Context, q *sqlc.Queries, tenantID string) (domain.PlatformProviderPolicy, domain.SecurityPolicy, []string, error) {
+	plat, err := loadPlatformProviderPolicy(ctx, q)
+	if err != nil {
+		return domain.PlatformProviderPolicy{}, domain.SecurityPolicy{}, nil, err
+	}
+	rawSec, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+	if err != nil {
+		return domain.PlatformProviderPolicy{}, domain.SecurityPolicy{}, nil, err
+	}
+	sec, err := domain.ParseSecurityPolicy(rawSec)
+	if err != nil {
+		return domain.PlatformProviderPolicy{}, domain.SecurityPolicy{}, nil, err
+	}
+	return plat, sec, domain.EffectivePersonalLoginDrivers(plat, sec.ProviderPolicySwitches), nil
 }
 
 func (s *ProviderPolicyService) ListDefinitions(_ context.Context) []domain.ProviderDefinition {
@@ -84,21 +215,36 @@ func (s *ProviderPolicyService) ListDefinitions(_ context.Context) []domain.Prov
 }
 
 func (s *ProviderPolicyService) ListTenantProviders(ctx context.Context) ([]TenantProviderView, error) {
-	sc, _, err := tenantAuth(ctx, authz.AgentManage)
+	res, err := s.ListTenantProvidersView(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var out []TenantProviderView
+	return res.Items, nil
+}
+
+func (s *ProviderPolicyService) ListTenantProvidersView(ctx context.Context) (TenantProviderListView, error) {
+	sc, _, err := tenantAuth(ctx, authz.AgentManage)
+	if err != nil {
+		return TenantProviderListView{}, err
+	}
+	var out TenantProviderListView
 	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		views, err := buildTenantProviderViews(ctx, q, sc.TenantID)
+		views, plat, err := buildTenantProviderViews(ctx, q, sc.TenantID)
 		if err != nil {
 			return err
 		}
-		out = views
+		out = TenantProviderListView{
+			Items:                               views,
+			PlatformPersonalLoginEnabled:        plat.AllowPersonalProviderLogin,
+			PlatformAllowedPersonalLoginDrivers: slices.Clone(plat.AllowedPersonalLoginDrivers),
+		}
+		if out.PlatformAllowedPersonalLoginDrivers == nil {
+			out.PlatformAllowedPersonalLoginDrivers = []string{}
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list tenant providers: %w", err)
+		return TenantProviderListView{}, fmt.Errorf("list tenant providers: %w", err)
 	}
 	return out, nil
 }
@@ -178,7 +324,12 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 			params["default_model"] = defaultModel
 		}
 
-		if err := domain.ValidateTenantProviderUpdate(def, acpKey, enabled, protocolOverride, defaultModel); err != nil {
+		_, _, effPersonal, err := loadTenantEffectivePersonalLogin(ctx, q, tenantID)
+		if err != nil {
+			return err
+		}
+		personalAllowed := slices.Contains(effPersonal, def.Driver)
+		if err := domain.ValidateTenantProviderUpdateWithPolicy(def, acpKey, enabled, protocolOverride, defaultModel, personalAllowed); err != nil {
 			field := "driver"
 			switch {
 			case errors.Is(err, domain.ErrUnsupportedProviderProtocol):
@@ -247,7 +398,7 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 			return err
 		}
 
-		views, err := buildTenantProviderViews(ctx, q, tenantID)
+		views, _, err := buildTenantProviderViews(ctx, q, tenantID)
 		if err != nil {
 			return err
 		}
@@ -275,9 +426,12 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 		return MyProviderConfigsView{}, invalidArgument("project_id", errors.New("project_id is required"))
 	}
 	out := MyProviderConfigsView{
-		ProjectID:       projectID,
-		DisabledDrivers: []string{},
-		Items:           []domain.ProviderRewriteSpec{},
+		ProjectID:                    projectID,
+		DisabledDrivers:              []string{},
+		PersonalLoginAllowedDrivers:  []string{},
+		PlatformPersonalLoginDrivers: []string{},
+		AllowMemberProviderRequests:  true,
+		Items:                        []domain.ProviderRewriteSpec{},
 	}
 	if s.gatewayEnabled && s.publicURL != "" {
 		out.GatewayAvailable = true
@@ -308,6 +462,21 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 		state, err := loadTenantProviderState(ctx, q, sc.TenantID)
 		if err != nil {
 			return err
+		}
+		platPolicy, secPolicy, effPersonal, err := loadTenantEffectivePersonalLogin(ctx, q, sc.TenantID)
+		if err != nil {
+			return err
+		}
+		out.AllowMemberProviderRequests = secPolicy.AllowMemberProviderRequests
+		if platPolicy.AllowPersonalProviderLogin {
+			out.PlatformPersonalLoginDrivers = slices.Clone(platPolicy.AllowedPersonalLoginDrivers)
+		}
+		out.PersonalLoginAllowedDrivers = slices.Clone(effPersonal)
+		if out.PersonalLoginAllowedDrivers == nil {
+			out.PersonalLoginAllowedDrivers = []string{}
+		}
+		if out.PlatformPersonalLoginDrivers == nil {
+			out.PlatformPersonalLoginDrivers = []string{}
 		}
 		anyEnabled := false
 		anyACPEnabled := false
@@ -344,6 +513,7 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 				DefaultModel: defaultModel,
 				Models:       models,
 			}); ok {
+				spec.PersonalLoginAllowed = slices.Contains(effPersonal, def.Driver)
 				out.Items = append(out.Items, spec)
 			}
 		}
@@ -472,14 +642,18 @@ func loadTenantProviderState(ctx context.Context, q *sqlc.Queries, tenantID stri
 	}, nil
 }
 
-func buildTenantProviderViews(ctx context.Context, q *sqlc.Queries, tenantID string) ([]TenantProviderView, error) {
+func buildTenantProviderViews(ctx context.Context, q *sqlc.Queries, tenantID string) ([]TenantProviderView, domain.PlatformProviderPolicy, error) {
 	state, err := loadTenantProviderState(ctx, q, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, domain.PlatformProviderPolicy{}, err
 	}
 	availableProtocols, err := tenantAvailableGatewayProtocols(ctx, q, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, domain.PlatformProviderPolicy{}, err
+	}
+	platPolicy, _, effPersonal, err := loadTenantEffectivePersonalLogin(ctx, q, tenantID)
+	if err != nil {
+		return nil, domain.PlatformProviderPolicy{}, err
 	}
 	out := make([]TenantProviderView, 0, len(domain.ProviderCatalog())+len(state.acpAgents))
 	for _, def := range domain.ProviderCatalog() {
@@ -531,29 +705,31 @@ func buildTenantProviderViews(ctx context.Context, q *sqlc.Queries, tenantID str
 		avail := filterProtocols(availableProtocols, def.SupportedProtocols)
 		eff := domain.ResolveProviderProtocol(def, protoOverride, avail)
 		providerAvail := eff != "" && slices.Contains(avail, eff)
+		personalAllowed := slices.Contains(effPersonal, def.Driver)
 		out = append(out, TenantProviderView{
-			Driver:                def.Driver,
-			AgentKey:              def.AgentKey,
-			DisplayName:           def.DisplayName,
-			Category:              def.Category,
-			PreinstalledByDefault: def.PreinstalledByDefault,
-			DefaultEnabled:        def.DefaultEnabled,
-			Enabled:               enabled,
-			Configured:            configured,
-			SupportedProtocols:    slices.Clone(def.SupportedProtocols),
-			DefaultProtocol:       def.DefaultProtocol,
-			RouteProtocolOverride: protoOverride,
-			EffectiveProtocol:     eff,
-			DefaultModel:          defaultModel,
-			AvailableProtocols:    avail,
-			ProviderAvailable:     providerAvail,
-			SupportsPersonalLogin: def.SupportsPersonalLogin,
-			PersonalLoginAllowed:  false,
-			LockFields:            slices.Clone(def.LockFields),
-			UpdatedAt:             updatedAt,
+			Driver:                     def.Driver,
+			AgentKey:                   def.AgentKey,
+			DisplayName:                def.DisplayName,
+			Category:                   def.Category,
+			PreinstalledByDefault:      def.PreinstalledByDefault,
+			DefaultEnabled:             def.DefaultEnabled,
+			Enabled:                    enabled,
+			Configured:                 configured,
+			SupportedProtocols:         slices.Clone(def.SupportedProtocols),
+			DefaultProtocol:            def.DefaultProtocol,
+			RouteProtocolOverride:      protoOverride,
+			EffectiveProtocol:          eff,
+			DefaultModel:               defaultModel,
+			AvailableProtocols:         avail,
+			ProviderAvailable:          providerAvail,
+			SupportsPersonalLogin:      def.SupportsPersonalLogin,
+			PersonalLoginAllowed:       personalAllowed,
+			PersonalLoginEgressDomains: domain.ProviderPersonalLoginEgressDomains(def.Driver),
+			LockFields:                 slices.Clone(def.LockFields),
+			UpdatedAt:                  updatedAt,
 		})
 	}
-	return out, nil
+	return out, platPolicy, nil
 }
 
 func filterProtocols(available, supported []string) []string {
@@ -567,10 +743,11 @@ func filterProtocols(available, supported []string) []string {
 }
 
 type instanceProviderPolicy struct {
-	enforced        bool
-	driverPolicies  []adapter.DriverPolicy
-	neededProtocols map[string]bool
-	warnTargets     []driverWarnTarget
+	enforced             bool
+	driverPolicies       []adapter.DriverPolicy
+	personalLoginDrivers []string
+	neededProtocols      map[string]bool
+	warnTargets          []driverWarnTarget
 }
 
 type driverWarnTarget struct {
@@ -578,9 +755,13 @@ type driverWarnTarget struct {
 	protocol string
 }
 
-// resolveInstanceProviderPolicy 汇总租户已启用的网关型 T3 Provider 与 ACP 协议需求，供实例配置与热同步使用。
+// resolveInstanceProviderPolicy 汇总租户已启用的网关型 T3 Provider、ACP 协议需求与生效 D-129 个人登录驱动，供实例配置与热同步使用。
 func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantID string, availableProtocols []string) (instanceProviderPolicy, error) {
 	state, err := loadTenantProviderState(ctx, q, tenantID)
+	if err != nil {
+		return instanceProviderPolicy{}, err
+	}
+	_, _, effPersonal, err := loadTenantEffectivePersonalLogin(ctx, q, tenantID)
 	if err != nil {
 		return instanceProviderPolicy{}, err
 	}
@@ -589,7 +770,7 @@ func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantI
 		neededProtocols: map[string]bool{},
 	}
 	for _, def := range domain.ProviderCatalog() {
-		if def.Category != domain.ProviderCategoryGateway {
+		if def.Driver == domain.ProviderDriverACPRegistry {
 			continue
 		}
 		row, configured := state.byKey[providerKey(def.Driver, "")]
@@ -602,6 +783,12 @@ func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantI
 			defaultModel = row.DefaultModel
 		}
 		if !enabled {
+			continue
+		}
+		if slices.Contains(effPersonal, def.Driver) {
+			pol.personalLoginDrivers = append(pol.personalLoginDrivers, def.Driver)
+		}
+		if def.Category != domain.ProviderCategoryGateway {
 			continue
 		}
 		proto := domain.ResolveProviderProtocol(def, protoOverride, availableProtocols)

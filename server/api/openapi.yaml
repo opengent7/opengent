@@ -4105,6 +4105,14 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/TenantProvider"
+                  platform_personal_login_enabled:
+                    type: boolean
+                    description: 平台级 D-129 个人订阅登录总闸门是否开启（下限覆盖）
+                  platform_allowed_personal_login_drivers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProviderDriverKind"
+                    description: 平台允许开启个人订阅登录的驱动白名单（仅当平台总闸门开启时生效）
               example:
                 items:
                   - driver: claudeAgent
@@ -4194,6 +4202,235 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+
+  /provider-requests:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listProviderRequests
+      tags: [providers]
+      summary: Provider 启用申请列表（D-131）
+      description: |
+        租户管理员可查看全租户或指定项目的 Provider 启用申请；项目成员/项目管理员仅可查看本人提交的申请。
+        支持按 `project_id`、`status` 过滤及游标分页。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/ProviderRequestStatus"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/PageToken"
+        - name: include_total
+          in: query
+          required: false
+          description: 为真时在响应中返回 `total`
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: 申请列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEnableRequestPage"
+              example:
+                items:
+                  - id: pvq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    driver: opencode
+                    requested_mode: gateway
+                    reason: 项目需要使用 OpenCode 驱动接入平台模型路由
+                    status: pending
+                    decision_reason: ""
+                    applied_egress_rule_ids: []
+                    created_at: "2026-12-08T08:00:00Z"
+                    updated_at: "2026-12-08T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createProviderRequest
+      tags: [providers]
+      summary: 提交启用 Provider 申请（D-131）
+      description: |
+        项目成员或项目管理员申请为本租户启用指定 T3 Provider 驱动（`gateway` 或 `personal_login` 模式）；
+        须租户 `allow_member_provider_requests = true`。同一 `(tenant_id, driver, acp_key, requested_mode)` 下
+        已存在待审批记录时返回 `CONFLICT`。提交后通知租户管理员并写入审计。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`、`CONFLICT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProviderEnableRequest"
+            example:
+              project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+              driver: antigravity
+              requested_mode: personal_login
+              reason: 需要使用 Antigravity CLI 进行代码审查
+      responses:
+        "201":
+          description: 创建的申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEnableRequest"
+              example:
+                id: pvq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: antigravity
+                requested_mode: personal_login
+                reason: 需要使用 Antigravity CLI 进行代码审查
+                status: pending
+                decision_reason: ""
+                applied_egress_rule_ids: []
+                egress_preset_domains: [oauth2.googleapis.com, accounts.google.com, generativelanguage.googleapis.com, cloudcode-pa.googleapis.com]
+                created_at: "2026-12-08T08:00:00Z"
+                updated_at: "2026-12-08T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /provider-requests/{provider_request}:approve:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: provider_request
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: approveProviderRequest
+      tags: [providers]
+      summary: 批准 Provider 启用申请（D-131）
+      description: |
+        租户管理员审批通过申请。事务内原子执行：
+        1) 启用 `tenant_providers`（若为 `acpRegistry` 同步写 `tenant_agents`）；
+        2) 若 `requested_mode = personal_login`（须平台 D-129 总闸门及白名单已放行），将该驱动加入租户 `personal_login_drivers` 并开启租户个人登录开关；
+        3) 若 `requested_mode = personal_login` 且 `apply_egress_preset` 为真（默认真），自动补充该驱动官方认证/API 域名出站规则（`source = provider_preset`）并触发出站同步；
+        4) 写入审计与站内通知，并在提交后触发租户在线实例配置同步。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveProviderEnableRequest"
+            example:
+              apply_egress_preset: true
+              egress_to_tenant: true
+              decision_reason: 已确认个人订阅合规要求
+      responses:
+        "200":
+          description: 已批准的申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEnableRequest"
+              example:
+                id: pvq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: antigravity
+                requested_mode: personal_login
+                reason: 需要使用 Antigravity CLI 进行代码审查
+                status: approved
+                decided_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i8
+                decided_at: "2026-12-08T08:10:00Z"
+                decision_reason: ""
+                applied_egress_rule_ids: [egr_01j9z3k6x8q2w5e7r9t1y3u5i9]
+                egress_preset_domains: [oauth2.googleapis.com, accounts.google.com, generativelanguage.googleapis.com, cloudcode-pa.googleapis.com]
+                created_at: "2026-12-08T08:00:00Z"
+                updated_at: "2026-12-08T08:10:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /provider-requests/{provider_request}:reject:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: provider_request
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: rejectProviderRequest
+      tags: [providers]
+      summary: 拒绝 Provider 启用申请（D-131）
+      description: |
+        租户管理员拒绝待审批的 Provider 启用申请（必须填写拒绝原因），写审计并发送站内通知给申请人。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`INVALID_STATE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RejectProviderEnableRequest"
+            example:
+              reason: 当前合规策略仅允许通过模型网关接入
+      responses:
+        "200":
+          description: 已拒绝的申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEnableRequest"
+              example:
+                id: pvq_01j9z3k6x8q2w5e7r9t1y3u5i7
+                project_id: prj_01j9z3k6x8q2w5e7r9t1y3u5i7
+                requested_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                driver: antigravity
+                requested_mode: personal_login
+                reason: 需要使用 Antigravity CLI 进行代码审查
+                status: rejected
+                decided_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i8
+                decided_at: "2026-12-08T08:10:00Z"
+                decision_reason: 当前合规策略仅允许通过模型网关接入
+                applied_egress_rule_ids: []
+                created_at: "2026-12-08T08:00:00Z"
+                updated_at: "2026-12-08T08:10:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /tenant-agents:
@@ -15860,6 +16097,66 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /platform/provider-policy:
+    get:
+      operationId: getPlatformProviderPolicy
+      tags: [platform]
+      summary: 平台级 D-129 个人订阅登录策略（D-131）
+      description: |
+        超级管理员。查看平台级个人订阅登录总闸门（`allow_personal_provider_login`，默认 `false`）
+        与允许租户放行的驱动白名单（`allowed_personal_login_drivers`，默认空数组）。
+        下限覆盖：当总闸门关闭时，所有租户即使历史开启过也立即按关闭处理。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 平台级 Provider 策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformProviderPolicy"
+              example:
+                allow_personal_provider_login: false
+                allowed_personal_login_drivers: []
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updatePlatformProviderPolicy
+      tags: [platform]
+      summary: 修改平台级 D-129 个人订阅登录策略（D-131）
+      description: |
+        超级管理员，写跨租户审计。支持局部更新：省略的字段保持当前值。
+        驱动白名单仅允许支持个人订阅登录的已知驱动（拒绝 `acpRegistry` 与未知驱动）。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePlatformProviderPolicyRequest"
+            example:
+              allow_personal_provider_login: true
+              allowed_personal_login_drivers: [antigravity, claudeAgent]
+      responses:
+        "200":
+          description: 修改后的平台级 Provider 策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformProviderPolicy"
+              example:
+                allow_personal_provider_login: true
+                allowed_personal_login_drivers: [claudeAgent, antigravity]
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
   /platform/runtime-registration-settings:
     get:
       operationId: getRuntimeRegistrationSettings
@@ -19634,8 +19931,8 @@ components:
           description: "`manual` 规则为新增时填写的说明（最多 500 个字符）；`request` 规则为申请理由（最多 1000 个字符）"
         source:
           type: string
-          enum: [manual, request, capability]
-          description: manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加
+          enum: [manual, request, capability, provider_preset]
+          description: manual 为直接添加；request 为审批通过的申请；capability 为确认 MCP Server 或 Agent 插件需要的域名时添加；provider_preset 为 D-129 个人订阅 Provider 放行时自动同步的官方认证/API 域名预设
         private:
           type: boolean
           description: 放行了私有地址段（风险提示）
@@ -20106,6 +20403,21 @@ components:
             包括还没加入任何项目的成员。开启后不属于任何项目的成员 `listTargets` 返回空列表，`getTarget` 与 `listTargetNodes`
             返回 `NOT_FOUND`；租户管理员与项目成员不受影响（项目成员看到的范围仍按"全租户可见 + 指定给所属项目"计算）。
             省略时保持当前值。
+        allow_personal_provider_login:
+          type: boolean
+          description: |
+            租户级 D-129 个人订阅登录开关（默认 false）。仅当平台总闸门 `platform_settings.provider_policy.allow_personal_provider_login`
+            同时开启时才可启用或生效；开启后由本租户自行承担对应 Agent CLI 个人订阅服务条款与数据合规责任。省略时保持当前值。
+        personal_login_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+          description: |
+            本租户允许在沙箱内执行个人订阅登录的驱动白名单（默认空数组），须为平台允许列表的子集且不含 `acpRegistry`。
+            仅命中的驱动会联动放行凭据清理、CLI 包装脚本登录命令、T3 登录引导与官方出站预设；其余驱动保持 R8 基线。省略时保持当前值。
+        allow_member_provider_requests:
+          type: boolean
+          description: 是否允许项目成员在客户端发起启用 Provider 申请（默认 true）。省略时保持当前值。
     BrandAssetUpload:
       type: object
       required: [content_type, data]
@@ -31605,6 +31917,11 @@ components:
             type: string
         supports_personal_login:
           type: boolean
+        personal_login_egress_domains:
+          type: array
+          items:
+            type: string
+          description: 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443）
     TenantProvider:
       type: object
       required:
@@ -31663,6 +31980,11 @@ components:
           type: boolean
         personal_login_allowed:
           type: boolean
+        personal_login_egress_domains:
+          type: array
+          items:
+            type: string
+          description: 该驱动启用个人订阅登录时平台内置的官方认证/API 出站域名预设列表（HTTPS 443）
         lock_fields:
           type: array
           items:
@@ -31793,7 +32115,151 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProviderDriverKind"
+        personal_login_allowed_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+          description: 本租户经平台与租户 D-129 双层开关同时放行个人订阅登录的生效驱动列表
+        platform_personal_login_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+          description: 平台级 D-129 总闸门当前允许租户申请个人订阅登录的驱动列表（平台总闸门关闭时为空）
+        allow_member_provider_requests:
+          type: boolean
+          description: 本租户是否允许成员发起 Provider 启用申请
         items:
           type: array
           items:
             $ref: "#/components/schemas/ProviderRewriteSpec"
+    PlatformProviderPolicy:
+      type: object
+      required: [allow_personal_provider_login, allowed_personal_login_drivers]
+      properties:
+        allow_personal_provider_login:
+          type: boolean
+        allowed_personal_login_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+    UpdatePlatformProviderPolicyRequest:
+      type: object
+      description: 支持局部更新；省略的字段保持当前值。
+      properties:
+        allow_personal_provider_login:
+          type: boolean
+        allowed_personal_login_drivers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderDriverKind"
+    ProviderRequestMode:
+      type: string
+      enum: [gateway, personal_login]
+    ProviderRequestStatus:
+      type: string
+      enum: [pending, approved, rejected]
+    ProviderEnableRequest:
+      type: object
+      required:
+        - id
+        - project_id
+        - requested_by
+        - driver
+        - requested_mode
+        - reason
+        - status
+        - decision_reason
+        - applied_egress_rule_ids
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        project_id:
+          type: string
+        requested_by:
+          type: string
+        driver:
+          $ref: "#/components/schemas/ProviderDriverKind"
+        acp_key:
+          type: string
+        requested_mode:
+          $ref: "#/components/schemas/ProviderRequestMode"
+        reason:
+          type: string
+        status:
+          $ref: "#/components/schemas/ProviderRequestStatus"
+        decided_by:
+          type: string
+        decided_at:
+          type: string
+          format: date-time
+        decision_reason:
+          type: string
+        applied_egress_rule_ids:
+          type: array
+          items:
+            type: string
+        egress_preset_domains:
+          type: array
+          items:
+            type: string
+          description: 仅 requested_mode=personal_login 时返回该驱动对应的官方出站域名预设清单
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ProviderEnableRequestPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProviderEnableRequest"
+        next_page_token:
+          type: string
+        total:
+          type: integer
+          format: int64
+    CreateProviderEnableRequest:
+      type: object
+      required: [project_id, driver, requested_mode, reason]
+      properties:
+        project_id:
+          type: string
+          minLength: 1
+        driver:
+          $ref: "#/components/schemas/ProviderDriverKind"
+        acp_key:
+          type: string
+          maxLength: 64
+          description: 仅当 driver=acpRegistry 时必填（如 qwen-code）
+        requested_mode:
+          $ref: "#/components/schemas/ProviderRequestMode"
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+    ApproveProviderEnableRequest:
+      type: object
+      properties:
+        apply_egress_preset:
+          type: boolean
+          description: 仅 requested_mode=personal_login 生效，默认 true：自动同步写入该驱动官方认证/API 域名出站规则（source=provider_preset）
+        egress_to_tenant:
+          type: boolean
+          description: 仅 apply_egress_preset=true 生效，默认 true：创建租户级出站规则；设为 false 时仅绑定申请所属项目
+        decision_reason:
+          type: string
+          maxLength: 1000
+    RejectProviderEnableRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000

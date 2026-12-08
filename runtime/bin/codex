@@ -7,13 +7,19 @@ case "$pkg" in
 esac
 override="${HOME:-/home/agent}/.opengent/cli/codex/current/opengent-entry"
 [ -x "$override" ] && real="$override"
-for arg in "$@"; do
-  case "$arg" in -*) continue ;; esac
-  if [ "$arg" = login ]; then
-    echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
-    echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
-    exit 1
-  fi
-  break
-done
+personal_login_allowed=0
+case ",${OPENGENT_PERSONAL_LOGIN_DRIVERS:-}," in
+  *,codex,*) personal_login_allowed=1 ;;
+esac
+if [ "$personal_login_allowed" != 1 ]; then
+  for arg in "$@"; do
+    case "$arg" in -*) continue ;; esac
+    if [ "$arg" = login ]; then
+      echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
+      echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
+      exit 1
+    fi
+    break
+  done
+fi
 exec "$real" "$@"

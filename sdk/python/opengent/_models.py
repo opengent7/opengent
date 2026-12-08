@@ -509,6 +509,7 @@ class EgressRuleSource(_StrEnum):
     MANUAL = "manual"
     REQUEST = "request"
     CAPABILITY = "capability"
+    PROVIDER_PRESET = "provider_preset"
 
 
 class EgressTranslationError(_StrEnum):
@@ -2121,6 +2122,17 @@ class ProviderDriverKind(_StrEnum):
     MUSE = "muse"
 
 
+class ProviderRequestMode(_StrEnum):
+    GATEWAY = "gateway"
+    PERSONAL_LOGIN = "personal_login"
+
+
+class ProviderRequestStatus(_StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
 class ProviderRewriteSpecMode(_StrEnum):
     GATEWAY = "gateway"
     PERSONAL_LOGIN = "personal_login"
@@ -3200,6 +3212,13 @@ class ApproveAgentPluginVersionRequest(_ExtraModel[Any]):
 
 
 @define
+class ApproveProviderEnableRequest(_ExtraModel[Any]):
+    apply_egress_preset: Unset | bool = UNSET
+    egress_to_tenant: Unset | bool = UNSET
+    decision_reason: Unset | str = UNSET
+
+
+@define
 class ArchiveInstanceRequest(_ExtraModel[Any]):
     reason: str
 
@@ -3706,6 +3725,15 @@ class CreateProjectRequest(_ExtraModel[Any]):
     name: str
     slug: str
     description: Unset | str = UNSET
+
+
+@define
+class CreateProviderEnableRequest(_ExtraModel[Any]):
+    project_id: str
+    driver: ProviderDriverKind
+    requested_mode: ProviderRequestMode
+    reason: str
+    acp_key: Unset | str = UNSET
 
 
 @define
@@ -4991,6 +5019,8 @@ class ListTenantDomainsResponse200(_ExtraModel[Any]):
 @define
 class ListTenantProvidersResponse200(_ExtraModel[Any]):
     items: list[TenantProvider]
+    platform_personal_login_enabled: Unset | bool = UNSET
+    platform_allowed_personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
 
 
 @define
@@ -6473,6 +6503,9 @@ class MyProviderConfigsResponse(_ExtraModel[Any]):
     disabled_drivers: list[ProviderDriverKind]
     items: list[ProviderRewriteSpec]
     endpoints: Unset | ModelGatewayEndpoints = UNSET
+    personal_login_allowed_drivers: Unset | list[ProviderDriverKind] = UNSET
+    platform_personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
+    allow_member_provider_requests: Unset | bool = UNSET
 
 
 @define
@@ -6777,6 +6810,12 @@ class PlatformProjectList(_ExtraModel[Any]):
 
 
 @define
+class PlatformProviderPolicy(_ExtraModel[Any]):
+    allow_personal_provider_login: bool
+    allowed_personal_login_drivers: list[ProviderDriverKind]
+
+
+@define
 class PlatformTenantUsageSummary(_ExtraModel[Any]):
     id: str
     slug: str
@@ -6983,6 +7022,33 @@ class ProviderDefinition(_ExtraModel[Any]):
     agent_key: Unset | str = UNSET
     default_protocol: Unset | GatewayProtocol = UNSET
     wrapper_path: Unset | str = UNSET
+    personal_login_egress_domains: Unset | list[str] = UNSET
+
+
+@define
+class ProviderEnableRequest(_ExtraModel[Any]):
+    id: str
+    project_id: str
+    requested_by: str
+    driver: ProviderDriverKind
+    requested_mode: ProviderRequestMode
+    reason: str
+    status: ProviderRequestStatus
+    decision_reason: str
+    applied_egress_rule_ids: list[str]
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    acp_key: Unset | str = UNSET
+    decided_by: Unset | str = UNSET
+    decided_at: Unset | datetime.datetime = UNSET
+    egress_preset_domains: Unset | list[str] = UNSET
+
+
+@define
+class ProviderEnableRequestPage(_ExtraModel[Any]):
+    items: list[ProviderEnableRequest]
+    next_page_token: Unset | str = UNSET
+    total: Unset | int = UNSET
 
 
 @define
@@ -7165,6 +7231,11 @@ class RegistryToken(_ExtraModel[Any]):
 @define
 class RejectCustomImageRevisionRequest(_Model):
     _strict: ClassVar[bool] = True
+    reason: str
+
+
+@define
+class RejectProviderEnableRequest(_ExtraModel[Any]):
     reason: str
 
 
@@ -8161,6 +8232,7 @@ class TenantProvider(_ExtraModel[Any]):
     route_protocol_override: Unset | GatewayProtocol = UNSET
     effective_protocol: Unset | GatewayProtocol = UNSET
     default_model: Unset | str = UNSET
+    personal_login_egress_domains: Unset | list[str] = UNSET
     updated_at: Unset | datetime.datetime = UNSET
 
 
@@ -8205,6 +8277,9 @@ class TenantSecurityPolicy(_ExtraModel[Any]):
     model_gateway_restart_changes: Unset | TenantSecurityPolicyModelGatewayRestartChanges = UNSET
     hide_tenant_egress_rules: Unset | bool = UNSET
     targets_require_project_membership: Unset | bool = UNSET
+    allow_personal_provider_login: Unset | bool = UNSET
+    personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
+    allow_member_provider_requests: Unset | bool = UNSET
 
 
 @define
@@ -8416,6 +8491,12 @@ class UpdateModelRouteGroupRequest(_ExtraModel[Any]):
     expected_version: Unset | int = UNSET
     managed_mode: Unset | UpdateModelRouteGroupRequestManagedMode = UNSET
     publish: Unset | bool = UNSET
+
+
+@define
+class UpdatePlatformProviderPolicyRequest(_ExtraModel[Any]):
+    allow_personal_provider_login: Unset | bool = UNSET
+    allowed_personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
 
 
 @define
@@ -8634,6 +8715,7 @@ __all__ = [
     "ApiToken",
     "ApiTokenScopesItem",
     "ApproveAgentPluginVersionRequest",
+    "ApproveProviderEnableRequest",
     "ArchiveInstanceRequest",
     "AuditLog",
     "AuditLogActorType",
@@ -8723,6 +8805,7 @@ __all__ = [
     "CreateModelVirtualKeyRequest",
     "CreatePoolGrantRequest",
     "CreateProjectRequest",
+    "CreateProviderEnableRequest",
     "CreateRuntimeCliOverrideRequest",
     "CreateRuntimeCliOverrideRequestDriver",
     "CreateRuntimeRequest",
@@ -9282,6 +9365,7 @@ __all__ = [
     "PlatformProject",
     "PlatformProjectList",
     "PlatformProjectStatus",
+    "PlatformProviderPolicy",
     "PlatformTenantUsageSummary",
     "PlatformTenantUsageSummaryStatus",
     "PlatformUser",
@@ -9316,7 +9400,11 @@ __all__ = [
     "ProviderCategory",
     "ProviderDefinition",
     "ProviderDriverKind",
+    "ProviderEnableRequest",
+    "ProviderEnableRequestPage",
     "ProviderModel",
+    "ProviderRequestMode",
+    "ProviderRequestStatus",
     "ProviderRewriteEnv",
     "ProviderRewriteFile",
     "ProviderRewriteModel",
@@ -9344,6 +9432,7 @@ __all__ = [
     "RegistrationToken",
     "RegistryToken",
     "RejectCustomImageRevisionRequest",
+    "RejectProviderEnableRequest",
     "RejectSignupRequestBody",
     "RelayCertRenewal",
     "RelayCertRenewalList",
@@ -9595,6 +9684,7 @@ __all__ = [
     "UpdateModelRouteGroupRequestManagedMode",
     "UpdateModelRouteGroupRequestPiiMaskingOverride",
     "UpdateModelRouteGroupRequestStatus",
+    "UpdatePlatformProviderPolicyRequest",
     "UpdateProjectLlmBudgetRequest",
     "UpdateProjectMemberRequest",
     "UpdateProjectMemberRequestRole",

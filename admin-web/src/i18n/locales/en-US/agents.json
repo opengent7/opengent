@@ -113,16 +113,92 @@
     "saveDefaultModelAria": "Save {name} default model",
     "clearDefaultModel": "Clear",
     "clearDefaultModelAria": "Clear {name} default model",
+    "personalLoginAllowed": "Personal login enabled",
     "nonGateway": {
       "title": "Non-gateway / account-only drivers",
-      "description": "These drivers do not support model gateway mode and remain read-only/disabled until the future personal login policy (D-129) is available.",
+      "description": "These drivers do not support model gateway mode and remain read-only/disabled by default until both platform and tenant personal login policies (D-129) allow them.",
       "expand": "Show non-gateway drivers",
       "collapse": "Collapse",
       "statusReadOnly": "Gateway mode not supported (requires D-129 personal login policy)",
+      "egressDomains": "Preset egress domains: {domains}",
       "categories": {
         "hybrid": "Hybrid",
         "account_only": "Account-only"
       }
+    }
+  },
+  "personalLogin": {
+    "title": "Personal subscription login & member requests (D-129)",
+    "description": "Control whether members may sign in with personal Agent CLI subscriptions inside sandboxes, and whether members can submit provider enable requests.",
+    "platformDisabledTitle": "Platform master switch is off",
+    "platformDisabledDescription": "The platform administrator has not enabled the personal subscription login master gate. Personal login cannot be enabled for this tenant (floor override disables personal login for all tenants).",
+    "platformDisabledCanTurnOff": "This tenant previously had personal login enabled; you can still turn it off and save.",
+    "complianceTitle": "D-129 Terms of Service & compliance notice",
+    "complianceNotice": "When enabled, this tenant assumes responsibility for each Agent CLI personal subscription's Terms of Service and data compliance.",
+    "allowPersonalLogin": "Allow personal subscription login for this tenant",
+    "allowPersonalLoginHelp": "Off by default (R8 baseline). Applies only to the selected drivers below; all other drivers remain on the gateway and credential isolation baseline.",
+    "driversLabel": "Allowed personal login drivers",
+    "driversDescription": "Restricted to drivers allowed by the platform allowlist. Selected drivers allow personal subscription login in sandboxes and can be toggled above.",
+    "driversEmpty": "The platform has not allowed any personal login drivers yet.",
+    "egressDomains": "Preset egress domains (HTTPS 443): {domains}",
+    "allowMemberRequests": "Allow project members to request enabling providers",
+    "allowMemberRequestsHelp": "When enabled, members can request disabled gateway or personal login providers from the client for tenant admin review (on by default).",
+    "saved": "Personal login and member request policy saved"
+  },
+  "providerRequests": {
+    "title": "Provider enable request queue",
+    "description": "Review member requests to enable gateway or personal-login providers. Approving a personal login request can also apply the driver's official egress domain presets.",
+    "fields": {
+      "provider": "Provider",
+      "mode": "Mode",
+      "project": "Project / Requester",
+      "reason": "Reason",
+      "status": "Status",
+      "decision": "Status & decision"
+    },
+    "statuses": {
+      "pending": "Pending",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "all": "All"
+    },
+    "modes": {
+      "gateway": "Model gateway",
+      "personal_login": "Personal login"
+    },
+    "empty": {
+      "pending": "No pending provider enable requests",
+      "approved": "No approved requests",
+      "rejected": "No rejected requests",
+      "all": "No provider enable requests yet"
+    },
+    "approve": "Approve",
+    "reject": "Reject",
+    "approved": "Request approved",
+    "rejected": "Request rejected",
+    "appliedEgressCount": "{count, plural, one {Applied # egress preset rule} other {Applied # egress preset rules}}",
+    "approveDialog": {
+      "title": "Approve provider enable request",
+      "description": "Enable {provider} ({mode}). Approving updates this tenant's provider policy and syncs online instances.",
+      "driver": "Driver",
+      "acpKey": "ACP key",
+      "mode": "Mode",
+      "applicantReason": "Applicant reason",
+      "egressPresetTitle": "Official egress domain presets (HTTPS 443)",
+      "egressPresetEmpty": "This driver has no built-in egress domain presets.",
+      "applyEgressPreset": "Apply official egress domain preset rules",
+      "applyEgressPresetHelp": "Automatically creates outbound allow rules (source=provider_preset) for the domains above so personal subscription login works in sandboxes.",
+      "egressToTenant": "Apply as tenant-wide egress rules",
+      "egressToTenantHelpOn": "Creates tenant-wide egress rules available to all projects in this tenant.",
+      "egressToTenantHelpOff": "Creates project-scoped egress rules bound only to {project}.",
+      "decisionReason": "Decision note (optional)",
+      "decisionReasonPlaceholder": "Optional compliance confirmation or review note…"
+    },
+    "rejectDialog": {
+      "title": "Reject provider enable request",
+      "description": "Reject the request to enable {provider} ({mode}). The reason will be sent to the requester.",
+      "reasonLabel": "Rejection reason",
+      "reasonPlaceholder": "Enter a rejection reason (required)…"
     }
   },
   "catalogSection": {

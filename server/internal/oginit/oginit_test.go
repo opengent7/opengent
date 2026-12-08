@@ -59,6 +59,7 @@ type fakeAgent struct {
 	unpacked      []byte
 	subscriptions []string
 	scrubCalls    []bool
+	scrubAllowed  [][]string
 	scrubErr      error
 }
 
@@ -110,8 +111,9 @@ func (f *fakeAgent) RevokeSessions(_ context.Context, label string) (int, error)
 
 func (f *fakeAgent) NextScheduledRun(context.Context) (*time.Time, error) { return f.nextRun, nil }
 
-func (f *fakeAgent) ScrubSubscriptions(_ context.Context, dryRun bool) ([]string, error) {
+func (f *fakeAgent) ScrubSubscriptions(_ context.Context, dryRun bool, allowDrivers []string) ([]string, error) {
 	f.scrubCalls = append(f.scrubCalls, dryRun)
+	f.scrubAllowed = append(f.scrubAllowed, slices.Clone(allowDrivers))
 	if f.scrubErr != nil && !dryRun {
 		return nil, f.scrubErr
 	}

@@ -83,6 +83,11 @@ function mockCatalog(overrides?: {
     fail_on_noncompliant_image: false,
     effective: true,
   });
+  vi.spyOn(api.platform, "getProviderPolicy").mockResolvedValue({
+    allow_personal_provider_login: false,
+    allowed_personal_login_drivers: [],
+  });
+  vi.spyOn(api.providers, "listDefinitions").mockResolvedValue({ items: [] });
   vi.spyOn(api.agents, "listVersions").mockImplementation((async (opts: {
     path: { agent: string };
   }) => ({
@@ -104,8 +109,13 @@ describe("AgentCatalogPage", () => {
         }),
       ),
     ).toBeVisible();
-    // Dead enabled_by_default switch and deprecated Channel B switches are all absent by default.
-    expect(screen.queryAllByRole("switch")).toHaveLength(0);
+    // Dead enabled_by_default switch and deprecated Channel B switches are absent; only the D-129 master switch is shown.
+    expect(await screen.findByTestId("platform-provider-policy-card")).toBeVisible();
+    const switches = screen.getAllByRole("switch");
+    expect(switches).toHaveLength(1);
+    expect(
+      screen.getByRole("switch", { name: i18n.t("platform:providerPolicy.masterSwitch") }),
+    ).toBeVisible();
     // ACP agent (qwen-code) keeps its Add version button visible; builtin (claude-code) collapses its empty legacy table.
     expect(
       screen.getAllByRole("button", { name: i18n.t("platform:agents.addVersion") }),

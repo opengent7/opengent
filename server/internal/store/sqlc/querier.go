@@ -104,6 +104,7 @@ type Querier interface {
 	CountProjectInstances(ctx context.Context, arg CountProjectInstancesParams) (int64, error)
 	CountProjects(ctx context.Context, tenantID string) (int64, error)
 	CountProjectsByIDs(ctx context.Context, arg CountProjectsByIDsParams) (int64, error)
+	CountProviderEnableRequests(ctx context.Context, arg CountProviderEnableRequestsParams) (int64, error)
 	CountProvidersUsingSecret(ctx context.Context, arg CountProvidersUsingSecretParams) (int64, error)
 	// scope: platform 计划内重启按目标限制并发，跨租户。
 	CountRestartingInstancesByTarget(ctx context.Context, targetIds []string) ([]CountRestartingInstancesByTargetRow, error)
@@ -171,6 +172,7 @@ type Querier interface {
 	CreateOperation(ctx context.Context, arg CreateOperationParams) (Operation, error)
 	CreatePoolGrant(ctx context.Context, arg CreatePoolGrantParams) (TargetPoolGrant, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
+	CreateProviderEnableRequest(ctx context.Context, arg CreateProviderEnableRequestParams) (ProviderEnableRequest, error)
 	CreateRegistrationToken(ctx context.Context, arg CreateRegistrationTokenParams) (RegistrationToken, error)
 	CreateRegistryRobot(ctx context.Context, arg CreateRegistryRobotParams) (RegistryRobotCredential, error)
 	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
@@ -199,6 +201,7 @@ type Querier interface {
 	DailyWakeDuration(ctx context.Context, arg DailyWakeDurationParams) ([]DailyWakeDurationRow, error)
 	DecideBreakGlassGrant(ctx context.Context, arg DecideBreakGlassGrantParams) (BreakGlassGrant, error)
 	DecideEgressRequest(ctx context.Context, arg DecideEgressRequestParams) (EgressRuleRequest, error)
+	DecideProviderEnableRequest(ctx context.Context, arg DecideProviderEnableRequestParams) (ProviderEnableRequest, error)
 	DecideRelayCertRenewal(ctx context.Context, arg DecideRelayCertRenewalParams) (RelayCertRenewal, error)
 	DeferCapabilityRestartDrainHolder(ctx context.Context, arg DeferCapabilityRestartDrainHolderParams) error
 	// 当自动能力重启在确认停止前失败且不存在未决 Stop（unacked_stop_attempt = 0）时，解除 holder 绑定并标记待释放；
@@ -418,6 +421,8 @@ type Querier interface {
 	GetPlanByKey(ctx context.Context, key string) (Plan, error)
 	// scope: platform 校验平台级品牌素材（tenant_id IS NULL）。
 	GetPlatformBrandAssetMeta(ctx context.Context, id string) (string, error)
+	// scope: platform 读取平台级 D-129 个人订阅登录总闸门设置。
+	GetPlatformProviderPolicy(ctx context.Context) ([]byte, error)
 	GetPlatformSettings(ctx context.Context) (PlatformSetting, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectCounts(ctx context.Context, arg GetProjectCountsParams) (GetProjectCountsRow, error)
@@ -708,6 +713,7 @@ type Querier interface {
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]ListProjectsForMemberPageRow, error)
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error)
+	ListProviderEnableRequests(ctx context.Context, arg ListProviderEnableRequestsParams) ([]ProviderEnableRequest, error)
 	// scope: platform 镜像回收任务扫描超过保留宽限期的未引用构建产物。
 	ListPrunableImageBuilds(ctx context.Context, arg ListPrunableImageBuildsParams) ([]ListPrunableImageBuildsRow, error)
 	// scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
@@ -829,10 +835,13 @@ type Querier interface {
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
+	// scope: platform 串行化平台级 D-129 个人订阅登录策略修改。
+	LockPlatformProviderPolicy(ctx context.Context) ([]byte, error)
 	// 部分更新平台设置前加行锁：串行化并发修改，确保 READ COMMITTED 下后到者读到已提交的新值。
 	LockPlatformSettings(ctx context.Context) error
 	// 跨租户调度到平台资源池时按目标串行化容量计算；按目标 ID 排序加锁避免死锁。
 	LockPoolTargets(ctx context.Context, targetIds []string) error
+	LockProviderEnableRequest(ctx context.Context, arg LockProviderEnableRequestParams) (ProviderEnableRequest, error)
 	// 串行化同一（租户、目标）的机器人凭据签发与轮换。
 	LockRegistryRobots(ctx context.Context, arg LockRegistryRobotsParams) error
 	// 按镜像摘要串行化自动登记，避免多副本启动或并发请求竞争导致重复插入或误报冲突。
@@ -1200,6 +1209,8 @@ type Querier interface {
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error)
 	UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, error)
+	// scope: platform 更新平台级 D-129 个人订阅登录总闸门设置。
+	UpdatePlatformProviderPolicy(ctx context.Context, providerPolicy []byte) ([]byte, error)
 	UpdatePlatformSettings(ctx context.Context, arg UpdatePlatformSettingsParams) (PlatformSetting, error)
 	UpdateProject(ctx context.Context, arg UpdateProjectParams) (Project, error)
 	UpdateProjectMemberRole(ctx context.Context, arg UpdateProjectMemberRoleParams) (int64, error)

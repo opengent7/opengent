@@ -113,16 +113,92 @@
     "saveDefaultModelAria": "保存 {name} 默认模型",
     "clearDefaultModel": "清除",
     "clearDefaultModelAria": "清除 {name} 默认模型",
+    "personalLoginAllowed": "已放行个人登录",
     "nonGateway": {
       "title": "非网关 / 个人账号驱动",
-      "description": "以下驱动不支持模型网关模式，当前保持只读禁用；需等待后续个人订阅登录策略（D-129）开放后按租户策略启用。",
+      "description": "以下驱动不支持模型网关模式，默认保持只读禁用；仅当平台与本租户个人订阅登录策略（D-129）同时放行对应驱动后方可启用。",
       "expand": "展开非网关驱动",
       "collapse": "收起",
       "statusReadOnly": "不支持网关模式（需 D-129 个人登录策略）",
+      "egressDomains": "预设出站域名：{domains}",
       "categories": {
         "hybrid": "混合模式",
         "account_only": "仅个人账号"
       }
+    }
+  },
+  "personalLogin": {
+    "title": "个人订阅登录与成员申请策略（D-129）",
+    "description": "管理本租户是否允许成员在沙箱内使用个人订阅账号登录 Agent CLI，以及是否允许成员提交 Provider 启用申请。",
+    "platformDisabledTitle": "平台总闸门已关闭",
+    "platformDisabledDescription": "平台管理员尚未开启个人订阅登录总闸门，当前无法启用本租户的个人订阅登录（受 D-129 下限覆盖约束，所有个人登录均按禁用处理）。",
+    "platformDisabledCanTurnOff": "本租户历史曾开启个人订阅登录；您仍可在此将其关闭并保存。",
+    "complianceTitle": "D-129 服务条款与数据合规声明",
+    "complianceNotice": "开启后各 Agent CLI 个人订阅服务条款与数据合规责任由本租户承担。",
+    "allowPersonalLogin": "允许本租户开启个人订阅登录",
+    "allowPersonalLoginHelp": "默认关闭（R8 安全基线）。开启后仅对下方勾选的驱动生效，未勾选驱动继续保持平台模型网关与凭据隔离基线。",
+    "driversLabel": "允许个人订阅登录的驱动",
+    "driversDescription": "仅可选择平台白名单内允许的驱动。勾选后对应驱动可在沙箱内放行个人订阅登录，并可在上方开启非网关驱动。",
+    "driversEmpty": "平台当前未放行任何可开启个人订阅登录的驱动。",
+    "egressDomains": "官方预设出站域名（HTTPS 443）：{domains}",
+    "allowMemberRequests": "允许项目成员提交 Provider 启用申请",
+    "allowMemberRequestsHelp": "开启后成员可在客户端申请启用未开启的网关或个人登录 Provider，由租户管理员在审批队列中处理（默认开启）。",
+    "saved": "个人订阅登录与成员申请策略已保存"
+  },
+  "providerRequests": {
+    "title": "Provider 启用申请审批队列",
+    "description": "审批成员提交的网关或个人订阅登录 Provider 启用申请。批准个人订阅登录申请时可同步应用该驱动的官方出站域名预设。",
+    "fields": {
+      "provider": "Provider",
+      "mode": "申请模式",
+      "project": "项目 / 申请人",
+      "reason": "申请原因",
+      "status": "状态",
+      "decision": "状态与处理结果"
+    },
+    "statuses": {
+      "pending": "待审批",
+      "approved": "已批准",
+      "rejected": "已拒绝",
+      "all": "全部"
+    },
+    "modes": {
+      "gateway": "模型网关",
+      "personal_login": "个人订阅登录"
+    },
+    "empty": {
+      "pending": "当前没有待审批的 Provider 启用申请",
+      "approved": "暂无已批准的申请",
+      "rejected": "暂无已拒绝的申请",
+      "all": "还没有 Provider 启用申请"
+    },
+    "approve": "批准",
+    "reject": "拒绝",
+    "approved": "申请已批准",
+    "rejected": "申请已拒绝",
+    "appliedEgressCount": "{count, plural, other {已应用 # 条出站预设规则}}",
+    "approveDialog": {
+      "title": "批准 Provider 启用申请",
+      "description": "确认启用 {provider}（{mode}）。批准后将同步更新本租户的 Provider 策略并推送至在线实例。",
+      "driver": "驱动",
+      "acpKey": "ACP 标识",
+      "mode": "模式",
+      "applicantReason": "申请原因",
+      "egressPresetTitle": "官方出站域名预设（HTTPS 443）",
+      "egressPresetEmpty": "该驱动没有内置出站域名预设。",
+      "applyEgressPreset": "同步应用该驱动的官方出站域名预设规则",
+      "applyEgressPresetHelp": "自动为上述官方认证与 API 域名创建出站放行规则（source=provider_preset），以便沙箱内完成个人订阅登录。",
+      "egressToTenant": "创建为租户级出站规则（全租户项目可用）",
+      "egressToTenantHelpOn": "将创建租户级出站规则，本租户所有项目均可生效。",
+      "egressToTenantHelpOff": "仅绑定申请所属项目（{project}）的出站规则。",
+      "decisionReason": "审批备注（可选）",
+      "decisionReasonPlaceholder": "可填写合规确认说明或其他备注…"
+    },
+    "rejectDialog": {
+      "title": "拒绝 Provider 启用申请",
+      "description": "拒绝 {provider}（{mode}）的启用申请，拒绝原因将通知申请人。",
+      "reasonLabel": "拒绝原因",
+      "reasonPlaceholder": "请填写拒绝原因（必填）…"
     }
   },
   "catalogSection": {

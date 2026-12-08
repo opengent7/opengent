@@ -606,6 +606,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	tenants.SetAutoGroupReconciler(routeGroups)
 	providerPolicies := service.NewProviderPolicyService(db, rec, cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL)
 	providerPolicies.SetInstanceSyncer(lc.Queue)
+	providerPolicies.SetEgressQueue(lc.Queue)
+	providerPolicies.SetNotifier(notifier)
+	providerPolicies.SetClock(clk)
+	providerPolicies.SetLogger(logger.With("component", "provider-policy"))
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),

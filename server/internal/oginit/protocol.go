@@ -101,6 +101,8 @@ type Request struct {
 	CapabilityBaseline json.RawMessage `json:"capability_baseline,omitempty"`
 	// T3Code 只读 ManagedPolicyDocument（零密钥），由 og-init 原子写入只读策略路径（D-131）。
 	ManagedPolicy json.RawMessage `json:"managed_policy,omitempty"`
+	// 经平台与租户 D-129 双层开关同时放行的个人订阅登录驱动白名单，仅对命中的驱动跳过订阅凭据清理。
+	PersonalLoginDrivers []string `json:"personal_login_drivers,omitempty"`
 }
 
 type DrainCommand struct {

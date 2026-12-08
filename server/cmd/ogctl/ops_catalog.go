@@ -190,6 +190,7 @@ var highRiskOps = map[string]bool{
 	"createRuntimeCliOverride":                 true,
 	"blockRuntimeCliOverride":                  true,
 	"deleteRuntimeCliOverride":                 true,
+	"updatePlatformProviderPolicy":             true,
 	"updateImageBuildSettings":                 true,
 	"updateRelaySettings":                      true,
 	"updateDesktopReleasePolicy":               true,
@@ -244,6 +245,8 @@ var highRiskOps = map[string]bool{
 	"rotateMyModelKey":                         true,
 	"updateTenantAgent":                        true,
 	"updateTenantProvider":                     true,
+	"approveProviderRequest":                   true,
+	"rejectProviderRequest":                    true,
 	"updateTenantAgentPackagePolicy":           true,
 	"setMemberQuotaDefaults":                   true,
 	"setProjectQuota":                          true,
@@ -422,6 +425,8 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 		case "getRuntimeRegistrationSettings", "updateRuntimeRegistrationSettings",
 			"listRuntimeCliOverrides", "createRuntimeCliOverride", "blockRuntimeCliOverride", "deleteRuntimeCliOverride":
 			return []opPlacement{{plane: planePlatform, domain: "runtimes"}}
+		case "getPlatformProviderPolicy", "updatePlatformProviderPolicy":
+			return []opPlacement{{plane: planePlatform, domain: "agents"}}
 		default:
 			return []opPlacement{{plane: planePlatform, domain: "settings"}}
 		}

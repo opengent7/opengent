@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -25,14 +26,15 @@ func EnvironmentIDFile(environmentID string) oginit.File {
 }
 
 type Expanded struct {
-	Env           map[string]string
-	Files         []oginit.File
-	Plan          capsync.Plan
-	ManagedPolicy json.RawMessage
-	Warnings      []string
-	ACPAgents     []string
-	BaseEnv       map[string]string
-	CapEnvKeys    map[string]struct{}
+	Env                  map[string]string
+	Files                []oginit.File
+	Plan                 capsync.Plan
+	ManagedPolicy        json.RawMessage
+	PersonalLoginDrivers []string
+	Warnings             []string
+	ACPAgents            []string
+	BaseEnv              map[string]string
+	CapEnvKeys           map[string]struct{}
 }
 
 // 按客户端协议选出的模型来源：Claude 用 anthropic，Codex 用 responses，OpenAI ACP 用 chat。
@@ -140,6 +142,13 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	if out.Env == nil {
 		out.Env = map[string]string{}
 	}
+	// OPENGENT_PERSONAL_LOGIN_DRIVERS 始终由控制面权威下发，严禁外部 env 或成员密钥注入伪造。
+	delete(out.Env, domain.EnvPersonalLoginDrivers)
+	personalLoginDrivers, err := domain.ValidatePersonalLoginDrivers(req.PersonalLoginDrivers)
+	if err != nil {
+		return Expanded{}, fmt.Errorf("invalid personal_login_drivers: %w", err)
+	}
+	out.PersonalLoginDrivers = personalLoginDrivers
 	out.Files = append([]oginit.File(nil), req.Files...)
 	sources, err := resolveModelSources(req.ModelProviders, req.ModelGatewayOnly)
 	if err != nil {
@@ -147,7 +156,9 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	}
 	instances := map[string]any{}
 	modelLists := map[string][]string{}
-	protected := map[string]bool{}
+	protected := map[string]bool{
+		domain.EnvPersonalLoginDrivers: true,
+	}
 	var enabledDrivers []string
 	managedDriverEnv := map[string][]domain.ManagedProviderEnvVar{}
 	builtin := func(p adapter.ModelProvider, o adapter.Output, names []string) {
@@ -219,6 +230,24 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		}
 	}
 	expandACPAgents(req, sources, instances, modelLists, protected, &out)
+	if len(personalLoginDrivers) > 0 {
+		csv := domain.FormatPersonalLoginDriversEnv(personalLoginDrivers)
+		out.Env[domain.EnvPersonalLoginDrivers] = csv
+		for _, drv := range personalLoginDrivers {
+			if !slices.Contains(enabledDrivers, drv) {
+				enabledDrivers = append(enabledDrivers, drv)
+			}
+			if _, exists := instances[drv]; !exists {
+				instances[drv] = map[string]any{"driver": drv, "config": map[string]any{}}
+			}
+		}
+		for _, drv := range enabledDrivers {
+			managedDriverEnv[drv] = append(managedDriverEnv[drv], domain.ManagedProviderEnvVar{
+				Name:  domain.EnvPersonalLoginDrivers,
+				Value: csv,
+			})
+		}
+	}
 	settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")
 	if err != nil {
 		return Expanded{}, err

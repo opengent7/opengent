@@ -50,7 +50,7 @@ type directCapabilityAgent struct {
 	plan      capsync.Plan
 }
 
-func (*directCapabilityAgent) ScrubSubscriptions(context.Context, bool) ([]string, error) {
+func (*directCapabilityAgent) ScrubSubscriptions(context.Context, bool, []string) ([]string, error) {
 	return nil, nil
 }
 

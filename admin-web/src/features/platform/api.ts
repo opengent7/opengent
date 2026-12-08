@@ -24,6 +24,7 @@ export const platformKeys = {
   runtimeRegistrationSettings: () =>
     [...platformKeys.all, "runtime-registration-settings"] as const,
   agentPackageSettings: () => [...platformKeys.all, "agent-package-settings"] as const,
+  providerPolicy: () => [...platformKeys.all, "provider-policy"] as const,
   settings: () => [...platformKeys.all, "settings"] as const,
   imageBuild: () => [...platformKeys.all, "image-build-settings"] as const,
   imageBuilds: (f: object) => [...platformKeys.all, "image-builds", f] as const,
@@ -36,6 +37,7 @@ export const platformKeys = {
 export const catalogKeys = {
   agents: () => ["catalog", "agents"] as const,
   versions: (agent: string) => ["catalog", "agents", agent, "versions"] as const,
+  providers: () => ["catalog", "providers"] as const,
 };
 
 export const tenantPageQuery = (cursor?: string) =>
@@ -130,6 +132,19 @@ export const agentPackageSettingsQuery = () =>
   queryOptions({
     queryKey: platformKeys.agentPackageSettings(),
     queryFn: () => api.platform.getAgentPackageSettings(),
+  });
+
+export const platformProviderPolicyQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.providerPolicy(),
+    queryFn: () => api.platform.getProviderPolicy(),
+  });
+
+export const providerDefinitionsQuery = () =>
+  queryOptions({
+    queryKey: catalogKeys.providers(),
+    queryFn: () => api.providers.listDefinitions(),
+    staleTime: 60_000,
   });
 
 export const signupRequestsQuery = (

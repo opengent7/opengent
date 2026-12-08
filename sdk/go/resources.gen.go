@@ -1571,6 +1571,11 @@ func (r *PlatformResource) GetOverview(ctx context.Context, params *gen.GetPlatf
 	return doJSON[gen.PlatformOverview](r.c.raw.GetPlatformOverview(ctx, params, reqEditors...))
 }
 
+// GetProviderPolicy 调用 getPlatformProviderPolicy（GET /platform/provider-policy）。
+func (r *PlatformResource) GetProviderPolicy(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.PlatformProviderPolicy, error) {
+	return doJSON[gen.PlatformProviderPolicy](r.c.raw.GetPlatformProviderPolicy(ctx, reqEditors...))
+}
+
 // GetRelaySettings 调用 getRelaySettings（GET /platform/relay-settings）。
 func (r *PlatformResource) GetRelaySettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.RelaySettings, error) {
 	return doJSON[gen.RelaySettings](r.c.raw.GetRelaySettings(ctx, reqEditors...))
@@ -1666,6 +1671,11 @@ func (r *PlatformResource) UpdateInstanceLogSettings(ctx context.Context, body g
 // UpdateModelGatewaySettings 调用 updateModelGatewaySettings（PATCH /platform/model-gateway-settings）。
 func (r *PlatformResource) UpdateModelGatewaySettings(ctx context.Context, body gen.UpdateModelGatewaySettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewaySettings, error) {
 	return doJSON[gen.ModelGatewaySettings](r.c.raw.UpdateModelGatewaySettings(ctx, nil, body, reqEditors...))
+}
+
+// UpdateProviderPolicy 调用 updatePlatformProviderPolicy（PUT /platform/provider-policy）。
+func (r *PlatformResource) UpdateProviderPolicy(ctx context.Context, body gen.UpdatePlatformProviderPolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.PlatformProviderPolicy, error) {
+	return doJSON[gen.PlatformProviderPolicy](r.c.raw.UpdatePlatformProviderPolicy(ctx, nil, body, reqEditors...))
 }
 
 // UpdateRelaySettings 调用 updateRelaySettings（PUT /platform/relay-settings）。
@@ -1796,6 +1806,16 @@ func (r *ProjectsResource) UpdateMember(ctx context.Context, project gen.Project
 // ProvidersResource 是 Providers 命名空间的接口。
 type ProvidersResource struct{ c *Client }
 
+// ApproveRequest 调用 approveProviderRequest（POST /provider-requests/{provider_request}:approve）。
+func (r *ProvidersResource) ApproveRequest(ctx context.Context, providerRequest string, body gen.ApproveProviderRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ProviderEnableRequest, error) {
+	return doJSON[gen.ProviderEnableRequest](r.c.raw.ApproveProviderRequest(ctx, providerRequest, nil, body, reqEditors...))
+}
+
+// CreateRequest 调用 createProviderRequest（POST /provider-requests）。
+func (r *ProvidersResource) CreateRequest(ctx context.Context, body gen.CreateProviderRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ProviderEnableRequest, error) {
+	return doJSON[gen.ProviderEnableRequest](r.c.raw.CreateProviderRequest(ctx, nil, body, reqEditors...))
+}
+
 // ListDefinitions 调用 listProviderDefinitions（GET /providers）。
 func (r *ProvidersResource) ListDefinitions(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.ProviderDefinition `json:"items"`
@@ -1804,12 +1824,24 @@ func (r *ProvidersResource) ListDefinitions(ctx context.Context, reqEditors ...g
 	return doJSONFor(out, resp, err)
 }
 
+// ListRequests 调用 listProviderRequests（GET /provider-requests）。
+func (r *ProvidersResource) ListRequests(ctx context.Context, params *gen.ListProviderRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.ProviderEnableRequestPage, error) {
+	return doJSON[gen.ProviderEnableRequestPage](r.c.raw.ListProviderRequests(ctx, params, reqEditors...))
+}
+
 // ListTenant 调用 listTenantProviders（GET /tenant-providers）。
 func (r *ProvidersResource) ListTenant(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
-	Items []gen.TenantProvider `json:"items"`
+	Items                               []gen.TenantProvider      `json:"items"`
+	PlatformAllowedPersonalLoginDrivers *[]gen.ProviderDriverKind `json:"platform_allowed_personal_login_drivers,omitempty"`
+	PlatformPersonalLoginEnabled        *bool                     `json:"platform_personal_login_enabled,omitempty"`
 }, err error) {
 	resp, err := r.c.raw.ListTenantProviders(ctx, nil, reqEditors...)
 	return doJSONFor(out, resp, err)
+}
+
+// RejectRequest 调用 rejectProviderRequest（POST /provider-requests/{provider_request}:reject）。
+func (r *ProvidersResource) RejectRequest(ctx context.Context, providerRequest string, body gen.RejectProviderRequestJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ProviderEnableRequest, error) {
+	return doJSON[gen.ProviderEnableRequest](r.c.raw.RejectProviderRequest(ctx, providerRequest, nil, body, reqEditors...))
 }
 
 // UpdateTenant 调用 updateTenantProvider（PATCH /tenant-providers/{driver}）。
@@ -2376,6 +2408,7 @@ var operationTable = map[string]struct {
 	"approveBreakGlassGrant":                   {"POST", "/break-glass-grants/{grant}:approve", true},
 	"approveCustomImageRevision":               {"POST", "/custom-images/{custom_image}/revisions/{revision}:approve", true},
 	"approveEgressRuleRequest":                 {"POST", "/egress-rule-requests/{egress_request}:approve", true},
+	"approveProviderRequest":                   {"POST", "/provider-requests/{provider_request}:approve", true},
 	"approveRelayCertRenewal":                  {"POST", "/platform/relay-cert-renewals/{renewal}:approve", true},
 	"approveSignupRequest":                     {"POST", "/signup-requests/{signup_request}:approve", true},
 	"archiveInstance":                          {"POST", "/instances/{instance}:archive", true},
@@ -2423,6 +2456,7 @@ var operationTable = map[string]struct {
 	"createPlatformBrandAsset":                 {"POST", "/platform/brand-assets", true},
 	"createPoolGrant":                          {"POST", "/pool-grants", true},
 	"createProject":                            {"POST", "/projects", true},
+	"createProviderRequest":                    {"POST", "/provider-requests", true},
 	"createRegistrationToken":                  {"POST", "/targets/{target}/registration-tokens", false},
 	"createRuntime":                            {"POST", "/runtimes", true},
 	"createRuntimeCliOverride":                 {"POST", "/platform/cli-overrides", true},
@@ -2532,6 +2566,7 @@ var operationTable = map[string]struct {
 	"getOIDCVerificationInfo":                  {"POST", "/auth/oidc:verification-info", false},
 	"getOperation":                             {"GET", "/operations/{operation}", false},
 	"getPlatformOverview":                      {"GET", "/platform/overview", false},
+	"getPlatformProviderPolicy":                {"GET", "/platform/provider-policy", false},
 	"getProject":                               {"GET", "/projects/{project}", false},
 	"getProjectLlmBudget":                      {"GET", "/projects/{project}/llm-budget", false},
 	"getProjectQuota":                          {"GET", "/projects/{project}/quota", false},
@@ -2629,6 +2664,7 @@ var operationTable = map[string]struct {
 	"listProjectMembers":                       {"GET", "/projects/{project}/members", false},
 	"listProjects":                             {"GET", "/projects", false},
 	"listProviderDefinitions":                  {"GET", "/providers", false},
+	"listProviderRequests":                     {"GET", "/provider-requests", false},
 	"listRelayCertRenewals":                    {"GET", "/platform/relay-cert-renewals", false},
 	"listRuntimeCliOverrides":                  {"GET", "/platform/cli-overrides", false},
 	"listRuntimeRollouts":                      {"GET", "/runtime-rollouts", false},
@@ -2673,6 +2709,7 @@ var operationTable = map[string]struct {
 	"registerRuntimeFromImage":                 {"POST", "/runtimes:register-from-image", true},
 	"rejectCustomImageRevision":                {"POST", "/custom-images/{custom_image}/revisions/{revision}:reject", true},
 	"rejectEgressRuleRequest":                  {"POST", "/egress-rule-requests/{egress_request}:reject", true},
+	"rejectProviderRequest":                    {"POST", "/provider-requests/{provider_request}:reject", true},
 	"rejectRelayCertRenewal":                   {"POST", "/platform/relay-cert-renewals/{renewal}:reject", true},
 	"rejectSignupRequest":                      {"POST", "/signup-requests/{signup_request}:reject", true},
 	"removeProjectMember":                      {"DELETE", "/projects/{project}/members/{user}", true},
@@ -2755,6 +2792,7 @@ var operationTable = map[string]struct {
 	"updateModelProviderSettings":              {"PUT", "/model-provider-settings", true},
 	"updateModelRouteGroup":                    {"PATCH", "/model-route-groups/{route_group}", true},
 	"updatePlan":                               {"PATCH", "/plans/{plan}", true},
+	"updatePlatformProviderPolicy":             {"PUT", "/platform/provider-policy", true},
 	"updateProject":                            {"PATCH", "/projects/{project}", true},
 	"updateProjectLlmBudget":                   {"PUT", "/projects/{project}/llm-budget", true},
 	"updateProjectMember":                      {"PATCH", "/projects/{project}/members/{user}", true},

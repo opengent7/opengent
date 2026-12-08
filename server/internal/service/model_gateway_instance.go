@@ -138,6 +138,8 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 		if err != nil {
 			return err
 		}
+		out.PersonalLoginPolicySet = true
+		out.PersonalLoginDrivers = providerPol.personalLoginDrivers
 		var allowed map[string]bool
 		if providerPol.enforced {
 			allowed = providerPol.neededProtocols

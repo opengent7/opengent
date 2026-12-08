@@ -20,6 +20,7 @@ from ._models import (
     AgentVersion,
     AllowCapabilityEgressRequest,
     ApproveAgentPluginVersionRequest,
+    ApproveProviderEnableRequest,
     ArchiveInstanceRequest,
     AuditLogList,
     BlockRequest,
@@ -60,6 +61,7 @@ from ._models import (
     CreateModelVirtualKeyRequest,
     CreatePoolGrantRequest,
     CreateProjectRequest,
+    CreateProviderEnableRequest,
     CreateRuntimeCliOverrideRequest,
     CreateRuntimeRequest,
     CreateRuntimeRolloutRequest,
@@ -261,6 +263,7 @@ from ._models import (
     PlatformImageBuildList,
     PlatformOverview,
     PlatformProjectList,
+    PlatformProviderPolicy,
     PlatformUserList,
     PoolGrant,
     PoolGrantList,
@@ -272,6 +275,9 @@ from ._models import (
     ProjectUpdate,
     PromoteRuntimeRolloutRequest,
     ProviderDriverKind,
+    ProviderEnableRequest,
+    ProviderEnableRequestPage,
+    ProviderRequestStatus,
     PublicBranding,
     PublishAgentVersionRequest,
     PublishCustomImageRequest,
@@ -286,6 +292,7 @@ from ._models import (
     RegistrationToken,
     RegistryToken,
     RejectCustomImageRevisionRequest,
+    RejectProviderEnableRequest,
     RejectSignupRequestBody,
     RelayCertRenewal,
     RelayCertRenewalList,
@@ -379,6 +386,7 @@ from ._models import (
     UpdateModelGatewayProviderRequest,
     UpdateModelProviderRequest,
     UpdateModelRouteGroupRequest,
+    UpdatePlatformProviderPolicyRequest,
     UpdateProjectLlmBudgetRequest,
     UpdateProjectMemberRequest,
     UpdateRuntimeRegistrationSettingsRequest,
@@ -3082,6 +3090,10 @@ class PlatformResource:
         """getPlatformOverview (GET /platform/overview)."""
         return self._c._call("GET", "/platform/overview", PlatformOverview, params={"days": days, "tz": tz})
 
+    def get_provider_policy(self) -> PlatformProviderPolicy:
+        """getPlatformProviderPolicy (GET /platform/provider-policy)."""
+        return self._c._call("GET", "/platform/provider-policy", PlatformProviderPolicy)
+
     def get_relay_settings(self) -> RelaySettings:
         """getRelaySettings (GET /platform/relay-settings)."""
         return self._c._call("GET", "/platform/relay-settings", RelaySettings)
@@ -3251,6 +3263,18 @@ class PlatformResource:
             "PATCH",
             "/platform/model-gateway-settings",
             ModelGatewaySettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def update_provider_policy(
+        self, *, body: UpdatePlatformProviderPolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> PlatformProviderPolicy:
+        """updatePlatformProviderPolicy (PUT /platform/provider-policy)."""
+        return self._c._call(
+            "PUT",
+            "/platform/provider-policy",
+            PlatformProviderPolicy,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
         )
@@ -3453,13 +3477,72 @@ class ProvidersResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def approve_request(
+        self,
+        provider_request: str,
+        *,
+        body: Unset | ApproveProviderEnableRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> ProviderEnableRequest:
+        """approveProviderRequest (POST /provider-requests/{provider_request}:approve)."""
+        return self._c._call(
+            "POST",
+            f"/provider-requests/{_q(provider_request)}:approve",
+            ProviderEnableRequest,
+            headers={"Idempotency-Key": idempotency_key},
+            body=ApproveProviderEnableRequest() if isinstance(body, Unset) else body,
+        )
+
+    def create_request(
+        self, *, body: CreateProviderEnableRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProviderEnableRequest:
+        """createProviderRequest (POST /provider-requests)."""
+        return self._c._call(
+            "POST", "/provider-requests", ProviderEnableRequest, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
     def list_definitions(self) -> ListProviderDefinitionsResponse200:
         """listProviderDefinitions (GET /providers)."""
         return self._c._call("GET", "/providers", ListProviderDefinitionsResponse200)
 
+    def list_requests(
+        self,
+        *,
+        project_id: Unset | str = UNSET,
+        status: Unset | ProviderRequestStatus = UNSET,
+        page_size: Unset | int = 50,
+        page_token: Unset | str = UNSET,
+        include_total: Unset | bool = UNSET,
+    ) -> ProviderEnableRequestPage:
+        """listProviderRequests (GET /provider-requests)."""
+        return self._c._call(
+            "GET",
+            "/provider-requests",
+            ProviderEnableRequestPage,
+            params={
+                "project_id": project_id,
+                "status": status,
+                "page_size": page_size,
+                "page_token": page_token,
+                "include_total": include_total,
+            },
+        )
+
     def list_tenant(self) -> ListTenantProvidersResponse200:
         """listTenantProviders (GET /tenant-providers)."""
         return self._c._call("GET", "/tenant-providers", ListTenantProvidersResponse200)
+
+    def reject_request(
+        self, provider_request: str, *, body: RejectProviderEnableRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProviderEnableRequest:
+        """rejectProviderRequest (POST /provider-requests/{provider_request}:reject)."""
+        return self._c._call(
+            "POST",
+            f"/provider-requests/{_q(provider_request)}:reject",
+            ProviderEnableRequest,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
 
     def update_tenant(
         self, driver: ProviderDriverKind, *, body: UpdateTenantProviderRequest, idempotency_key: Unset | str = UNSET
@@ -6978,6 +7061,10 @@ class AsyncPlatformResource:
         """getPlatformOverview (GET /platform/overview)."""
         return await self._c._call("GET", "/platform/overview", PlatformOverview, params={"days": days, "tz": tz})
 
+    async def get_provider_policy(self) -> PlatformProviderPolicy:
+        """getPlatformProviderPolicy (GET /platform/provider-policy)."""
+        return await self._c._call("GET", "/platform/provider-policy", PlatformProviderPolicy)
+
     async def get_relay_settings(self) -> RelaySettings:
         """getRelaySettings (GET /platform/relay-settings)."""
         return await self._c._call("GET", "/platform/relay-settings", RelaySettings)
@@ -7149,6 +7236,18 @@ class AsyncPlatformResource:
             "PATCH",
             "/platform/model-gateway-settings",
             ModelGatewaySettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def update_provider_policy(
+        self, *, body: UpdatePlatformProviderPolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> PlatformProviderPolicy:
+        """updatePlatformProviderPolicy (PUT /platform/provider-policy)."""
+        return await self._c._call(
+            "PUT",
+            "/platform/provider-policy",
+            PlatformProviderPolicy,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
         )
@@ -7361,13 +7460,72 @@ class AsyncProvidersResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def approve_request(
+        self,
+        provider_request: str,
+        *,
+        body: Unset | ApproveProviderEnableRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> ProviderEnableRequest:
+        """approveProviderRequest (POST /provider-requests/{provider_request}:approve)."""
+        return await self._c._call(
+            "POST",
+            f"/provider-requests/{_q(provider_request)}:approve",
+            ProviderEnableRequest,
+            headers={"Idempotency-Key": idempotency_key},
+            body=ApproveProviderEnableRequest() if isinstance(body, Unset) else body,
+        )
+
+    async def create_request(
+        self, *, body: CreateProviderEnableRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProviderEnableRequest:
+        """createProviderRequest (POST /provider-requests)."""
+        return await self._c._call(
+            "POST", "/provider-requests", ProviderEnableRequest, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
     async def list_definitions(self) -> ListProviderDefinitionsResponse200:
         """listProviderDefinitions (GET /providers)."""
         return await self._c._call("GET", "/providers", ListProviderDefinitionsResponse200)
 
+    async def list_requests(
+        self,
+        *,
+        project_id: Unset | str = UNSET,
+        status: Unset | ProviderRequestStatus = UNSET,
+        page_size: Unset | int = 50,
+        page_token: Unset | str = UNSET,
+        include_total: Unset | bool = UNSET,
+    ) -> ProviderEnableRequestPage:
+        """listProviderRequests (GET /provider-requests)."""
+        return await self._c._call(
+            "GET",
+            "/provider-requests",
+            ProviderEnableRequestPage,
+            params={
+                "project_id": project_id,
+                "status": status,
+                "page_size": page_size,
+                "page_token": page_token,
+                "include_total": include_total,
+            },
+        )
+
     async def list_tenant(self) -> ListTenantProvidersResponse200:
         """listTenantProviders (GET /tenant-providers)."""
         return await self._c._call("GET", "/tenant-providers", ListTenantProvidersResponse200)
+
+    async def reject_request(
+        self, provider_request: str, *, body: RejectProviderEnableRequest, idempotency_key: Unset | str = UNSET
+    ) -> ProviderEnableRequest:
+        """rejectProviderRequest (POST /provider-requests/{provider_request}:reject)."""
+        return await self._c._call(
+            "POST",
+            f"/provider-requests/{_q(provider_request)}:reject",
+            ProviderEnableRequest,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
 
     async def update_tenant(
         self, driver: ProviderDriverKind, *, body: UpdateTenantProviderRequest, idempotency_key: Unset | str = UNSET
@@ -8278,6 +8436,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listProviderDefinitions": ("GET", "/providers"),
     "listTenantProviders": ("GET", "/tenant-providers"),
     "updateTenantProvider": ("PATCH", "/tenant-providers/{driver}"),
+    "listProviderRequests": ("GET", "/provider-requests"),
+    "createProviderRequest": ("POST", "/provider-requests"),
+    "approveProviderRequest": ("POST", "/provider-requests/{provider_request}:approve"),
+    "rejectProviderRequest": ("POST", "/provider-requests/{provider_request}:reject"),
     "listTenantAgents": ("GET", "/tenant-agents"),
     "updateTenantAgent": ("PATCH", "/tenant-agents/{agent}"),
     "getTenantAgentPackagePolicy": ("GET", "/agent-package-policy"),
@@ -8542,6 +8704,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateDesktopReleasePolicy": ("PUT", "/desktop-releases/policy/{channel}"),
     "getSystemSettings": ("GET", "/settings"),
     "updateSystemSettings": ("PUT", "/settings"),
+    "getPlatformProviderPolicy": ("GET", "/platform/provider-policy"),
+    "updatePlatformProviderPolicy": ("PUT", "/platform/provider-policy"),
     "getRuntimeRegistrationSettings": ("GET", "/platform/runtime-registration-settings"),
     "updateRuntimeRegistrationSettings": ("PUT", "/platform/runtime-registration-settings"),
     "listRuntimeCliOverrides": ("GET", "/platform/cli-overrides"),
