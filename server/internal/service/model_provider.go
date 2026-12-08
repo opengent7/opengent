@@ -628,6 +628,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		}
 		var routes instanceGatewayRoutes
 		var used []string
+		var allowedGatewayProtocols map[string]bool
 		source := domain.InstanceModelSourceFor(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway)
 		cfg.ModelGatewayOnly = source != domain.ModelSourceProviders
 		cfg.ModelGatewayUnavailable = source == domain.ModelSourceNone
@@ -636,15 +637,40 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 				if routes, err = listInstanceGatewayRoutes(ctx, q, inst); err != nil {
 					return err
 				}
-				cfg.ModelProviders = append(cfg.ModelProviders, routes.entries()...)
 			}
-			routes.applyEnv(cfg.Env)
-			for _, w := range routes.missingBuiltinWarnings(source) {
+			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols())
+			if err != nil {
+				return err
+			}
+			if providerPol.enforced {
+				cfg.DriverPolicyEnforced = true
+				cfg.DriverPolicies = providerPol.driverPolicies
+				allowedGatewayProtocols = providerPol.neededProtocols
+			}
+			if source == domain.ModelSourceGateway {
+				cfg.ModelProviders = append(cfg.ModelProviders, routes.entriesForProtocols(allowedGatewayProtocols)...)
+			}
+			routes.applyEnvForProtocols(cfg.Env, allowedGatewayProtocols)
+			var warnings []map[string]any
+			if providerPol.enforced {
+				warnings = routes.missingDriverWarnings(source, providerPol.warnTargets)
+			} else {
+				warnings = routes.missingBuiltinWarnings(source)
+			}
+			for _, w := range warnings {
 				if err := lifecycle.EmitInstanceWarning(ctx, q, inst, w); err != nil {
 					return err
 				}
 			}
 		} else {
+			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, nil)
+			if err != nil {
+				return err
+			}
+			if providerPol.enforced {
+				cfg.DriverPolicyEnforced = true
+				cfg.DriverPolicies = providerPol.driverPolicies
+			}
 			rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
 			if err != nil {
 				return err
@@ -702,16 +728,19 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		withheld := withholdModelEnv(policy, secrets)
 		cfg.Secrets = secrets
 		if len(routes.RouteGroupIDs) > 0 {
-			protocols := make([]string, 0, len(instanceGatewayProtocols))
-			for _, e := range routes.entries() {
-				protocols = append(protocols, e.Gateway)
-			}
-			if err := s.audit.Record(ctx, q, audit.Entry{
-				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelGatewayRoutes",
-				ResourceType: "instance", ResourceID: inst.ID,
-				Params: map[string]any{"route_group_ids": routes.RouteGroupIDs, "protocols": protocols},
-			}); err != nil {
-				return err
+			entries := routes.entriesForProtocols(allowedGatewayProtocols)
+			if len(entries) > 0 {
+				protocols := make([]string, 0, len(entries))
+				for _, e := range entries {
+					protocols = append(protocols, e.Gateway)
+				}
+				if err := s.audit.Record(ctx, q, audit.Entry{
+					TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useModelGatewayRoutes",
+					ResourceType: "instance", ResourceID: inst.ID,
+					Params: map[string]any{"route_group_ids": routes.RouteGroupIDs, "protocols": protocols},
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		if len(secretIDs) == 0 && len(skipped) == 0 {

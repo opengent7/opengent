@@ -608,6 +608,12 @@ class FetchModelGatewayUpstreamModelsRequestBaseApi(_StrEnum):
     ANTHROPIC = "anthropic"
 
 
+class GatewayProtocol(_StrEnum):
+    ANTHROPIC = "anthropic"
+    RESPONSES = "responses"
+    CHAT = "chat"
+
+
 class GetCustomImageBuildScanLayer(_StrEnum):
     BASE = "base"
     ADDED = "added"
@@ -2087,6 +2093,32 @@ class ProtocolProbeResultProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
 
 
+class ProviderCategory(_StrEnum):
+    GATEWAY = "gateway"
+    ACP = "acp"
+    HYBRID = "hybrid"
+    ACCOUNT_ONLY = "account_only"
+
+
+class ProviderDriverKind(_StrEnum):
+    CLAUDEAGENT = "claudeAgent"
+    CODEX = "codex"
+    OPENCODE = "opencode"
+    PI = "pi"
+    ACPREGISTRY = "acpRegistry"
+    ANTIGRAVITY = "antigravity"
+    CURSOR = "cursor"
+    KIRO = "kiro"
+    FX = "fx"
+    MUSE = "muse"
+
+
+class ProviderRewriteSpecMode(_StrEnum):
+    GATEWAY = "gateway"
+    PERSONAL_LOGIN = "personal_login"
+    DISABLED = "disabled"
+
+
 class PublicBrandingDefaultLocale(_StrEnum):
     ZH_CN = "zh-CN"
     EN_US = "en-US"
@@ -2943,6 +2975,13 @@ class UpdateTenantAgentPackagePolicyRequestCompatibleFallback(_StrEnum):
 class UpdateTenantAgentRequestChannel(_StrEnum):
     STABLE = "stable"
     BETA = "beta"
+
+
+class UpdateTenantProviderRequestRouteProtocolOverride(_StrEnum):
+    VALUE_0 = ""
+    ANTHROPIC = "anthropic"
+    RESPONSES = "responses"
+    CHAT = "chat"
 
 
 class UsageReportGroupBy(_StrEnum):
@@ -4871,6 +4910,11 @@ class ListProjectMembersResponse200(_ExtraModel[Any]):
 
 
 @define
+class ListProviderDefinitionsResponse200(_ExtraModel[Any]):
+    items: list[ProviderDefinition]
+
+
+@define
 class ListRuntimeVerificationsResponse200(_ExtraModel[Any]):
     items: list[RuntimeVerification]
     next_page_token: Unset | str = UNSET
@@ -4916,6 +4960,11 @@ class ListTenantAgentsResponse200(_ExtraModel[Any]):
 class ListTenantDomainsResponse200(_ExtraModel[Any]):
     items: list[TenantDomain]
     next_page_token: Unset | str = UNSET
+
+
+@define
+class ListTenantProvidersResponse200(_ExtraModel[Any]):
+    items: list[TenantProvider]
 
 
 @define
@@ -6391,6 +6440,16 @@ class ModelVirtualKeyPolicy(_ExtraModel[Any]):
 
 
 @define
+class MyProviderConfigsResponse(_ExtraModel[Any]):
+    project_id: str
+    gateway_available: bool
+    all_providers_disabled: bool
+    disabled_drivers: list[ProviderDriverKind]
+    items: list[ProviderRewriteSpec]
+    endpoints: Unset | ModelGatewayEndpoints = UNSET
+
+
+@define
 class NativeAuthorization(_ExtraModel[Any]):
     redirect_url: str
     expires_at: datetime.datetime
@@ -6886,9 +6945,73 @@ class ProtocolProbeResult(_ExtraModel[Any]):
 
 
 @define
+class ProviderDefinition(_ExtraModel[Any]):
+    driver: ProviderDriverKind
+    display_name: str
+    category: ProviderCategory
+    supported_protocols: list[GatewayProtocol]
+    preinstalled_by_default: bool
+    default_enabled: bool
+    lock_fields: list[str]
+    supports_personal_login: bool
+    agent_key: Unset | str = UNSET
+    default_protocol: Unset | GatewayProtocol = UNSET
+    wrapper_path: Unset | str = UNSET
+
+
+@define
 class ProviderModel(_ExtraModel[Any]):
     slug: str
     name: Unset | str = UNSET
+
+
+@define
+class ProviderRewriteEnv(_ExtraModel[Any]):
+    name: str
+    template: str
+    sensitive: bool
+
+
+@define
+class ProviderRewriteFile(_ExtraModel[Any]):
+    path: str
+    template: str
+    merge_json: Unset | bool = UNSET
+
+
+@define
+class ProviderRewriteModel(_ExtraModel[Any]):
+    slug: str
+    name: Unset | str = UNSET
+    default: Unset | bool = UNSET
+    display_slug: Unset | str = UNSET
+
+
+@define
+class ProviderRewritePayload(_ExtraModel[Any]):
+    env: list[ProviderRewriteEnv]
+    config: ProviderRewritePayloadConfig
+    files: list[ProviderRewriteFile]
+
+
+@define
+class ProviderRewritePayloadConfig(_ExtraModel[Any]):
+    pass
+
+
+@define
+class ProviderRewriteSpec(_ExtraModel[Any]):
+    driver: ProviderDriverKind
+    instance_id: str
+    local_instance_id: str
+    display_name: str
+    mode: ProviderRewriteSpecMode
+    protocol: GatewayProtocol
+    models: list[ProviderRewriteModel]
+    rewrite: ProviderRewritePayload
+    lock_fields: list[str]
+    personal_login_allowed: bool
+    acp_key: Unset | str = UNSET
 
 
 @define
@@ -7976,6 +8099,30 @@ class TenantMembership(_ExtraModel[Any]):
 
 
 @define
+class TenantProvider(_ExtraModel[Any]):
+    driver: ProviderDriverKind
+    display_name: str
+    category: ProviderCategory
+    preinstalled_by_default: bool
+    default_enabled: bool
+    enabled: bool
+    configured: bool
+    supported_protocols: list[GatewayProtocol]
+    available_protocols: list[GatewayProtocol]
+    provider_available: bool
+    supports_personal_login: bool
+    personal_login_allowed: bool
+    lock_fields: list[str]
+    acp_key: Unset | str = UNSET
+    agent_key: Unset | str = UNSET
+    default_protocol: Unset | GatewayProtocol = UNSET
+    route_protocol_override: Unset | GatewayProtocol = UNSET
+    effective_protocol: Unset | GatewayProtocol = UNSET
+    default_model: Unset | str = UNSET
+    updated_at: Unset | datetime.datetime = UNSET
+
+
+@define
 class TenantQuota(_ExtraModel[Any]):
     tenant: ScopeQuota
     member_defaults: QuotaLimits
@@ -8329,6 +8476,14 @@ class UpdateTenantDomainBody(_ExtraModel[Any]):
 
 
 @define
+class UpdateTenantProviderRequest(_ExtraModel[Any]):
+    acp_key: Unset | str = UNSET
+    enabled: Unset | bool = UNSET
+    route_protocol_override: Unset | UpdateTenantProviderRequestRouteProtocolOverride = UNSET
+    default_model: Unset | str = UNSET
+
+
+@define
 class UpgradeInstanceRequest(_ExtraModel[Any]):
     runtime_version_id: Unset | str = UNSET
     custom_image_id: Unset | str | None = UNSET
@@ -8635,6 +8790,7 @@ __all__ = [
     "FetchModelGatewayUpstreamModelsRequest",
     "FetchModelGatewayUpstreamModelsRequestAuthHeader",
     "FetchModelGatewayUpstreamModelsRequestBaseApi",
+    "GatewayProtocol",
     "GatewayTicket",
     "GetCustomImageBuildScanLayer",
     "GetCustomImageBuildScanSeverity",
@@ -8755,6 +8911,7 @@ __all__ = [
     "ListPlatformAuditLogsResult",
     "ListPlatformImageBuildsStatusItem",
     "ListProjectMembersResponse200",
+    "ListProviderDefinitionsResponse200",
     "ListRuntimeVerificationsResponse200",
     "ListRuntimesResponse200",
     "ListSecretsScope",
@@ -8766,6 +8923,7 @@ __all__ = [
     "ListTargetsResponse200",
     "ListTenantAgentsResponse200",
     "ListTenantDomainsResponse200",
+    "ListTenantProvidersResponse200",
     "ListTenantsStatus",
     "LlmBackendCost",
     "LlmBackendCostList",
@@ -9034,6 +9192,7 @@ __all__ = [
     "ModelVirtualKeyPolicyIssuers",
     "ModelVirtualKeyRevokedReason",
     "ModelVirtualKeyStatus",
+    "MyProviderConfigsResponse",
     "NativeAuthorization",
     "NativeAuthorizationRequest",
     "NativeAuthorizationRequestCodeChallengeMethod",
@@ -9109,7 +9268,17 @@ __all__ = [
     "PromoteRuntimeRolloutRequest",
     "ProtocolProbeResult",
     "ProtocolProbeResultProtocol",
+    "ProviderCategory",
+    "ProviderDefinition",
+    "ProviderDriverKind",
     "ProviderModel",
+    "ProviderRewriteEnv",
+    "ProviderRewriteFile",
+    "ProviderRewriteModel",
+    "ProviderRewritePayload",
+    "ProviderRewritePayloadConfig",
+    "ProviderRewriteSpec",
+    "ProviderRewriteSpecMode",
     "PublicBranding",
     "PublicBrandingDefaultLocale",
     "PublishAgentVersionRequest",
@@ -9319,6 +9488,7 @@ __all__ = [
     "TenantMembership",
     "TenantMembershipRole",
     "TenantMembershipStatus",
+    "TenantProvider",
     "TenantQuota",
     "TenantSecurityPolicy",
     "TenantSecurityPolicyBreakGlassApproval",
@@ -9404,6 +9574,8 @@ __all__ = [
     "UpdateTenantAgentRequest",
     "UpdateTenantAgentRequestChannel",
     "UpdateTenantDomainBody",
+    "UpdateTenantProviderRequest",
+    "UpdateTenantProviderRequestRouteProtocolOverride",
     "UpgradeInstanceRequest",
     "UpgradeInstanceResponse",
     "UsageMetrics",

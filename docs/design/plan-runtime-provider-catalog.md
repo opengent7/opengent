@@ -290,7 +290,7 @@ flowchart TB
   | `@anthropic-ai/claude-code`（已预装） | `2.1.337` | npm | 408.5 MB（unpacked） | 392.1 MB（unpacked） | 现有基线参考 |
   | `@opencode/cli`（拟预装） | `2.4.6` | npm | 260.8 MB（unpacked） | 254.6 MB（unpacked） | 2.x 包名 `@opencode/cli`（1.x 为 `opencode-ai`） |
   | `antigravity-cli` / `agy`（拟预装） | `1.5.26` | GCS tar.gz | 109.2 MB（压缩 tar.gz） | 99.7 MB（压缩 tar.gz） | 解压体积与 `gemini-api-key` 自定义 baseURL 待容器实测 |
-  | `@mariozechner/pi-coding-agent`（拟预装） | `0.73.1` | npm | 10.7 MB（主包 unpacked，21 个依赖） | 同左（纯 JS/TS） | 轻量 |
+  | `@earendil-works/pi-coding-agent`（已预装） | `1.8.0` | npm | 25.1 MB（主包 unpacked，含依赖） | 同左（纯 JS/TS） | 轻量（对齐 T3 `provider-pi` 上游包名） |
   | `@qwen-code/qwen-code`（通道 C） | `0.29.6` | npm | 134.4 MB（unpacked） | 同左 | 保持通道 C 按需安装 |
 
   > 注：新增 `opencode` + `antigravity` + `pi` 预计增加约 500–600 MB 解压体积（约 200–250 MB 压缩层）；按 [ops-sandbox-target.md](../runtime/ops-sandbox-target.md) 既有核对记录，Daytona 单实例磁盘硬上限为 10 GiB（须含镜像增量、家目录与 Workspace），Vercel 为 64 GB；其余沙箱平台模板体积上限与 `docker history` 实测值待 `make t3-fetch` 对齐 `0.1.15` 归档并完成一次全量镜像构建后补录。
@@ -302,8 +302,8 @@ flowchart TB
 - **验收**：新发一版 Runtime 镜像不再需要手工填版本号、手勾 `features` 或在 Agent 目录手建内置 Agent 版本行；老镜像（无 Labels）仍兼容手工登记。
 
 ### Phase 2：核心重构——统一声明式 Provider 策略与双端改写统一（2–3 周，4 个 PR）
-- **PR 2.1（核心 CLI 预装与包装脚本）**：按 Phase 0 实测更新 `runtime/Dockerfile`（独立层预装 `opencode`、`pi` 与 `antigravity` (`agy`)，新增对应 R8 包装脚本），落实 D-131 对 D-074 的修订。
-- **PR 2.2（服务端统一 Provider 能力矩阵与 `tenant_providers`）**：建立 `domain/provider_catalog.go`、迁移建 `tenant_providers`、放开租户禁用内置 `codex`/`claudeAgent`、实现统一声明式改写清单构造器与 `GET /api/v1/me/provider-configs`。
+- **PR 2.1（核心 CLI 预装与包装脚本，已完成）**：按实测更新 `runtime/Dockerfile`（独立薄层预装 `opencode@2.4.6`、`@earendil-works/pi-coding-agent@1.8.0` 与 `antigravity-cli@1.5.26` 双架构 sha512 校验包，更新 `write-runtime-manifest.py` 多 CLI 校验输出），新增 `runtime/bin/{opencode,opencode2,pi,agy,antigravity}` R8 包装脚本并扩展 `og-init` 订阅凭据清理路径，落实 D-131 对 D-074 的修订。
+- **PR 2.2（服务端统一 Provider 能力矩阵与 `tenant_providers`，已完成）**：建立权威 10 驱动矩阵与 T3Code `KNOWN_DRIVERS` 漂移守卫（`domain/provider_catalog.go`）、声明式改写清单构造器（`domain/provider_rewrite.go`，含 OpenCode `@ai-sdk/anthropic` `/v1` 与 Pi `.pi/agent/models.json` 无明文密钥环境变量引用）、`tenant_providers` 加法迁移（`ENABLE` + `FORCE ROW LEVEL SECURITY`）、`GET /providers` / `GET /tenant-providers` / `PATCH /tenant-providers/{driver}` / `GET /me/provider-configs` 端点与 `ogctl` 分类，放开租户禁用内置 `codex`/`claudeAgent`（全禁用保留终端/文件/IDE）、双向同步 `acpRegistry/qwen-code` 与旧表 `tenant_agents`，并在远端 `runtime-agent` 接入 `opencode`/`pi` 适配器与 `DriverPolicies` 策略执行。
 - **PR 2.3（Admin Web 合并为「Provider 与模型策略」）**：将原租户「Agent 版本」与「模型来源」整合为按 T3 Driver 管理的统一策略视图（启停、默认模型、路由绑定）。
 - **PR 2.4（`t3code/` 本地模式 D-098 切换统一改写清单）**：重构 [localPlatformModels.ts](../../t3code/apps/web/src/opengent/localPlatformModels.ts)，移除硬编码 `PLATFORM_AGENTS = ["claude", "codex"]`，直接消费 `GET /api/v1/me/provider-configs` 支持全部网关型 Provider（Claude / Codex / OpenCode / Qwen / Pi）。
 - **验收**：新增一个支持网关改写的 Provider 只需改一处声明式规则，远端实例与桌面本地模式同步可用；租户关闭 Codex 后新建/重启实例不再出现 Codex。

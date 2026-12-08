@@ -199,6 +199,7 @@ IDEMPOTENT_WRITES: tuple[tuple[str, str], ...] = (
     ("DELETE", "/tenant-domains/{id}"),
     ("PATCH", "/tenant-domains/{id}"),
     ("POST", "/tenant-domains/{id}:verify"),
+    ("PATCH", "/tenant-providers/{driver}"),
     ("PATCH", "/tenants/{tenant}"),
     ("POST", "/tenants/{tenant}/brand-assets"),
     ("PUT", "/tenants/{tenant}/branding"),

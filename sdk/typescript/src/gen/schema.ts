@@ -511,6 +511,32 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/me/provider-configs": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 当前成员在指定项目的声明式 Provider 改写清单（D-131）
+     * @description 按 `(tenant_id, project_id)` 返回本租户已启用且项目存在可用模型路由的声明式 `ProviderRewriteSpec` 清单，
+     *     供桌面端本地模式（D-098）与实例创建前预检统一消费。仅包含模板占位符（`{{base_url}}`、`{{api_key}}`、
+     *     `{{default_model}}`、`{{models}}`），不包含任何明文密钥或真实凭据。`project_id` 必填，调用者须为该项目成员
+     *     （否则返回 `NOT_FOUND`）。当租户禁用全部 Provider 时，`all_providers_disabled=true` 且 `items=[]`。
+     */
+    get: operations["getMyProviderConfigs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/me/model-keys/{key}:rotate": {
     parameters: {
       query?: never;
@@ -1937,6 +1963,83 @@ export interface paths {
     options?: never;
     head?: never;
     patch?: never;
+    trace?: never;
+  };
+  "/providers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 平台权威 T3 Provider 能力矩阵（D-131）
+     * @description 返回与 T3 Code `KNOWN_DRIVERS` 1:1 对齐的 10 个 Provider 驱动定义、支持的模型网关协议、默认镜像预装标记、
+     *     包装脚本路径及受管锁定字段清单。只读元数据，任意已登录用户可读。
+     */
+    get: operations["listProviderDefinitions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenant-providers": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 租户级 T3 Provider 策略列表（D-131）
+     * @description 租户管理员查看本租户的全部 T3 Provider 驱动及 ACP 条目的启用状态、默认模型与网关协议覆盖。
+     *     默认情况下 `claudeAgent` 与 `codex` 启用，其余驱动与 ACP 条目默认关闭；管理员可通过 `PATCH /tenant-providers/{driver}`
+     *     按需启用或禁用（包括禁用内置 `claudeAgent` / `codex`）。
+     */
+    get: operations["listTenantProviders"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/tenant-providers/{driver}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /**
+         * @description T3 Provider 驱动标识（如 claudeAgent、codex、opencode、pi、acpRegistry）
+         * @example opencode
+         */
+        driver: components["schemas"]["ProviderDriverKind"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 更新租户级 T3 Provider 启停、协议覆盖或默认模型（D-131）
+     * @description 租户管理员更新指定 T3 Provider 驱动（或 `driver=acpRegistry` 时的 `acp_key` 条目）在本租户的启用状态、
+     *     网关协议覆盖及默认模型。支持禁用内置 `claudeAgent` / `codex`（全禁用时成员仍可使用终端、文件与 IDE）；
+     *     更新 `acpRegistry` 的 `qwen-code` 时自动与旧表 `tenant_agents` 保持双向同步，并触发租户运行中实例配置同步。
+     */
+    patch: operations["updateTenantProvider"];
     trace?: never;
   };
   "/tenant-agents": {
@@ -16912,6 +17015,119 @@ export interface components {
        */
       budget_tokens_daily?: number;
     };
+    /** @enum {string} */
+    ProviderDriverKind:
+      | "claudeAgent"
+      | "codex"
+      | "opencode"
+      | "pi"
+      | "acpRegistry"
+      | "antigravity"
+      | "cursor"
+      | "kiro"
+      | "fx"
+      | "muse";
+    /** @enum {string} */
+    ProviderCategory: "gateway" | "acp" | "hybrid" | "account_only";
+    /** @enum {string} */
+    GatewayProtocol: "anthropic" | "responses" | "chat";
+    ProviderDefinition: {
+      driver: components["schemas"]["ProviderDriverKind"];
+      display_name: string;
+      category: components["schemas"]["ProviderCategory"];
+      /** @description 关联的内置 CLI 或旧版 agent_key（非 CLI 驱动省略） */
+      agent_key?: string;
+      supported_protocols: components["schemas"]["GatewayProtocol"][];
+      default_protocol?: components["schemas"]["GatewayProtocol"];
+      preinstalled_by_default: boolean;
+      default_enabled: boolean;
+      wrapper_path?: string;
+      lock_fields: string[];
+      supports_personal_login: boolean;
+    };
+    TenantProvider: {
+      driver: components["schemas"]["ProviderDriverKind"];
+      /** @description 仅当 driver=acpRegistry 时非空（如 qwen-code） */
+      acp_key?: string;
+      agent_key?: string;
+      display_name: string;
+      category: components["schemas"]["ProviderCategory"];
+      preinstalled_by_default: boolean;
+      default_enabled: boolean;
+      enabled: boolean;
+      configured: boolean;
+      supported_protocols: components["schemas"]["GatewayProtocol"][];
+      default_protocol?: components["schemas"]["GatewayProtocol"];
+      route_protocol_override?: components["schemas"]["GatewayProtocol"];
+      effective_protocol?: components["schemas"]["GatewayProtocol"];
+      default_model?: string;
+      available_protocols: components["schemas"]["GatewayProtocol"][];
+      provider_available: boolean;
+      supports_personal_login: boolean;
+      personal_login_allowed: boolean;
+      lock_fields: string[];
+      /** Format: date-time */
+      updated_at?: string;
+    };
+    /** @description 省略的字段不修改；空字符串可清除 route_protocol_override 或 default_model。 */
+    UpdateTenantProviderRequest: {
+      /** @description 仅当 driver=acpRegistry 时必填（如 qwen-code） */
+      acp_key?: string;
+      enabled?: boolean;
+      /**
+       * @description 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
+       * @enum {string}
+       */
+      route_protocol_override?: "" | "anthropic" | "responses" | "chat";
+      /** @description 租户级默认模型 slug；空字符串清除覆盖 */
+      default_model?: string;
+    };
+    ProviderRewriteModel: {
+      slug: string;
+      name?: string;
+      default?: boolean;
+      /** @description 写入 T3 customModels 时使用的格式（如 opencode/pi 的 opengent/<slug> 或 qwen-code 的 ACP ID） */
+      display_slug?: string;
+    };
+    ProviderRewriteEnv: {
+      name: string;
+      template: string;
+      sensitive: boolean;
+    };
+    ProviderRewriteFile: {
+      path: string;
+      template: string;
+      merge_json?: boolean;
+    };
+    ProviderRewritePayload: {
+      env: components["schemas"]["ProviderRewriteEnv"][];
+      config: {
+        [key: string]: unknown;
+      };
+      files: components["schemas"]["ProviderRewriteFile"][];
+    };
+    ProviderRewriteSpec: {
+      driver: components["schemas"]["ProviderDriverKind"];
+      acp_key?: string;
+      instance_id: string;
+      local_instance_id: string;
+      display_name: string;
+      /** @enum {string} */
+      mode: "gateway" | "personal_login" | "disabled";
+      protocol: components["schemas"]["GatewayProtocol"];
+      models: components["schemas"]["ProviderRewriteModel"][];
+      rewrite: components["schemas"]["ProviderRewritePayload"];
+      lock_fields: string[];
+      personal_login_allowed: boolean;
+    };
+    MyProviderConfigsResponse: {
+      project_id: string;
+      gateway_available: boolean;
+      endpoints?: components["schemas"]["ModelGatewayEndpoints"];
+      all_providers_disabled: boolean;
+      disabled_drivers: components["schemas"]["ProviderDriverKind"][];
+      items: components["schemas"]["ProviderRewriteSpec"][];
+    };
   };
   responses: {
     /** @description 错误。`code` 为稳定的错误码，`message` 按 Accept-Language 本地化。 */
@@ -18147,6 +18363,103 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["ModelKeyModelList"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getMyProviderConfigs: {
+    parameters: {
+      query: {
+        /** @example prj_01jabcdefghjkmnpqrstvwxyz0 */
+        project_id: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 声明式 Provider 改写清单 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "project_id": "prj_01jabcdefghjkmnpqrstvwxyz0",
+           *       "gateway_available": true,
+           *       "endpoints": {
+           *         "anthropic": "https://gw.opengent.example.com/m/anthropic",
+           *         "chat": "https://gw.opengent.example.com/m/chat/v1",
+           *         "responses": "https://gw.opengent.example.com/m/responses/v1"
+           *       },
+           *       "all_providers_disabled": false,
+           *       "disabled_drivers": [
+           *         "opencode",
+           *         "pi"
+           *       ],
+           *       "items": [
+           *         {
+           *           "driver": "claudeAgent",
+           *           "instance_id": "claudeAgent",
+           *           "local_instance_id": "opengent-claude",
+           *           "display_name": "Claude Code",
+           *           "mode": "gateway",
+           *           "protocol": "anthropic",
+           *           "models": [
+           *             {
+           *               "slug": "claude-sonnet",
+           *               "name": "Claude Sonnet",
+           *               "default": true,
+           *               "display_slug": "claude-sonnet"
+           *             }
+           *           ],
+           *           "rewrite": {
+           *             "env": [
+           *               {
+           *                 "name": "ANTHROPIC_BASE_URL",
+           *                 "template": "{{base_url}}",
+           *                 "sensitive": false
+           *               },
+           *               {
+           *                 "name": "ANTHROPIC_AUTH_TOKEN",
+           *                 "template": "{{api_key}}",
+           *                 "sensitive": true
+           *               },
+           *               {
+           *                 "name": "ANTHROPIC_MODEL",
+           *                 "template": "{{default_model}}",
+           *                 "sensitive": false
+           *               }
+           *             ],
+           *             "config": {
+           *               "customModels": [
+           *                 "{{models}}"
+           *               ]
+           *             },
+           *             "files": []
+           *           },
+           *           "lock_fields": [
+           *             "config.binaryPath",
+           *             "config.launchArgs",
+           *             "config.homePath",
+           *             "environment.ANTHROPIC_BASE_URL",
+           *             "environment.ANTHROPIC_AUTH_TOKEN",
+           *             "environment.ANTHROPIC_API_KEY"
+           *           ],
+           *           "personal_login_allowed": false
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["MyProviderConfigsResponse"];
         };
       };
       400: components["responses"]["Error"];
@@ -21289,6 +21602,189 @@ export interface operations {
       409: components["responses"]["Error"];
       413: components["responses"]["Error"];
       503: components["responses"]["Error"];
+    };
+  };
+  listProviderDefinitions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Provider 能力矩阵列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "driver": "claudeAgent",
+           *           "display_name": "Claude Code",
+           *           "category": "gateway",
+           *           "agent_key": "claude-code",
+           *           "supported_protocols": [
+           *             "anthropic"
+           *           ],
+           *           "default_protocol": "anthropic",
+           *           "preinstalled_by_default": true,
+           *           "default_enabled": true,
+           *           "wrapper_path": "/opt/opengent/bin/claude",
+           *           "lock_fields": [
+           *             "config.binaryPath",
+           *             "config.launchArgs"
+           *           ],
+           *           "supports_personal_login": true
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["ProviderDefinition"][];
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+    };
+  };
+  listTenantProviders: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 租户 Provider 策略列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "driver": "claudeAgent",
+           *           "agent_key": "claude-code",
+           *           "display_name": "Claude Code",
+           *           "category": "gateway",
+           *           "preinstalled_by_default": true,
+           *           "default_enabled": true,
+           *           "enabled": true,
+           *           "configured": false,
+           *           "supported_protocols": [
+           *             "anthropic"
+           *           ],
+           *           "default_protocol": "anthropic",
+           *           "effective_protocol": "anthropic",
+           *           "available_protocols": [
+           *             "anthropic"
+           *           ],
+           *           "provider_available": true,
+           *           "supports_personal_login": true,
+           *           "personal_login_allowed": false,
+           *           "lock_fields": [
+           *             "config.binaryPath",
+           *             "config.launchArgs"
+           *           ]
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": {
+            items: components["schemas"]["TenantProvider"][];
+          };
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateTenantProvider: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /**
+         * @description T3 Provider 驱动标识（如 claudeAgent、codex、opencode、pi、acpRegistry）
+         * @example opencode
+         */
+        driver: components["schemas"]["ProviderDriverKind"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "enabled": true,
+         *       "route_protocol_override": "anthropic",
+         *       "default_model": "claude-sonnet"
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateTenantProviderRequest"];
+      };
+    };
+    responses: {
+      /** @description 更新后的租户 Provider 策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "driver": "opencode",
+           *       "agent_key": "opencode",
+           *       "display_name": "OpenCode",
+           *       "category": "gateway",
+           *       "preinstalled_by_default": true,
+           *       "default_enabled": false,
+           *       "enabled": true,
+           *       "configured": true,
+           *       "supported_protocols": [
+           *         "anthropic",
+           *         "chat"
+           *       ],
+           *       "default_protocol": "anthropic",
+           *       "route_protocol_override": "anthropic",
+           *       "effective_protocol": "anthropic",
+           *       "default_model": "claude-sonnet",
+           *       "available_protocols": [
+           *         "anthropic"
+           *       ],
+           *       "provider_available": true,
+           *       "supports_personal_login": true,
+           *       "personal_login_allowed": false,
+           *       "lock_fields": [
+           *         "config.serverUrl",
+           *         "config.binaryPath"
+           *       ],
+           *       "updated_at": "2026-12-08T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["TenantProvider"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   listTenantAgents: {

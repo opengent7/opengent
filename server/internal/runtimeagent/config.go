@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/claudecode"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/codex"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/opencode"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/pi"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter/qwencode"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
@@ -73,6 +76,21 @@ func acpProtocol(providerType string) string {
 		return adapter.GatewayAnthropic
 	}
 	return adapter.GatewayChat
+}
+
+func resolveMultiProtocolSource(sources modelSources, preferred string, fallbacks ...string) (string, adapter.ModelProvider, bool) {
+	if preferred != "" {
+		if p, ok := sources[preferred]; ok {
+			return preferred, p, true
+		}
+		return "", adapter.ModelProvider{}, false
+	}
+	for _, proto := range fallbacks {
+		if p, ok := sources[proto]; ok {
+			return proto, p, true
+		}
+	}
+	return "", adapter.ModelProvider{}, false
 }
 
 func protectModelEnv(protected map[string]bool, p adapter.ModelProvider, env map[string]string, names []string) {
@@ -142,14 +160,54 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		config := map[string]any{"customModels": o.CustomModels}
 		maps.Copy(config, o.T3Config)
 		instances[o.T3Driver] = map[string]any{"driver": o.T3Driver, "config": config}
-		modelLists[o.T3Driver] = adapter.ModelSlugs(p.Models)
+		modelLists[o.T3Driver] = adapter.CustomModelSlugs(o.CustomModels)
 	}
-	if p, ok := sources[adapter.GatewayAnthropic]; ok {
-		builtin(p, claudecode.Configure(p), claudecode.EnvNames)
+	policies := req.DriverPolicies
+	if !req.DriverPolicyEnforced {
+		policies = []adapter.DriverPolicy{
+			{Driver: domain.ProviderDriverClaudeAgent, Protocol: adapter.GatewayAnthropic},
+			{Driver: domain.ProviderDriverCodex, Protocol: adapter.GatewayResponses},
+		}
 	}
-	if p, ok := sources[adapter.GatewayResponses]; ok {
-		builtin(p, codex.Configure(p), codex.EnvNames)
-		out.Plan.CodexProvider = codex.Provider(p)
+	seenDrivers := map[string]bool{}
+	for _, dp := range policies {
+		if seenDrivers[dp.Driver] {
+			continue
+		}
+		seenDrivers[dp.Driver] = true
+		switch dp.Driver {
+		case domain.ProviderDriverClaudeAgent:
+			proto := dp.Protocol
+			if proto == "" {
+				proto = adapter.GatewayAnthropic
+			}
+			if p, ok := sources[proto]; ok {
+				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
+				builtin(p, claudecode.Configure(p), claudecode.EnvNames)
+			}
+		case domain.ProviderDriverCodex:
+			proto := dp.Protocol
+			if proto == "" {
+				proto = adapter.GatewayResponses
+			}
+			if p, ok := sources[proto]; ok {
+				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
+				builtin(p, codex.Configure(p), codex.EnvNames)
+				out.Plan.CodexProvider = codex.Provider(p)
+			}
+		case domain.ProviderDriverOpenCode:
+			proto, p, ok := resolveMultiProtocolSource(sources, dp.Protocol, adapter.GatewayAnthropic, adapter.GatewayChat)
+			if ok {
+				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
+				builtin(p, opencode.Configure(p, proto), opencode.EnvNames)
+			}
+		case domain.ProviderDriverPi:
+			proto, p, ok := resolveMultiProtocolSource(sources, dp.Protocol, adapter.GatewayAnthropic, adapter.GatewayChat)
+			if ok {
+				p.Models = adapter.ReorderModels(p.Models, dp.DefaultModel)
+				builtin(p, pi.Configure(p, proto), pi.EnvNames)
+			}
+		}
 	}
 	expandACPAgents(req, sources, instances, modelLists, protected, &out)
 	settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")

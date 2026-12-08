@@ -39,14 +39,25 @@ func noModelRouteWarning(agent, protocol, reason string) map[string]any {
 }
 
 func (r instanceGatewayRoutes) missingBuiltinWarnings(source domain.InstanceModelSource) []map[string]any {
+	targets := make([]driverWarnTarget, 0, len(instanceBuiltinGatewayProtocols))
+	for _, p := range instanceBuiltinGatewayProtocols {
+		targets = append(targets, driverWarnTarget{agentKey: builtinGatewayAgents[p], protocol: p})
+	}
+	return r.missingDriverWarnings(source, targets)
+}
+
+func (r instanceGatewayRoutes) missingDriverWarnings(source domain.InstanceModelSource, targets []driverWarnTarget) []map[string]any {
 	reason := noModelRouteNoRouteGroup
 	if source != domain.ModelSourceGateway {
 		reason = noModelRouteGatewayUnavailable
 	}
 	var out []map[string]any
-	for _, p := range instanceBuiltinGatewayProtocols {
-		if len(r.Models[p]) == 0 {
-			out = append(out, noModelRouteWarning(builtinGatewayAgents[p], p, reason))
+	for _, t := range targets {
+		if t.protocol == "" {
+			continue
+		}
+		if len(r.Models[t.protocol]) == 0 {
+			out = append(out, noModelRouteWarning(t.agentKey, t.protocol, reason))
 		}
 	}
 	return out
@@ -65,8 +76,15 @@ type instanceGatewayRoutes struct {
 
 // 每个有可用路由组的协议生成一条，不含 ID 与真实 Key（凭实例证书 + 占位凭据）。
 func (r instanceGatewayRoutes) entries() []adapter.ModelProvider {
+	return r.entriesForProtocols(nil)
+}
+
+func (r instanceGatewayRoutes) entriesForProtocols(allowed map[string]bool) []adapter.ModelProvider {
 	var out []adapter.ModelProvider
 	for _, proto := range instanceGatewayProtocols {
+		if allowed != nil && !allowed[proto] {
+			continue
+		}
 		if models := r.Models[proto]; len(models) > 0 {
 			out = append(out, adapter.ModelProvider{Gateway: proto, Type: adapter.GatewayType(proto), Models: models})
 		}
@@ -74,8 +92,22 @@ func (r instanceGatewayRoutes) entries() []adapter.ModelProvider {
 	return out
 }
 
+func (r instanceGatewayRoutes) availableProtocols() []string {
+	out := make([]string, 0, len(instanceGatewayProtocols))
+	for _, proto := range instanceGatewayProtocols {
+		if len(r.Models[proto]) > 0 {
+			out = append(out, proto)
+		}
+	}
+	return out
+}
+
 func (r instanceGatewayRoutes) applyEnv(env map[string]string) {
-	if len(r.entries()) > 0 {
+	r.applyEnvForProtocols(env, nil)
+}
+
+func (r instanceGatewayRoutes) applyEnvForProtocols(env map[string]string, allowed map[string]bool) {
+	if len(r.entriesForProtocols(allowed)) > 0 {
 		env[EnvModelGateway] = "1"
 		return
 	}
@@ -102,7 +134,15 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 		if err != nil {
 			return err
 		}
-		out.ModelProviders = append(out.ModelProviders, routes.entries()...)
+		providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols())
+		if err != nil {
+			return err
+		}
+		var allowed map[string]bool
+		if providerPol.enforced {
+			allowed = providerPol.neededProtocols
+		}
+		out.ModelProviders = append(out.ModelProviders, routes.entriesForProtocols(allowed)...)
 		out.ApplyRemovals = policy.ApplyModelRemovals()
 		ok = true
 		return nil
@@ -275,6 +315,106 @@ func tenantAvailableModelProviderTypes(ctx context.Context, q *sqlc.Queries, ten
 		return q.ListTenantModelProviderTypes(ctx, tenantID)
 	}
 	return tenantGatewayProviderTypes(ctx, q, tenantID)
+}
+
+func tenantAvailableGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {
+	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := domain.ParseSecurityPolicy(rawPolicy)
+	if err != nil {
+		return nil, err
+	}
+	if !policy.InstanceModelGateway {
+		types, err := q.ListTenantModelProviderTypes(ctx, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, t := range types {
+			switch t {
+			case "anthropic":
+				out = append(out, adapter.GatewayAnthropic)
+			case "openai":
+				out = append(out, adapter.GatewayResponses, adapter.GatewayChat)
+			}
+		}
+		return out, nil
+	}
+	return tenantGatewayProtocols(ctx, q, tenantID)
+}
+
+func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {
+	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	type group struct {
+		row     sqlc.ListInstanceModelRoutesRow
+		members []domain.RouteMember
+	}
+	var parsed []group
+	var providerIDs []string
+	for _, g := range groups {
+		var members []domain.RouteMember
+		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
+			return nil, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
+		}
+		for _, m := range members {
+			if !slices.Contains(providerIDs, m.ProviderID) {
+				providerIDs = append(providerIDs, m.ProviderID)
+			}
+		}
+		parsed = append(parsed, group{row: g, members: members})
+	}
+	if len(providerIDs) == 0 {
+		return nil, nil
+	}
+	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
+	if err != nil {
+		return nil, err
+	}
+	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
+	if err != nil {
+		return nil, err
+	}
+	withAccount := map[string]bool{}
+	for _, a := range accounts {
+		withAccount[a.ProviderID] = true
+	}
+	providerByID := map[string]sqlc.ListModelRouteProvidersRow{}
+	for _, p := range providers {
+		if p.Status == domain.GatewayStatusActive && (p.ProviderKind == domain.GatewayKindExternal || withAccount[p.ID]) {
+			providerByID[p.ID] = p
+		}
+	}
+	var out []string
+	for _, proto := range instanceGatewayProtocols {
+		client := wire.Protocol(proto)
+		for _, g := range parsed {
+			if slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
+				p, ok := providerByID[m.ProviderID]
+				if !ok || !projectScopesOverlap(g.row.AllowedProjectIds, p.AllowedProjectIds) {
+					return false
+				}
+				if _, hasURL := gatewayProtocolURL(p, m.Protocol); !hasURL {
+					return false
+				}
+				up := wire.Protocol(m.Protocol)
+				_, servedByCatalog := catalogServes(entries, m)
+				return servedByCatalog && (up == client || translate.Supported(client, up))
+			}) {
+				out = append(out, proto)
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {

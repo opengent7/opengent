@@ -277,7 +277,10 @@ type ConfigRequest struct {
 	ModelGatewayOnly        bool                    `json:"model_gateway_only,omitempty"`
 	ModelGatewayUnavailable bool                    `json:"-"`
 	ModelProviders          []adapter.ModelProvider `json:"model_providers,omitempty"`
-	Secrets                 []Secret                `json:"secrets,omitempty"`
+	// 为 true 时按 DriverPolicies 精确启用网关型 Provider（空切片表示租户禁用了全部驱动）；为 false 时沿用默认 claudeAgent + codex。
+	DriverPolicyEnforced bool                   `json:"driver_policy_enforced,omitempty"`
+	DriverPolicies       []adapter.DriverPolicy `json:"driver_policies,omitempty"`
+	Secrets              []Secret               `json:"secrets,omitempty"`
 	// nil 表示移除全部托管条目。
 	Capabilities      *Capabilities      `json:"capabilities,omitempty"`
 	ACPAgents         []adapter.ACPAgent `json:"acp_agents,omitempty"`

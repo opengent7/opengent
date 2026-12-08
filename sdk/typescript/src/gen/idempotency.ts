@@ -199,6 +199,7 @@ export const idempotentWrites: readonly (readonly [string, string])[] = [
   ["DELETE", "/tenant-domains/{id}"],
   ["PATCH", "/tenant-domains/{id}"],
   ["POST", "/tenant-domains/{id}:verify"],
+  ["PATCH", "/tenant-providers/{driver}"],
   ["PATCH", "/tenants/{tenant}"],
   ["POST", "/tenants/{tenant}:change-plan"],
   ["POST", "/tenants/{tenant}:delete"],

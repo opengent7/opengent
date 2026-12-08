@@ -1963,6 +1963,27 @@ func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
 	}
 }
 
+// Defines values for GatewayProtocol.
+const (
+	GatewayProtocolAnthropic GatewayProtocol = "anthropic"
+	GatewayProtocolChat      GatewayProtocol = "chat"
+	GatewayProtocolResponses GatewayProtocol = "responses"
+)
+
+// Valid indicates whether the value is a known member of the GatewayProtocol enum.
+func (e GatewayProtocol) Valid() bool {
+	switch e {
+	case GatewayProtocolAnthropic:
+		return true
+	case GatewayProtocolChat:
+		return true
+	case GatewayProtocolResponses:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImageBuildSettingsPlatforms.
 const (
 	ImageBuildSettingsPlatformsLinuxamd64 ImageBuildSettingsPlatforms = "linux/amd64"
@@ -6652,6 +6673,93 @@ func (e ProtocolProbeResultProtocol) Valid() bool {
 	}
 }
 
+// Defines values for ProviderCategory.
+const (
+	ProviderCategoryAccountOnly ProviderCategory = "account_only"
+	ProviderCategoryAcp         ProviderCategory = "acp"
+	ProviderCategoryGateway     ProviderCategory = "gateway"
+	ProviderCategoryHybrid      ProviderCategory = "hybrid"
+)
+
+// Valid indicates whether the value is a known member of the ProviderCategory enum.
+func (e ProviderCategory) Valid() bool {
+	switch e {
+	case ProviderCategoryAccountOnly:
+		return true
+	case ProviderCategoryAcp:
+		return true
+	case ProviderCategoryGateway:
+		return true
+	case ProviderCategoryHybrid:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderDriverKind.
+const (
+	ProviderDriverKindAcpRegistry ProviderDriverKind = "acpRegistry"
+	ProviderDriverKindAntigravity ProviderDriverKind = "antigravity"
+	ProviderDriverKindClaudeAgent ProviderDriverKind = "claudeAgent"
+	ProviderDriverKindCodex       ProviderDriverKind = "codex"
+	ProviderDriverKindCursor      ProviderDriverKind = "cursor"
+	ProviderDriverKindFx          ProviderDriverKind = "fx"
+	ProviderDriverKindKiro        ProviderDriverKind = "kiro"
+	ProviderDriverKindMuse        ProviderDriverKind = "muse"
+	ProviderDriverKindOpencode    ProviderDriverKind = "opencode"
+	ProviderDriverKindPi          ProviderDriverKind = "pi"
+)
+
+// Valid indicates whether the value is a known member of the ProviderDriverKind enum.
+func (e ProviderDriverKind) Valid() bool {
+	switch e {
+	case ProviderDriverKindAcpRegistry:
+		return true
+	case ProviderDriverKindAntigravity:
+		return true
+	case ProviderDriverKindClaudeAgent:
+		return true
+	case ProviderDriverKindCodex:
+		return true
+	case ProviderDriverKindCursor:
+		return true
+	case ProviderDriverKindFx:
+		return true
+	case ProviderDriverKindKiro:
+		return true
+	case ProviderDriverKindMuse:
+		return true
+	case ProviderDriverKindOpencode:
+		return true
+	case ProviderDriverKindPi:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderRewriteSpecMode.
+const (
+	ProviderRewriteSpecModeDisabled      ProviderRewriteSpecMode = "disabled"
+	ProviderRewriteSpecModeGateway       ProviderRewriteSpecMode = "gateway"
+	ProviderRewriteSpecModePersonalLogin ProviderRewriteSpecMode = "personal_login"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRewriteSpecMode enum.
+func (e ProviderRewriteSpecMode) Valid() bool {
+	switch e {
+	case ProviderRewriteSpecModeDisabled:
+		return true
+	case ProviderRewriteSpecModeGateway:
+		return true
+	case ProviderRewriteSpecModePersonalLogin:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PublicBrandingDefaultLocale.
 const (
 	PublicBrandingDefaultLocaleEnUS PublicBrandingDefaultLocale = "en-US"
@@ -9610,6 +9718,30 @@ func (e UpdateTenantAgentRequestChannel) Valid() bool {
 	case UpdateTenantAgentRequestChannelBeta:
 		return true
 	case UpdateTenantAgentRequestChannelStable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateTenantProviderRequestRouteProtocolOverride.
+const (
+	UpdateTenantProviderRequestRouteProtocolOverrideAnthropic UpdateTenantProviderRequestRouteProtocolOverride = "anthropic"
+	UpdateTenantProviderRequestRouteProtocolOverrideChat      UpdateTenantProviderRequestRouteProtocolOverride = "chat"
+	UpdateTenantProviderRequestRouteProtocolOverrideEmpty     UpdateTenantProviderRequestRouteProtocolOverride = ""
+	UpdateTenantProviderRequestRouteProtocolOverrideResponses UpdateTenantProviderRequestRouteProtocolOverride = "responses"
+)
+
+// Valid indicates whether the value is a known member of the UpdateTenantProviderRequestRouteProtocolOverride enum.
+func (e UpdateTenantProviderRequestRouteProtocolOverride) Valid() bool {
+	switch e {
+	case UpdateTenantProviderRequestRouteProtocolOverrideAnthropic:
+		return true
+	case UpdateTenantProviderRequestRouteProtocolOverrideChat:
+		return true
+	case UpdateTenantProviderRequestRouteProtocolOverrideEmpty:
+		return true
+	case UpdateTenantProviderRequestRouteProtocolOverrideResponses:
 		return true
 	default:
 		return false
@@ -12644,6 +12776,9 @@ type FetchModelGatewayUpstreamModelsRequestAuthHeader string
 
 // FetchModelGatewayUpstreamModelsRequestBaseApi defines model for FetchModelGatewayUpstreamModelsRequest.BaseApi.
 type FetchModelGatewayUpstreamModelsRequestBaseApi string
+
+// GatewayProtocol defines model for GatewayProtocol.
+type GatewayProtocol string
 
 // GatewayTicket defines model for GatewayTicket.
 type GatewayTicket struct {
@@ -16210,6 +16345,18 @@ type ModelVirtualKeyPolicy struct {
 // ModelVirtualKeyPolicyIssuers 租户策略 `model_virtual_key_issuers`（租户默认的签发人范围，项目可以覆盖）
 type ModelVirtualKeyPolicyIssuers string
 
+// MyProviderConfigsResponse defines model for MyProviderConfigsResponse.
+type MyProviderConfigsResponse struct {
+	AllProvidersDisabled bool                 `json:"all_providers_disabled"`
+	DisabledDrivers      []ProviderDriverKind `json:"disabled_drivers"`
+
+	// Endpoints 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
+	Endpoints        *ModelGatewayEndpoints `json:"endpoints,omitempty"`
+	GatewayAvailable bool                   `json:"gateway_available"`
+	Items            []ProviderRewriteSpec  `json:"items"`
+	ProjectId        string                 `json:"project_id"`
+}
+
 // NativeAuthorization defines model for NativeAuthorization.
 type NativeAuthorization struct {
 	ExpiresAt   time.Time `json:"expires_at"`
@@ -16894,6 +17041,28 @@ type ProtocolProbeResult struct {
 // ProtocolProbeResultProtocol defines model for ProtocolProbeResult.Protocol.
 type ProtocolProbeResultProtocol string
 
+// ProviderCategory defines model for ProviderCategory.
+type ProviderCategory string
+
+// ProviderDefinition defines model for ProviderDefinition.
+type ProviderDefinition struct {
+	// AgentKey 关联的内置 CLI 或旧版 agent_key（非 CLI 驱动省略）
+	AgentKey              *string            `json:"agent_key,omitempty"`
+	Category              ProviderCategory   `json:"category"`
+	DefaultEnabled        bool               `json:"default_enabled"`
+	DefaultProtocol       *GatewayProtocol   `json:"default_protocol,omitempty"`
+	DisplayName           string             `json:"display_name"`
+	Driver                ProviderDriverKind `json:"driver"`
+	LockFields            []string           `json:"lock_fields"`
+	PreinstalledByDefault bool               `json:"preinstalled_by_default"`
+	SupportedProtocols    []GatewayProtocol  `json:"supported_protocols"`
+	SupportsPersonalLogin bool               `json:"supports_personal_login"`
+	WrapperPath           *string            `json:"wrapper_path,omitempty"`
+}
+
+// ProviderDriverKind defines model for ProviderDriverKind.
+type ProviderDriverKind string
+
 // ProviderModel defines model for ProviderModel.
 type ProviderModel struct {
 	// Name 显示名
@@ -16902,6 +17071,55 @@ type ProviderModel struct {
 	// Slug 模型 ID；列表中的第一个为默认模型
 	Slug string `json:"slug"`
 }
+
+// ProviderRewriteEnv defines model for ProviderRewriteEnv.
+type ProviderRewriteEnv struct {
+	Name      string `json:"name"`
+	Sensitive bool   `json:"sensitive"`
+	Template  string `json:"template"`
+}
+
+// ProviderRewriteFile defines model for ProviderRewriteFile.
+type ProviderRewriteFile struct {
+	MergeJson *bool  `json:"merge_json,omitempty"`
+	Path      string `json:"path"`
+	Template  string `json:"template"`
+}
+
+// ProviderRewriteModel defines model for ProviderRewriteModel.
+type ProviderRewriteModel struct {
+	Default *bool `json:"default,omitempty"`
+
+	// DisplaySlug 写入 T3 customModels 时使用的格式（如 opencode/pi 的 opengent/<slug> 或 qwen-code 的 ACP ID）
+	DisplaySlug *string `json:"display_slug,omitempty"`
+	Name        *string `json:"name,omitempty"`
+	Slug        string  `json:"slug"`
+}
+
+// ProviderRewritePayload defines model for ProviderRewritePayload.
+type ProviderRewritePayload struct {
+	Config map[string]interface{} `json:"config"`
+	Env    []ProviderRewriteEnv   `json:"env"`
+	Files  []ProviderRewriteFile  `json:"files"`
+}
+
+// ProviderRewriteSpec defines model for ProviderRewriteSpec.
+type ProviderRewriteSpec struct {
+	AcpKey               *string                 `json:"acp_key,omitempty"`
+	DisplayName          string                  `json:"display_name"`
+	Driver               ProviderDriverKind      `json:"driver"`
+	InstanceId           string                  `json:"instance_id"`
+	LocalInstanceId      string                  `json:"local_instance_id"`
+	LockFields           []string                `json:"lock_fields"`
+	Mode                 ProviderRewriteSpecMode `json:"mode"`
+	Models               []ProviderRewriteModel  `json:"models"`
+	PersonalLoginAllowed bool                    `json:"personal_login_allowed"`
+	Protocol             GatewayProtocol         `json:"protocol"`
+	Rewrite              ProviderRewritePayload  `json:"rewrite"`
+}
+
+// ProviderRewriteSpecMode defines model for ProviderRewriteSpec.Mode.
+type ProviderRewriteSpecMode string
 
 // PublicBranding defines model for PublicBranding.
 type PublicBranding struct {
@@ -18725,6 +18943,31 @@ type TenantMembershipRole string
 // TenantMembershipStatus 租户状态
 type TenantMembershipStatus string
 
+// TenantProvider defines model for TenantProvider.
+type TenantProvider struct {
+	// AcpKey 仅当 driver=acpRegistry 时非空（如 qwen-code）
+	AcpKey                *string            `json:"acp_key,omitempty"`
+	AgentKey              *string            `json:"agent_key,omitempty"`
+	AvailableProtocols    []GatewayProtocol  `json:"available_protocols"`
+	Category              ProviderCategory   `json:"category"`
+	Configured            bool               `json:"configured"`
+	DefaultEnabled        bool               `json:"default_enabled"`
+	DefaultModel          *string            `json:"default_model,omitempty"`
+	DefaultProtocol       *GatewayProtocol   `json:"default_protocol,omitempty"`
+	DisplayName           string             `json:"display_name"`
+	Driver                ProviderDriverKind `json:"driver"`
+	EffectiveProtocol     *GatewayProtocol   `json:"effective_protocol,omitempty"`
+	Enabled               bool               `json:"enabled"`
+	LockFields            []string           `json:"lock_fields"`
+	PersonalLoginAllowed  bool               `json:"personal_login_allowed"`
+	PreinstalledByDefault bool               `json:"preinstalled_by_default"`
+	ProviderAvailable     bool               `json:"provider_available"`
+	RouteProtocolOverride *GatewayProtocol   `json:"route_protocol_override,omitempty"`
+	SupportedProtocols    []GatewayProtocol  `json:"supported_protocols"`
+	SupportsPersonalLogin bool               `json:"supports_personal_login"`
+	UpdatedAt             *time.Time         `json:"updated_at,omitempty"`
+}
+
 // TenantQuota defines model for TenantQuota.
 type TenantQuota struct {
 	// AdminMemberDefaults 一级配额；省略的项不限制（在成员配额中表示沿用默认值）。`custom_images` 只用于租户与项目：项目级限制该项目的项目自用
@@ -19577,6 +19820,22 @@ type UpdateTenantAgentRequest struct {
 
 // UpdateTenantAgentRequestChannel 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
 type UpdateTenantAgentRequestChannel string
+
+// UpdateTenantProviderRequest 省略的字段不修改；空字符串可清除 route_protocol_override 或 default_model。
+type UpdateTenantProviderRequest struct {
+	// AcpKey 仅当 driver=acpRegistry 时必填（如 qwen-code）
+	AcpKey *string `json:"acp_key,omitempty"`
+
+	// DefaultModel 租户级默认模型 slug；空字符串清除覆盖
+	DefaultModel *string `json:"default_model,omitempty"`
+	Enabled      *bool   `json:"enabled,omitempty"`
+
+	// RouteProtocolOverride 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
+	RouteProtocolOverride *UpdateTenantProviderRequestRouteProtocolOverride `json:"route_protocol_override,omitempty"`
+}
+
+// UpdateTenantProviderRequestRouteProtocolOverride 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
+type UpdateTenantProviderRequestRouteProtocolOverride string
 
 // UpgradeInstanceRequest defines model for UpgradeInstanceRequest.
 type UpgradeInstanceRequest struct {
@@ -21157,6 +21416,14 @@ type ChangeMyPasswordParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// GetMyProviderConfigsParams defines parameters for GetMyProviderConfigs.
+type GetMyProviderConfigsParams struct {
+	ProjectId string `form:"project_id" json:"project_id"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // RevokeMySessionParams defines parameters for RevokeMySession.
 type RevokeMySessionParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -22710,6 +22977,21 @@ type VerifyTenantDomainParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListTenantProvidersParams defines parameters for ListTenantProviders.
+type ListTenantProvidersParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateTenantProviderParams defines parameters for UpdateTenantProvider.
+type UpdateTenantProviderParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListTenantsParams defines parameters for ListTenants.
 type ListTenantsParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
@@ -23454,6 +23736,9 @@ type CreateTenantDomainJSONRequestBody CreateTenantDomainJSONBody
 // UpdateTenantDomainJSONRequestBody defines body for UpdateTenantDomain for application/json ContentType.
 type UpdateTenantDomainJSONRequestBody UpdateTenantDomainJSONBody
 
+// UpdateTenantProviderJSONRequestBody defines body for UpdateTenantProvider for application/json ContentType.
+type UpdateTenantProviderJSONRequestBody = UpdateTenantProviderRequest
+
 // CreateTenantJSONRequestBody defines body for CreateTenant for application/json ContentType.
 type CreateTenantJSONRequestBody = CreateTenantRequest
 
@@ -24011,6 +24296,9 @@ type ServerInterface interface {
 	// ChangeMyPassword 修改密码
 	// (PUT /me/password)
 	ChangeMyPassword(c *gin.Context, params ChangeMyPasswordParams)
+	// GetMyProviderConfigs 当前成员在指定项目的声明式 Provider 改写清单（D-131）
+	// (GET /me/provider-configs)
+	GetMyProviderConfigs(c *gin.Context, params GetMyProviderConfigsParams)
 	// ListMySessions 登录设备列表
 	// (GET /me/sessions)
 	ListMySessions(c *gin.Context)
@@ -24389,6 +24677,9 @@ type ServerInterface interface {
 	// SetProjectQuota 设置项目配额
 	// (PUT /projects/{project}/quota)
 	SetProjectQuota(c *gin.Context, project ProjectPath, params SetProjectQuotaParams)
+	// ListProviderDefinitions 平台权威 T3 Provider 能力矩阵（D-131）
+	// (GET /providers)
+	ListProviderDefinitions(c *gin.Context)
 	// GetTenantQuota 租户配额概览
 	// (GET /quotas)
 	GetTenantQuota(c *gin.Context, params GetTenantQuotaParams)
@@ -24617,6 +24908,12 @@ type ServerInterface interface {
 	// VerifyTenantDomain 通过 DNS TXT 验证邮箱域名
 	// (POST /tenant-domains/{id}/_actions/verify)
 	VerifyTenantDomain(c *gin.Context, id string, params VerifyTenantDomainParams)
+	// ListTenantProviders 租户级 T3 Provider 策略列表（D-131）
+	// (GET /tenant-providers)
+	ListTenantProviders(c *gin.Context, params ListTenantProvidersParams)
+	// UpdateTenantProvider 更新租户级 T3 Provider 启停、协议覆盖或默认模型（D-131）
+	// (PATCH /tenant-providers/{driver})
+	UpdateTenantProvider(c *gin.Context, driver ProviderDriverKind, params UpdateTenantProviderParams)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(c *gin.Context, params ListTenantsParams)
@@ -34622,6 +34919,57 @@ func (siw *ServerInterfaceWrapper) ChangeMyPassword(c *gin.Context) {
 	siw.Handler.ChangeMyPassword(c, params)
 }
 
+// GetMyProviderConfigs operation middleware
+func (siw *ServerInterfaceWrapper) GetMyProviderConfigs(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMyProviderConfigsParams
+
+	// ------------- Required query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "project_id", c.Request.URL.Query(), &params.ProjectId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetMyProviderConfigs(c, params)
+}
+
 // ListMySessions operation middleware
 func (siw *ServerInterfaceWrapper) ListMySessions(c *gin.Context) {
 
@@ -41545,6 +41893,19 @@ func (siw *ServerInterfaceWrapper) SetProjectQuota(c *gin.Context) {
 	siw.Handler.SetProjectQuota(c, project, params)
 }
 
+// ListProviderDefinitions operation middleware
+func (siw *ServerInterfaceWrapper) ListProviderDefinitions(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListProviderDefinitions(c)
+}
+
 // GetTenantQuota operation middleware
 func (siw *ServerInterfaceWrapper) GetTenantQuota(c *gin.Context) {
 
@@ -45852,6 +46213,120 @@ func (siw *ServerInterfaceWrapper) VerifyTenantDomain(c *gin.Context) {
 	siw.Handler.VerifyTenantDomain(c, id, params)
 }
 
+// ListTenantProviders operation middleware
+func (siw *ServerInterfaceWrapper) ListTenantProviders(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTenantProvidersParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListTenantProviders(c, params)
+}
+
+// UpdateTenantProvider operation middleware
+func (siw *ServerInterfaceWrapper) UpdateTenantProvider(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "driver" -------------
+	var driver ProviderDriverKind
+
+	err = runtime.BindStyledParameterWithOptions("simple", "driver", c.Param("driver"), &driver, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter driver: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateTenantProviderParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateTenantProvider(c, driver, params)
+}
+
 // ListTenants operation middleware
 func (siw *ServerInterfaceWrapper) ListTenants(c *gin.Context) {
 
@@ -47971,6 +48446,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/me/model-keys", wrapper.ListMyModelKeys)
 	router.POST(options.BaseURL+"/me/model-keys", wrapper.CreateMyModelKey)
 	router.GET(options.BaseURL+"/me/model-keys/models", wrapper.ListMyModelKeyModels)
+	router.GET(options.BaseURL+"/me/provider-configs", wrapper.GetMyProviderConfigs)
 	router.POST(options.BaseURL+"/me/model-keys/:key/_actions/rotate", wrapper.RotateMyModelKey)
 	router.POST(options.BaseURL+"/me/model-keys/:key/_actions/revoke", wrapper.RevokeMyModelKey)
 	router.GET(options.BaseURL+"/service-accounts", wrapper.ListServiceAccounts)
@@ -48041,6 +48517,9 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/agents/:agent/versions/:version/_actions/block", wrapper.BlockAgentVersion)
 	router.POST(options.BaseURL+"/agents/:agent/versions/:version/_actions/fetch", wrapper.FetchAgentArtifacts)
 	router.PUT(options.BaseURL+"/agents/:agent/versions/:version/artifacts/:platform", wrapper.UploadAgentArtifact)
+	router.GET(options.BaseURL+"/providers", wrapper.ListProviderDefinitions)
+	router.GET(options.BaseURL+"/tenant-providers", wrapper.ListTenantProviders)
+	router.PATCH(options.BaseURL+"/tenant-providers/:driver", wrapper.UpdateTenantProvider)
 	router.GET(options.BaseURL+"/tenant-agents", wrapper.ListTenantAgents)
 	router.PATCH(options.BaseURL+"/tenant-agents/:agent", wrapper.UpdateTenantAgent)
 	router.GET(options.BaseURL+"/agent-package-policy", wrapper.GetTenantAgentPackagePolicy)
@@ -52410,6 +52889,28 @@ func (response ChangeMyPassword204Response) VisitChangeMyPasswordResponse(w http
 	return nil
 }
 
+type GetMyProviderConfigsRequestObject struct {
+	Params GetMyProviderConfigsParams
+}
+
+type GetMyProviderConfigsResponseObject interface {
+	VisitGetMyProviderConfigsResponse(w http.ResponseWriter) error
+}
+
+type GetMyProviderConfigs200JSONResponse MyProviderConfigsResponse
+
+func (response GetMyProviderConfigs200JSONResponse) VisitGetMyProviderConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMySessionsRequestObject struct {
 }
 
@@ -55249,6 +55750,29 @@ func (response SetProjectQuota200JSONResponse) VisitSetProjectQuotaResponse(w ht
 	return err
 }
 
+type ListProviderDefinitionsRequestObject struct {
+}
+
+type ListProviderDefinitionsResponseObject interface {
+	VisitListProviderDefinitionsResponse(w http.ResponseWriter) error
+}
+
+type ListProviderDefinitions200JSONResponse struct {
+	Items []ProviderDefinition `json:"items"`
+}
+
+func (response ListProviderDefinitions200JSONResponse) VisitListProviderDefinitionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetTenantQuotaRequestObject struct {
 	Params GetTenantQuotaParams
 }
@@ -56990,6 +57514,54 @@ func (response VerifyTenantDomain200JSONResponse) VisitVerifyTenantDomainRespons
 	return err
 }
 
+type ListTenantProvidersRequestObject struct {
+	Params ListTenantProvidersParams
+}
+
+type ListTenantProvidersResponseObject interface {
+	VisitListTenantProvidersResponse(w http.ResponseWriter) error
+}
+
+type ListTenantProviders200JSONResponse struct {
+	Items []TenantProvider `json:"items"`
+}
+
+func (response ListTenantProviders200JSONResponse) VisitListTenantProvidersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantProviderRequestObject struct {
+	Driver ProviderDriverKind `json:"driver"`
+	Params UpdateTenantProviderParams
+	Body   *UpdateTenantProviderJSONRequestBody
+}
+
+type UpdateTenantProviderResponseObject interface {
+	VisitUpdateTenantProviderResponse(w http.ResponseWriter) error
+}
+
+type UpdateTenantProvider200JSONResponse TenantProvider
+
+func (response UpdateTenantProvider200JSONResponse) VisitUpdateTenantProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTenantsRequestObject struct {
 	Params ListTenantsParams
 }
@@ -58407,6 +58979,9 @@ type StrictServerInterface interface {
 	// ChangeMyPassword 修改密码
 	// (PUT /me/password)
 	ChangeMyPassword(ctx context.Context, request ChangeMyPasswordRequestObject) (ChangeMyPasswordResponseObject, error)
+	// GetMyProviderConfigs 当前成员在指定项目的声明式 Provider 改写清单（D-131）
+	// (GET /me/provider-configs)
+	GetMyProviderConfigs(ctx context.Context, request GetMyProviderConfigsRequestObject) (GetMyProviderConfigsResponseObject, error)
 	// ListMySessions 登录设备列表
 	// (GET /me/sessions)
 	ListMySessions(ctx context.Context, request ListMySessionsRequestObject) (ListMySessionsResponseObject, error)
@@ -58785,6 +59360,9 @@ type StrictServerInterface interface {
 	// SetProjectQuota 设置项目配额
 	// (PUT /projects/{project}/quota)
 	SetProjectQuota(ctx context.Context, request SetProjectQuotaRequestObject) (SetProjectQuotaResponseObject, error)
+	// ListProviderDefinitions 平台权威 T3 Provider 能力矩阵（D-131）
+	// (GET /providers)
+	ListProviderDefinitions(ctx context.Context, request ListProviderDefinitionsRequestObject) (ListProviderDefinitionsResponseObject, error)
 	// GetTenantQuota 租户配额概览
 	// (GET /quotas)
 	GetTenantQuota(ctx context.Context, request GetTenantQuotaRequestObject) (GetTenantQuotaResponseObject, error)
@@ -59013,6 +59591,12 @@ type StrictServerInterface interface {
 	// VerifyTenantDomain 通过 DNS TXT 验证邮箱域名
 	// (POST /tenant-domains/{id}/_actions/verify)
 	VerifyTenantDomain(ctx context.Context, request VerifyTenantDomainRequestObject) (VerifyTenantDomainResponseObject, error)
+	// ListTenantProviders 租户级 T3 Provider 策略列表（D-131）
+	// (GET /tenant-providers)
+	ListTenantProviders(ctx context.Context, request ListTenantProvidersRequestObject) (ListTenantProvidersResponseObject, error)
+	// UpdateTenantProvider 更新租户级 T3 Provider 启停、协议覆盖或默认模型（D-131）
+	// (PATCH /tenant-providers/{driver})
+	UpdateTenantProvider(ctx context.Context, request UpdateTenantProviderRequestObject) (UpdateTenantProviderResponseObject, error)
 	// ListTenants 租户列表
 	// (GET /tenants)
 	ListTenants(ctx context.Context, request ListTenantsRequestObject) (ListTenantsResponseObject, error)
@@ -64215,6 +64799,32 @@ func (sh *strictHandler) ChangeMyPassword(ctx *gin.Context, params ChangeMyPassw
 	}
 }
 
+// GetMyProviderConfigs operation middleware
+func (sh *strictHandler) GetMyProviderConfigs(ctx *gin.Context, params GetMyProviderConfigsParams) {
+	var request GetMyProviderConfigsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMyProviderConfigs(ctx, request.(GetMyProviderConfigsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMyProviderConfigs")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetMyProviderConfigsResponseObject); ok {
+		if err := validResponse.VisitGetMyProviderConfigsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMySessions operation middleware
 func (sh *strictHandler) ListMySessions(ctx *gin.Context) {
 	var request ListMySessionsRequestObject
@@ -67841,6 +68451,30 @@ func (sh *strictHandler) SetProjectQuota(ctx *gin.Context, project ProjectPath, 
 	}
 }
 
+// ListProviderDefinitions operation middleware
+func (sh *strictHandler) ListProviderDefinitions(ctx *gin.Context) {
+	var request ListProviderDefinitionsRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListProviderDefinitions(ctx, request.(ListProviderDefinitionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProviderDefinitions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListProviderDefinitionsResponseObject); ok {
+		if err := validResponse.VisitListProviderDefinitionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetTenantQuota operation middleware
 func (sh *strictHandler) GetTenantQuota(ctx *gin.Context, params GetTenantQuotaParams) {
 	var request GetTenantQuotaRequestObject
@@ -70063,6 +70697,66 @@ func (sh *strictHandler) VerifyTenantDomain(ctx *gin.Context, id string, params 
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(VerifyTenantDomainResponseObject); ok {
 		if err := validResponse.VisitVerifyTenantDomainResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTenantProviders operation middleware
+func (sh *strictHandler) ListTenantProviders(ctx *gin.Context, params ListTenantProvidersParams) {
+	var request ListTenantProvidersRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTenantProviders(ctx, request.(ListTenantProvidersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTenantProviders")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListTenantProvidersResponseObject); ok {
+		if err := validResponse.VisitListTenantProvidersResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateTenantProvider operation middleware
+func (sh *strictHandler) UpdateTenantProvider(ctx *gin.Context, driver ProviderDriverKind, params UpdateTenantProviderParams) {
+	var request UpdateTenantProviderRequestObject
+
+	request.Driver = driver
+	request.Params = params
+
+	var body UpdateTenantProviderJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateTenantProvider(ctx, request.(UpdateTenantProviderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateTenantProvider")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateTenantProviderResponseObject); ok {
+		if err := validResponse.VisitUpdateTenantProviderResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

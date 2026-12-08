@@ -40,6 +40,7 @@ type resources struct {
 	Platform             *PlatformResource
 	PoolGrants           *PoolGrantsResource
 	Projects             *ProjectsResource
+	Providers            *ProvidersResource
 	Quotas               *QuotasResource
 	Registry             *RegistryResource
 	Runtimes             *RuntimesResource
@@ -85,6 +86,7 @@ func newResources(c *Client) resources {
 		Platform:             &PlatformResource{c: c},
 		PoolGrants:           &PoolGrantsResource{c: c},
 		Projects:             &ProjectsResource{c: c},
+		Providers:            &ProvidersResource{c: c},
 		Quotas:               &QuotasResource{c: c},
 		Registry:             &RegistryResource{c: c},
 		Runtimes:             &RuntimesResource{c: c},
@@ -992,6 +994,11 @@ func (r *MeResource) Get(ctx context.Context, reqEditors ...gen.RequestEditorFn)
 	return doJSON[gen.Me](r.c.raw.GetMe(ctx, reqEditors...))
 }
 
+// GetMyProviderConfigs 调用 getMyProviderConfigs（GET /me/provider-configs）。
+func (r *MeResource) GetMyProviderConfigs(ctx context.Context, params *gen.GetMyProviderConfigsParams, reqEditors ...gen.RequestEditorFn) (*gen.MyProviderConfigsResponse, error) {
+	return doJSON[gen.MyProviderConfigsResponse](r.c.raw.GetMyProviderConfigs(ctx, params, reqEditors...))
+}
+
 // ListMyAPITokens 调用 listMyAPITokens（GET /me/api-tokens）。
 func (r *MeResource) ListMyAPITokens(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.ApiToken `json:"items"`
@@ -1763,6 +1770,30 @@ func (r *ProjectsResource) UpdateMember(ctx context.Context, project gen.Project
 	return doNoContent(r.c.raw.UpdateProjectMember(ctx, project, user, nil, body, reqEditors...))
 }
 
+// ProvidersResource 是 Providers 命名空间的接口。
+type ProvidersResource struct{ c *Client }
+
+// ListDefinitions 调用 listProviderDefinitions（GET /providers）。
+func (r *ProvidersResource) ListDefinitions(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
+	Items []gen.ProviderDefinition `json:"items"`
+}, err error) {
+	resp, err := r.c.raw.ListProviderDefinitions(ctx, reqEditors...)
+	return doJSONFor(out, resp, err)
+}
+
+// ListTenant 调用 listTenantProviders（GET /tenant-providers）。
+func (r *ProvidersResource) ListTenant(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
+	Items []gen.TenantProvider `json:"items"`
+}, err error) {
+	resp, err := r.c.raw.ListTenantProviders(ctx, nil, reqEditors...)
+	return doJSONFor(out, resp, err)
+}
+
+// UpdateTenant 调用 updateTenantProvider（PATCH /tenant-providers/{driver}）。
+func (r *ProvidersResource) UpdateTenant(ctx context.Context, driver gen.ProviderDriverKind, body gen.UpdateTenantProviderJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantProvider, error) {
+	return doJSON[gen.TenantProvider](r.c.raw.UpdateTenantProvider(ctx, driver, nil, body, reqEditors...))
+}
+
 // QuotasResource 是 Quotas 命名空间的接口。
 type QuotasResource struct{ c *Client }
 
@@ -2471,6 +2502,7 @@ var operationTable = map[string]struct {
 	"getModelRouteGroupHealth":                 {"GET", "/model-route-groups/{route_group}/health", false},
 	"getModelRouteGroupRevision":               {"GET", "/model-route-groups/{route_group}/revisions/{revision}", false},
 	"getMyLlmUsage":                            {"GET", "/me/llm-usage", false},
+	"getMyProviderConfigs":                     {"GET", "/me/provider-configs", false},
 	"getOIDCVerificationInfo":                  {"POST", "/auth/oidc:verification-info", false},
 	"getOperation":                             {"GET", "/operations/{operation}", false},
 	"getPlatformOverview":                      {"GET", "/platform/overview", false},
@@ -2570,6 +2602,7 @@ var operationTable = map[string]struct {
 	"listProjectImages":                        {"GET", "/projects/{project}/images", false},
 	"listProjectMembers":                       {"GET", "/projects/{project}/members", false},
 	"listProjects":                             {"GET", "/projects", false},
+	"listProviderDefinitions":                  {"GET", "/providers", false},
 	"listRelayCertRenewals":                    {"GET", "/platform/relay-cert-renewals", false},
 	"listRuntimeRollouts":                      {"GET", "/runtime-rollouts", false},
 	"listRuntimeVerifications":                 {"GET", "/runtimes/{runtime_version}/verifications", false},
@@ -2586,6 +2619,7 @@ var operationTable = map[string]struct {
 	"listTenantAgents":                         {"GET", "/tenant-agents", false},
 	"listTenantDomains":                        {"GET", "/tenant-domains", false},
 	"listTenantMembers":                        {"GET", "/tenants/{tenant}/members", false},
+	"listTenantProviders":                      {"GET", "/tenant-providers", false},
 	"listTenants":                              {"GET", "/tenants", false},
 	"login":                                    {"POST", "/auth/login", false},
 	"logout":                                   {"POST", "/auth/logout", false},
@@ -2712,6 +2746,7 @@ var operationTable = map[string]struct {
 	"updateTenantAgentPackagePolicy":           {"PATCH", "/agent-package-policy", true},
 	"updateTenantDomain":                       {"PATCH", "/tenant-domains/{id}", true},
 	"updateTenantMember":                       {"PATCH", "/tenants/{tenant}/members/{user}", true},
+	"updateTenantProvider":                     {"PATCH", "/tenant-providers/{driver}", true},
 	"upgradeInstance":                          {"POST", "/instances/{instance}:upgrade", true},
 	"uploadAgentArtifact":                      {"PUT", "/agents/{agent}/versions/{version}/artifacts/{platform}", true},
 	"verifyAgentVersion":                       {"POST", "/agents/{agent}/versions/{version}:verify", true},

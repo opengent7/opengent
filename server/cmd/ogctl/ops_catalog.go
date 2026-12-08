@@ -240,6 +240,7 @@ var highRiskOps = map[string]bool{
 	"revokeMyModelKey":                         true,
 	"rotateMyModelKey":                         true,
 	"updateTenantAgent":                        true,
+	"updateTenantProvider":                     true,
 	"updateTenantAgentPackagePolicy":           true,
 	"setMemberQuotaDefaults":                   true,
 	"setProjectQuota":                          true,
@@ -375,6 +376,15 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 			out = append(out, opPlacement{plane: planeTenant, domain: "agents"})
 		}
 		return out
+
+	case "providers":
+		if bind == tenantBindHeader {
+			return []opPlacement{{plane: planeTenant, domain: "agents"}}
+		}
+		return []opPlacement{
+			{plane: planePlatform, domain: "agents"},
+			{plane: planeTenant, domain: "agents"},
+		}
 
 	case "audit-logs":
 		if bind == tenantBindHeader {

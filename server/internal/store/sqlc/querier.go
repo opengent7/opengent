@@ -472,6 +472,7 @@ type Querier interface {
 	GetTenantBySlug(ctx context.Context, slug string) (Tenant, error)
 	GetTenantDomain(ctx context.Context, arg GetTenantDomainParams) (TenantDomain, error)
 	GetTenantModelGatewayPluginState(ctx context.Context, arg GetTenantModelGatewayPluginStateParams) (GetTenantModelGatewayPluginStateRow, error)
+	GetTenantProvider(ctx context.Context, arg GetTenantProviderParams) (TenantProvider, error)
 	GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error)
 	GetTenantSecurityPolicy(ctx context.Context, id string) ([]byte, error)
 	GetTunnelInstanceForBlock(ctx context.Context, arg GetTunnelInstanceForBlockParams) (GetTunnelInstanceForBlockRow, error)
@@ -758,6 +759,7 @@ type Querier interface {
 	ListTenantModelGatewayPlugins(ctx context.Context, tenantID string) ([]ListTenantModelGatewayPluginsRow, error)
 	ListTenantModelProviderTypes(ctx context.Context, tenantID string) ([]string, error)
 	ListTenantOperationsPage(ctx context.Context, arg ListTenantOperationsPageParams) ([]ListTenantOperationsPageRow, error)
+	ListTenantProviders(ctx context.Context, tenantID string) ([]TenantProvider, error)
 	// 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
 	ListTenantSnapshotIDs(ctx context.Context, tenantID string) ([]string, error)
@@ -1218,6 +1220,7 @@ type Querier interface {
 	UpsertTargetProbeBucket(ctx context.Context, arg UpsertTargetProbeBucketParams) error
 	UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentParams) (TenantAgent, error)
 	UpsertTenantModelGatewayPlugin(ctx context.Context, arg UpsertTenantModelGatewayPluginParams) (TenantModelGatewayPlugin, error)
+	UpsertTenantProvider(ctx context.Context, arg UpsertTenantProviderParams) (TenantProvider, error)
 	UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantSSOProviderParams) (TenantSsoProvider, error)
 	UpsertUploadedAgentArtifact(ctx context.Context, arg UpsertUploadedAgentArtifactParams) (AgentArtifact, error)
 	// 同一实例、指标、小时重新汇总时覆盖（汇总可以重复执行）。

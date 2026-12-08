@@ -1846,6 +1846,18 @@ type TenantModelGatewayPlugin struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type TenantProvider struct {
+	TenantID              string
+	Driver                string
+	AcpKey                string
+	Enabled               bool
+	RouteProtocolOverride string
+	DefaultModel          string
+	ConfigOverrides       []byte
+	UpdatedBy             pgtype.Text
+	UpdatedAt             pgtype.Timestamptz
+}
+
 type TenantSsoProvider struct {
 	ID                string
 	TenantID          string

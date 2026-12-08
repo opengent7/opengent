@@ -45,6 +45,10 @@ var extendedOperationPrefixes = []string{
 	"RegisterRuntimeFromImage",
 	"GetRuntimeRegistrationSettings",
 	"UpdateRuntimeRegistrationSettings",
+	"ListProviderDefinitions",
+	"ListTenantProviders",
+	"UpdateTenantProvider",
+	"GetMyProviderConfigs",
 }
 
 func isExtendedRawMethod(name string) bool {

@@ -604,6 +604,11 @@ export const operations = {
     changeMyPassword: { method: "put", path: "/me/password", operationId: "changeMyPassword" },
     createMyAPIToken: { method: "post", path: "/me/api-tokens", operationId: "createMyAPIToken" },
     get: { method: "get", path: "/me", operationId: "getMe" },
+    getMyProviderConfigs: {
+      method: "get",
+      path: "/me/provider-configs",
+      operationId: "getMyProviderConfigs",
+    },
     listMyAPITokens: { method: "get", path: "/me/api-tokens", operationId: "listMyAPITokens" },
     listMyNotifications: {
       method: "get",
@@ -1238,6 +1243,15 @@ export const operations = {
       method: "patch",
       path: "/projects/{project}/members/{user}",
       operationId: "updateProjectMember",
+    },
+  },
+  providers: {
+    listDefinitions: { method: "get", path: "/providers", operationId: "listProviderDefinitions" },
+    listTenant: { method: "get", path: "/tenant-providers", operationId: "listTenantProviders" },
+    updateTenant: {
+      method: "patch",
+      path: "/tenant-providers/{driver}",
+      operationId: "updateTenantProvider",
     },
   },
   quotas: {

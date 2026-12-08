@@ -169,6 +169,7 @@ from ._models import (
     ListPlatformAuditLogsResult,
     ListPlatformImageBuildsStatusItem,
     ListProjectMembersResponse200,
+    ListProviderDefinitionsResponse200,
     ListRuntimesResponse200,
     ListRuntimeVerificationsResponse200,
     ListSecretsScope,
@@ -180,6 +181,7 @@ from ._models import (
     ListTargetsResponse200,
     ListTenantAgentsResponse200,
     ListTenantDomainsResponse200,
+    ListTenantProvidersResponse200,
     ListTenantsStatus,
     LlmBackendCostList,
     LlmRequestAttemptsResponse,
@@ -239,6 +241,7 @@ from ._models import (
     ModelRouteRevisionList,
     ModelVirtualKey,
     ModelVirtualKeyList,
+    MyProviderConfigsResponse,
     NativeAuthorization,
     NativeAuthorizationRequest,
     NativeTokenRequest,
@@ -266,6 +269,7 @@ from ._models import (
     ProjectMember,
     ProjectUpdate,
     PromoteRuntimeRolloutRequest,
+    ProviderDriverKind,
     PublicBranding,
     PublishAgentVersionRequest,
     PublishCustomImageRequest,
@@ -348,6 +352,7 @@ from ._models import (
     TenantList,
     TenantMember,
     TenantMemberList,
+    TenantProvider,
     TenantQuota,
     TenantSecurityPolicy,
     TenantStatusChange,
@@ -381,6 +386,7 @@ from ._models import (
     UpdateTenantAgentPackagePolicyRequest,
     UpdateTenantAgentRequest,
     UpdateTenantDomainBody,
+    UpdateTenantProviderRequest,
     UpgradeInstanceRequest,
     UpgradeInstanceResponse,
     UsageReport,
@@ -431,6 +437,7 @@ class _Resources:
         self.platform = PlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = PoolGrantsResource(self)  # type: ignore[arg-type]
         self.projects = ProjectsResource(self)  # type: ignore[arg-type]
+        self.providers = ProvidersResource(self)  # type: ignore[arg-type]
         self.quotas = QuotasResource(self)  # type: ignore[arg-type]
         self.registry = RegistryResource(self)  # type: ignore[arg-type]
         self.runtimes = RuntimesResource(self)  # type: ignore[arg-type]
@@ -2115,6 +2122,12 @@ class MeResource:
         """getMe (GET /me)."""
         return self._c._call("GET", "/me", Me)
 
+    def get_my_provider_configs(self, *, project_id: str) -> MyProviderConfigsResponse:
+        """getMyProviderConfigs (GET /me/provider-configs)."""
+        return self._c._call(
+            "GET", "/me/provider-configs", MyProviderConfigsResponse, params={"project_id": project_id}
+        )
+
     def list_my_api_tokens(self) -> ListMyAPITokensResponse200:
         """listMyAPITokens (GET /me/api-tokens)."""
         return self._c._call("GET", "/me/api-tokens", ListMyAPITokensResponse200)
@@ -3397,6 +3410,33 @@ class ProjectsResource:
         )
 
 
+class ProvidersResource:
+    """providers namespace."""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def list_definitions(self) -> ListProviderDefinitionsResponse200:
+        """listProviderDefinitions (GET /providers)."""
+        return self._c._call("GET", "/providers", ListProviderDefinitionsResponse200)
+
+    def list_tenant(self) -> ListTenantProvidersResponse200:
+        """listTenantProviders (GET /tenant-providers)."""
+        return self._c._call("GET", "/tenant-providers", ListTenantProvidersResponse200)
+
+    def update_tenant(
+        self, driver: ProviderDriverKind, *, body: UpdateTenantProviderRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantProvider:
+        """updateTenantProvider (PATCH /tenant-providers/{driver})."""
+        return self._c._call(
+            "PATCH",
+            f"/tenant-providers/{_q(driver)}",
+            TenantProvider,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+
 class QuotasResource:
     """quotas namespace."""
 
@@ -4209,6 +4249,7 @@ class _AsyncResources:
         self.platform = AsyncPlatformResource(self)  # type: ignore[arg-type]
         self.pool_grants = AsyncPoolGrantsResource(self)  # type: ignore[arg-type]
         self.projects = AsyncProjectsResource(self)  # type: ignore[arg-type]
+        self.providers = AsyncProvidersResource(self)  # type: ignore[arg-type]
         self.quotas = AsyncQuotasResource(self)  # type: ignore[arg-type]
         self.registry = AsyncRegistryResource(self)  # type: ignore[arg-type]
         self.runtimes = AsyncRuntimesResource(self)  # type: ignore[arg-type]
@@ -5919,6 +5960,12 @@ class AsyncMeResource:
         """getMe (GET /me)."""
         return await self._c._call("GET", "/me", Me)
 
+    async def get_my_provider_configs(self, *, project_id: str) -> MyProviderConfigsResponse:
+        """getMyProviderConfigs (GET /me/provider-configs)."""
+        return await self._c._call(
+            "GET", "/me/provider-configs", MyProviderConfigsResponse, params={"project_id": project_id}
+        )
+
     async def list_my_api_tokens(self) -> ListMyAPITokensResponse200:
         """listMyAPITokens (GET /me/api-tokens)."""
         return await self._c._call("GET", "/me/api-tokens", ListMyAPITokensResponse200)
@@ -7237,6 +7284,33 @@ class AsyncProjectsResource:
         )
 
 
+class AsyncProvidersResource:
+    """providers namespace."""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def list_definitions(self) -> ListProviderDefinitionsResponse200:
+        """listProviderDefinitions (GET /providers)."""
+        return await self._c._call("GET", "/providers", ListProviderDefinitionsResponse200)
+
+    async def list_tenant(self) -> ListTenantProvidersResponse200:
+        """listTenantProviders (GET /tenant-providers)."""
+        return await self._c._call("GET", "/tenant-providers", ListTenantProvidersResponse200)
+
+    async def update_tenant(
+        self, driver: ProviderDriverKind, *, body: UpdateTenantProviderRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantProvider:
+        """updateTenantProvider (PATCH /tenant-providers/{driver})."""
+        return await self._c._call(
+            "PATCH",
+            f"/tenant-providers/{_q(driver)}",
+            TenantProvider,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+
 class AsyncQuotasResource:
     """quotas namespace."""
 
@@ -8059,6 +8133,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listMyModelKeys": ("GET", "/me/model-keys"),
     "createMyModelKey": ("POST", "/me/model-keys"),
     "listMyModelKeyModels": ("GET", "/me/model-keys/models"),
+    "getMyProviderConfigs": ("GET", "/me/provider-configs"),
     "rotateMyModelKey": ("POST", "/me/model-keys/{key}:rotate"),
     "revokeMyModelKey": ("POST", "/me/model-keys/{key}:revoke"),
     "listServiceAccounts": ("GET", "/service-accounts"),
@@ -8129,6 +8204,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "blockAgentVersion": ("POST", "/agents/{agent}/versions/{version}:block"),
     "fetchAgentArtifacts": ("POST", "/agents/{agent}/versions/{version}:fetch"),
     "uploadAgentArtifact": ("PUT", "/agents/{agent}/versions/{version}/artifacts/{platform}"),
+    "listProviderDefinitions": ("GET", "/providers"),
+    "listTenantProviders": ("GET", "/tenant-providers"),
+    "updateTenantProvider": ("PATCH", "/tenant-providers/{driver}"),
     "listTenantAgents": ("GET", "/tenant-agents"),
     "updateTenantAgent": ("PATCH", "/tenant-agents/{agent}"),
     "getTenantAgentPackagePolicy": ("GET", "/agent-package-policy"),

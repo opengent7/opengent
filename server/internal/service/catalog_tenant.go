@@ -137,6 +137,11 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 		}); err != nil {
 			return err
 		}
+		if a.Kind == domain.AgentKindACP && in.Enabled != nil {
+			if err := syncTenantProviderForACP(ctx, q, tenantID, a.Key, enabled, userID); err != nil {
+				return err
+			}
+		}
 		if err := s.loadTenantAgent(ctx, q, tenantID, a, &out); err != nil {
 			return err
 		}

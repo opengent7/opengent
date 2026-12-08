@@ -596,6 +596,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	modelGateway.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetAutoGroupReconciler(routeGroups)
 	tenants.SetAutoGroupReconciler(routeGroups)
+	providerPolicies := service.NewProviderPolicyService(db, rec, cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL)
+	providerPolicies.SetInstanceSyncer(lc.Queue)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
@@ -606,9 +608,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		MCP:             mcpEndpoints,
 		Signups: service.NewSignupService(db, hasher, rec, clk, notifier,
 			ratelimit.NewMemory(cfg.Signup.RateLimit, time.Hour, clk), authSvc, cfg.Signup, logger.With("component", "signup")),
-		TenantDomains:   tenantDomains,
-		Catalog:         catalog,
-		RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications,
+		TenantDomains:    tenantDomains,
+		Catalog:          catalog,
+		ProviderPolicies: providerPolicies,
+		RuntimeRollouts:  runtimeRollouts, RuntimeVerifications: runtimeVerifications,
 		Notifications: service.NewNotificationService(db, rec, clk),
 		SSO:           sso,
 		PublicURL:     cfg.HTTP.PublicURL,
