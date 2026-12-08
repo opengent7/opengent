@@ -911,49 +911,59 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 	recorder := newContactRecorder()
 	probePlugin := native.New(native.Options{Client: wrapClientWithContactRecorder(g.probeHTTPClient(), recorder), Clock: p.Clock})
 
-	probeModel := strings.TrimSpace(req.Model)
-	if probeModel == "" && len(req.Models) > 0 {
-		probeModel = strings.TrimSpace(req.Models[0])
-	}
-	var parsedModelsURL *url.URL
-	if modelsURL != "" {
-		if u, ok := g.validateProbeURL(modelsURL); ok {
-			parsedModelsURL = u
-		}
-	}
-	allowAutoList := !req.FetchModelsDisabled && (saved == nil || !saved.FetchModelsDisabled)
-	if probeModel == "" && allowAutoList {
-		preferred := wire.Protocol(req.BaseAPI)
-		if preferred == "" && saved != nil && saved.BaseAPI != "" {
-			preferred = wire.Protocol(saved.BaseAPI)
-		}
-		var listOrder []wire.Protocol
-		switch preferred {
-		case wire.Anthropic:
-			listOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses}
-		case wire.Responses:
-			listOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic}
-		default:
-			listOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
-		}
-		var listProto wire.Protocol
-		var listRaw string
-		for _, cand := range listOrder {
-			if raw := derived[cand]; raw != "" {
-				listProto, listRaw = cand, raw
-				break
+	pinnedModel := strings.TrimSpace(req.Model)
+	var candidatePool []modelgateway.UpstreamModel
+	if pinnedModel == "" {
+		if len(req.Models) > 0 {
+			seen := make(map[string]bool, len(req.Models))
+			for _, raw := range req.Models {
+				id := strings.TrimSpace(raw)
+				if id != "" && !seen[id] {
+					seen[id] = true
+					candidatePool = append(candidatePool, modelgateway.UpstreamModel{ID: id})
+				}
 			}
 		}
-		if listRaw != "" {
-			if u, ok := g.validateProbeURL(listRaw); ok {
-				if saved == nil || len(transientKey) > 0 || !hasSavedPrimary || domain.SameOriginAndPrefix(u.String(), savedPrimary) {
-					listCtx, listCancel := context.WithTimeout(ctx, 5*time.Second)
-					if models, err := probePlugin.ListModels(listCtx, modelgateway.Upstream{
-						BaseURL: u, PathStyle: effectiveProbePathStyleForURL(saved, u), ModelsURL: parsedModelsURL, Protocol: listProto, Credential: cred,
-					}); err == nil && len(models) > 0 {
-						probeModel = pickProbeModel(models)
+		var parsedModelsURL *url.URL
+		if modelsURL != "" {
+			if u, ok := g.validateProbeURL(modelsURL); ok {
+				parsedModelsURL = u
+			}
+		}
+		allowAutoList := !req.FetchModelsDisabled && (saved == nil || !saved.FetchModelsDisabled)
+		if len(candidatePool) == 0 && allowAutoList {
+			preferred := wire.Protocol(req.BaseAPI)
+			if preferred == "" && saved != nil && saved.BaseAPI != "" {
+				preferred = wire.Protocol(saved.BaseAPI)
+			}
+			var listOrder []wire.Protocol
+			switch preferred {
+			case wire.Anthropic:
+				listOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses}
+			case wire.Responses:
+				listOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic}
+			default:
+				listOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
+			}
+			var listProto wire.Protocol
+			var listRaw string
+			for _, cand := range listOrder {
+				if raw := derived[cand]; raw != "" {
+					listProto, listRaw = cand, raw
+					break
+				}
+			}
+			if listRaw != "" {
+				if u, ok := g.validateProbeURL(listRaw); ok {
+					if saved == nil || len(transientKey) > 0 || !hasSavedPrimary || domain.SameOriginAndPrefix(u.String(), savedPrimary) {
+						listCtx, listCancel := context.WithTimeout(ctx, 5*time.Second)
+						if models, err := probePlugin.ListModels(listCtx, modelgateway.Upstream{
+							BaseURL: u, PathStyle: effectiveProbePathStyleForURL(saved, u), ModelsURL: parsedModelsURL, Protocol: listProto, Credential: cred,
+						}); err == nil && len(models) > 0 {
+							candidatePool = models
+						}
+						listCancel()
 					}
-					listCancel()
 				}
 			}
 		}
@@ -961,11 +971,7 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 
 	probeOne := func(pctx context.Context, proto wire.Protocol, rawBase, model string) ProtocolProbeItem {
 		if model == "" {
-			if proto == wire.Anthropic {
-				model = "claude-3-5-haiku-latest"
-			} else {
-				model = "gpt-4o-mini"
-			}
+			model = defaultProbeModel(proto)
 		}
 		u, ok := g.validateProbeURL(rawBase)
 		if !ok {
@@ -1020,7 +1026,34 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 	eg.SetLimit(3)
 	for i, proto := range order {
 		eg.Go(func() error {
-			results[i] = probeOne(ctx, proto, derived[proto], probeModel)
+			if pinnedModel != "" {
+				results[i] = probeOne(ctx, proto, derived[proto], pinnedModel)
+				return nil
+			}
+			cands := pickProbeCandidates(candidatePool, proto, maxAutoProbeCandidates)
+			if len(cands) == 0 {
+				results[i] = probeOne(ctx, proto, derived[proto], defaultProbeModel(proto))
+				return nil
+			}
+			var first ProtocolProbeItem
+			for idx, cand := range cands {
+				if idx > 0 && ctx.Err() != nil {
+					break
+				}
+				item := probeOne(ctx, proto, derived[proto], cand)
+				if idx == 0 {
+					first = item
+				}
+				if item.OK {
+					results[i] = item
+					return nil
+				}
+				if !isModelMismatchProbeFailure(item) {
+					results[i] = item
+					return nil
+				}
+			}
+			results[i] = first
 			return nil
 		})
 	}
@@ -1059,6 +1092,17 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		}
 		_ = meg.Wait()
 		out.ModelMatrix = matrix
+		for pi := range order {
+			if out.Results[pi].OK {
+				continue
+			}
+			for _, row := range matrix {
+				if pi < len(row.Results) && row.Results[pi].OK {
+					out.Results[pi] = row.Results[pi]
+					break
+				}
+			}
+		}
 	}
 
 	out.ContactedHosts = recorder.list()
@@ -1066,33 +1110,181 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 	return out
 }
 
-func pickProbeModel(models []modelgateway.UpstreamModel) string {
-	skip := []string{"embed", "whisper", "tts", "dall-e", "moderation", "rerank", "audio", "speech", "image", "video", "transcribe"}
-	prefer := []string{"mini", "flash", "haiku", "nano", "lite", "fast", "small"}
-	var firstUsable string
-	for _, m := range models {
-		id := strings.ToLower(m.ID)
-		isSkip := false
-		for _, s := range skip {
-			if strings.Contains(id, s) {
-				isSkip = true
-				break
-			}
-		}
-		if isSkip {
+const maxAutoProbeCandidates = 4
+
+func defaultProbeModel(proto wire.Protocol) string {
+	if proto == wire.Anthropic {
+		return "claude-3-5-haiku-latest"
+	}
+	return "gpt-4o-mini"
+}
+
+// isModelMismatchProbeFailure reports whether a probe failure could be caused by an aggregator
+// rejecting a specific model on this protocol (400/404/422), rather than auth, rate limit, or connectivity.
+func isModelMismatchProbeFailure(item ProtocolProbeItem) bool {
+	if item.OK || item.StatusCode == nil {
+		return false
+	}
+	switch *item.StatusCode {
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
+		return true
+	default:
+		return false
+	}
+}
+
+// pickProbeCandidates selects up to limit chat-capable candidate model IDs tailored for proto,
+// prioritizing upstream-declared protocol support, protocol-native families, cheap/fast tiers,
+// and diverse model families so fallback probes cover different backends on multi-model aggregators.
+func pickProbeCandidates(models []modelgateway.UpstreamModel, proto wire.Protocol, limit int) []string {
+	if len(models) == 0 || limit <= 0 {
+		return nil
+	}
+	type ranked struct {
+		id         string
+		family     string
+		protoMatch int // 0=explicitly declared, 1=unknown, 2=explicitly excluded
+		nativeRank int // 0=native for proto, 1=other
+		cheapRank  int // 0=fast/small tier, 1=standard
+		order      int
+	}
+	var usable []ranked
+	for idx, m := range models {
+		id := strings.TrimSpace(m.ID)
+		if id == "" || isNonChatProbeModel(id) {
 			continue
 		}
-		if firstUsable == "" {
-			firstUsable = m.ID
-		}
-		for _, p := range prefer {
-			if strings.Contains(id, p) {
-				return m.ID
+		protoMatch := 1
+		if len(m.SupportedProtocols) > 0 {
+			if slices.Contains(m.SupportedProtocols, proto) {
+				protoMatch = 0
+			} else {
+				protoMatch = 2
 			}
 		}
+		nativeRank := 1
+		if isNativeModelForProto(id, proto) {
+			nativeRank = 0
+		}
+		cheapRank := 1
+		if isCheapTierModel(id) {
+			cheapRank = 0
+		}
+		usable = append(usable, ranked{
+			id:         id,
+			family:     probeModelFamily(id),
+			protoMatch: protoMatch,
+			nativeRank: nativeRank,
+			cheapRank:  cheapRank,
+			order:      idx,
+		})
 	}
-	if firstUsable != "" {
-		return firstUsable
+	if len(usable) == 0 {
+		if id := strings.TrimSpace(models[0].ID); id != "" {
+			return []string{id}
+		}
+		return nil
 	}
-	return models[0].ID
+	slices.SortStableFunc(usable, func(a, b ranked) int {
+		if a.protoMatch != b.protoMatch {
+			return a.protoMatch - b.protoMatch
+		}
+		if a.nativeRank != b.nativeRank {
+			return a.nativeRank - b.nativeRank
+		}
+		if a.cheapRank != b.cheapRank {
+			return a.cheapRank - b.cheapRank
+		}
+		return a.order - b.order
+	})
+
+	// Spread picks across distinct model families first so a single family lacking a protocol
+	// (e.g. minimax on /v1/responses) immediately falls back to another family (e.g. deepseek/glm/qwen).
+	out := make([]string, 0, min(limit, len(usable)))
+	picked := make(map[string]bool, limit)
+	seenFam := make(map[string]bool, limit)
+	for _, r := range usable {
+		if r.protoMatch == 2 && len(out) > 0 {
+			break
+		}
+		if seenFam[r.family] {
+			continue
+		}
+		seenFam[r.family] = true
+		picked[r.id] = true
+		out = append(out, r.id)
+		if len(out) >= limit {
+			return out
+		}
+	}
+	for _, r := range usable {
+		if picked[r.id] {
+			continue
+		}
+		if r.protoMatch == 2 && len(out) > 0 {
+			break
+		}
+		picked[r.id] = true
+		out = append(out, r.id)
+		if len(out) >= limit {
+			return out
+		}
+	}
+	return out
+}
+
+func isNonChatProbeModel(id string) bool {
+	low := strings.ToLower(id)
+	skip := []string{"embed", "whisper", "tts", "dall-e", "moderation", "rerank", "audio", "speech", "image", "video", "transcribe", "-jev", "jev-", "systemone"}
+	for _, s := range skip {
+		if strings.Contains(low, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNativeModelForProto(id string, proto wire.Protocol) bool {
+	low := strings.ToLower(id)
+	if i := strings.LastIndex(low, "/"); i >= 0 {
+		low = low[i+1:]
+	}
+	switch proto {
+	case wire.Anthropic:
+		return strings.HasPrefix(low, "claude")
+	case wire.Responses:
+		return strings.HasPrefix(low, "gpt-") || strings.HasPrefix(low, "o1") ||
+			strings.HasPrefix(low, "o3") || strings.HasPrefix(low, "o4") ||
+			strings.HasPrefix(low, "codex") || strings.HasPrefix(low, "chatgpt")
+	case wire.Chat:
+		return !strings.HasPrefix(low, "claude")
+	default:
+		return false
+	}
+}
+
+// isCheapTierModel matches small/fast tier tokens on delimiter boundaries (avoiding false positives like "minimax" matching "mini").
+func isCheapTierModel(id string) bool {
+	low := strings.ToLower(id)
+	tokens := strings.FieldsFunc(low, func(r rune) bool {
+		return r == '-' || r == '_' || r == '/' || r == '.' || r == ':' || r == ' '
+	})
+	for _, tok := range tokens {
+		switch tok {
+		case "mini", "flash", "flashx", "haiku", "nano", "lite", "fast", "small", "turbo":
+			return true
+		}
+	}
+	return false
+}
+
+func probeModelFamily(id string) string {
+	low := strings.ToLower(strings.TrimSpace(id))
+	if i := strings.LastIndex(low, "/"); i >= 0 {
+		low = low[i+1:]
+	}
+	if i := strings.IndexAny(low, "-_.:"); i > 0 {
+		return low[:i]
+	}
+	return low
 }

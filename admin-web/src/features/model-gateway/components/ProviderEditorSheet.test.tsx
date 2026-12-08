@@ -57,6 +57,7 @@ function setup(initial: GatewayProvider | null = null) {
         ok: true,
         status_code: 200,
         latency_ms: 902,
+        model: "deepseek-v4.1-flash-1017",
       },
       {
         protocol: "responses",
@@ -65,6 +66,7 @@ function setup(initial: GatewayProvider | null = null) {
         ok: true,
         status_code: 200,
         latency_ms: 907,
+        model: "GLM-5.3-Flash",
       },
       {
         protocol: "anthropic",
@@ -73,6 +75,7 @@ function setup(initial: GatewayProvider | null = null) {
         ok: true,
         status_code: 200,
         latency_ms: 899,
+        model: "deepseek-v4.1-flash-1017",
       },
     ],
   });
@@ -113,6 +116,7 @@ describe("ProviderEditorSheet", () => {
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
     expect(await screen.findByTestId("protocol-probe-results")).toBeVisible();
     expect(screen.getByText("902 毫秒")).toBeVisible();
+    expect(screen.getByText("GLM-5.3-Flash")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "使用检测结果" }));
 

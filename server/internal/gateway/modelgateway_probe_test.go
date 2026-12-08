@@ -510,3 +510,145 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 		}
 	}
 }
+
+func TestDetectProtocolsAggregatorPerProtocolModelFallback(t *testing.T) {
+	// Simulates a multi-model aggregator (like tokenrhythm.studio) where early models such as
+	// glm-5.1 and minimax-m2.7 support Chat + Anthropic only (rejecting /v1/responses with 400),
+	// while other models (deepseek-v4-flash / qwen3.7-flash) support /v1/responses.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[` +
+				`{"id":"glm-5.1"},` +
+				`{"id":"minimax-m2.7"},` +
+				`{"id":"minimax-m2.6-flash"},` +
+				`{"id":"qwen-image-2.0"},` +
+				`{"id":"deepseek-v4-flash-0731"},` +
+				`{"id":"qwen3.7-flash"}` +
+				`]}`))
+		case "/v1/chat/completions":
+			_, _ = w.Write([]byte(`{"id":"chatcmpl-1","choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]}`))
+		case "/v1/messages":
+			_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}]}`))
+		case "/v1/responses":
+			var body struct {
+				Model string `json:"model"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Model == "glm-5.1" || strings.HasPrefix(body.Model, "minimax") {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"model does not support responses"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","output":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	e := newProbeEnv(t)
+	e.proxy.ModelGateway.ProbeClient = upstream.Client()
+	e.proxy.ModelGateway.AllowLoopbackProbe = true
+	c := e.controlClient(t, ControlPlaneComponent)
+
+	// 1. Blank model: must not get stuck on minimax-* (which fails /v1/responses with 400);
+	// must fall back across families and detect all 3 protocols as OK.
+	det, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID: "tnt_x",
+		BaseURL:  upstream.URL + "/v1",
+		BaseAPI:  "chat",
+		APIKey:   "sk-tr-test",
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols aggregator: %v", err)
+	}
+	byProto := map[string]ProtocolProbeItem{}
+	for _, r := range det.Results {
+		byProto[r.Protocol] = r
+	}
+	for _, proto := range []string{"chat", "responses", "anthropic"} {
+		if !byProto[proto].OK {
+			t.Fatalf("expected %s to succeed via family-diverse fallback, got %+v", proto, byProto[proto])
+		}
+	}
+	if strings.HasPrefix(byProto["responses"].Model, "minimax") || byProto["responses"].Model == "glm-5.1" {
+		t.Fatalf("unexpected responses model %q", byProto["responses"].Model)
+	}
+
+	// 2. Explicitly pinned model: must respect caller's exact model without silent substitution.
+	detPinned, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID: "tnt_x",
+		BaseURL:  upstream.URL + "/v1",
+		BaseAPI:  "chat",
+		APIKey:   "sk-tr-test",
+		Model:    "minimax-m2.7",
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols pinned: %v", err)
+	}
+	for _, r := range detPinned.Results {
+		if r.Protocol == "responses" && (r.OK || r.Model != "minimax-m2.7") {
+			t.Fatalf("pinned model responses result = %+v, want failed minimax-m2.7", r)
+		}
+	}
+
+	// 3. PerModel matrix: promotes passing Responses row into summary results.
+	detMatrix, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID:            "tnt_x",
+		BaseURL:             upstream.URL + "/v1",
+		BaseAPI:             "chat",
+		APIKey:              "sk-tr-test",
+		Model:               "minimax-m2.7",
+		Models:              []string{"minimax-m2.7", "deepseek-v4-flash-0731"},
+		PerModel:            true,
+		FetchModelsDisabled: true,
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols per-model: %v", err)
+	}
+	var respSummary ProtocolProbeItem
+	for _, r := range detMatrix.Results {
+		if r.Protocol == "responses" {
+			respSummary = r
+		}
+	}
+	if !respSummary.OK || respSummary.Model != "deepseek-v4-flash-0731" {
+		t.Fatalf("expected per-model summary to promote passing responses row, got %+v", respSummary)
+	}
+}
+
+func TestPickProbeCandidatesAvoidsMinimaxSubstringAndSpreadsFamilies(t *testing.T) {
+	models := []modelgateway.UpstreamModel{
+		{ID: "glm-5.1"},
+		{ID: "minimax-m2.7"},
+		{ID: "minimax-m2.6-flash"},
+		{ID: "qwen-image-2.0"},
+		{ID: "NeoHorse-Jev-4B"},
+		{ID: "deepseek-v4-flash-0731"},
+		{ID: "qwen3.7-flash"},
+		{ID: "glm-5.3-flash"},
+	}
+	if isCheapTierModel("minimax-m2.7") {
+		t.Fatal("minimax-m2.7 must not match cheap tier token 'mini'")
+	}
+	if !isCheapTierModel("gpt-5-mini") || !isCheapTierModel("glm-5.3-flash") {
+		t.Fatal("gpt-5-mini and glm-5.3-flash must match cheap tier")
+	}
+	cands := pickProbeCandidates(models, wire.Responses, 4)
+	if len(cands) != 4 {
+		t.Fatalf("expected 4 candidates, got %v", cands)
+	}
+	if cands[0] == "minimax-m2.7" {
+		t.Fatalf("minimax-m2.7 should not be picked ahead of flash models: %v", cands)
+	}
+	seenFam := map[string]bool{}
+	for _, id := range cands {
+		fam := probeModelFamily(id)
+		if seenFam[fam] {
+			t.Fatalf("expected diverse families in top 4 candidates, got %v", cands)
+		}
+		seenFam[fam] = true
+	}
+}

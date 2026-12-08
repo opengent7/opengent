@@ -144,9 +144,10 @@ const MaxUpstreamModels = 500
 
 // UpstreamModel 仅含白名单公开元数据，丢弃 owned_by、价格与供应商扩展字段。
 type UpstreamModel struct {
-	ID            string `json:"id"`
-	DisplayName   string `json:"display_name,omitempty"`
-	ContextTokens *int64 `json:"context_tokens,omitempty"`
+	ID                 string          `json:"id"`
+	DisplayName        string          `json:"display_name,omitempty"`
+	ContextTokens      *int64          `json:"context_tokens,omitempty"`
+	SupportedProtocols []wire.Protocol `json:"supported_protocols,omitempty"`
 }
 
 type ModelsPlugin interface {

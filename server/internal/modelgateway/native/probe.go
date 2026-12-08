@@ -1,6 +1,8 @@
 package native
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
 // Never copies upstream error bodies; LatencyMS is populated only when OK is true.
@@ -26,9 +29,31 @@ type ProtocolProbeResult struct {
 	Model            string
 }
 
-// Minimal max_tokens=1 probe; on 404/405 retries adding/stripping /v1 once into SuggestedBaseURL.
+type probeBodyOpts struct {
+	stream              bool
+	maxCompletionTokens bool
+	responsesStringIn   bool
+}
+
+type probeRetryHints struct {
+	wantMaxCompletionTokens bool
+	wantStringInput         bool
+	wantStream              bool
+}
+
+func detectProbeRetryHints(raw []byte) probeRetryHints {
+	return probeRetryHints{
+		wantMaxCompletionTokens: wantsMaxCompletionTokens(raw),
+		wantStringInput:         wantsStringInput(raw),
+		wantStream:              isStreamRequiredError(raw),
+	}
+}
+
+// Minimal probe; retries sibling /v1 on 404/405 and bounded protocol compat variants
+// (max_completion_tokens on reasoning Chat models, stream:true on stream-only endpoints,
+// string input fallback on legacy Responses relays) without ever echoing error bodies.
 func (p *Plugin) ProbeProtocol(ctx context.Context, up modelgateway.Upstream, model string) ProtocolProbeResult {
-	res := p.probeOnce(ctx, up, model)
+	res := p.probeCompat(ctx, up, model)
 	if res.OK || (res.StatusCode != http.StatusNotFound && res.StatusCode != http.StatusMethodNotAllowed) {
 		return res
 	}
@@ -38,14 +63,47 @@ func (p *Plugin) ProbeProtocol(ctx context.Context, up modelgateway.Upstream, mo
 	}
 	altUp := up
 	altUp.BaseURL = alt
-	altRes := p.probeOnce(ctx, altUp, model)
+	altRes := p.probeCompat(ctx, altUp, model)
 	if altRes.OK {
 		return altRes
 	}
 	return res
 }
 
-func (p *Plugin) probeOnce(ctx context.Context, up modelgateway.Upstream, model string) ProtocolProbeResult {
+func (p *Plugin) probeCompat(ctx context.Context, up modelgateway.Upstream, model string) ProtocolProbeResult {
+	opts := probeBodyOpts{}
+	res, hints := p.probeOnce(ctx, up, model, opts)
+	if res.OK {
+		return res
+	}
+	if res.StatusCode != http.StatusBadRequest && res.StatusCode != http.StatusUnprocessableEntity {
+		return res
+	}
+	// Retry once with max_completion_tokens for OpenAI/Azure reasoning models on Chat.
+	if up.Protocol == wire.Chat && hints.wantMaxCompletionTokens {
+		opts.maxCompletionTokens = true
+		res, hints = p.probeOnce(ctx, up, model, opts)
+		if res.OK {
+			return res
+		}
+	}
+	// Retry once with plain string input if a legacy Responses relay rejects item-array input.
+	if up.Protocol == wire.Responses && !opts.responsesStringIn && hints.wantStringInput {
+		opts.responsesStringIn = true
+		res, hints = p.probeOnce(ctx, up, model, opts)
+		if res.OK {
+			return res
+		}
+	}
+	// Retry once with stream:true for stream-only endpoints (e.g. Codex / CRS / Sub2API Responses relays).
+	if !opts.stream && (res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity) && hints.wantStream {
+		opts.stream = true
+		res, _ = p.probeOnce(ctx, up, model, opts)
+	}
+	return res
+}
+
+func (p *Plugin) probeOnce(ctx context.Context, up modelgateway.Upstream, model string, opts probeBodyOpts) (ProtocolProbeResult, probeRetryHints) {
 	out := ProtocolProbeResult{
 		Protocol: up.Protocol,
 		Model:    model,
@@ -55,39 +113,71 @@ func (p *Plugin) probeOnce(ctx context.Context, up modelgateway.Upstream, model 
 	}
 	if up.BaseURL == nil {
 		out.ErrorClass = "no_address"
-		return out
+		return out, probeRetryHints{}
 	}
 	if up.Credential.Value == "" {
 		out.ErrorClass = "no_credential"
-		return out
+		return out, probeRetryHints{}
 	}
 	if model == "" {
 		out.ErrorClass = "bad_request"
-		return out
+		return out, probeRetryHints{}
 	}
-	body, err := minimalProbeBody(up.Protocol, model)
+	body, err := minimalProbeBody(up.Protocol, model, opts)
 	if err != nil {
 		out.ErrorClass = "unsupported"
-		return out
+		return out, probeRetryHints{}
 	}
 	start := p.clock.Now()
-	resp, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), "", nil, nil, body, false)
+	resp, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), "", nil, nil, body, opts.stream)
 	if err != nil {
 		out.ErrorClass = probeErrorClass(ctx, err)
-		return out
+		return out, probeRetryHints{}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	out.StatusCode = resp.StatusCode
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-	defer clear(raw)
 	if resp.StatusCode >= http.StatusBadRequest {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		defer clear(raw)
+		hints := detectProbeRetryHints(raw)
 		ce := classifyBodyError(resp.StatusCode, raw, resp.Header.Get("Retry-After"), p.clock)
 		out.ErrorClass = string(ce.Class)
-		return out
+		return out, hints
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBody))
 		out.ErrorClass = string(modelgateway.ErrorUpstreamHTTP)
-		return out
+		return out, probeRetryHints{}
+	}
+	if opts.stream && wire.IsEventStreamContentType(resp.Header.Get("Content-Type")) {
+		ok, errClass, errStatus := validateProtocolSSE(up.Protocol, resp.Body, resp.Header.Get("Retry-After"), p.clock)
+		if !ok {
+			if errStatus >= http.StatusBadRequest {
+				out.StatusCode = errStatus
+			}
+			out.ErrorClass = errClass
+			return out, probeRetryHints{}
+		}
+		out.OK = true
+		out.SuggestedBaseURL = out.BaseURL
+		out.LatencyMS = max(p.clock.Now().Sub(start).Milliseconds(), 0)
+		return out, probeRetryHints{}
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	defer clear(raw)
+	if opts.stream && bytes.Contains(raw, []byte("data:")) {
+		ok, errClass, errStatus := validateProtocolSSE(up.Protocol, bytes.NewReader(raw), resp.Header.Get("Retry-After"), p.clock)
+		if !ok {
+			if errStatus >= http.StatusBadRequest {
+				out.StatusCode = errStatus
+			}
+			out.ErrorClass = errClass
+			return out, probeRetryHints{}
+		}
+		out.OK = true
+		out.SuggestedBaseURL = out.BaseURL
+		out.LatencyMS = max(p.clock.Now().Sub(start).Milliseconds(), 0)
+		return out, probeRetryHints{}
 	}
 	// Reject HTML or pseudo-200 error pages (e.g. a marketing/gateway page answering 200 to POST).
 	if pe := pseudo200JSONError(raw, resp.Header.Get("Retry-After"), p.clock); pe != nil {
@@ -95,16 +185,16 @@ func (p *Plugin) probeOnce(ctx context.Context, up modelgateway.Upstream, model 
 			out.StatusCode = pe.StatusCode
 		}
 		out.ErrorClass = string(pe.Class)
-		return out
+		return out, probeRetryHints{}
 	}
 	if !looksLikeProtocolReply(up.Protocol, raw) {
 		out.ErrorClass = string(modelgateway.ErrorUpstreamHTTP)
-		return out
+		return out, probeRetryHints{}
 	}
 	out.OK = true
 	out.SuggestedBaseURL = out.BaseURL
 	out.LatencyMS = max(p.clock.Now().Sub(start).Milliseconds(), 0)
-	return out
+	return out, probeRetryHints{}
 }
 
 func probeErrorClass(ctx context.Context, err error) string {
@@ -118,32 +208,142 @@ func probeErrorClass(ctx context.Context, err error) string {
 	return string(c)
 }
 
-func minimalProbeBody(proto wire.Protocol, model string) ([]byte, error) {
+func minimalProbeBody(proto wire.Protocol, model string, opts probeBodyOpts) ([]byte, error) {
 	switch proto {
 	case wire.Chat:
-		return json.Marshal(map[string]any{
-			"model":      model,
-			"max_tokens": 1,
-			"stream":     false,
-			"messages":   []map[string]string{{"role": "user", "content": "hi"}},
-		})
+		m := map[string]any{
+			"model":    model,
+			"stream":   opts.stream,
+			"messages": []map[string]string{{"role": "user", "content": "hi"}},
+		}
+		if opts.maxCompletionTokens {
+			m["max_completion_tokens"] = 16
+		} else {
+			m["max_tokens"] = 16
+		}
+		return json.Marshal(m)
 	case wire.Responses:
+		var input any = []map[string]any{
+			{
+				"type":    "message",
+				"role":    "user",
+				"content": []map[string]string{{"type": "input_text", "text": "hi"}},
+			},
+		}
+		if opts.responsesStringIn {
+			input = "hi"
+		}
 		return json.Marshal(map[string]any{
 			"model":             model,
 			"max_output_tokens": 16,
-			"stream":            false,
-			"input":             "hi",
+			"stream":            opts.stream,
+			"input":             input,
 		})
 	case wire.Anthropic:
 		return json.Marshal(map[string]any{
 			"model":      model,
-			"max_tokens": 1,
-			"stream":     false,
+			"max_tokens": 16,
+			"stream":     opts.stream,
 			"messages":   []map[string]string{{"role": "user", "content": "hi"}},
 		})
 	default:
 		return nil, modelgateway.ErrUnsupported
 	}
+}
+
+func wantsMaxCompletionTokens(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	low := strings.ToLower(string(raw))
+	return strings.Contains(low, "max_completion_tokens")
+}
+
+func isStreamRequiredError(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	low := strings.ToLower(string(raw))
+	if strings.Contains(low, "stream") &&
+		(strings.Contains(low, "must be") || strings.Contains(low, "set to true") ||
+			strings.Contains(low, "required") || strings.Contains(low, "only") ||
+			strings.Contains(low, "true")) {
+		return true
+	}
+	return strings.Contains(low, "仅支持流式") || strings.Contains(low, "必须开启流式") || strings.Contains(low, "需要流式")
+}
+
+func wantsStringInput(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	low := strings.ToLower(string(raw))
+	return strings.Contains(low, "input") && (strings.Contains(low, "string") || strings.Contains(low, "unmarshal"))
+}
+
+// validateProtocolSSE inspects streamed SSE events up to the first valid content/completion event
+// (or stream-level error), never echoing upstream error text.
+func validateProtocolSSE(proto wire.Protocol, r io.Reader, retryAfter string, clk clock.Clock) (ok bool, errClass string, errStatus int) {
+	sc := bufio.NewScanner(io.LimitReader(r, 256<<10))
+	sc.Buffer(make([]byte, 0, 16*1024), 256<<10)
+	sawResponseCreated := false
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		data, hasData := strings.CutPrefix(line, "data:")
+		if !hasData {
+			continue
+		}
+		data = strings.TrimSpace(data)
+		if data == "" || data == "[DONE]" {
+			continue
+		}
+		if pe := pseudo200JSONError([]byte(data), retryAfter, clk); pe != nil {
+			return false, string(pe.Class), pe.StatusCode
+		}
+		var ev struct {
+			Type     string          `json:"type"`
+			Object   string          `json:"object"`
+			Choices  json.RawMessage `json:"choices"`
+			Response struct {
+				Error json.RawMessage `json:"error"`
+			} `json:"response"`
+		}
+		if json.Unmarshal([]byte(data), &ev) != nil {
+			continue
+		}
+		if ev.Type == "error" || ev.Type == "response.failed" {
+			ce := classifyBodyError(http.StatusBadRequest, []byte(data), retryAfter, clk)
+			return false, string(ce.Class), ce.StatusCode
+		}
+		if len(bytes.TrimSpace(ev.Response.Error)) > 0 && string(bytes.TrimSpace(ev.Response.Error)) != "null" {
+			ce := classifyBodyError(http.StatusBadRequest, ev.Response.Error, retryAfter, clk)
+			return false, string(ce.Class), ce.StatusCode
+		}
+		switch proto {
+		case wire.Chat:
+			if ev.Object == "chat.completion.chunk" || len(bytes.TrimSpace(ev.Choices)) > 0 {
+				return true, "", 0
+			}
+		case wire.Responses:
+			if ev.Type == "response.created" {
+				sawResponseCreated = true
+				continue
+			}
+			if ev.Type == "response.output_item.added" || ev.Type == "response.output_item.done" ||
+				ev.Type == "response.completed" ||
+				(strings.HasPrefix(ev.Type, "response.") && strings.HasSuffix(ev.Type, ".delta")) {
+				return true, "", 0
+			}
+		case wire.Anthropic:
+			if ev.Type == "message_start" || ev.Type == "content_block_start" || ev.Type == "content_block_delta" || ev.Type == "message_delta" {
+				return true, "", 0
+			}
+		}
+	}
+	if sawResponseCreated && sc.Err() == nil {
+		return true, "", 0
+	}
+	return false, string(modelgateway.ErrorUpstreamHTTP), 0
 }
 
 func looksLikeProtocolReply(proto wire.Protocol, raw []byte) bool {

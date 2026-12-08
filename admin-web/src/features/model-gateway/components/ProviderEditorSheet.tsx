@@ -882,8 +882,8 @@ function NativeProviderEditor({
 
   const detectMutation = useMutation({
     mutationFn: ({ perModel }: { perModel: boolean; sig: string; epoch: number }) => {
-      const fallbackProbeModel = !fetchModels
-        ? (selectedModels[0]?.id ?? presetModels[0]?.id)
+      const fallbackModels = !fetchModels
+        ? (selectedModels.length > 0 ? selectedModels : presetModels).slice(0, 12).map((m) => m.id)
         : undefined;
       const probeTarget = resolveProbeTarget(
         baseApi,
@@ -913,8 +913,12 @@ function NativeProviderEditor({
           models_url: probeUrlField(modelsUrl, initial?.models_url),
           api_key: !editing && firstDraftKey ? firstDraftKey : undefined,
           auth_header: authHeader || undefined,
-          model: probeModel.trim() || fallbackProbeModel || undefined,
-          models: perModel ? selectedModels.slice(0, 12).map((m) => m.id) : undefined,
+          model: probeModel.trim() || undefined,
+          models: perModel
+            ? selectedModels.slice(0, 12).map((m) => m.id)
+            : !probeModel.trim() && fallbackModels && fallbackModels.length > 0
+              ? fallbackModels
+              : undefined,
           per_model: perModel || undefined,
           fetch_models: fetchModels,
         },
@@ -1998,7 +2002,7 @@ function NativeProviderEditor({
                           key={r.protocol}
                           className="flex flex-wrap items-center justify-between gap-2 text-xs"
                         >
-                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
                             <span className="w-20 shrink-0 font-medium text-muted-foreground">
                               {r.protocol === "chat"
                                 ? "OpenAI"
@@ -2009,6 +2013,14 @@ function NativeProviderEditor({
                             <span className="truncate font-mono text-foreground">
                               {r.suggested_base_url || r.base_url || "—"}
                             </span>
+                            {r.model ? (
+                              <span
+                                className="truncate font-mono text-muted-foreground"
+                                title={r.model}
+                              >
+                                {r.model}
+                              </span>
+                            ) : null}
                           </div>
                           {r.ok ? (
                             <Badge
