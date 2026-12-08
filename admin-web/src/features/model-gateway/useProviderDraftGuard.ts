@@ -26,9 +26,10 @@ export function useProviderDraftGuard() {
 
   const getEpoch = () => contextEpochRef.current;
 
-  const setEpoch = (nextEpoch = contextEpochRef.current + 1) => {
-    contextEpochRef.current = nextEpoch;
-    return nextEpoch;
+  const setEpoch = (nextEpoch?: number) => {
+    const resolved = nextEpoch ?? contextEpochRef.current + 1;
+    contextEpochRef.current = resolved;
+    return resolved;
   };
 
   const isEpochCurrent = (epoch: number) => isCurrentAsyncEpoch(epoch, contextEpochRef.current);

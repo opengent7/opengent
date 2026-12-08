@@ -7,10 +7,12 @@ import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import type { GatewayPolicy } from "~/features/model-gateway/api";
 import { PoliciesPage } from "~/features/model-gateway/components/PoliciesPage";
+import { Route as PoliciesRoute } from "~/routes/_app/t/$tenantSlug/config/model-gateway-policies";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn() }));
 
-vi.mock("@tanstack/react-router", () => ({
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
   useNavigate: () => vi.fn(),
 }));
@@ -327,5 +329,40 @@ describe("PoliciesPage", () => {
     );
     expect(screen.queryByRole("tab", { name: "PII 脱敏" })).toBeNull();
     expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
+  });
+
+  it("normalizes ?tab=pii back to rules via route beforeLoad for read-only auditors while keeping cursor", () => {
+    const beforeLoad = PoliciesRoute.options.beforeLoad!;
+    let caught: unknown = null;
+    try {
+      beforeLoad({
+        context: { access: AUDITOR },
+        search: { tab: "pii", cursor: "cur_1" },
+      } as never);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toMatchObject({
+      options: {
+        to: "/t/$tenantSlug/config/model-gateway-policies",
+        params: { tenantSlug: "acme" },
+        search: { tab: "rules", cursor: "cur_1" },
+        replace: true,
+      },
+    });
+
+    // No redirect loop when auditor is already on rules, and admins stay on pii.
+    expect(() =>
+      beforeLoad({
+        context: { access: AUDITOR },
+        search: { tab: "rules", cursor: "cur_1" },
+      } as never),
+    ).not.toThrow();
+    expect(() =>
+      beforeLoad({
+        context: { access: ADMIN },
+        search: { tab: "pii", cursor: "cur_1" },
+      } as never),
+    ).not.toThrow();
   });
 });

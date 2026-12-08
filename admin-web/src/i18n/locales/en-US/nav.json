@@ -97,5 +97,11 @@
     "modelVirtualKeys": "Model gateway endpoints, ready-to-copy client snippets and model API keys issued by members and service accounts.",
     "secrets": "Tenant-level secrets referenced as environment variables or tmpfs files by skills, MCP servers and instances."
   },
+  "commandKeywords": {
+    "modelGatewayHealth": "health diagnostics cooldown circuit breaker status",
+    "modelGatewayPii": "pii masking redaction privacy sensitive terms",
+    "modelGatewayPlugins": "plugins external connectors",
+    "platformModelGatewayPlugins": "plugins model gateway external connectors"
+  },
   "sectionTabs": "Section pages"
 }

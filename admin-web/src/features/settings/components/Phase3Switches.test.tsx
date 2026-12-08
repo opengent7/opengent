@@ -103,6 +103,12 @@ it("preserves model_gateway_pii_masking on save and guards unsaved changes befor
   await user.click(screen.getByRole("button", { name: "取消" }));
   expect(onOpenPii).toHaveBeenCalledTimes(1);
 
+  // Confirming "Discard & continue" proceeds to PII masking.
+  await user.click(manageBtn);
+  await screen.findByRole("alertdialog");
+  await user.click(screen.getByRole("button", { name: "放弃并前往" }));
+  expect(onOpenPii).toHaveBeenCalledTimes(2);
+
   // Saving other switches keeps model_gateway_pii_masking intact.
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>

@@ -86,6 +86,7 @@ export function CommandMenu() {
         ).map((item) => ({
           key: item.key,
           icon: item.icon,
+          keywordsKey: undefined as string | undefined,
           go: () => navigate({ to: item.to, params: { tenantSlug: access.tenant.slug } }),
         })),
         ...visibleCommandAliases(
@@ -94,6 +95,7 @@ export function CommandMenu() {
         ).map((item) => ({
           key: item.key,
           icon: item.icon,
+          keywordsKey: item.keywordsKey,
           go: () =>
             navigate({
               to: item.to,
@@ -109,11 +111,13 @@ export function CommandMenu() {
         ...navLeaves(PLATFORM_NAV).map((item) => ({
           key: item.key,
           icon: item.icon,
+          keywordsKey: undefined as string | undefined,
           go: () => navigate({ to: item.to }),
         })),
         ...PLATFORM_COMMAND_ALIASES.map((item) => ({
           key: item.key,
           icon: item.icon,
+          keywordsKey: item.keywordsKey,
           go: () => navigate({ to: item.to, search: item.search as never }),
         })),
       ]
@@ -135,7 +139,7 @@ export function CommandMenu() {
               {pages.map((p) => (
                 <CommandItem
                   key={p.key}
-                  value={`page ${t(`nav:items.${p.key}` as never)}`}
+                  value={`page ${t(`nav:items.${p.key}` as never)}${p.keywordsKey ? ` ${t(`nav:commandKeywords.${p.keywordsKey}` as never)}` : ""}`}
                   onSelect={() => run(p.go)}
                 >
                   <p.icon />

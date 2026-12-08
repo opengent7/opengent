@@ -1,0 +1,176 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { useProviderAccounts } from "~/features/model-gateway/useProviderAccounts";
+import { useProviderAdvancedSettings } from "~/features/model-gateway/useProviderAdvancedSettings";
+import { useProviderDraftGuard } from "~/features/model-gateway/useProviderDraftGuard";
+import { useProviderModels } from "~/features/model-gateway/useProviderModels";
+
+afterEach(() => vi.restoreAllMocks());
+
+function createWrapper() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  };
+}
+
+describe("useProviderDraftGuard", () => {
+  it("tracks async epochs and clears draft keys when URL origin changes on blur", () => {
+    const { result } = renderHook(() => useProviderDraftGuard());
+    expect(result.current.getEpoch()).toBe(0);
+    expect(result.current.isEpochCurrent(0)).toBe(true);
+
+    const next = result.current.setEpoch();
+    expect(next).toBe(1);
+    expect(result.current.isEpochCurrent(0)).toBe(false);
+    expect(result.current.isEpochCurrent(1)).toBe(true);
+
+    const initialUrls = {
+      chat: "https://api.openai.com/v1",
+      responses: "",
+      anthropic: "",
+      models: "",
+    };
+    result.current.bindKeyDestinationsIfUnbound(false, initialUrls, null, null, undefined);
+
+    const clearDraftKeysUi = vi.fn();
+    result.current.handleUrlInputBlur(
+      {
+        editing: false,
+        baseApi: "chat",
+        urls: { ...initialUrls, chat: "https://evil.example.com/v1" },
+        selectedPresetId: null,
+        selectedRegionId: null,
+        upstreamProvider: undefined,
+        hasDraftKey: true,
+        keyBinding: result.current.getKeyBinding(),
+        contextEpoch: result.current.getEpoch(),
+      },
+      clearDraftKeysUi,
+    );
+    expect(clearDraftKeysUi).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useProviderAccounts", () => {
+  it("splits bulk pasted keys into draft rows and builds validated create payloads", () => {
+    const onBind = vi.fn();
+    const onCleared = vi.fn();
+    const { result } = renderHook(
+      () =>
+        useProviderAccounts({
+          tenant: "acme",
+          initial: null,
+          editing: false,
+          onBindDraftKeyDestinations: onBind,
+          onAllDraftKeysCleared: onCleared,
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.onDraftKeyChange("k1", "sk-alpha-111111\nsk-beta-222222");
+    });
+    expect(onBind).toHaveBeenCalledTimes(1);
+    expect(result.current.draftAccounts).toHaveLength(2);
+    expect(result.current.firstDraftKey).toBe("sk-alpha-111111");
+    expect(result.current.buildCreateAccountsPayload()).toEqual([
+      {
+        auth_kind: "api_key",
+        account_label: "Key 1",
+        api_key: "sk-alpha-111111",
+        status: "active",
+        limits: undefined,
+      },
+      {
+        auth_kind: "api_key",
+        account_label: "Key 2",
+        api_key: "sk-beta-222222",
+        status: "active",
+        limits: undefined,
+      },
+    ]);
+
+    act(() => {
+      result.current.clearDraftKeysUi();
+    });
+    expect(result.current.hasDraftKey).toBe(false);
+  });
+});
+
+describe("useProviderModels", () => {
+  it("adds manual models, applies preset models, and filters by tab and query", () => {
+    const { result } = renderHook(
+      () =>
+        useProviderModels({
+          tenant: "acme",
+          initial: null,
+          editing: false,
+          initialFetchModels: true,
+          defaultAutoPublishRoutes: false,
+          baseApi: "chat",
+          currentDraftUrls: () => ({
+            chat: "https://api.openai.com/v1",
+            responses: "",
+            anthropic: "",
+            models: "",
+          }),
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.applyPresetSelection(["gpt-6", "o4-mini"], ["chat"], ["chat"], true);
+      result.current.onManualModelInputChange("custom-coder");
+    });
+    act(() => {
+      result.current.onAddManualModel();
+    });
+
+    expect(result.current.mergedModels.map((m) => m.id)).toEqual([
+      "gpt-6",
+      "o4-mini",
+      "custom-coder",
+    ]);
+    expect(result.current.selectedModels.map((m) => m.id)).toEqual(["custom-coder"]);
+
+    act(() => {
+      result.current.onModelFilterChange("coder");
+    });
+    expect(result.current.familyGroups.flatMap((g) => g.items.map((m) => m.id))).toEqual([
+      "custom-coder",
+    ]);
+  });
+});
+
+describe("useProviderAdvancedSettings", () => {
+  it("initializes from duplicate template and updates advanced flags", () => {
+    const { result } = renderHook(() =>
+      useProviderAdvancedSettings({
+        initial: null,
+        duplicateFrom: {
+          authHeader: "x-api-key",
+          allowedProjectIds: ["prj_1"],
+          effortRounding: "up",
+        },
+      }),
+    );
+
+    expect(result.current.authHeader).toBe("x-api-key");
+    expect(result.current.allowedProjectIds).toEqual(["prj_1"]);
+    expect(result.current.effortRounding).toBe("up");
+    expect(result.current.showAdvanced).toBe(false);
+
+    act(() => {
+      result.current.onToggleAdvanced();
+      result.current.onCountFreeChange(true);
+    });
+    expect(result.current.showAdvanced).toBe(true);
+    expect(result.current.countFree).toBe(true);
+  });
+});

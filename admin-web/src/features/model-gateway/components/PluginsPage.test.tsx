@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import type { TenantPlugin } from "~/features/model-gateway/api";
-import { PluginsPage } from "~/features/model-gateway/components/PluginsPage";
+import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
+import { PluginList } from "~/features/model-gateway/components/PluginsPage";
 import { renderWithQueryClient } from "~/test/render";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn() }));
@@ -85,7 +86,7 @@ function plugin(over: Partial<TenantPlugin> & Pick<TenantPlugin, "plugin_key">):
 
 function setup(items: TenantPlugin[]) {
   const list = vi.spyOn(api.modelGatewayPlugins, "list").mockResolvedValue({ items } as never);
-  renderWithQueryClient(<PluginsPage tenant="acme" />);
+  renderWithQueryClient(<PluginList tenant="acme" />);
   return { list };
 }
 
@@ -171,7 +172,7 @@ it("renders the loading, empty and error states", async () => {
   const pending = vi
     .spyOn(api.modelGatewayPlugins, "list")
     .mockReturnValue(new Promise(() => {}) as never);
-  const { unmount } = renderWithQueryClient(<PluginsPage tenant="acme" />);
+  const { unmount } = renderWithQueryClient(<PluginList tenant="acme" />);
   expect(screen.getByTestId("plugins-loading")).toHaveAttribute("aria-busy", "true");
   unmount();
   pending.mockRestore();
@@ -182,14 +183,18 @@ it("renders the loading, empty and error states", async () => {
 
 it("shows an error when the catalog cannot be loaded", async () => {
   vi.spyOn(api.modelGatewayPlugins, "list").mockRejectedValue(new Error("boom"));
-  renderWithQueryClient(<PluginsPage tenant="acme" />);
+  renderWithQueryClient(<PluginList tenant="acme" />);
   expect(await screen.findByRole("alert")).toBeInTheDocument();
 });
 
 it("renders nothing for non-admins (gate)", () => {
   mocks.access.mockReturnValue(MEMBER);
   const list = vi.spyOn(api.modelGatewayPlugins, "list");
-  renderWithQueryClient(<PluginsPage tenant="acme" />);
+  renderWithQueryClient(
+    <ModelGatewayGate>
+      <PluginList tenant="acme" />
+    </ModelGatewayGate>,
+  );
   expect(screen.getByText("仅租户管理员可用")).toBeInTheDocument();
   expect(list).not.toHaveBeenCalled();
 });

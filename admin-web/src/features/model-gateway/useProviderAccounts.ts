@@ -27,11 +27,81 @@ export type ProviderDraftAccount = {
 
 const MAX_BULK_KEYS = 50;
 
+type PendingKeyAttempt = {
+  idempotencyKey: string;
+  label: string;
+  labelInput: string;
+  conc?: number;
+  rpm?: number;
+};
+
+async function runBulkAccountCreates(opts: {
+  providerId: string;
+  tenant: string;
+  keys: string[];
+  batchAttempts: Map<string, PendingKeyAttempt>;
+  pendingKeyAttempts: Map<string, PendingKeyAttempt>;
+  batchPrefixedKeys: Set<string>;
+  knownOccupiedLabels: Set<string>;
+  setNewAccKey: (val: string) => void;
+  invalidateAccounts: () => void;
+}) {
+  let created = 0;
+  let labelConflict = false;
+  try {
+    for (const [idx, key] of opts.keys.entries()) {
+      const attempt = opts.batchAttempts.get(key)!;
+      try {
+        await api.modelGateway.createAccount({
+          path: { provider: opts.providerId },
+          headers: { "Idempotency-Key": attempt.idempotencyKey },
+          body: {
+            auth_kind: "api_key",
+            account_label: attempt.label,
+            api_key: key,
+            status: "active",
+            limits:
+              attempt.conc !== undefined || attempt.rpm !== undefined
+                ? { max_concurrency: attempt.conc, max_rpm: attempt.rpm }
+                : undefined,
+          },
+        });
+      } catch (err) {
+        const details =
+          typeof err === "object" && err !== null && "details" in err
+            ? (err as { details?: Record<string, unknown> }).details
+            : undefined;
+        const isLabelConflict =
+          typeof err === "object" &&
+          err !== null &&
+          (("code" in err && (err as { code?: unknown }).code === "CONFLICT") ||
+            ("status" in err && (err as { status?: unknown }).status === 409)) &&
+          details?.field === "account_label";
+        if (isLabelConflict) {
+          // Release only on account_label 409; keep Idempotency-Key on pending 409 so retries replay instead of duplicating.
+          opts.knownOccupiedLabels.add(attempt.label.trim().toLowerCase());
+          opts.pendingKeyAttempts.delete(key);
+          labelConflict = true;
+        }
+        throw err;
+      }
+      opts.pendingKeyAttempts.delete(key);
+      opts.batchPrefixedKeys.delete(key);
+      created += 1;
+      // Remove committed key immediately; join remaining keys with "," because <input type="password"> strips newlines.
+      opts.setNewAccKey(opts.keys.slice(idx + 1).join(","));
+    }
+  } finally {
+    if (created > 0 || labelConflict) {
+      opts.invalidateAccounts();
+    }
+  }
+}
+
 type UseProviderAccountsOptions = {
   tenant: string;
   initial: GatewayProvider | null;
   editing: boolean;
-  onDraftKeyBeforeChange: () => void;
   onBindDraftKeyDestinations: () => void;
   onAllDraftKeysCleared: () => void;
 };
@@ -40,7 +110,6 @@ export function useProviderAccounts({
   tenant,
   initial,
   editing,
-  onDraftKeyBeforeChange,
   onBindDraftKeyDestinations,
   onAllDraftKeysCleared,
 }: UseProviderAccountsOptions) {
@@ -175,58 +244,21 @@ export function useProviderAccounts({
         });
       }
       const batchAttempts = new Map(pendingKeyAttemptsRef.current);
-      let created = 0;
-      let labelConflict = false;
-      try {
-        for (const [idx, key] of keys.entries()) {
-          const attempt = batchAttempts.get(key)!;
-          try {
-            await api.modelGateway.createAccount({
-              path: { provider: initial.id },
-              headers: { "Idempotency-Key": attempt.idempotencyKey },
-              body: {
-                auth_kind: "api_key",
-                account_label: attempt.label,
-                api_key: key,
-                status: "active",
-                limits:
-                  attempt.conc !== undefined || attempt.rpm !== undefined
-                    ? { max_concurrency: attempt.conc, max_rpm: attempt.rpm }
-                    : undefined,
-              },
-            });
-          } catch (err) {
-            const details =
-              typeof err === "object" && err !== null && "details" in err
-                ? (err as { details?: Record<string, unknown> }).details
-                : undefined;
-            const isLabelConflict =
-              typeof err === "object" &&
-              err !== null &&
-              (("code" in err && (err as { code?: unknown }).code === "CONFLICT") ||
-                ("status" in err && (err as { status?: unknown }).status === 409)) &&
-              details?.field === "account_label";
-            if (isLabelConflict) {
-              // Release only on account_label 409; keep Idempotency-Key on pending 409 so retries replay instead of duplicating.
-              knownOccupiedLabelsRef.current.add(attempt.label.trim().toLowerCase());
-              pendingKeyAttemptsRef.current.delete(key);
-              labelConflict = true;
-            }
-            throw err;
-          }
-          pendingKeyAttemptsRef.current.delete(key);
-          batchPrefixedKeysRef.current.delete(key);
-          created += 1;
-          // Remove committed key immediately; join remaining keys with "," because <input type="password"> strips newlines.
-          setNewAccKey(keys.slice(idx + 1).join(","));
-        }
-      } finally {
-        if (created > 0 || labelConflict) {
+      await runBulkAccountCreates({
+        providerId: initial.id,
+        tenant,
+        keys,
+        batchAttempts,
+        pendingKeyAttempts: pendingKeyAttemptsRef.current,
+        batchPrefixedKeys: batchPrefixedKeysRef.current,
+        knownOccupiedLabels: knownOccupiedLabelsRef.current,
+        setNewAccKey,
+        invalidateAccounts: () => {
           void queryClient.invalidateQueries({
             queryKey: modelGatewayKeys.accounts(tenant, initial.id),
           });
-        }
-      }
+        },
+      });
       return keys.length;
     },
     invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
@@ -328,7 +360,6 @@ export function useProviderAccounts({
   });
 
   const handleDraftKeyChange = (tempId: string, raw: string) => {
-    onDraftKeyBeforeChange();
     const keys = parseBulkApiKeys(raw);
     if (keys.length > 1) {
       onBindDraftKeyDestinations();
@@ -465,16 +496,18 @@ export function useProviderAccounts({
       setDeletingAccount(null);
       setDeleteAccountError(null);
     },
-    onConfirmDeleteAccount: async () => {
-      if (!deletingAccount) return;
+    onConfirmDeleteAccount: () => {
+      if (!deletingAccount) return Promise.resolve();
       setDeleteAccountError(null);
-      try {
-        await deleteAccountMutation.mutateAsync(deletingAccount.id);
-        setDeletingAccount(null);
-      } catch (err) {
-        setDeleteAccountError(err);
-        throw err;
-      }
+      return deleteAccountMutation.mutateAsync(deletingAccount.id).then(
+        () => {
+          setDeletingAccount(null);
+        },
+        (err) => {
+          setDeleteAccountError(err);
+          throw err;
+        },
+      );
     },
     addingAccount,
     onStartAddAccount: () => setAddingAccount(true),

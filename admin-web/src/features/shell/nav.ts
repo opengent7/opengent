@@ -85,6 +85,7 @@ export type CommandAlias<To extends string = TenantRoute | PlatformRoute> = {
   key: string;
   to: To;
   search?: Record<string, string>;
+  keywordsKey?: string;
   icon: LucideIcon;
   action?: Action;
 };
@@ -275,6 +276,7 @@ export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
     key: "modelGatewayHealth",
     to: "/t/$tenantSlug/config/route-groups",
     search: { view: "health" },
+    keywordsKey: "modelGatewayHealth",
     icon: ActivityIcon,
     action: "model_gateway.manage",
   },
@@ -282,6 +284,7 @@ export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
     key: "modelGatewayPii",
     to: "/t/$tenantSlug/config/model-gateway-policies",
     search: { tab: "pii" },
+    keywordsKey: "modelGatewayPii",
     icon: ShieldCheckIcon,
     action: "model_gateway.manage",
   },
@@ -289,6 +292,7 @@ export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
     key: "modelGatewayPlugins",
     to: "/t/$tenantSlug/config/model-gateway",
     search: { drawer: "plugins" },
+    keywordsKey: "modelGatewayPlugins",
     icon: BlocksIcon,
     action: "model_gateway.manage",
   },
@@ -299,6 +303,7 @@ export const PLATFORM_COMMAND_ALIASES: CommandAlias<PlatformRoute>[] = [
     key: "platformModelGatewayPlugins",
     to: "/platform/settings",
     search: { tab: "gateway" },
+    keywordsKey: "platformModelGatewayPlugins",
     icon: BlocksIcon,
   },
 ];

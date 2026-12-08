@@ -53,7 +53,6 @@ type UseProviderModelsOptions = {
   baseApi: Protocol;
   currentDraftUrls: () => DraftUrls;
   officialUpstreamForDefaults?: GatewayPreset["upstream_provider"];
-  onInvalidateAsyncProbes: () => void;
 };
 
 export function useProviderModels({
@@ -66,7 +65,6 @@ export function useProviderModels({
   baseApi,
   currentDraftUrls,
   officialUpstreamForDefaults,
-  onInvalidateAsyncProbes,
 }: UseProviderModelsOptions) {
   const { t } = useTranslation("modelGateway");
 
@@ -440,10 +438,7 @@ export function useProviderModels({
     },
     onAddManualModel,
     fetchModels,
-    onFetchModelsToggle: (next: boolean) => {
-      onInvalidateAsyncProbes();
-      setFetchModels(next);
-    },
+    onFetchModelsToggle: setFetchModels,
     fetchError,
     setFetchError,
     onClearDiscovered: () => setDiscoveredModels([]),

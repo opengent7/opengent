@@ -97,5 +97,11 @@
     "modelVirtualKeys": "模型网关推理入口地址、接入代码片段，以及成员与服务账号签发的模型 API Key。",
     "secrets": "供 Skill、MCP Server 与实例以环境变量或 tmpfs 文件方式引用的租户级密钥。"
   },
+  "commandKeywords": {
+    "modelGatewayHealth": "健康 冷却 故障 熔断 路由状态 health diagnostics cooldown",
+    "modelGatewayPii": "脱敏 隐私 敏感词 pii masking redaction",
+    "modelGatewayPlugins": "插件 外部连接器 plugins connectors",
+    "platformModelGatewayPlugins": "插件 模型网关 外部连接器 plugins gateway connectors"
+  },
   "sectionTabs": "同组页面"
 }

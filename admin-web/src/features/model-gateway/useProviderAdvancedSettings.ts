@@ -12,13 +12,11 @@ type DuplicateAdvancedFields = {
 type UseProviderAdvancedSettingsOptions = {
   initial: GatewayProvider | null;
   duplicateFrom?: DuplicateAdvancedFields | null;
-  onInvalidateAsyncProbes: () => void;
 };
 
 export function useProviderAdvancedSettings({
   initial,
   duplicateFrom,
-  onInvalidateAsyncProbes,
 }: UseProviderAdvancedSettingsOptions) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [authHeader, setAuthHeader] = useState<ProviderAuthHeader>(
@@ -49,10 +47,7 @@ export function useProviderAdvancedSettings({
     onToggleAdvanced: () => setShowAdvanced((v) => !v),
     authHeader,
     setAuthHeader,
-    onAuthHeaderChange: (next: ProviderAuthHeader) => {
-      onInvalidateAsyncProbes();
-      setAuthHeader(next);
-    },
+    onAuthHeaderChange: setAuthHeader,
     allowedProjectIds,
     onAllowedProjectIdsChange: setAllowedProjectIds,
     scopeValid,

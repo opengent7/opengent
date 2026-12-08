@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
@@ -29,35 +28,17 @@ import {
   EXTERNAL_PLUGIN_KEYS,
   type ExternalPluginKey,
 } from "~/features/model-gateway/components/ExternalConnectorEditor";
-import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
-import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { PluginDetails, PluginKindBadge } from "~/features/model-gateway/components/PluginDetails";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-type PluginsPageProps = { tenant: string };
-
-export function PluginsPage({ tenant }: PluginsPageProps) {
-  const { t } = useTranslation("nav");
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title={t("items.modelGatewayPlugins")} />
-      <ModelGatewayGate>
-        <GatewayDisabledNotice tenant={tenant} />
-        <PluginList tenant={tenant} />
-      </ModelGatewayGate>
-    </div>
-  );
-}
-
-export function PluginList({
-  tenant,
-  onAddConnector,
-  compact = false,
-}: PluginsPageProps & {
+type PluginListProps = {
+  tenant: string;
   onAddConnector?: (pluginKey: ExternalPluginKey) => void;
   compact?: boolean;
-}) {
+};
+
+export function PluginList({ tenant, onAddConnector, compact = false }: PluginListProps) {
   const { t } = useTranslation("modelGateway");
   const query = useQuery(gatewayPluginsQuery(tenant));
   if (query.isPending) {

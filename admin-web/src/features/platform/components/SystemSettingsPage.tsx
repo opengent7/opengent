@@ -113,10 +113,10 @@ export function SystemSettingsPage({ tab, onTabChange }: SystemSettingsPageProps
 function SandboxAdvancedSection() {
   const { t } = useTranslation("platform");
   const secretEnv = useQuery(secretEnvSettingsQuery());
+  if (secretEnv.isPending) return <Skeleton className="h-12" />;
   const allowedCount = secretEnv.data?.bindable_t3code_env_names.length ?? 0;
   return (
     <AdvancedSection
-      key={secretEnv.data ? "loaded" : "loading"}
       title={t("system.sandboxAdvancedTitle")}
       description={t("system.sandboxAdvancedDescription")}
       badge={

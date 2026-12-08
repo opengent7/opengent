@@ -58,7 +58,10 @@ import {
 import { useProviderAccounts } from "~/features/model-gateway/useProviderAccounts";
 import { useProviderAdvancedSettings } from "~/features/model-gateway/useProviderAdvancedSettings";
 import { useProviderDraftGuard } from "~/features/model-gateway/useProviderDraftGuard";
-import { useProviderModels } from "~/features/model-gateway/useProviderModels";
+import {
+  type ProviderDraftModel,
+  useProviderModels,
+} from "~/features/model-gateway/useProviderModels";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -116,6 +119,149 @@ function initialProtocolUrls(p: GatewayProvider | null, baseApi: Protocol) {
 function defaultPlaceholderForProtocol(proto: Protocol): string {
   if (proto === "anthropic") return "https://api.anthropic.com";
   return "https://api.openai.com/v1";
+}
+
+async function runAutoPublishRoutes(opts: {
+  created: GatewayProvider;
+  targets: AutoPublishModelTarget[];
+  invalidateRouteGroups: () => void;
+  t: ReturnType<typeof useTranslation<["modelGateway", "common"]>>["t"];
+}) {
+  try {
+    const summary = await autoPublishRouteGroupsForProvider(opts.created, opts.targets);
+    opts.invalidateRouteGroups();
+    if (summary.created > 0 || summary.updated > 0) {
+      toast.add({
+        type: summary.failed.length > 0 ? "warning" : "success",
+        title: opts.t("modelGateway:providerEditor.autoPublishDone", {
+          created: summary.created,
+          updated: summary.updated,
+          failed: summary.failed.length,
+        }),
+      });
+    }
+    if (summary.skippedDraftsOrScope > 0) {
+      toast.add({
+        type: "info",
+        title: opts.t("modelGateway:providerEditor.autoPublishSkippedDrafts", {
+          count: summary.skippedDraftsOrScope,
+        }),
+      });
+    }
+    if (summary.failed.length > 0) {
+      toast.add({
+        type: "warning",
+        title: opts.t("modelGateway:providerEditor.autoPublishFailed", {
+          failed: summary.failed.length,
+          reason: gatewayErrorMessage(summary.failed[0]!.error, "publish"),
+        }),
+      });
+    }
+  } catch (err) {
+    toast.add({
+      type: "warning",
+      title: opts.t("modelGateway:providerEditor.autoPublishFailed", {
+        failed: opts.targets.length,
+        reason: gatewayErrorMessage(err, "publish"),
+      }),
+    });
+  }
+}
+
+async function syncProviderCatalogModels(opts: {
+  tenant: string;
+  providerId: string;
+  mergedModels: ProviderDraftModel[];
+  sendPerProtocolUrls: boolean;
+  routableProtos: (protos: Protocol[], enforceConfigured: boolean) => Protocol[];
+  committedCatalog: Set<string>;
+  setProtocolOverrides: (
+    updater: (prev: Record<string, Protocol[]>) => Record<string, Protocol[]>,
+  ) => void;
+  setSelectedOverrides: (
+    updater: (prev: Record<string, boolean>) => Record<string, boolean>,
+  ) => void;
+  fetchFreshCatalog: () => Promise<
+    Awaited<ReturnType<typeof api.modelGateway.listModelCatalogEntries>>["items"]
+  >;
+  invalidateModels: () => void;
+}) {
+  let catalogAttempted = false;
+  try {
+    for (const m of opts.mergedModels) {
+      if (m.existingEntry) {
+        const protosChanged =
+          JSON.stringify([...m.protocols].sort()) !==
+          JSON.stringify([...m.existingEntry.protocols].sort());
+        if (m.selected !== m.existingEntry.enabled || protosChanged) {
+          catalogAttempted = true;
+          await api.modelGateway.updateModelCatalogEntry({
+            path: { provider: opts.providerId, model: m.existingEntry.id },
+            body: {
+              enabled: m.selected,
+              ...(protosChanged ? { protocols: m.protocols } : {}),
+            },
+          });
+        }
+      } else if (m.selected && !opts.committedCatalog.has(m.id)) {
+        const desiredProtos = opts.routableProtos(m.protocols, opts.sendPerProtocolUrls);
+        if (desiredProtos.length === 0) continue;
+        catalogAttempted = true;
+        try {
+          await api.modelGateway.createModelCatalogEntry({
+            path: { provider: opts.providerId },
+            body: {
+              backend_model: m.id,
+              model_slug: m.id,
+              display_name: m.displayName || undefined,
+              protocols: desiredProtos,
+              context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
+              enabled: true,
+            },
+          });
+          opts.committedCatalog.add(m.id);
+        } catch (err) {
+          // Reconcile server state on 409 instead of swallowing it in case a concurrent admin created it differently.
+          if (
+            typeof err === "object" &&
+            err !== null &&
+            "code" in err &&
+            (err as { code?: unknown }).code === "CONFLICT"
+          ) {
+            // Save local overrides before reconciliation PATCH so a failed PATCH + refetch cannot revert chosen protocols.
+            opts.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
+            opts.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
+            const freshEntries = await opts.fetchFreshCatalog();
+            const existing = freshEntries.find(
+              (e) => e.backend_model === m.id && !e.backend_route_ref,
+            );
+            if (!existing) {
+              throw err;
+            }
+            const sameProtos =
+              JSON.stringify([...existing.protocols].sort()) ===
+              JSON.stringify([...desiredProtos].sort());
+            if (!existing.enabled || !sameProtos) {
+              await api.modelGateway.updateModelCatalogEntry({
+                path: { provider: opts.providerId, model: existing.id },
+                body: {
+                  enabled: true,
+                  ...(sameProtos ? {} : { protocols: desiredProtos }),
+                },
+              });
+            }
+            opts.committedCatalog.add(m.id);
+          } else {
+            throw err;
+          }
+        }
+      }
+    }
+  } finally {
+    if (catalogAttempted) {
+      opts.invalidateModels();
+    }
+  }
 }
 
 export function ProviderEditorSheet({
@@ -258,10 +404,6 @@ function NativeProviderEditor({
     tenant,
     initial,
     editing,
-    onDraftKeyBeforeChange: () => {
-      guard.resetBlurKeyGuard();
-      invalidateAsyncProbes();
-    },
     onBindDraftKeyDestinations: () =>
       guard.bindKeyDestinationsIfUnbound(
         editing,
@@ -283,13 +425,11 @@ function NativeProviderEditor({
     baseApi,
     currentDraftUrls,
     officialUpstreamForDefaults,
-    onInvalidateAsyncProbes: () => invalidateAsyncProbes(),
   });
 
   const advanced = useProviderAdvancedSettings({
     initial,
     duplicateFrom,
-    onInvalidateAsyncProbes: () => invalidateAsyncProbes(),
   });
 
   const activeBaseUrl =
@@ -323,103 +463,6 @@ function NativeProviderEditor({
       accounts.clearDraftKeysUi,
       clickedBtn,
     );
-
-  const setProtocolUrl = (proto: Protocol, val: string) => {
-    guard.resetBlurKeyGuard();
-    const res = transitionProtocolUrl(currentDraftState(), proto, val);
-    invalidateAsyncProbes(res.state.contextEpoch);
-    setUrlsTouched(true);
-    guard.setKeyBinding(res.state.keyBinding);
-    if (res.clearedKeys) accounts.clearDraftKeysUi();
-    if (selectedPresetId) {
-      setSelectedPresetId(null);
-      setSelectedRegionId(null);
-    }
-    if (presetUpstreamProvider !== undefined) {
-      setPresetUpstreamProvider(undefined);
-    }
-    models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-    if (proto === "chat") setChatBaseUrl(val);
-    else if (proto === "responses") setResponsesBaseUrl(val);
-    else setAnthropicBaseUrl(val);
-  };
-
-  const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
-    guard.resetBlurKeyGuard();
-    const switchingPreset = selectedPresetId !== preset.id;
-    const res = transitionSelectPreset(currentDraftState(), preset, region);
-    if (!res.changed) return;
-    guard.setKeyBinding(res.state.keyBinding);
-    if (res.clearedKeys) accounts.clearDraftKeysUi();
-    invalidateAsyncProbes(res.state.contextEpoch);
-
-    const { urls: nextUrls, baseApi: nextBaseApi } = res.state;
-    const {
-      configuredProtos,
-      authHeader: aHeader,
-      fetchModels: canFetch,
-      recommendedModels: recModels,
-    } = res;
-    const defaultProtos: Protocol[] =
-      configuredProtos.length > 0 ? configuredProtos : [nextBaseApi];
-
-    models.applyPresetSelection(recModels, defaultProtos, configuredProtos, canFetch);
-    setSelectedPresetId(res.state.selectedPresetId);
-    setSelectedRegionId(res.state.selectedRegionId);
-    setPresetUpstreamProvider(res.state.upstreamProvider);
-    if (switchingPreset || !name.trim()) {
-      setName(preset.name);
-    }
-    setBaseApi(nextBaseApi);
-    setChatBaseUrl(nextUrls.chat);
-    setResponsesBaseUrl(nextUrls.responses);
-    setAnthropicBaseUrl(nextUrls.anthropic);
-    setModelsUrl(nextUrls.models);
-    advanced.setAuthHeader(aHeader);
-    setUrlsTouched(true);
-    setShowMoreEndpoints(Boolean(nextUrls.models || configuredProtos.length > 1));
-    setProbeResult(null);
-    setProbeResultSig(null);
-    setProbeError(null);
-  };
-
-  const handleClearPreset = () => {
-    guard.resetBlurKeyGuard();
-    const res = transitionClearPreset(currentDraftState());
-    invalidateAsyncProbes(res.state.contextEpoch);
-    guard.setKeyBinding(res.state.keyBinding);
-    if (res.clearedKeys) accounts.clearDraftKeysUi();
-    setSelectedPresetId(null);
-    setSelectedRegionId(null);
-    setPresetUpstreamProvider(undefined);
-    models.reconcileForUrls(res.state.urls, { clearPresets: true });
-  };
-
-  const handleProtocolTabChange = (nextApi: Protocol) => {
-    if (nextApi === baseApi) return;
-    guard.resetBlurKeyGuard();
-    const res = transitionProtocolTab(currentDraftState(), nextApi);
-    invalidateAsyncProbes(res.state.contextEpoch);
-    models.setFetchError(null);
-    setProbeError(null);
-    if (res.respelled) {
-      setUrlsTouched(true);
-      guard.setKeyBinding(res.state.keyBinding);
-      if (res.clearedKeys) accounts.clearDraftKeysUi();
-      if (selectedPresetId) {
-        setSelectedPresetId(null);
-        setSelectedRegionId(null);
-      }
-      if (presetUpstreamProvider !== undefined) {
-        setPresetUpstreamProvider(undefined);
-      }
-      models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-      setChatBaseUrl(res.state.urls.chat);
-      setResponsesBaseUrl(res.state.urls.responses);
-      setAnthropicBaseUrl(res.state.urls.anthropic);
-    }
-    setBaseApi(nextApi);
-  };
 
   const headerHost = displayHost(
     activeBaseUrl ||
@@ -570,11 +613,108 @@ function NativeProviderEditor({
     },
   });
 
-  function invalidateAsyncProbes(nextEpoch?: number) {
+  const invalidateAsyncProbes = (nextEpoch?: number) => {
     guard.setEpoch(nextEpoch);
     detectMutation.reset();
     fetchModelsMutation.reset();
-  }
+  };
+
+  const setProtocolUrl = (proto: Protocol, val: string) => {
+    guard.resetBlurKeyGuard();
+    const res = transitionProtocolUrl(currentDraftState(), proto, val);
+    invalidateAsyncProbes(res.state.contextEpoch);
+    setUrlsTouched(true);
+    guard.setKeyBinding(res.state.keyBinding);
+    if (res.clearedKeys) accounts.clearDraftKeysUi();
+    if (selectedPresetId) {
+      setSelectedPresetId(null);
+      setSelectedRegionId(null);
+    }
+    if (presetUpstreamProvider !== undefined) {
+      setPresetUpstreamProvider(undefined);
+    }
+    models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
+    if (proto === "chat") setChatBaseUrl(val);
+    else if (proto === "responses") setResponsesBaseUrl(val);
+    else setAnthropicBaseUrl(val);
+  };
+
+  const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
+    guard.resetBlurKeyGuard();
+    const switchingPreset = selectedPresetId !== preset.id;
+    const res = transitionSelectPreset(currentDraftState(), preset, region);
+    if (!res.changed) return;
+    guard.setKeyBinding(res.state.keyBinding);
+    if (res.clearedKeys) accounts.clearDraftKeysUi();
+    invalidateAsyncProbes(res.state.contextEpoch);
+
+    const { urls: nextUrls, baseApi: nextBaseApi } = res.state;
+    const {
+      configuredProtos,
+      authHeader: aHeader,
+      fetchModels: canFetch,
+      recommendedModels: recModels,
+    } = res;
+    const defaultProtos: Protocol[] =
+      configuredProtos.length > 0 ? configuredProtos : [nextBaseApi];
+
+    models.applyPresetSelection(recModels, defaultProtos, configuredProtos, canFetch);
+    setSelectedPresetId(res.state.selectedPresetId);
+    setSelectedRegionId(res.state.selectedRegionId);
+    setPresetUpstreamProvider(res.state.upstreamProvider);
+    if (switchingPreset || !name.trim()) {
+      setName(preset.name);
+    }
+    setBaseApi(nextBaseApi);
+    setChatBaseUrl(nextUrls.chat);
+    setResponsesBaseUrl(nextUrls.responses);
+    setAnthropicBaseUrl(nextUrls.anthropic);
+    setModelsUrl(nextUrls.models);
+    advanced.setAuthHeader(aHeader);
+    setUrlsTouched(true);
+    setShowMoreEndpoints(Boolean(nextUrls.models || configuredProtos.length > 1));
+    setProbeResult(null);
+    setProbeResultSig(null);
+    setProbeError(null);
+  };
+
+  const handleClearPreset = () => {
+    guard.resetBlurKeyGuard();
+    const res = transitionClearPreset(currentDraftState());
+    invalidateAsyncProbes(res.state.contextEpoch);
+    guard.setKeyBinding(res.state.keyBinding);
+    if (res.clearedKeys) accounts.clearDraftKeysUi();
+    setSelectedPresetId(null);
+    setSelectedRegionId(null);
+    setPresetUpstreamProvider(undefined);
+    models.reconcileForUrls(res.state.urls, { clearPresets: true });
+  };
+
+  const handleProtocolTabChange = (nextApi: Protocol) => {
+    if (nextApi === baseApi) return;
+    guard.resetBlurKeyGuard();
+    const res = transitionProtocolTab(currentDraftState(), nextApi);
+    invalidateAsyncProbes(res.state.contextEpoch);
+    models.setFetchError(null);
+    setProbeError(null);
+    if (res.respelled) {
+      setUrlsTouched(true);
+      guard.setKeyBinding(res.state.keyBinding);
+      if (res.clearedKeys) accounts.clearDraftKeysUi();
+      if (selectedPresetId) {
+        setSelectedPresetId(null);
+        setSelectedRegionId(null);
+      }
+      if (presetUpstreamProvider !== undefined) {
+        setPresetUpstreamProvider(undefined);
+      }
+      models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
+      setChatBaseUrl(res.state.urls.chat);
+      setResponsesBaseUrl(res.state.urls.responses);
+      setAnthropicBaseUrl(res.state.urls.anthropic);
+    }
+    setBaseApi(nextApi);
+  };
 
   const handleUseDetected = () => {
     if (!probeResult || probeStale) return;
@@ -728,45 +868,16 @@ function NativeProviderEditor({
             protocol: m.protocols[0]!,
             protocols: m.protocols,
           }));
-          try {
-            const summary = await autoPublishRouteGroupsForProvider(created, targets);
-            void queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroups(tenant) });
-            if (summary.created > 0 || summary.updated > 0) {
-              toast.add({
-                type: summary.failed.length > 0 ? "warning" : "success",
-                title: t("modelGateway:providerEditor.autoPublishDone", {
-                  created: summary.created,
-                  updated: summary.updated,
-                  failed: summary.failed.length,
-                }),
+          await runAutoPublishRoutes({
+            created,
+            targets,
+            invalidateRouteGroups: () => {
+              void queryClient.invalidateQueries({
+                queryKey: modelGatewayKeys.routeGroups(tenant),
               });
-            }
-            if (summary.skippedDraftsOrScope > 0) {
-              toast.add({
-                type: "info",
-                title: t("modelGateway:providerEditor.autoPublishSkippedDrafts", {
-                  count: summary.skippedDraftsOrScope,
-                }),
-              });
-            }
-            if (summary.failed.length > 0) {
-              toast.add({
-                type: "warning",
-                title: t("modelGateway:providerEditor.autoPublishFailed", {
-                  failed: summary.failed.length,
-                  reason: gatewayErrorMessage(summary.failed[0]!.error, "publish"),
-                }),
-              });
-            }
-          } catch (err) {
-            toast.add({
-              type: "warning",
-              title: t("modelGateway:providerEditor.autoPublishFailed", {
-                failed: targets.length,
-                reason: gatewayErrorMessage(err, "publish"),
-              }),
-            });
-          }
+            },
+            t,
+          });
         }
         return created;
       }
@@ -816,88 +927,26 @@ function NativeProviderEditor({
         },
       });
 
-      let catalogAttempted = false;
-      try {
-        for (const m of models.mergedModels) {
-          if (m.existingEntry) {
-            const protosChanged =
-              JSON.stringify([...m.protocols].sort()) !==
-              JSON.stringify([...m.existingEntry.protocols].sort());
-            if (m.selected !== m.existingEntry.enabled || protosChanged) {
-              catalogAttempted = true;
-              await api.modelGateway.updateModelCatalogEntry({
-                path: { provider: initial.id, model: m.existingEntry.id },
-                body: {
-                  enabled: m.selected,
-                  ...(protosChanged ? { protocols: m.protocols } : {}),
-                },
-              });
-            }
-          } else if (m.selected && !committedCatalogRef.current.has(m.id)) {
-            const desiredProtos = routableProtos(m.protocols, sendPerProtocolUrls);
-            if (desiredProtos.length === 0) continue;
-            catalogAttempted = true;
-            try {
-              await api.modelGateway.createModelCatalogEntry({
-                path: { provider: initial.id },
-                body: {
-                  backend_model: m.id,
-                  model_slug: m.id,
-                  display_name: m.displayName || undefined,
-                  protocols: desiredProtos,
-                  context_tokens:
-                    m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
-                  enabled: true,
-                },
-              });
-              committedCatalogRef.current.add(m.id);
-            } catch (err) {
-              // Reconcile server state on 409 instead of swallowing it in case a concurrent admin created it differently.
-              if (
-                typeof err === "object" &&
-                err !== null &&
-                "code" in err &&
-                (err as { code?: unknown }).code === "CONFLICT"
-              ) {
-                // Save local overrides before reconciliation PATCH so a failed PATCH + refetch cannot revert chosen protocols.
-                models.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
-                models.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
-                const freshEntries = await queryClient.fetchQuery({
-                  ...allCatalogEntriesQuery(tenant, initial.id),
-                  staleTime: 0,
-                });
-                const existing = freshEntries.find(
-                  (e) => e.backend_model === m.id && !e.backend_route_ref,
-                );
-                if (!existing) {
-                  throw err;
-                }
-                const sameProtos =
-                  JSON.stringify([...existing.protocols].sort()) ===
-                  JSON.stringify([...desiredProtos].sort());
-                if (!existing.enabled || !sameProtos) {
-                  await api.modelGateway.updateModelCatalogEntry({
-                    path: { provider: initial.id, model: existing.id },
-                    body: {
-                      enabled: true,
-                      ...(sameProtos ? {} : { protocols: desiredProtos }),
-                    },
-                  });
-                }
-                committedCatalogRef.current.add(m.id);
-              } else {
-                throw err;
-              }
-            }
-          }
-        }
-      } finally {
-        if (catalogAttempted) {
+      await syncProviderCatalogModels({
+        tenant,
+        providerId: initial.id,
+        mergedModels: models.mergedModels,
+        sendPerProtocolUrls,
+        routableProtos,
+        committedCatalog: committedCatalogRef.current,
+        setProtocolOverrides: models.setProtocolOverrides,
+        setSelectedOverrides: models.setSelectedOverrides,
+        fetchFreshCatalog: () =>
+          queryClient.fetchQuery({
+            ...allCatalogEntriesQuery(tenant, initial.id),
+            staleTime: 0,
+          }),
+        invalidateModels: () => {
           void queryClient.invalidateQueries({
             queryKey: modelGatewayKeys.models(tenant, initial.id),
           });
-        }
-      }
+        },
+      });
       return updated;
     },
     invalidate: [
@@ -1176,13 +1225,26 @@ function NativeProviderEditor({
             <ProviderAccountsSection
               editing={editing}
               savePending={saveMutation.isPending}
-              accounts={accounts}
+              accounts={{
+                ...accounts,
+                onDraftKeyChange: (tempId, raw) => {
+                  guard.resetBlurKeyGuard();
+                  invalidateAsyncProbes();
+                  accounts.onDraftKeyChange(tempId, raw);
+                },
+              }}
             />
 
             <ProviderModelsSection
               editing={editing}
               baseApi={baseApi}
-              models={models}
+              models={{
+                ...models,
+                onFetchModelsToggle: (next) => {
+                  invalidateAsyncProbes();
+                  models.onFetchModelsToggle(next);
+                },
+              }}
               fetchModelsPending={fetchModelsMutation.isPending}
               onFetchModelsClick={(e) => {
                 if (consumeKeyClearGuard(e.currentTarget)) return;
@@ -1204,7 +1266,13 @@ function NativeProviderEditor({
             >
               <ProviderAdvancedSection
                 tenant={tenant}
-                advanced={advanced}
+                advanced={{
+                  ...advanced,
+                  onAuthHeaderChange: (next) => {
+                    invalidateAsyncProbes();
+                    advanced.onAuthHeaderChange(next);
+                  },
+                }}
                 endpoints={{
                   showMoreEndpoints,
                   onToggleMoreEndpoints: () => setShowMoreEndpoints((v) => !v),
