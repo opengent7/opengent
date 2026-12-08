@@ -1,7 +1,7 @@
 # Runtime 自动登记与统一 T3 Provider 策略重构规划（D-131）
 
-> 状态：进行中
-> 最后核对：2026-12-08（基线提交 47f44c91；D-131 已合入 `decisions.md`，PRD v1.51 已同步更新，方案进入实施阶段）
+> 状态：已完成（Phase 1–4 全部落地；Phase 0 全量镜像层与真机回合实测待在构建机补录）
+> 最后核对：2026-12-08（Phase 1–4 全部代码、迁移、SDK、Admin Web 与 T3Code 落地并验收通过）
 > 关联代码：runtime/Dockerfile、runtime/bin/、Makefile、scripts/build-runtime-multiarch.sh、server/cmd/runtime-agent/main.go、server/internal/domain/catalog.go、server/internal/domain/catalog_acp.go、server/internal/domain/agent_package.go、server/internal/domain/runtime_manifest.go、server/internal/domain/settings.go、server/internal/service/catalog.go、server/internal/service/catalog_tenant.go、server/internal/service/acp_delivery.go、server/internal/service/agent_package_delivery.go、server/internal/service/model_gateway_instance.go、server/internal/service/egress_request.go、server/internal/registry/client.go、server/internal/oginit/acpinstall.go、server/internal/oginit/subscriptions.go、server/internal/runtimeagent/agent.go、server/internal/runtimeagent/manifest.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/adapter/、admin-web/src/features/platform/、admin-web/src/features/agents/、t3code/packages/contracts/src/managedPolicy.ts、t3code/packages/shared/src/managedPolicyFile.ts、t3code/apps/server/src/policy/ManagedPolicy.ts、t3code/apps/server/src/policy/managedProviders.ts、t3code/apps/server/src/opengent/providerPolicy.ts、t3code/apps/server/src/opengent/providerSettings.ts、t3code/apps/web/src/opengent/localPlatformModels.ts
 
 本文承载 OpenGent 对 **Runtime 版本运维流程** 与 **Agent 目录 / T3 Provider 配置改写机制** 的重构实施方案，对应正式技术决策 **[D-131](decisions.md)**（含对 D-074 的部分修订、D-129 个人订阅开关落地，以及 PRD v1.51 §9 / §18.2 第 10 项更新）。
@@ -325,10 +325,19 @@ flowchart TB
   - 在 OpenAPI（8 个旧版 `agent-packages` 端点标 `deprecated: true`、保留全部 `operationId`）、[plan-execution-runtime.md](plan-execution-runtime.md) §6.1 与 Admin Web 正式将通道 B 标为废弃。
 - **验收**：实例内 `agent` 用户无法修改 `/etc/t3code/policy.json`，直接编辑 `.t3/userdata/settings.json` 注入 `launchArgs`/`homePath`/`shadowHomePath` 或模型环境变量也会在加载期被剥离；K8s 与沙箱目标均可通过通道 C 经出站预设验证应急版本覆盖；旧版 Runtime（无 `managed_policy` feature）无缝回退旧路径。
 
-### Phase 4：自助治理——D-129 开关落地与 Provider 审批申请流（2–3 周，3 个 PR）
-- **PR 4.1（D-129 双层开关与四处联动）**：新增 `platform_settings.provider_policy` 与租户 `ProviderPolicySwitches`（默认全关）；串联 `og-init` 凭据清理、`runtime/bin/*` 包装脚本、`t3code/` 登录放行与出站预设自动生成，全量写审计。
-- **PR 4.2（`provider_enable_requests` 后端与 Admin Web 审批）**：建表（`FORCE RLS`）、实现申请/审批/拒绝接口与审批后自动原子联动（启策略 + 联出站 + 站内通知）。
-- **PR 4.3（`t3code/` 客户端设置页三态展示与一键申请）**：远端与本地模式均在 Provider 设置页按三态展示全部已知 Driver，支持一键启用已支持项、一键申请未开通项。
+### Phase 4：自助治理——D-129 开关落地与 Provider 审批申请流（2–3 周，3 个 PR，已完成）
+- **PR 4.1（D-129 双层开关与四处联动，已完成）**：
+  - 数据库加法迁移（`20261208190000_d129_provider_policy_and_requests.sql`）：新增 `platform_settings.provider_policy` JSONB（默认全关）并扩展 `egress_rules_source_check` 支持 `'provider_preset'`；
+  - 领域规则（[provider_policy_d129.go](../../server/internal/domain/provider_policy_d129.go)）：实现 `PlatformProviderPolicy`、`ProviderPolicySwitches`（嵌入 `tenants.security_policy`，`allow_member_provider_requests` 默认 `true`）、`EffectivePersonalLoginDrivers` 下限覆盖、`ProviderPersonalLoginEgressDomains` / `ProviderPersonalLoginEgressRules` 官方 HTTPS 443 出站预设，拒绝 `acpRegistry` 与未知驱动；
+  - OpenAPI 新增 `GET/PUT /platform/provider-policy`（超级管理员跨租户审计），扩展 `TenantSecurityPolicy`、`listTenantProviders`、`ProviderDefinition`、`TenantProvider` 与 `GET /me/provider-configs` 并在 `ogctl` 分类与 `make api-compat` 校验通过；
+  - 四处受控联动（全部仅对命中的 driver 放行，其余维持 R8 基线）：① `og-init`（[subscriptions.go](../../server/internal/oginit/subscriptions.go)、[handler.go](../../server/internal/oginit/handler.go)、[cmd/og-init/main.go](../../server/cmd/og-init/main.go)）在 `OpStartRuntime` 校验并按白名单跳过对应凭据清理，1 分钟后台巡检待策略就绪后按内存白名单执行（绝不误删唤醒实例已放行凭据，且 `qwen` 永不放行）；② 包装脚本（`runtime/bin/{claude,codex,opencode,pi,agy}`）检查受保护变量 `OPENGENT_PERSONAL_LOGIN_DRIVERS` 仅对命中驱动放行登录命令；③ `runtime-agent`（[config.go](../../server/internal/runtimeagent/config.go)、[models.go](../../server/internal/runtimeagent/models.go)）禁止外部/密钥伪造 `OPENGENT_PERSONAL_LOGIN_DRIVERS`，将命中驱动纳入 `ManagedPolicy` `allowedDrivers` 且始终锁定 `binaryPath` 与该变量；④ `t3code/` 服务端（[providerPolicy.ts](../../t3code/apps/server/src/opengent/providerPolicy.ts)、[ProviderAuthService.ts](../../t3code/apps/server/src/provider/ProviderAuthService.ts)、[ws.ts](../../t3code/apps/server/src/ws.ts)）保留 `OPENGENT_PERSONAL_LOGIN_DRIVERS` 并在命中驱动时仅放行认证操作与空 `customModels` 模型选择，持续拦截安装/卸载、`acpRegistry`、更新与 `binaryPath`/`launchArgs`/`homePath` 篡改。
+- **PR 4.2（`provider_enable_requests` 后端与 Admin Web 审批，已完成）**：
+  - 建表 `provider_enable_requests`（ID 前缀 `ids.ProviderRequest = "pvq"`，`ENABLE` + `FORCE ROW LEVEL SECURITY`，同一 `(tenant_id, driver, acp_key, requested_mode)` 仅允许一条 `pending` 部分唯一索引防刷单）；
+  - 实现 `GET/POST /provider-requests` 与 `POST /provider-requests/{provider_request}:approve` / `:reject`（[provider_request.go](../../server/internal/service/provider_request.go)、[providers.go](../../server/internal/http/handler/providers.go)）：审批通过事务内原子校验平台总闸门、加入租户 `personal_login_drivers`、启用 `tenant_providers`（同步 ACP `tenant_agents`）、去重补充 `source = 'provider_preset'` 出站规则并入队出站同步、写站内信/邮件通知（双语模板）与全量审计，提交后触发租户在线实例配置同步，并通过真实 PG 18 集成测试验证下限覆盖、跨租户 RLS 404 隔离与原子联动；
+  - Admin Web 落地平台 D-129 总闸门卡片（[PlatformProviderPolicyCard.tsx](../../admin-web/src/features/platform/components/PlatformProviderPolicyCard.tsx)）、租户 D-129 合规声明与开关卡（[TenantPersonalLoginCard.tsx](../../admin-web/src/features/agents/components/TenantPersonalLoginCard.tsx)）、Provider 申请审批队列（[ProviderRequestsSection.tsx](../../admin-web/src/features/agents/components/ProviderRequestsSection.tsx)，审批弹窗展示官方域名预设与租户/项目级选项）及非网关已放行驱动启停切换，双语 i18n 一致并补齐 Vitest 单元测试。
+- **PR 4.3（`t3code/` 客户端设置页三态展示与一键申请，已完成）**：
+  - 同步最新 `@opengent/sdk` 至 `t3code/packages/opengent-sdk/lib/`；
+  - 新增 [providerCatalog.ts](../../t3code/apps/web/src/opengent/providerCatalog.ts) 与 [OpengentProviderCatalogCard.tsx](../../t3code/apps/web/src/opengent/OpengentProviderCatalogCard.tsx) 并挂载到 [ProviderSettingsPanel.tsx](../../t3code/apps/web/src/components/settings/ProviderSettingsPanel.tsx)：在远端平台模式与已登录 OpenGent 的桌面本地模式中按三态（已开通 / 平台支持待租户开通并支持一键提交申请与待审批状态展示 / 平台未支持或未开放个人登录）展示全部已知 Driver，兼容 N−1 旧控制面 404/405 静默隐藏，独立本地 T3Code 模式完全不可见。
 - **验收**：默认基线下 R8 行为与现有集成测试 100% 一致；开启平台+租户 D-129 开关并审批通过某登录型 Provider 后，成员可完成登录且出站仅放行对应域名、仍不可改 `binaryPath`。
 
 ---
