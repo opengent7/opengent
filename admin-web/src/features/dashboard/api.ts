@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { providerRequestKeys } from "~/features/agents/api";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type TrendDays = 7 | 30;
@@ -14,8 +15,6 @@ export const dashboardKeys = {
   operations: (tenant: string, actorType?: "user" | "system") =>
     [...dashboardKeys.all(tenant), "operations", actorType ?? "all"] as const,
   systemStatus: (tenant: string) => [...dashboardKeys.all(tenant), "system-status"] as const,
-  pendingProviderRequests: (tenant: string) =>
-    [...dashboardKeys.all(tenant), "pending-provider-requests"] as const,
 };
 
 export const dashboardInstanceStatsQuery = (tenant: string) =>
@@ -50,7 +49,7 @@ export const dashboardSystemStatusQuery = (tenant: string) =>
 
 export const dashboardPendingProviderRequestsCountQuery = (tenant: string) =>
   queryOptions({
-    queryKey: dashboardKeys.pendingProviderRequests(tenant),
+    queryKey: [...providerRequestKeys.all(tenant), "pending-count"] as const,
     queryFn: () =>
       api.providers.listRequests({
         query: { status: "pending", page_size: 1, include_total: true },

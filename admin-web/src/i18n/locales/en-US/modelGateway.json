@@ -1181,7 +1181,7 @@
   "backendCostSync": {
     "title": "Sync backend actual costs",
     "description": "Records the backend's per-request actual costs against the matching requests by backend request ID (a separate cost type that only tenant admins see under Model usage → Backend actual costs), where the matching request's catalog estimate is shown as reversed. The ledger and the numbers members see do not change and nothing is written to the backend; the backend is only read when you click.",
-    "off": "Turn on \"Record backend actual costs\" in Tenant settings → Security policy to sync.",
+    "off": "Turn on \"Record external backend actual costs\" in Model gateway settings to sync.",
     "unavailable": "This connection cannot reconcile (New API needs a single-user credential or a dedicated backend, Sub2API a dedicated backend), so backend costs cannot be synced.",
     "from": "From (UTC)",
     "to": "To (UTC)",
@@ -1429,7 +1429,7 @@
       "preferProviders": "Prefer providers (ordered by selection; preserves context-window and cooldown partitioning)",
       "unavailableRef": "{id} (unavailable — click to remove)",
       "refsLoadWarning": "Some project, route-group, or provider lists failed to load; selected IDs not in the loaded list are shown neutrally so they are not removed by mistake.",
-      "requirePii": "Require in-memory rule-based PII redaction (mutually exclusive with session continuation cache)",
+      "requirePii": "Require in-memory PII auto-masking (mutually exclusive with stateful session continuations)",
       "validationName": "Enter a valid policy name (1–80 printable characters).",
       "validationDescription": "Description must be at most 256 printable characters with no control characters.",
       "validationPriority": "Priority must be an integer between 0 and 10000.",

@@ -1538,6 +1538,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     },
     "GET /egress-blocks": (c) =>
       c.list(SEED_BLOCKS.filter((b) => !c.q("host") || b.host.includes(c.q("host")!))),
+    "GET /provider-requests": (c) => c.ok({ items: [], total: 0 }),
+    "GET /custom-images": (c) => c.list([]),
 
     // Targets, sandbox/k8s credentials, nodes
     "GET /targets": (c) => {
