@@ -184,7 +184,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
       <div
         className={cn(
           "grid gap-px overflow-hidden rounded-xl bg-border ring-1 ring-border sm:grid-cols-2",
-          canCaps ? "@4xl:grid-cols-5" : "@4xl:grid-cols-4",
+          canCaps ? "@3xl:grid-cols-5" : "@3xl:grid-cols-4",
         )}
       >
         <Metric
@@ -253,7 +253,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
             bad={Boolean(capsError)}
             to="/t/$tenantSlug/capabilities"
             tenant={tenant}
-            className="sm:col-span-2 @4xl:col-span-1"
+            className="sm:col-span-2 @3xl:col-span-1"
           />
         ) : null}
       </div>
@@ -584,24 +584,26 @@ function Metric({
   const body = (
     <div
       className={cn(
-        "flex h-full flex-col gap-5 bg-card p-5",
+        "flex h-full flex-col justify-between gap-3 bg-card p-4 @5xl:gap-5 @5xl:p-5",
         to && "transition-colors hover:bg-muted/40",
       )}
     >
-      <div className="flex items-center gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-          <Icon className="size-5" />
+      <div className="flex items-center gap-2.5 @5xl:gap-3">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground @5xl:size-10">
+          <Icon className="size-4 @5xl:size-5" />
         </span>
-        <span className="text-sm font-medium">{label}</span>
+        <span className="truncate text-sm font-medium">{label}</span>
       </div>
       {loading ? (
         <Skeleton className="h-8 w-24" />
       ) : (
-        <div className="flex items-end justify-between gap-3">
-          <span className="text-3xl font-semibold tracking-tight tabular-nums">{value}</span>
+        <div className="flex flex-col gap-1 @6xl:flex-row @6xl:items-end @6xl:justify-between @6xl:gap-3">
+          <span className="text-2xl font-semibold tracking-tight tabular-nums @5xl:text-3xl">
+            {value}
+          </span>
           <span
             className={cn(
-              "text-right text-xs text-muted-foreground",
+              "text-xs text-muted-foreground @6xl:text-right",
               bad && "text-warning-foreground",
             )}
           >

@@ -138,7 +138,8 @@ function ProvidersTable({
           {row.original.provider_kind === "native" ? (
             <button
               type="button"
-              className="w-fit text-left font-medium hover:underline"
+              className="max-w-44 truncate text-left font-medium hover:underline"
+              title={row.original.name}
               onClick={() => setEditing(row.original)}
             >
               {row.original.name}
@@ -147,7 +148,8 @@ function ProvidersTable({
             <Link
               to="/t/$tenantSlug/config/model-gateway/$providerId"
               params={{ tenantSlug: tenant, providerId: row.original.id }}
-              className="w-fit font-medium hover:underline"
+              className="max-w-44 truncate font-medium hover:underline"
+              title={row.original.name}
             >
               {row.original.name}
             </Link>
@@ -207,7 +209,7 @@ function ProvidersTable({
     {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      meta: { className: "w-28 text-right" },
+      meta: { className: "w-20 text-right" },
       cell: ({ row }) => (
         <ProviderRowActions
           tenant={tenant}
@@ -316,7 +318,7 @@ function ProviderEndpoint({ provider }: ProviderEndpointProps) {
           ))}
         </div>
         <span
-          className="max-w-52 truncate font-mono text-xs text-muted-foreground"
+          className="max-w-40 truncate font-mono text-xs text-muted-foreground"
           title={primaryUrl || undefined}
         >
           {primaryUrl || t("providers.officialUrl")}
@@ -326,7 +328,7 @@ function ProviderEndpoint({ provider }: ProviderEndpointProps) {
   }
   return (
     <div className="flex flex-col">
-      <span className="max-w-52 truncate font-mono" title={provider.inference_base_url}>
+      <span className="max-w-40 truncate font-mono" title={provider.inference_base_url}>
         {provider.inference_base_url}
       </span>
       <span className="text-muted-foreground">
@@ -363,8 +365,8 @@ function ProviderRowActions({ tenant, provider, onEdit, onDelete }: ProviderRowA
   });
 
   return (
-    <div className="flex items-center justify-end gap-1">
-      <Button variant="ghost" size="sm" onClick={onEdit}>
+    <div className="flex items-center justify-end gap-0.5">
+      <Button variant="ghost" size="sm" className="px-2" onClick={onEdit}>
         {t("common:actions.edit")}
       </Button>
       <DropdownMenu>
