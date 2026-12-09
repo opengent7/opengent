@@ -306,11 +306,12 @@
     "created": "已添加",
     "updated": "已保存",
     "deleted": "已删除",
+    "deletedDetached": "已删除，并已自动更新 {count} 个关联路由组",
     "dialogDescription": "自有供应商配置使用平台内置的模型网关；外部连接对接已有的 CLIProxyAPI、LiteLLM Proxy、New API 或 Sub2API。",
     "empty": "还没有供应商配置或外部连接",
     "emptyDescription": "添加自有供应商配置（OpenGent 内置）或外部模型网关连接，然后在模型目录中发布模型。",
     "deleteTitle": "删除供应商配置或连接",
-    "deleteDescription": "将删除 {name} 及其账户、模型目录与凭据。仍被路由组引用时不能删除。",
+    "deleteDescription": "将删除 {name} 及其账户、模型目录与凭据；若仍有路由组引用该连接，将自动移除对应成员并重新发布或停用受影响的路由组。",
     "officialUrl": "官方地址",
     "hasManagement": "有管理连接",
     "noManagement": "没有管理连接",
@@ -346,6 +347,15 @@
     "deleteManagedKeysUnavailable": "不能删除后端的 Key：{reason}",
     "deletedWithKeys": "已删除，并删除了后端上 {count} 个 OpenGent 创建的 Key",
     "deletedKeysFailed": "已删除连接；后端上 OpenGent 创建的 Key 删除了 {deleted} 个，{failed} 个没有删除（{reason}），请到后端手动删除"
+  },
+  "routeDetach": {
+    "title": "将自动从 {count} 个路由组解绑",
+    "description": "无需手动逐个修改路由组；删除时将按以下方式自动处理关联路由组：",
+    "impacts": {
+      "republish": "移除成员并重新发布",
+      "disable": "自动停用",
+      "draft": "从草稿移除成员"
+    }
   },
   "connectionTest": {
     "button": "测试连接",
@@ -457,11 +467,12 @@
     "created": "已添加到模型目录",
     "updated": "已保存",
     "deleted": "已删除",
+    "deletedDetached": "已删除，并已自动更新 {count} 个关联路由组",
     "dialogDescription": "把后端模型发布到模型目录，路由组只能选择目录中已启用的模型。",
     "empty": "模型目录为空",
     "emptyDescription": "添加后端模型并设置对外模型名与支持的协议。",
     "deleteTitle": "删除模型",
-    "deleteDescription": "将从模型目录中删除 {name}。仍被路由组引用时不能删除。",
+    "deleteDescription": "将从模型目录中删除 {name}；若仍有路由组引用该模型，将自动移除对应成员并重新发布或停用受影响的路由组。",
     "backendHelp": "上游或外部平台中的模型名，创建后不能修改。",
     "routeRefHelp": "外部平台中的分组或通道，创建后不能修改；留空使用默认分组。",
     "contextHelp": "单位为 Token；留空表示未知。",

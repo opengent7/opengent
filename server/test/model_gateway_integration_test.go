@@ -237,7 +237,9 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	cat := c.do(http.MethodGet, "/model-gateway/providers/"+pA+"/models", nil, bearer(w.adminA), h)
 	expect(t, cat, http.StatusOK, "")
-	entryA := items(cat)[0]["id"].(string)
+	if len(items(cat)) != 1 {
+		t.Fatalf("expected 1 catalog entry for pA, got %v", cat.body)
+	}
 
 	member := func(p string) map[string]any {
 		return map[string]any{"provider_id": p, "backend_model": "claude-sonnet-5", "protocol": "anthropic"}
@@ -281,8 +283,6 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	if ms := r.body["members"].([]any); len(ms) != 2 || ms[0].(map[string]any)["provider_id"] != pA || ms[0].(map[string]any)["plugin_key"] != "opengent" {
 		t.Fatalf("revision 1 must keep its snapshot: %v", r.body)
 	}
-	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pA+"/models/"+entryA, nil, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
-	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pA, nil, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pA, map[string]any{"upstream_base_url": "https://other.example.com"}, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
 
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pB, map[string]any{"status": "disabled"}, bearer(w.adminA), h), http.StatusOK, "")
@@ -305,6 +305,36 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 		t.Fatalf("revisions page 2: %v", r.body)
 	}
 	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+
+	// Magpie-aligned auto-detach: deleting a catalog entry or provider referenced by a published route group
+	// detaches the member automatically, republishing when surviving members exist and disabling when empty.
+	pDetachA, pDetachB := mk("detach-a"), mk("detach-b")
+	catDetachA := c.do(http.MethodGet, "/model-gateway/providers/"+pDetachA+"/models", nil, bearer(w.adminA), h)
+	expect(t, catDetachA, http.StatusOK, "")
+	detachEntryA := items(catDetachA)[0]["id"].(string)
+	rDetach := c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name": "DetachTest", "model_slug": "detach-test",
+		"members": []any{member(pDetachA), member(pDetachB)},
+		"publish": true,
+	}, bearer(w.adminA), h)
+	expect(t, rDetach, http.StatusCreated, "")
+	detachGID := rDetach.str("id")
+	detachRev1 := rDetach.str("published_revision_id")
+	// Delete catalog entry on pDetachA -> detaches pDetachA and republishes with pDetachB.
+	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pDetachA+"/models/"+detachEntryA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	rAfterEntry := c.do(http.MethodGet, "/model-route-groups/"+detachGID, nil, bearer(w.adminA), h)
+	expect(t, rAfterEntry, http.StatusOK, "")
+	if rAfterEntry.str("status") != "published" || rAfterEntry.str("published_revision_id") == detachRev1 || len(rAfterEntry.body["members"].([]any)) != 1 {
+		t.Fatalf("expected auto-republish after deleting catalog entry: %v", rAfterEntry.body)
+	}
+	// Delete remaining provider pDetachB -> detaches last member and auto-disables the group.
+	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pDetachB, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	rAfterProv := c.do(http.MethodGet, "/model-route-groups/"+detachGID, nil, bearer(w.adminA), h)
+	expect(t, rAfterProv, http.StatusOK, "")
+	if rAfterProv.str("status") != "disabled" || len(rAfterProv.body["members"].([]any)) != 0 {
+		t.Fatalf("expected auto-disable after deleting last provider: %v", rAfterProv.body)
+	}
+	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pDetachA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 
 	wm := func(p string, weight int) map[string]any { m := member(p); m["weight"] = weight; return m }
 	expect(t, c.do(http.MethodPost, "/model-route-groups", map[string]any{"name": "w", "model_slug": "w", "strategy": "smart"}, bearer(w.adminA), h),

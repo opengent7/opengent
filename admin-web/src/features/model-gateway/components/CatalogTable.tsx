@@ -11,14 +11,17 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { computeAffectedRouteGroups } from "~/features/model-gateway/affectedRouteGroups";
 import {
+  allRouteGroupsQuery,
   type CatalogEntry,
   catalogEntriesQuery,
   type GatewayProvider,
   modelGatewayKeys,
 } from "~/features/model-gateway/api";
-import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { AffectedRouteGroupsAlert } from "~/features/model-gateway/components/AffectedRouteGroupsAlert";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
+import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { formatDateTime, formatNumber } from "~/lib/format";
@@ -39,11 +42,37 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
   const [editing, setEditing] = useState<CatalogEntry | "new" | null>(null);
   const [deleting, setDeleting] = useState<CatalogEntry | null>(null);
   const [deleteError, setDeleteError] = useState<unknown>(null);
+  const routeGroups = useQuery({
+    ...allRouteGroupsQuery(tenant),
+    enabled: deleting !== null,
+  });
+  const affectedRouteGroups = deleting
+    ? computeAffectedRouteGroups(
+        routeGroups.data,
+        (m) =>
+          m.provider_id === provider.id &&
+          m.backend_model === deleting.backend_model &&
+          (m.backend_route_ref ?? "") === (deleting.backend_route_ref ?? ""),
+        (dm) =>
+          dm.provider_id === provider.id &&
+          dm.backend_model === deleting.backend_model &&
+          !(deleting.backend_route_ref ?? ""),
+      )
+    : [];
   const remove = useApiMutation({
-    mutationFn: (m: CatalogEntry) =>
-      api.modelGateway.deleteModelCatalogEntry({ path: { provider: provider.id, model: m.id } }),
-    invalidate: [modelGatewayKeys.models(tenant, provider.id)],
-    success: t("modelGateway:models.deleted"),
+    mutationFn: (vars: { m: CatalogEntry; affectedCount: number }) =>
+      api.modelGateway.deleteModelCatalogEntry({
+        path: { provider: provider.id, model: vars.m.id },
+      }),
+    invalidate: [
+      modelGatewayKeys.models(tenant, provider.id),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
+    success: (_res, vars) =>
+      vars.affectedCount > 0
+        ? t("modelGateway:models.deletedDetached", { count: vars.affectedCount })
+        : t("modelGateway:models.deleted"),
     error: (err) => gatewayErrorMessage(err, "modelDelete"),
   });
   const columns: ColumnDef<CatalogEntry>[] = [
@@ -240,13 +269,15 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
           if (!deleting) return;
           setDeleteError(null);
           try {
-            await remove.mutateAsync(deleting);
+            await remove.mutateAsync({ m: deleting, affectedCount: affectedRouteGroups.length });
           } catch (err) {
             setDeleteError(err);
             throw err;
           }
         }}
-      />
+      >
+        <AffectedRouteGroupsAlert items={affectedRouteGroups} />
+      </ConfirmDialog>
     </>
   );
 }

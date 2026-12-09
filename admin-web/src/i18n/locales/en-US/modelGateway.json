@@ -306,11 +306,12 @@
     "created": "Added",
     "updated": "Saved",
     "deleted": "Deleted",
+    "deletedDetached": "Deleted and automatically updated {count, plural, one {# route group} other {# route groups}}",
     "dialogDescription": "Native provider configs use the platform's built-in model gateway; external connections use an existing CLIProxyAPI, LiteLLM Proxy, New API or Sub2API.",
     "empty": "No provider configs or connections yet",
     "emptyDescription": "Add a native provider config (OpenGent built-in) or an external gateway connection, then publish models in its catalog.",
     "deleteTitle": "Delete provider config or connection",
-    "deleteDescription": "This deletes {name} with its accounts, model catalog and credentials. It cannot be deleted while route groups reference it.",
+    "deleteDescription": "This deletes {name} with its accounts, model catalog and credentials. Any route groups referencing it will have those members detached automatically (republished if other members remain, or disabled otherwise).",
     "officialUrl": "Official URL",
     "hasManagement": "Management connection",
     "noManagement": "No management connection",
@@ -346,6 +347,15 @@
     "deleteManagedKeysUnavailable": "Keys on the backend can't be deleted: {reason}",
     "deletedWithKeys": "Deleted, along with {count, plural, one {# key} other {# keys}} OpenGent created on the backend",
     "deletedKeysFailed": "Connection deleted. Of the keys OpenGent created on the backend, {deleted} were deleted and {failed} weren't ({reason}). Delete those on the backend yourself."
+  },
+  "routeDetach": {
+    "title": "Will automatically detach from {count, plural, one {# route group} other {# route groups}}",
+    "description": "No manual route group edits needed — affected route groups will be updated automatically upon deletion:",
+    "impacts": {
+      "republish": "Detach & republish",
+      "disable": "Auto-disable",
+      "draft": "Remove from draft"
+    }
   },
   "connectionTest": {
     "button": "Test connection",
@@ -457,11 +467,12 @@
     "created": "Added to the model catalog",
     "updated": "Saved",
     "deleted": "Deleted",
+    "deletedDetached": "Deleted and automatically updated {count, plural, one {# route group} other {# route groups}}",
     "dialogDescription": "Publish a backend model to the catalog; route groups can only select enabled catalog models.",
     "empty": "The model catalog is empty",
     "emptyDescription": "Add a backend model and set its public model name and supported protocols.",
     "deleteTitle": "Delete model",
-    "deleteDescription": "This removes {name} from the model catalog. It cannot be deleted while route groups reference it.",
+    "deleteDescription": "This removes {name} from the model catalog. Any route groups referencing it will have those members detached automatically (republished if other members remain, or disabled otherwise).",
     "backendHelp": "The model name on the upstream or external platform; cannot be changed later.",
     "routeRefHelp": "The group or channel on the external platform; cannot be changed later. Leave empty for the default group.",
     "contextHelp": "In tokens; leave empty if unknown.",

@@ -1179,6 +1179,7 @@ SELECT EXISTS (
     SELECT 1 FROM model_route_groups g
     JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
     WHERE g.tenant_id = $1
+      AND g.status = 'published'
       AND r.members_snapshot @> jsonb_build_array(jsonb_build_object(
           'provider_id', $2::text, 'backend_model', $3::text,
           'backend_route_ref', $4::text))
@@ -1233,6 +1234,7 @@ SELECT EXISTS (
     SELECT 1 FROM model_route_groups g
     JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
     WHERE g.tenant_id = $1
+      AND g.status = 'published'
       AND r.members_snapshot @> jsonb_build_array(jsonb_build_object('provider_id', $2::text))
 )
 `

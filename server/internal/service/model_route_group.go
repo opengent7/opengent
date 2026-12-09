@@ -129,8 +129,11 @@ func isLockNotAvailable(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
 }
 
-func (s *ModelRouteGroupService) lockTimeoutMS(ctx context.Context) int32 {
-	d := s.resetPrepareTimeout()
+func routeGroupLockTimeoutMS(ctx context.Context, base time.Duration) int32 {
+	d := base
+	if d <= 0 {
+		d = resetCooldownPrepareTimeout
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		if rem := time.Until(deadline); rem < d {
 			d = rem
@@ -147,14 +150,14 @@ func (s *ModelRouteGroupService) lockTimeoutMS(ctx context.Context) int32 {
 }
 
 // 保留更短的原 lock_timeout，按固定锁序先取 advisory lock 再取 FOR UPDATE，取锁后精确恢复 lock_timeout；超时（55P03）映射为 503。
-func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, id string) (sqlc.ModelRouteGroup, error) {
+func lockRouteGroupForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, id string, baseTimeout time.Duration) (sqlc.ModelRouteGroup, error) {
 	var g sqlc.ModelRouteGroup
 	prevSetting, err := q.GetLocalLockTimeout(ctx)
 	if err != nil {
 		return g, err
 	}
 	prevMS := store.ParsePGLockTimeoutMS(prevSetting)
-	wantMS := int64(s.lockTimeoutMS(ctx))
+	wantMS := int64(routeGroupLockTimeoutMS(ctx, baseTimeout))
 	changed := false
 	if prevMS == 0 || wantMS < prevMS {
 		if err := q.SetLocalLockTimeout(ctx, fmt.Sprintf("%dms", wantMS)); err != nil {
@@ -184,6 +187,10 @@ func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q 
 		}
 	}
 	return g, nil
+}
+
+func (s *ModelRouteGroupService) loadRouteGroupForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, id string) (sqlc.ModelRouteGroup, error) {
+	return lockRouteGroupForUpdate(ctx, q, tenantID, id, s.resetPrepareTimeout())
 }
 
 func loadRouteGroup(ctx context.Context, q *sqlc.Queries, tenantID, id string, forUpdate bool) (sqlc.ModelRouteGroup, error) {
@@ -849,6 +856,13 @@ func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expecte
 }
 
 func (s *ModelRouteGroupService) publishTx(ctx context.Context, q *sqlc.Queries, tenantID, userID string, cur sqlc.ModelRouteGroup, expectedVersion int64) (*RouteGroup, *RouteRevision, error) {
+	return publishRouteGroupTx(ctx, q, s.clock, s.audit, tenantID, userID, cur, expectedVersion)
+}
+
+func publishRouteGroupTx(ctx context.Context, q *sqlc.Queries, clk clock.Clock, rec *audit.Recorder, tenantID, userID string, cur sqlc.ModelRouteGroup, expectedVersion int64) (*RouteGroup, *RouteRevision, error) {
+	if clk == nil {
+		clk = clock.Real{}
+	}
 	if expectedVersion != cur.DraftVersion {
 		return nil, nil, versionConflict(cur.DraftVersion)
 	}
@@ -911,7 +925,7 @@ func (s *ModelRouteGroupService) publishTx(ctx context.Context, q *sqlc.Queries,
 	if err != nil {
 		return nil, nil, err
 	}
-	now := pgtype.Timestamptz{Time: s.clock.Now().UTC(), Valid: true}
+	now := pgtype.Timestamptz{Time: clk.Now().UTC(), Valid: true}
 	r, err := q.CreateModelRouteRevision(ctx, sqlc.CreateModelRouteRevisionParams{
 		ID: ids.New(ids.ModelRouteRevision), TenantID: tenantID, RouteGroupID: cur.ID, RevisionNo: no,
 		StrategySnapshot: strategy, MembersSnapshot: members, PublishedBy: text(userID), PublishedAt: now,
@@ -928,16 +942,18 @@ func (s *ModelRouteGroupService) publishTx(ctx context.Context, q *sqlc.Queries,
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := s.audit.Record(ctx, q, audit.Entry{
-		TenantID: tenantID,
-		Action:   "publishModelRouteGroup", ResourceType: "model_route_group", ResourceID: cur.ID,
-		Params: map[string]any{
-			"revision_id": r.ID, "revision_no": r.RevisionNo, "strategy": cur.Strategy,
-			"affinity_mode": cur.AffinityMode, "sink_mode": cur.SinkMode,
-			"members": membersParam(snapMembers),
-		},
-	}); err != nil {
-		return nil, nil, err
+	if rec != nil {
+		if err := rec.Record(ctx, q, audit.Entry{
+			TenantID: tenantID,
+			Action:   "publishModelRouteGroup", ResourceType: "model_route_group", ResourceID: cur.ID,
+			Params: map[string]any{
+				"revision_id": r.ID, "revision_no": r.RevisionNo, "strategy": cur.Strategy,
+				"affinity_mode": cur.AffinityMode, "sink_mode": cur.SinkMode,
+				"members": membersParam(snapMembers),
+			},
+		}); err != nil {
+			return nil, nil, err
+		}
 	}
 	rev, err := revisionView(r)
 	if err != nil {

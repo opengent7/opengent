@@ -27121,14 +27121,15 @@ type ClientInterface interface {
 
 	// DeleteModelGatewayProvider 删除模型网关供应商配置或外部连接
 	//
-	// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。默认不写后端：OpenGent 托管轮换时在后端新建的
-	// 推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
+	// 租户管理员。同时删除其账户、模型目录与凭据。若仍被路由组（草稿、内容路由决策模型或当前已发布版本）引用，将在同一事务内自动解绑：
+	// 草稿移除对应成员并清理失效规则；已发布路由组在剩余成员可用且未移除手动指定成员时自动发布新版本，否则自动停用，不再因引用返回 `CONFLICT`。
+	// 默认不写后端：OpenGent 托管轮换时在后端新建的推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
 	// （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
 	// 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
 	// 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
 	// 删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
 	// 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
-	// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
+	// `NOT_FOUND`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 	//
 	// Corresponds with DELETE /model-gateway/providers/{provider} (the `DeleteModelGatewayProvider` operationId).
 	DeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *DeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -27358,7 +27359,7 @@ type ClientInterface interface {
 
 	// DeleteModelCatalogEntry 删除模型目录条目
 	//
-	// 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	// 租户管理员。若仍被路由组引用，将在同一事务内自动解绑成员（已发布路由组在有剩余可用成员时自动重新发布，否则自动停用），不再因引用返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。.
 	//
 	// Corresponds with DELETE /model-gateway/providers/{provider}/models/{model} (the `DeleteModelCatalogEntry` operationId).
 	DeleteModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *DeleteModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -35519,14 +35520,15 @@ func (c *Client) CreateModelGatewayProvider(ctx context.Context, params *CreateM
 
 // DeleteModelGatewayProvider 删除模型网关供应商配置或外部连接
 //
-// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。默认不写后端：OpenGent 托管轮换时在后端新建的
-// 推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
+// 租户管理员。同时删除其账户、模型目录与凭据。若仍被路由组（草稿、内容路由决策模型或当前已发布版本）引用，将在同一事务内自动解绑：
+// 草稿移除对应成员并清理失效规则；已发布路由组在剩余成员可用且未移除手动指定成员时自动发布新版本，否则自动停用，不再因引用返回 `CONFLICT`。
+// 默认不写后端：OpenGent 托管轮换时在后端新建的推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
 // （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
 // 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
 // 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
 // 删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
 // 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
-// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
+// `NOT_FOUND`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 //
 // Corresponds with DELETE /model-gateway/providers/{provider} (the `DeleteModelGatewayProvider` operationId).
 func (c *Client) DeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *DeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -35966,7 +35968,7 @@ func (c *Client) CreateModelCatalogEntry(ctx context.Context, provider ModelGate
 
 // DeleteModelCatalogEntry 删除模型目录条目
 //
-// 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+// 租户管理员。若仍被路由组引用，将在同一事务内自动解绑成员（已发布路由组在有剩余可用成员时自动重新发布，否则自动停用），不再因引用返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。.
 //
 // Corresponds with DELETE /model-gateway/providers/{provider}/models/{model} (the `DeleteModelCatalogEntry` operationId).
 func (c *Client) DeleteModelCatalogEntry(ctx context.Context, provider ModelGatewayProviderPath, model string, params *DeleteModelCatalogEntryParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -71362,14 +71364,15 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteModelGatewayProviderWithResponse 删除模型网关供应商配置或外部连接
 	//
-	// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。默认不写后端：OpenGent 托管轮换时在后端新建的
-	// 推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
+	// 租户管理员。同时删除其账户、模型目录与凭据。若仍被路由组（草稿、内容路由决策模型或当前已发布版本）引用，将在同一事务内自动解绑：
+	// 草稿移除对应成员并清理失效规则；已发布路由组在剩余成员可用且未移除手动指定成员时自动发布新版本，否则自动停用，不再因引用返回 `CONFLICT`。
+	// 默认不写后端：OpenGent 托管轮换时在后端新建的推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
 	// （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
 	// 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
 	// 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
 	// 删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
 	// 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
-	// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
+	// `NOT_FOUND`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -71625,7 +71628,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteModelCatalogEntryWithResponse 删除模型目录条目
 	//
-	// 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+	// 租户管理员。若仍被路由组引用，将在同一事务内自动解绑成员（已发布路由组在有剩余可用成员时自动重新发布，否则自动停用），不再因引用返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -108434,14 +108437,15 @@ func (c *ClientWithResponses) CreateModelGatewayProviderWithResponse(ctx context
 
 // DeleteModelGatewayProviderWithResponse 删除模型网关供应商配置或外部连接
 //
-// 租户管理员。同时删除其账户、模型目录与凭据。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。默认不写后端：OpenGent 托管轮换时在后端新建的
-// 推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
+// 租户管理员。同时删除其账户、模型目录与凭据。若仍被路由组（草稿、内容路由决策模型或当前已发布版本）引用，将在同一事务内自动解绑：
+// 草稿移除对应成员并清理失效规则；已发布路由组在剩余成员可用且未移除手动指定成员时自动发布新版本，否则自动停用，不再因引用返回 `CONFLICT`。
+// 默认不写后端：OpenGent 托管轮换时在后端新建的推理 Key 留在后端（`204`）。`delete_managed_keys=true`（第 186 项）时先经 Gateway 尽力删除连接登记过的、OpenGent 新建的推理 Key
 // （`opengent-<连接 ID>-<序号>`；管理员原有的 Key 与其他从未登记的 Key 永远不删除），再删除连接，返回 `200` 与删除结果（删除数、未删除数与
 // 失败代码；后端版本不是锁定版本时不写入，`version_mismatch`），后端失败不阻止删除连接。需要连接具备能力 `tokens.issue`（与托管轮换相同的
 // 管理级别），否则 `MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；托管轮换进行中时 `OPERATION_IN_PROGRESS`；部署未开启模型网关时 `UNAVAILABLE`。
 // 删除后端 Key 之前连接先被停用；之后 Gateway 不可达或删除连接失败时，连接保持停用（第 331 项）。
 // 写审计 `deleteModelGatewayProvider`（删除 Key 时另写 `cleanupModelGatewayProviderManagedKeys`，只有数量与失败代码）。错误码：`PERMISSION_DENIED`、
-// `NOT_FOUND`、`CONFLICT`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
+// `NOT_FOUND`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`、`OPERATION_IN_PROGRESS`、`UNAVAILABLE`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -108823,7 +108827,7 @@ func (c *ClientWithResponses) CreateModelCatalogEntryWithResponse(ctx context.Co
 
 // DeleteModelCatalogEntryWithResponse 删除模型目录条目
 //
-// 租户管理员。被路由组草稿或当前发布版本引用时返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`CONFLICT`。.
+// 租户管理员。若仍被路由组引用，将在同一事务内自动解绑成员（已发布路由组在有剩余可用成员时自动重新发布，否则自动停用），不再因引用返回 `CONFLICT`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。.
 //
 // Returns a wrapper object for the known response body format(s).
 //

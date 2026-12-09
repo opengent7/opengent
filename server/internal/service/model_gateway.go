@@ -1568,7 +1568,8 @@ type ProviderDeletion struct {
 	ManagedKeys gateway.KeyCleanupOutcome
 }
 
-// 删托管 Key 须先于删连接（依赖凭据），此前先加锁复核无引用/轮换并停用连接以防继续承接流量。
+// 删托管 Key 须先于删连接（依赖凭据），此前先加锁复核无轮换并停用连接以防继续承接流量。
+// 删除连接时会自动从引用该连接的路由组解绑成员：有可用剩余成员的已发布路由组将自动重新发布，否则自动停用。
 func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, deleteManagedKeys bool) (*ProviderDeletion, error) {
 	var out *ProviderDeletion
 	if deleteManagedKeys {
@@ -1578,17 +1579,18 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, del
 		}
 		out = &ProviderDeletion{ManagedKeys: res}
 	}
-	err := s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err := s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
 		if err != nil {
 			return err
 		}
-		inUse, err := q.ModelGatewayProviderInUse(ctx, sqlc.ModelGatewayProviderInUseParams{TenantID: tenantID, ProviderID: id})
+		detached, err := detachFromRouteGroupsTx(
+			ctx, q, s.clock, s.audit, tenantID, userID, "provider_deleted",
+			func(m domain.RouteMember) bool { return m.ProviderID == id },
+			func(dm *domain.DecisionModelConfig) bool { return dm != nil && dm.ProviderID == id },
+		)
 		if err != nil {
 			return err
-		}
-		if inUse {
-			return errs.New(errs.CodeConflict, "the provider is used by a route group")
 		}
 		if _, err := q.DeleteModelContinuationBindingsForProvider(ctx, sqlc.DeleteModelContinuationBindingsForProviderParams{
 			TenantID: tenantID, ProviderID: id,
@@ -1607,6 +1609,9 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, del
 			return err
 		}
 		params := map[string]any{"plugin_key": cur.PluginKey, "name": cur.Name, "delete_managed_keys": deleteManagedKeys}
+		if len(detached) > 0 {
+			params["detached_route_groups"] = detachedRouteGroupsAuditParam(detached)
+		}
 		if out != nil {
 			params["managed_keys_deleted"], params["managed_keys_failed"] = out.ManagedKeys.Deleted, out.ManagedKeys.Failed
 		}
@@ -1635,13 +1640,6 @@ func (s *ModelGatewayService) cleanupManagedKeys(ctx context.Context, id string)
 	var dedicated bool
 	var keys []string
 	deletable := func(q *sqlc.Queries) error {
-		inUse, err := q.ModelGatewayProviderInUse(ctx, sqlc.ModelGatewayProviderInUseParams{TenantID: sc.TenantID, ProviderID: id})
-		if err != nil {
-			return err
-		}
-		if inUse {
-			return errs.New(errs.CodeConflict, "the provider is used by a route group")
-		}
 		if _, err := q.GetActiveModelGatewayOperation(ctx, sqlc.GetActiveModelGatewayOperationParams{TenantID: sc.TenantID, ProviderID: id}); err == nil {
 			return errs.New(errs.CodeOperationPending, "a key rotation of this connection is in progress")
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -2164,26 +2162,33 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 }
 
 func (s *ModelGatewayService) DeleteCatalogEntry(ctx context.Context, providerID, id string) error {
-	if err := s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	if err := s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := loadCatalogEntry(ctx, q, tenantID, providerID, id)
 		if err != nil {
 			return err
 		}
-		inUse, err := q.ModelCatalogEntryInUse(ctx, sqlc.ModelCatalogEntryInUseParams{
-			TenantID: tenantID, ProviderID: providerID, BackendModel: cur.BackendModel, BackendRouteRef: cur.BackendRouteRef,
-		})
+		detached, err := detachFromRouteGroupsTx(
+			ctx, q, s.clock, s.audit, tenantID, userID, "catalog_entry_deleted",
+			func(m domain.RouteMember) bool {
+				return m.ProviderID == providerID && m.BackendModel == cur.BackendModel && m.BackendRouteRef == cur.BackendRouteRef
+			},
+			func(dm *domain.DecisionModelConfig) bool {
+				return dm != nil && dm.ProviderID == providerID && dm.BackendModel == cur.BackendModel && cur.BackendRouteRef == ""
+			},
+		)
 		if err != nil {
 			return err
-		}
-		if inUse {
-			return errs.New(errs.CodeConflict, "the catalog entry is used by a route group")
 		}
 		if _, err := q.DeleteModelCatalogEntry(ctx, sqlc.DeleteModelCatalogEntryParams{TenantID: tenantID, ProviderID: providerID, ID: id}); err != nil {
 			return err
 		}
+		params := map[string]any{"provider_id": providerID, "backend_model": cur.BackendModel, "model_slug": cur.ModelSlug}
+		if len(detached) > 0 {
+			params["detached_route_groups"] = detachedRouteGroupsAuditParam(detached)
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "deleteModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: id,
-			Params: map[string]any{"provider_id": providerID, "backend_model": cur.BackendModel, "model_slug": cur.ModelSlug},
+			Params: params,
 		})
 	}); err != nil {
 		return err

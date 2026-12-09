@@ -2,12 +2,20 @@ import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
-import type { GatewayProvider, ProviderCapabilities } from "~/features/model-gateway/api";
+import type {
+  GatewayProvider,
+  ProviderCapabilities,
+  RouteGroup,
+} from "~/features/model-gateway/api";
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
+
+beforeEach(() => {
+  vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] } as never);
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -154,4 +162,79 @@ it("keeps the dialog open with the error when the deletion is refused", async ()
   await confirm(user);
   const dialog = await screen.findByRole("alertdialog");
   await waitFor(() => expect(dialog).toHaveTextContent("有推理 Key 轮换正在进行"));
+});
+
+it("previews affected route groups and reports auto-detach count on delete", async () => {
+  const user = userEvent.setup();
+  const add = vi.spyOn(toast, "add");
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(false) as never);
+  vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+    items: [
+      {
+        id: "mrg_1",
+        name: "Claude Sonnet",
+        model_slug: "claude-sonnet",
+        status: "published",
+        strategy: "order",
+        members: [
+          {
+            id: "mrm_1",
+            provider_id: PROVIDER.id,
+            backend_model: "claude-5",
+            protocol: "anthropic",
+            priority: 0,
+            weight: 1,
+            enabled: true,
+          },
+          {
+            id: "mrm_2",
+            provider_id: "mgw_other",
+            backend_model: "claude-5",
+            protocol: "anthropic",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+      {
+        id: "mrg_2",
+        name: "Claude Opus",
+        model_slug: "claude-opus",
+        status: "published",
+        strategy: "order",
+        members: [
+          {
+            id: "mrm_3",
+            provider_id: PROVIDER.id,
+            backend_model: "claude-opus",
+            protocol: "anthropic",
+            priority: 0,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    ] as unknown as RouteGroup[],
+  } as never);
+  const del = vi.spyOn(api.modelGateway, "deleteProvider").mockResolvedValue(undefined as never);
+
+  renderDialog();
+  const alert = await screen.findByTestId("affected-route-groups");
+  expect(alert).toHaveTextContent("将自动从 2 个路由组解绑");
+  expect(alert).toHaveTextContent("Claude Sonnet");
+  expect(alert).toHaveTextContent("移除成员并重新发布");
+  expect(alert).toHaveTextContent("Claude Opus");
+  expect(alert).toHaveTextContent("自动停用");
+
+  await confirm(user);
+  await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "success",
+        title: "已删除，并已自动更新 2 个关联路由组",
+      }),
+    ),
+  );
 });

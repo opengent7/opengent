@@ -7,12 +7,15 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { computeAffectedRouteGroups } from "~/features/model-gateway/affectedRouteGroups";
 import {
+  allRouteGroupsQuery,
   type GatewayProvider,
   modelGatewayKeys,
   type ProviderDeletion,
   providerCapabilitiesQuery,
 } from "~/features/model-gateway/api";
+import { AffectedRouteGroupsAlert } from "~/features/model-gateway/components/AffectedRouteGroupsAlert";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -37,6 +40,17 @@ export function DeleteProviderDialog({
     ...providerCapabilitiesQuery(tenant, provider?.id ?? ""),
     enabled: !!provider && external,
   });
+  const routeGroups = useQuery({
+    ...allRouteGroupsQuery(tenant),
+    enabled: provider !== null,
+  });
+  const affected = provider
+    ? computeAffectedRouteGroups(
+        routeGroups.data,
+        (m) => m.provider_id === provider.id,
+        (dm) => dm.provider_id === provider.id,
+      )
+    : [];
   const capability = caps.data?.items.find((c) => c.capability === "tokens.issue");
   const canDeleteKeys = capability?.status === "supported";
   const managedKeysReason = (code?: string) => {
@@ -46,15 +60,23 @@ export function DeleteProviderDialog({
     return t("modelGateway:keyRotation.errorCodes.unknown", { code: code ?? "" });
   };
   const remove = useApiMutation({
-    mutationFn: (vars: { p: GatewayProvider; keys: boolean }) =>
+    mutationFn: (vars: { p: GatewayProvider; keys: boolean; affectedCount: number }) =>
       api.modelGateway.deleteProvider({
         path: { provider: vars.p.id },
         query: vars.keys ? { delete_managed_keys: true } : undefined,
       }) as Promise<ProviderDeletion | undefined>,
-    invalidate: [modelGatewayKeys.providers(tenant)],
-    success: (res) => {
+    invalidate: [
+      modelGatewayKeys.providers(tenant),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
+    success: (res, vars) => {
       const k = res?.managed_keys;
-      if (!k) return t("modelGateway:providers.deleted");
+      if (!k) {
+        return vars.affectedCount > 0
+          ? t("modelGateway:providers.deletedDetached", { count: vars.affectedCount })
+          : t("modelGateway:providers.deleted");
+      }
       if (k.failed === 0) return t("modelGateway:providers.deletedWithKeys", { count: k.deleted });
       return t("modelGateway:providers.deletedKeysFailed", {
         deleted: k.deleted,
@@ -89,7 +111,11 @@ export function DeleteProviderDialog({
         if (!provider) return;
         setError(null);
         try {
-          await remove.mutateAsync({ p: provider, keys: external && deleteKeys });
+          await remove.mutateAsync({
+            p: provider,
+            keys: external && deleteKeys,
+            affectedCount: affected.length,
+          });
           setDeleteKeys(false);
         } catch (err) {
           setError(err);
@@ -97,6 +123,7 @@ export function DeleteProviderDialog({
         }
       }}
     >
+      <AffectedRouteGroupsAlert items={affected} />
       {external ? (
         <Field orientation="horizontal" className="items-start" data-testid="delete-managed-keys">
           <Checkbox
