@@ -52,7 +52,9 @@ type Error struct {
 	QuotaExhausted bool
 	// 流式首内容超时放弃；单次不冷却，连续两次按模型冷却。
 	SlowStart bool
-	cause     error
+	// D-129 双层开启 upstream_error_echo 时附加的脱敏有界上游错误摘要；Error() 绝不输出该字段。
+	Detail string
+	cause  error
 }
 
 func (e *Error) Error() string {

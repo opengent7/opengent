@@ -16,6 +16,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/egress"
+	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -43,7 +44,18 @@ type UsageSink interface {
 	RecordModelRequest(ctx context.Context, event ModelRequestEvent) error
 }
 
-// 仅含终态元数据，严禁包含正文、请求头值与完整路径。
+// ModelRequestPayload 仅在平台与租户双层开启 D-129 对应开关时生成，正文与错误摘要均已完成密钥清洗与截断。
+type ModelRequestPayload struct {
+	RequestBodyPreview  string
+	ResponseBodyPreview string
+	RequestTruncated    bool
+	ResponseTruncated   bool
+	PIIRecords          []pii.AuditRecord
+	UpstreamErrorDetail string
+	ExpiresAt           time.Time
+}
+
+// 仅含终态元数据，严禁包含正文、请求头值与完整路径（D-129 显式双层 opt-in 时才附加已清洗截断的 Payload）。
 type ModelRequestEvent struct {
 	RequestID      string
 	TenantID       string
@@ -75,15 +87,21 @@ type ModelRequestEvent struct {
 	ServedModel      string
 	BackendRequestID string
 	// unknown 时 Token 列必须为 NULL，绝不当作 0。
-	UsageStatus       string
-	InputTokens       int64
-	OutputTokens      int64
-	CacheReadTokens   int64
-	CacheWriteTokens  int64
-	WebSearchRequests int64
-	Price             *ModelPriceSnapshot
+	UsageStatus        string
+	InputTokens        int64
+	OutputTokens       int64
+	CacheReadTokens    int64
+	CacheWriteTokens   int64
+	CacheWrite1hTokens int64
+	ReasoningTokens    int64
+	WebSearchRequests  int64
+	StopReason         string
+	Stream             *bool
+	Price              *ModelPriceSnapshot
 	// 最后一次上游尝试结果，与终态事件同事务提交。
 	FinalAttempt *ModelAttemptResult
+	// 仅在 D-129 双层开关开启时附加；默认 nil。
+	Payload *ModelRequestPayload
 }
 
 type CredentialResolver interface {
@@ -205,6 +223,26 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == MCPProxyTestPath {
 		p.serveMCPServerTest(w, r, leaf)
+		return
+	}
+	if r.URL.Path == ProviderPluginInstallPath {
+		p.serveProviderPluginInstall(w, r, leaf)
+		return
+	}
+	if r.URL.Path == ProviderPluginInspectPath {
+		p.serveProviderPluginInspect(w, r, leaf)
+		return
+	}
+	if r.URL.Path == ProviderPluginOAuthStartPath {
+		p.serveProviderPluginOAuthStart(w, r, leaf)
+		return
+	}
+	if r.URL.Path == ProviderPluginOAuthFinishPath {
+		p.serveProviderPluginOAuthFinish(w, r, leaf)
+		return
+	}
+	if r.URL.Path == ProviderPluginAPIKeyPath {
+		p.serveProviderPluginAPIKey(w, r, leaf)
 		return
 	}
 	instanceID, err := pki.InstanceIDFromCertificate(leaf)
@@ -392,6 +430,8 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 	e.RequestedModel, e.ServedModel, e.BackendRequestID = g.RequestedModel, g.ServedModel, g.BackendRequestID
 	e.UsageStatus, e.InputTokens, e.OutputTokens = g.UsageStatus, g.InputTokens, g.OutputTokens
 	e.CacheReadTokens, e.CacheWriteTokens, e.WebSearchRequests = g.CacheReadTokens, g.CacheWriteTokens, g.WebSearchRequests
+	e.CacheWrite1hTokens, e.ReasoningTokens = g.CacheWrite1hTokens, g.ReasoningTokens
+	e.StopReason, e.Stream = g.StopReason, g.Stream
 	if g.ProviderID != "" {
 		e.ProviderID = g.ProviderID
 	}

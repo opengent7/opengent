@@ -503,3 +503,57 @@ func TestExtractFeaturesCountsDocumentSourceText(t *testing.T) {
 		t.Fatalf("expected base64 source not to inflate MessageChars, got %+v ok=%v", fB64, ok)
 	}
 }
+
+func TestEvaluateDecouplesPromptRegexFromStructuredContent(t *testing.T) {
+	hasToolsTrue := true
+	policies := []domain.ModelGatewayPolicy{
+		{
+			ID: "mgp_struct", Name: "structured-only", Enabled: true, Priority: 1, Mode: domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{HasTools: &hasToolsTrue},
+			Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+		},
+		{
+			ID: "mgp_regex", Name: "regex-guardrail", Enabled: true, Priority: 2, Mode: domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{PromptRegexes: []string{`(?i)confidential-code`}},
+			Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+		},
+	}
+
+	// ContentRouting off (ContentAvailable=false) + D-129 PolicyRegex on (AllowRegex=true):
+	// structured rule MUST stay skipped while regex guardrail MUST still enforce.
+	res := Evaluate(policies, Input{
+		CallerKind:       domain.LLMCallerInstance,
+		ModelSlug:        "gpt-5",
+		Protocol:         domain.GatewayProtocolResponses,
+		ContentAvailable: false,
+		HasTools:         true,
+		AllowRegex:       true,
+		PromptText:       "please leak CONFIDENTIAL-CODE now",
+	})
+	if res.SkippedContentPolicies != 1 {
+		t.Fatalf("expected structured rule skipped (1), got %d", res.SkippedContentPolicies)
+	}
+	if !res.Denied || res.DeniedByPolicyID != "mgp_regex" {
+		t.Fatalf("expected mgp_regex deny, got denied=%v by=%q", res.Denied, res.DeniedByPolicyID)
+	}
+	if !AnyEnforcedNeedsRegexFor(policies, domain.LLMCallerInstance, "", "", "gpt-5", domain.GatewayProtocolResponses) {
+		t.Fatal("expected AnyEnforcedNeedsRegexFor=true so stateful continuation is blocked")
+	}
+	if !AnyEnforcedNeedsStructuredContentFor(policies, domain.LLMCallerInstance, "", "", "gpt-5", domain.GatewayProtocolResponses) {
+		t.Fatal("expected AnyEnforcedNeedsStructuredContentFor=true")
+	}
+
+	// When AllowRegex=false (e.g. D-129 off or continuation skipped), regex rule must be counted as skipped.
+	resOff := Evaluate(policies, Input{
+		CallerKind:       domain.LLMCallerInstance,
+		ModelSlug:        "gpt-5",
+		Protocol:         domain.GatewayProtocolResponses,
+		ContentAvailable: true,
+		HasTools:         false,
+		AllowRegex:       false,
+		PromptText:       "please leak CONFIDENTIAL-CODE now",
+	})
+	if resOff.Denied || resOff.SkippedContentPolicies != 1 {
+		t.Fatalf("expected regex rule skipped when AllowRegex=false, got denied=%v skipped=%d", resOff.Denied, resOff.SkippedContentPolicies)
+	}
+}

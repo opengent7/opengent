@@ -57,6 +57,7 @@ type EvaluatePolicyInput struct {
 	HasTools     bool
 	HasImages    bool
 	MessageChars int
+	PromptText   string
 }
 
 type EvaluatePolicyResult struct {
@@ -196,6 +197,9 @@ func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayP
 		if err := verifyPolicyReferences(ctx, q, tenantID, spec, true, true); err != nil {
 			return err
 		}
+		if err := verifyPolicyD129(ctx, q, tenantID, spec); err != nil {
+			return err
+		}
 		id := ids.New(ids.ModelGatewayPolicy)
 		row, err := q.CreateModelGatewayPolicy(ctx, sqlc.CreateModelGatewayPolicyParams{
 			ID:          id,
@@ -291,6 +295,9 @@ func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in Mo
 			return mapPolicyErr(err)
 		}
 		if err := verifyPolicyReferences(ctx, q, tenantID, spec, in.Conditions != nil, in.Actions != nil); err != nil {
+			return err
+		}
+		if err := verifyPolicyD129(ctx, q, tenantID, spec); err != nil {
 			return err
 		}
 		condJSON, err := json.Marshal(spec.Conditions)
@@ -411,6 +418,11 @@ func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePol
 		if err != nil {
 			return err
 		}
+		platSettings, err := modelGatewaySettings(ctx, q)
+		if err != nil {
+			return err
+		}
+		d129 := domain.ComputeEffectiveModelGatewayD129(platSettings, secPolicy.ModelGatewayD129Switches)
 		rows, err := q.ListEnabledModelGatewayPolicies(ctx, tenantID)
 		if err != nil {
 			return fmt.Errorf("list enabled model gateway policies: %w", err)
@@ -421,18 +433,21 @@ func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePol
 		}
 		out.ContentInspectionEnabled = secPolicy.ModelGatewayContentRouting
 		out.Result = mgpolicy.Evaluate(policies, mgpolicy.Input{
-			CallerKind:       callerKind,
-			ProjectID:        projectID,
-			RouteGroupID:     routeGroupID,
-			ModelSlug:        modelSlug,
-			Protocol:         proto,
-			Stream:           in.Stream,
-			RequestBytes:     in.RequestBytes,
-			NowUTC:           evalAt,
-			ContentAvailable: secPolicy.ModelGatewayContentRouting,
-			HasTools:         in.HasTools,
-			HasImages:        in.HasImages,
-			MessageChars:     in.MessageChars,
+			CallerKind:        callerKind,
+			ProjectID:         projectID,
+			RouteGroupID:      routeGroupID,
+			ModelSlug:         modelSlug,
+			Protocol:          proto,
+			Stream:            in.Stream,
+			RequestBytes:      in.RequestBytes,
+			NowUTC:            evalAt,
+			ContentAvailable:  secPolicy.ModelGatewayContentRouting,
+			HasTools:          in.HasTools,
+			HasImages:         in.HasImages,
+			MessageChars:      in.MessageChars,
+			PromptText:        in.PromptText,
+			AllowRegex:        d129.PolicyRegex,
+			AllowSystemPrompt: d129.PolicySystemPrompt,
 		})
 		return nil
 	})
@@ -475,6 +490,30 @@ func verifyPolicyReferences(ctx context.Context, q *sqlc.Queries, tenantID strin
 		if len(found) != len(spec.Actions.PreferProviderIDs) {
 			return errs.New(errs.CodeInvalidArgument, "actions.prefer_provider_ids contains an unknown provider")
 		}
+	}
+	return nil
+}
+
+func verifyPolicyD129(ctx context.Context, q *sqlc.Queries, tenantID string, spec domain.ModelGatewayPolicySpec) error {
+	if len(spec.Conditions.PromptRegexes) == 0 && spec.Actions.InjectSystemPrompt == nil {
+		return nil
+	}
+	plat, err := modelGatewaySettings(ctx, q)
+	if err != nil {
+		return err
+	}
+	secPolicy, err := loadSecurityPolicy(ctx, q, tenantID)
+	if err != nil {
+		return err
+	}
+	d129 := domain.ComputeEffectiveModelGatewayD129(plat, secPolicy.ModelGatewayD129Switches)
+	if len(spec.Conditions.PromptRegexes) > 0 && !d129.PolicyRegex {
+		return errs.New(errs.CodeInvalidState, "conditions.prompt_regexes requires platform allow_policy_regex and tenant model_gateway_policy_regex enabled").
+			WithDetails(map[string]any{"field": "conditions.prompt_regexes"})
+	}
+	if spec.Actions.InjectSystemPrompt != nil && !d129.PolicySystemPrompt {
+		return errs.New(errs.CodeInvalidState, "actions.inject_system_prompt requires platform allow_policy_system_prompt and tenant model_gateway_policy_system_prompt enabled").
+			WithDetails(map[string]any{"field": "actions.inject_system_prompt"})
 	}
 	return nil
 }

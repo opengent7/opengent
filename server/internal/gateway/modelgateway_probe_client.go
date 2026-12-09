@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/modelgateway/magpieplugin"
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
@@ -135,6 +136,46 @@ func (c *ConnectionTestClient) TestMCPServer(ctx context.Context, tenantID, mcpS
 	}
 	if err != nil {
 		return MCPProbeResult{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) InstallProviderPlugin(ctx context.Context, req ProviderPluginInstallRequest) (ProviderPluginInspectResponse, error) {
+	var out ProviderPluginInspectResponse
+	if err := c.postJSON(ctx, ProviderPluginInstallPath, req, 4<<20, providerPluginInstallTimeout+5*time.Second, &out); err != nil {
+		return ProviderPluginInspectResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) InspectProviderPlugin(ctx context.Context, req ProviderPluginInspectRequest) (ProviderPluginInspectResponse, error) {
+	var out ProviderPluginInspectResponse
+	if err := c.postJSON(ctx, ProviderPluginInspectPath, req, 4<<20, providerPluginRPCTimeout+5*time.Second, &out); err != nil {
+		return ProviderPluginInspectResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) StartProviderPluginOAuth(ctx context.Context, req ProviderPluginOAuthStartRequest) (magpieplugin.OAuthStartResult, error) {
+	var out magpieplugin.OAuthStartResult
+	if err := c.postJSON(ctx, ProviderPluginOAuthStartPath, req, 256<<10, providerPluginRPCTimeout+5*time.Second, &out); err != nil {
+		return magpieplugin.OAuthStartResult{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) FinishProviderPluginOAuth(ctx context.Context, req ProviderPluginOAuthFinishRequest) (magpieplugin.AuthCallbackResult, error) {
+	var out magpieplugin.AuthCallbackResult
+	if err := c.postJSON(ctx, ProviderPluginOAuthFinishPath, req, 256<<10, providerPluginRPCTimeout+5*time.Second, &out); err != nil {
+		return magpieplugin.AuthCallbackResult{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) ProviderPluginAPIKey(ctx context.Context, req ProviderPluginAPIKeyRequest) (magpieplugin.AuthCallbackResult, error) {
+	var out magpieplugin.AuthCallbackResult
+	if err := c.postJSON(ctx, ProviderPluginAPIKeyPath, req, 256<<10, providerPluginRPCTimeout+5*time.Second, &out); err != nil {
+		return magpieplugin.AuthCallbackResult{}, err
 	}
 	return out, nil
 }

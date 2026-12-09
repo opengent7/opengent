@@ -14,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -327,6 +328,16 @@ func (s *ModelGatewayService) finishOperation(ctx context.Context, op sqlc.Model
 	})
 	if err != nil {
 		return fmt.Errorf("finish model gateway operation %s: %w", op.ID, err)
+	}
+	if status == domain.GatewayOperationFailed && s.alerts != nil {
+		s.alerts.EmitAlert(ctx, op.TenantID, notify.AlertPayload{
+			EventType:  domain.AlertEventKeyRotationFailed,
+			Severity:   "critical",
+			Title:      "Model provider key rotation failed",
+			Summary:    fmt.Sprintf("Inference key rotation operation %s for provider %s failed (%s).", op.ID, op.ProviderID, code),
+			Metadata:   map[string]any{"provider_id": op.ProviderID, "operation_id": op.ID, "error_code": code},
+			OccurredAt: s.now().UTC(),
+		})
 	}
 	return nil
 }

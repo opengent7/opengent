@@ -39,12 +39,14 @@ type BudgetStore interface {
 }
 
 type BudgetDecision struct {
-	Allowed    bool
-	Reason     string
-	HTTPStatus int
-	ErrCode    errs.Code
-	Message    string
-	Release    func()
+	Allowed          bool
+	Reason           string
+	HTTPStatus       int
+	ErrCode          errs.Code
+	Message          string
+	ThresholdWarning bool
+	ThresholdScope   string
+	Release          func()
 }
 
 type BudgetChecker interface {
@@ -119,6 +121,21 @@ func utcBudgetWindows(now time.Time) (dayStart, monthStart time.Time, dayKey, mo
 	return dayStart, monthStart, dayStart.Format("2006-01-02"), monthStart.Format("2006-01")
 }
 
+const budgetWarnThresholdRatio = 0.80
+
+func budgetNearThreshold(limit BudgetLimit, usage BudgetWindowUsage) bool {
+	if limit.BudgetUSDDaily != nil && *limit.BudgetUSDDaily > 0 && usage.USDDaily >= *limit.BudgetUSDDaily*budgetWarnThresholdRatio {
+		return true
+	}
+	if limit.BudgetUSDMonthly != nil && *limit.BudgetUSDMonthly > 0 && usage.USDMonthly >= *limit.BudgetUSDMonthly*budgetWarnThresholdRatio {
+		return true
+	}
+	if limit.BudgetTokensDaily != nil && *limit.BudgetTokensDaily > 0 && float64(usage.TokensDaily) >= float64(*limit.BudgetTokensDaily)*budgetWarnThresholdRatio {
+		return true
+	}
+	return false
+}
+
 func budgetExceeded(limit BudgetLimit, usage BudgetWindowUsage) bool {
 	if limit.BudgetUSDDaily != nil && *limit.BudgetUSDDaily > 0 && usage.USDDaily >= *limit.BudgetUSDDaily {
 		return true
@@ -140,6 +157,8 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 	dayStart, monthStart, dayKey, monthKey := utcBudgetWindows(now)
 
 	// 1. Check virtual key spend budget (only when the virtual key carries a budget limit).
+	var thresholdWarning bool
+	var thresholdScope string
 	vkLimit := BudgetLimit{
 		BudgetUSDDaily:    mc.BudgetUSDDaily,
 		BudgetUSDMonthly:  mc.BudgetUSDMonthly,
@@ -160,6 +179,10 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 				Release:    func() {},
 			}, nil
 		}
+		if budgetNearThreshold(vkLimit, usage) {
+			thresholdWarning = true
+			thresholdScope = "virtual_key"
+		}
 	}
 
 	// 2. Check project spend budget (applies to both virtual keys and instance callers).
@@ -177,6 +200,10 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 				Message:    "project LLM budget exceeded",
 				Release:    func() {},
 			}, nil
+		}
+		if !thresholdWarning && projLimit.hasSpendLimit() && budgetNearThreshold(projLimit, projUsage) {
+			thresholdWarning = true
+			thresholdScope = "project"
 		}
 	}
 
@@ -214,7 +241,12 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 		}
 	}
 
-	return BudgetDecision{Allowed: true, Release: release}, nil
+	return BudgetDecision{
+		Allowed:          true,
+		ThresholdWarning: thresholdWarning,
+		ThresholdScope:   thresholdScope,
+		Release:          release,
+	}, nil
 }
 
 func (g *BudgetGuard) RecordSpend(tenantID, projectID, virtualKeyID string, usd float64, tokens int64) {

@@ -7,9 +7,11 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
@@ -18,15 +20,76 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-const maxErrorBody = 64 << 10
+const (
+	maxErrorBody      = 64 << 10
+	maxErrorDetailLen = 1024
+)
 
-// Privacy invariant: classifies >=400 body in memory only, wipes body with clear(), never echoes or logs it.
-func upstreamError(res *http.Response, clk clock.Clock) *modelgateway.Error {
+var secretScrubRE = regexp.MustCompile(`(?i)(?:sk-[a-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|og_[a-z0-9_-]{12,}|ya29\.[0-9A-Za-z._-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:bearer|basic)\s+[A-Za-z0-9._+/=-]{12,}|(?:x-api-key|api-key|authorization|x-goog-api-key|aws_secret_access_key|secret_access_key)\s*[:=]\s*[^\s"',}]+|\-{5}BEGIN [A-Z ]*PRIVATE KEY\-{5}[\s\S]*?\-{5}END [A-Z ]*PRIVATE KEY\-{5})`)
+
+// ScrubPreview 对请求/响应正文执行凭据清洗并按字节截断，仅供 D-129 双层开启正文留存时使用。
+// 先多读一段 lookahead 缓冲区清洗凭据后再截断，避免密钥跨截断边界时残留半截明文。
+func ScrubPreview(raw []byte, maxBytes int) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	if maxBytes <= 0 {
+		maxBytes = 16384
+	}
+	const lookahead = 4096
+	truncated := len(raw) > maxBytes
+	scanSlice := raw
+	if len(scanSlice) > maxBytes+lookahead {
+		scanSlice = raw[:maxBytes+lookahead]
+	}
+	text := string(scanSlice)
+	for !utf8.ValidString(text) && len(text) > 0 {
+		text = text[:len(text)-1]
+	}
+	text = secretScrubRE.ReplaceAllString(text, "[REDACTED]")
+	if len(text) > maxBytes {
+		truncated = true
+		text = text[:maxBytes]
+		for !utf8.ValidString(text) && len(text) > 0 {
+			text = text[:len(text)-1]
+		}
+	}
+	return text, truncated
+}
+
+// ScrubErrorDetail 清洗潜在凭据并按字节截断，仅供 D-129 双层开启 upstream_error_echo 时使用。
+func ScrubErrorDetail(body []byte) string {
+	var text string
+	if parsed, ok := parseUpstreamError(body); ok && strings.TrimSpace(parsed.message) != "" {
+		text = strings.TrimSpace(parsed.message)
+	} else {
+		text = strings.TrimSpace(string(body))
+	}
+	if text == "" {
+		return ""
+	}
+	text = secretScrubRE.ReplaceAllString(text, "[REDACTED]")
+	if len(text) > maxErrorDetailLen {
+		text = text[:maxErrorDetailLen]
+		for !utf8.ValidString(text) && len(text) > 0 {
+			text = text[:len(text)-1]
+		}
+		text += "…"
+	}
+	return text
+}
+
+// Privacy invariant: classifies >=400 body in memory only, wipes body with clear(), never echoes or logs it unless D-129 echo is explicitly opted in.
+func upstreamErrorWithEcho(res *http.Response, clk clock.Clock, echo bool) *modelgateway.Error {
 	body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
-	return classifyBodyError(res.StatusCode, body, res.Header.Get("Retry-After"), clk)
+	return classifyBodyErrorWithEcho(res.StatusCode, body, res.Header.Get("Retry-After"), clk, echo)
 }
 
 func classifyBodyError(status int, body []byte, retryHdr string, clk clock.Clock) *modelgateway.Error {
+	return classifyBodyErrorWithEcho(status, body, retryHdr, clk, false)
+}
+
+func classifyBodyErrorWithEcho(status int, body []byte, retryHdr string, clk clock.Clock, echo bool) *modelgateway.Error {
 	defer clear(body)
 	class, modelScoped, quotaExhausted, namedStatus := classifyError(status, body)
 	effStatus := status
@@ -37,6 +100,9 @@ func classifyBodyError(status int, body []byte, retryHdr string, clk clock.Clock
 	e.ModelScoped = modelScoped
 	e.QuotaExhausted = quotaExhausted
 	e.RetryAfter = retryAfter(retryHdr, clk)
+	if echo {
+		e.Detail = ScrubErrorDetail(body)
+	}
 	return e
 }
 
@@ -955,6 +1021,9 @@ func WriteError(w http.ResponseWriter, proto wire.Protocol, err error) {
 	}
 	if status < http.StatusBadRequest {
 		status = fallback
+	}
+	if e != nil && e.Detail != "" {
+		msg = msg + ": " + e.Detail
 	}
 	wire.WriteError(w, proto, status, code, msg)
 }

@@ -30,6 +30,18 @@ type LLMUsageRequest struct {
 	InputTokens         *int64
 	OutputTokens        *int64
 	CacheReadTokens     *int64
+	CacheWriteTokens    *int64
+	CacheWrite1hTokens  *int64
+	ReasoningTokens     *int64
+	StopReason          string
+	Stream              *bool
+	ProviderID          string
+	ProviderLabel       string
+	RouteGroupID        string
+	RouteGroupLabel     string
+	VirtualKeyID        string
+	BytesIn             int64
+	BytesOut            int64
 	WebSearchRequests   *int64
 	UsageStatus         string
 	CostUSD             string
@@ -48,19 +60,27 @@ type LLMFailoverUsage struct {
 	AttemptCount, UsageReportedCount  int64
 	InputTokens, OutputTokens         *int64
 	CacheReadTokens, CacheWriteTokens *int64
+	CacheWrite1hTokens                *int64
+	ReasoningTokens                   *int64
 	WebSearchRequests                 *int64
 	CostUSD                           string
 }
 
 type LLMUsageRequestsInput struct {
-	From, To  time.Time
-	TZ        string
-	ProjectID string
-	UserID    string
-	Model     string
-	Status    string
-	PageSize  int
-	PageToken string
+	From, To     time.Time
+	TZ           string
+	ProjectID    string
+	UserID       string
+	Model        string
+	Status       string
+	ProviderID   string
+	RouteGroupID string
+	VirtualKeyID string
+	ErrorClass   string
+	StatusCode   *int32
+	RetriedOnly  bool
+	PageSize     int
+	PageToken    string
 }
 
 type LLMUsageRequests struct {
@@ -86,6 +106,12 @@ func (s *LLMUsageService) MyRequests(ctx context.Context, in LLMUsageRequestsInp
 func (s *LLMUsageService) listRequests(ctx context.Context, in LLMUsageRequestsInput, now time.Time, self bool) (*LLMUsageRequests, error) {
 	if in.Status != "" && !slices.Contains(llmRequestStatuses, in.Status) {
 		return nil, invalidArgument("status", errors.New("status must be succeeded, failed, denied or aborted"))
+	}
+	if in.ErrorClass != "" && !domain.ValidLLMErrorClass(in.ErrorClass) {
+		return nil, invalidArgument("error_class", errors.New("invalid error_class"))
+	}
+	if in.StatusCode != nil && (*in.StatusCode < 100 || *in.StatusCode > 599) {
+		return nil, invalidArgument("status_code", errors.New("status_code must be between 100 and 599"))
 	}
 	if len(in.Model) > maxLLMModelFilter {
 		return nil, invalidArgument("model", fmt.Errorf("model must not exceed %d characters", maxLLMModelFilter))
@@ -115,19 +141,28 @@ func (s *LLMUsageService) listRequests(ctx context.Context, in LLMUsageRequestsI
 		rows, err := q.ListLLMUsageRequests(ctx, sqlc.ListLLMUsageRequestsParams{
 			TenantID: sc.TenantID, Since: ts(win.Since), Until: ts(win.Until), ProjectID: optText(in.ProjectID),
 			ProjectIds: v.projects, UserID: optText(userID), Model: optText(in.Model), Status: optText(in.Status),
+			ProviderID: optText(in.ProviderID), RouteGroupID: optText(in.RouteGroupID),
+			VirtualKeyID: optText(in.VirtualKeyID), ErrorClass: optText(in.ErrorClass),
+			StatusCode: optInt4(in.StatusCode), RetriedOnly: pgtype.Bool{Bool: in.RetriedOnly, Valid: in.RetriedOnly},
 			BeforeOccurredAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
 		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ListLLMUsageRequestsRow) (time.Time, string) { return r.OccurredAt.Time, r.EventID })
-		var projectIDs, userIDs []string
+		var projectIDs, userIDs, providerIDs, routeGroupIDs []string
 		for _, r := range rows {
 			if !slices.Contains(projectIDs, r.ProjectID) {
 				projectIDs = append(projectIDs, r.ProjectID)
 			}
 			if !slices.Contains(userIDs, r.UserID) {
 				userIDs = append(userIDs, r.UserID)
+			}
+			if r.ProviderID.Valid && r.ProviderID.String != "" && !slices.Contains(providerIDs, r.ProviderID.String) {
+				providerIDs = append(providerIDs, r.ProviderID.String)
+			}
+			if r.RouteGroupID.Valid && r.RouteGroupID.String != "" && !slices.Contains(routeGroupIDs, r.RouteGroupID.String) {
+				routeGroupIDs = append(routeGroupIDs, r.RouteGroupID.String)
 			}
 		}
 		projects, err := usageLabels(ctx, q, sc.TenantID, "project", projectIDs)
@@ -138,12 +173,26 @@ func (s *LLMUsageService) listRequests(ctx context.Context, in LLMUsageRequestsI
 		if err != nil {
 			return err
 		}
+		providers, err := llmUsageLabels(ctx, q, sc.TenantID, LLMGroupProvider, providerIDs)
+		if err != nil {
+			return err
+		}
+		routeGroups, err := llmUsageLabels(ctx, q, sc.TenantID, LLMGroupRouteGroup, routeGroupIDs)
+		if err != nil {
+			return err
+		}
 		for _, r := range rows {
 			item, err := llmUsageRequest(r)
 			if err != nil {
 				return err
 			}
 			item.ProjectLabel, item.MemberLabel = labelOr(projects, r.ProjectID), labelOr(members, r.UserID)
+			if item.ProviderID != "" {
+				item.ProviderLabel = labelOr(providers, item.ProviderID)
+			}
+			if item.RouteGroupID != "" {
+				item.RouteGroupLabel = labelOr(routeGroups, item.RouteGroupID)
+			}
 			out.Items = append(out.Items, item)
 		}
 		return nil
@@ -168,8 +217,18 @@ func llmUsageRequest(r sqlc.ListLLMUsageRequestsRow) (LLMUsageRequest, error) {
 		App: domain.LLMRequestApp(protocol, r.ProviderType.String), ClientProtocol: protocol, ProtocolPath: r.ProtocolPath,
 		RequestedModel: r.RequestedModel.String, ServedModel: r.ServedModel.String,
 		InputTokens: optInt8(r.InputTokens), OutputTokens: optInt8(r.OutputTokens), CacheReadTokens: optInt8(r.CacheReadTokens),
-		WebSearchRequests: optPositiveInt8(r.WebSearchRequests),
-		UsageStatus:       r.UsageStatus, FirstByteMS: optInt8(r.FirstByteMs), LatencyMS: r.LatencyMs,
+		CacheWriteTokens:   optInt8(r.CacheWriteTokens),
+		CacheWrite1hTokens: optPositiveInt8(r.CacheWrite1hTokens),
+		ReasoningTokens:    optPositiveInt8(r.ReasoningTokens),
+		StopReason:         r.StopReason.String,
+		Stream:             optBoolPtr(r.Stream),
+		ProviderID:         r.ProviderID.String,
+		RouteGroupID:       r.RouteGroupID.String,
+		VirtualKeyID:       r.VirtualKeyID.String,
+		BytesIn:            r.BytesIn,
+		BytesOut:           r.BytesOut,
+		WebSearchRequests:  optPositiveInt8(r.WebSearchRequests),
+		UsageStatus:        r.UsageStatus, FirstByteMS: optInt8(r.FirstByteMs), LatencyMS: r.LatencyMs,
 		Status: r.Status, ErrorClass: r.ErrorClass, StatusCode: r.StatusCode, AttemptCount: r.AttemptCount,
 	}
 	if r.FailoverCount > 0 {
@@ -177,6 +236,14 @@ func llmUsageRequest(r sqlc.ListLLMUsageRequestsRow) (LLMUsageRequest, error) {
 		if r.FailoverUsageCount > 0 {
 			f.InputTokens, f.OutputTokens = &r.FailoverInputTokens, &r.FailoverOutputTokens
 			f.CacheReadTokens, f.CacheWriteTokens = &r.FailoverCacheReadTokens, &r.FailoverCacheWriteTokens
+			if r.FailoverCacheWrite1hTokens > 0 {
+				v := r.FailoverCacheWrite1hTokens
+				f.CacheWrite1hTokens = &v
+			}
+			if r.FailoverReasoningTokens > 0 {
+				v := r.FailoverReasoningTokens
+				f.ReasoningTokens = &v
+			}
 			if r.FailoverWebSearchRequests > 0 {
 				v := r.FailoverWebSearchRequests
 				f.WebSearchRequests = &v
@@ -210,6 +277,28 @@ func optInt8(v pgtype.Int8) *int64 {
 	}
 	n := v.Int64
 	return &n
+}
+
+func optBool(v *bool) pgtype.Bool {
+	if v == nil {
+		return pgtype.Bool{}
+	}
+	return pgtype.Bool{Bool: *v, Valid: true}
+}
+
+func optBoolPtr(v pgtype.Bool) *bool {
+	if !v.Valid {
+		return nil
+	}
+	b := v.Bool
+	return &b
+}
+
+func optInt4(v *int32) pgtype.Int4 {
+	if v == nil {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: *v, Valid: true}
 }
 
 func optPositiveInt8(v pgtype.Int8) *int64 {

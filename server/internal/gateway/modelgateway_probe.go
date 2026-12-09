@@ -64,6 +64,7 @@ type ModelConnectionProbe struct {
 	ModelsURL           string
 	BaseAPI             string
 	UpstreamProvider    string
+	CloudConfig         domain.UpstreamCloudConfig
 	ChatBaseURL         string
 	ResponsesBaseURL    string
 	AnthropicBaseURL    string
@@ -275,10 +276,12 @@ func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, r
 		modelsURL, _ = url.Parse(probe.ModelsURL)
 	}
 	if !probe.External && probe.PluginKey == native.PluginKey {
-		lister = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock})
+		lister = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins})
 	}
 	models, err := lister.ListModels(ctx, modelgateway.Upstream{
+		TenantID: req.TenantID, AccountID: probe.AccountID,
 		BaseURL: probe.BaseURL, PathStyle: probe.PathStyle, ModelsURL: modelsURL, Protocol: probe.Protocol, Credential: cred,
+		UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig,
 	})
 	if err != nil {
 		return done(testErrorClass(ctx, err))
@@ -339,12 +342,34 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 	if probe.ModelsURL != "" {
 		modelsURL, _ = url.Parse(probe.ModelsURL)
 	}
+	var refreshedCredBuf []byte
+	defer func() { clear(refreshedCredBuf) }()
 	up := modelgateway.Upstream{
+		TenantID: req.TenantID, AccountID: probe.AccountID,
 		BaseURL: probe.BaseURL, PathStyle: probe.PathStyle, ModelsURL: modelsURL, Protocol: probe.Protocol, Credential: cred,
+		UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig,
+	}
+	if !probe.External && domain.IsMagpiePluginProvider(probe.UpstreamProvider) {
+		tid, pid, aid := req.TenantID, req.ProviderID, probe.AccountID
+		updater := g.CredentialUpdater
+		up.OnCredentialRefresh = func(rctx context.Context, updated []byte) {
+			defer clear(updated)
+			// Sync the rotated credential into the in-memory probe upstream so Health(ctx, up)
+			// does not replay the consumed refresh_token against rotating-token providers.
+			clear(refreshedCredBuf)
+			refreshedCredBuf = append([]byte(nil), updated...)
+			up.Credential.Value = string(refreshedCredBuf)
+			if updater != nil && aid != "" {
+				if uerr := updater.UpdateModelAccountCredential(rctx, tid, pid, aid, updated); uerr != nil {
+					p.Logger.WarnContext(rctx, "persist refreshed magpie plugin credential during probe failed",
+						"tenant_id", tid, "provider_id", pid, "account_id", aid, "error", uerr)
+				}
+			}
+		}
 	}
 	probePlugin := plugin
 	if !probe.External && probe.PluginKey == native.PluginKey {
-		probePlugin = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock})
+		probePlugin = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins})
 	}
 	if err := probePlugin.ValidateConnection(ctx, up); err != nil {
 		return done(testErrorClass(ctx, err))

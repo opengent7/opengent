@@ -182,8 +182,15 @@ func (s *ModelGatewayPolicyService) SimulateRouting(ctx context.Context, in Simu
 			return fmt.Errorf("load published route group for simulate: %w", err)
 		}
 
+		platSettings, err := modelGatewaySettings(ctx, q)
+		if err != nil {
+			return err
+		}
+		d129 := domain.ComputeEffectiveModelGatewayD129(platSettings, secPolicy.ModelGatewayD129Switches)
+
 		out = simulateRoutingPipeline(simulatePipelineArgs{
 			secPolicy:          secPolicy,
+			d129:               d129,
 			policies:           policies,
 			routeGroupID:       rgID,
 			routeGroupName:     rgName,
@@ -211,6 +218,7 @@ func (s *ModelGatewayPolicyService) SimulateRouting(ctx context.Context, in Simu
 
 type simulatePipelineArgs struct {
 	secPolicy          domain.SecurityPolicy
+	d129               domain.EffectiveModelGatewayD129
 	policies           []domain.ModelGatewayPolicy
 	routeGroupID       string
 	routeGroupName     string
@@ -239,18 +247,20 @@ type simulatePipelineArgs struct {
 // 4. Effective reasoning effort: policy > content rule > selected member
 func simulateRoutingPipeline(a simulatePipelineArgs) SimulateRoutingResult {
 	polRes := mgpolicy.Evaluate(a.policies, mgpolicy.Input{
-		CallerKind:       a.callerKind,
-		ProjectID:        a.projectID,
-		RouteGroupID:     a.routeGroupID,
-		ModelSlug:        a.modelSlug,
-		Protocol:         a.protocol,
-		Stream:           a.stream,
-		RequestBytes:     a.requestBytes,
-		NowUTC:           a.evalAt,
-		ContentAvailable: a.secPolicy.ModelGatewayContentRouting,
-		HasTools:         a.hasTools,
-		HasImages:        a.hasImages,
-		MessageChars:     a.messageChars,
+		CallerKind:        a.callerKind,
+		ProjectID:         a.projectID,
+		RouteGroupID:      a.routeGroupID,
+		ModelSlug:         a.modelSlug,
+		Protocol:          a.protocol,
+		Stream:            a.stream,
+		RequestBytes:      a.requestBytes,
+		NowUTC:            a.evalAt,
+		ContentAvailable:  a.secPolicy.ModelGatewayContentRouting,
+		HasTools:          a.hasTools,
+		HasImages:         a.hasImages,
+		MessageChars:      a.messageChars,
+		AllowRegex:        a.d129.PolicyRegex,
+		AllowSystemPrompt: a.d129.PolicySystemPrompt,
 	})
 
 	out := SimulateRoutingResult{

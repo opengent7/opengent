@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/loopguard"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
@@ -44,22 +45,29 @@ type Options struct {
 	// 仅追加不透明关联头（不含正文或凭据，认证头会被 setAuth 覆盖）。
 	RequestHeaders func(req modelgateway.CallRequest) http.Header
 	TraceHeader    string
+	// Magpie / OpenCode v1 供应商插件运行时（可选，nil 时返回 ErrUnsupported）。
+	MagpieHost MagpiePluginRunner
 }
 
 type Plugin struct {
-	client  *http.Client
-	clock   clock.Clock
-	logger  *slog.Logger
-	probe   time.Duration
-	agent   string
-	headers func(modelgateway.CallRequest) http.Header
-	trace   string
+	client       *http.Client
+	clock        clock.Clock
+	logger       *slog.Logger
+	probe        time.Duration
+	agent        string
+	headers      func(modelgateway.CallRequest) http.Header
+	trace        string
+	vertexTokens vertexTokenCache
+	magpie       MagpiePluginRunner
 }
 
 var _ modelgateway.Plugin = (*Plugin)(nil)
 
 func New(opt Options) *Plugin {
-	p := &Plugin{client: opt.Client, clock: opt.Clock, logger: opt.Logger, probe: opt.ProbeTimeout, agent: opt.UserAgent, headers: opt.RequestHeaders, trace: opt.TraceHeader}
+	p := &Plugin{
+		client: opt.Client, clock: opt.Clock, logger: opt.Logger, probe: opt.ProbeTimeout,
+		agent: opt.UserAgent, headers: opt.RequestHeaders, trace: opt.TraceHeader, magpie: opt.MagpieHost,
+	}
 	if p.agent == "" {
 		p.agent = "opengent-model-gateway/" + Version
 	}
@@ -101,6 +109,9 @@ const (
 var _ modelgateway.ModelsPlugin = (*Plugin)(nil)
 
 func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]modelgateway.UpstreamModel, error) {
+	if domain.IsMagpiePluginProvider(up.UpstreamProvider) {
+		return p.listMagpiePluginModels(ctx, up)
+	}
 	ctx, cancel := context.WithTimeout(ctx, p.probe)
 	defer cancel()
 	query := ""
@@ -297,12 +308,12 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 					gate.stop()
 					defer func() { _ = res.Body.Close() }()
 					p.traceInto(&result, res.Header)
-					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamError(res, p.clock)
+					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamErrorWithEcho(res, p.clock, req.EchoUpstreamError)
 				}
 				goto handleOK
 			}
 		}
-		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID}, classifyBodyError(status, errBody, retryHdr, p.clock)
+		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID}, classifyBodyErrorWithEcho(status, errBody, retryHdr, p.clock, req.EchoUpstreamError)
 	}
 handleOK:
 	defer func() { _ = res.Body.Close() }()
@@ -326,7 +337,7 @@ handleOK:
 		if errPayload != nil {
 			gate.stop()
 			clear(buffered)
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyError(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock)
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError)
 		}
 		if empty && isInferencePath(up.Protocol, method, req.Path) {
 			gate.stop()
@@ -481,12 +492,12 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 					gate.stop()
 					defer func() { _ = res.Body.Close() }()
 					p.traceInto(&result, res.Header)
-					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamError(res, p.clock)
+					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamErrorWithEcho(res, p.clock, req.EchoUpstreamError)
 				}
 				goto handleTranslatedOK
 			}
 		}
-		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID}, classifyBodyError(status, errBody, retryHdr, p.clock)
+		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID}, classifyBodyErrorWithEcho(status, errBody, retryHdr, p.clock, req.EchoUpstreamError)
 	}
 handleTranslatedOK:
 	defer func() { _ = res.Body.Close() }()
@@ -516,7 +527,7 @@ handleTranslatedOK:
 	if errPayload != nil {
 		gate.stop()
 		clear(buffered)
-		return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyError(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock)
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError)
 	}
 	if empty {
 		gate.stop()
@@ -672,6 +683,12 @@ func (p *Plugin) extra(req modelgateway.CallRequest) http.Header {
 func (p *Plugin) send(ctx context.Context, method string, up modelgateway.Upstream, rest, query string,
 	in, extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
+	if domain.IsMagpiePluginProvider(up.UpstreamProvider) {
+		return p.sendMagpiePlugin(ctx, method, up, rest, query, in, extra, body, stream)
+	}
+	if domain.IsCloudUpstreamProvider(up.UpstreamProvider) {
+		return p.sendCloud(ctx, method, up, rest, query, in, extra, body, stream)
+	}
 	if _, ok := wire.ParseProtocol(string(up.Protocol)); !ok || up.BaseURL == nil {
 		return nil, modelgateway.ErrUnsupported
 	}
@@ -877,6 +894,9 @@ func (p *Plugin) Health(ctx context.Context, up modelgateway.Upstream) (modelgat
 }
 
 func (p *Plugin) probeModels(ctx context.Context, up modelgateway.Upstream) (int, error) {
+	if domain.IsMagpiePluginProvider(up.UpstreamProvider) {
+		return p.checkMagpiePlugin(ctx, up)
+	}
 	ctx, cancel := context.WithTimeout(ctx, p.probe)
 	defer cancel()
 	res, err := p.send(ctx, http.MethodGet, up, "v1/models", "", nil, nil, nil, false)

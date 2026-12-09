@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
@@ -87,14 +88,20 @@ func (Credential) MarshalJSON() ([]byte, error) { return []byte(`"` + redacted +
 
 // 由 Host 注入；插件不得自行查找配置或凭据。
 type Upstream struct {
-	BaseURL    *url.URL
-	Protocol   wire.Protocol
-	Model      string
-	Credential Credential
-	PathStyle  string
-	ModelsURL  *url.URL
+	TenantID         string
+	AccountID        string
+	BaseURL          *url.URL
+	Protocol         wire.Protocol
+	Model            string
+	Credential       Credential
+	PathStyle        string
+	ModelsURL        *url.URL
+	UpstreamProvider string
+	CloudConfig      domain.UpstreamCloudConfig
 	// 跨协议等距推理强度取舍：true 取较低，false 取较高；直通不改写。
 	EffortRoundDown bool
+	// Magpie 插件 OAuth 刷新后回写加密凭据的可选回调（仅运行时内存回调，严禁序列化）。
+	OnCredentialRefresh func(ctx context.Context, updatedJSON []byte) `json:"-"`
 }
 
 type CallRequest struct {
@@ -113,6 +120,8 @@ type CallRequest struct {
 	// 仅跨协议流式路径同账户启用有界续写（最多 2 次），所有轮次 Token 汇总入账。
 	StreamContinuation bool
 	FirstTokenTimeout  time.Duration
+	// D-129 双层开启时回传脱敏有界上游错误摘要，默认 false。
+	EchoUpstreamError bool
 }
 
 type CallResult struct {

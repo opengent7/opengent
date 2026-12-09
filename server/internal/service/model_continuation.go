@@ -158,8 +158,9 @@ func boundMember(rt gateway.ModelRoute, b gateway.ContinuationBinding) (gateway.
 			RouteGroupID: rt.RouteGroupID, ModelSlug: rt.ModelSlug, RevisionID: rt.RevisionID, Strategy: rt.Strategy, Members: []route.Member{m},
 			MemberIndexes: []int{b.MemberIndex}, BaseURLs: map[string]*url.URL{},
 			AccountLimits: rt.AccountLimits, LoopGuard: rt.LoopGuard, StreamContinuation: rt.StreamContinuation,
-			PIIMasking: rt.PIIMasking, ContentRoutingEnabled: rt.ContentRoutingEnabled, ContentRouting: rt.ContentRouting,
-			Policies: rt.Policies,
+			PIIMasking: rt.PIIMasking, PIIMaskingOverride: rt.PIIMaskingOverride, PIIConfig: rt.PIIConfig,
+			ContentRoutingEnabled: rt.ContentRoutingEnabled, ContentRouting: rt.ContentRouting,
+			Policies: rt.Policies, D129: rt.D129,
 		}
 		if base := rt.BaseURLs[m.ProviderID]; base != nil {
 			out.BaseURLs[m.ProviderID] = base

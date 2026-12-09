@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/singleflight"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/secret"
@@ -23,13 +27,28 @@ var officialBaseURLs = map[string]string{
 
 // 每次请求实时查库校验并在当次请求中解密 Key，绝不缓存。
 type CredentialService struct {
-	store         Store
-	box           *secret.Box
-	failedPlugins []string
+	store           Store
+	box             *secret.Box
+	audit           *audit.Recorder
+	failedPlugins   []string
+	oauthHTTPClient *http.Client
+	oauthRefreshSF  singleflight.Group
+	credLocks       sync.Map // account key -> *sync.Mutex (serializes rotated token writes without dropping newer payloads)
+}
+
+func (s *CredentialService) lockAccountCred(key string) func() {
+	v, _ := s.credLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 func (s *CredentialService) SetPluginIntegrityFailures(keys []string) {
 	s.failedPlugins = slices.Clone(keys)
+}
+
+func (s *CredentialService) SetAuditRecorder(rec *audit.Recorder) {
+	s.audit = rec
 }
 
 func NewCredentialService(st Store, box *secret.Box) *CredentialService {

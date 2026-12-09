@@ -66,6 +66,7 @@ type ModelSyncView struct {
 	Truncated          bool
 	Addable            []modelgateway.UpstreamModel
 	Disabled           []SyncDisabledEntry
+	Reappeared         []SyncDisabledEntry
 	Skipped            string
 }
 
@@ -99,6 +100,23 @@ func modelSyncView(p sqlc.ModelGatewayProvider, catalog []string) *ModelSyncView
 	return v
 }
 
+func reappearedEntries(upstream []modelgateway.UpstreamModel, entries []SyncDisabledEntry, disabledMissing map[string]bool) []SyncDisabledEntry {
+	if len(upstream) == 0 || len(disabledMissing) == 0 {
+		return nil
+	}
+	present := make(map[string]bool, len(upstream))
+	for _, m := range upstream {
+		present[m.ID] = true
+	}
+	var out []SyncDisabledEntry
+	for _, e := range entries {
+		if disabledMissing[e.ID] && present[e.BackendModel] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (s *ModelGatewayService) GetModelSync(ctx context.Context, id string) (*ModelSyncView, error) {
 	var out *ModelSyncView
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -106,11 +124,22 @@ func (s *ModelGatewayService) GetModelSync(ctx context.Context, id string) (*Mod
 		if err != nil {
 			return err
 		}
-		catalog, err := q.ListModelCatalogBackendModels(ctx, sqlc.ListModelCatalogBackendModelsParams{TenantID: tenantID, ProviderID: id})
+		rows, err := q.ListModelCatalogEntriesForSyncRead(ctx, sqlc.ListModelCatalogEntriesForSyncReadParams{TenantID: tenantID, ProviderID: id})
 		if err != nil {
 			return err
 		}
+		catalog := make([]string, 0, len(rows))
+		entries := make([]SyncDisabledEntry, 0, len(rows))
+		missing := map[string]bool{}
+		for _, r := range rows {
+			catalog = append(catalog, r.BackendModel)
+			entries = append(entries, SyncDisabledEntry{ID: r.ID, BackendModel: r.BackendModel, ModelSlug: r.ModelSlug})
+			if !r.Enabled && r.DisabledReason == domain.CatalogDisabledUpstreamMissing {
+				missing[r.ID] = true
+			}
+		}
 		out = modelSyncView(p, catalog)
+		out.Reappeared = reappearedEntries(syncModels(p), entries, missing)
 		return nil
 	})
 	return out, err
@@ -263,11 +292,22 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 			}
 		}
 		catalog := make([]string, 0, len(rows))
+		byEntryID := make(map[string]SyncDisabledEntry, len(rows))
 		for _, r := range rows {
 			catalog = append(catalog, r.BackendModel)
+			byEntryID[r.ID] = SyncDisabledEntry{ID: r.ID, BackendModel: r.BackendModel, ModelSlug: r.ModelSlug}
 		}
 		out = modelSyncView(p, catalog)
 		out.Disabled, out.Skipped = disabled, plan.Skipped
+		if len(plan.Reappeared) > 0 {
+			reappeared := make([]SyncDisabledEntry, 0, len(plan.Reappeared))
+			for _, eid := range plan.Reappeared {
+				if e, ok := byEntryID[eid]; ok {
+					reappeared = append(reappeared, e)
+				}
+			}
+			out.Reappeared = reappeared
+		}
 		return nil
 	})
 	if err != nil {
@@ -279,6 +319,23 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 		if _, rerr := s.autoGroups.ReconcileAutoGroupsForTenant(reconcileCtx, tenantID); rerr != nil {
 			s.log().WarnContext(reconcileCtx, "auto-group reconciliation after model sync failed", "tenant_id", tenantID, "provider_id", id, "error", rerr)
 		}
+	}
+	if out != nil && len(out.Disabled) > 0 && s.alerts != nil {
+		models := make([]string, 0, min(len(out.Disabled), maxNotifiedModels))
+		for i, d := range out.Disabled {
+			if i == maxNotifiedModels {
+				break
+			}
+			models = append(models, d.BackendModel)
+		}
+		s.alerts.EmitAlert(ctx, tenantID, notify.AlertPayload{
+			EventType:  domain.AlertEventModelSyncDisabled,
+			Severity:   "warning",
+			Title:      "Model catalog entries auto-disabled",
+			Summary:    fmt.Sprintf("Model sync disabled %d missing model(s) on provider %s: %s.", len(out.Disabled), id, joinModels(models, len(out.Disabled))),
+			Metadata:   map[string]any{"provider_id": id, "disabled_count": len(out.Disabled)},
+			OccurredAt: now.UTC(),
+		})
 	}
 	for _, m := range mails {
 		if err := s.notifier.SendTemplate(ctx, m.to, m.locale, m.key, m.data); err != nil {

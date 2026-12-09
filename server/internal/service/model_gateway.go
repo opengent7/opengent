@@ -50,6 +50,11 @@ type ModelGatewayService struct {
 	autoGroups          AutoGroupReconciler
 	bundledKeys         []string
 	opQueue             ModelGatewayOperationQueue
+	alerts              AlertEmitter
+}
+
+func (s *ModelGatewayService) SetAlertEmitter(a AlertEmitter) {
+	s.alerts = a
 }
 
 func (s *ModelGatewayService) SetAutoGroupReconciler(r AutoGroupReconciler) {
@@ -552,6 +557,10 @@ func (s *ModelGatewayService) SetInstanceSyncer(syncer CapabilitySyncer) { s.ins
 func gatewaySecretName(ownerID, purpose string) string { return ownerID + "." + purpose }
 
 func (s *ModelGatewayService) newGatewaySecret(ctx context.Context, q *sqlc.Queries, tenantID, userID, ownerID, purpose, value string) (string, error) {
+	return s.newGatewaySecretWithLast4(ctx, q, tenantID, userID, ownerID, purpose, value, secret.Last4(value))
+}
+
+func (s *ModelGatewayService) newGatewaySecretWithLast4(ctx context.Context, q *sqlc.Queries, tenantID, userID, ownerID, purpose, value, last4 string) (string, error) {
 	id := ids.New(ids.Secret)
 	enc, err := sealSecret(s.box, tenantID, id, value)
 	if err != nil {
@@ -559,7 +568,7 @@ func (s *ModelGatewayService) newGatewaySecret(ctx context.Context, q *sqlc.Quer
 	}
 	if _, err := q.CreateModelGatewaySecret(ctx, sqlc.CreateModelGatewaySecretParams{
 		ID: id, TenantID: tenantID, Name: gatewaySecretName(ownerID, purpose), Description: "managed by the model gateway",
-		ValueEnc: enc, Last4: secret.Last4(value), CreatedBy: pgtype.Text{String: userID, Valid: userID != ""}, Purpose: purpose,
+		ValueEnc: enc, Last4: last4, CreatedBy: pgtype.Text{String: userID, Valid: userID != ""}, Purpose: purpose,
 	}); err != nil {
 		return "", fmt.Errorf("create model gateway secret %s: %w", id, err)
 	}
@@ -570,12 +579,16 @@ func (s *ModelGatewayService) newGatewaySecret(ctx context.Context, q *sqlc.Quer
 }
 
 func (s *ModelGatewayService) rotateGatewaySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID, purpose, value string) error {
+	return s.rotateGatewaySecretWithLast4(ctx, q, tenantID, secretID, purpose, value, secret.Last4(value))
+}
+
+func (s *ModelGatewayService) rotateGatewaySecretWithLast4(ctx context.Context, q *sqlc.Queries, tenantID, secretID, purpose, value, last4 string) error {
 	enc, err := sealSecret(s.box, tenantID, secretID, value)
 	if err != nil {
 		return err
 	}
 	if _, err := q.RotateModelGatewaySecret(ctx, sqlc.RotateModelGatewaySecretParams{
-		TenantID: tenantID, ID: secretID, Purpose: purpose, ValueEnc: enc, Last4: secret.Last4(value),
+		TenantID: tenantID, ID: secretID, Purpose: purpose, ValueEnc: enc, Last4: last4,
 	}); err != nil {
 		return fmt.Errorf("rotate secret %s: %w", secretID, err)
 	}
@@ -639,6 +652,7 @@ type GatewayProviderInput struct {
 	Conversion                  *string
 	Name                        *string
 	UpstreamBaseURL             *string
+	UpstreamConfig              *domain.UpstreamCloudConfig
 	BaseAPI                     *string
 	ChatBaseURL                 *string
 	ResponsesBaseURL            *string
@@ -758,6 +772,9 @@ func applyProviderInput(spec *domain.GatewayProviderSpec, in GatewayProviderInpu
 	assign(&spec.Name, in.Name)
 	assign(&spec.Conversion, in.Conversion)
 	assign(&spec.UpstreamBaseURL, in.UpstreamBaseURL)
+	if in.UpstreamConfig != nil {
+		spec.UpstreamConfig = *in.UpstreamConfig
+	}
 	assign(&spec.BaseAPI, in.BaseAPI)
 	assign(&spec.ChatBaseURL, in.ChatBaseURL)
 	assign(&spec.ResponsesBaseURL, in.ResponsesBaseURL)
@@ -942,8 +959,8 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		return nil, gatewayFieldErr(err)
 	}
 	type initAccount struct {
-		label, authKind, apiKey, status string
-		limits                          domain.AccountLimits
+		label, authKind, apiKey, last4, status string
+		limits                                 domain.AccountLimits
 	}
 	type initModel struct {
 		spec        domain.CatalogEntrySpec
@@ -979,7 +996,8 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				return nil, invalidArgument(field+".account_label", errors.New("duplicates an earlier account label"))
 			}
 			seenLabels[strings.ToLower(label)] = true
-			if err := domain.ValidateAPIKey(*a.APIKey); err != nil {
+			credVal, last4, err := domain.ValidateGatewayCredential(spec.UpstreamProvider, authKind, *a.APIKey)
+			if err != nil {
 				return nil, invalidArgument(field+".api_key", err)
 			}
 			st := domain.AccountStatusActive
@@ -996,7 +1014,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				}
 				lim = *a.Limits
 			}
-			initAccounts = append(initAccounts, initAccount{label: label, authKind: authKind, apiKey: *a.APIKey, status: st, limits: lim})
+			initAccounts = append(initAccounts, initAccount{label: label, authKind: authKind, apiKey: credVal, last4: last4, status: st, limits: lim})
 		}
 	}
 	if len(in.Models) > 0 {
@@ -1083,6 +1101,24 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		if err := checkGatewayPlugin(ctx, q, tenantID, spec.PluginKey, s.failedPlugins); err != nil {
 			return err
 		}
+		if domain.IsMagpiePluginProvider(spec.UpstreamProvider) {
+			pp, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: spec.UpstreamConfig.PluginID})
+			if err != nil {
+				return notFoundOr(err, "model gateway provider plugin")
+			}
+			if err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec); err != nil {
+				return err
+			}
+			if spec.UpstreamConfig.PluginSpec == "" {
+				spec.UpstreamConfig.PluginSpec = pp.Spec
+			}
+			if spec.UpstreamConfig.PluginProviderID == "" {
+				spec.UpstreamConfig.PluginProviderID = pp.ProviderID
+			}
+			if spec.UpstreamConfig.PluginNPM == "" {
+				spec.UpstreamConfig.PluginNPM = pp.DefaultNpm
+			}
+		}
 		if dedicated {
 			if err := s.dedicatedAllowed(ctx, q, tenantID, spec.PluginKey, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
 				return err
@@ -1112,7 +1148,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		}
 		p, err := q.CreateModelGatewayProvider(ctx, sqlc.CreateModelGatewayProviderParams{
 			ID: id, TenantID: tenantID, PluginKey: spec.PluginKey, ProviderKind: kind, Name: spec.Name,
-			UpstreamProvider: spec.UpstreamProvider, UpstreamBaseUrl: spec.UpstreamBaseURL,
+			UpstreamProvider: spec.UpstreamProvider, UpstreamBaseUrl: spec.UpstreamBaseURL, UpstreamConfig: spec.UpstreamConfig.JSON(),
 			BaseApi: spec.BaseAPI, ChatBaseUrl: spec.ChatBaseURL, ResponsesBaseUrl: spec.ResponsesBaseURL,
 			AnthropicBaseUrl: spec.AnthropicBaseURL, ModelsUrl: spec.ModelsURL, AuthHeader: spec.AuthHeader,
 			FetchModels: fetchModels, BackendVersion: spec.BackendVersion,
@@ -1125,7 +1161,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			return conflictOr(err, "a model gateway provider with this name already exists", "name")
 		}
 		for _, a := range initAccounts {
-			if _, err := s.insertAccountTx(ctx, q, tenantID, userID, id, a.label, a.authKind, a.apiKey, a.status, a.limits); err != nil {
+			if _, err := s.insertAccountTx(ctx, q, tenantID, userID, id, a.label, a.authKind, a.apiKey, a.last4, a.status, a.limits); err != nil {
 				return err
 			}
 		}
@@ -1207,9 +1243,11 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			return err
 		}
 		removeManagement := in.ManagementBaseURL != nil && *in.ManagementBaseURL == "" && in.ManagementAPIKey == nil
+		curCloudCfg, _ := domain.ParseUpstreamCloudConfig(cur.UpstreamConfig)
 		spec := domain.GatewayProviderSpec{
 			PluginKey: cur.PluginKey, Name: cur.Name, Conversion: cur.Conversion, UpstreamProvider: cur.UpstreamProvider, UpstreamBaseURL: cur.UpstreamBaseUrl,
-			BaseAPI: cur.BaseApi, ChatBaseURL: cur.ChatBaseUrl, ResponsesBaseURL: cur.ResponsesBaseUrl,
+			UpstreamConfig: curCloudCfg,
+			BaseAPI:        cur.BaseApi, ChatBaseURL: cur.ChatBaseUrl, ResponsesBaseURL: cur.ResponsesBaseUrl,
 			AnthropicBaseURL: cur.AnthropicBaseUrl, ModelsURL: cur.ModelsUrl, AuthHeader: cur.AuthHeader,
 			BackendVersion: cur.BackendVersion, ExternalScopeRef: cur.ExternalScopeRef, InferenceBaseURL: cur.InferenceBaseUrl,
 			ManagementBaseURL: cur.ManagementBaseUrl, HasInferenceKey: cur.InferenceSecretID.Valid || in.InferenceAPIKey != nil,
@@ -1234,6 +1272,27 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		spec, _, err = spec.Normalize()
 		if err != nil {
 			return gatewayFieldErr(err)
+		}
+		nextStatus := cur.Status
+		assign(&nextStatus, in.Status)
+		pluginChanged := cur.UpstreamProvider != spec.UpstreamProvider || spec.UpstreamConfig.PluginID != curCloudCfg.PluginID
+		if domain.IsMagpiePluginProvider(spec.UpstreamProvider) && (pluginChanged || nextStatus != domain.GatewayStatusDisabled) {
+			pp, perr := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: spec.UpstreamConfig.PluginID})
+			if perr != nil {
+				return notFoundOr(perr, "model gateway provider plugin")
+			}
+			if err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec); err != nil {
+				return err
+			}
+			if spec.UpstreamConfig.PluginSpec == "" {
+				spec.UpstreamConfig.PluginSpec = pp.Spec
+			}
+			if spec.UpstreamConfig.PluginProviderID == "" {
+				spec.UpstreamConfig.PluginProviderID = pp.ProviderID
+			}
+			if spec.UpstreamConfig.PluginNPM == "" {
+				spec.UpstreamConfig.PluginNPM = pp.DefaultNpm
+			}
 		}
 		fetchModels := cur.FetchModels
 		if in.FetchModels != nil {
@@ -1394,7 +1453,8 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		}
 		p, err := q.UpdateModelGatewayProvider(ctx, sqlc.UpdateModelGatewayProviderParams{
 			TenantID: tenantID, ID: id, Name: spec.Name, Conversion: spec.Conversion, UpstreamBaseUrl: spec.UpstreamBaseURL,
-			BaseApi: spec.BaseAPI, ChatBaseUrl: spec.ChatBaseURL, ResponsesBaseUrl: spec.ResponsesBaseURL,
+			UpstreamConfig: spec.UpstreamConfig.JSON(),
+			BaseApi:        spec.BaseAPI, ChatBaseUrl: spec.ChatBaseURL, ResponsesBaseUrl: spec.ResponsesBaseURL,
 			AnthropicBaseUrl: spec.AnthropicBaseURL, ModelsUrl: spec.ModelsURL, AuthHeader: spec.AuthHeader,
 			FetchModels: fetchModels, BackendVersion: spec.BackendVersion,
 			InferenceBaseUrl: spec.InferenceBaseURL, InferenceSecretID: inferenceSecret, ManagementBaseUrl: spec.ManagementBaseURL,
@@ -1776,10 +1836,13 @@ func loadGatewayAccount(ctx context.Context, q *sqlc.Queries, tenantID, provider
 }
 
 func (s *ModelGatewayService) insertAccountTx(
-	ctx context.Context, q *sqlc.Queries, tenantID, userID, providerID, label, authKind, apiKey, status string, limits domain.AccountLimits,
+	ctx context.Context, q *sqlc.Queries, tenantID, userID, providerID, label, authKind, apiKey, last4, status string, limits domain.AccountLimits,
 ) (sqlc.ModelGatewayAccount, error) {
 	id := ids.New(ids.ModelGatewayAccount)
-	sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeUpstreamCredential, apiKey)
+	if last4 == "" {
+		last4 = secret.Last4(apiKey)
+	}
+	sid, err := s.newGatewaySecretWithLast4(ctx, q, tenantID, userID, id, domain.SecretPurposeUpstreamCredential, apiKey, last4)
 	if err != nil {
 		return sqlc.ModelGatewayAccount{}, err
 	}
@@ -1846,9 +1909,6 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 	if err != nil {
 		return nil, gatewayFieldErr(err)
 	}
-	if err := domain.ValidateAPIKey(*in.APIKey); err != nil {
-		return nil, invalidArgument("api_key", err)
-	}
 	status := domain.AccountStatusActive
 	if in.Status != nil {
 		if err := domain.ValidateAccountStatus(*in.Status); err != nil {
@@ -1872,11 +1932,15 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		if err := domain.ValidateNewAccount(p.ProviderKind, in.AuthKind); err != nil {
 			return gatewayFieldErr(err)
 		}
-		a, err := s.insertAccountTx(ctx, q, tenantID, userID, providerID, label, in.AuthKind, *in.APIKey, status, limits)
+		credVal, last4, err := domain.ValidateGatewayCredential(p.UpstreamProvider, in.AuthKind, *in.APIKey)
+		if err != nil {
+			return gatewayFieldErr(err)
+		}
+		a, err := s.insertAccountTx(ctx, q, tenantID, userID, providerID, label, in.AuthKind, credVal, last4, status, limits)
 		if err != nil {
 			return err
 		}
-		out = newGatewayAccount(a, secret.Last4(*in.APIKey))
+		out = newGatewayAccount(a, last4)
 		return nil
 	})
 	return out, err
@@ -1898,11 +1962,6 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 		}
 		arg.Status, changed["status"] = text(*in.Status), *in.Status
 	}
-	if in.APIKey != nil {
-		if err := domain.ValidateAPIKey(*in.APIKey); err != nil {
-			return nil, invalidArgument("api_key", err)
-		}
-	}
 	if in.Limits != nil {
 		if err := in.Limits.Validate(); err != nil {
 			return nil, gatewayFieldErr(err)
@@ -1912,6 +1971,10 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 	}
 	var out *GatewayAccount
 	err := s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
+		if err != nil {
+			return err
+		}
 		cur, err := loadGatewayAccount(ctx, q, tenantID, providerID, id)
 		if err != nil {
 			return err
@@ -1920,7 +1983,11 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 			if !cur.row.SecretID.Valid {
 				return invalidArgument("api_key", errors.New("this account has no OpenGent-managed credential"))
 			}
-			if err := s.rotateGatewaySecret(ctx, q, tenantID, cur.row.SecretID.String, domain.SecretPurposeUpstreamCredential, *in.APIKey); err != nil {
+			credVal, last4, err := domain.ValidateGatewayCredential(p.UpstreamProvider, cur.AuthKind, *in.APIKey)
+			if err != nil {
+				return gatewayFieldErr(err)
+			}
+			if err := s.rotateGatewaySecretWithLast4(ctx, q, tenantID, cur.row.SecretID.String, domain.SecretPurposeUpstreamCredential, credVal, last4); err != nil {
 				return err
 			}
 			changed["value_rotated"] = true

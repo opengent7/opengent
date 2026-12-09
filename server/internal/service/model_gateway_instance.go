@@ -70,8 +70,9 @@ const EnvModelGateway = "T3CODE_OPENGENT_MODEL_GATEWAY"
 const EnvModelGatewayPending = "pending"
 
 type instanceGatewayRoutes struct {
-	Models        map[string][]adapter.Model
-	RouteGroupIDs []string
+	Models           map[string][]adapter.Model
+	RouteGroupIDs    []string
+	RouteGroupBySlug map[string]string
 }
 
 // 每个有可用路由组的协议生成一条，不含 ID 与真实 Key（凭实例证书 + 占位凭据）。
@@ -163,7 +164,7 @@ func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 
 // 可用性判定须与 CredentialService.ResolveModelRoute 一致（只读元数据，不读凭据）。
 func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) (instanceGatewayRoutes, error) {
-	out := instanceGatewayRoutes{Models: map[string][]adapter.Model{}}
+	out := instanceGatewayRoutes{Models: map[string][]adapter.Model{}, RouteGroupBySlug: map[string]string{}}
 	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
 	if err != nil {
 		return out, err
@@ -238,6 +239,7 @@ func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, pr
 		}
 		if served {
 			out.RouteGroupIDs = append(out.RouteGroupIDs, g.row.RouteGroupID)
+			out.RouteGroupBySlug[g.row.ModelSlug] = g.row.RouteGroupID
 		}
 	}
 	if err := applyDefaultModelOrdering(ctx, q, tenantID, projectID, out.Models); err != nil {
