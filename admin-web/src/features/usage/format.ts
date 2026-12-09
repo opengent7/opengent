@@ -64,3 +64,31 @@ export function formatRequestTime(iso: string, locale: string, timeZone: string)
     timeZone,
   }).format(new Date(iso));
 }
+
+export function cacheHitRate(
+  input: number | undefined,
+  cacheRead: number | undefined,
+  cacheWrite: number | undefined,
+): number | null {
+  const read = cacheRead ?? 0;
+  const denom = (input ?? 0) + read + (cacheWrite ?? 0);
+  if (denom <= 0) return null;
+  return read / denom;
+}
+
+export function formatPercent(ratio: number, locale: string): string {
+  return new Intl.NumberFormat(locale, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  }).format(ratio);
+}
+
+export function formatHourBucket(iso: string, locale: string, timeZone: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(new Date(iso));
+}

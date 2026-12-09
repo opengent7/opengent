@@ -1,11 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
-import { CircleCheckIcon, CircleXIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CircleCheckIcon, CircleXIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Checkbox } from "~/components/ui/checkbox";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { toast } from "~/components/ui/toast";
@@ -13,6 +16,7 @@ import {
   type GatewayProvider,
   modelGatewayKeys,
   modelSyncQuery,
+  type Protocol,
   type SyncResult,
   type UpstreamModel,
 } from "~/features/model-gateway/api";
@@ -28,7 +32,80 @@ type ModelSyncCardProps = {
 
 export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
+  const queryClient = useQueryClient();
   const query = useQuery(modelSyncQuery(tenant, provider.id));
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchAdding, setBatchAdding] = useState(false);
+
+  const defaultProtocols = (): Protocol[] => {
+    const out: Protocol[] = [];
+    if (provider.chat_base_url) out.push("chat");
+    if (provider.responses_base_url) out.push("responses");
+    if (provider.anthropic_base_url) out.push("anthropic");
+    if (out.length > 0) return out;
+    if (provider.base_api) return [provider.base_api];
+    if (provider.upstream_provider === "anthropic") return ["anthropic"];
+    if (provider.upstream_provider === "openai") return ["responses", "chat"];
+    return ["chat"];
+  };
+
+  const reenable = useApiMutation({
+    mutationFn: (entry: { id: string; model_slug: string }) =>
+      api.modelGateway.updateModelCatalogEntry({
+        path: { provider: provider.id, model: entry.id },
+        body: { enabled: true },
+      }),
+    invalidate: [
+      modelGatewayKeys.models(tenant, provider.id),
+      modelGatewayKeys.provider(tenant, provider.id),
+    ],
+    success: (_res, entry) => t("modelGateway:modelSync.reenabled", { model: entry.model_slug }),
+    error: (err) => gatewayErrorMessage(err, "modelSave"),
+  });
+
+  const handleBatchAdd = async (models: UpstreamModel[]) => {
+    const targets = models.filter((m) => selectedIds.includes(m.id));
+    if (targets.length === 0) return;
+    setBatchAdding(true);
+    const protocols = defaultProtocols();
+    let added = 0;
+    let failed = 0;
+    try {
+      for (const m of targets) {
+        try {
+          await api.modelGateway.createModelCatalogEntry({
+            path: { provider: provider.id },
+            body: {
+              backend_model: m.id,
+              model_slug: m.id,
+              display_name: m.display_name ? m.display_name.slice(0, 128) : undefined,
+              context_tokens:
+                m.context_tokens && m.context_tokens > 0 ? m.context_tokens : undefined,
+              protocols,
+              enabled: true,
+            },
+          });
+          added++;
+        } catch {
+          failed++;
+        }
+      }
+      setSelectedIds([]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.models(tenant, provider.id) }),
+        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.provider(tenant, provider.id) }),
+      ]);
+      toast.add({
+        type: failed === 0 ? "success" : added > 0 ? "warning" : "error",
+        title:
+          failed === 0
+            ? t("modelGateway:modelSync.batchAdded", { count: added })
+            : t("modelGateway:modelSync.batchAddedPartial", { added, failed }),
+      });
+    } finally {
+      setBatchAdding(false);
+    }
+  };
   const resultText = (result: SyncResult) => {
     if (result === "ok") return t("modelGateway:modelSync.resultOk");
     if (result === "gateway_unavailable") return t("modelGateway:modelSync.gatewayUnavailable");
@@ -134,16 +211,82 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                 <span>{t("modelGateway:modelSync.never")}</span>
               )}
             </div>
+            {s.reappeared_entries && s.reappeared_entries.length > 0 ? (
+              <Alert data-testid="model-sync-reappeared">
+                <RotateCcwIcon />
+                <AlertTitle>
+                  {t("modelGateway:modelSync.reappearedTitle", {
+                    count: s.reappeared_entries.length,
+                  })}
+                </AlertTitle>
+                <AlertDescription className="flex flex-col gap-2">
+                  <span>{t("modelGateway:modelSync.reappearedHelp")}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {s.reappeared_entries.map((entry) => (
+                      <Button
+                        key={entry.id}
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        disabled={reenable.isPending}
+                        onClick={() => reenable.mutate(entry)}
+                      >
+                        <RotateCcwIcon data-icon="inline-start" />
+                        {t("modelGateway:modelSync.reenableModel", {
+                          model: entry.model_slug,
+                        })}
+                      </Button>
+                    ))}
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <div className="flex flex-col gap-2">
-              <div className="flex flex-col gap-0.5">
-                <span className="font-medium">{t("modelGateway:modelSync.addableTitle")}</span>
-                <span className="text-xs text-muted-foreground">
-                  {s.models_checked_at
-                    ? t("modelGateway:modelSync.addableHelp", {
-                        time: formatDateTime(s.models_checked_at),
-                      })
-                    : t("modelGateway:modelSync.addableNever")}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-medium">{t("modelGateway:modelSync.addableTitle")}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {s.models_checked_at
+                      ? t("modelGateway:modelSync.addableHelp", {
+                          time: formatDateTime(s.models_checked_at),
+                        })
+                      : t("modelGateway:modelSync.addableNever")}
+                  </span>
+                </div>
+                {s.addable.length > 1 ? (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setSelectedIds((prev) =>
+                          prev.length === s.addable.length ? [] : s.addable.map((m) => m.id),
+                        )
+                      }
+                    >
+                      {selectedIds.length === s.addable.length
+                        ? t("modelGateway:providerEditor.selectNone")
+                        : t("modelGateway:providerEditor.selectAll")}
+                    </Button>
+                    {selectedIds.length > 0 ? (
+                      <Button
+                        size="sm"
+                        disabled={batchAdding}
+                        onClick={() => void handleBatchAdd(s.addable)}
+                      >
+                        {batchAdding ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <PlusIcon data-icon="inline-start" />
+                        )}
+                        {t("modelGateway:modelSync.batchAddButton", {
+                          count: selectedIds.filter((id) => s.addable.some((m) => m.id === id))
+                            .length,
+                        })}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
               {s.truncated ? (
                 <span className="text-xs text-muted-foreground">
@@ -160,36 +303,55 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                   className="flex max-h-64 flex-col divide-y overflow-y-auto border-y"
                   aria-label={t("modelGateway:modelSync.addableTitle")}
                 >
-                  {s.addable.map((m) => (
-                    <li key={m.id} className="flex items-center justify-between gap-3 px-3 py-1.5">
-                      <div className="flex min-w-0 flex-col">
-                        <span className="truncate font-mono">{m.id}</span>
-                        {m.display_name || m.context_tokens ? (
-                          <span className="truncate text-xs text-muted-foreground">
-                            {[
-                              m.display_name,
-                              m.context_tokens
-                                ? t("modelGateway:upstreamModels.context", {
-                                    tokens: formatNumber(m.context_tokens, i18n.language),
-                                  })
-                                : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
-                        ) : null}
-                      </div>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={t("modelGateway:modelSync.addModel", { model: m.id })}
-                        onClick={() => onAdd(m)}
+                  {s.addable.map((m) => {
+                    const checked = selectedIds.includes(m.id);
+                    return (
+                      <li
+                        key={m.id}
+                        className="flex items-center justify-between gap-3 px-3 py-1.5"
                       >
-                        <PlusIcon data-icon="inline-start" />
-                        {t("modelGateway:modelSync.add")}
-                      </Button>
-                    </li>
-                  ))}
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          {s.addable.length > 1 ? (
+                            <Checkbox
+                              aria-label={m.id}
+                              checked={checked}
+                              onCheckedChange={(c) =>
+                                setSelectedIds((prev) =>
+                                  c ? [...prev, m.id] : prev.filter((x) => x !== m.id),
+                                )
+                              }
+                            />
+                          ) : null}
+                          <div className="flex min-w-0 flex-col">
+                            <span className="truncate font-mono">{m.id}</span>
+                            {m.display_name || m.context_tokens ? (
+                              <span className="truncate text-xs text-muted-foreground">
+                                {[
+                                  m.display_name,
+                                  m.context_tokens
+                                    ? t("modelGateway:upstreamModels.context", {
+                                        tokens: formatNumber(m.context_tokens, i18n.language),
+                                      })
+                                    : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={t("modelGateway:modelSync.addModel", { model: m.id })}
+                          onClick={() => onAdd(m)}
+                        >
+                          <PlusIcon data-icon="inline-start" />
+                          {t("modelGateway:modelSync.add")}
+                        </Button>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : null}
             </div>

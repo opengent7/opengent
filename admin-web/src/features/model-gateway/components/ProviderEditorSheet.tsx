@@ -17,6 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { toast } from "~/components/ui/toast";
 import {
   allCatalogEntriesQuery,
+  type CatalogEntry,
   type DetectProtocolsResponse,
   type GatewayPreset,
   type GatewayPresetRegion,
@@ -25,6 +26,7 @@ import {
   PROTOCOLS,
   type Protocol,
   type ProviderAuthHeader,
+  type UpstreamCloudConfig,
   validGatewayURL,
 } from "~/features/model-gateway/api";
 import {
@@ -47,6 +49,7 @@ import { displayHost, legacyBaseToVersionedUrl } from "~/features/model-gateway/
 import {
   type DraftUrls,
   effectiveConfiguredProtocols,
+  isCloudUpstreamProvider,
   type ProviderDraftState,
   resolveProbeTarget,
   transitionClearPreset,
@@ -69,6 +72,7 @@ import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 export type ProviderEditorDuplicate = {
   name: string;
   upstreamProvider?: GatewayPreset["upstream_provider"];
+  upstreamConfig?: UpstreamCloudConfig;
   baseApi: Protocol;
   chatBaseUrl: string;
   responsesBaseUrl: string;
@@ -78,7 +82,20 @@ export type ProviderEditorDuplicate = {
   fetchModels: boolean;
   allowedProjectIds: string[];
   effortRounding: EffortRounding;
-  models: { id: string; displayName?: string; contextTokens?: number; protocols: Protocol[] }[];
+  priceRateInput?: string;
+  countFree?: boolean;
+  modelSync?: boolean;
+  autoDisableMissing?: boolean;
+  disableOnEmptyList?: boolean;
+  notifyEmail?: boolean;
+  models: {
+    id: string;
+    modelSlug?: string;
+    displayName?: string;
+    contextTokens?: number;
+    price?: CatalogEntry["price"];
+    protocols: Protocol[];
+  }[];
 };
 
 type ProviderEditorSheetProps = {
@@ -351,6 +368,14 @@ function NativeProviderEditor({
   const [presetUpstreamProvider, setPresetUpstreamProvider] = useState<
     GatewayPreset["upstream_provider"] | undefined
   >(duplicateFrom?.upstreamProvider);
+  const [upstreamConfig, setUpstreamConfig] = useState<UpstreamCloudConfig>(
+    duplicateFrom?.upstreamConfig ?? initial?.upstream_config ?? {},
+  );
+  const effectiveCloudProvider = editing ? initial?.upstream_provider : presetUpstreamProvider;
+  const isCloudProvider =
+    effectiveCloudProvider === "bedrock" ||
+    effectiveCloudProvider === "vertex" ||
+    effectiveCloudProvider === "azure";
   const [name, setName] = useState(duplicateFrom?.name ?? initial?.name ?? "");
   const [enabled, setEnabled] = useState((initial?.status ?? "active") === "active");
   const [baseApi, setBaseApi] = useState<Protocol>(initApi);
@@ -641,8 +666,8 @@ function NativeProviderEditor({
       setSelectedPresetId(null);
       setSelectedRegionId(null);
     }
-    if (presetUpstreamProvider !== undefined) {
-      setPresetUpstreamProvider(undefined);
+    if (res.state.upstreamProvider !== presetUpstreamProvider) {
+      setPresetUpstreamProvider(res.state.upstreamProvider);
     }
     models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
     if (proto === "chat") setChatBaseUrl(val);
@@ -673,6 +698,7 @@ function NativeProviderEditor({
     setSelectedPresetId(res.state.selectedPresetId);
     setSelectedRegionId(res.state.selectedRegionId);
     setPresetUpstreamProvider(res.state.upstreamProvider);
+    setUpstreamConfig(preset.upstream_config ?? {});
     if (switchingPreset || !name.trim()) {
       setName(preset.name);
     }
@@ -698,6 +724,7 @@ function NativeProviderEditor({
     setSelectedPresetId(null);
     setSelectedRegionId(null);
     setPresetUpstreamProvider(undefined);
+    setUpstreamConfig({});
     models.reconcileForUrls(res.state.urls, { clearPresets: true });
   };
 
@@ -716,8 +743,8 @@ function NativeProviderEditor({
         setSelectedPresetId(null);
         setSelectedRegionId(null);
       }
-      if (presetUpstreamProvider !== undefined) {
-        setPresetUpstreamProvider(undefined);
+      if (res.state.upstreamProvider !== presetUpstreamProvider) {
+        setPresetUpstreamProvider(res.state.upstreamProvider);
       }
       models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
       setChatBaseUrl(res.state.urls.chat);
@@ -827,10 +854,11 @@ function NativeProviderEditor({
           return [
             {
               backend_model: m.id,
-              model_slug: m.id,
+              model_slug: m.modelSlug || m.id,
               display_name: m.displayName || undefined,
               protocols,
               context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
+              ...(m.price ? { price: m.price } : {}),
               enabled: true,
             },
           ];
@@ -841,6 +869,7 @@ function NativeProviderEditor({
             plugin_key: "opengent",
             conversion: "opengent",
             upstream_provider: presetUpstreamProvider,
+            upstream_config: isCloudProvider ? upstreamConfig : undefined,
             name: trimmedName,
             status: enabled ? "active" : "disabled",
             base_api: effectiveBaseApi,
@@ -903,6 +932,7 @@ function NativeProviderEditor({
         body: {
           name: trimmedName,
           status: enabled ? "active" : "disabled",
+          upstream_config: isCloudProvider ? upstreamConfig : undefined,
           // Explicitly clear legacy upstream_base_url on URL edit so emptying all URLs fails validation instead of keeping the old URL.
           upstream_base_url: isLegacyUpstreamOnly && urlsTouched ? "" : undefined,
           base_api:
@@ -1005,10 +1035,16 @@ function NativeProviderEditor({
     const hasCustomUrl = Boolean(
       initialAnyBaseUrl || dupChat.trim() || dupResponses.trim() || dupAnthropic.trim(),
     );
+    const cloudUp = isCloudUpstreamProvider(initial.upstream_provider)
+      ? initial.upstream_provider
+      : undefined;
     onRequestDuplicate({
       name: `${name.trim() || initial.name} (copy)`,
-      // Carry official upstream_provider only when no custom URL exists, preventing relay-to-official fallback on duplicate.
-      upstreamProvider: hasCustomUrl ? undefined : initial.upstream_provider || undefined,
+      // Preserve enterprise cloud upstream_provider + upstream_config even with custom URLs;
+      // carry official upstream_provider only when no custom URL exists to avoid relay-to-official fallback.
+      upstreamProvider:
+        cloudUp ?? (hasCustomUrl ? undefined : initial.upstream_provider || undefined),
+      upstreamConfig: cloudUp ? { ...upstreamConfig } : undefined,
       baseApi,
       chatBaseUrl: dupChat,
       responsesBaseUrl: dupResponses,
@@ -1018,10 +1054,18 @@ function NativeProviderEditor({
       fetchModels: models.fetchModels,
       allowedProjectIds: advanced.allowedProjectIds,
       effortRounding: advanced.effortRounding,
+      priceRateInput: advanced.priceRateInput,
+      countFree: advanced.countFree,
+      modelSync: advanced.modelSync,
+      autoDisableMissing: advanced.autoDisableMissing,
+      disableOnEmptyList: advanced.disableOnEmptyList,
+      notifyEmail: advanced.notifyEmail,
       models: models.selectedModels.map((m) => ({
         id: m.id,
+        modelSlug: m.existingEntry?.model_slug || m.modelSlug,
         displayName: m.displayName,
         contextTokens: m.contextTokens,
+        price: m.existingEntry?.price ?? m.price,
         protocols: m.protocols,
       })),
     });
@@ -1038,6 +1082,7 @@ function NativeProviderEditor({
     anthropicBaseUrl.trim() !== baseline.anthropicBaseUrl.trim() ||
     modelsUrl.trim() !== baseline.modelsUrl.trim() ||
     selectedPresetId !== null ||
+    JSON.stringify(upstreamConfig) !== JSON.stringify(initial?.upstream_config ?? {}) ||
     accounts.hasDraftKey ||
     accounts.rotateKeyValue.trim() !== "" ||
     models.isDirty ||
@@ -1146,6 +1191,163 @@ function NativeProviderEditor({
                 placeholder="OpenAI / Anthropic / DeepSeek"
               />
             </div>
+
+            {isCloudProvider ? (
+              <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
+                <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                  {t("modelGateway:cloudConfig.heading")}
+                </span>
+                {effectiveCloudProvider === "bedrock" ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="mgw-cloud-aws-region" className="text-xs">
+                        {t("modelGateway:cloudConfig.awsRegion")}
+                      </Label>
+                      <Input
+                        id="mgw-cloud-aws-region"
+                        className="font-mono text-xs"
+                        placeholder={t("modelGateway:cloudConfig.awsRegionPlaceholder")}
+                        value={upstreamConfig.aws_region ?? ""}
+                        onChange={(e) => {
+                          const region = e.target.value.trim();
+                          setUpstreamConfig({ ...upstreamConfig, aws_region: region });
+                          if (!editing && region) {
+                            setAnthropicBaseUrl(`https://bedrock-runtime.${region}.amazonaws.com`);
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">{t("modelGateway:cloudConfig.awsAuthMode")}</Label>
+                      <ToggleGroup
+                        value={[upstreamConfig.aws_auth_mode || "sigv4"]}
+                        onValueChange={(vals) => {
+                          const next = vals[0] as "sigv4" | "bearer" | undefined;
+                          if (next) setUpstreamConfig({ ...upstreamConfig, aws_auth_mode: next });
+                        }}
+                        variant="outline"
+                        size="sm"
+                        spacing={1}
+                      >
+                        <ToggleGroupItem value="sigv4">
+                          {t("modelGateway:cloudConfig.awsAuthSigv4")}
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="bearer">
+                          {t("modelGateway:cloudConfig.awsAuthBearer")}
+                        </ToggleGroupItem>
+                      </ToggleGroup>
+                    </div>
+                  </div>
+                ) : null}
+                {effectiveCloudProvider === "vertex" ? (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="mgw-cloud-gcp-project" className="text-xs">
+                        {t("modelGateway:cloudConfig.gcpProjectId")}
+                      </Label>
+                      <Input
+                        id="mgw-cloud-gcp-project"
+                        className="font-mono text-xs"
+                        placeholder={t("modelGateway:cloudConfig.gcpProjectIdPlaceholder")}
+                        value={upstreamConfig.gcp_project_id ?? ""}
+                        onChange={(e) =>
+                          setUpstreamConfig({
+                            ...upstreamConfig,
+                            gcp_project_id: e.target.value.trim(),
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="mgw-cloud-gcp-location" className="text-xs">
+                        {t("modelGateway:cloudConfig.gcpLocation")}
+                      </Label>
+                      <Input
+                        id="mgw-cloud-gcp-location"
+                        className="font-mono text-xs"
+                        placeholder={t("modelGateway:cloudConfig.gcpLocationPlaceholder")}
+                        value={upstreamConfig.gcp_location ?? ""}
+                        onChange={(e) => {
+                          const loc = e.target.value.trim();
+                          setUpstreamConfig({ ...upstreamConfig, gcp_location: loc });
+                          if (!editing && loc) {
+                            setAnthropicBaseUrl(
+                              loc === "global"
+                                ? "https://aiplatform.googleapis.com"
+                                : `https://${loc}-aiplatform.googleapis.com`,
+                            );
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label className="text-xs">
+                        {t("modelGateway:cloudConfig.gcpPublisher")}
+                      </Label>
+                      <ToggleGroup
+                        value={[upstreamConfig.gcp_publisher || "anthropic"]}
+                        onValueChange={(vals) => {
+                          const next = vals[0] as "anthropic" | "google" | "openai" | undefined;
+                          if (next) setUpstreamConfig({ ...upstreamConfig, gcp_publisher: next });
+                        }}
+                        variant="outline"
+                        size="sm"
+                        spacing={1}
+                        className="flex-wrap"
+                      >
+                        <ToggleGroupItem value="anthropic">
+                          {t("modelGateway:cloudConfig.gcpPublisherAnthropic")}
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="google">
+                          {t("modelGateway:cloudConfig.gcpPublisherGoogle")}
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="openai">
+                          {t("modelGateway:cloudConfig.gcpPublisherOpenai")}
+                        </ToggleGroupItem>
+                      </ToggleGroup>
+                    </div>
+                  </div>
+                ) : null}
+                {effectiveCloudProvider === "azure" ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="mgw-cloud-azure-ver" className="text-xs">
+                        {t("modelGateway:cloudConfig.azureApiVersion")}
+                      </Label>
+                      <Input
+                        id="mgw-cloud-azure-ver"
+                        className="font-mono text-xs"
+                        placeholder={t("modelGateway:cloudConfig.azureApiVersionPlaceholder")}
+                        value={upstreamConfig.azure_api_version ?? ""}
+                        onChange={(e) =>
+                          setUpstreamConfig({
+                            ...upstreamConfig,
+                            azure_api_version: e.target.value.trim(),
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="mgw-cloud-azure-deploy" className="text-xs">
+                        {t("modelGateway:cloudConfig.azureDeployment")}
+                      </Label>
+                      <Input
+                        id="mgw-cloud-azure-deploy"
+                        className="font-mono text-xs"
+                        placeholder={t("modelGateway:cloudConfig.azureDeploymentPlaceholder")}
+                        value={upstreamConfig.azure_deployment ?? ""}
+                        onChange={(e) =>
+                          setUpstreamConfig({
+                            ...upstreamConfig,
+                            azure_deployment: e.target.value.trim(),
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
               <Label className="text-muted-foreground sm:pt-2">

@@ -149,6 +149,9 @@ export function PolicyDialog({
       ? String(policy.conditions.max_message_chars)
       : "",
   );
+  const [promptRegexesRaw, setPromptRegexesRaw] = useState(
+    (policy?.conditions.prompt_regexes ?? []).join("\n"),
+  );
 
   const [actionKind, setActionKind] = useState<"guardrail" | "deny">(
     policy?.actions.deny ? "deny" : "guardrail",
@@ -163,6 +166,12 @@ export function PolicyDialog({
     policy?.actions.prefer_provider_ids ?? [],
   );
   const [requirePii, setRequirePii] = useState(Boolean(policy?.actions.require_pii_redaction));
+  const [sysPromptMode, setSysPromptMode] = useState<"" | "prepend" | "append" | "replace">(
+    policy?.actions.inject_system_prompt?.mode ?? "",
+  );
+  const [sysPromptContent, setSysPromptContent] = useState(
+    policy?.actions.inject_system_prompt?.content ?? "",
+  );
   const [clientErr, setClientErr] = useState<string | null>(null);
   const draftSignature = JSON.stringify([
     name,
@@ -183,17 +192,27 @@ export function PolicyDialog({
     hasImages,
     minChars,
     maxChars,
+    promptRegexesRaw,
     actionKind,
     capMaxTokens,
     effort,
     preferProviderIds,
     requirePii,
+    sysPromptMode,
+    sysPromptContent,
   ]);
   // 初始化后的快照作为未保存修改的基线。
   const [baselineSignature] = useState(draftSignature);
   const tenantDetail = useQuery(tenantQuery(tenant));
-  const contentRoutingOff =
-    tenantDetail.data?.security_policy.model_gateway_content_routing === false;
+  const sp = tenantDetail.data?.security_policy;
+  const contentRoutingOff = sp?.model_gateway_content_routing === false;
+  const d129RegexEnabled = Boolean(
+    sp?.platform_model_gateway_d129?.allow_policy_regex && sp?.model_gateway_policy_regex,
+  );
+  const d129SysPromptEnabled = Boolean(
+    sp?.platform_model_gateway_d129?.allow_policy_system_prompt &&
+    sp?.model_gateway_policy_system_prompt,
+  );
   const usesContentConditions =
     hasTools !== "any" || hasImages !== "any" || minChars.trim() !== "" || maxChars.trim() !== "";
 
@@ -319,6 +338,11 @@ export function PolicyDialog({
     if (imagesVal !== undefined) conditions.has_images = imagesVal;
     if (parsedMin !== undefined) conditions.min_message_chars = parsedMin;
     if (parsedMax !== undefined) conditions.max_message_chars = parsedMax;
+    const regexList = promptRegexesRaw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (regexList.length > 0) conditions.prompt_regexes = regexList;
 
     const actions: GatewayPolicyActions = {};
     if (actionKind === "deny") {
@@ -339,11 +363,18 @@ export function PolicyDialog({
       if (effort !== "") actions.set_reasoning_effort = effort;
       if (preferProviderIds.length > 0) actions.prefer_provider_ids = preferProviderIds;
       if (requirePii) actions.require_pii_redaction = true;
+      if (sysPromptMode !== "" && sysPromptContent.trim() !== "") {
+        actions.inject_system_prompt = {
+          mode: sysPromptMode,
+          content: sysPromptContent.trim(),
+        };
+      }
       if (
         actions.cap_max_tokens === undefined &&
         !actions.set_reasoning_effort &&
         !actions.prefer_provider_ids?.length &&
-        !actions.require_pii_redaction
+        !actions.require_pii_redaction &&
+        !actions.inject_system_prompt
       ) {
         setClientErr(t("modelGateway:policies.dialog.validationNoAction"));
         return;
@@ -689,6 +720,24 @@ export function PolicyDialog({
                   />
                 </div>
               </div>
+              <div className="flex flex-col gap-1.5 pt-1">
+                <Label htmlFor="policy-prompt-regexes">
+                  {t("modelGateway:policies.dialog.promptRegexes")}
+                </Label>
+                <Textarea
+                  id="policy-prompt-regexes"
+                  rows={2}
+                  className="font-mono text-xs"
+                  placeholder={t("modelGateway:policies.dialog.promptRegexesPlaceholder")}
+                  value={promptRegexesRaw}
+                  onChange={(e) => setPromptRegexesRaw(e.target.value)}
+                />
+                {!d129RegexEnabled && promptRegexesRaw.trim() !== "" ? (
+                  <p className="text-xs text-muted-foreground">
+                    {t("modelGateway:policies.dialog.promptRegexesDisabled")}
+                  </p>
+                ) : null}
+              </div>
             </div>
           </div>
 
@@ -818,6 +867,60 @@ export function PolicyDialog({
                   <Label htmlFor="policy-require-pii">
                     {t("modelGateway:policies.dialog.requirePii")}
                   </Label>
+                </div>
+
+                <div className="flex flex-col gap-2 rounded-md border bg-background/60 p-3">
+                  <div className="flex flex-col gap-1.5">
+                    <Label>{t("modelGateway:policies.dialog.injectSystemPrompt")}</Label>
+                    <OptionSelect
+                      label={t("modelGateway:policies.dialog.injectSystemPrompt")}
+                      value={sysPromptMode || "__none__"}
+                      onChange={(v) =>
+                        setSysPromptMode(
+                          v === "__none__" ? "" : (v as "prepend" | "append" | "replace"),
+                        )
+                      }
+                      options={[
+                        {
+                          value: "__none__",
+                          label: t("modelGateway:policies.dialog.injectSystemPromptUnset"),
+                        },
+                        {
+                          value: "prepend",
+                          label: t("modelGateway:policies.dialog.injectSystemPromptPrepend"),
+                        },
+                        {
+                          value: "append",
+                          label: t("modelGateway:policies.dialog.injectSystemPromptAppend"),
+                        },
+                        {
+                          value: "replace",
+                          label: t("modelGateway:policies.dialog.injectSystemPromptReplace"),
+                        },
+                      ]}
+                    />
+                  </div>
+                  {sysPromptMode !== "" ? (
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="policy-sys-prompt-content">
+                        {t("modelGateway:policies.dialog.injectSystemPromptContent")}
+                      </Label>
+                      <Textarea
+                        id="policy-sys-prompt-content"
+                        rows={3}
+                        placeholder={t(
+                          "modelGateway:policies.dialog.injectSystemPromptPlaceholder",
+                        )}
+                        value={sysPromptContent}
+                        onChange={(e) => setSysPromptContent(e.target.value)}
+                      />
+                      {!d129SysPromptEnabled ? (
+                        <p className="text-xs text-muted-foreground">
+                          {t("modelGateway:policies.dialog.injectSystemPromptDisabled")}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </div>
             )}

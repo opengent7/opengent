@@ -23,7 +23,7 @@ type Policy = components["schemas"]["TenantSecurityPolicy"];
 type DefaultModels = components["schemas"]["ModelGatewayDefaultModels"];
 
 const AUTO_GROUP_STRATEGIES = ROUTE_STRATEGIES.filter((s) => s !== "manual");
-const MIN_PROVIDER_CHOICES = [1, 2, 3, 4] as const;
+const MIN_PROVIDER_CHOICES = Array.from({ length: 20 }, (_, i) => i + 1);
 
 type AutoGroupsAndDefaultsCardProps = {
   tenant: string;
@@ -133,7 +133,7 @@ function AutoGroupsAndDefaultsInner({
     });
   };
 
-  const minChoices = MIN_PROVIDER_CHOICES.includes(minProviders as 1 | 2 | 3 | 4)
+  const minChoices = MIN_PROVIDER_CHOICES.includes(minProviders)
     ? [...MIN_PROVIDER_CHOICES]
     : [...MIN_PROVIDER_CHOICES, minProviders].sort((a, b) => a - b);
 

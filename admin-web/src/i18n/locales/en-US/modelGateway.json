@@ -27,7 +27,11 @@
     "anthropic": "Anthropic",
     "openai": "OpenAI",
     "gemini": "Gemini",
-    "openai_compatible": "OpenAI compatible"
+    "openai_compatible": "OpenAI compatible",
+    "bedrock": "AWS Bedrock",
+    "vertex": "Google Vertex AI",
+    "azure": "Azure OpenAI",
+    "magpie_plugin": "Magpie plugin"
   },
   "conversion": {
     "opengent": "OpenGent converts",
@@ -132,8 +136,29 @@
     "default": "Default (by protocol)",
     "x-api-key": "x-api-key only",
     "bearer": "Authorization Bearer only",
+    "api-key": "api-key (Azure)",
     "both": "Send both (Anthropic relay)",
-    "hint": "Defaults to x-api-key for Anthropic and Bearer for others; send both only for third-party Anthropic relays that require it."
+    "hint": "Defaults to x-api-key for Anthropic, api-key for Azure OpenAI, and Bearer for others; send both only for third-party Anthropic relays that require it."
+  },
+  "cloudConfig": {
+    "heading": "Enterprise cloud routing configuration",
+    "awsRegion": "AWS Region",
+    "awsRegionPlaceholder": "us-east-1",
+    "awsAuthMode": "Bedrock auth mode",
+    "awsAuthSigv4": "IAM SigV4 JSON (access_key_id + secret_access_key)",
+    "awsAuthBearer": "Bedrock API Key (Bearer)",
+    "gcpProjectId": "GCP Project ID",
+    "gcpProjectIdPlaceholder": "my-gcp-project",
+    "gcpLocation": "GCP Location",
+    "gcpLocationPlaceholder": "us-east5 or global",
+    "gcpPublisher": "Vertex publisher",
+    "gcpPublisherAnthropic": "Anthropic (Claude rawPredict)",
+    "gcpPublisherGoogle": "Google (OpenAI-compat)",
+    "gcpPublisherOpenai": "OpenAI-compatible",
+    "azureApiVersion": "Azure API version",
+    "azureApiVersionPlaceholder": "2025-04-01-preview",
+    "azureDeployment": "Default deployment name (optional)",
+    "azureDeploymentPlaceholder": "Leave blank to use catalog backend_model"
   },
   "providerEditor": {
     "nativeMode": "Built-in direct",
@@ -192,10 +217,10 @@
     "modelsTitle": "Models",
     "modelTabs": {
       "all": "Provider list",
-      "selected": "Selected only",
-      "latest": "Latest per family"
+      "selected": "Selected only"
     },
     "filterModelsPlaceholder": "Filter {count} models…",
+    "selectLatest": "Latest per family",
     "selectAll": "Select all",
     "selectNone": "Clear selection",
     "showMore": "Show {count} more",
@@ -310,6 +335,11 @@
     "dialogDescription": "Native provider configs use the platform's built-in model gateway; external connections use an existing CLIProxyAPI, LiteLLM Proxy, New API or Sub2API.",
     "empty": "No provider configs or connections yet",
     "emptyDescription": "Add a native provider config (OpenGent built-in) or an external gateway connection, then publish models in its catalog.",
+    "searchPlaceholder": "Search providers by name or URL…",
+    "toggleStatus": "Toggle status of {name}",
+    "enabledYes": "Enabled",
+    "enabledNo": "Disabled",
+    "countFreeActive": "Free (0×, always billed $0)",
     "deleteTitle": "Delete provider config or connection",
     "deleteDescription": "This deletes {name} with its accounts, model catalog and credentials. Any route groups referencing it will have those members detached automatically (republished if other members remain, or disabled otherwise).",
     "officialUrl": "Official URL",
@@ -331,6 +361,7 @@
       "status": "Status",
       "enabled": "Enabled",
       "upstream": "Upstream provider",
+      "baseApi": "Default protocol",
       "upstreamUrl": "Upstream URL",
       "inferenceUrl": "Inference URL",
       "inferenceKey": "Inference credential",
@@ -419,6 +450,13 @@
     "addableHelp": "Based on the upstream list read at {time}. Adding still needs your confirmation.",
     "addableNever": "After a successful sync, new upstream models are listed here.",
     "addableEmpty": "The catalog already contains every upstream model.",
+    "reappearedTitle": "{count, plural, one {# previously missing model reappeared upstream} other {# previously missing models reappeared upstream}}",
+    "reappearedHelp": "Auto-sync never re-enables models automatically. Click to re-enable any model below.",
+    "reenableModel": "Re-enable {model}",
+    "reenabled": "Re-enabled {model}",
+    "batchAddButton": "Add selected ({count})",
+    "batchAdded": "Added {count, plural, one {# model} other {# models}} to the catalog",
+    "batchAddedPartial": "Added {added} models ({failed} failed)",
     "truncated": "The upstream has many models; only the first 500 were compared.",
     "add": "Add",
     "addModel": "Add {model} to the model catalog",
@@ -441,6 +479,14 @@
     "dialogDescription": "Upstream API keys are write-only and stored as envelope-encrypted secrets that neither the secrets API nor instances can read.",
     "empty": "No accounts yet",
     "emptyDescription": "Add upstream API keys; requests routed to this provider config use these accounts.",
+    "toggleStatus": "Toggle account {name}",
+    "coolingBadge": "Cooling {sec}s",
+    "bulkMode": "Bulk paste",
+    "serviceTokenMode": "Cloud JSON credential",
+    "serviceTokenHint": "Paste AWS IAM JSON ({access_key_id, secret_access_key}) or GCP Service Account JSON; write-only and envelope-encrypted.",
+    "serviceTokenPlaceholder": "{\"access_key_id\":\"AKIA...\",\"secret_access_key\":\"...\"}",
+    "singleMode": "Single key",
+    "bulkHelp": "Paste one API key per line (up to 50) to add multiple accounts at once.",
     "externalNote": "Accounts of external connections are synced from the external platform and are read-only here; manage them there.",
     "deleteTitle": "Delete account",
     "deleteDescription": "This deletes the account {name} and its credential.",
@@ -484,6 +530,12 @@
     "lookupRefBtn": "Fill from models.dev",
     "lookupNotFound": "Model not found in offline models.dev catalog",
     "lookupApplied": "Filled reference metadata from models.dev",
+    "caps": {
+      "maxOutput": "Max output {tokens}",
+      "reasoning": "Reasoning",
+      "toolCall": "Tool call",
+      "vision": "Vision"
+    },
     "fields": {
       "slug": "Public model name",
       "price": "Price (USD / 1M)",
@@ -635,6 +687,7 @@
     "currency": "Enter a 3-letter ISO 4217 currency code, such as USD.",
     "priceRequired": "Required when setting a price.",
     "price": "Enter a non-negative number up to 1000000 with at most 10 decimal places.",
+    "priceRate": "Enter a multiplier between 0 and 100.",
     "scopeRefSelf": "The single-user credential needs the backend user ID or username that owns the management credential",
     "managementForScope": "The single-user credential needs a management address and management credential",
     "managementForDedicated": "The dedicated level needs a management URL and credential",
@@ -1438,6 +1491,17 @@
       "hasImages": "Contains images or files",
       "minMessageChars": "Min message chars",
       "maxMessageChars": "Max message chars",
+      "promptRegexes": "Prompt RE2 regexes (D-129, one per line, max 8)",
+      "promptRegexesPlaceholder": "(?i)confidential|secret-project",
+      "promptRegexesDisabled": "Enable D-129 policy regex in platform & tenant gateway settings to save regex conditions.",
+      "injectSystemPrompt": "Inject system prompt (D-129)",
+      "injectSystemPromptUnset": "Do not inject",
+      "injectSystemPromptPrepend": "Prepend to system prompt",
+      "injectSystemPromptAppend": "Append to system prompt",
+      "injectSystemPromptReplace": "Replace system prompt",
+      "injectSystemPromptContent": "System prompt text",
+      "injectSystemPromptPlaceholder": "Always respond in accordance with company security guidelines.",
+      "injectSystemPromptDisabled": "Enable D-129 system prompt injection in platform & tenant gateway settings to save this action.",
       "actionsHeading": "Actions (configure at least one)",
       "actionKind": "Action type",
       "actionGuardrail": "Guardrail rewrite / routing preference",
@@ -1526,6 +1590,7 @@
     "description": "Quickly adjust model-gateway switches here; changes are saved directly to tenant security policy.",
     "sections": {
       "protection": "Inference guardrails & privacy",
+      "d129": "D-129 Governance & Diagnostics (opt-in)",
       "runtime": "Runtime & rollout behavior",
       "keys": "Model API keys (virtual keys)"
     },
@@ -1637,6 +1702,79 @@
       "replacements": "{count} replacement(s)",
       "categoriesHit": "Categories hit",
       "noMatches": "No sensitive terms matched (text passed through unchanged)."
+    }
+  },
+  "magpiePlugins": {
+    "button": "Magpie plugins",
+    "title": "Magpie provider plugins",
+    "description": "Install OpenCode v1 / Magpie community provider plugins to connect additional vendors and subscriptions through OpenGent's Model Gateway.",
+    "tabs": {
+      "installed": "Installed ({count})",
+      "catalog": "Community catalog"
+    },
+    "gate": {
+      "platformOff": "Platform master gate allow_provider_plugins (D-129) is currently disabled. Ask a super-admin to enable it under Platform Settings → Model gateway.",
+      "tenantOff": "Magpie provider plugins are disabled for this tenant. Enable “Allow Magpie / OpenCode v1 provider plugins” in Model Gateway Settings.",
+      "openSettings": "Open gateway settings"
+    },
+    "install": {
+      "placeholder": "@magpie-community/opencode-copilot-auth or github:owner/repo",
+      "action": "Install",
+      "installing": "Installing…",
+      "success": "Installed plugin {name}",
+      "hint": "Installed inside Gateway with --ignore-scripts and verified SHA-256 package digest. Account credentials are stored envelope-encrypted in PostgreSQL."
+    },
+    "catalog": {
+      "searchPlaceholder": "Search Magpie community provider plugins…",
+      "offlineNotice": "Showing curated offline catalog (remote Magpie registry unavailable).",
+      "installed": "Installed",
+      "empty": "No matching provider plugins found."
+    },
+    "installed": {
+      "emptyTitle": "No Magpie provider plugins installed",
+      "emptyDescription": "Browse the Community catalog tab or enter an npm / GitHub plugin spec to connect a plugin-backed provider.",
+      "modelsCount": "{count} discovered model(s)",
+      "optionsHeading": "Plugin options",
+      "filtersModels": "Filters models",
+      "sync": "Sync",
+      "synced": "Synced plugin {name}",
+      "createProvider": "Create provider",
+      "providerCreated": "Created provider {name} with discovered models",
+      "signIn": "Sign in account",
+      "enable": "Enable",
+      "disable": "Disable",
+      "updated": "Updated plugin {name}",
+      "uninstall": "Uninstall",
+      "uninstalled": "Uninstalled plugin {name}",
+      "uninstallTitle": "Uninstall {name}?",
+      "uninstallDescription": "Removes this plugin registration from the tenant. Providers referencing this plugin must be deleted first.",
+      "status": {
+        "installed": "Installed",
+        "ready": "Ready",
+        "disabled": "Disabled",
+        "error": "Error"
+      }
+    },
+    "signIn": {
+      "title": "Sign in to {name}",
+      "description": "Credentials are exchanged in Gateway memory and saved envelope-encrypted to the selected Model Gateway provider account.",
+      "providerLabel": "Target provider",
+      "noProvider": "No Model Gateway provider is bound to this plugin yet. Click “Create provider” first.",
+      "methodLabel": "Sign-in method",
+      "accountLabel": "Account label (optional)",
+      "accountLabelPlaceholder": "e.g. team-primary",
+      "apiKeyLabel": "API key",
+      "apiKeyPlaceholder": "Paste vendor API key",
+      "saveApiKey": "Save encrypted account",
+      "startOAuth": "Start OAuth authorization",
+      "openAuthUrl": "Open authorization page",
+      "deviceCode": "Verification code",
+      "copyCode": "Copy",
+      "codeCopied": "Copied verification code",
+      "pasteCodeLabel": "Authorization code / callback",
+      "pasteCodePlaceholder": "Paste the code shown after signing in",
+      "completeOAuth": "Complete & save encrypted account",
+      "saved": "Encrypted account {label} saved"
     }
   }
 }

@@ -222,6 +222,80 @@ describe("useProviderModels", () => {
       "custom-coder",
     ]);
   });
+
+  it("selects latest per family directly, replaces older selections in scope, and switches to selected tab", () => {
+    const { result } = renderHook(
+      () =>
+        useProviderModels({
+          tenant: "acme",
+          initial: null,
+          editing: false,
+          initialFetchModels: true,
+          defaultAutoPublishRoutes: false,
+          baseApi: "chat",
+          currentDraftUrls: () => ({
+            chat: "https://modelflare.dev/v1",
+            responses: "",
+            anthropic: "",
+            models: "",
+          }),
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    const discovered = [
+      "claude-3-haiku-20240307",
+      "claude-sonnet-4-20250514",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+      "gpt-4o-2024-08-06",
+      "gpt-6.2-sol",
+      "gpt-6.1-sol",
+      "gpt-5.6-sol",
+      "grok-4.7",
+    ].map((id) => ({
+      id,
+      discoveredProtocol: "chat" as const,
+      discoveredBaseUrl: "https://modelflare.dev/v1",
+      discoveredModelsUrl: "",
+    }));
+
+    act(() => {
+      result.current.setDiscoveredModels(discovered);
+      // Simulate only an old model previously checked before clicking "选每系最新".
+      result.current.onToggleModelSelected("claude-3-haiku-20240307", true);
+    });
+    expect(result.current.selectedModels.map((m) => m.id)).toEqual(["claude-3-haiku-20240307"]);
+
+    act(() => {
+      result.current.onSelectLatestPerFamily();
+    });
+
+    expect(result.current.modelTab).toBe("selected");
+    expect(result.current.selectedModels.map((m) => m.id)).toEqual([
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+      "gpt-6.2-sol",
+      "gpt-6.1-sol",
+      "gpt-5.6-sol",
+      "grok-4.7",
+    ]);
+
+    // When a search filter is active, "选每系最新" only modifies matching models.
+    act(() => {
+      result.current.onToggleModelSelected("gpt-4o-2024-08-06", true);
+      result.current.onToggleModelSelected("claude-3-haiku-20240307", true);
+      result.current.onModelFilterChange("gpt");
+    });
+    act(() => {
+      result.current.onSelectLatestPerFamily();
+    });
+    // Old gpt-4o-2024-08-06 unchecked, while non-matching claude-3-haiku-20240307 stays untouched.
+    expect(result.current.selectedModels.map((m) => m.id)).not.toContain("gpt-4o-2024-08-06");
+    expect(result.current.selectedModels.map((m) => m.id)).toContain("claude-3-haiku-20240307");
+  });
 });
 
 describe("useProviderAdvancedSettings", () => {

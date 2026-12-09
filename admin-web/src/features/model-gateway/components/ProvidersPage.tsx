@@ -7,6 +7,7 @@ import {
   ExternalLinkIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  SearchIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useState } from "react";
@@ -26,13 +27,20 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
 import { toast } from "~/components/ui/toast";
-import { type GatewayProvider, gatewayProvidersPageQuery } from "~/features/model-gateway/api";
+import {
+  type GatewayProvider,
+  gatewayProvidersPageQuery,
+  modelGatewayKeys,
+} from "~/features/model-gateway/api";
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
 import type { ExternalPluginKey } from "~/features/model-gateway/components/ExternalConnectorEditor";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
+import { MagpieProviderPluginsDrawerButton } from "~/features/model-gateway/components/MagpieProviderPluginsDrawer";
 import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { PluginsDrawerButton } from "~/features/model-gateway/components/PluginsDrawer";
 import {
@@ -74,6 +82,10 @@ export function ProvidersPage({
         description={t("descriptions.modelGateway")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <MagpieProviderPluginsDrawerButton
+              tenant={tenant}
+              onOpenSettings={() => onSettingsOpenChange?.(true)}
+            />
             <PluginsDrawerButton
               tenant={tenant}
               open={pluginsOpen}
@@ -127,8 +139,40 @@ function ProvidersTable({
   const [editing, setEditing] = useState<GatewayProvider | "new" | null>(null);
   const [duplicateTemplate, setDuplicateTemplate] = useState<ProviderEditorDuplicate | null>(null);
   const [deleting, setDeleting] = useState<GatewayProvider | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const toggleProvider = useApiMutation({
+    mutationFn: ({ provider, active }: { provider: GatewayProvider; active: boolean }) =>
+      api.modelGateway.updateProvider({
+        path: { provider: provider.id },
+        body: { status: active ? "active" : "disabled" },
+      }),
+    invalidate: [modelGatewayKeys.providers(tenant)],
+    success: t("modelGateway:providers.updated"),
+    error: (err) => gatewayErrorMessage(err, "providerSave"),
+  });
   const activeEditing = externalRequest ? "new" : editing;
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const needle = searchText.trim().toLowerCase();
+  const filteredItems = query.data?.items
+    ? needle
+      ? query.data.items.filter((p) => {
+          const hay = [
+            p.name,
+            p.plugin_key,
+            p.upstream_provider,
+            p.chat_base_url,
+            p.responses_base_url,
+            p.anthropic_base_url,
+            p.upstream_base_url,
+            p.inference_base_url,
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase();
+          return hay.includes(needle);
+        })
+      : query.data.items
+    : undefined;
   const columns: ColumnDef<GatewayProvider>[] = [
     {
       id: "name",
@@ -204,7 +248,17 @@ function ProvidersTable({
     {
       id: "status",
       header: t("modelGateway:providers.fields.status"),
-      cell: ({ row }) => <StatusBadge kind="gatewayProvider" status={row.original.status} />,
+      cell: ({ row }) => (
+        <div className="flex items-center gap-2">
+          <Switch
+            aria-label={t("modelGateway:providers.toggleStatus", { name: row.original.name })}
+            checked={row.original.status === "active"}
+            disabled={toggleProvider.isPending}
+            onCheckedChange={(active) => toggleProvider.mutate({ provider: row.original, active })}
+          />
+          <StatusBadge kind="gatewayProvider" status={row.original.status} />
+        </div>
+      ),
     },
     {
       id: "actions",
@@ -224,24 +278,37 @@ function ProvidersTable({
     <>
       <DataTable
         columns={columns}
-        data={query.data?.items}
+        data={filteredItems}
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(p) => p.id}
         pagination={pagination}
         toolbar={
-          <Button
-            size="sm"
-            onClick={() => {
-              onClearExternalRequest();
-              setDuplicateTemplate(null);
-              setEditing("new");
-            }}
-          >
-            <PlusIcon data-icon="inline-start" />
-            {t("modelGateway:providers.create")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-60">
+              <InputGroupInput
+                aria-label={t("modelGateway:providers.searchPlaceholder")}
+                placeholder={t("modelGateway:providers.searchPlaceholder")}
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+            </InputGroup>
+            <Button
+              size="sm"
+              onClick={() => {
+                onClearExternalRequest();
+                setDuplicateTemplate(null);
+                setEditing("new");
+              }}
+            >
+              <PlusIcon data-icon="inline-start" />
+              {t("modelGateway:providers.create")}
+            </Button>
+          </div>
         }
         empty={{
           icon: CableIcon,
@@ -296,10 +363,14 @@ function ProviderEndpoint({ provider }: ProviderEndpointProps) {
   const { t } = useTranslation("modelGateway");
   if (provider.provider_kind === "native") {
     const primaryUrl =
-      provider.chat_base_url ||
-      provider.responses_base_url ||
-      provider.anthropic_base_url ||
-      provider.upstream_base_url;
+      provider.upstream_provider === "magpie_plugin"
+        ? provider.upstream_config?.plugin_spec ||
+          provider.upstream_config?.plugin_provider_id ||
+          provider.upstream_base_url
+        : provider.chat_base_url ||
+          provider.responses_base_url ||
+          provider.anthropic_base_url ||
+          provider.upstream_base_url;
     const protoBadges = [
       provider.chat_base_url ? "OpenAI" : null,
       provider.responses_base_url ? "Responses" : null,

@@ -5,7 +5,20 @@
     "from": "From date",
     "to": "To date",
     "project": "Project filter",
-    "groupBy": "Group by"
+    "groupBy": "Group by",
+    "tenant": "Tenant",
+    "granularity": "Granularity",
+    "granularityDay": "Daily",
+    "granularityHour": "Hourly",
+    "hourlyLimitHint": "Hourly view is available for ranges up to 14 days",
+    "presets": {
+      "label": "Quick date ranges",
+      "today": "Today",
+      "7d": "7d",
+      "30d": "30d",
+      "this_month": "This month",
+      "last_month": "Last month"
+    }
   },
   "groups": {
     "member": "Member",
@@ -22,10 +35,24 @@
   "metrics": {
     "requests": "Requests",
     "failed": "Failed",
+    "denied": "Denied",
+    "aborted": "Aborted",
     "tokens": "Total tokens",
     "inputTokens": "Input tokens",
     "outputTokens": "Output tokens",
-    "attempts": "Upstream attempts"
+    "cacheReadTokens": "Cache hits",
+    "cacheWriteTokens": "Cache writes",
+    "cacheWrite1h": "1h {tokens}",
+    "cacheHitRate": "Cache hit rate",
+    "reasoningTokens": "Reasoning tokens",
+    "avgLatency": "Avg latency",
+    "webSearch": "Web searches",
+    "attempts": "Upstream attempts",
+    "failureRate": "{rate} failed",
+    "deniedAborted": "{denied} denied · {aborted} aborted",
+    "reasoningSub": "Reasoning {tokens}",
+    "cacheWriteSub": "Write {tokens}",
+    "webSearchSub": "{count} web searches"
   },
   "cost": {
     "estimated": "Estimated cost (USD)",
@@ -45,7 +72,15 @@
   "trend": {
     "requests": "Daily requests",
     "tokens": "Daily tokens",
+    "cost": "Daily cost (USD)",
+    "requestsHourly": "Hourly requests",
+    "tokensHourly": "Hourly tokens",
+    "costHourly": "Hourly cost (USD)",
     "description": "Grouped by calendar day in the reporting time zone; tokens only come from requests that reported usage."
+  },
+  "mine": {
+    "title": "My model usage",
+    "description": "Your model gateway requests, tokens, and estimated USD cost across instances and model API keys."
   },
   "empty": {
     "title": "No model usage records",
@@ -80,7 +115,16 @@
       "model": "Model filter",
       "modelPlaceholder": "Filter by model name",
       "status": "Status filter",
-      "allStatuses": "All statuses"
+      "allStatuses": "All statuses",
+      "provider": "Provider filter",
+      "allProviders": "All providers",
+      "routeGroup": "Route group filter",
+      "allRouteGroups": "All route groups",
+      "errorClass": "Error class filter",
+      "allErrorClasses": "All error classes",
+      "retriedOnly": "Retried only",
+      "autoRefresh": "Auto-refresh (10s)",
+      "refreshNow": "Refresh"
     },
     "apps": {
       "claude_code": "Claude Code",
@@ -134,7 +178,29 @@
       "firstByte": "TTFT {ms}",
       "latency": "Latency {ms}",
       "httpCode": "HTTP {code}",
-      "wroteBody": "Wrote response"
+      "wroteBody": "Wrote response",
+      "streamTag": "Stream",
+      "stopReason": "Stop: {reason}",
+      "bytes": "In {in} / Out {out}",
+      "virtualKey": "Virtual key {id}",
+      "tokensLine": "In {in} · Out {out}",
+      "cacheRead": "Cache read {tokens}",
+      "cacheWrite": "Cache write {tokens}",
+      "reasoning": "Reasoning {tokens}",
+      "webSearch": "Web search {count}",
+      "cost": "Cost {amount}",
+      "payloadHeading": "D-129 Retained Payload & PII Audit",
+      "loadPayload": "Load retained payload (audited)",
+      "payloadEmpty": "No retained payload or PII audit record exists for this request (D-129 switches were off or the record expired).",
+      "requestPreview": "Request preview (scrubbed)",
+      "responsePreview": "Response preview (scrubbed)",
+      "truncated": "Truncated",
+      "upstreamErrorDetail": "Scrubbed upstream error detail",
+      "piiAuditHeading": "PII masking audit entries (SECRET excluded)",
+      "piiCategory": "Category",
+      "piiPlaceholder": "Placeholder",
+      "piiMasked": "Masked original",
+      "piiCount": "Hits"
     },
     "empty": {
       "title": "No requests yet",

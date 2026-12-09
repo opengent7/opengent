@@ -57,6 +57,14 @@ import { DashboardFeeds } from "~/features/dashboard/components/DashboardFeeds";
 import { TenantSetupChecklist } from "~/features/dashboard/components/TenantSetupChecklist";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
 import { useCurrentAccess } from "~/features/shell/context";
+import { llmUsageOverviewQuery } from "~/features/usage/api";
+import {
+  cacheHitRate,
+  formatCurrency,
+  formatDuration,
+  formatPercent,
+} from "~/features/usage/format";
+import { usagePresetRange } from "~/features/usage/search";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
@@ -88,6 +96,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const canCaps = useCan("capabilities.view");
   const canInstances = useCan("instances.view");
   const canEgress = useCan("config.view");
+  const canUsage = useCan("usage.view");
   const canProviderRequests = Boolean(access && isTenantAdmin(access));
   const canImageApprovals = useCanApproveImages();
   const hasPendingScope = canEgress || canProviderRequests || canImageApprovals;
@@ -98,6 +107,16 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const quota = useQuery(tenantQuotaQuery(tenant));
   const { timeZone } = useTimeZoneFormats();
   const usage = useQuery(dashboardUsageQuery(tenant, timeZone, days));
+  const llmRange = usagePresetRange(days === 7 ? "7d" : "30d", timeZone);
+  const llmOverview = useQuery({
+    ...llmUsageOverviewQuery(access?.tenant.id ?? tenant, {
+      from: llmRange.from,
+      to: llmRange.to,
+      tz: timeZone,
+    }),
+    enabled: canUsage && Boolean(access?.tenant.id),
+    retry: false,
+  });
   const egress = useQuery({
     ...egressPendingCountQuery(tenant),
     staleTime: PENDING_COUNT_STALE_MS,
@@ -208,6 +227,26 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     failed: { label: t("dashboard:stateBreakdown.failed"), color: "var(--chart-5)" },
     other: { label: t("dashboard:stateBreakdown.other"), color: "var(--chart-4)" },
   } satisfies ChartConfig;
+
+  const llmTotals = llmOverview.data?.totals;
+  const llmTokens = llmTotals
+    ? llmTotals.input_tokens +
+      llmTotals.output_tokens +
+      llmTotals.cache_read_tokens +
+      llmTotals.cache_write_tokens
+    : 0;
+  const llmFailRate =
+    llmTotals && llmTotals.request_count > 0 ? llmTotals.failed_count / llmTotals.request_count : 0;
+  const llmCacheHit = llmTotals
+    ? cacheHitRate(
+        llmTotals.input_tokens,
+        llmTotals.cache_read_tokens,
+        llmTotals.cache_write_tokens,
+      )
+    : null;
+  const llmUsd = llmOverview.data?.cost_visible
+    ? llmOverview.data.total_cost?.estimated.find((c) => c.currency === "USD")
+    : undefined;
 
   const error = targets.error ?? nodes.error ?? instances.error ?? quota.error ?? capsError ?? null;
 
@@ -560,6 +599,86 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
           </Card>
         </div>
       </div>
+
+      {canUsage ? (
+        <Card>
+          <CardHeader className="border-b">
+            <CardTitle>{t("dashboard:llmUsage.title", { days })}</CardTitle>
+            <CardAction>
+              <Link
+                to="/t/$tenantSlug/usage"
+                params={{ tenantSlug: tenant }}
+                search={{ view: "llm" }}
+                className="flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {t("dashboard:llmUsage.viewAll")}
+                <ChevronRightIcon className="size-3.5" />
+              </Link>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            {llmOverview.isPending ? (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {Array.from({ length: 4 }, (_, i) => (
+                  <Skeleton key={i} className="h-14" />
+                ))}
+              </div>
+            ) : llmOverview.isError || !llmTotals || llmTotals.request_count === 0 ? (
+              <p className="text-xs text-muted-foreground">{t("dashboard:llmUsage.empty")}</p>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted-foreground">
+                    {t("dashboard:llmUsage.requests")}
+                  </span>
+                  <span className="text-xl font-semibold tabular-nums">
+                    {formatNumber(llmTotals.request_count, i18n.language)}
+                  </span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {t("dashboard:llmUsage.failedRate", {
+                      failed: formatNumber(llmTotals.failed_count, i18n.language),
+                      rate: formatPercent(llmFailRate, i18n.language),
+                    })}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted-foreground">
+                    {t("dashboard:llmUsage.tokens")}
+                  </span>
+                  <span className="text-xl font-semibold tabular-nums">
+                    {formatNumber(llmTokens, i18n.language)}
+                  </span>
+                  {llmCacheHit !== null ? (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {t("dashboard:llmUsage.cacheHit", {
+                        rate: formatPercent(llmCacheHit, i18n.language),
+                      })}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted-foreground">
+                    {t("dashboard:llmUsage.avgLatency")}
+                  </span>
+                  <span className="text-xl font-semibold tabular-nums">
+                    {formatDuration(llmTotals.avg_latency_ms, i18n.language)}
+                  </span>
+                </div>
+                {llmUsd ? (
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-xs text-muted-foreground">
+                      {t("dashboard:llmUsage.estimatedCost")}
+                    </span>
+                    <span className="text-xl font-semibold tabular-nums">
+                      {formatCurrency(llmUsd.amount, i18n.language)}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid gap-5 @3xl:grid-cols-2 @5xl:grid-cols-3">
         {canInstances ? (

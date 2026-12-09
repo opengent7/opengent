@@ -21,6 +21,10 @@ import {
   buildCreateModelKeyBody,
   CreateModelKeyDialog,
 } from "~/features/model-keys/components/CreateModelKeyDialog";
+import {
+  buildUpdateModelKeyBody,
+  EditModelKeyDialog,
+} from "~/features/model-keys/components/EditModelKeyDialog";
 import { GatewayConnectPanel } from "~/features/model-keys/components/GatewayConnectPanel";
 import { ModelKeysTable } from "~/features/model-keys/components/ModelKeysTable";
 import { useMe } from "~/features/shell/context";
@@ -48,6 +52,7 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
     { list: "tenant_model_keys", tenant, projectId },
   );
   const [creatingMine, setCreatingMine] = useState(false);
+  const [editing, setEditing] = useState<ModelVirtualKey | null>(null);
   const [revoking, setRevoking] = useState<ModelVirtualKey | null>(null);
   const revoke = useApiMutation({
     mutationFn: (key: string) =>
@@ -102,6 +107,7 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
         error={query.error}
         onRetry={() => void query.refetch()}
         pagination={pagination}
+        onEdit={setEditing}
         onRevoke={setRevoking}
         toolbar={
           <FilterSelect
@@ -138,6 +144,21 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
               queryKey: modelKeyKeys.mineAll(me.user.id, tenant),
             });
             return result;
+          }}
+        />
+      ) : null}
+      {editing ? (
+        <EditModelKeyDialog
+          tenant={tenant}
+          modelKey={editing}
+          onClose={() => setEditing(null)}
+          onSave={async (input) => {
+            await api.modelVirtualKeys.update({
+              path: { key: editing.id },
+              headers: { "X-OpenGent-Tenant": tenant },
+              body: buildUpdateModelKeyBody(input, false),
+            });
+            void queryClient.invalidateQueries({ queryKey: modelKeyKeys.tenantAll(tenant) });
           }}
         />
       ) : null}

@@ -262,6 +262,12 @@ export function transitionSetDraftKey(
   return { ...state, hasDraftKey: hasNonEmptyKey, keyBinding, contextEpoch: nextEpoch };
 }
 
+export function isCloudUpstreamProvider(
+  up: GatewayPreset["upstream_provider"] | string | undefined,
+): up is "bedrock" | "vertex" | "azure" {
+  return up === "bedrock" || up === "vertex" || up === "azure";
+}
+
 export function transitionProtocolUrl(
   state: ProviderDraftState,
   proto: Protocol,
@@ -272,11 +278,16 @@ export function transitionProtocolUrl(
     ...state.urls,
     [proto]: val,
   };
+  // Preserve enterprise cloud upstream_provider (bedrock/vertex/azure) when editing custom/placeholder endpoints
+  // (e.g. replacing Azure's https://my-resource.openai.azure.com); clear official providers so removing URLs never falls back.
+  const nextUpstreamProvider = isCloudUpstreamProvider(state.upstreamProvider)
+    ? state.upstreamProvider
+    : undefined;
   const { binding, shouldClearKeys } = state.editing
     ? { binding: state.keyBinding, shouldClearKeys: false }
     : reconcileDraftKeyBinding(state.keyBinding, state.hasDraftKey, nextUrls, {
         ...(wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : {}),
-        upstreamProvider: undefined,
+        upstreamProvider: nextUpstreamProvider,
         allowPendingVersionPrefix: true,
       });
   return {
@@ -287,8 +298,7 @@ export function transitionProtocolUrl(
       urls: nextUrls,
       selectedPresetId: null,
       selectedRegionId: null,
-      // Clear inherited upstream_provider on manual URL edit so removing all URLs never falls back to an official endpoint.
-      upstreamProvider: undefined,
+      upstreamProvider: nextUpstreamProvider,
       hasDraftKey: shouldClearKeys ? false : state.hasDraftKey,
       keyBinding: binding,
       contextEpoch: state.contextEpoch + 1,
@@ -304,8 +314,12 @@ export function transitionModelsUrl(
   const hasInferenceUrl = Boolean(
     state.urls.chat.trim() || state.urls.responses.trim() || state.urls.anthropic.trim(),
   );
-  // Keep official upstream_provider when only models_url is edited and inference endpoints remain default.
-  const nextUpstreamProvider = hasInferenceUrl ? undefined : state.upstreamProvider;
+  // Keep cloud upstream_provider always, and keep official upstream_provider when inference endpoints remain default.
+  const nextUpstreamProvider = isCloudUpstreamProvider(state.upstreamProvider)
+    ? state.upstreamProvider
+    : hasInferenceUrl
+      ? undefined
+      : state.upstreamProvider;
   const nextUrls: DraftUrls = { ...state.urls, models: nextVal };
   const { binding, shouldClearKeys } = state.editing
     ? { binding: state.keyBinding, shouldClearKeys: false }
@@ -479,11 +493,14 @@ export function transitionProtocolTab(
             : state.urls.anthropic,
       models: state.urls.models,
     };
+    const nextUpstreamProvider = isCloudUpstreamProvider(state.upstreamProvider)
+      ? state.upstreamProvider
+      : undefined;
     const { binding, shouldClearKeys } = state.editing
       ? { binding: state.keyBinding, shouldClearKeys: false }
       : reconcileDraftKeyBinding(state.keyBinding, state.hasDraftKey, nextUrls, {
           ...(wasPreset ? { nextPresetPlan: MANUAL_PRESET_PLAN, presetOrPlanSwitched: true } : {}),
-          upstreamProvider: undefined,
+          upstreamProvider: nextUpstreamProvider,
         });
     return {
       changed: true,
@@ -496,7 +513,7 @@ export function transitionProtocolTab(
         urls: nextUrls,
         selectedPresetId: null,
         selectedRegionId: null,
-        upstreamProvider: undefined,
+        upstreamProvider: nextUpstreamProvider,
         hasDraftKey: shouldClearKeys ? false : state.hasDraftKey,
         keyBinding: binding,
         contextEpoch: state.contextEpoch + 1,

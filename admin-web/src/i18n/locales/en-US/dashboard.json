@@ -45,6 +45,17 @@
     "today": "{wakes} wake-ups today · {average}s avg wake ({days}d) · {rate} wake success",
     "hours": "Hours"
   },
+  "llmUsage": {
+    "title": "Model gateway usage, last {days} days",
+    "viewAll": "View usage details",
+    "requests": "Requests",
+    "failedRate": "{failed} failed ({rate})",
+    "tokens": "Total tokens",
+    "cacheHit": "Cache hit {rate}",
+    "avgLatency": "Avg latency",
+    "estimatedCost": "Estimated cost (USD)",
+    "empty": "No model gateway requests in this period."
+  },
   "stateBreakdown": {
     "title": "Instances by state",
     "description": "Current share of instances across states.",

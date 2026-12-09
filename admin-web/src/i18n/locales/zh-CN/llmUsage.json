@@ -5,7 +5,20 @@
     "from": "开始日期",
     "to": "结束日期",
     "project": "项目筛选",
-    "groupBy": "分组方式"
+    "groupBy": "分组方式",
+    "tenant": "租户",
+    "granularity": "统计粒度",
+    "granularityDay": "按天",
+    "granularityHour": "按小时",
+    "hourlyLimitHint": "按小时视图仅支持 14 天以内的日期范围",
+    "presets": {
+      "label": "快捷日期范围",
+      "today": "今天",
+      "7d": "近 7 天",
+      "30d": "近 30 天",
+      "this_month": "本月",
+      "last_month": "上月"
+    }
   },
   "groups": {
     "member": "成员",
@@ -22,10 +35,24 @@
   "metrics": {
     "requests": "请求数",
     "failed": "失败数",
+    "denied": "已拒绝",
+    "aborted": "已中止",
     "tokens": "Token 合计",
     "inputTokens": "输入 Token",
     "outputTokens": "输出 Token",
-    "attempts": "上游尝试数"
+    "cacheReadTokens": "缓存命中",
+    "cacheWriteTokens": "缓存写入",
+    "cacheWrite1h": "1h {tokens}",
+    "cacheHitRate": "缓存命中率",
+    "reasoningTokens": "推理 Token",
+    "avgLatency": "平均耗时",
+    "webSearch": "联网搜索",
+    "attempts": "上游尝试数",
+    "failureRate": "失败率 {rate}",
+    "deniedAborted": "拒绝 {denied} · 中止 {aborted}",
+    "reasoningSub": "推理 {tokens}",
+    "cacheWriteSub": "写入 {tokens}",
+    "webSearchSub": "搜索 {count} 次"
   },
   "cost": {
     "estimated": "估算费用（USD）",
@@ -45,7 +72,15 @@
   "trend": {
     "requests": "每日请求数",
     "tokens": "每日 Token",
+    "cost": "每日费用（USD）",
+    "requestsHourly": "每小时请求数",
+    "tokensHourly": "每小时 Token",
+    "costHourly": "每小时费用（USD）",
     "description": "按统计时区的自然日汇总；Token 只来自报告了用量的请求。"
+  },
+  "mine": {
+    "title": "我的模型用量",
+    "description": "查看你在各实例及模型 API Key 下经模型网关发起的请求、Token 与美元估算费用。"
   },
   "empty": {
     "title": "暂无模型用量记录",
@@ -80,7 +115,16 @@
       "model": "模型筛选",
       "modelPlaceholder": "按模型名筛选",
       "status": "状态筛选",
-      "allStatuses": "全部状态"
+      "allStatuses": "全部状态",
+      "provider": "供应商筛选",
+      "allProviders": "全部供应商",
+      "routeGroup": "路由组筛选",
+      "allRouteGroups": "全部路由组",
+      "errorClass": "错误类型筛选",
+      "allErrorClasses": "全部错误类型",
+      "retriedOnly": "仅看重试",
+      "autoRefresh": "自动刷新（10s）",
+      "refreshNow": "立即刷新"
     },
     "apps": {
       "claude_code": "Claude Code",
@@ -134,7 +178,29 @@
       "firstByte": "首字 {ms}",
       "latency": "耗时 {ms}",
       "httpCode": "HTTP {code}",
-      "wroteBody": "已写响应"
+      "wroteBody": "已写响应",
+      "streamTag": "流式",
+      "stopReason": "停止原因：{reason}",
+      "bytes": "上行 {in} / 下行 {out}",
+      "virtualKey": "虚拟 Key {id}",
+      "tokensLine": "输入 {in} · 输出 {out}",
+      "cacheRead": "缓存命中 {tokens}",
+      "cacheWrite": "缓存写入 {tokens}",
+      "reasoning": "推理 {tokens}",
+      "webSearch": "联网搜索 {count}",
+      "cost": "费用 {amount}",
+      "payloadHeading": "D-129 留存正文与 PII 脱敏对照",
+      "loadPayload": "加载留存正文（写入审计）",
+      "payloadEmpty": "该请求没有留存正文或 PII 对照记录（发起时未开启 D-129 对应开关或记录已过期）。",
+      "requestPreview": "请求预览（已清洗凭据）",
+      "responsePreview": "响应预览（已清洗凭据）",
+      "truncated": "已截断",
+      "upstreamErrorDetail": "脱敏后的上游错误详情",
+      "piiAuditHeading": "PII 脱敏掩码对照（已排除 SECRET）",
+      "piiCategory": "类别",
+      "piiPlaceholder": "占位符",
+      "piiMasked": "掩码原文",
+      "piiCount": "次数"
     },
     "empty": {
       "title": "暂无请求记录",

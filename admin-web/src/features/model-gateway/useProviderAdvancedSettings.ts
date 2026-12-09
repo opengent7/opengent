@@ -7,6 +7,12 @@ type DuplicateAdvancedFields = {
   authHeader: ProviderAuthHeader;
   allowedProjectIds: string[];
   effortRounding: EffortRounding;
+  priceRateInput?: string;
+  countFree?: boolean;
+  modelSync?: boolean;
+  autoDisableMissing?: boolean;
+  disableOnEmptyList?: boolean;
+  notifyEmail?: boolean;
 };
 
 type UseProviderAdvancedSettingsOptions = {
@@ -30,17 +36,24 @@ export function useProviderAdvancedSettings({
     duplicateFrom?.effortRounding ?? (initial?.effort_rounding as EffortRounding) ?? "inherit",
   );
   const [priceRateInput, setPriceRateInput] = useState(
-    initial?.price_rate !== undefined ? String(initial.price_rate) : "1",
+    duplicateFrom?.priceRateInput ??
+      (initial?.price_rate !== undefined ? String(initial.price_rate) : "1"),
   );
-  const [countFree, setCountFree] = useState(initial?.count_free ?? false);
-  const [modelSync, setModelSync] = useState(initial?.model_sync === "on");
+  const [countFree, setCountFree] = useState(
+    duplicateFrom?.countFree ?? initial?.count_free ?? false,
+  );
+  const [modelSync, setModelSync] = useState(
+    duplicateFrom?.modelSync ?? initial?.model_sync === "on",
+  );
   const [autoDisableMissing, setAutoDisableMissing] = useState(
-    initial?.auto_disable_missing ?? false,
+    duplicateFrom?.autoDisableMissing ?? initial?.auto_disable_missing ?? false,
   );
   const [disableOnEmptyList, setDisableOnEmptyList] = useState(
-    initial?.disable_on_empty_list ?? false,
+    duplicateFrom?.disableOnEmptyList ?? initial?.disable_on_empty_list ?? false,
   );
-  const [notifyEmail, setNotifyEmail] = useState(initial?.notify_email ?? false);
+  const [notifyEmail, setNotifyEmail] = useState(
+    duplicateFrom?.notifyEmail ?? initial?.notify_email ?? false,
+  );
   // 初始化后的快照：用于判断高级设置是否存在未保存修改。
   const [baseline] = useState(() => ({
     authHeader,

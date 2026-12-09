@@ -23,8 +23,10 @@ import {
 
 export type ProviderDraftModel = {
   id: string;
+  modelSlug?: string;
   displayName?: string;
   contextTokens?: number;
+  price?: CatalogEntry["price"];
   protocols: Protocol[];
   selected: boolean;
   existingEntry?: CatalogEntry;
@@ -32,8 +34,10 @@ export type ProviderDraftModel = {
 
 export type ManualDraftModel = {
   id: string;
+  modelSlug?: string;
   displayName?: string;
   contextTokens?: number;
+  price?: CatalogEntry["price"];
   protocols: Protocol[];
 };
 
@@ -116,7 +120,7 @@ export function useProviderModels({
   const [manualModels, setManualModels] = useState<ManualDraftModel[]>(() => duplicateModels ?? []);
   const [selectedOverrides, setSelectedOverrides] = useState<Record<string, boolean>>({});
   const [protocolOverrides, setProtocolOverrides] = useState<Record<string, Protocol[]>>({});
-  const [modelTab, setModelTab] = useState<"all" | "selected" | "latest">("all");
+  const [modelTab, setModelTab] = useState<"all" | "selected">("all");
   const [modelFilter, setModelFilter] = useState("");
   const [manualModelInput, setManualModelInput] = useState("");
   const [manualModelError, setManualModelError] = useState<string | null>(null);
@@ -383,8 +387,10 @@ export function useProviderModels({
     } else {
       mergedModelsMap.set(m.id, {
         id: m.id,
+        modelSlug: m.modelSlug,
         displayName: m.displayName,
         contextTokens: m.contextTokens,
+        price: m.price,
         protocols: protocolOverrides[m.id] ?? m.protocols,
         selected: selectedOverrides[m.id] ?? true,
       });
@@ -397,20 +403,16 @@ export function useProviderModels({
     autoPublishRoutes !== baseline.autoPublishRoutes ||
     modelsDiffer(mergedModels, catalogQuery.data ?? [], baseline.duplicateModels);
 
-  let filteredModels = mergedModels;
-  if (modelTab === "selected") {
-    filteredModels = filteredModels.filter((m) => m.selected);
-  } else if (modelTab === "latest") {
-    filteredModels = latestPerFamily(filteredModels, (m) => m.id);
-  }
   const modelFilterQuery = modelFilter.trim().toLowerCase();
-  if (modelFilterQuery) {
-    filteredModels = filteredModels.filter(
-      (m) =>
-        m.id.toLowerCase().includes(modelFilterQuery) ||
-        (m.displayName?.toLowerCase().includes(modelFilterQuery) ?? false),
-    );
-  }
+  const searchFilteredModels = modelFilterQuery
+    ? mergedModels.filter(
+        (m) =>
+          m.id.toLowerCase().includes(modelFilterQuery) ||
+          (m.displayName?.toLowerCase().includes(modelFilterQuery) ?? false),
+      )
+    : mergedModels;
+  const filteredModels =
+    modelTab === "selected" ? searchFilteredModels.filter((m) => m.selected) : searchFilteredModels;
   const familyGroups = groupByModelFamily(filteredModels, (m) => m.id);
 
   const onAddManualModel = () => {
@@ -460,17 +462,30 @@ export function useProviderModels({
     setSelectedOverrides,
     onToggleModelSelected: (id: string, nextSelected: boolean) =>
       setSelectedOverrides((prev) => ({ ...prev, [id]: nextSelected })),
+    onSelectLatestPerFamily: () => {
+      const picked = new Set(latestPerFamily(searchFilteredModels, (m) => m.id).map((m) => m.id));
+      setSelectedOverrides((prev) => {
+        const next = { ...prev };
+        for (const m of searchFilteredModels) {
+          next[m.id] = picked.has(m.id);
+        }
+        return next;
+      });
+      if (picked.size > 0) {
+        setModelTab("selected");
+      }
+    },
     onSelectAllFiltered: () => {
       setSelectedOverrides((prev) => {
         const next = { ...prev };
-        for (const m of filteredModels) next[m.id] = true;
+        for (const m of searchFilteredModels) next[m.id] = true;
         return next;
       });
     },
     onSelectNoneFiltered: () => {
       setSelectedOverrides((prev) => {
         const next = { ...prev };
-        for (const m of filteredModels) next[m.id] = false;
+        for (const m of searchFilteredModels) next[m.id] = false;
         return next;
       });
     },

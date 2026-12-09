@@ -21,6 +21,7 @@ import {
 import { Field, FieldError, FieldGroup, FieldLabel, FieldTitle } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -31,11 +32,20 @@ import {
   llmUsageOverviewQuery,
   llmUsageReportQuery,
 } from "~/features/usage/api";
-import { formatCurrency } from "~/features/usage/format";
+import {
+  cacheHitRate,
+  formatCurrency,
+  formatDuration,
+  formatHourBucket,
+  formatPercent,
+} from "~/features/usage/format";
 import {
   defaultUsageRange,
   LLM_GROUP_BY,
   type LlmUsageFilters,
+  type UsageDatePreset,
+  usagePresetRange,
+  usageRangeDays,
   type UsageSearch,
   validUsageRange,
 } from "~/features/usage/search";
@@ -48,6 +58,8 @@ type LlmRow = components["schemas"]["LlmUsageReportRow"];
 type LlmCost = components["schemas"]["LlmUsageCost"];
 
 const ALL = "__all__";
+const DATE_PRESETS: readonly UsageDatePreset[] = ["today", "7d", "30d", "this_month", "last_month"];
+const HOURLY_MAX_DAYS = 14;
 
 type LlmUsagePageProps = {
   access: TenantAccess;
@@ -84,6 +96,11 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   const llmView =
     search.llm_view === "backend_costs" && !backendCostsVisible ? "report" : search.llm_view;
   const valid = validUsageRange(from, to);
+  const daysSpan = valid ? usageRangeDays(from, to) : 0;
+  const hourlyAllowed = valid && daysSpan <= HOURLY_MAX_DAYS;
+  const effectiveGranularity = search.llm_granularity === "hour" && hourlyAllowed ? "hour" : "day";
+  const overviewFilters: LlmUsageFilters =
+    effectiveGranularity === "hour" ? { ...filters, granularity: "hour" } : filters;
 
   // 首次访问也保存实际日期和时区，分享链接与稍后导出不会改变统计范围。
   useEffect(() => {
@@ -110,7 +127,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     (p) => allProjects || access.managedProjectIds.includes(p.id),
   );
   const overview = useQuery({
-    ...llmUsageOverviewQuery(access.tenant.id, filters),
+    ...llmUsageOverviewQuery(access.tenant.id, overviewFilters),
     enabled: valid && llmView === "report",
   });
   const report = useQuery({
@@ -136,15 +153,32 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     day: "numeric",
     timeZone: "UTC",
   });
-  const trend = (overview.data?.daily ?? []).map((day) => ({
-    date: shortDate.format(new Date(`${day.date}T00:00:00Z`)),
-    requests: day.metrics.request_count,
-    tokens: tokenTotal(day.metrics),
-  }));
+  const useHourlySeries =
+    effectiveGranularity === "hour" && (overview.data?.hourly?.length ?? 0) > 0;
+  const trend = useHourlySeries
+    ? (overview.data?.hourly ?? []).map((bucket) => ({
+        date: formatHourBucket(bucket.hour, locale, tz),
+        requests: bucket.metrics.request_count,
+        tokens: tokenTotal(bucket.metrics),
+        cost: Number(estimatedUSD(bucket.cost)?.amount ?? 0),
+      }))
+    : (overview.data?.daily ?? []).map((day) => ({
+        date: shortDate.format(new Date(`${day.date}T00:00:00Z`)),
+        requests: day.metrics.request_count,
+        tokens: tokenTotal(day.metrics),
+        cost: Number(estimatedUSD(day.cost)?.amount ?? 0),
+      }));
   const chartConfig = {
     requests: { label: t("metrics.requests"), color: "var(--chart-1)" },
     tokens: { label: t("metrics.tokens"), color: "var(--chart-2)" },
+    cost: { label: t("cost.estimated"), color: "var(--chart-3)" },
   } satisfies ChartConfig;
+  const chartKeys = costVisible
+    ? (["requests", "tokens", "cost"] as const)
+    : (["requests", "tokens"] as const);
+  const showReasoningCol = (report.data?.items ?? []).some(
+    (r) => (r.metrics.reasoning_tokens ?? 0) > 0,
+  );
 
   const number = (label: string, value: (m: LlmMetrics) => number, id: string) =>
     ({
@@ -178,6 +212,57 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     number(t("metrics.tokens"), tokenTotal, "tokens"),
     number(t("metrics.inputTokens"), (m) => m.input_tokens, "input"),
     number(t("metrics.outputTokens"), (m) => m.output_tokens, "output"),
+    {
+      id: "cache_read",
+      header: t("metrics.cacheReadTokens"),
+      meta: { label: t("metrics.cacheReadTokens"), className: "text-right tabular-nums" },
+      cell: ({ row: { original: r } }) => {
+        const rate = cacheHitRate(
+          r.metrics.input_tokens,
+          r.metrics.cache_read_tokens,
+          r.metrics.cache_write_tokens,
+        );
+        return (
+          <div className="flex flex-col items-end">
+            <span>{formatNumber(r.metrics.cache_read_tokens, locale)}</span>
+            {rate !== null && r.metrics.cache_read_tokens > 0 ? (
+              <span className="text-[11px] text-muted-foreground">
+                {formatPercent(rate, locale)}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
+      id: "cache_write",
+      header: t("metrics.cacheWriteTokens"),
+      meta: { label: t("metrics.cacheWriteTokens"), className: "text-right tabular-nums" },
+      cell: ({ row: { original: r } }) => (
+        <div className="flex flex-col items-end">
+          <span>{formatNumber(r.metrics.cache_write_tokens, locale)}</span>
+          {(r.metrics.cache_write_1h_tokens ?? 0) > 0 ? (
+            <span className="text-[11px] text-muted-foreground">
+              {t("metrics.cacheWrite1h", {
+                tokens: formatNumber(r.metrics.cache_write_1h_tokens ?? 0, locale),
+              })}
+            </span>
+          ) : null}
+        </div>
+      ),
+    },
+    ...(showReasoningCol
+      ? [number(t("metrics.reasoningTokens"), (m) => m.reasoning_tokens ?? 0, "reasoning")]
+      : []),
+    {
+      id: "avg_latency",
+      header: t("metrics.avgLatency"),
+      meta: { label: t("metrics.avgLatency"), className: "text-right tabular-nums" },
+      cell: ({ row }) =>
+        row.original.metrics.request_count > 0
+          ? formatDuration(row.original.metrics.avg_latency_ms, locale)
+          : "—",
+    },
     ...(reportCostVisible
       ? [
           {
@@ -204,44 +289,89 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   ];
 
   const metrics = overview.data?.totals;
-  const cards: { key: string; label: string; value: string; estimate?: boolean }[] = metrics
-    ? [
-        {
-          key: "requests",
-          label: t("metrics.requests"),
-          value: formatNumber(metrics.request_count, locale),
-        },
-        {
-          key: "failed",
-          label: t("metrics.failed"),
-          value: formatNumber(metrics.failed_count, locale),
-        },
-        {
-          key: "tokens",
-          label: t("metrics.tokens"),
-          value: formatNumber(tokenTotal(metrics), locale),
-        },
-        ...(estimatedUSD(totalCost)
-          ? [
-              {
-                key: "cost_usd",
-                label: t("cost.estimated"),
-                value: formatCurrency(estimatedUSD(totalCost)!.amount, locale),
-                estimate: true,
-              },
-            ]
-          : []),
-        ...(totalCost
-          ? [
-              {
-                key: "unpriced",
-                label: t("cost.unpriced"),
-                value: formatNumber(totalCost.unpriced_request_count, locale),
-              },
-            ]
-          : []),
-      ]
-    : [];
+  const totalCacheHit = metrics
+    ? cacheHitRate(metrics.input_tokens, metrics.cache_read_tokens, metrics.cache_write_tokens)
+    : null;
+  const totalFailRate =
+    metrics && metrics.request_count > 0 ? metrics.failed_count / metrics.request_count : null;
+  const cards: { key: string; label: string; value: string; hint?: string; estimate?: boolean }[] =
+    metrics
+      ? [
+          {
+            key: "requests",
+            label: t("metrics.requests"),
+            value: formatNumber(metrics.request_count, locale),
+            hint:
+              metrics.denied_count > 0 || metrics.aborted_count > 0
+                ? t("metrics.deniedAborted", {
+                    denied: formatNumber(metrics.denied_count, locale),
+                    aborted: formatNumber(metrics.aborted_count, locale),
+                  })
+                : undefined,
+          },
+          {
+            key: "failed",
+            label: t("metrics.failed"),
+            value: formatNumber(metrics.failed_count, locale),
+            hint:
+              totalFailRate !== null && metrics.failed_count > 0
+                ? t("metrics.failureRate", { rate: formatPercent(totalFailRate, locale) })
+                : undefined,
+          },
+          {
+            key: "tokens",
+            label: t("metrics.tokens"),
+            value: formatNumber(tokenTotal(metrics), locale),
+            hint:
+              (metrics.reasoning_tokens ?? 0) > 0
+                ? t("metrics.reasoningSub", {
+                    tokens: formatNumber(metrics.reasoning_tokens ?? 0, locale),
+                  })
+                : undefined,
+          },
+          {
+            key: "cache_hit_rate",
+            label: t("metrics.cacheHitRate"),
+            value: totalCacheHit !== null ? formatPercent(totalCacheHit, locale) : "—",
+            hint:
+              metrics.cache_write_tokens > 0
+                ? t("metrics.cacheWriteSub", {
+                    tokens: formatNumber(metrics.cache_write_tokens, locale),
+                  })
+                : undefined,
+          },
+          {
+            key: "avg_latency",
+            label: t("metrics.avgLatency"),
+            value: metrics.request_count > 0 ? formatDuration(metrics.avg_latency_ms, locale) : "—",
+            hint:
+              (metrics.web_search_requests ?? 0) > 0
+                ? t("metrics.webSearchSub", {
+                    count: formatNumber(metrics.web_search_requests ?? 0, locale),
+                  })
+                : undefined,
+          },
+          ...(estimatedUSD(totalCost)
+            ? [
+                {
+                  key: "cost_usd",
+                  label: t("cost.estimated"),
+                  value: formatCurrency(estimatedUSD(totalCost)!.amount, locale),
+                  estimate: true,
+                },
+              ]
+            : []),
+          ...(totalCost
+            ? [
+                {
+                  key: "unpriced",
+                  label: t("cost.unpriced"),
+                  value: formatNumber(totalCost.unpriced_request_count, locale),
+                },
+              ]
+            : []),
+        ]
+      : [];
 
   return (
     <div className="flex flex-col gap-6">
@@ -257,6 +387,53 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
         }
       />
       {tabs}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label={t("filters.presets.label")}
+        >
+          {DATE_PRESETS.map((preset) => {
+            const range = usagePresetRange(preset, tz);
+            const active = from === range.from && to === range.to;
+            return (
+              <Button
+                key={preset}
+                type="button"
+                variant={active ? "secondary" : "outline"}
+                size="xs"
+                onClick={() => set({ from: range.from, to: range.to })}
+              >
+                {t(`filters.presets.${preset}`)}
+              </Button>
+            );
+          })}
+        </div>
+        {llmView === "report" ? (
+          <div className="flex items-center gap-2">
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("filters.granularity")}
+              value={[effectiveGranularity]}
+              onValueChange={(v) => {
+                const next = v[0];
+                if (next === "day") set({ llm_granularity: undefined });
+                else if (next === "hour" && hourlyAllowed) set({ llm_granularity: "hour" });
+              }}
+            >
+              <ToggleGroupItem value="day">{t("filters.granularityDay")}</ToggleGroupItem>
+              <ToggleGroupItem
+                value="hour"
+                disabled={!hourlyAllowed}
+                title={!hourlyAllowed ? t("filters.hourlyLimitHint") : undefined}
+              >
+                {t("filters.granularityHour")}
+              </ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+        ) : null}
+      </div>
       <FieldGroup
         className={
           llmView === "report"
@@ -362,8 +539,13 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
                             ) : null}
                           </CardDescription>
                         </CardHeader>
-                        <CardContent className="text-xl font-semibold tabular-nums">
-                          {card.value}
+                        <CardContent className="flex flex-col gap-0.5">
+                          <span className="text-xl font-semibold tabular-nums">{card.value}</span>
+                          {card.hint ? (
+                            <span className="text-xs text-muted-foreground tabular-nums">
+                              {card.hint}
+                            </span>
+                          ) : null}
                         </CardContent>
                       </Card>
                     ))}
@@ -372,45 +554,61 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
             </section>
           )}
           {overview.error ? null : (
-            <div className="grid gap-4 lg:grid-cols-2">
-              {(["requests", "tokens"] as const).map((key) => (
-                <Card key={key}>
-                  <CardHeader>
-                    <CardTitle>{t(`trend.${key}`)}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    {overview.isPending ? (
-                      <Skeleton className="h-56" />
-                    ) : (
-                      <ChartContainer
-                        config={chartConfig}
-                        className="aspect-auto h-56 w-full"
-                        aria-label={t(`trend.${key}`)}
-                      >
-                        <BarChart data={trend} accessibilityLayer>
-                          <CartesianGrid vertical={false} />
-                          <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={16} />
-                          <YAxis
-                            tickLine={false}
-                            axisLine={false}
-                            width={56}
-                            tickFormatter={(v: number) =>
-                              new Intl.NumberFormat(locale, { notation: "compact" }).format(v)
-                            }
-                          />
-                          <ChartTooltip content={<ChartTooltipContent />} />
-                          <Bar
-                            dataKey={key}
-                            fill={`var(--color-${key})`}
-                            radius={4}
-                            maxBarSize={40}
-                          />
-                        </BarChart>
-                      </ChartContainer>
-                    )}
-                  </CardContent>
-                </Card>
-              ))}
+            <div
+              className={
+                chartKeys.length === 3 ? "grid gap-4 lg:grid-cols-3" : "grid gap-4 lg:grid-cols-2"
+              }
+            >
+              {chartKeys.map((key) => {
+                const titleKey = useHourlySeries
+                  ? (`trend.${key}Hourly` as const)
+                  : (`trend.${key}` as const);
+                return (
+                  <Card key={key}>
+                    <CardHeader>
+                      <CardTitle>{t(titleKey)}</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      {overview.isPending ? (
+                        <Skeleton className="h-56" />
+                      ) : (
+                        <ChartContainer
+                          config={chartConfig}
+                          className="aspect-auto h-56 w-full"
+                          aria-label={t(titleKey)}
+                        >
+                          <BarChart data={trend} accessibilityLayer>
+                            <CartesianGrid vertical={false} />
+                            <XAxis
+                              dataKey="date"
+                              tickLine={false}
+                              axisLine={false}
+                              minTickGap={16}
+                            />
+                            <YAxis
+                              tickLine={false}
+                              axisLine={false}
+                              width={56}
+                              tickFormatter={(v: number) =>
+                                key === "cost"
+                                  ? formatCurrency(String(v), locale)
+                                  : new Intl.NumberFormat(locale, { notation: "compact" }).format(v)
+                              }
+                            />
+                            <ChartTooltip content={<ChartTooltipContent />} />
+                            <Bar
+                              dataKey={key}
+                              fill={`var(--color-${key})`}
+                              radius={4}
+                              maxBarSize={40}
+                            />
+                          </BarChart>
+                        </ChartContainer>
+                      )}
+                    </CardContent>
+                  </Card>
+                );
+              })}
             </div>
           )}
           <DataTable

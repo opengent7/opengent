@@ -11,7 +11,31 @@
     "effortRounding": "Reasoning effort rounding",
     "effortRoundingHelp": "When the upstream model doesn't accept the client's reasoning effort and two accepted levels are equally near (such as medium on glm-5.3-flash), send the higher or the lower one. Connections can override this.",
     "effortUp": "Round up (default, favours answer quality)",
-    "effortDown": "Round down (fewer tokens, faster)"
+    "effortDown": "Round down (fewer tokens, faster)",
+    "d129Heading": "D-129 Opt-in governance master gates (default off)",
+    "d129Hint": "Relaxing conservative baseline controls requires BOTH the platform gate here AND each tenant's opt-in switch. Plaintext secrets, API keys, and tokens are never logged or stored.",
+    "allowBodyCapture": "Allow tenants to capture scrubbed request/response previews",
+    "allowBodyCaptureHelp": "Platform master gate. When enabled, tenants may opt in to store secret-scrubbed, size-bounded request and response previews for audited troubleshooting.",
+    "allowOtlpBodyExport": "Allow tenants to export scrubbed body previews via OTLP",
+    "allowOtlpBodyExportHelp": "Independent platform gate (D-134). Off by default. Exporting scrubbed prompt/response previews to external tenant OTLP collectors requires BOTH this switch and Body Capture enabled at platform and tenant levels.",
+    "allowPiiAuditRecords": "Allow tenants to record masked PII audit tables",
+    "allowPiiAuditRecordsHelp": "Platform master gate. When enabled, tenants may record category, placeholder, and masked preview pairs for PII masking (SECRET category is always excluded).",
+    "allowUpstreamErrorEcho": "Allow tenants to echo scrubbed upstream error details",
+    "allowUpstreamErrorEchoHelp": "Platform master gate. When enabled, tenants may return and retain bounded, secret-scrubbed upstream error summaries for 4xx/5xx diagnostics.",
+    "allowPolicySystemPrompt": "Allow tenants to inject system prompts via gateway policies",
+    "allowPolicySystemPromptHelp": "Platform master gate. Allows tenant policies to prepend, append, or replace system prompts in memory.",
+    "allowPolicyRegex": "Allow tenants to use bounded RE2 regex policy conditions",
+    "allowPolicyRegexHelp": "Platform master gate. Allows tenant policies to match linear-time Go RE2 regex patterns against in-memory prompt text.",
+    "allowProviderPlugins": "Allow tenants to connect providers via Magpie / OpenCode v1 plugins",
+    "allowProviderPluginsHelp": "Platform master gate. Allows tenants to install and run isolated Magpie / OpenCode v1 provider plugins (npm or github:owner/repo, installed with --ignore-scripts). Credentials stay envelope-encrypted in PostgreSQL.",
+    "bodyCaptureMaxBytes": "Body preview byte limit (per side)",
+    "bodyCaptureMaxBytesHelp": "Maximum bytes retained for request and response previews each (1024–65536, default 16384).",
+    "bodyCaptureRetentionDays": "Body preview retention (days)",
+    "bodyCaptureRetentionDaysHelp": "Automatic expiry window for stored D-129 request previews (1–30 days, default 7).",
+    "providerPluginAllowedSpecs": "Approved Magpie provider plugin specs (allowlist)",
+    "providerPluginAllowedSpecsHelp": "Platform allowlist (D-134). Empty list denies all plugins even when the switch is on. Supports exact specs (@scope/pkg, @scope/pkg@1.2.3, github:owner/repo), scope/org wildcards (@scope/*, github:owner/*), or * for trusted single-tenant environments.",
+    "providerPluginAllowedSpecsPlaceholder": "@opencode/*\ngithub:yetone/magpie-plugin-example",
+    "providerPluginAllowedSpecsHint": "One package spec or wildcard per line (up to 128 entries). Leave empty to block all third-party provider plugin installations."
   },
   "pluginDefault": {
     "label": "Tenant default",
@@ -103,5 +127,20 @@
   "contentRouting": {
     "label": "Auto-route by content (rules & decision model)",
     "help": "Off by default. Enables route-group intent rules (tools, images, message size, keywords) and optional native-provider decision models (external backends excluded; decision calls are billed independently and turn decisions are never persisted). Mutually exclusive with stateful Responses continuations on route groups using content routing."
+  },
+  "d129": {
+    "platformLocked": "Disabled by platform",
+    "bodyCapture": "Capture scrubbed request & response previews",
+    "bodyCaptureHelp": "Off by default (requires platform master gate). Stores secret-scrubbed, byte-bounded request and response previews for audited inspection in Request diagnostics (retained up to {days} days, max {bytes} B per side).",
+    "piiAuditRecords": "Record masked PII before/after audit entries",
+    "piiAuditRecordsHelp": "Off by default (requires platform master gate). Records category, placeholder, and masked preview pairs when PII masking runs (SECRET category is never recorded).",
+    "upstreamErrorEcho": "Echo & retain scrubbed upstream error details",
+    "upstreamErrorEchoHelp": "Off by default (requires platform master gate). Returns and retains secret-scrubbed upstream error summaries on 4xx/5xx failures.",
+    "policySystemPrompt": "Allow policy system prompt injection",
+    "policySystemPromptHelp": "Off by default (requires platform master gate). Allows gateway policies to prepend, append, or replace system prompts in memory.",
+    "policyRegex": "Allow policy bounded RE2 regex matching",
+    "policyRegexHelp": "Off by default (requires platform master gate). Allows gateway policies to match linear-time Go RE2 patterns against prompt text.",
+    "providerPlugins": "Allow Magpie / OpenCode v1 provider plugins",
+    "providerPluginsHelp": "Off by default (requires platform master gate). Lets this tenant install and execute Magpie community provider plugins to connect third-party subscriptions and custom provider adapters."
   }
 }

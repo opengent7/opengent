@@ -1,6 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { BotIcon, Clock3Icon, KeyIcon, KeyRoundIcon, LogOutIcon } from "lucide-react";
+import {
+  BarChart3Icon,
+  BotIcon,
+  Clock3Icon,
+  KeyIcon,
+  KeyRoundIcon,
+  LogOutIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -73,6 +80,10 @@ export function UserMenu() {
             <DropdownMenuItem onClick={() => void navigate({ to: "/account/model-keys" })}>
               <BotIcon />
               {t("shell:userMenu.modelKeys")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void navigate({ to: "/account/llm-usage" })}>
+              <BarChart3Icon />
+              {t("shell:userMenu.myLlmUsage")}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => void navigate({ to: "/account/password" })}>
               <KeyRoundIcon />

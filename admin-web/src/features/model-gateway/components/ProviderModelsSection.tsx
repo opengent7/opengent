@@ -55,6 +55,7 @@ export function ProviderModelsSection({
     onToggleFamilyExpanded,
     protocolOverrides,
     onToggleModelSelected,
+    onSelectLatestPerFamily,
     onSelectAllFiltered,
     onSelectNoneFiltered,
     onEditCatalogEntry,
@@ -84,7 +85,7 @@ export function ProviderModelsSection({
           <ToggleGroup
             value={[modelTab]}
             onValueChange={(vals) => {
-              const next = vals[0] as "all" | "selected" | "latest" | undefined;
+              const next = vals[0] as "all" | "selected" | undefined;
               if (next) onModelTabChange(next);
             }}
             variant="outline"
@@ -96,9 +97,6 @@ export function ProviderModelsSection({
             </ToggleGroupItem>
             <ToggleGroupItem value="selected">
               {t("modelGateway:providerEditor.modelTabs.selected")}
-            </ToggleGroupItem>
-            <ToggleGroupItem value="latest">
-              {t("modelGateway:providerEditor.modelTabs.latest")}
             </ToggleGroupItem>
           </ToggleGroup>
           {selectedCount > 0 ? (
@@ -123,6 +121,9 @@ export function ProviderModelsSection({
                 })}
               />
             </div>
+            <Button type="button" variant="outline" size="sm" onClick={onSelectLatestPerFamily}>
+              {t("modelGateway:providerEditor.selectLatest")}
+            </Button>
             <Button type="button" variant="outline" size="sm" onClick={onSelectAllFiltered}>
               {t("modelGateway:providerEditor.selectAll")}
             </Button>

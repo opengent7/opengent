@@ -55,7 +55,8 @@
     "timeZone": "Time zone",
     "changePassword": "Change password",
     "apiTokens": "API Token",
-    "modelKeys": "Model API keys"
+    "modelKeys": "Model API keys",
+    "myLlmUsage": "My model usage"
   },
   "timeZone": {
     "title": "Personal time zone",

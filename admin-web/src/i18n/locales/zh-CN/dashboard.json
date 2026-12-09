@@ -45,6 +45,17 @@
     "today": "今天已唤醒 {wakes} 次 · 近 {days} 天平均唤醒 {average} 秒 · 唤醒成功率 {rate}",
     "hours": "运行小时"
   },
+  "llmUsage": {
+    "title": "近 {days} 天模型网关用量",
+    "viewAll": "查看用量详情",
+    "requests": "请求数",
+    "failedRate": "失败 {failed}（{rate}）",
+    "tokens": "Token 合计",
+    "cacheHit": "缓存命中 {rate}",
+    "avgLatency": "平均耗时",
+    "estimatedCost": "估算费用（USD）",
+    "empty": "该时间段内暂无模型网关请求。"
+  },
   "stateBreakdown": {
     "title": "实例状态分布",
     "description": "当前租户全部实例的状态占比。",

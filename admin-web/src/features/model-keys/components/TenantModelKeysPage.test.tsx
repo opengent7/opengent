@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { buildCreateModelKeyBody } from "~/features/model-keys/components/CreateModelKeyDialog";
+import { buildUpdateModelKeyBody } from "~/features/model-keys/components/EditModelKeyDialog";
 import { TenantModelKeysPage } from "~/features/model-keys/components/TenantModelKeysPage";
 
 vi.mock("~/features/shell/context", async (importOriginal) => ({
@@ -43,6 +44,53 @@ describe("buildCreateModelKeyBody", () => {
       budget_usd_monthly: 100,
       budget_tokens_daily: 500_000,
       max_concurrency: 4,
+    });
+  });
+
+  it("preserves route_group_ids and instance_id when set", () => {
+    expect(
+      buildCreateModelKeyBody({
+        project_id: "prj_1",
+        name: "scoped-key",
+        ttl_days: 14,
+        model_patterns: ["claude-sonnet"],
+        route_group_ids: ["mrg_1", "mrg_2"],
+        instance_id: "ins_1",
+      }),
+    ).toEqual({
+      project_id: "prj_1",
+      name: "scoped-key",
+      ttl_days: 14,
+      model_patterns: ["claude-sonnet"],
+      route_group_ids: ["mrg_1", "mrg_2"],
+      instance_id: "ins_1",
+    });
+  });
+
+  it("builds update body with explicit zero/empty clears", () => {
+    expect(
+      buildUpdateModelKeyBody(
+        {
+          name: "ci-updated",
+          model_patterns: [],
+          route_group_ids: ["mrg_1"],
+          instance_id: "",
+          budget_usd_daily: 0,
+          budget_usd_monthly: 50,
+          budget_tokens_daily: 0,
+          max_concurrency: 6,
+        },
+        true,
+      ),
+    ).toEqual({
+      name: "ci-updated",
+      model_patterns: [],
+      route_group_ids: ["mrg_1"],
+      instance_id: "",
+      budget_usd_daily: 0,
+      budget_usd_monthly: 50,
+      budget_tokens_daily: 0,
+      max_concurrency: 6,
     });
   });
 
