@@ -20,13 +20,34 @@ import (
 )
 
 type Plan struct {
-	ManagedOnly bool     `json:"managed_only,omitempty"`
-	Revision    int64    `json:"revision,omitempty"`
-	Skills      []Skill  `json:"skills"`
-	MCP         []MCP    `json:"mcp"`
-	Plugins     []Plugin `json:"plugins"`
+	ManagedOnly  bool          `json:"managed_only,omitempty"`
+	Revision     int64         `json:"revision,omitempty"`
+	Skills       []Skill       `json:"skills"`
+	MCP          []MCP         `json:"mcp"`
+	Plugins      []Plugin      `json:"plugins"`
+	Instructions []Instruction `json:"instructions,omitempty"`
+	Subagents    []Subagent    `json:"subagents,omitempty"`
 	// nil 表示从 config.toml 移除平台供应商键。
 	CodexProvider *CodexProvider `json:"codex_provider,omitempty"`
+}
+
+type Instruction struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Agents  []string `json:"agents,omitempty"`
+	Content string   `json:"content"`
+	Version int32    `json:"version,omitempty"`
+}
+
+type Subagent struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Tools       []string `json:"tools,omitempty"`
+	Prompt      string   `json:"prompt"`
+	Agents      []string `json:"agents,omitempty"`
+	Version     int32    `json:"version,omitempty"`
 }
 
 type Skill struct {
@@ -82,8 +103,10 @@ func For[T interface{ agents() []string }](items []T, agent string) []T {
 	return out
 }
 
-func (s Skill) agents() []string { return s.Agents }
-func (m MCP) agents() []string   { return m.Agents }
+func (s Skill) agents() []string       { return s.Agents }
+func (m MCP) agents() []string         { return m.Agents }
+func (i Instruction) agents() []string { return i.Agents }
+func (a Subagent) agents() []string    { return a.Agents }
 
 // 不含密钥；Warnings 可降级，Failures 表示未完整应用须重试。
 type Report struct {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -124,6 +125,7 @@ type CapabilityService struct {
 	skillProbeLimiter   ProbeLimiter
 	onlineMarketLimiter ProbeLimiter
 	onlineMarketplace   *magpiemarket.OnlineClient
+	oauthHTTPClient     *http.Client
 	logger              *slog.Logger
 }
 
@@ -649,6 +651,24 @@ func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capIt
 	for _, r := range plugins {
 		out = append(out, capItem{id: r.ID, name: r.Name, version: pluginVersions[r.ID], entry: domain.CapabilityEntry{
 			Type: domain.CapabilityPlugin, Scope: "tenant", Status: r.Status, Published: r.CurrentVersionID.Valid,
+		}})
+	}
+	instructions, err := q.ListInstructions(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range instructions {
+		out = append(out, capItem{id: r.ID, name: r.Name, version: r.Version, entry: domain.CapabilityEntry{
+			Type: domain.CapabilityInstruction, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: true,
+		}})
+	}
+	subagents, err := q.ListSubagents(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range subagents {
+		out = append(out, capItem{id: r.ID, name: r.Name, version: r.Version, entry: domain.CapabilityEntry{
+			Type: domain.CapabilitySubagent, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: true,
 		}})
 	}
 	return out, nil

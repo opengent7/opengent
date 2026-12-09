@@ -18,9 +18,11 @@ import (
 const Agent = "claude-code"
 
 const (
-	SkillsDir      = ".claude/skills"
-	UserConfig     = ".claude.json"
-	MarketplaceDir = ".opengent/marketplaces/claude"
+	SkillsDir        = ".claude/skills"
+	InstructionsFile = ".claude/CLAUDE.md"
+	SubagentsDir     = ".claude/agents"
+	UserConfig       = ".claude.json"
+	MarketplaceDir   = ".opengent/marketplaces/claude"
 )
 
 var marketplace = capsync.Marketplace{
@@ -61,8 +63,15 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 		managed.Only = map[string]string{"mcpServers": Agent + " mcp"}
 		managed.NestedOnly = map[string]map[string]string{"projects": {"mcpServers": Agent + " mcp"}}
 	}
+	var errs []error
 	if err := capsync.MergeConfig(e, UserConfig, "json", "claude-mcp.json", managed); err != nil {
-		return fmt.Errorf("claude mcp: %w", err)
+		errs = append(errs, fmt.Errorf("claude mcp: %w", err))
+	}
+	if err := capsync.SyncInstructions(e, InstructionsFile, capsync.For(p.Instructions, Agent)); err != nil {
+		errs = append(errs, fmt.Errorf("claude instructions: %w", err))
+	}
+	if err := capsync.SyncSubagents(e, SubagentsDir, Agent, capsync.For(p.Subagents, Agent), p.ManagedOnly); err != nil {
+		errs = append(errs, fmt.Errorf("claude subagents: %w", err))
 	}
 	var plugins []capsync.Plugin
 	for _, pl := range p.Plugins {
@@ -70,7 +79,10 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 			plugins = append(plugins, pl)
 		}
 	}
-	return syncPlugins(ctx, e, plugins)
+	if err := syncPlugins(ctx, e, plugins); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // 密钥仅以 ${VAR} 引用，由 Claude Code 连接 MCP 时从进程环境展开。

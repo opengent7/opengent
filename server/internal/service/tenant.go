@@ -131,7 +131,13 @@ func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
 	var v *TenantView
 	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		v, err = loadView(ctx, q, sc.TenantID)
-		return err
+		if err != nil {
+			return err
+		}
+		if mgSettings, serr := modelGatewaySettings(ctx, q); serr == nil {
+			v.PlatformModelGatewayD129 = &mgSettings
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get tenant %s: %w", sc.TenantID, err)

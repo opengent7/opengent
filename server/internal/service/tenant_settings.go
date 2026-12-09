@@ -45,6 +45,50 @@ type SecurityPolicyOptions struct {
 	AllowPersonalProviderLogin                             *bool
 	PersonalLoginDrivers                                   *[]string
 	AllowMemberProviderRequests                            *bool
+	ModelGatewayBodyCapture                                *bool
+	ModelGatewayPIIAuditRecords                            *bool
+	ModelGatewayUpstreamErrorEcho                          *bool
+	ModelGatewayPolicySystemPrompt                         *bool
+	ModelGatewayPolicyRegex                                *bool
+	ModelGatewayProviderPlugins                            *bool
+	SkillScanHighAction                                    *string
+}
+
+func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context, q *sqlc.Queries, cur domain.ModelGatewayD129Switches, params map[string]any) (domain.ModelGatewayD129Switches, error) {
+	out := cur
+	touched := false
+	for _, f := range []struct {
+		in  *bool
+		dst *bool
+	}{
+		{o.ModelGatewayBodyCapture, &out.ModelGatewayBodyCapture},
+		{o.ModelGatewayPIIAuditRecords, &out.ModelGatewayPIIAuditRecords},
+		{o.ModelGatewayUpstreamErrorEcho, &out.ModelGatewayUpstreamErrorEcho},
+		{o.ModelGatewayPolicySystemPrompt, &out.ModelGatewayPolicySystemPrompt},
+		{o.ModelGatewayPolicyRegex, &out.ModelGatewayPolicyRegex},
+		{o.ModelGatewayProviderPlugins, &out.ModelGatewayProviderPlugins},
+	} {
+		if f.in != nil {
+			*f.dst = *f.in
+			touched = true
+		}
+	}
+	if touched {
+		plat, err := modelGatewaySettings(ctx, q)
+		if err != nil {
+			return cur, err
+		}
+		if field, err := domain.ValidateTenantModelGatewayD129AgainstPlatform(plat, cur, out); err != nil {
+			return cur, errs.New(errs.CodeInvalidState, err.Error()).WithDetails(map[string]any{"field": field})
+		}
+	}
+	params["model_gateway_body_capture"] = out.ModelGatewayBodyCapture
+	params["model_gateway_pii_audit_records"] = out.ModelGatewayPIIAuditRecords
+	params["model_gateway_upstream_error_echo"] = out.ModelGatewayUpstreamErrorEcho
+	params["model_gateway_policy_system_prompt"] = out.ModelGatewayPolicySystemPrompt
+	params["model_gateway_policy_regex"] = out.ModelGatewayPolicyRegex
+	params["model_gateway_provider_plugins"] = out.ModelGatewayProviderPlugins
+	return out, nil
 }
 
 func (o SecurityPolicyOptions) applyProviderPolicySwitches(ctx context.Context, q *sqlc.Queries, cur domain.ProviderPolicySwitches, params map[string]any) (domain.ProviderPolicySwitches, error) {
@@ -394,6 +438,18 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		if p.ProviderPolicySwitches, err = opt.applyProviderPolicySwitches(ctx, q, cur.ProviderPolicySwitches, params); err != nil {
 			return err
 		}
+		if p.ModelGatewayD129Switches, err = opt.applyModelGatewayD129Switches(ctx, q, cur.ModelGatewayD129Switches, params); err != nil {
+			return err
+		}
+		p.SkillScanHighAction = cur.EffectiveSkillScanHighAction()
+		if opt.SkillScanHighAction != nil {
+			v := *opt.SkillScanHighAction
+			if v != domain.SkillScanHighWarn && v != domain.SkillScanHighBlock {
+				return invalidArgument("skill_scan_high_action", domain.ErrInvalidSkillScanHighAction)
+			}
+			p.SkillScanHighAction = v
+		}
+		params["skill_scan_high_action"] = p.SkillScanHighAction
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
 				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {
@@ -516,7 +572,13 @@ func (s *TenantService) updateSettings(ctx context.Context, action string, param
 			return err
 		}
 		v, err = loadView(ctx, q, sc.TenantID)
-		return err
+		if err != nil {
+			return err
+		}
+		if mgSettings, serr := modelGatewaySettings(ctx, q); serr == nil {
+			v.PlatformModelGatewayD129 = &mgSettings
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", action, sc.TenantID, err)

@@ -11,38 +11,40 @@ import (
 )
 
 type InstanceView struct {
-	ID                          string
-	Revision                    int64
-	ProjectID                   string
-	OwnerID                     string
-	Name                        string
-	State                       string
-	DesiredState                string
-	InstanceClass               string
-	CPUMillis                   int64
-	MemoryBytes                 int64
-	DiskBytes                   int64
-	RuntimeVersionID            string
-	PendingRuntimeVersionID     string
-	AgentVersions               map[string]string
-	CustomImageID               string
-	CustomImageBuildID          string
-	PendingImage                *domain.PendingImage
-	ImageWarning                *domain.InstanceImageWarning
-	EgressWarning               *domain.InstanceEgressWarning
-	RebuildWarning              *domain.InstanceRebuildWarning
-	TargetID                    string
-	NodeID                      string
-	Pinned                      bool
-	StatusReason                string
-	StatusMessage               string
-	ArchiveExpiresAt            *time.Time
-	DeleteAfter                 *time.Time
-	KeepAwakeUntil              *time.Time
-	LastActiveAt                *time.Time
-	CapabilityRestartRequiredAt *time.Time
-	CreatedAt                   time.Time
-	UpdatedAt                   time.Time
+	ID                           string
+	Revision                     int64
+	ProjectID                    string
+	OwnerID                      string
+	Name                         string
+	State                        string
+	DesiredState                 string
+	InstanceClass                string
+	CPUMillis                    int64
+	MemoryBytes                  int64
+	DiskBytes                    int64
+	RuntimeVersionID             string
+	PendingRuntimeVersionID      string
+	AgentVersions                map[string]string
+	CustomImageID                string
+	CustomImageBuildID           string
+	PendingImage                 *domain.PendingImage
+	ImageWarning                 *domain.InstanceImageWarning
+	EgressWarning                *domain.InstanceEgressWarning
+	RebuildWarning               *domain.InstanceRebuildWarning
+	TargetID                     string
+	NodeID                       string
+	Pinned                       bool
+	StatusReason                 string
+	StatusMessage                string
+	ArchiveExpiresAt             *time.Time
+	DeleteAfter                  *time.Time
+	KeepAwakeUntil               *time.Time
+	LastActiveAt                 *time.Time
+	CapabilityRestartRequiredAt  *time.Time
+	CapabilitySyncRevision       int64
+	McpGatewayUnsupportedServers []string
+	CreatedAt                    time.Time
+	UpdatedAt                    time.Time
 
 	row sqlc.AgentInstance
 }
@@ -81,8 +83,10 @@ func newInstanceView(i sqlc.AgentInstance) InstanceView {
 		TargetID: i.TargetID.String, NodeID: i.NodeID.String, Pinned: i.Pinned,
 		StatusReason: i.StatusReason, StatusMessage: i.StatusMessage,
 		KeepAwakeUntil: utcTimePtr(i.KeepAwakeUntil), LastActiveAt: utcTimePtr(i.LastActiveAt),
-		CapabilityRestartRequiredAt: utcTimePtr(i.CapabilityRestartRequiredAt),
-		CreatedAt:                   i.CreatedAt.Time.UTC(), UpdatedAt: i.UpdatedAt.Time.UTC(),
+		CapabilityRestartRequiredAt:  utcTimePtr(i.CapabilityRestartRequiredAt),
+		CapabilitySyncRevision:       i.CapabilitySyncRevision,
+		McpGatewayUnsupportedServers: i.McpGatewayUnsupportedServers,
+		CreatedAt:                    i.CreatedAt.Time.UTC(), UpdatedAt: i.UpdatedAt.Time.UTC(),
 		row: i,
 	}
 	if p, err := domain.ParsePendingImage(i.PendingImage); err == nil {

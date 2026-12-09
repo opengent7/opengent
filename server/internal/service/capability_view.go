@@ -6,29 +6,33 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/capability"
+	"github.com/opengent7/opengent/server/internal/capability/skillscan"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 type SkillView struct {
-	ID               string
-	Scope            string
-	ProjectID        string
-	Name             string
-	Description      string
-	ApplicableAgents []string
-	Status           string
-	Mode             string
-	CurrentVersion   int32
-	CreatedBy        string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                string
+	Scope             string
+	ProjectID         string
+	Name              string
+	Description       string
+	ApplicableAgents  []string
+	Status            string
+	Mode              string
+	CurrentVersion    int32
+	ScanStatus        string
+	ScanFindingsCount int
+	CreatedBy         string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
-func newSkillView(r sqlc.Skill, mode string, currentVersion int32) SkillView {
+func newSkillView(r sqlc.Skill, mode string, currentVersion int32, scanStatus string, scanFindings int) SkillView {
 	return SkillView{
 		ID: r.ID, Scope: r.Scope, ProjectID: r.ProjectID, Name: r.Name, Description: r.Description,
 		ApplicableAgents: r.ApplicableAgents, Status: r.Status, Mode: mode, CurrentVersion: currentVersion,
+		ScanStatus: scanStatus, ScanFindingsCount: scanFindings,
 		CreatedBy: r.CreatedBy.String, CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
 	}
 }
@@ -53,14 +57,30 @@ func parsePackageSource(raw []byte) (PackageSourceView, error) {
 }
 
 type SkillVersionView struct {
-	ID        string
-	Version   int32
-	Sha256    string
-	SizeBytes int64
-	Source    PackageSourceView
-	GitCommit string
-	CreatedBy string
-	CreatedAt time.Time
+	ID         string
+	Version    int32
+	Sha256     string
+	SizeBytes  int64
+	Source     PackageSourceView
+	GitCommit  string
+	ScanStatus string
+	ScanReport *skillscan.Report
+	CreatedBy  string
+	CreatedAt  time.Time
+}
+
+func parseSkillScanReport(raw []byte) *skillscan.Report {
+	if len(raw) == 0 {
+		return nil
+	}
+	var rep skillscan.Report
+	if err := json.Unmarshal(raw, &rep); err != nil || rep.Status == "" {
+		return nil
+	}
+	if rep.Findings == nil {
+		rep.Findings = []skillscan.Finding{}
+	}
+	return &rep
 }
 
 func newSkillVersionView(r sqlc.ListSkillVersionsRow) (SkillVersionView, error) {
@@ -70,6 +90,7 @@ func newSkillVersionView(r sqlc.ListSkillVersionsRow) (SkillVersionView, error) 
 	}
 	return SkillVersionView{
 		ID: r.ID, Version: r.Version, Sha256: r.Sha256, SizeBytes: r.SizeBytes, Source: src, GitCommit: r.GitCommit,
+		ScanStatus: r.ScanStatus, ScanReport: parseSkillScanReport(r.ScanReport),
 		CreatedBy: r.CreatedBy.String, CreatedAt: r.CreatedAt.Time.UTC(),
 	}, nil
 }

@@ -82,9 +82,10 @@ type MCPUpstream struct {
 	ConfigVersion int32
 	Transport     string
 	// 仅 Authorized=true 时在 405 Allow 头暴露传输方法，防跨项目元数据泄露。
-	Authorized bool
-	BaseURL    *url.URL
-	Headers    []MCPHeader
+	Authorized       bool
+	BaseURL          *url.URL
+	Headers          []MCPHeader
+	BuiltinWebSearch *MCPBuiltinWebSearchUpstream
 }
 
 // 仅含元数据审计字段，严禁包含正文、工具参数、URL 或请求头值。
@@ -299,6 +300,10 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 		}
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		p.recordMCPRequest(r, up, instanceID, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest, 0, 0)
+		return
+	}
+	if up.BuiltinWebSearch != nil {
+		p.serveBuiltinWebSearchMCP(w, r, up, instanceID, mcpID, start)
 		return
 	}
 	if p.checkMCPURL(up.BaseURL) != nil {
@@ -833,6 +838,9 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 			LatencyMS:  max(end.Sub(start).Milliseconds(), 0),
 			CheckedAt:  end.UTC(),
 		}
+	}
+	if up.BuiltinWebSearch != nil {
+		return p.probeBuiltinWebSearch(ctx, up)
 	}
 	if p.checkMCPURL(up.BaseURL) != nil {
 		return done(domain.MCPProxyErrorForbiddenAddress, 0)

@@ -9,21 +9,22 @@ import (
 )
 
 type TenantView struct {
-	ID                   string
-	Slug                 string
-	Name                 string
-	Status               string
-	PlanID               string
-	DefaultLocale        string
-	DefaultTimezone      string
-	DefaultCustomImageID string
-	DeleteAfter          *time.Time
-	CreatedAt            time.Time
-	Overrides            domain.Quotas
-	Quotas               domain.Quotas
-	Branding             domain.Branding
-	SecurityPolicy       domain.SecurityPolicy
-	MaintenanceWindow    *domain.MaintenanceWindow
+	ID                       string
+	Slug                     string
+	Name                     string
+	Status                   string
+	PlanID                   string
+	DefaultLocale            string
+	DefaultTimezone          string
+	DefaultCustomImageID     string
+	DeleteAfter              *time.Time
+	CreatedAt                time.Time
+	Overrides                domain.Quotas
+	Quotas                   domain.Quotas
+	Branding                 domain.Branding
+	SecurityPolicy           domain.SecurityPolicy
+	PlatformModelGatewayD129 *domain.ModelGatewaySettings
+	MaintenanceWindow        *domain.MaintenanceWindow
 
 	row sqlc.Tenant
 }

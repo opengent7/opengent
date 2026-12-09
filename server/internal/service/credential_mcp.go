@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -52,6 +55,7 @@ func (s *CredentialService) resolveMCP(ctx context.Context, instanceID, certSeri
 	if err != nil {
 		return up, err
 	}
+	var oauthRefresh *mcpOAuthRefreshPlan
 	err = s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		r, err := q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: inst.TenantID, ID: mcpID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -102,6 +106,25 @@ func (s *CredentialService) resolveMCP(ctx context.Context, instanceID, certSeri
 				return &gateway.MCPMethodNotAllowedError{Allow: allowHdr}
 			}
 		}
+		if ws := cfg.Remote.BuiltinWebSearch; ws != nil {
+			apiKey, err := s.resolveOptionalSecretForProject(ctx, q, inst.TenantID, inst.ProjectID, ws.SecretID)
+			if err != nil {
+				return err
+			}
+			canonical := domain.BuiltinWebSearchCanonicalURL(ws.Provider, ws.BaseURL)
+			base, err := parseRemoteMCPURL(canonical)
+			if err != nil {
+				return gateway.ErrCredentialDenied
+			}
+			up.BaseURL = base
+			up.BuiltinWebSearch = &gateway.MCPBuiltinWebSearchUpstream{
+				Provider:   ws.Provider,
+				APIKey:     apiKey,
+				BaseURL:    base,
+				MaxResults: ws.EffectiveMaxResults(),
+			}
+			return nil
+		}
 		base, err := parseRemoteMCPURL(cfg.Remote.URL)
 		if err != nil {
 			return gateway.ErrCredentialDenied
@@ -110,12 +133,37 @@ func (s *CredentialService) resolveMCP(ctx context.Context, instanceID, certSeri
 		if err != nil {
 			return err
 		}
+		if oa := cfg.Remote.OAuth; oa != nil {
+			tokenUserID := ""
+			if oa.EffectiveTokenScope() == domain.MCPOAuthTokenScopePerUser {
+				if strings.TrimSpace(meta.UserID) == "" {
+					return gateway.ErrCredentialDenied
+				}
+				tokenUserID = meta.UserID
+			}
+			authHdr, plan, err := s.loadMCPOAuthHeader(ctx, q, inst.TenantID, r.ID, r.Scope, r.ProjectID, inst.ProjectID, tokenUserID, cfg.Remote.URL, oa, false)
+			if err != nil {
+				return err
+			}
+			headers = setAuthMCPHeader(headers, authHdr)
+			oauthRefresh = plan
+		}
 		up.BaseURL = base
 		up.Headers = headers
 		return nil
 	})
 	if err != nil {
 		return up, err
+	}
+	if oauthRefresh != nil {
+		refreshedHdr, rerr := s.tryRefreshMCPOAuthToken(ctx, oauthRefresh)
+		if rerr != nil {
+			if oauthRefresh.expired || errors.Is(rerr, gateway.ErrCredentialDenied) {
+				return up, gateway.ErrCredentialDenied
+			}
+		} else if refreshedHdr != "" {
+			up.Headers = setAuthMCPHeader(up.Headers, refreshedHdr)
+		}
 	}
 	return up, nil
 }
@@ -181,7 +229,10 @@ func (s *CredentialService) ResolveMCPAttribution(ctx context.Context, instanceI
 }
 
 func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID string) (gateway.MCPUpstream, error) {
-	var up gateway.MCPUpstream
+	var (
+		up           gateway.MCPUpstream
+		oauthRefresh *mcpOAuthRefreshPlan
+	)
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		r, err := q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: tenantID, ID: mcpID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -204,6 +255,25 @@ func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID 
 			MCPServerName: r.Name,
 			Transport:     cfg.Remote.Transport,
 		}
+		if ws := cfg.Remote.BuiltinWebSearch; ws != nil {
+			apiKey, err := s.resolveOptionalSecretForScope(ctx, q, r.TenantID, r.Scope, r.ProjectID, ws.SecretID)
+			if err != nil {
+				return err
+			}
+			canonical := domain.BuiltinWebSearchCanonicalURL(ws.Provider, ws.BaseURL)
+			base, err := parseRemoteMCPURL(canonical)
+			if err != nil {
+				return nil
+			}
+			up.BaseURL = base
+			up.BuiltinWebSearch = &gateway.MCPBuiltinWebSearchUpstream{
+				Provider:   ws.Provider,
+				APIKey:     apiKey,
+				BaseURL:    base,
+				MaxResults: ws.EffectiveMaxResults(),
+			}
+			return nil
+		}
 		base, err := parseRemoteMCPURL(cfg.Remote.URL)
 		if err != nil {
 			return nil // BaseURL 保持 nil，Gateway 探测侧返回 forbidden_address
@@ -212,11 +282,32 @@ func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID 
 		if err != nil {
 			return err
 		}
+		if oa := cfg.Remote.OAuth; oa != nil && oa.EffectiveTokenScope() == domain.MCPOAuthTokenScopeShared {
+			authHdr, plan, err := s.loadMCPOAuthHeader(ctx, q, r.TenantID, r.ID, r.Scope, r.ProjectID, r.ProjectID, "", cfg.Remote.URL, oa, true)
+			if err != nil {
+				return err
+			}
+			headers = setAuthMCPHeader(headers, authHdr)
+			oauthRefresh = plan
+		}
 		up.BaseURL = base
 		up.Headers = headers
 		return nil
 	})
-	return up, err
+	if err != nil {
+		return up, err
+	}
+	if oauthRefresh != nil {
+		refreshedHdr, rerr := s.tryRefreshMCPOAuthToken(ctx, oauthRefresh)
+		if rerr != nil {
+			if oauthRefresh.expired || errors.Is(rerr, gateway.ErrCredentialDenied) {
+				return up, gateway.ErrMCPMissingSecret
+			}
+		} else if refreshedHdr != "" {
+			up.Headers = setAuthMCPHeader(up.Headers, refreshedHdr)
+		}
+	}
+	return up, nil
 }
 
 func (s *CredentialService) RecordMCPProxyRequest(ctx context.Context, ev gateway.MCPProxyEvent) error {
@@ -314,4 +405,280 @@ func (s *CredentialService) resolveMCPHeadersForScope(ctx context.Context, q *sq
 		out = append(out, gateway.MCPHeader{Name: v.Name, Value: v.Prefix + string(plain)})
 	}
 	return out, nil
+}
+
+type mcpOAuthRefreshPlan struct {
+	tenantID          string
+	mcpServerID       string
+	userID            string
+	tokenURL          string
+	clientID          string
+	clientSecret      string
+	refreshToken      string
+	configFingerprint string
+	loadedUpdatedAt   time.Time
+	expired           bool
+}
+
+func (s *CredentialService) resolveOptionalSecretForProject(ctx context.Context, q *sqlc.Queries, tenantID, projectID, secretID string) (string, error) {
+	if secretID == "" {
+		return "", nil
+	}
+	sec, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: tenantID, ID: secretID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", gateway.ErrCredentialDenied
+	}
+	if err != nil {
+		return "", fmt.Errorf("load mcp secret %s: %w", secretID, err)
+	}
+	usable := sec.Type != domain.SecretTypeAPIKey &&
+		(sec.Scope == domain.SecretScopeTenant && domain.ProjectAllowed(sec.AllowedProjectIds, projectID) ||
+			sec.Scope == domain.SecretScopeProject && sec.ProjectID == projectID)
+	if !usable {
+		return "", gateway.ErrCredentialDenied
+	}
+	plain, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
+	if err != nil {
+		return "", fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
+	}
+	val := string(plain)
+	clear(plain)
+	return val, nil
+}
+
+func (s *CredentialService) resolveOptionalSecretForScope(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID, secretID string) (string, error) {
+	if secretID == "" {
+		return "", nil
+	}
+	sec, err := referencedSecret(ctx, q, tenantID, scope, projectID, secretID)
+	if err != nil {
+		var apiErr *errs.Error
+		if errors.As(err, &apiErr) && apiErr.Code == errs.CodeInvalidArgument {
+			return "", gateway.ErrMCPMissingSecret
+		}
+		return "", err
+	}
+	plain, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
+	if err != nil {
+		return "", fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
+	}
+	val := string(plain)
+	clear(plain)
+	return val, nil
+}
+
+func (s *CredentialService) loadMCPOAuthHeader(
+	ctx context.Context, q *sqlc.Queries, tenantID, mcpID, scope, serverProjectID, callerProjectID, tokenUserID, remoteURL string,
+	oa *domain.MCPRemoteOAuth, forProbe bool,
+) (string, *mcpOAuthRefreshPlan, error) {
+	tok, err := q.GetMCPOAuthToken(ctx, sqlc.GetMCPOAuthTokenParams{
+		TenantID:    tenantID,
+		McpServerID: mcpID,
+		UserID:      tokenUserID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if forProbe {
+			return "", nil, gateway.ErrMCPMissingSecret
+		}
+		return "", nil, gateway.ErrCredentialDenied
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("load mcp oauth token %s: %w", mcpID, err)
+	}
+	expectedFP := domain.MCPOAuthConfigFingerprint(remoteURL, oa)
+	accessPlain, err := openMCPOAuthAccessToken(s.box, tenantID, mcpID, tokenUserID, tok.AccessTokenEnc, expectedFP)
+	if err != nil {
+		if forProbe {
+			return "", nil, gateway.ErrMCPMissingSecret
+		}
+		return "", nil, gateway.ErrCredentialDenied
+	}
+	tokenType := strings.TrimSpace(tok.TokenType)
+	if tokenType == "" {
+		tokenType = "Bearer"
+	}
+	header := tokenType + " " + accessPlain
+
+	now := time.Now().UTC()
+	expired := tok.ExpiresAt.Valid && !tok.ExpiresAt.Time.After(now)
+	needsRefresh := tok.ExpiresAt.Valid && tok.ExpiresAt.Time.Before(now.Add(mcpOAuthRefreshSkew))
+
+	var plan *mcpOAuthRefreshPlan
+	if needsRefresh {
+		if len(tok.RefreshTokenEnc) == 0 {
+			if expired {
+				if forProbe {
+					return "", nil, gateway.ErrMCPMissingSecret
+				}
+				return "", nil, gateway.ErrCredentialDenied
+			}
+			return header, nil, nil
+		}
+		refreshPlain, rerr := s.box.Open(tok.RefreshTokenEnc, mcpOAuthTokenPurpose(tenantID, mcpID, tokenUserID, "refresh"))
+		if rerr != nil || len(refreshPlain) == 0 {
+			if expired {
+				if forProbe {
+					return "", nil, gateway.ErrMCPMissingSecret
+				}
+				return "", nil, gateway.ErrCredentialDenied
+			}
+			return header, nil, nil
+		}
+		var clientSecret string
+		if oa.ClientSecretID != "" {
+			if forProbe {
+				clientSecret, _ = s.resolveOptionalSecretForScope(ctx, q, tenantID, scope, serverProjectID, oa.ClientSecretID)
+			} else {
+				clientSecret, _ = s.resolveOptionalSecretForProject(ctx, q, tenantID, callerProjectID, oa.ClientSecretID)
+			}
+		}
+		plan = &mcpOAuthRefreshPlan{
+			tenantID:          tenantID,
+			mcpServerID:       mcpID,
+			userID:            tokenUserID,
+			tokenURL:          oa.TokenURL,
+			clientID:          oa.ClientID,
+			clientSecret:      clientSecret,
+			refreshToken:      string(refreshPlain),
+			configFingerprint: expectedFP,
+			loadedUpdatedAt:   tok.UpdatedAt.Time.UTC(),
+			expired:           expired,
+		}
+		clear(refreshPlain)
+	}
+	return header, plan, nil
+}
+
+func (s *CredentialService) tryRefreshMCPOAuthToken(ctx context.Context, p *mcpOAuthRefreshPlan) (string, error) {
+	sfKey := p.tenantID + "|" + p.mcpServerID + "|" + p.userID
+	v, err, _ := s.oauthRefreshSF.Do(sfKey, func() (any, error) {
+		// Decouple from caller cancellation so a client disconnect never discards a rotated refresh token.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+
+		// Re-check persisted row in case another replica or just-finished goroutine already rotated the token.
+		var alreadyFresh string
+		_ = s.store.WithScope(rctx, store.Scope{TenantID: p.tenantID}, func(q *sqlc.Queries) error {
+			cur, gerr := q.GetMCPOAuthToken(rctx, sqlc.GetMCPOAuthTokenParams{
+				TenantID: p.tenantID, McpServerID: p.mcpServerID, UserID: p.userID,
+			})
+			if gerr != nil {
+				return gerr
+			}
+			if cur.UpdatedAt.Time.UTC().After(p.loadedUpdatedAt) &&
+				(!cur.ExpiresAt.Valid || cur.ExpiresAt.Time.After(time.Now().UTC().Add(mcpOAuthRefreshSkew))) {
+				if tokPlain, oerr := openMCPOAuthAccessToken(s.box, p.tenantID, p.mcpServerID, p.userID, cur.AccessTokenEnc, p.configFingerprint); oerr == nil {
+					tt := strings.TrimSpace(cur.TokenType)
+					if tt == "" {
+						tt = "Bearer"
+					}
+					alreadyFresh = tt + " " + tokPlain
+				}
+			}
+			return nil
+		})
+		if alreadyFresh != "" {
+			return alreadyFresh, nil
+		}
+
+		form := url.Values{
+			"grant_type":    {"refresh_token"},
+			"refresh_token": {p.refreshToken},
+			"client_id":     {p.clientID},
+		}
+		if p.clientSecret != "" {
+			form.Set("client_secret", p.clientSecret)
+		}
+		tok, err := exchangeOAuthToken(rctx, s.oauthClient(), p.tokenURL, form)
+		if err != nil {
+			var tokErr *oauthTokenError
+			if errors.As(err, &tokErr) && tokErr.IsInvalidGrant() {
+				// Revoked or rotated-away refresh token: delete dead row ONLY if no newer re-authorization replaced it.
+				_ = s.store.WithScopeTx(rctx, store.Scope{TenantID: p.tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+					cur, gerr := q.GetMCPOAuthToken(rctx, sqlc.GetMCPOAuthTokenParams{
+						TenantID: p.tenantID, McpServerID: p.mcpServerID, UserID: p.userID,
+					})
+					if gerr == nil && cur.UpdatedAt.Time.UTC().After(p.loadedUpdatedAt) {
+						return nil
+					}
+					_, _ = q.DeleteMCPOAuthToken(rctx, sqlc.DeleteMCPOAuthTokenParams{
+						TenantID: p.tenantID, McpServerID: p.mcpServerID, UserID: p.userID,
+					})
+					if s.audit != nil {
+						_ = s.audit.Record(rctx, q, audit.Entry{
+							TenantID:     p.tenantID,
+							ActorType:    audit.ActorSystem,
+							ActorID:      "mcp-oauth-refresh",
+							Action:       "refreshMcpOAuthToken",
+							ResourceType: "mcp_server",
+							ResourceID:   p.mcpServerID,
+							Params:       map[string]any{"outcome": "invalid_grant", "per_user": p.userID != ""},
+						})
+					}
+					return nil
+				})
+				return "", gateway.ErrCredentialDenied
+			}
+			return "", err
+		}
+		accessEnc, err := sealMCPOAuthAccessToken(s.box, p.tenantID, p.mcpServerID, p.userID, tok.AccessToken, p.configFingerprint)
+		if err != nil {
+			return "", err
+		}
+		var refreshEnc []byte
+		if tok.RefreshToken != "" {
+			refreshEnc, err = s.box.Seal([]byte(tok.RefreshToken), mcpOAuthTokenPurpose(p.tenantID, p.mcpServerID, p.userID, "refresh"))
+			if err != nil {
+				return "", err
+			}
+		}
+		var expiresAt pgtype.Timestamptz
+		if tok.ExpiresIn > 0 {
+			expiresAt = ts(time.Now().UTC().Add(time.Duration(tok.ExpiresIn) * time.Second))
+		}
+		if serr := s.store.WithScopeTx(rctx, store.Scope{TenantID: p.tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			if _, uerr := q.UpsertMCPOAuthToken(rctx, sqlc.UpsertMCPOAuthTokenParams{
+				TenantID:        p.tenantID,
+				McpServerID:     p.mcpServerID,
+				UserID:          p.userID,
+				AccessTokenEnc:  accessEnc,
+				RefreshTokenEnc: refreshEnc,
+				TokenType:       tok.TokenType,
+				Scope:           tok.Scope,
+				ExpiresAt:       expiresAt,
+			}); uerr != nil {
+				return uerr
+			}
+			if s.audit == nil {
+				return nil
+			}
+			return s.audit.Record(rctx, q, audit.Entry{
+				TenantID:     p.tenantID,
+				ActorType:    audit.ActorSystem,
+				ActorID:      "mcp-oauth-refresh",
+				Action:       "refreshMcpOAuthToken",
+				ResourceType: "mcp_server",
+				ResourceID:   p.mcpServerID,
+				Params:       map[string]any{"outcome": "ok", "rotated_refresh": len(refreshEnc) > 0, "per_user": p.userID != ""},
+			})
+		}); serr != nil {
+			return "", fmt.Errorf("persist refreshed mcp oauth token: %w", serr)
+		}
+		return tok.TokenType + " " + tok.AccessToken, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	hdr, _ := v.(string)
+	return hdr, nil
+}
+
+func setAuthMCPHeader(headers []gateway.MCPHeader, authVal string) []gateway.MCPHeader {
+	for i := range headers {
+		if strings.EqualFold(headers[i].Name, "Authorization") {
+			headers[i].Value = authVal
+			return headers
+		}
+	}
+	return append(headers, gateway.MCPHeader{Name: "Authorization", Value: authVal})
 }

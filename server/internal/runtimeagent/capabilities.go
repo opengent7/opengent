@@ -9,12 +9,14 @@ import (
 
 // MCP 与插件密钥仅在内存中经此结构进入 T3 进程环境，传给 og-init 的同步计划只含环境变量名。
 type Capabilities struct {
-	ManagedOnly        bool            `json:"managed_only,omitempty"`
-	Revision           int64           `json:"revision,omitempty"`
-	Skills             []capsync.Skill `json:"skills"`
-	MCP                []MCPPayload    `json:"mcp"`
-	Plugins            []PluginPayload `json:"plugins"`
-	SkippedGatewayMCPs []string        `json:"-"`
+	ManagedOnly        bool                  `json:"managed_only,omitempty"`
+	Revision           int64                 `json:"revision,omitempty"`
+	Skills             []capsync.Skill       `json:"skills"`
+	MCP                []MCPPayload          `json:"mcp"`
+	Plugins            []PluginPayload       `json:"plugins"`
+	Instructions       []capsync.Instruction `json:"instructions,omitempty"`
+	Subagents          []capsync.Subagent    `json:"subagents,omitempty"`
+	SkippedGatewayMCPs []string              `json:"-"`
 }
 
 type MCPValue struct {
@@ -77,7 +79,10 @@ func headerVar(server, header string) string {
 }
 
 func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {
-	plan := capsync.Plan{Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills}
+	plan := capsync.Plan{
+		Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills,
+		Instructions: c.Instructions, Subagents: c.Subagents,
+	}
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
 		if cur, ok := env[name]; ok {
