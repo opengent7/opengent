@@ -29,16 +29,19 @@ DELETE FROM skills WHERE tenant_id = $1 AND id = $2;
 SELECT coalesce(max(version), 0)::integer + 1 FROM skill_versions WHERE tenant_id = $1 AND skill_id = $2;
 
 -- name: CreateSkillVersion :one
-INSERT INTO skill_versions (id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, content, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, created_by, created_at;
+INSERT INTO skill_versions (id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, content, scan_status, scan_report, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, scan_status, scan_report, created_by, created_at;
 
 -- name: ListSkillVersions :many
-SELECT id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, created_by, created_at
+SELECT id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, scan_status, scan_report, created_by, created_at
 FROM skill_versions WHERE tenant_id = $1 AND skill_id = $2 ORDER BY version DESC;
 
 -- name: SkillVersionNumbers :many
-SELECT s.id, v.version FROM skills s JOIN skill_versions v ON v.tenant_id = s.tenant_id AND v.id = s.current_version_id WHERE s.tenant_id = $1;
+SELECT s.id, v.version, v.scan_status, v.scan_report
+FROM skills s
+JOIN skill_versions v ON v.tenant_id = s.tenant_id AND v.id = s.current_version_id
+WHERE s.tenant_id = $1;
 
 -- name: CreateMcpServer :one
 INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, created_by)
@@ -160,7 +163,7 @@ SELECT (SELECT count(*) FROM mcp_servers m WHERE m.tenant_id = $1 AND sqlc.arg('
      + (SELECT count(*) FROM agent_plugins p WHERE p.tenant_id = $1 AND sqlc.arg('secret_id')::text = ANY (p.secret_ids));
 
 -- name: ListSkillPackages :many
-SELECT id, version, sha256, content FROM skill_versions
+SELECT id, version, sha256, content, scan_status FROM skill_versions
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: ListAgentPluginPackages :many

@@ -955,7 +955,7 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 }
 
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
-SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url,
+SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.upstream_config,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
        p.inference_base_url, p.status, p.updated_at, p.price_rate, p.count_free,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
@@ -978,6 +978,7 @@ type ListModelRouteProvidersRow struct {
 	Conversion            string
 	UpstreamProvider      string
 	UpstreamBaseUrl       string
+	UpstreamConfig        []byte
 	BaseApi               string
 	ChatBaseUrl           string
 	ResponsesBaseUrl      string
@@ -1016,6 +1017,7 @@ func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRout
 			&i.Conversion,
 			&i.UpstreamProvider,
 			&i.UpstreamBaseUrl,
+			&i.UpstreamConfig,
 			&i.BaseApi,
 			&i.ChatBaseUrl,
 			&i.ResponsesBaseUrl,

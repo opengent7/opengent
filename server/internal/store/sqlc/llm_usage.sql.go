@@ -91,43 +91,78 @@ func (q *Queries) FinishLLMAttempt(ctx context.Context, arg FinishLLMAttemptPara
 	return result.RowsAffected(), nil
 }
 
+const getLLMRequestPayload = `-- name: GetLLMRequestPayload :one
+SELECT request_id, tenant_id, project_id, user_id, occurred_at,
+       request_body, response_body, truncated, pii_records, upstream_error_detail, expires_at, created_at
+FROM llm_request_payloads
+WHERE tenant_id = $1 AND request_id = $2 AND expires_at > now()
+`
+
+type GetLLMRequestPayloadParams struct {
+	TenantID  string
+	RequestID string
+}
+
+func (q *Queries) GetLLMRequestPayload(ctx context.Context, arg GetLLMRequestPayloadParams) (LlmRequestPayload, error) {
+	row := q.db.QueryRow(ctx, getLLMRequestPayload, arg.TenantID, arg.RequestID)
+	var i LlmRequestPayload
+	err := row.Scan(
+		&i.RequestID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.UserID,
+		&i.OccurredAt,
+		&i.RequestBody,
+		&i.ResponseBody,
+		&i.Truncated,
+		&i.PiiRecords,
+		&i.UpstreamErrorDetail,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertLLMAttemptUsage = `-- name: InsertLLMAttemptUsage :execrows
 INSERT INTO llm_attempt_usage_events (
     event_id, tenant_id, request_id, attempt_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id,
     target_scope, route_group_id, revision_id, provider_id, account_id, requested_model, served_model, status, error_class,
-    usage_status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests, price_snapshot, cost_amount,
-    cost_currency, cost_status, cost_source, occurred_at
+    usage_status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens,
+    web_search_requests, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at
 )
 SELECT a.attempt_id, a.tenant_id, a.request_id, a.attempt_id, a.attempt_no, a.project_id, a.user_id, a.instance_id,
     a.caller_kind, a.virtual_key_id, a.target_scope, a.route_group_id, a.revision_id, a.provider_id, a.account_id,
     a.requested_model, $1, $2, $3, $4,
     $5, $6, $7, $8,
-    $9, $10, $11, $12,
-    $13, $14, $15
+    $9, $10,
+    $11, $12, $13, $14,
+    $15, $16, $17
 FROM llm_attempts a
-WHERE a.tenant_id = $16 AND a.request_id = $17 AND a.attempt_id = $18
+WHERE a.tenant_id = $18 AND a.request_id = $19 AND a.attempt_id = $20
 ON CONFLICT (tenant_id, request_id, attempt_id) DO NOTHING
 `
 
 type InsertLLMAttemptUsageParams struct {
-	ServedModel       pgtype.Text
-	Status            string
-	ErrorClass        string
-	UsageStatus       string
-	InputTokens       pgtype.Int8
-	OutputTokens      pgtype.Int8
-	CacheReadTokens   pgtype.Int8
-	CacheWriteTokens  pgtype.Int8
-	WebSearchRequests pgtype.Int8
-	PriceSnapshot     []byte
-	CostAmount        pgtype.Numeric
-	CostCurrency      pgtype.Text
-	CostStatus        pgtype.Text
-	CostSource        pgtype.Text
-	OccurredAt        pgtype.Timestamptz
-	TenantID          string
-	RequestID         string
-	AttemptID         string
+	ServedModel        pgtype.Text
+	Status             string
+	ErrorClass         string
+	UsageStatus        string
+	InputTokens        pgtype.Int8
+	OutputTokens       pgtype.Int8
+	CacheReadTokens    pgtype.Int8
+	CacheWriteTokens   pgtype.Int8
+	CacheWrite1hTokens pgtype.Int8
+	ReasoningTokens    pgtype.Int8
+	WebSearchRequests  pgtype.Int8
+	PriceSnapshot      []byte
+	CostAmount         pgtype.Numeric
+	CostCurrency       pgtype.Text
+	CostStatus         pgtype.Text
+	CostSource         pgtype.Text
+	OccurredAt         pgtype.Timestamptz
+	TenantID           string
+	RequestID          string
+	AttemptID          string
 }
 
 func (q *Queries) InsertLLMAttemptUsage(ctx context.Context, arg InsertLLMAttemptUsageParams) (int64, error) {
@@ -140,6 +175,8 @@ func (q *Queries) InsertLLMAttemptUsage(ctx context.Context, arg InsertLLMAttemp
 		arg.OutputTokens,
 		arg.CacheReadTokens,
 		arg.CacheWriteTokens,
+		arg.CacheWrite1hTokens,
+		arg.ReasoningTokens,
 		arg.WebSearchRequests,
 		arg.PriceSnapshot,
 		arg.CostAmount,
@@ -161,7 +198,8 @@ const insertModelRequest = `-- name: InsertModelRequest :execrows
 INSERT INTO llm_usage_events (
     event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
-    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests,
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests,
+    stop_reason, stream,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
     bytes_in, bytes_out, client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
     first_byte_ms, client_protocol
@@ -171,55 +209,60 @@ INSERT INTO llm_usage_events (
     $10,
     $11, $12, $13, $14,
     $15, $16, $17, $18,
-    $19, $20, $21,
-    $22, $23, $24, $25, $26,
-    $27, $28, $29, $30,
+    $19, $20, $21, $22,
+    $23, $24, $25,
+    $26, $27, $28, $29, $30,
     $31, $32, $33, $34,
     $35, $36, $37, $38,
-    $39
+    $39, $40, $41, $42,
+    $43
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING
 `
 
 type InsertModelRequestParams struct {
-	RequestID         string
-	AttemptID         pgtype.Text
-	TenantID          string
-	ProjectID         string
-	UserID            string
-	InstanceID        string
-	CallerKind        string
-	VirtualKeyID      pgtype.Text
-	TargetScope       string
-	ProviderID        pgtype.Text
-	RouteGroupID      pgtype.Text
-	RevisionID        pgtype.Text
-	AccountID         pgtype.Text
-	RequestedModel    pgtype.Text
-	ServedModel       pgtype.Text
-	BackendRequestID  pgtype.Text
-	InputTokens       pgtype.Int8
-	OutputTokens      pgtype.Int8
-	CacheReadTokens   pgtype.Int8
-	CacheWriteTokens  pgtype.Int8
-	WebSearchRequests pgtype.Int8
-	UsageStatus       string
-	Status            string
-	ErrorClass        string
-	Method            string
-	ProtocolPath      string
-	StatusCode        int32
-	LatencyMs         int64
-	BytesIn           int64
-	BytesOut          int64
-	ClientAborted     bool
-	PriceSnapshot     []byte
-	CostAmount        pgtype.Numeric
-	CostCurrency      pgtype.Text
-	CostStatus        pgtype.Text
-	CostSource        pgtype.Text
-	OccurredAt        pgtype.Timestamptz
-	FirstByteMs       pgtype.Int8
-	ClientProtocol    pgtype.Text
+	RequestID          string
+	AttemptID          pgtype.Text
+	TenantID           string
+	ProjectID          string
+	UserID             string
+	InstanceID         string
+	CallerKind         string
+	VirtualKeyID       pgtype.Text
+	TargetScope        string
+	ProviderID         pgtype.Text
+	RouteGroupID       pgtype.Text
+	RevisionID         pgtype.Text
+	AccountID          pgtype.Text
+	RequestedModel     pgtype.Text
+	ServedModel        pgtype.Text
+	BackendRequestID   pgtype.Text
+	InputTokens        pgtype.Int8
+	OutputTokens       pgtype.Int8
+	CacheReadTokens    pgtype.Int8
+	CacheWriteTokens   pgtype.Int8
+	CacheWrite1hTokens pgtype.Int8
+	ReasoningTokens    pgtype.Int8
+	WebSearchRequests  pgtype.Int8
+	StopReason         pgtype.Text
+	Stream             pgtype.Bool
+	UsageStatus        string
+	Status             string
+	ErrorClass         string
+	Method             string
+	ProtocolPath       string
+	StatusCode         int32
+	LatencyMs          int64
+	BytesIn            int64
+	BytesOut           int64
+	ClientAborted      bool
+	PriceSnapshot      []byte
+	CostAmount         pgtype.Numeric
+	CostCurrency       pgtype.Text
+	CostStatus         pgtype.Text
+	CostSource         pgtype.Text
+	OccurredAt         pgtype.Timestamptz
+	FirstByteMs        pgtype.Int8
+	ClientProtocol     pgtype.Text
 }
 
 func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) (int64, error) {
@@ -244,7 +287,11 @@ func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequest
 		arg.OutputTokens,
 		arg.CacheReadTokens,
 		arg.CacheWriteTokens,
+		arg.CacheWrite1hTokens,
+		arg.ReasoningTokens,
 		arg.WebSearchRequests,
+		arg.StopReason,
+		arg.Stream,
 		arg.UsageStatus,
 		arg.Status,
 		arg.ErrorClass,
@@ -274,14 +321,15 @@ const insertModelUsageHourly = `-- name: InsertModelUsageHourly :exec
 INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
     cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
     denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
-    cache_read_tokens, cache_write_tokens, web_search_requests, cost_amount, attempt_count)
+    cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests, cost_amount, attempt_count)
 VALUES ($1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11, $12, $13, $14,
     $15, $16, $17, $18,
     $19, $20, $21, $22,
     $23, $24, $25, $26,
-    $27, $28, coalesce($29::numeric, 0), $30)
+    $27, $28, $29, $30,
+    coalesce($31::numeric, 0), $32)
 `
 
 type InsertModelUsageHourlyParams struct {
@@ -312,6 +360,8 @@ type InsertModelUsageHourlyParams struct {
 	OutputTokens       int64
 	CacheReadTokens    int64
 	CacheWriteTokens   int64
+	CacheWrite1hTokens int64
+	ReasoningTokens    int64
 	WebSearchRequests  int64
 	CostAmount         pgtype.Numeric
 	AttemptCount       int64
@@ -346,6 +396,8 @@ func (q *Queries) InsertModelUsageHourly(ctx context.Context, arg InsertModelUsa
 		arg.OutputTokens,
 		arg.CacheReadTokens,
 		arg.CacheWriteTokens,
+		arg.CacheWrite1hTokens,
+		arg.ReasoningTokens,
 		arg.WebSearchRequests,
 		arg.CostAmount,
 		arg.AttemptCount,
@@ -397,6 +449,7 @@ SELECT (CASE $1::text
             WHEN 'model' THEN coalesce(model, '')
             WHEN 'route_group' THEN coalesce(route_group_id, '')
             WHEN 'day' THEN to_char(period_start AT TIME ZONE $2::text, 'YYYY-MM-DD')
+            WHEN 'hour' THEN to_char(period_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
             ELSE '' END)::text AS key,
        (CASE WHEN $1::text = 'model' THEN coalesce(model, '') ELSE '' END)::text AS requested_model,
        (CASE WHEN $1::text = 'model' THEN coalesce(served_model, '') ELSE '' END)::text AS served_model,
@@ -407,6 +460,7 @@ SELECT (CASE $1::text
        sum(latency_ms)::bigint AS latency_ms, sum(usage_reported_count)::bigint AS usage_reported_count,
        sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens,
        sum(cache_read_tokens)::bigint AS cache_read_tokens, sum(cache_write_tokens)::bigint AS cache_write_tokens,
+       sum(cache_write_1h_tokens)::bigint AS cache_write_1h_tokens, sum(reasoning_tokens)::bigint AS reasoning_tokens,
        sum(web_search_requests)::bigint AS web_search_requests,
        sum(cost_amount)::text AS cost_amount, sum(attempt_count)::bigint AS attempt_count
 FROM llm_usage_hourly
@@ -444,6 +498,8 @@ type LLMUsageReportRow struct {
 	OutputTokens       int64
 	CacheReadTokens    int64
 	CacheWriteTokens   int64
+	CacheWrite1hTokens int64
+	ReasoningTokens    int64
 	WebSearchRequests  int64
 	CostAmount         string
 	AttemptCount       int64
@@ -483,6 +539,8 @@ func (q *Queries) LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) 
 			&i.OutputTokens,
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
+			&i.CacheWrite1hTokens,
+			&i.ReasoningTokens,
 			&i.WebSearchRequests,
 			&i.CostAmount,
 			&i.AttemptCount,
@@ -580,11 +638,23 @@ SELECT a.attempt_id, a.request_id, a.attempt_no, a.route_group_id, a.revision_id
        a.continuation, a.matched_policy_ids, a.content_route_source,
        coalesce(rg.name, '')::text AS route_group_name,
        coalesce(p.name, '')::text AS provider_name,
-       coalesce(ac.account_label, '')::text AS account_label
+       coalesce(ac.account_label, '')::text AS account_label,
+       coalesce(u.input_tokens, e.input_tokens) AS input_tokens,
+       coalesce(u.output_tokens, e.output_tokens) AS output_tokens,
+       coalesce(u.cache_read_tokens, e.cache_read_tokens) AS cache_read_tokens,
+       coalesce(u.cache_write_tokens, e.cache_write_tokens) AS cache_write_tokens,
+       coalesce(u.cache_write_1h_tokens, e.cache_write_1h_tokens) AS cache_write_1h_tokens,
+       coalesce(u.reasoning_tokens, e.reasoning_tokens) AS reasoning_tokens,
+       coalesce(u.web_search_requests, e.web_search_requests) AS web_search_requests,
+       coalesce(u.cost_amount, e.cost_amount) AS cost_amount,
+       coalesce(u.cost_currency, e.cost_currency) AS cost_currency,
+       coalesce(u.cost_status, e.cost_status) AS cost_status
 FROM llm_attempts a
 LEFT JOIN model_route_groups rg ON rg.tenant_id = a.tenant_id AND rg.id = a.route_group_id
 LEFT JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 LEFT JOIN model_gateway_accounts ac ON ac.tenant_id = a.tenant_id AND ac.provider_id = a.provider_id AND ac.id = a.account_id
+LEFT JOIN llm_attempt_usage_events u ON u.tenant_id = a.tenant_id AND u.request_id = a.request_id AND u.attempt_id = a.attempt_id
+LEFT JOIN llm_usage_events e ON e.tenant_id = a.tenant_id AND e.request_id = a.request_id AND e.attempt_id = a.attempt_id
 WHERE a.tenant_id = $1 AND a.request_id = $2
 ORDER BY a.attempt_no ASC, a.started_at ASC
 `
@@ -618,6 +688,16 @@ type ListLLMAttemptsByRequestRow struct {
 	RouteGroupName     string
 	ProviderName       string
 	AccountLabel       string
+	InputTokens        pgtype.Int8
+	OutputTokens       pgtype.Int8
+	CacheReadTokens    pgtype.Int8
+	CacheWriteTokens   pgtype.Int8
+	CacheWrite1hTokens pgtype.Int8
+	ReasoningTokens    pgtype.Int8
+	WebSearchRequests  pgtype.Int8
+	CostAmount         pgtype.Numeric
+	CostCurrency       pgtype.Text
+	CostStatus         pgtype.Text
 }
 
 func (q *Queries) ListLLMAttemptsByRequest(ctx context.Context, arg ListLLMAttemptsByRequestParams) ([]ListLLMAttemptsByRequestRow, error) {
@@ -653,6 +733,16 @@ func (q *Queries) ListLLMAttemptsByRequest(ctx context.Context, arg ListLLMAttem
 			&i.RouteGroupName,
 			&i.ProviderName,
 			&i.AccountLabel,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
+			&i.CacheWrite1hTokens,
+			&i.ReasoningTokens,
+			&i.WebSearchRequests,
+			&i.CostAmount,
+			&i.CostCurrency,
+			&i.CostStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -743,11 +833,15 @@ func (q *Queries) ListLLMAttemptsForReconciliation(ctx context.Context, arg List
 
 const listLLMUsageRequests = `-- name: ListLLMUsageRequests :many
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
-       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cache_write_1h_tokens,
+       e.reasoning_tokens, e.stop_reason, e.stream,
+       e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+       e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
        e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
        e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type,
        ac.attempt_count, fu.failover_count, fu.failover_usage_count, fu.failover_input_tokens, fu.failover_output_tokens,
-       fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_web_search_requests, fu.failover_cost_count, fu.failover_cost_amount
+       fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_cache_write_1h_tokens, fu.failover_reasoning_tokens,
+       fu.failover_web_search_requests, fu.failover_cost_count, fu.failover_cost_amount
 FROM llm_usage_events e
 LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
 LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
@@ -761,6 +855,8 @@ CROSS JOIN LATERAL (
            coalesce(sum(u.output_tokens), 0)::bigint AS failover_output_tokens,
            coalesce(sum(u.cache_read_tokens), 0)::bigint AS failover_cache_read_tokens,
            coalesce(sum(u.cache_write_tokens), 0)::bigint AS failover_cache_write_tokens,
+           coalesce(sum(u.cache_write_1h_tokens), 0)::bigint AS failover_cache_write_1h_tokens,
+           coalesce(sum(u.reasoning_tokens), 0)::bigint AS failover_reasoning_tokens,
            coalesce(sum(u.web_search_requests), 0)::bigint AS failover_web_search_requests,
            count(*) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD')::bigint AS failover_cost_count,
            coalesce(sum(u.cost_amount) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD'), 0)::text
@@ -771,12 +867,20 @@ WHERE e.tenant_id = $1 AND e.occurred_at >= $2 AND e.occurred_at < $3
   AND ($4::text IS NULL OR e.project_id = $4)
   AND ($5::text[] IS NULL OR e.project_id = ANY($5::text[]))
   AND ($6::text IS NULL OR e.user_id = $6)
-  AND ($7::text IS NULL OR e.requested_model = $7 OR e.served_model = $7)
+  AND ($7::text IS NULL
+       OR strpos(lower(coalesce(e.requested_model, '')), lower($7)) > 0
+       OR strpos(lower(coalesce(e.served_model, '')), lower($7)) > 0)
   AND ($8::text IS NULL OR e.status = $8)
-  AND ($9::timestamptz IS NULL
-       OR (e.occurred_at, e.event_id) < ($9::timestamptz, $10::text))
+  AND ($9::text IS NULL OR e.provider_id = $9)
+  AND ($10::text IS NULL OR e.route_group_id = $10)
+  AND ($11::text IS NULL OR e.virtual_key_id = $11)
+  AND ($12::text IS NULL OR e.error_class = $12)
+  AND ($13::int IS NULL OR e.status_code = $13)
+  AND (coalesce($14::boolean, false) = false OR ac.attempt_count > 1)
+  AND ($15::timestamptz IS NULL
+       OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
 ORDER BY e.occurred_at DESC, e.event_id DESC
-LIMIT $11
+LIMIT $17
 `
 
 type ListLLMUsageRequestsParams struct {
@@ -788,44 +892,62 @@ type ListLLMUsageRequestsParams struct {
 	UserID           pgtype.Text
 	Model            pgtype.Text
 	Status           pgtype.Text
+	ProviderID       pgtype.Text
+	RouteGroupID     pgtype.Text
+	VirtualKeyID     pgtype.Text
+	ErrorClass       pgtype.Text
+	StatusCode       pgtype.Int4
+	RetriedOnly      pgtype.Bool
 	BeforeOccurredAt pgtype.Timestamptz
 	BeforeID         pgtype.Text
 	PageLimit        int32
 }
 
 type ListLLMUsageRequestsRow struct {
-	EventID                   string
-	OccurredAt                pgtype.Timestamptz
-	ProjectID                 string
-	UserID                    string
-	RequestedModel            pgtype.Text
-	ServedModel               pgtype.Text
-	InputTokens               pgtype.Int8
-	OutputTokens              pgtype.Int8
-	CacheReadTokens           pgtype.Int8
-	WebSearchRequests         pgtype.Int8
-	UsageStatus               string
-	Status                    string
-	ErrorClass                string
-	StatusCode                int32
-	ProtocolPath              string
-	ClientProtocol            pgtype.Text
-	LatencyMs                 int64
-	FirstByteMs               pgtype.Int8
-	CostAmount                pgtype.Numeric
-	CostCurrency              pgtype.Text
-	CostStatus                pgtype.Text
-	ProviderType              pgtype.Text
-	AttemptCount              int64
-	FailoverCount             int64
-	FailoverUsageCount        int64
-	FailoverInputTokens       int64
-	FailoverOutputTokens      int64
-	FailoverCacheReadTokens   int64
-	FailoverCacheWriteTokens  int64
-	FailoverWebSearchRequests int64
-	FailoverCostCount         int64
-	FailoverCostAmount        string
+	EventID                    string
+	OccurredAt                 pgtype.Timestamptz
+	ProjectID                  string
+	UserID                     string
+	RequestedModel             pgtype.Text
+	ServedModel                pgtype.Text
+	InputTokens                pgtype.Int8
+	OutputTokens               pgtype.Int8
+	CacheReadTokens            pgtype.Int8
+	CacheWriteTokens           pgtype.Int8
+	CacheWrite1hTokens         pgtype.Int8
+	ReasoningTokens            pgtype.Int8
+	StopReason                 pgtype.Text
+	Stream                     pgtype.Bool
+	ProviderID                 pgtype.Text
+	RouteGroupID               pgtype.Text
+	VirtualKeyID               pgtype.Text
+	BytesIn                    int64
+	BytesOut                   int64
+	WebSearchRequests          pgtype.Int8
+	UsageStatus                string
+	Status                     string
+	ErrorClass                 string
+	StatusCode                 int32
+	ProtocolPath               string
+	ClientProtocol             pgtype.Text
+	LatencyMs                  int64
+	FirstByteMs                pgtype.Int8
+	CostAmount                 pgtype.Numeric
+	CostCurrency               pgtype.Text
+	CostStatus                 pgtype.Text
+	ProviderType               pgtype.Text
+	AttemptCount               int64
+	FailoverCount              int64
+	FailoverUsageCount         int64
+	FailoverInputTokens        int64
+	FailoverOutputTokens       int64
+	FailoverCacheReadTokens    int64
+	FailoverCacheWriteTokens   int64
+	FailoverCacheWrite1hTokens int64
+	FailoverReasoningTokens    int64
+	FailoverWebSearchRequests  int64
+	FailoverCostCount          int64
+	FailoverCostAmount         string
 }
 
 func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error) {
@@ -838,6 +960,12 @@ func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequ
 		arg.UserID,
 		arg.Model,
 		arg.Status,
+		arg.ProviderID,
+		arg.RouteGroupID,
+		arg.VirtualKeyID,
+		arg.ErrorClass,
+		arg.StatusCode,
+		arg.RetriedOnly,
 		arg.BeforeOccurredAt,
 		arg.BeforeID,
 		arg.PageLimit,
@@ -859,6 +987,16 @@ func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequ
 			&i.InputTokens,
 			&i.OutputTokens,
 			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
+			&i.CacheWrite1hTokens,
+			&i.ReasoningTokens,
+			&i.StopReason,
+			&i.Stream,
+			&i.ProviderID,
+			&i.RouteGroupID,
+			&i.VirtualKeyID,
+			&i.BytesIn,
+			&i.BytesOut,
 			&i.WebSearchRequests,
 			&i.UsageStatus,
 			&i.Status,
@@ -879,6 +1017,8 @@ func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequ
 			&i.FailoverOutputTokens,
 			&i.FailoverCacheReadTokens,
 			&i.FailoverCacheWriteTokens,
+			&i.FailoverCacheWrite1hTokens,
+			&i.FailoverReasoningTokens,
 			&i.FailoverWebSearchRequests,
 			&i.FailoverCostCount,
 			&i.FailoverCostAmount,
@@ -1039,21 +1179,23 @@ SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, 
        coalesce(sum(input_tokens), 0)::bigint AS input_tokens, coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
        coalesce(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
        coalesce(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+       coalesce(sum(cache_write_1h_tokens), 0)::bigint AS cache_write_1h_tokens,
+       coalesce(sum(reasoning_tokens), 0)::bigint AS reasoning_tokens,
        coalesce(sum(web_search_requests), 0)::bigint AS web_search_requests,
        coalesce(sum(cost_amount), 0)::numeric AS cost_amount
 FROM (
     SELECT true AS terminal, attempt_id IS NOT NULL AS has_attempt, event_id, user_id, project_id, instance_id, provider_id,
            requested_model, served_model, route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope,
            status, usage_status, latency_ms, bytes_in, bytes_out, input_tokens, output_tokens, cache_read_tokens,
-           cache_write_tokens, web_search_requests, cost_amount, occurred_at
+           cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests, cost_amount, occurred_at
     FROM llm_usage_events
     WHERE tenant_id = $1::text AND occurred_at >= $2::timestamptz
       AND occurred_at < $3::timestamptz
     UNION ALL
     SELECT false, true, event_id, user_id, project_id, instance_id, provider_id, requested_model, served_model,
            route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope, status, usage_status,
-           0::bigint, 0::bigint, 0::bigint, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests, cost_amount,
-           occurred_at
+           0::bigint, 0::bigint, 0::bigint, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+           cache_write_1h_tokens, reasoning_tokens, web_search_requests, cost_amount, occurred_at
     FROM llm_attempt_usage_events
     WHERE tenant_id = $1::text AND occurred_at >= $2::timestamptz
       AND occurred_at < $3::timestamptz
@@ -1094,6 +1236,8 @@ type ModelUsageForPeriodRow struct {
 	OutputTokens       int64
 	CacheReadTokens    int64
 	CacheWriteTokens   int64
+	CacheWrite1hTokens int64
+	ReasoningTokens    int64
 	WebSearchRequests  int64
 	CostAmount         pgtype.Numeric
 }
@@ -1134,6 +1278,8 @@ func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeri
 			&i.OutputTokens,
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
+			&i.CacheWrite1hTokens,
+			&i.ReasoningTokens,
 			&i.WebSearchRequests,
 			&i.CostAmount,
 		); err != nil {
@@ -1145,6 +1291,24 @@ func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeri
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneExpiredLLMRequestPayloads = `-- name: PruneExpiredLLMRequestPayloads :execrows
+DELETE FROM llm_request_payloads
+WHERE tenant_id = $1 AND expires_at <= $2
+`
+
+type PruneExpiredLLMRequestPayloadsParams struct {
+	TenantID string
+	Now      pgtype.Timestamptz
+}
+
+func (q *Queries) PruneExpiredLLMRequestPayloads(ctx context.Context, arg PruneExpiredLLMRequestPayloadsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneExpiredLLMRequestPayloads, arg.TenantID, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const pruneLLMAttemptUsageEvents = `-- name: PruneLLMAttemptUsageEvents :execrows
@@ -1292,6 +1456,48 @@ func (q *Queries) StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams
 		arg.Continuation,
 		arg.MatchedPolicyIds,
 		arg.ContentRouteSource,
+	)
+	return err
+}
+
+const upsertLLMRequestPayload = `-- name: UpsertLLMRequestPayload :exec
+INSERT INTO llm_request_payloads (
+    request_id, tenant_id, project_id, user_id, occurred_at,
+    request_body, response_body, truncated, pii_records, upstream_error_detail, expires_at
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9,
+    $10, $11
+) ON CONFLICT (request_id) DO NOTHING
+`
+
+type UpsertLLMRequestPayloadParams struct {
+	RequestID           string
+	TenantID            string
+	ProjectID           string
+	UserID              string
+	OccurredAt          pgtype.Timestamptz
+	RequestBody         pgtype.Text
+	ResponseBody        pgtype.Text
+	Truncated           bool
+	PiiRecords          []byte
+	UpstreamErrorDetail pgtype.Text
+	ExpiresAt           pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertLLMRequestPayload(ctx context.Context, arg UpsertLLMRequestPayloadParams) error {
+	_, err := q.db.Exec(ctx, upsertLLMRequestPayload,
+		arg.RequestID,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.UserID,
+		arg.OccurredAt,
+		arg.RequestBody,
+		arg.ResponseBody,
+		arg.Truncated,
+		arg.PiiRecords,
+		arg.UpstreamErrorDetail,
+		arg.ExpiresAt,
 	)
 	return err
 }

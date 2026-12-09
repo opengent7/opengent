@@ -58,6 +58,20 @@ UPDATE model_virtual_keys SET secret_hash = sqlc.arg('secret_hash'), last4 = sql
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND revoked_at IS NULL
 RETURNING *;
 
+-- name: UpdateModelVirtualKey :one
+UPDATE model_virtual_keys
+SET name = sqlc.arg('name'),
+    instance_id = sqlc.narg('instance_id'),
+    route_group_ids = sqlc.arg('route_group_ids'),
+    model_patterns = sqlc.arg('model_patterns'),
+    budget_usd_daily = sqlc.narg('budget_usd_daily'),
+    budget_usd_monthly = sqlc.narg('budget_usd_monthly'),
+    budget_tokens_daily = sqlc.narg('budget_tokens_daily'),
+    max_concurrency = sqlc.narg('max_concurrency'),
+    updated_at = sqlc.arg('now')
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND revoked_at IS NULL
+RETURNING *;
+
 -- name: RevokeModelVirtualKey :one
 UPDATE model_virtual_keys SET revoked_at = sqlc.arg('now'), revoked_reason = sqlc.arg('reason'),
     revoked_by = sqlc.narg('revoked_by'), updated_at = sqlc.arg('now')

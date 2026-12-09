@@ -412,35 +412,39 @@ func (q *Queries) CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill
 }
 
 const createSkillVersion = `-- name: CreateSkillVersion :one
-INSERT INTO skill_versions (id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, content, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, created_by, created_at
+INSERT INTO skill_versions (id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, content, scan_status, scan_report, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, scan_status, scan_report, created_by, created_at
 `
 
 type CreateSkillVersionParams struct {
-	ID        string
-	TenantID  string
-	SkillID   string
-	Version   int32
-	Sha256    string
-	SizeBytes int64
-	Source    []byte
-	GitCommit string
-	Content   []byte
-	CreatedBy pgtype.Text
+	ID         string
+	TenantID   string
+	SkillID    string
+	Version    int32
+	Sha256     string
+	SizeBytes  int64
+	Source     []byte
+	GitCommit  string
+	Content    []byte
+	ScanStatus string
+	ScanReport []byte
+	CreatedBy  pgtype.Text
 }
 
 type CreateSkillVersionRow struct {
-	ID        string
-	TenantID  string
-	SkillID   string
-	Version   int32
-	Sha256    string
-	SizeBytes int64
-	Source    []byte
-	GitCommit string
-	CreatedBy pgtype.Text
-	CreatedAt pgtype.Timestamptz
+	ID         string
+	TenantID   string
+	SkillID    string
+	Version    int32
+	Sha256     string
+	SizeBytes  int64
+	Source     []byte
+	GitCommit  string
+	ScanStatus string
+	ScanReport []byte
+	CreatedBy  pgtype.Text
+	CreatedAt  pgtype.Timestamptz
 }
 
 func (q *Queries) CreateSkillVersion(ctx context.Context, arg CreateSkillVersionParams) (CreateSkillVersionRow, error) {
@@ -454,6 +458,8 @@ func (q *Queries) CreateSkillVersion(ctx context.Context, arg CreateSkillVersion
 		arg.Source,
 		arg.GitCommit,
 		arg.Content,
+		arg.ScanStatus,
+		arg.ScanReport,
 		arg.CreatedBy,
 	)
 	var i CreateSkillVersionRow
@@ -466,6 +472,8 @@ func (q *Queries) CreateSkillVersion(ctx context.Context, arg CreateSkillVersion
 		&i.SizeBytes,
 		&i.Source,
 		&i.GitCommit,
+		&i.ScanStatus,
+		&i.ScanReport,
 		&i.CreatedBy,
 		&i.CreatedAt,
 	)
@@ -1813,7 +1821,7 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 }
 
 const listSkillPackages = `-- name: ListSkillPackages :many
-SELECT id, version, sha256, content FROM skill_versions
+SELECT id, version, sha256, content, scan_status FROM skill_versions
 WHERE tenant_id = $1 AND id = ANY($2::text[])
 `
 
@@ -1823,10 +1831,11 @@ type ListSkillPackagesParams struct {
 }
 
 type ListSkillPackagesRow struct {
-	ID      string
-	Version int32
-	Sha256  string
-	Content []byte
+	ID         string
+	Version    int32
+	Sha256     string
+	Content    []byte
+	ScanStatus string
 }
 
 func (q *Queries) ListSkillPackages(ctx context.Context, arg ListSkillPackagesParams) ([]ListSkillPackagesRow, error) {
@@ -1843,6 +1852,7 @@ func (q *Queries) ListSkillPackages(ctx context.Context, arg ListSkillPackagesPa
 			&i.Version,
 			&i.Sha256,
 			&i.Content,
+			&i.ScanStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -1855,7 +1865,7 @@ func (q *Queries) ListSkillPackages(ctx context.Context, arg ListSkillPackagesPa
 }
 
 const listSkillVersions = `-- name: ListSkillVersions :many
-SELECT id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, created_by, created_at
+SELECT id, tenant_id, skill_id, version, sha256, size_bytes, source, git_commit, scan_status, scan_report, created_by, created_at
 FROM skill_versions WHERE tenant_id = $1 AND skill_id = $2 ORDER BY version DESC
 `
 
@@ -1865,16 +1875,18 @@ type ListSkillVersionsParams struct {
 }
 
 type ListSkillVersionsRow struct {
-	ID        string
-	TenantID  string
-	SkillID   string
-	Version   int32
-	Sha256    string
-	SizeBytes int64
-	Source    []byte
-	GitCommit string
-	CreatedBy pgtype.Text
-	CreatedAt pgtype.Timestamptz
+	ID         string
+	TenantID   string
+	SkillID    string
+	Version    int32
+	Sha256     string
+	SizeBytes  int64
+	Source     []byte
+	GitCommit  string
+	ScanStatus string
+	ScanReport []byte
+	CreatedBy  pgtype.Text
+	CreatedAt  pgtype.Timestamptz
 }
 
 func (q *Queries) ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error) {
@@ -1895,6 +1907,8 @@ func (q *Queries) ListSkillVersions(ctx context.Context, arg ListSkillVersionsPa
 			&i.SizeBytes,
 			&i.Source,
 			&i.GitCommit,
+			&i.ScanStatus,
+			&i.ScanReport,
 			&i.CreatedBy,
 			&i.CreatedAt,
 		); err != nil {
@@ -2211,12 +2225,17 @@ func (q *Queries) SetInstanceDeliveredDirectMCPEnvKeys(ctx context.Context, arg 
 }
 
 const skillVersionNumbers = `-- name: SkillVersionNumbers :many
-SELECT s.id, v.version FROM skills s JOIN skill_versions v ON v.tenant_id = s.tenant_id AND v.id = s.current_version_id WHERE s.tenant_id = $1
+SELECT s.id, v.version, v.scan_status, v.scan_report
+FROM skills s
+JOIN skill_versions v ON v.tenant_id = s.tenant_id AND v.id = s.current_version_id
+WHERE s.tenant_id = $1
 `
 
 type SkillVersionNumbersRow struct {
-	ID      string
-	Version int32
+	ID         string
+	Version    int32
+	ScanStatus string
+	ScanReport []byte
 }
 
 func (q *Queries) SkillVersionNumbers(ctx context.Context, tenantID string) ([]SkillVersionNumbersRow, error) {
@@ -2228,7 +2247,12 @@ func (q *Queries) SkillVersionNumbers(ctx context.Context, tenantID string) ([]S
 	items := []SkillVersionNumbersRow{}
 	for rows.Next() {
 		var i SkillVersionNumbersRow
-		if err := rows.Scan(&i.ID, &i.Version); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Version,
+			&i.ScanStatus,
+			&i.ScanReport,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

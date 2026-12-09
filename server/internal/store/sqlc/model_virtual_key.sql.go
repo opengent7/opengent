@@ -743,3 +743,75 @@ func (q *Queries) TouchModelVirtualKey(ctx context.Context, arg TouchModelVirtua
 	)
 	return err
 }
+
+const updateModelVirtualKey = `-- name: UpdateModelVirtualKey :one
+UPDATE model_virtual_keys
+SET name = $1,
+    instance_id = $2,
+    route_group_ids = $3,
+    model_patterns = $4,
+    budget_usd_daily = $5,
+    budget_usd_monthly = $6,
+    budget_tokens_daily = $7,
+    max_concurrency = $8,
+    updated_at = $9
+WHERE tenant_id = $10 AND id = $11 AND revoked_at IS NULL
+RETURNING id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at, budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency
+`
+
+type UpdateModelVirtualKeyParams struct {
+	Name              string
+	InstanceID        pgtype.Text
+	RouteGroupIds     []string
+	ModelPatterns     []string
+	BudgetUsdDaily    pgtype.Numeric
+	BudgetUsdMonthly  pgtype.Numeric
+	BudgetTokensDaily pgtype.Int8
+	MaxConcurrency    pgtype.Int4
+	Now               pgtype.Timestamptz
+	TenantID          string
+	ID                string
+}
+
+func (q *Queries) UpdateModelVirtualKey(ctx context.Context, arg UpdateModelVirtualKeyParams) (ModelVirtualKey, error) {
+	row := q.db.QueryRow(ctx, updateModelVirtualKey,
+		arg.Name,
+		arg.InstanceID,
+		arg.RouteGroupIds,
+		arg.ModelPatterns,
+		arg.BudgetUsdDaily,
+		arg.BudgetUsdMonthly,
+		arg.BudgetTokensDaily,
+		arg.MaxConcurrency,
+		arg.Now,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i ModelVirtualKey
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.UserID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.Name,
+		&i.RouteGroupIds,
+		&i.ModelPatterns,
+		&i.SecretHash,
+		&i.Last4,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.RevokedReason,
+		&i.RevokedBy,
+		&i.RotatedAt,
+		&i.LastUsedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.BudgetUsdDaily,
+		&i.BudgetUsdMonthly,
+		&i.BudgetTokensDaily,
+		&i.MaxConcurrency,
+	)
+	return i, err
+}

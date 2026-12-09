@@ -221,6 +221,33 @@ type AgentVersion struct {
 	UpdatedAt         pgtype.Timestamptz
 }
 
+type AlertChannel struct {
+	ID          string
+	TenantID    string
+	Name        string
+	ChannelType string
+	Enabled     bool
+	Events      []string
+	ConfigEnc   []byte
+	ConfigMeta  []byte
+	CreatedBy   string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type AlertDelivery struct {
+	ID           string
+	TenantID     string
+	ChannelID    string
+	EventType    string
+	Status       string
+	StatusCode   int32
+	ErrorClass   string
+	AttemptCount int32
+	CreatedAt    pgtype.Timestamptz
+	DeliveredAt  pgtype.Timestamptz
+}
+
 type ApiToken struct {
 	ID         string
 	UserID     string
@@ -633,6 +660,22 @@ type InstanceTunnelToken struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
+type Instruction struct {
+	ID               string
+	TenantID         string
+	Scope            string
+	ProjectID        string
+	Name             string
+	Description      string
+	Content          string
+	ApplicableAgents []string
+	Status           string
+	Version          int32
+	CreatedBy        string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
 type LifecyclePolicy struct {
 	ID              string
 	TenantID        string
@@ -682,40 +725,42 @@ type LlmAttempt struct {
 }
 
 type LlmAttemptUsageEvent struct {
-	EventID           string
-	TenantID          string
-	RequestID         string
-	AttemptID         string
-	AttemptNo         int32
-	ProjectID         string
-	UserID            string
-	InstanceID        string
-	CallerKind        string
-	VirtualKeyID      pgtype.Text
-	TargetScope       string
-	RouteGroupID      string
-	RevisionID        string
-	ProviderID        string
-	AccountID         string
-	RequestedModel    string
-	ServedModel       pgtype.Text
-	Status            string
-	ErrorClass        string
-	UsageStatus       string
-	InputTokens       pgtype.Int8
-	OutputTokens      pgtype.Int8
-	CacheReadTokens   pgtype.Int8
-	CacheWriteTokens  pgtype.Int8
-	PriceSnapshot     []byte
-	CostAmount        pgtype.Numeric
-	CostCurrency      pgtype.Text
-	CostBasis         pgtype.Text
-	CostStatus        pgtype.Text
-	CostSource        pgtype.Text
-	OccurredAt        pgtype.Timestamptz
-	CreatedAt         pgtype.Timestamptz
-	UpdatedAt         pgtype.Timestamptz
-	WebSearchRequests pgtype.Int8
+	EventID            string
+	TenantID           string
+	RequestID          string
+	AttemptID          string
+	AttemptNo          int32
+	ProjectID          string
+	UserID             string
+	InstanceID         string
+	CallerKind         string
+	VirtualKeyID       pgtype.Text
+	TargetScope        string
+	RouteGroupID       string
+	RevisionID         string
+	ProviderID         string
+	AccountID          string
+	RequestedModel     string
+	ServedModel        pgtype.Text
+	Status             string
+	ErrorClass         string
+	UsageStatus        string
+	InputTokens        pgtype.Int8
+	OutputTokens       pgtype.Int8
+	CacheReadTokens    pgtype.Int8
+	CacheWriteTokens   pgtype.Int8
+	PriceSnapshot      []byte
+	CostAmount         pgtype.Numeric
+	CostCurrency       pgtype.Text
+	CostBasis          pgtype.Text
+	CostStatus         pgtype.Text
+	CostSource         pgtype.Text
+	OccurredAt         pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	WebSearchRequests  pgtype.Int8
+	ReasoningTokens    pgtype.Int8
+	CacheWrite1hTokens pgtype.Int8
 }
 
 type LlmBackendCost struct {
@@ -737,6 +782,21 @@ type LlmBackendCost struct {
 	SyncedAt       pgtype.Timestamptz
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+}
+
+type LlmRequestPayload struct {
+	RequestID           string
+	TenantID            string
+	ProjectID           string
+	UserID              string
+	OccurredAt          pgtype.Timestamptz
+	RequestBody         pgtype.Text
+	ResponseBody        pgtype.Text
+	Truncated           bool
+	PiiRecords          []byte
+	UpstreamErrorDetail pgtype.Text
+	ExpiresAt           pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
 }
 
 type LlmUsageEvent struct {
@@ -788,6 +848,10 @@ type LlmUsageEvent struct {
 	FirstByteMs           pgtype.Int8
 	ClientProtocol        pgtype.Text
 	WebSearchRequests     pgtype.Int8
+	ReasoningTokens       pgtype.Int8
+	CacheWrite1hTokens    pgtype.Int8
+	StopReason            pgtype.Text
+	Stream                pgtype.Bool
 }
 
 type LlmUsageHourly struct {
@@ -823,6 +887,8 @@ type LlmUsageHourly struct {
 	ServedModel        pgtype.Text
 	AttemptCount       int64
 	WebSearchRequests  int64
+	ReasoningTokens    int64
+	CacheWrite1hTokens int64
 }
 
 type LlmUsageRollupMark struct {
@@ -830,6 +896,31 @@ type LlmUsageRollupMark struct {
 	PeriodStart pgtype.Timestamptz
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+}
+
+type McpOauthState struct {
+	State           string
+	TenantID        string
+	McpServerID     string
+	UserID          string
+	TokenScope      string
+	CodeVerifierEnc []byte
+	RedirectUri     string
+	CreatedAt       pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+}
+
+type McpOauthToken struct {
+	TenantID        string
+	McpServerID     string
+	UserID          string
+	AccessTokenEnc  []byte
+	RefreshTokenEnc []byte
+	TokenType       string
+	Scope           string
+	ExpiresAt       pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 type McpProxyRequest struct {
@@ -1059,6 +1150,31 @@ type ModelGatewayProvider struct {
 	FetchModels               bool
 	PriceRate                 pgtype.Numeric
 	CountFree                 bool
+	UpstreamConfig            []byte
+}
+
+type ModelGatewayProviderPlugin struct {
+	ID                  string
+	TenantID            string
+	Spec                string
+	PackageName         string
+	ResolvedVersion     string
+	PackageDigest       string
+	ProviderID          string
+	DisplayName         string
+	Website             string
+	DefaultNpm          string
+	DefaultApiUrl       string
+	Status              string
+	LastError           string
+	AuthMethods         []byte
+	PluginOptionsSchema []byte
+	PluginOptions       []byte
+	DiscoveredModels    []byte
+	Capabilities        []byte
+	InstalledAt         pgtype.Timestamptz
+	SyncedAt            pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
 }
 
 type ModelProvider struct {
@@ -1625,18 +1741,20 @@ type Skill struct {
 }
 
 type SkillVersion struct {
-	ID        string
-	TenantID  string
-	SkillID   string
-	Version   int32
-	Sha256    string
-	SizeBytes int64
-	Source    []byte
-	GitCommit string
-	Content   []byte
-	CreatedBy pgtype.Text
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID         string
+	TenantID   string
+	SkillID    string
+	Version    int32
+	Sha256     string
+	SizeBytes  int64
+	Source     []byte
+	GitCommit  string
+	Content    []byte
+	CreatedBy  pgtype.Text
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+	ScanStatus string
+	ScanReport []byte
 }
 
 type Snapshot struct {
@@ -1682,6 +1800,24 @@ type SnapshotPackRef struct {
 	SnapshotID string
 	PackID     string
 	CreatedAt  pgtype.Timestamptz
+}
+
+type Subagent struct {
+	ID               string
+	TenantID         string
+	Scope            string
+	ProjectID        string
+	Name             string
+	Description      string
+	Model            string
+	Tools            []string
+	Prompt           string
+	ApplicableAgents []string
+	Status           string
+	Version          int32
+	CreatedBy        string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type TargetK8sCredential struct {
@@ -1884,6 +2020,23 @@ type TenantModelGatewayPlugin struct {
 	UpdatedBy pgtype.Text
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+}
+
+type TenantOtlpExporter struct {
+	ID            string
+	TenantID      string
+	Name          string
+	Endpoint      string
+	Protocol      string
+	Enabled       bool
+	HeadersEnc    []byte
+	HeadersMeta   []byte
+	ExportTraces  bool
+	ExportMetrics bool
+	IncludeBodies bool
+	CreatedBy     string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type TenantProvider struct {

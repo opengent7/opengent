@@ -2,7 +2,8 @@
 INSERT INTO llm_usage_events (
     event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
-    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests,
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests,
+    stop_reason, stream,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
     bytes_in, bytes_out, client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
     first_byte_ms, client_protocol
@@ -12,7 +13,8 @@ INSERT INTO llm_usage_events (
     sqlc.narg('provider_id'),
     sqlc.narg('route_group_id'), sqlc.narg('revision_id'), sqlc.narg('account_id'), sqlc.narg('requested_model'),
     sqlc.narg('served_model'), sqlc.narg('backend_request_id'), sqlc.narg('input_tokens'), sqlc.narg('output_tokens'),
-    sqlc.narg('cache_read_tokens'), sqlc.narg('cache_write_tokens'), sqlc.narg('web_search_requests'),
+    sqlc.narg('cache_read_tokens'), sqlc.narg('cache_write_tokens'), sqlc.narg('cache_write_1h_tokens'), sqlc.narg('reasoning_tokens'),
+    sqlc.narg('web_search_requests'), sqlc.narg('stop_reason'), sqlc.narg('stream'),
     sqlc.arg('usage_status'), sqlc.arg('status'), sqlc.arg('error_class'), sqlc.arg('method'), sqlc.arg('protocol_path'),
     sqlc.arg('status_code'), sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'),
     sqlc.arg('client_aborted'), sqlc.narg('price_snapshot'), sqlc.narg('cost_amount'), sqlc.narg('cost_currency'),
@@ -56,13 +58,14 @@ DELETE FROM llm_usage_rollup_marks WHERE tenant_id = sqlc.arg('tenant_id') AND p
 INSERT INTO llm_attempt_usage_events (
     event_id, tenant_id, request_id, attempt_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id,
     target_scope, route_group_id, revision_id, provider_id, account_id, requested_model, served_model, status, error_class,
-    usage_status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests, price_snapshot, cost_amount,
-    cost_currency, cost_status, cost_source, occurred_at
+    usage_status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens,
+    web_search_requests, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at
 )
 SELECT a.attempt_id, a.tenant_id, a.request_id, a.attempt_id, a.attempt_no, a.project_id, a.user_id, a.instance_id,
     a.caller_kind, a.virtual_key_id, a.target_scope, a.route_group_id, a.revision_id, a.provider_id, a.account_id,
     a.requested_model, sqlc.narg('served_model'), sqlc.arg('status'), sqlc.arg('error_class'), sqlc.arg('usage_status'),
     sqlc.narg('input_tokens'), sqlc.narg('output_tokens'), sqlc.narg('cache_read_tokens'), sqlc.narg('cache_write_tokens'),
+    sqlc.narg('cache_write_1h_tokens'), sqlc.narg('reasoning_tokens'),
     sqlc.narg('web_search_requests'), sqlc.narg('price_snapshot'), sqlc.narg('cost_amount'), sqlc.narg('cost_currency'),
     sqlc.narg('cost_status'), sqlc.narg('cost_source'), sqlc.arg('occurred_at')
 FROM llm_attempts a
@@ -85,21 +88,23 @@ SELECT user_id, project_id, instance_id, provider_id, requested_model AS model, 
        coalesce(sum(input_tokens), 0)::bigint AS input_tokens, coalesce(sum(output_tokens), 0)::bigint AS output_tokens,
        coalesce(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
        coalesce(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+       coalesce(sum(cache_write_1h_tokens), 0)::bigint AS cache_write_1h_tokens,
+       coalesce(sum(reasoning_tokens), 0)::bigint AS reasoning_tokens,
        coalesce(sum(web_search_requests), 0)::bigint AS web_search_requests,
        coalesce(sum(cost_amount), 0)::numeric AS cost_amount
 FROM (
     SELECT true AS terminal, attempt_id IS NOT NULL AS has_attempt, event_id, user_id, project_id, instance_id, provider_id,
            requested_model, served_model, route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope,
            status, usage_status, latency_ms, bytes_in, bytes_out, input_tokens, output_tokens, cache_read_tokens,
-           cache_write_tokens, web_search_requests, cost_amount, occurred_at
+           cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests, cost_amount, occurred_at
     FROM llm_usage_events
     WHERE tenant_id = sqlc.arg('tenant_id')::text AND occurred_at >= sqlc.arg('period_start')::timestamptz
       AND occurred_at < sqlc.arg('period_end')::timestamptz
     UNION ALL
     SELECT false, true, event_id, user_id, project_id, instance_id, provider_id, requested_model, served_model,
            route_group_id, cost_currency, cost_basis, cost_source, cost_status, target_scope, status, usage_status,
-           0::bigint, 0::bigint, 0::bigint, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, web_search_requests, cost_amount,
-           occurred_at
+           0::bigint, 0::bigint, 0::bigint, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+           cache_write_1h_tokens, reasoning_tokens, web_search_requests, cost_amount, occurred_at
     FROM llm_attempt_usage_events
     WHERE tenant_id = sqlc.arg('tenant_id')::text AND occurred_at >= sqlc.arg('period_start')::timestamptz
       AND occurred_at < sqlc.arg('period_end')::timestamptz
@@ -115,14 +120,15 @@ DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start = sqlc.arg('p
 INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
     cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
     denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
-    cache_read_tokens, cache_write_tokens, web_search_requests, cost_amount, attempt_count)
+    cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests, cost_amount, attempt_count)
 VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('user_id'), sqlc.arg('project_id'), sqlc.arg('instance_id'),
     sqlc.narg('provider_id'), sqlc.narg('model'), sqlc.narg('served_model'), sqlc.narg('route_group_id'), sqlc.narg('cost_currency'),
     sqlc.narg('cost_basis'), sqlc.narg('cost_source'), sqlc.narg('cost_status'), sqlc.arg('target_scope'),
     sqlc.arg('period_start'), sqlc.arg('request_count'), sqlc.arg('failed_count'), sqlc.arg('denied_count'),
     sqlc.arg('aborted_count'), sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'),
     sqlc.arg('usage_reported_count'), sqlc.arg('input_tokens'), sqlc.arg('output_tokens'), sqlc.arg('cache_read_tokens'),
-    sqlc.arg('cache_write_tokens'), sqlc.arg('web_search_requests'), coalesce(sqlc.narg('cost_amount')::numeric, 0), sqlc.arg('attempt_count'));
+    sqlc.arg('cache_write_tokens'), sqlc.arg('cache_write_1h_tokens'), sqlc.arg('reasoning_tokens'), sqlc.arg('web_search_requests'),
+    coalesce(sqlc.narg('cost_amount')::numeric, 0), sqlc.arg('attempt_count'));
 
 -- name: LLMUsageReport :many
 SELECT (CASE sqlc.arg('group_by')::text
@@ -132,6 +138,7 @@ SELECT (CASE sqlc.arg('group_by')::text
             WHEN 'model' THEN coalesce(model, '')
             WHEN 'route_group' THEN coalesce(route_group_id, '')
             WHEN 'day' THEN to_char(period_start AT TIME ZONE sqlc.arg('tz')::text, 'YYYY-MM-DD')
+            WHEN 'hour' THEN to_char(period_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
             ELSE '' END)::text AS key,
        (CASE WHEN sqlc.arg('group_by')::text = 'model' THEN coalesce(model, '') ELSE '' END)::text AS requested_model,
        (CASE WHEN sqlc.arg('group_by')::text = 'model' THEN coalesce(served_model, '') ELSE '' END)::text AS served_model,
@@ -142,6 +149,7 @@ SELECT (CASE sqlc.arg('group_by')::text
        sum(latency_ms)::bigint AS latency_ms, sum(usage_reported_count)::bigint AS usage_reported_count,
        sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens,
        sum(cache_read_tokens)::bigint AS cache_read_tokens, sum(cache_write_tokens)::bigint AS cache_write_tokens,
+       sum(cache_write_1h_tokens)::bigint AS cache_write_1h_tokens, sum(reasoning_tokens)::bigint AS reasoning_tokens,
        sum(web_search_requests)::bigint AS web_search_requests,
        sum(cost_amount)::text AS cost_amount, sum(attempt_count)::bigint AS attempt_count
 FROM llm_usage_hourly
@@ -153,11 +161,15 @@ GROUP BY 1, 2, 3, 4, 5;
 
 -- name: ListLLMUsageRequests :many
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
-       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+       e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cache_write_1h_tokens,
+       e.reasoning_tokens, e.stop_reason, e.stream,
+       e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+       e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
        e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
        e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type,
        ac.attempt_count, fu.failover_count, fu.failover_usage_count, fu.failover_input_tokens, fu.failover_output_tokens,
-       fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_web_search_requests, fu.failover_cost_count, fu.failover_cost_amount
+       fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_cache_write_1h_tokens, fu.failover_reasoning_tokens,
+       fu.failover_web_search_requests, fu.failover_cost_count, fu.failover_cost_amount
 FROM llm_usage_events e
 LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
 LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
@@ -171,6 +183,8 @@ CROSS JOIN LATERAL (
            coalesce(sum(u.output_tokens), 0)::bigint AS failover_output_tokens,
            coalesce(sum(u.cache_read_tokens), 0)::bigint AS failover_cache_read_tokens,
            coalesce(sum(u.cache_write_tokens), 0)::bigint AS failover_cache_write_tokens,
+           coalesce(sum(u.cache_write_1h_tokens), 0)::bigint AS failover_cache_write_1h_tokens,
+           coalesce(sum(u.reasoning_tokens), 0)::bigint AS failover_reasoning_tokens,
            coalesce(sum(u.web_search_requests), 0)::bigint AS failover_web_search_requests,
            count(*) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD')::bigint AS failover_cost_count,
            coalesce(sum(u.cost_amount) FILTER (WHERE u.cost_status = 'estimated' AND u.cost_currency = 'USD'), 0)::text
@@ -181,8 +195,16 @@ WHERE e.tenant_id = sqlc.arg('tenant_id') AND e.occurred_at >= sqlc.arg('since')
   AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
   AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
   AND (sqlc.narg('user_id')::text IS NULL OR e.user_id = sqlc.narg('user_id'))
-  AND (sqlc.narg('model')::text IS NULL OR e.requested_model = sqlc.narg('model') OR e.served_model = sqlc.narg('model'))
+  AND (sqlc.narg('model')::text IS NULL
+       OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
+       OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
   AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
+  AND (sqlc.narg('provider_id')::text IS NULL OR e.provider_id = sqlc.narg('provider_id'))
+  AND (sqlc.narg('route_group_id')::text IS NULL OR e.route_group_id = sqlc.narg('route_group_id'))
+  AND (sqlc.narg('virtual_key_id')::text IS NULL OR e.virtual_key_id = sqlc.narg('virtual_key_id'))
+  AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
+  AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+  AND (coalesce(sqlc.narg('retried_only')::boolean, false) = false OR ac.attempt_count > 1)
   AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
        OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
 ORDER BY e.occurred_at DESC, e.event_id DESC
@@ -267,10 +289,42 @@ SELECT a.attempt_id, a.request_id, a.attempt_no, a.route_group_id, a.revision_id
        a.continuation, a.matched_policy_ids, a.content_route_source,
        coalesce(rg.name, '')::text AS route_group_name,
        coalesce(p.name, '')::text AS provider_name,
-       coalesce(ac.account_label, '')::text AS account_label
+       coalesce(ac.account_label, '')::text AS account_label,
+       coalesce(u.input_tokens, e.input_tokens) AS input_tokens,
+       coalesce(u.output_tokens, e.output_tokens) AS output_tokens,
+       coalesce(u.cache_read_tokens, e.cache_read_tokens) AS cache_read_tokens,
+       coalesce(u.cache_write_tokens, e.cache_write_tokens) AS cache_write_tokens,
+       coalesce(u.cache_write_1h_tokens, e.cache_write_1h_tokens) AS cache_write_1h_tokens,
+       coalesce(u.reasoning_tokens, e.reasoning_tokens) AS reasoning_tokens,
+       coalesce(u.web_search_requests, e.web_search_requests) AS web_search_requests,
+       coalesce(u.cost_amount, e.cost_amount) AS cost_amount,
+       coalesce(u.cost_currency, e.cost_currency) AS cost_currency,
+       coalesce(u.cost_status, e.cost_status) AS cost_status
 FROM llm_attempts a
 LEFT JOIN model_route_groups rg ON rg.tenant_id = a.tenant_id AND rg.id = a.route_group_id
 LEFT JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 LEFT JOIN model_gateway_accounts ac ON ac.tenant_id = a.tenant_id AND ac.provider_id = a.provider_id AND ac.id = a.account_id
+LEFT JOIN llm_attempt_usage_events u ON u.tenant_id = a.tenant_id AND u.request_id = a.request_id AND u.attempt_id = a.attempt_id
+LEFT JOIN llm_usage_events e ON e.tenant_id = a.tenant_id AND e.request_id = a.request_id AND e.attempt_id = a.attempt_id
 WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.request_id = sqlc.arg('request_id')
 ORDER BY a.attempt_no ASC, a.started_at ASC;
+
+-- name: UpsertLLMRequestPayload :exec
+INSERT INTO llm_request_payloads (
+    request_id, tenant_id, project_id, user_id, occurred_at,
+    request_body, response_body, truncated, pii_records, upstream_error_detail, expires_at
+) VALUES (
+    sqlc.arg('request_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('user_id'), sqlc.arg('occurred_at'),
+    sqlc.narg('request_body'), sqlc.narg('response_body'), sqlc.arg('truncated'), sqlc.arg('pii_records'),
+    sqlc.narg('upstream_error_detail'), sqlc.arg('expires_at')
+) ON CONFLICT (request_id) DO NOTHING;
+
+-- name: GetLLMRequestPayload :one
+SELECT request_id, tenant_id, project_id, user_id, occurred_at,
+       request_body, response_body, truncated, pii_records, upstream_error_detail, expires_at, created_at
+FROM llm_request_payloads
+WHERE tenant_id = sqlc.arg('tenant_id') AND request_id = sqlc.arg('request_id') AND expires_at > now();
+
+-- name: PruneExpiredLLMRequestPayloads :execrows
+DELETE FROM llm_request_payloads
+WHERE tenant_id = sqlc.arg('tenant_id') AND expires_at <= sqlc.arg('now');
