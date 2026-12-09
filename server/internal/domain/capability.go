@@ -26,7 +26,7 @@ const (
 var capabilityNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 var (
-	SupportedAgents = []string{"claude-code", "codex", "opencode", "cursor"}
+	SupportedAgents = []string{"claude-code", "codex", "opencode", "pi", "antigravity", "qwen-code", "cursor"}
 	PluginAgents    = []string{"claude-code", "codex"}
 )
 

@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -15,32 +15,168 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/capability"
+	"github.com/opengent7/opengent/server/internal/capability/magpiemarket"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
+const (
+	SkillProbeRateLimitPerMinute   = 10
+	MCPTestRateLimitPerMinute      = 10
+	onlineMarketRateLimitPerMinute = 30
+)
+
+// PGCapabilityProbeLimiter enforces a multi-replica PostgreSQL-backed rate limit per (tenant_id, bucket)
+// in capability_probe_buckets, keeping Skill Git probe/import, MCP connectivity tests, and Model Gateway
+// probes completely isolated from each other.
+type PGCapabilityProbeLimiter struct {
+	store  Store
+	bucket string
+	limit  int
+	period time.Duration
+	clock  clock.Clock
+}
+
+func NewPGCapabilityProbeLimiter(s Store, clk clock.Clock, bucket string, limit int) *PGCapabilityProbeLimiter {
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	if limit <= 0 {
+		limit = SkillProbeRateLimitPerMinute
+	}
+	return &PGCapabilityProbeLimiter{store: s, bucket: bucket, limit: limit, period: time.Minute, clock: clk}
+}
+
+func (l *PGCapabilityProbeLimiter) AllowN(ctx context.Context, tenantID string, cost int) (bool, time.Duration, error) {
+	if cost <= 0 {
+		cost = 1
+	}
+	if cost > l.limit {
+		return false, l.period, nil
+	}
+	now := l.clock.Now().UTC()
+	var allowed bool
+	var retry time.Duration
+	err := l.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		if err := q.EnsureCapabilityProbeBucket(ctx, sqlc.EnsureCapabilityProbeBucketParams{
+			TenantID:    tenantID,
+			Bucket:      l.bucket,
+			WindowStart: ts(time.Unix(0, 0).UTC()),
+		}); err != nil {
+			return err
+		}
+		row, err := q.GetCapabilityProbeBucketForUpdate(ctx, sqlc.GetCapabilityProbeBucketForUpdateParams{
+			TenantID: tenantID,
+			Bucket:   l.bucket,
+		})
+		if err != nil {
+			return err
+		}
+		if !row.WindowStart.Valid || now.Sub(row.WindowStart.Time) >= l.period {
+			if err := q.UpsertCapabilityProbeBucket(ctx, sqlc.UpsertCapabilityProbeBucketParams{
+				TenantID: tenantID, Bucket: l.bucket, WindowStart: ts(now), UsedCount: int32(cost), UpdatedAt: ts(now), //nolint:gosec // cost <= limit
+			}); err != nil {
+				return err
+			}
+			allowed = true
+			return nil
+		}
+		used := int(row.UsedCount)
+		if used+cost > l.limit {
+			retry = row.WindowStart.Time.Add(l.period).Sub(now)
+			if retry < 0 {
+				retry = 0
+			}
+			allowed = false
+			return nil
+		}
+		if err := q.UpsertCapabilityProbeBucket(ctx, sqlc.UpsertCapabilityProbeBucketParams{
+			TenantID: tenantID, Bucket: l.bucket, WindowStart: row.WindowStart, UsedCount: int32(used + cost), UpdatedAt: ts(now), //nolint:gosec // bounded by limit
+		}); err != nil {
+			return err
+		}
+		allowed = true
+		return nil
+	})
+	return allowed, retry, err
+}
+
 type GitFetcher interface {
 	Fetch(ctx context.Context, src capability.GitSource, agent string) (capability.Files, string, error)
+	Probe(ctx context.Context, src capability.GitSource) ([]capability.SkillCandidate, string, bool, error)
+	FetchMulti(ctx context.Context, src capability.GitSource, paths []string) (map[string]capability.FetchedPath, string, error)
 }
 
 type CapabilityService struct {
-	store            Store
-	audit            *audit.Recorder
-	box              *secret.Box
-	git              GitFetcher
-	sync             CapabilitySyncer
-	egress           EgressAllower
-	mcpTester        MCPServerTester
-	mcpTestLimiter   ProbeLimiter
-	mcpTestLimitOnce sync.Once
-	logger           *slog.Logger
+	store               Store
+	audit               *audit.Recorder
+	box                 *secret.Box
+	git                 GitFetcher
+	sync                CapabilitySyncer
+	egress              EgressAllower
+	mcpTester           MCPServerTester
+	mcpTestLimiter      ProbeLimiter
+	skillProbeLimiter   ProbeLimiter
+	onlineMarketLimiter ProbeLimiter
+	onlineMarketplace   *magpiemarket.OnlineClient
+	logger              *slog.Logger
 }
 
 func NewCapabilityService(s Store, rec *audit.Recorder, box *secret.Box, git GitFetcher, logger *slog.Logger) *CapabilityService {
-	return &CapabilityService{store: s, audit: rec, box: box, git: git, logger: logger}
+	return &CapabilityService{
+		store:               s,
+		audit:               rec,
+		box:                 box,
+		git:                 git,
+		mcpTestLimiter:      memoryProbeLimiter{mem: ratelimit.NewMemory(MCPTestRateLimitPerMinute, time.Minute, clock.Real{})},
+		skillProbeLimiter:   memoryProbeLimiter{mem: ratelimit.NewMemory(SkillProbeRateLimitPerMinute, time.Minute, clock.Real{})},
+		onlineMarketLimiter: memoryProbeLimiter{mem: ratelimit.NewMemory(onlineMarketRateLimitPerMinute, time.Minute, clock.Real{})},
+		logger:              logger,
+	}
+}
+
+func (s *CapabilityService) SetMCPTestLimiter(l ProbeLimiter) {
+	if l != nil {
+		s.mcpTestLimiter = l
+	}
+}
+
+func (s *CapabilityService) SetSkillProbeLimiter(l ProbeLimiter) {
+	if l != nil {
+		s.skillProbeLimiter = l
+	}
+}
+
+func (s *CapabilityService) SetOnlineMarketplace(c *magpiemarket.OnlineClient) {
+	s.onlineMarketplace = c
+}
+
+func (s *CapabilityService) allowSkillProbe(ctx context.Context, tenantID string) error {
+	if s.skillProbeLimiter == nil {
+		return nil
+	}
+	ok, retry, err := s.skillProbeLimiter.AllowN(ctx, tenantID, 1)
+	if err != nil {
+		return fmt.Errorf("skill probe rate limit: %w", err)
+	}
+	if !ok {
+		return errs.New(errs.CodeRateLimited, "too many skill probe or git import requests; please retry shortly").
+			WithDetails(map[string]any{"retry_after_seconds": int(retry.Seconds()) + 1})
+	}
+	return nil
+}
+
+func (s *CapabilityService) allowOnlineMarket(ctx context.Context, tenantID string) bool {
+	if s.onlineMarketLimiter == nil {
+		return true
+	}
+	ok, _, err := s.onlineMarketLimiter.AllowN(ctx, tenantID, 1)
+	return err == nil && ok
 }
 
 type capAccess struct {
@@ -409,17 +545,18 @@ type PackageInput struct {
 }
 
 type GitPackageInput struct {
-	URL, Ref, Commit, Path, Plugin, SkillID, SecretID string
+	URL, Ref, Commit, Path, Plugin, SkillID, NameOverride, SecretID string
 }
 
 type packageSource struct {
-	Type    string `json:"type"`
-	URL     string `json:"url,omitempty"`
-	Ref     string `json:"ref,omitempty"`
-	Commit  string `json:"commit,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Plugin  string `json:"plugin,omitempty"`
-	SkillID string `json:"skill_id,omitempty"`
+	Type         string `json:"type"`
+	URL          string `json:"url,omitempty"`
+	Ref          string `json:"ref,omitempty"`
+	Commit       string `json:"commit,omitempty"`
+	Path         string `json:"path,omitempty"`
+	Plugin       string `json:"plugin,omitempty"`
+	SkillID      string `json:"skill_id,omitempty"`
+	NameOverride string `json:"name_override,omitempty"`
 }
 
 func (s *CapabilityService) loadPackage(ctx context.Context, in PackageInput, token, agent, marker string) (capability.Files, packageSource, string, error) {
@@ -427,6 +564,9 @@ func (s *CapabilityService) loadPackage(ctx context.Context, in PackageInput, to
 	case in.Git != nil && in.Zip != nil:
 		return nil, packageSource{}, "", invalidArgument("body", errors.New("provide either a zip or a git source"))
 	case in.Git != nil:
+		if s.git == nil {
+			return nil, packageSource{}, "", errs.New(errs.CodeUnavailable, "git package fetching is not configured")
+		}
 		g := in.Git
 		if g.Plugin != "" && agent == "" {
 			return nil, packageSource{}, "", invalidArgument("plugin", errors.New("is only for agent plugins"))
@@ -437,7 +577,10 @@ func (s *CapabilityService) loadPackage(ctx context.Context, in PackageInput, to
 		if err != nil {
 			return nil, packageSource{}, "", packageErr(err)
 		}
-		return files.StripWrapper(marker), packageSource{Type: "git", URL: g.URL, Ref: g.Ref, Commit: g.Commit, Path: g.Path, Plugin: g.Plugin, SkillID: g.SkillID}, commit, nil
+		return files.StripWrapper(marker), packageSource{
+			Type: "git", URL: g.URL, Ref: g.Ref, Commit: g.Commit, Path: g.Path,
+			Plugin: g.Plugin, SkillID: g.SkillID, NameOverride: g.NameOverride,
+		}, commit, nil
 	case in.Zip != nil:
 		files, err := capability.FromZip(in.Zip)
 		if err != nil {

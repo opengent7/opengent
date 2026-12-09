@@ -1452,6 +1452,7 @@ export const operations = {
     },
   },
   skills: {
+    batchImport: { method: "post", path: "/skills:import", operationId: "batchImportSkills" },
     create: { method: "post", path: "/skills", operationId: "createSkill" },
     createVersion: {
       method: "post",
@@ -1466,6 +1467,7 @@ export const operations = {
       path: "/skills/{skill}/versions",
       operationId: "listSkillVersions",
     },
+    probeSource: { method: "post", path: "/skills:probe", operationId: "probeSkillSource" },
     update: { method: "patch", path: "/skills/{skill}", operationId: "updateSkill" },
   },
   snapshots: {

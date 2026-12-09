@@ -276,6 +276,7 @@ type Querier interface {
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	// 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
 	EmitInstanceEvent(ctx context.Context, arg EmitInstanceEventParams) error
+	EnsureCapabilityProbeBucket(ctx context.Context, arg EnsureCapabilityProbeBucketParams) error
 	EnsureModelGatewayProbeBucket(ctx context.Context, arg EnsureModelGatewayProbeBucketParams) error
 	EnsureTargetProbeBucket(ctx context.Context, arg EnsureTargetProbeBucketParams) error
 	// 实例就绪进入 running 时原子更新状态与环境 ID 运行标识，避免先发出携带上一次运行确认结果的中间事件。
@@ -321,6 +322,7 @@ type Querier interface {
 	GetCapabilityDrainHolderByRestartOp(ctx context.Context, arg GetCapabilityDrainHolderByRestartOpParams) (CapabilityDrainHolder, error)
 	// 锁定单条排空持有者记录供释放任务与重启事务在实例行锁下严格互斥决策（D-126）。
 	GetCapabilityDrainHolderForUpdate(ctx context.Context, arg GetCapabilityDrainHolderForUpdateParams) (CapabilityDrainHolder, error)
+	GetCapabilityProbeBucketForUpdate(ctx context.Context, arg GetCapabilityProbeBucketForUpdateParams) (GetCapabilityProbeBucketForUpdateRow, error)
 	GetCustomImage(ctx context.Context, arg GetCustomImageParams) (CustomImage, error)
 	GetCustomImageBuild(ctx context.Context, arg GetCustomImageBuildParams) (CustomImageBuild, error)
 	GetCustomImageBuildForUpdate(ctx context.Context, arg GetCustomImageBuildForUpdateParams) (CustomImageBuild, error)
@@ -1232,6 +1234,7 @@ type Querier interface {
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 	UpsertCapabilityAssignment(ctx context.Context, arg UpsertCapabilityAssignmentParams) error
+	UpsertCapabilityProbeBucket(ctx context.Context, arg UpsertCapabilityProbeBucketParams) error
 	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
 	UpsertLLMBackendCost(ctx context.Context, arg UpsertLLMBackendCostParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)

@@ -6,7 +6,6 @@ import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { providerRequestsPendingCountQuery } from "~/features/agents/api";
-import { AgentPackagePolicyCard } from "~/features/agents/components/AgentPackagePolicyCard";
 import { ProviderRequestsSection } from "~/features/agents/components/ProviderRequestsSection";
 import { TenantPersonalLoginCard } from "~/features/agents/components/TenantPersonalLoginCard";
 import { TenantProvidersSection } from "~/features/agents/components/TenantProvidersSection";
@@ -48,7 +47,6 @@ export function AgentsPage({ tenant, tab, onTabChange }: AgentsPageProps) {
         <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
           <TenantProvidersSection tenant={tenant} />
           <TenantPersonalLoginCard tenant={tenant} />
-          <AgentPackagePolicyCard tenant={tenant} />
         </TabsContent>
         <TabsContent value="requests" className="flex flex-col gap-6 pt-4">
           <ProviderRequestsSection tenant={tenant} />

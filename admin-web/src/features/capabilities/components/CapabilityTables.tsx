@@ -20,6 +20,7 @@ import { Button } from "~/components/ui/button";
 import { toast } from "~/components/ui/toast";
 import { useCan } from "~/features/access/useCan";
 import { capKeys, mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
+import type { CustomMcpPrefill } from "~/features/capabilities/components/CapabilityDiscoverSection";
 import { CapabilityMenu } from "~/features/capabilities/components/CapabilityMenu";
 import { EgressConfirmDialog } from "~/features/capabilities/components/EgressConfirmDialog";
 import { McpDialog } from "~/features/capabilities/components/McpDialog";
@@ -36,6 +37,10 @@ type Mcp = components["schemas"]["McpServer"];
 type Plugin = components["schemas"]["AgentPlugin"];
 type PluginVersion = components["schemas"]["AgentPluginVersion"];
 type CapabilityTableProps = { tenant: string; projectId?: string };
+type McpTableProps = CapabilityTableProps & {
+  prefill?: CustomMcpPrefill | null;
+  onClearPrefill?: () => void;
+};
 type PluginsTableProps = { tenant: string };
 
 const STATUS_VARIANT = {
@@ -45,7 +50,7 @@ const STATUS_VARIANT = {
 } as const;
 
 function agentsColumn<T extends { applicable_agents: string[] }>(
-  t: (k: string) => string,
+  t: (k: string, defaultValue?: string) => string,
 ): ColumnDef<T> {
   return {
     id: "agents",
@@ -58,7 +63,7 @@ function agentsColumn<T extends { applicable_agents: string[] }>(
         <div className="flex flex-wrap gap-1">
           {row.original.applicable_agents.map((a) => (
             <Badge key={a} variant="outline">
-              {t(`capabilities:agents.${a}`)}
+              {t(`capabilities:agents.${a}`, a)}
             </Badge>
           ))}
         </div>
@@ -91,7 +96,9 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
       header: t("capabilities:fields.name"),
       cell: ({ row }) => nameCell(row.original.name, row.original.description),
     },
-    agentsColumn<Skill>((k) => t(k as never)),
+    agentsColumn<Skill>((k, defaultValue) =>
+      defaultValue !== undefined ? t(k as never, { defaultValue }) : t(k as never),
+    ),
     {
       id: "version",
       header: t("capabilities:fields.version"),
@@ -184,12 +191,15 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           projectId={projectId}
           initial={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
-          onCreated={(s) => setUploading(s)}
+          onCreated={(s) => {
+            if (s.current_version === 0) setUploading(s);
+          }}
         />
       ) : null}
       {uploading ? (
         <VersionDialog
           tenant={tenant}
+          projectId={projectId}
           kind="skill"
           id={uploading.id}
           name={uploading.name}
@@ -216,7 +226,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   );
 }
 
-export function McpTable({ tenant, projectId }: CapabilityTableProps) {
+export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
   const canAudit = useCan("audit.view");
@@ -326,7 +336,9 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
         );
       },
     },
-    agentsColumn<Mcp>((k) => t(k as never)),
+    agentsColumn<Mcp>((k, defaultValue) =>
+      defaultValue !== undefined ? t(k as never, { defaultValue }) : t(k as never),
+    ),
     {
       id: "mode",
       header: t("capabilities:fields.mode"),
@@ -429,12 +441,23 @@ export function McpTable({ tenant, projectId }: CapabilityTableProps) {
           description: t("capabilities:mcp.emptyDescription"),
         }}
       />
-      {editing ? (
+      {editing || prefill ? (
         <McpDialog
+          key={
+            editing && editing !== "new"
+              ? editing.id
+              : prefill
+                ? `prefill:${prefill.name}:${prefill.url}`
+                : "new"
+          }
           tenant={tenant}
           projectId={projectId}
-          initial={editing === "new" ? null : editing}
-          onClose={() => setEditing(null)}
+          initial={editing && editing !== "new" ? editing : null}
+          prefill={editing && editing !== "new" ? null : prefill}
+          onClose={() => {
+            setEditing(null);
+            onClearPrefill?.();
+          }}
           onCreated={(m) => {
             if (m.delivery_mode !== "gateway" && m.uncovered_domains?.length) setEgress(m);
           }}

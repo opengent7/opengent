@@ -1,10 +1,14 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { McpDialog } from "~/features/capabilities/components/McpDialog";
 import { renderWithQueryClient } from "~/test/render";
+
+vi.mock("~/features/access/useCan", () => ({
+  useCan: () => false,
+}));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -34,5 +38,249 @@ describe("McpDialog unsaved draft guard", () => {
     await user.click(screen.getByRole("button", { name: "取消" }));
     await user.click(await screen.findByRole("button", { name: "放弃修改" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("McpDialog Magpie parity features", () => {
+  it("supports single-line stdio command and one-click pinned package install detection", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const createSpy = vi.spyOn(api.mcpServers, "create").mockResolvedValue({
+      id: "mcp_1",
+      scope: "tenant",
+      name: "fs",
+      description: "",
+      kind: "stdio",
+      stdio: {
+        command: "npx",
+        args: ["-y", "@acme/fs@1.2.3"],
+        install: { type: "npm", package: "@acme/fs", version: "1.2.3" },
+      },
+      applicable_agents: [],
+      status: "active",
+      mode: "default",
+      config_version: 1,
+      created_by: "usr_1",
+      created_at: "",
+      updated_at: "",
+    });
+
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
+    await user.type(screen.getByLabelText("名称"), "fs");
+    await user.type(screen.getByLabelText("命令"), "npx -y @acme/fs@1.2.3");
+
+    const chip = await screen.findByRole("button", { name: /检测到固定版本包/ });
+    await user.click(chip);
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy.mock.calls[0]?.[0]?.body).toMatchObject({
+      name: "fs",
+      kind: "stdio",
+      stdio: {
+        command: "npx",
+        args: ["-y", "@acme/fs@1.2.3"],
+        install: { type: "npm", package: "@acme/fs", version: "1.2.3" },
+      },
+    });
+  });
+
+  it("fills the form on pasting a single-server .mcp.json and blocks plaintext Authorization until saved as secret", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const createSecretSpy = vi.spyOn(api.secrets, "create").mockResolvedValue({
+      id: "sec_new",
+      scope: "tenant",
+      name: "linear-authorization",
+      type: "env",
+      env_name: "LINEAR_AUTHORIZATION",
+      file_name: "",
+      description: "",
+      allowed_project_ids: [],
+      last4: "cret",
+      created_by: "usr_1",
+      created_at: "",
+      updated_at: "",
+    });
+    const createGwSpy = vi.spyOn(api.mcpServers, "createGateway").mockResolvedValue({
+      id: "mcp_gw",
+      scope: "tenant",
+      name: "linear",
+      description: "",
+      kind: "remote",
+      delivery_mode: "gateway",
+      remote: {
+        url: "https://mcp.linear.app/mcp",
+        transport: "streamable_http",
+        headers: [{ name: "Authorization", secret_id: "sec_new", prefix: "Bearer " }],
+      },
+      applicable_agents: [],
+      status: "active",
+      mode: "default",
+      config_version: 1,
+      created_by: "usr_1",
+      created_at: "",
+      updated_at: "",
+    });
+
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
+
+    const snippet = JSON.stringify({
+      mcpServers: {
+        linear: {
+          url: "https://mcp.linear.app/mcp",
+          headers: { Authorization: "Bearer super_secret" },
+        },
+      },
+    });
+    fireEvent.paste(screen.getByLabelText("名称"), {
+      clipboardData: { getData: () => snippet },
+    });
+
+    await waitFor(() => expect(screen.getByLabelText("名称")).toHaveValue("linear"));
+    expect(screen.getByLabelText("地址")).toHaveValue("https://mcp.linear.app/mcp");
+    // Plaintext Authorization header blocks Save.
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+
+    // One-click "存为新密钥" extracts Bearer prefix, creates secret, and binds it.
+    await user.click(screen.getByRole("button", { name: "存为新密钥" }));
+    await user.click(screen.getByRole("button", { name: "创建并绑定" }));
+
+    await waitFor(() => expect(createSecretSpy).toHaveBeenCalledTimes(1));
+    expect(createSecretSpy.mock.calls[0]?.[0]?.body).toMatchObject({
+      type: "env",
+      name: "linear-authorization",
+      env_name: "LINEAR_AUTHORIZATION",
+      value: "super_secret",
+    });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "保存" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(createGwSpy).toHaveBeenCalledTimes(1));
+    expect(createGwSpy.mock.calls[0]?.[0]?.body).toMatchObject({
+      name: "linear",
+      remote: {
+        url: "https://mcp.linear.app/mcp",
+        headers: [{ name: "Authorization", secret_id: "sec_new", prefix: "Bearer " }],
+      },
+    });
+  });
+
+  it("opens batch import dialog when pasting multi-server .mcp.json", async () => {
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.mcpServers, "list").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
+
+    const multi = JSON.stringify({
+      mcpServers: {
+        alpha: { command: "npx", args: ["-y", "@acme/alpha"] },
+        beta: { url: "https://mcp.beta.dev/mcp" },
+      },
+    });
+    fireEvent.paste(screen.getByLabelText("名称"), {
+      clipboardData: { getData: () => multi },
+    });
+
+    expect(await screen.findByText("批量导入 2 个 MCP Server")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "alpha" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "beta" })).toBeChecked();
+  });
+
+  it("toggles between Form and JSON view with live round-trip", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
+    await user.type(screen.getByLabelText("名称"), "demo");
+    await user.type(screen.getByLabelText("命令"), "uvx mcp-demo");
+
+    await user.click(screen.getByRole("button", { name: "JSON" }));
+    const editor = await screen.findByLabelText("MCP 配置 JSON");
+    expect((editor as HTMLTextAreaElement).value).toContain('"command": "uvx"');
+    expect((editor as HTMLTextAreaElement).value).toContain('"mcp-demo"');
+
+    // Edit JSON and switch back to Form.
+    fireEvent.change(editor, {
+      target: {
+        value: JSON.stringify({
+          mcpServers: { demo: { url: "https://mcp.demo.dev/mcp" } },
+        }),
+      },
+    });
+    await user.click(screen.getByRole("button", { name: "表单" }));
+    expect(await screen.findByLabelText("地址")).toHaveValue("https://mcp.demo.dev/mcp");
+  });
+
+  it("blocks untouched legacy plaintext Authorization header if remote URL changes origin", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(
+      <McpDialog
+        tenant="acme"
+        initial={{
+          id: "mcp_legacy",
+          scope: "tenant",
+          name: "legacy-remote",
+          description: "Legacy",
+          kind: "remote",
+          delivery_mode: "direct",
+          remote: {
+            url: "https://api.example.com/v1",
+            transport: "streamable_http",
+            headers: [{ name: "Authorization", value: "Bearer legacy-tok" }],
+          },
+          applicable_agents: [],
+          status: "active",
+          mode: "default",
+          config_version: 1,
+          created_by: "usr_1",
+          created_at: "",
+          updated_at: "",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // On the original origin, legacy plaintext header warns but doesn't block saving description edits.
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+
+    // Changing URL to a different origin immediately revokes the exemption and blocks Save.
+    const urlInput = screen.getByLabelText("地址");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://other.example.net/v1");
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  });
+
+  it("clears single-line command error when expanding to per-line args mode and preserves saveability", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
+    await user.type(screen.getByLabelText("名称"), "shell-edge");
+    await user.type(screen.getByLabelText("命令"), "npx foo | cat");
+
+    // Unquoted shell operator blocks save in single-line mode with inline error.
+    expect(screen.getByText(/不支持管道或重定向/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+
+    // Expanding to per-line args clears the stale single-line error and unlocks Save once command is valid.
+    await user.click(screen.getByRole("button", { name: "展开逐行参数" }));
+    const cmdInput = screen.getByLabelText("命令");
+    await user.clear(cmdInput);
+    await user.type(cmdInput, "npx");
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+  });
+
+  it("does not mark dialog dirty when merely viewing JSON tab without editing", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const onClose = vi.fn();
+
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
+    await user.click(screen.getByRole("button", { name: "JSON" }));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

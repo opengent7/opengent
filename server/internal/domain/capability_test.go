@@ -175,8 +175,8 @@ func TestCapabilityNamesAndAgents(t *testing.T) {
 			t.Errorf("%q should be invalid", n)
 		}
 	}
-	got, err := NormalizeAgents([]string{"codex", "claude-code", "codex"})
-	if err != nil || len(got) != 2 || got[0] != "claude-code" {
+	got, err := NormalizeAgents([]string{"codex", "claude-code", "codex", "opencode", "pi", "antigravity", "qwen-code", "cursor"})
+	if err != nil || len(got) != 7 || got[0] != "antigravity" || got[6] != "qwen-code" {
 		t.Fatalf("normalize: %v %v", got, err)
 	}
 	if _, err := NormalizeAgents([]string{"vim"}); err == nil {

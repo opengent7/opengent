@@ -43,6 +43,9 @@ class AgentKind(_StrEnum):
     CLAUDE_CODE = "claude-code"
     CODEX = "codex"
     OPENCODE = "opencode"
+    PI = "pi"
+    ANTIGRAVITY = "antigravity"
+    QWEN_CODE = "qwen-code"
     CURSOR = "cursor"
 
 
@@ -148,6 +151,27 @@ class CapabilityEgressStatus(_StrEnum):
     PENDING = "pending"
     MISSING = "missing"
     DENIED = "denied"
+
+
+class CapabilityMarketplaceCustomMcpKind(_StrEnum):
+    STDIO = "stdio"
+    REMOTE = "remote"
+
+
+class CapabilityMarketplaceCustomMcpTransport(_StrEnum):
+    STREAMABLE_HTTP = "streamable_http"
+    SSE = "sse"
+
+
+class CapabilityMarketplaceItemOrigin(_StrEnum):
+    BUNDLED = "bundled"
+    ONLINE = "online"
+
+
+class CapabilityMarketplaceListSource(_StrEnum):
+    OFFLINE = "offline"
+    ONLINE = "online"
+    HYBRID = "hybrid"
 
 
 class CapabilityMarketplaceMcpRemoteTransport(_StrEnum):
@@ -700,6 +724,22 @@ class ImagePolicySwitchesVerificationMode(_StrEnum):
     FIRST_BUILD_PER_REVISION = "first_build_per_revision"
     EVERY_BUILD = "every_build"
     NEVER = "never"
+
+
+class ImportSkillItemResultStatus(_StrEnum):
+    CREATED = "created"
+    EXISTS = "exists"
+    FAILED = "failed"
+
+
+class ImportSkillsRequestScope(_StrEnum):
+    TENANT = "tenant"
+    PROJECT = "project"
+
+
+class ImportSkillsZipMetaScope(_StrEnum):
+    TENANT = "tenant"
+    PROJECT = "project"
 
 
 class InstallCapabilityMarketplaceRequestDeliveryMode(_StrEnum):
@@ -2058,6 +2098,21 @@ class PlatformUserTenantRole(_StrEnum):
     AUDITOR = "auditor"
 
 
+class ProbeSkillSourceMetaType(_StrEnum):
+    GIT = "git"
+    ZIP = "zip"
+
+
+class ProbeSkillSourceRequestScope(_StrEnum):
+    TENANT = "tenant"
+    PROJECT = "project"
+
+
+class ProbeSkillSourceScope(_StrEnum):
+    TENANT = "tenant"
+    PROJECT = "project"
+
+
 class ProjectImageListEffectiveDefaultSource(_StrEnum):
     PROJECT_DEFAULT = "project_default"
     TENANT_DEFAULT = "tenant_default"
@@ -3358,6 +3413,16 @@ class CapabilityMarketplaceCounts(_ExtraModel[Any]):
 
 
 @define
+class CapabilityMarketplaceCustomMcp(_ExtraModel[Any]):
+    name: str
+    kind: CapabilityMarketplaceCustomMcpKind
+    url: Unset | str = UNSET
+    transport: Unset | CapabilityMarketplaceCustomMcpTransport = UNSET
+    command: Unset | str = UNSET
+    args: Unset | list[str] = UNSET
+
+
+@define
 class CapabilityMarketplaceGitSource(_ExtraModel[Any]):
     url: str
     ref: Unset | str = UNSET
@@ -3385,6 +3450,8 @@ class CapabilityMarketplaceItem(_ExtraModel[Any]):
     mcp_stdio: Unset | CapabilityMarketplaceMcpStdio = UNSET
     git: Unset | CapabilityMarketplaceGitSource = UNSET
     installed_id: Unset | str = UNSET
+    match: Unset | bool = UNSET
+    origin: Unset | CapabilityMarketplaceItemOrigin = UNSET
 
 
 @define
@@ -3394,6 +3461,9 @@ class CapabilityMarketplaceList(_ExtraModel[Any]):
     total: int
     counts: CapabilityMarketplaceCounts
     next_page_token: Unset | str = UNSET
+    custom: Unset | CapabilityMarketplaceCustomMcp = UNSET
+    degraded: Unset | bool = UNSET
+    source: Unset | CapabilityMarketplaceListSource = UNSET
 
 
 @define
@@ -3812,6 +3882,7 @@ class CreateSkillRequest(_ExtraModel[Any]):
     description: Unset | str = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     mode: Unset | CapabilityMode = UNSET
+    content: Unset | str = UNSET
 
 
 @define
@@ -4461,6 +4532,8 @@ class GitPackageSource(_ExtraModel[Any]):
     commit: Unset | str = UNSET
     path: Unset | str = UNSET
     plugin: Unset | str = UNSET
+    skill_id: Unset | str = UNSET
+    name_override: Unset | str = UNSET
     secret_id: Unset | str = UNSET
 
 
@@ -4503,6 +4576,56 @@ class ImagePolicySwitches(_ExtraModel[Any]):
 
 
 @define
+class ImportSkillItemInput(_ExtraModel[Any]):
+    path: str
+    name: str
+    description: Unset | str = UNSET
+
+
+@define
+class ImportSkillItemResult(_ExtraModel[Any]):
+    path: str
+    name: str
+    status: ImportSkillItemResultStatus
+    skill_id: Unset | str = UNSET
+    version_id: Unset | str = UNSET
+    error: Unset | str = UNSET
+
+
+@define
+class ImportSkillsGitSource(_ExtraModel[Any]):
+    url: str
+    commit: str
+    ref: Unset | str = UNSET
+    secret_id: Unset | str = UNSET
+
+
+@define
+class ImportSkillsRequest(_ExtraModel[Any]):
+    scope: ImportSkillsRequestScope
+    source: ImportSkillsGitSource
+    items: list[ImportSkillItemInput]
+    project_id: Unset | str = UNSET
+    mode: Unset | CapabilityMode = UNSET
+    applicable_agents: Unset | list[AgentKind] = UNSET
+
+
+@define
+class ImportSkillsResponse(_ExtraModel[Any]):
+    items: list[ImportSkillItemResult]
+
+
+@define
+class ImportSkillsZipMeta(_ExtraModel[Any]):
+    scope: ImportSkillsZipMetaScope
+    project_id: Unset | str = UNSET
+    mode: Unset | CapabilityMode = UNSET
+    applicable_agents: Unset | list[AgentKind] = UNSET
+    expected_sha256: Unset | str = UNSET
+    items: Unset | list[ImportSkillItemInput] = UNSET
+
+
+@define
 class InstallCapabilityMarketplaceRequest(_ExtraModel[Any]):
     id: str
     scope: Unset | InstallCapabilityMarketplaceRequestScope = UNSET
@@ -4511,6 +4634,7 @@ class InstallCapabilityMarketplaceRequest(_ExtraModel[Any]):
     mode: Unset | InstallCapabilityMarketplaceRequestMode = UNSET
     mcp_transport: Unset | InstallCapabilityMarketplaceRequestMcpTransport = UNSET
     delivery_mode: Unset | InstallCapabilityMarketplaceRequestDeliveryMode = UNSET
+    applicable_agents: Unset | list[AgentKind] = UNSET
     bindings: Unset | list[CapabilityMarketplaceBindingInput] = UNSET
 
 
@@ -6671,6 +6795,8 @@ class PackageSource(_ExtraModel[Any]):
     commit: Unset | str = UNSET
     path: Unset | str = UNSET
     plugin: Unset | str = UNSET
+    skill_id: Unset | str = UNSET
+    name_override: Unset | str = UNSET
 
 
 @define
@@ -6910,6 +7036,44 @@ class PoolGrant(_ExtraModel[Any]):
 @define
 class PoolGrantList(_ExtraModel[Any]):
     items: list[PoolGrant]
+
+
+@define
+class ProbeSkillCandidate(_ExtraModel[Any]):
+    path: str
+    name: str
+    suggested_name: str
+    description: str
+    frontmatter_error: Unset | str = UNSET
+    installed_id: Unset | str = UNSET
+    conflict: Unset | bool = UNSET
+
+
+@define
+class ProbeSkillSourceMeta(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"type_": "type"}
+    type_: ProbeSkillSourceMetaType
+    url: Unset | str = UNSET
+    ref: Unset | str = UNSET
+    commit: Unset | str = UNSET
+    path: Unset | str = UNSET
+    sha256: Unset | str = UNSET
+
+
+@define
+class ProbeSkillSourceRequest(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"input_": "input"}
+    scope: ProbeSkillSourceRequestScope
+    input_: str
+    project_id: Unset | str = UNSET
+    secret_id: Unset | str = UNSET
+
+
+@define
+class ProbeSkillSourceResponse(_ExtraModel[Any]):
+    source: ProbeSkillSourceMeta
+    candidates: list[ProbeSkillCandidate]
+    truncated: bool
 
 
 @define
@@ -8745,9 +8909,14 @@ __all__ = [
     "CapabilityEgressStatus",
     "CapabilityMarketplaceBindingInput",
     "CapabilityMarketplaceCounts",
+    "CapabilityMarketplaceCustomMcp",
+    "CapabilityMarketplaceCustomMcpKind",
+    "CapabilityMarketplaceCustomMcpTransport",
     "CapabilityMarketplaceGitSource",
     "CapabilityMarketplaceItem",
+    "CapabilityMarketplaceItemOrigin",
     "CapabilityMarketplaceList",
+    "CapabilityMarketplaceListSource",
     "CapabilityMarketplaceMcpRemote",
     "CapabilityMarketplaceMcpRemoteTransport",
     "CapabilityMarketplaceMcpStdio",
@@ -8943,6 +9112,15 @@ __all__ = [
     "ImagePolicySwitches",
     "ImagePolicySwitchesBlockedRuntimeAction",
     "ImagePolicySwitchesVerificationMode",
+    "ImportSkillItemInput",
+    "ImportSkillItemResult",
+    "ImportSkillItemResultStatus",
+    "ImportSkillsGitSource",
+    "ImportSkillsRequest",
+    "ImportSkillsRequestScope",
+    "ImportSkillsResponse",
+    "ImportSkillsZipMeta",
+    "ImportSkillsZipMetaScope",
     "InstallCapabilityMarketplaceRequest",
     "InstallCapabilityMarketplaceRequestDeliveryMode",
     "InstallCapabilityMarketplaceRequestMcpTransport",
@@ -9383,6 +9561,13 @@ __all__ = [
     "PluginSecretRef",
     "PoolGrant",
     "PoolGrantList",
+    "ProbeSkillCandidate",
+    "ProbeSkillSourceMeta",
+    "ProbeSkillSourceMetaType",
+    "ProbeSkillSourceRequest",
+    "ProbeSkillSourceRequestScope",
+    "ProbeSkillSourceResponse",
+    "ProbeSkillSourceScope",
     "Project",
     "ProjectImage",
     "ProjectImageList",

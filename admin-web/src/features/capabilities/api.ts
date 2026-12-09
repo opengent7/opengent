@@ -1,4 +1,4 @@
-import { OpenGentApiError } from "@opengent/sdk";
+import { type components, OpenGentApiError } from "@opengent/sdk";
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
@@ -20,7 +20,13 @@ export const capKeys = {
     [...capKeys.all(tenant), "assignments", project ?? ""] as const,
   marketplace: (
     tenant: string,
-    params: { kind?: CapabilityKind; category?: string; q?: string; pageToken?: string },
+    params: {
+      kind?: CapabilityKind;
+      category?: string;
+      q?: string;
+      projectId?: string;
+      pageToken?: string;
+    },
   ) =>
     [
       ...capKeys.all(tenant),
@@ -28,6 +34,7 @@ export const capKeys = {
       params.kind ?? "",
       params.category ?? "",
       params.q ?? "",
+      params.projectId ?? "",
       params.pageToken ?? "",
     ] as const,
 };
@@ -38,6 +45,7 @@ export const marketplaceQuery = (
     kind?: CapabilityKind;
     category?: string;
     q?: string;
+    projectId?: string;
     pageToken?: string;
     pageSize?: number;
   },
@@ -50,6 +58,7 @@ export const marketplaceQuery = (
           kind: params.kind,
           category: params.category || undefined,
           q: params.q || undefined,
+          project_id: params.projectId || undefined,
           page_token: params.pageToken || undefined,
           page_size: params.pageSize ?? 24,
         },
@@ -106,9 +115,95 @@ export type GitSource = {
   commit?: string;
   path?: string;
   plugin?: string;
+  skill_id?: string;
+  name_override?: string;
   secret_id?: string;
 };
 export type PackageInput = { kind: "zip"; file: File } | { kind: "git"; source: GitSource };
+
+export type ProbeSkillResponse = components["schemas"]["ProbeSkillSourceResponse"];
+export type ProbeSkillCandidate = components["schemas"]["ProbeSkillCandidate"];
+export type ImportSkillItemInput = components["schemas"]["ImportSkillItemInput"];
+export type ImportSkillsResponse = components["schemas"]["ImportSkillsResponse"];
+export type ImportSkillsZipMeta = {
+  scope: "tenant" | "project";
+  project_id?: string;
+  mode?: "default" | "optional";
+  applicable_agents?: components["schemas"]["AgentKind"][];
+  expected_sha256?: string;
+  items?: ImportSkillItemInput[];
+};
+
+type RawPostFn = (
+  p: string,
+  init: Record<string, unknown>,
+) => Promise<{ data?: unknown; error?: unknown; response: Response }>;
+
+export async function probeSkillSource(
+  input:
+    | {
+        kind: "git";
+        scope: "tenant" | "project";
+        projectId?: string;
+        source: string;
+        secretId?: string;
+      }
+    | { kind: "zip"; scope: "tenant" | "project"; projectId?: string; file: File },
+): Promise<ProbeSkillResponse> {
+  if (input.kind === "git") {
+    return api.skills.probeSource({
+      body: {
+        scope: input.scope,
+        project_id: input.projectId,
+        input: input.source,
+        secret_id: input.secretId || undefined,
+      },
+    });
+  }
+  const { data, error, response } = await (api.raw.POST as unknown as RawPostFn)("/skills:probe", {
+    params: {
+      query: {
+        scope: input.scope,
+        project_id: input.projectId || undefined,
+      },
+    },
+    body: input.file,
+    bodySerializer: (b: unknown) => b,
+    headers: { "Content-Type": "application/zip" },
+  });
+  if (error !== undefined || !response.ok) {
+    throw await OpenGentApiError.fromResponse(response, error);
+  }
+  return data as ProbeSkillResponse;
+}
+
+export async function batchImportSkills(
+  input:
+    | {
+        kind: "git";
+        body: components["schemas"]["ImportSkillsRequest"];
+      }
+    | {
+        kind: "zip";
+        file: File;
+        meta: ImportSkillsZipMeta;
+      },
+): Promise<ImportSkillsResponse> {
+  if (input.kind === "git") {
+    return api.skills.batchImport({ body: input.body });
+  }
+  const form = new FormData();
+  form.append("file", input.file);
+  form.append("meta", JSON.stringify(input.meta));
+  const { data, error, response } = await (api.raw.POST as unknown as RawPostFn)("/skills:import", {
+    body: form,
+    bodySerializer: (b: unknown) => b,
+  });
+  if (error !== undefined || !response.ok) {
+    throw await OpenGentApiError.fromResponse(response, error);
+  }
+  return data as ImportSkillsResponse;
+}
 
 const VERSION_PATHS = {
   skill: "/skills/{skill}/versions",

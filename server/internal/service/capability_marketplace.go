@@ -6,9 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/capability/magpiemarket"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -43,6 +42,9 @@ type MarketplaceListView struct {
 	MCPCount      int
 	SkillCount    int
 	PluginCount   int
+	Custom        *magpiemarket.CustomMCP
+	Degraded      bool
+	Source        string
 }
 
 type MarketplaceBindingInput struct {
@@ -52,14 +54,15 @@ type MarketplaceBindingInput struct {
 }
 
 type InstallMarketplaceInput struct {
-	ID           string
-	Scope        string
-	ProjectID    string
-	Name         string
-	Mode         string
-	MCPTransport string // remote | stdio
-	DeliveryMode string // direct | gateway
-	Bindings     []MarketplaceBindingInput
+	ID               string
+	Scope            string
+	ProjectID        string
+	Name             string
+	Mode             string
+	MCPTransport     string // remote | stdio
+	DeliveryMode     string // direct | gateway
+	ApplicableAgents *[]string
+	Bindings         []MarketplaceBindingInput
 }
 
 type InstallMarketplaceResult struct {
@@ -108,8 +111,10 @@ func (s *CapabilityService) ListMarketplace(ctx context.Context, in ListMarketpl
 		}
 	}
 
+	var tenantID string
 	installed := map[string]string{} // "<kind>:<name>" -> resource ID
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		tenantID = a.tenantID
 		if in.ProjectID != "" {
 			if err := projectVisible(ctx, q, a.tenantID, in.ProjectID, a.p); err != nil {
 				return err
@@ -151,7 +156,17 @@ func (s *CapabilityService) ListMarketplace(ctx context.Context, in ListMarketpl
 		return MarketplaceListView{}, fmt.Errorf("list capability marketplace: %w", err)
 	}
 
-	all := magpiemarket.Query(kind, in.Category, in.Query)
+	onlineClient := s.onlineMarketplace
+	rateDegraded := false
+	if onlineClient != nil && strings.TrimSpace(in.Query) != "" && !s.allowOnlineMarket(ctx, tenantID) {
+		onlineClient = nil
+		rateDegraded = true
+	}
+	searchRes := magpiemarket.Search(ctx, kind, in.Category, in.Query, onlineClient)
+	if rateDegraded {
+		searchRes.Degraded = true
+	}
+	all := searchRes.Items
 	total := len(all)
 
 	startIdx := 0
@@ -200,6 +215,9 @@ func (s *CapabilityService) ListMarketplace(ctx context.Context, in ListMarketpl
 		MCPCount:      mcpCount,
 		SkillCount:    skillCount,
 		PluginCount:   pluginCount,
+		Custom:        searchRes.Custom,
+		Degraded:      searchRes.Degraded,
+		Source:        searchRes.Source,
 	}, nil
 }
 
@@ -304,7 +322,21 @@ func buildMarketplaceMCPValues(specs []magpiemarket.ParamSpec, bindings []Market
 func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in InstallMarketplaceInput) (InstallMarketplaceResult, error) {
 	item, ok := magpiemarket.Get(in.ID)
 	if !ok {
-		return InstallMarketplaceResult{}, errs.NotFound("marketplace item")
+		if magpiemarket.IsOnlineID(in.ID) {
+			if s.onlineMarketplace == nil {
+				return InstallMarketplaceResult{}, errs.New(errs.CodeInvalidState, "online capability marketplace is disabled on this platform")
+			}
+			resolved, rerr := s.onlineMarketplace.Resolve(ctx, in.ID)
+			if rerr != nil {
+				if errors.Is(rerr, magpiemarket.ErrInvalidOnlineItem) {
+					return InstallMarketplaceResult{}, invalidArgument("id", rerr)
+				}
+				return InstallMarketplaceResult{}, errs.Wrap(errs.CodeUnavailable, "could not resolve online marketplace item", rerr)
+			}
+			item = resolved
+		} else {
+			return InstallMarketplaceResult{}, errs.NotFound("marketplace item")
+		}
 	}
 
 	name := strings.TrimSpace(in.Name)
@@ -319,19 +351,25 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 	if scope == "" {
 		scope = "tenant"
 	}
+	projectID := strings.TrimSpace(in.ProjectID)
 	if scope != "tenant" && scope != "project" {
 		return InstallMarketplaceResult{}, invalidArgument("scope", errors.New("must be tenant or project"))
 	}
-	if scope == "project" && strings.TrimSpace(in.ProjectID) == "" {
+	if scope == "project" && projectID == "" {
 		return InstallMarketplaceResult{}, invalidArgument("project_id", errors.New("project_id is required for project scope"))
 	}
-	if scope == "tenant" && strings.TrimSpace(in.ProjectID) != "" {
+	if scope == "tenant" && projectID != "" {
 		return InstallMarketplaceResult{}, invalidArgument("project_id", errors.New("project_id must be empty for tenant scope"))
 	}
 
 	desc := item.Description
 	if len([]rune(desc)) > 500 {
 		desc = string([]rune(desc)[:499]) + "…"
+	}
+
+	baseAudit := map[string]any{
+		"marketplace_id":     item.ID,
+		"marketplace_origin": item.Origin,
 	}
 
 	var res InstallMarketplaceResult
@@ -372,11 +410,12 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 			}
 			mcpIn := McpInput{
 				Scope:       scope,
-				ProjectID:   strings.TrimSpace(in.ProjectID),
+				ProjectID:   projectID,
 				Name:        name,
 				Kind:        "remote",
 				Mode:        mode,
 				Description: &desc,
+				Agents:      in.ApplicableAgents,
 				Remote: &domain.MCPRemote{
 					URL:          item.MCPRemote.URL,
 					Transport:    item.MCPRemote.Transport,
@@ -385,10 +424,10 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 				},
 			}
 			if deliveryMode == domain.MCPDeliveryGateway {
-				// D-126: gateway-proxied MCP servers must always go through CreateGatewayMcpServer.
-				mcpView, err = s.CreateGatewayMcpServer(ctx, mcpIn)
+				// D-126: gateway-proxied MCP servers must always go through the dedicated gateway creation path.
+				mcpView, err = s.createGatewayMcpServerWithAudit(ctx, mcpIn, "installCapabilityMarketplaceItem", baseAudit)
 			} else {
-				mcpView, err = s.CreateMcpServer(ctx, mcpIn)
+				mcpView, err = s.createDirectMcpServer(ctx, mcpIn, "installCapabilityMarketplaceItem", baseAudit)
 			}
 		} else {
 			if item.MCPStdio == nil {
@@ -401,19 +440,20 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 			if eerr != nil {
 				return InstallMarketplaceResult{}, eerr
 			}
-			mcpView, err = s.CreateMcpServer(ctx, McpInput{
+			mcpView, err = s.createDirectMcpServer(ctx, McpInput{
 				Scope:       scope,
-				ProjectID:   strings.TrimSpace(in.ProjectID),
+				ProjectID:   projectID,
 				Name:        name,
 				Kind:        "stdio",
 				Mode:        mode,
 				Description: &desc,
+				Agents:      in.ApplicableAgents,
 				Stdio: &domain.MCPStdio{
 					Command: item.MCPStdio.Command,
 					Args:    item.MCPStdio.Args,
 					Env:     envs,
 				},
-			})
+			}, "installCapabilityMarketplaceItem", baseAudit)
 		}
 		if err != nil {
 			return InstallMarketplaceResult{}, err
@@ -434,17 +474,18 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 		if mode == "" {
 			mode = domain.ModeDefault
 		}
-		skill, err := s.CreateSkill(ctx, SkillInput{
-			Scope:       scope,
-			ProjectID:   strings.TrimSpace(in.ProjectID),
-			Name:        name,
-			Mode:        mode,
-			Description: &desc,
-		})
-		if err != nil {
+		// 事务外拉取前先校验作用域写权限，避免未授权成员触发出网克隆。
+		var tenantID string
+		if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+			tenantID = a.tenantID
+			return newEntryChecks(ctx, q, a, scope, projectID, name, desc)
+		}); err != nil {
 			return InstallMarketplaceResult{}, err
 		}
-		ver, err := s.CreateSkillVersion(ctx, skill.ID, PackageInput{
+		if err := s.allowSkillProbe(ctx, tenantID); err != nil {
+			return InstallMarketplaceResult{}, err
+		}
+		files, src, commit, err := s.loadPackage(ctx, PackageInput{
 			Git: &GitPackageInput{
 				URL:     item.Git.URL,
 				Ref:     item.Git.Ref,
@@ -452,14 +493,32 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 				Path:    item.Git.Path,
 				SkillID: item.SkillID,
 			},
-		})
+		}, "", "", "SKILL.md")
 		if err != nil {
-			// Roll back newly-created Skill shell with a detached timeout context so client disconnects don't leave orphans.
-			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			if delErr := s.DeleteSkill(rbCtx, skill.ID); delErr != nil && s.logger != nil {
-				s.logger.WarnContext(rbCtx, "rollback failed marketplace skill install", "skill_id", skill.ID, "error", delErr)
+			return InstallMarketplaceResult{}, err
+		}
+		if !files.Has("SKILL.md") {
+			return InstallMarketplaceResult{}, invalidArgument("package", errors.New("SKILL.md must be at the root of the package"))
+		}
+		fm := capability.ParseSkillFrontmatter(files["SKILL.md"].Data)
+		if fm.Description != "" && strings.HasPrefix(desc, "Skill from github.com/") {
+			desc = fm.Description
+			if len([]rune(desc)) > 500 {
+				desc = string([]rune(desc)[:499]) + "…"
 			}
+		}
+		if fm.Error != "" || fm.Name != name {
+			src.NameOverride = name
+		}
+		skill, ver, err := s.createSkillWithPackage(ctx, SkillInput{
+			Scope:       scope,
+			ProjectID:   projectID,
+			Name:        name,
+			Mode:        mode,
+			Description: &desc,
+			Agents:      in.ApplicableAgents,
+		}, files, src, commit, "installCapabilityMarketplaceItem", baseAudit)
+		if err != nil {
 			return InstallMarketplaceResult{}, err
 		}
 		res = InstallMarketplaceResult{
@@ -481,16 +540,13 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 		if mode == "" {
 			mode = domain.ModeOptional
 		}
-		plugin, err := s.CreateAgentPlugin(ctx, PluginInput{
+		// 单事务原子创建插件、待审首个版本与审计记录，绝不自动审批。
+		plugin, ver, err := s.createAgentPluginWithPackage(ctx, PluginInput{
 			Name:        name,
 			Agent:       "claude-code",
 			Mode:        mode,
 			Description: &desc,
-		})
-		if err != nil {
-			return InstallMarketplaceResult{}, err
-		}
-		ver, err := s.CreateAgentPluginVersion(ctx, plugin.ID, PackageInput{
+		}, PackageInput{
 			Git: &GitPackageInput{
 				URL:    item.Git.URL,
 				Ref:    item.Git.Ref,
@@ -498,17 +554,10 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 				Path:   item.Git.Path,
 				Plugin: item.Git.Plugin,
 			},
-		})
+		}, "installCapabilityMarketplaceItem", baseAudit)
 		if err != nil {
-			// Roll back newly-created Plugin shell with a detached timeout context so client disconnects don't leave orphans.
-			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			if delErr := s.DeleteAgentPlugin(rbCtx, plugin.ID); delErr != nil && s.logger != nil {
-				s.logger.WarnContext(rbCtx, "rollback failed marketplace plugin install", "plugin_id", plugin.ID, "error", delErr)
-			}
 			return InstallMarketplaceResult{}, err
 		}
-		// Never auto-approve plugins; tenant admin must explicitly review and approve.
 		res = InstallMarketplaceResult{
 			Kind:             magpiemarket.KindPlugin,
 			ResourceID:       plugin.ID,
@@ -520,29 +569,6 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 
 	default:
 		return InstallMarketplaceResult{}, errs.NotFound("marketplace item")
-	}
-
-	// Audit the marketplace install provenance (metadata only, zero secret values).
-	if err := s.withAccess(ctx, func(q *sqlc.Queries, _ capAccess) error {
-		if s.audit == nil {
-			return nil
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action:       "installCapabilityMarketplaceItem",
-			ResourceType: res.Kind,
-			ResourceID:   res.ResourceID,
-			Params: map[string]any{
-				"marketplace_id": item.ID,
-				"kind":           res.Kind,
-				"name":           res.Name,
-				"scope":          scope,
-				"project_id":     strings.TrimSpace(in.ProjectID),
-				"status":         res.Status,
-				"version_id":     res.VersionID,
-			},
-		})
-	}); err != nil {
-		return InstallMarketplaceResult{}, fmt.Errorf("audit marketplace install: %w", err)
 	}
 
 	return res, nil

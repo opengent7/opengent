@@ -10,11 +10,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
-	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -54,9 +52,7 @@ type MCPProxyRequestPage = Page[MCPProxyRequestView]
 
 func (s *CapabilityService) allowMCPTest(ctx context.Context, tenantID string) error {
 	if s.mcpTestLimiter == nil {
-		s.mcpTestLimitOnce.Do(func() {
-			s.mcpTestLimiter = memoryProbeLimiter{mem: ratelimit.NewMemory(probeRateLimitPerMinute, time.Minute, clock.Real{})}
-		})
+		return nil
 	}
 	ok, retry, err := s.mcpTestLimiter.AllowN(ctx, tenantID, 1)
 	if err != nil {

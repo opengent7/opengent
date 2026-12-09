@@ -2,11 +2,17 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BlocksIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { Badge } from "~/components/ui/badge";
+import { useCan } from "~/features/access/useCan";
 import { assignmentsQuery } from "~/features/capabilities/api";
+import {
+  CapabilityDiscoverSection,
+  type CustomMcpPrefill,
+} from "~/features/capabilities/components/CapabilityDiscoverSection";
 import { McpTable, SkillsTable } from "~/features/capabilities/components/CapabilityTables";
 import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
 
@@ -18,6 +24,10 @@ type ProjectCapabilitiesTabProps = {
 
 export function ProjectCapabilitiesTab({ tenant, project }: ProjectCapabilitiesTabProps) {
   const { t } = useTranslation(["capabilities", "common"]);
+  const admin = useCan("capabilities.view");
+  const managesProject = useCan("project.manage", { projectId: project.id });
+  const canManageProject = admin || managesProject;
+  const [customMcp, setCustomMcp] = useState<CustomMcpPrefill | null>(null);
   const query = useQuery(assignmentsQuery(tenant, project.id));
   const rows = query.data?.items.filter((a) => a.scope === "tenant");
   const columns: ColumnDef<Assignment>[] = [
@@ -79,13 +89,31 @@ export function ProjectCapabilitiesTab({ tenant, project }: ProjectCapabilitiesT
           empty={{ icon: BlocksIcon, title: t("capabilities:project.noShared") }}
         />
       </section>
-      <section className="flex flex-col gap-2">
+      <section className="flex flex-col gap-4">
         <h2 className="text-base font-semibold">{t("capabilities:project.ownSkills")}</h2>
         <SkillsTable tenant={tenant} projectId={project.id} />
+        <CapabilityDiscoverSection
+          tenant={tenant}
+          projectId={project.id}
+          kind="skill"
+          canInstall={canManageProject}
+        />
       </section>
-      <section className="flex flex-col gap-2">
+      <section className="flex flex-col gap-4">
         <h2 className="text-base font-semibold">{t("capabilities:project.ownMcp")}</h2>
-        <McpTable tenant={tenant} projectId={project.id} />
+        <McpTable
+          tenant={tenant}
+          projectId={project.id}
+          prefill={customMcp}
+          onClearPrefill={() => setCustomMcp(null)}
+        />
+        <CapabilityDiscoverSection
+          tenant={tenant}
+          projectId={project.id}
+          kind="mcp"
+          canInstall={canManageProject}
+          onAddCustomMcp={setCustomMcp}
+        />
       </section>
     </div>
   );

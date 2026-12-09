@@ -6414,10 +6414,64 @@ export interface paths {
     /**
      * 新建Skill
      * @description `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
-     *     （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+     *     （`default` 默认启用 / `optional` 可选），缺省为 `default`。若同时提供 `content`（不超过 512 KiB），服务端会在同一事务内自动生成带 YAML frontmatter
+     *     的 `SKILL.md` 并发布首个版本；省略 `content` 时创建空壳，需随后调用 `createSkillVersion` 上传内容后才会下发。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
      */
     post: operations["createSkill"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/skills:probe": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 探测 Skill 来源（Git/URL 或 zip 包）
+     * @description 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
+     *     或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
+     *     权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
+     */
+    post: operations["probeSkillSource"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/skills:import": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 批量导入 Skill（Git 固定提交或 zip 包）
+     * @description 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
+     *     - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
+     *     - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
+     *     当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+     */
+    post: operations["batchImportSkills"];
     delete?: never;
     options?: never;
     head?: never;
@@ -7000,8 +7054,9 @@ export interface paths {
     };
     /**
      * 浏览内置 Magpie 能力市场（MCP / Skill / 插件）
-     * @description 浏览随 OpenGent 离线内置的 Magpie 市场目录（MCP 服务器、Agent Skill 与 Claude Code 插件），
-     *     支持按类型（`kind`）、分类（`category`）与关键词（`q`）筛选及游标分页，并标注当前租户/项目是否已安装同名能力。
+     * @description 浏览随 OpenGent 离线内置与在线聚合（`capabilities.online_marketplace` 默认开启，离线环境可关闭）的 Magpie 市场目录
+     *     （MCP 服务器、Agent Skill 与 Claude Code 插件），支持按类型（`kind`）、分类（`category`）、关键词或地址（`q`）筛选及游标分页，
+     *     并标注当前租户/项目是否已安装同名能力；当 `q` 为地址且无精确命中时返回 `custom` 预填建议。
      */
     get: operations["listCapabilityMarketplace"];
     put?: never;
@@ -7026,10 +7081,11 @@ export interface paths {
     put?: never;
     /**
      * 一键安装市场条目（MCP / Skill / 插件）
-     * @description 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+     * @description 按市场条目 `id` 一键创建并导入到当前租户或项目能力库（支持指定 `applicable_agents`）：
      *     - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
-     *     - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
-     *     - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+     *     - Skill 先在事务外从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包校验，再在同一事务内原子创建 Skill、首个版本、下发模式与审计记录，失败不会留下空壳。
+     *     - Agent 插件先拉取并解析 `plugin.json`，再在同一事务内原子创建插件与待审版本（`pending_review`），绝不自动审批。
+     *     - 平台开启在线市场开关时支持安装 `sk:` / `reg:` 在线检索条目，全部由服务端按白名单域名与 SSRF 防护回源解析，绝不采信客户端传入的任意 URL/命令。
      */
     post: operations["installCapabilityMarketplaceItem"];
     delete?: never;
@@ -15745,7 +15801,7 @@ export interface components {
      */
     CapabilityMode: "default" | "optional";
     /** @enum {string} */
-    AgentKind: "claude-code" | "codex" | "opencode" | "cursor";
+    AgentKind: "claude-code" | "codex" | "opencode" | "pi" | "antigravity" | "qwen-code" | "cursor";
     Skill: {
       id: string;
       /** @enum {string} */
@@ -15780,6 +15836,81 @@ export interface components {
       description?: string;
       applicable_agents?: components["schemas"]["AgentKind"][];
       mode?: components["schemas"]["CapabilityMode"];
+      /** @description 可选的 SKILL.md 正文 Markdown（不超过 512 KiB）；提供时自动生成带 YAML frontmatter 的 SKILL.md 并在同事务内发布首个版本。 */
+      content?: string;
+    };
+    ProbeSkillSourceRequest: {
+      /** @enum {string} */
+      scope: "tenant" | "project";
+      project_id?: string;
+      /** @description GitHub/GitLab 仓库或子目录链接、`owner/repo`、HTTPS Git 地址或 `npx skills add` 命令。 */
+      input: string;
+      /** @description 私有仓库的访问令牌（平台密钥） */
+      secret_id?: string;
+    };
+    ProbeSkillSourceMeta: {
+      /** @enum {string} */
+      type: "git" | "zip";
+      url?: string;
+      ref?: string;
+      commit?: string;
+      path?: string;
+      sha256?: string;
+    };
+    ProbeSkillCandidate: {
+      path: string;
+      name: string;
+      suggested_name: string;
+      description: string;
+      frontmatter_error?: string;
+      installed_id?: string;
+      conflict?: boolean;
+    };
+    ProbeSkillSourceResponse: {
+      source: components["schemas"]["ProbeSkillSourceMeta"];
+      candidates: components["schemas"]["ProbeSkillCandidate"][];
+      truncated: boolean;
+    };
+    ImportSkillsGitSource: {
+      url: string;
+      ref?: string;
+      commit: string;
+      secret_id?: string;
+    };
+    ImportSkillItemInput: {
+      path: string;
+      name: string;
+      description?: string;
+    };
+    ImportSkillsRequest: {
+      /** @enum {string} */
+      scope: "tenant" | "project";
+      project_id?: string;
+      mode?: components["schemas"]["CapabilityMode"];
+      applicable_agents?: components["schemas"]["AgentKind"][];
+      source: components["schemas"]["ImportSkillsGitSource"];
+      items: components["schemas"]["ImportSkillItemInput"][];
+    };
+    ImportSkillsZipMeta: {
+      /** @enum {string} */
+      scope: "tenant" | "project";
+      project_id?: string;
+      mode?: components["schemas"]["CapabilityMode"];
+      applicable_agents?: components["schemas"]["AgentKind"][];
+      expected_sha256?: string;
+      items?: components["schemas"]["ImportSkillItemInput"][];
+    };
+    ImportSkillItemResult: {
+      path: string;
+      name: string;
+      /** @enum {string} */
+      status: "created" | "exists" | "failed";
+      skill_id?: string;
+      version_id?: string;
+      error?: string;
+    };
+    ImportSkillsResponse: {
+      items: components["schemas"]["ImportSkillItemResult"][];
     };
     UpdateSkillRequest: {
       description?: string;
@@ -15795,6 +15926,8 @@ export interface components {
       commit?: string;
       path?: string;
       plugin?: string;
+      skill_id?: string;
+      name_override?: string;
     };
     GitPackageSource: {
       /** @description HTTPS 仓库地址 */
@@ -15807,6 +15940,10 @@ export interface components {
       path?: string;
       /** @description 只用于 Agent 插件：从仓库的插件市场清单（`.claude-plugin/marketplace.json` 或 `.agents/plugins/marketplace.json`）中按名称选择插件，相当于 `install <plugin>@<marketplace>`；与 `path` 二选一 */
       plugin?: string;
+      /** @description 只用于 Skill：按 SKILL.md frontmatter 名称或目录名在仓库内定位单个 Skill；与 `path` 二选一 */
+      skill_id?: string;
+      /** @description 只用于 Skill：若提供，则在落盘打包时将 SKILL.md frontmatter 的 name 同步改写为该值 */
+      name_override?: string;
       /** @description 私有仓库的访问令牌（平台密钥） */
       secret_id?: string;
     };
@@ -16181,6 +16318,23 @@ export interface components {
       git?: components["schemas"]["CapabilityMarketplaceGitSource"];
       installed: boolean;
       installed_id?: string;
+      /** @description 按地址搜索时是否精确命中该条目的仓库/端点/包地址。 */
+      match?: boolean;
+      /**
+       * @description 条目来源（内置快照或在线检索）。
+       * @enum {string}
+       */
+      origin?: "bundled" | "online";
+    };
+    CapabilityMarketplaceCustomMcp: {
+      name: string;
+      /** @enum {string} */
+      kind: "stdio" | "remote";
+      url?: string;
+      /** @enum {string} */
+      transport?: "streamable_http" | "sse";
+      command?: string;
+      args?: string[];
     };
     CapabilityMarketplaceCounts: {
       mcp: number;
@@ -16193,6 +16347,14 @@ export interface components {
       categories: string[];
       total: number;
       counts: components["schemas"]["CapabilityMarketplaceCounts"];
+      custom?: components["schemas"]["CapabilityMarketplaceCustomMcp"];
+      /** @description 在线市场开启但上游查询失败并降级为离线快照时为 true。 */
+      degraded?: boolean;
+      /**
+       * @description 本次列表实际命中的目录来源。
+       * @enum {string}
+       */
+      source?: "offline" | "online" | "hybrid";
     };
     CapabilityMarketplaceBindingInput: {
       name: string;
@@ -16211,6 +16373,7 @@ export interface components {
       mcp_transport?: "remote" | "stdio";
       /** @enum {string} */
       delivery_mode?: "direct" | "gateway";
+      applicable_agents?: components["schemas"]["AgentKind"][];
       bindings?: components["schemas"]["CapabilityMarketplaceBindingInput"][];
     };
     InstallCapabilityMarketplaceResponse: {
@@ -31315,6 +31478,8 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
       cookie?: never;
@@ -31890,6 +32055,151 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      413: components["responses"]["Error"];
+    };
+  };
+  probeSkillSource: {
+    parameters: {
+      query?: {
+        /** @description 仅在以 `application/zip` 上传时使用，指定探测作用域（`tenant` 或 `project`）。 */
+        scope?: "tenant" | "project";
+        /** @description 仅在以 `application/zip` 且 `scope=project` 上传时使用，指定目标项目 ID。 */
+        project_id?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "scope": "tenant",
+         *       "input": "anthropics/skills"
+         *     }
+         */
+        "application/json": components["schemas"]["ProbeSkillSourceRequest"];
+        "application/zip": string;
+      };
+    };
+    responses: {
+      /** @description 探测结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "source": {
+           *         "type": "git",
+           *         "url": "https://github.com/anthropics/skills.git",
+           *         "commit": "1f0c3a8e9b7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b"
+           *       },
+           *       "candidates": [
+           *         {
+           *           "path": "skills/frontend-design",
+           *           "name": "frontend-design",
+           *           "suggested_name": "frontend-design",
+           *           "description": "Create distinctive frontend interfaces."
+           *         }
+           *       ],
+           *       "truncated": false
+           *     }
+           */
+          "application/json": components["schemas"]["ProbeSkillSourceResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      413: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  batchImportSkills: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "scope": "tenant",
+         *       "mode": "default",
+         *       "applicable_agents": [
+         *         "claude-code",
+         *         "codex"
+         *       ],
+         *       "source": {
+         *         "url": "https://github.com/anthropics/skills.git",
+         *         "commit": "1f0c3a8e9b7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b"
+         *       },
+         *       "items": [
+         *         {
+         *           "path": "skills/frontend-design",
+         *           "name": "frontend-design"
+         *         }
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["ImportSkillsRequest"];
+        "multipart/form-data": {
+          /**
+           * Format: binary
+           * @description Skill zip 压缩包（不超过 10 MB）
+           */
+          file: string;
+          /** @description JSON 编码的 ImportSkillsZipMeta */
+          meta: string;
+        };
+      };
+    };
+    responses: {
+      /** @description 逐项导入结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "path": "skills/frontend-design",
+           *           "name": "frontend-design",
+           *           "status": "created",
+           *           "skill_id": "skl_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "version_id": "skv_01j9z3k6x8q2w5e7r9t1y3u5i7"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ImportSkillsResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      413: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   getSkill: {

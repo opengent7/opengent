@@ -10,14 +10,19 @@ test.describe("skills, MCP and plugins", () => {
     await page.goto("./t/acme/capabilities");
     await page.getByRole("button", { name: "新建 Skill" }).first().click();
     const dialog = page.getByRole("dialog");
+    await dialog.getByRole("tab", { name: "手动新建" }).click();
     await dialog.getByLabel("名称").fill("code-review");
     await dialog.getByRole("checkbox", { name: "Claude Code" }).click();
     await dialog.getByRole("button", { name: "保存" }).click();
 
-    await expect(dialog.getByText("上传 code-review 的新版本")).toBeVisible();
-    await dialog.getByLabel("选择 zip 文件").setInputFiles(ZIP);
-    await dialog.getByRole("button", { name: "上传", exact: true }).click();
     await expect(page.getByRole("row", { name: /code-review/ }).getByText("v1")).toBeVisible();
+    await page.getByLabel("code-review 的操作").click();
+    await page.getByRole("menuitem", { name: "上传新版本" }).click();
+    const versionDialog = page.getByRole("dialog");
+    await expect(versionDialog.getByText("上传 code-review 的新版本")).toBeVisible();
+    await versionDialog.getByLabel("选择 zip 文件").setInputFiles(ZIP);
+    await versionDialog.getByRole("button", { name: "上传", exact: true }).click();
+    await expect(page.getByRole("row", { name: /code-review/ }).getByText("v2")).toBeVisible();
     expect(state.uploads[0]).toMatchObject({
       path: "/skills/skl_code-review/versions",
       contentType: "application/zip",

@@ -1,10 +1,12 @@
 package magpiemarket
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -22,6 +24,13 @@ const (
 	KindMCP    = "mcp"
 	KindSkill  = "skill"
 	KindPlugin = "plugin"
+
+	OriginBundled = "bundled"
+	OriginOnline  = "online"
+
+	SourceOffline = "offline"
+	SourceOnline  = "online"
+	SourceHybrid  = "hybrid"
 )
 
 // ParamSpec describes a required or optional env var / header for an MCP server.
@@ -77,11 +86,15 @@ type Item struct {
 	MCPStdio      *MCPStdioSpec  `json:"mcp_stdio,omitempty"`
 	Git           *GitSpec       `json:"git,omitempty"`
 	SkillID       string         `json:"skill_id,omitempty"`
+	Match         bool           `json:"match,omitempty"`
+	Origin        string         `json:"origin,omitempty"` // bundled | online
+	addrs         []string
 	searchBlob    string
 }
 
 type rawServer struct {
 	Name        string `json:"name"`
+	Version     string `json:"version"`
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	WebsiteURL  string `json:"websiteUrl"`
@@ -219,170 +232,226 @@ func buildCatalog() *catalog {
 	return c
 }
 
+func normalizeRawServer(s rawServer, idPrefix, origin string) (Item, bool) {
+	name := strings.TrimSpace(s.Name)
+	if name == "" {
+		return Item{}, false
+	}
+	var remoteSpec *MCPRemoteSpec
+	for _, r := range s.Remotes {
+		u := strings.TrimSpace(r.URL)
+		if !strings.HasPrefix(u, "https://") || strings.Contains(u, "{") || strings.Contains(u, "#") || len(u) > 512 {
+			continue
+		}
+		transport := "streamable_http"
+		if strings.EqualFold(r.Type, "sse") {
+			transport = "sse"
+		}
+		var headers []ParamSpec
+		seenH := map[string]bool{}
+		for _, h := range r.Headers {
+			hn := strings.TrimSpace(h.Name)
+			if !validHeaderRE.MatchString(hn) || seenH[strings.ToLower(hn)] {
+				continue
+			}
+			seenH[strings.ToLower(hn)] = true
+			prefix := ""
+			defVal := strings.TrimSpace(h.Default)
+			if m := headerPrefixRE.FindStringSubmatch(strings.TrimSpace(h.Value)); len(m) == 2 {
+				prefix = m[1]
+			} else if v := strings.TrimSpace(h.Value); v != "" && !placeholderRE.MatchString(v) && defVal == "" {
+				defVal = v
+			}
+			isSecret := h.IsSecret || strings.EqualFold(hn, "authorization") || strings.Contains(strings.ToLower(hn), "key") || strings.Contains(strings.ToLower(hn), "token")
+			if isSecret {
+				defVal = ""
+			}
+			headers = append(headers, ParamSpec{
+				Name:        hn,
+				Description: truncateText(h.Description, 240),
+				Required:    h.IsRequired,
+				Secret:      isSecret,
+				Prefix:      prefix,
+				Default:     defVal,
+			})
+		}
+		remoteSpec = &MCPRemoteSpec{URL: u, Transport: transport, Headers: headers}
+		break
+	}
+
+	var stdioSpec *MCPStdioSpec
+	for _, p := range s.Packages {
+		rt := strings.ToLower(strings.TrimSpace(p.RegistryType))
+		pkg := strings.TrimSpace(p.Identifier)
+		if pkg == "" || (rt != "npm" && rt != "pypi") {
+			continue
+		}
+		if p.Transport.Type != "" && !strings.EqualFold(p.Transport.Type, "stdio") {
+			continue
+		}
+		var cmd string
+		var args []string
+		if rt == "npm" {
+			cmd = "npx"
+			args = append(args, "-y", pkg)
+		} else {
+			cmd = "uvx"
+			args = append(args, pkg)
+		}
+		argsValid := true
+		for _, a := range p.PackageArguments {
+			v := strings.TrimSpace(a.Value)
+			if v == "" {
+				v = strings.TrimSpace(a.Default)
+			}
+			if placeholderRE.MatchString(v) {
+				v = ""
+			}
+			if v == "" {
+				if a.IsRequired {
+					argsValid = false
+					break
+				}
+				continue
+			}
+			if a.Type == "named" && strings.TrimSpace(a.Name) != "" {
+				args = append(args, strings.TrimSpace(a.Name), v)
+			} else {
+				args = append(args, v)
+			}
+		}
+		if !argsValid {
+			continue
+		}
+		var envs []ParamSpec
+		seenE := map[string]bool{}
+		for _, e := range p.EnvironmentVariables {
+			en := strings.TrimSpace(e.Name)
+			if !validEnvNameRE.MatchString(en) || seenE[strings.ToUpper(en)] {
+				continue
+			}
+			seenE[strings.ToUpper(en)] = true
+			defVal := strings.TrimSpace(e.Default)
+			if v := strings.TrimSpace(e.Value); v != "" && !placeholderRE.MatchString(v) && defVal == "" {
+				defVal = v
+			}
+			isSecret := e.IsSecret || strings.Contains(strings.ToUpper(en), "KEY") || strings.Contains(strings.ToUpper(en), "TOKEN") || strings.Contains(strings.ToUpper(en), "SECRET")
+			if isSecret {
+				defVal = ""
+			}
+			envs = append(envs, ParamSpec{
+				Name:        en,
+				Description: truncateText(e.Description, 240),
+				Required:    e.IsRequired,
+				Secret:      isSecret,
+				Default:     defVal,
+			})
+		}
+		stdioSpec = &MCPStdioSpec{
+			RegistryType: rt,
+			Package:      pkg,
+			Command:      cmd,
+			Args:         args,
+			Env:          envs,
+		}
+		break
+	}
+
+	if remoteSpec == nil && stdioSpec == nil {
+		return Item{}, false
+	}
+	title := strings.TrimSpace(s.Title)
+	if title == "" {
+		title = SlugifyName(name)
+	}
+	id := idPrefix + name
+	if idPrefix == "reg:" && strings.TrimSpace(s.Version) != "" {
+		id += "@" + strings.TrimSpace(s.Version)
+	}
+	category := "stdio"
+	if remoteSpec != nil && stdioSpec != nil {
+		category = "remote+stdio"
+	} else if remoteSpec != nil {
+		category = "remote"
+	}
+	var addrInputs []string
+	if remoteSpec != nil {
+		addrInputs = append(addrInputs, remoteSpec.URL)
+	}
+	if stdioSpec != nil {
+		addrInputs = append(addrInputs, stdioSpec.Package)
+	}
+	addrInputs = append(addrInputs, s.Repository.URL, s.WebsiteURL)
+	item := Item{
+		ID:            id,
+		Kind:          KindMCP,
+		SuggestedName: SlugifyName(name),
+		Title:         title,
+		Description:   truncateText(s.Description, 480),
+		Category:      category,
+		HomepageURL:   strings.TrimSpace(s.WebsiteURL),
+		RepositoryURL: strings.TrimSpace(s.Repository.URL),
+		Stars:         s.Stars,
+		MCPRemote:     remoteSpec,
+		MCPStdio:      stdioSpec,
+		Origin:        origin,
+		addrs:         addrsOf(addrInputs...),
+	}
+	item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + item.Description + " " + item.RepositoryURL)
+	return item, true
+}
+
 func loadServers(c *catalog) {
 	var raw []rawServer
 	if err := json.Unmarshal(bundledServersJSON, &raw); err != nil {
 		return
 	}
 	for _, s := range raw {
-		name := strings.TrimSpace(s.Name)
-		if name == "" {
+		item, ok := normalizeRawServer(s, KindMCP+":", OriginBundled)
+		if !ok {
 			continue
 		}
-		var remoteSpec *MCPRemoteSpec
-		for _, r := range s.Remotes {
-			u := strings.TrimSpace(r.URL)
-			if !strings.HasPrefix(u, "https://") || strings.Contains(u, "{") || strings.Contains(u, "#") || len(u) > 512 {
-				continue
-			}
-			transport := "streamable_http"
-			if strings.EqualFold(r.Type, "sse") {
-				transport = "sse"
-			}
-			var headers []ParamSpec
-			seenH := map[string]bool{}
-			for _, h := range r.Headers {
-				hn := strings.TrimSpace(h.Name)
-				if !validHeaderRE.MatchString(hn) || seenH[strings.ToLower(hn)] {
-					continue
-				}
-				seenH[strings.ToLower(hn)] = true
-				prefix := ""
-				defVal := strings.TrimSpace(h.Default)
-				if m := headerPrefixRE.FindStringSubmatch(strings.TrimSpace(h.Value)); len(m) == 2 {
-					prefix = m[1]
-				} else if v := strings.TrimSpace(h.Value); v != "" && !placeholderRE.MatchString(v) && defVal == "" {
-					defVal = v
-				}
-				isSecret := h.IsSecret || strings.EqualFold(hn, "authorization") || strings.Contains(strings.ToLower(hn), "key") || strings.Contains(strings.ToLower(hn), "token")
-				if isSecret {
-					defVal = ""
-				}
-				headers = append(headers, ParamSpec{
-					Name:        hn,
-					Description: truncateText(h.Description, 240),
-					Required:    h.IsRequired,
-					Secret:      isSecret,
-					Prefix:      prefix,
-					Default:     defVal,
-				})
-			}
-			remoteSpec = &MCPRemoteSpec{URL: u, Transport: transport, Headers: headers}
-			break
-		}
-
-		var stdioSpec *MCPStdioSpec
-		for _, p := range s.Packages {
-			rt := strings.ToLower(strings.TrimSpace(p.RegistryType))
-			pkg := strings.TrimSpace(p.Identifier)
-			if pkg == "" || (rt != "npm" && rt != "pypi") {
-				continue
-			}
-			if p.Transport.Type != "" && !strings.EqualFold(p.Transport.Type, "stdio") {
-				continue
-			}
-			var cmd string
-			var args []string
-			if rt == "npm" {
-				cmd = "npx"
-				args = append(args, "-y", pkg)
-			} else {
-				cmd = "uvx"
-				args = append(args, pkg)
-			}
-			argsValid := true
-			for _, a := range p.PackageArguments {
-				v := strings.TrimSpace(a.Value)
-				if v == "" {
-					v = strings.TrimSpace(a.Default)
-				}
-				if placeholderRE.MatchString(v) {
-					v = ""
-				}
-				if v == "" {
-					if a.IsRequired {
-						argsValid = false
-						break
-					}
-					continue
-				}
-				if a.Type == "named" && strings.TrimSpace(a.Name) != "" {
-					args = append(args, strings.TrimSpace(a.Name), v)
-				} else {
-					args = append(args, v)
-				}
-			}
-			if !argsValid {
-				continue
-			}
-			var envs []ParamSpec
-			seenE := map[string]bool{}
-			for _, e := range p.EnvironmentVariables {
-				en := strings.TrimSpace(e.Name)
-				if !validEnvNameRE.MatchString(en) || seenE[strings.ToUpper(en)] {
-					continue
-				}
-				seenE[strings.ToUpper(en)] = true
-				defVal := strings.TrimSpace(e.Default)
-				if v := strings.TrimSpace(e.Value); v != "" && !placeholderRE.MatchString(v) && defVal == "" {
-					defVal = v
-				}
-				isSecret := e.IsSecret || strings.Contains(strings.ToUpper(en), "KEY") || strings.Contains(strings.ToUpper(en), "TOKEN") || strings.Contains(strings.ToUpper(en), "SECRET")
-				if isSecret {
-					defVal = ""
-				}
-				envs = append(envs, ParamSpec{
-					Name:        en,
-					Description: truncateText(e.Description, 240),
-					Required:    e.IsRequired,
-					Secret:      isSecret,
-					Default:     defVal,
-				})
-			}
-			stdioSpec = &MCPStdioSpec{
-				RegistryType: rt,
-				Package:      pkg,
-				Command:      cmd,
-				Args:         args,
-				Env:          envs,
-			}
-			break
-		}
-
-		if remoteSpec == nil && stdioSpec == nil {
+		if _, dup := c.byID[item.ID]; dup {
 			continue
 		}
-		title := strings.TrimSpace(s.Title)
-		if title == "" {
-			title = SlugifyName(name)
-		}
-		id := KindMCP + ":" + name
-		if _, dup := c.byID[id]; dup {
-			continue
-		}
-		category := "stdio"
-		if remoteSpec != nil && stdioSpec != nil {
-			category = "remote+stdio"
-		} else if remoteSpec != nil {
-			category = "remote"
-		}
-		item := Item{
-			ID:            id,
-			Kind:          KindMCP,
-			SuggestedName: SlugifyName(name),
-			Title:         title,
-			Description:   truncateText(s.Description, 480),
-			Category:      category,
-			HomepageURL:   strings.TrimSpace(s.WebsiteURL),
-			RepositoryURL: strings.TrimSpace(s.Repository.URL),
-			Stars:         s.Stars,
-			MCPRemote:     remoteSpec,
-			MCPStdio:      stdioSpec,
-		}
-		item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + item.Description + " " + item.RepositoryURL)
 		c.byKind[KindMCP] = append(c.byKind[KindMCP], item)
-		c.byID[id] = item
+		c.byID[item.ID] = item
 	}
+}
+
+func normalizeRawSkill(s rawSkill, idPrefix, origin string) (Item, bool) {
+	repo := strings.TrimSpace(s.Source)
+	skillID := strings.TrimSpace(s.SkillID)
+	if !githubRepoRefRE.MatchString(repo) || skillID == "" {
+		return Item{}, false
+	}
+	title := strings.TrimSpace(s.Name)
+	if title == "" {
+		title = skillID
+	}
+	id := idPrefix + repo + "/" + skillID
+	author, _, _ := strings.Cut(repo, "/")
+	repoURL := "https://github.com/" + repo + ".git"
+	item := Item{
+		ID:            id,
+		Kind:          KindSkill,
+		SuggestedName: SlugifyName(skillID),
+		Title:         title,
+		Description:   "Skill from github.com/" + repo + " (" + skillID + ")",
+		Author:        author,
+		Category:      "community",
+		HomepageURL:   "https://github.com/" + repo,
+		RepositoryURL: "https://github.com/" + repo,
+		Installs:      s.Installs,
+		SkillID:       skillID,
+		Origin:        origin,
+		Git: &GitSpec{
+			URL:  repoURL,
+			Repo: repo,
+		},
+	}
+	item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + repo)
+	return item, true
 }
 
 func loadSkills(c *catalog) {
@@ -391,41 +460,15 @@ func loadSkills(c *catalog) {
 		return
 	}
 	for _, s := range raw {
-		repo := strings.TrimSpace(s.Source)
-		skillID := strings.TrimSpace(s.SkillID)
-		if !githubRepoRefRE.MatchString(repo) || skillID == "" {
+		item, ok := normalizeRawSkill(s, KindSkill+":", OriginBundled)
+		if !ok {
 			continue
 		}
-		title := strings.TrimSpace(s.Name)
-		if title == "" {
-			title = skillID
-		}
-		id := KindSkill + ":" + repo + "/" + skillID
-		if _, dup := c.byID[id]; dup {
+		if _, dup := c.byID[item.ID]; dup {
 			continue
 		}
-		author, _, _ := strings.Cut(repo, "/")
-		repoURL := "https://github.com/" + repo + ".git"
-		item := Item{
-			ID:            id,
-			Kind:          KindSkill,
-			SuggestedName: SlugifyName(skillID),
-			Title:         title,
-			Description:   "Skill from github.com/" + repo + " (" + skillID + ")",
-			Author:        author,
-			Category:      "community",
-			HomepageURL:   "https://github.com/" + repo,
-			RepositoryURL: "https://github.com/" + repo,
-			Installs:      s.Installs,
-			SkillID:       skillID,
-			Git: &GitSpec{
-				URL:  repoURL,
-				Repo: repo,
-			},
-		}
-		item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + repo)
 		c.byKind[KindSkill] = append(c.byKind[KindSkill], item)
-		c.byID[id] = item
+		c.byID[item.ID] = item
 	}
 }
 
@@ -462,6 +505,7 @@ func loadPlugins(c *catalog) {
 			HomepageURL:   strings.TrimSpace(p.Homepage),
 			RepositoryURL: strings.TrimSuffix(gitSpec.URL, ".git"),
 			Git:           gitSpec,
+			Origin:        OriginBundled,
 		}
 		item.searchBlob = strings.ToLower(item.ID + " " + item.SuggestedName + " " + item.Title + " " + item.Description + " " + item.Author + " " + item.Category)
 		c.byKind[KindPlugin] = append(c.byKind[KindPlugin], item)
@@ -530,8 +574,23 @@ func Get(id string) (Item, bool) {
 	return item, ok
 }
 
-// Query filters marketplace items by kind, optional category, and case-insensitive substring query.
+// SearchResult carries filtered marketplace items together with address-detection prefill
+// and online/offline source telemetry.
+type SearchResult struct {
+	Items    []Item
+	Custom   *CustomMCP
+	Degraded bool
+	Source   string // offline | online | hybrid
+}
+
+// Query filters bundled marketplace items by kind, optional category, and query (keyword or address).
 func Query(kind, category, q string) []Item {
+	return Search(context.Background(), kind, category, q, nil).Items
+}
+
+// Search filters bundled items and (when online != nil and q has >=2 runes) merges live upstream
+// results from skills.sh / registry.modelcontextprotocol.io, degrading gracefully to offline on error.
+func Search(ctx context.Context, kind, category, q string, online *OnlineClient) SearchResult {
 	cat := loadCatalog()
 	var pool []Item
 	if kind != "" {
@@ -542,28 +601,152 @@ func Query(kind, category, q string) []Item {
 			pool = append(pool, cat.byKind[k]...)
 		}
 	}
-	catFilter := strings.ToLower(strings.TrimSpace(category))
-	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(q)))
-	out := make([]Item, 0, min(len(pool), 64))
-	for _, it := range pool {
-		if catFilter != "" && strings.ToLower(it.Category) != catFilter {
-			continue
-		}
-		if len(tokens) > 0 {
-			matched := true
-			for _, tok := range tokens {
-				if !strings.Contains(it.searchBlob, tok) {
-					matched = false
-					break
-				}
+
+	source := SourceOffline
+	degraded := false
+	rawQ := strings.TrimSpace(q)
+	addr := ""
+	if kind == KindMCP || kind == "" {
+		addr = Address(rawQ)
+	}
+
+	var extraOnline []Item
+	if online != nil && len([]rune(rawQ)) >= 2 {
+		switch kind {
+		case KindSkill:
+			found, err := online.SearchSkills(ctx, rawQ)
+			if err != nil {
+				degraded = true
+			} else if len(found) > 0 {
+				extraOnline = found
+				source = SourceHybrid
 			}
-			if !matched {
+		case KindMCP:
+			found, err := online.SearchMCP(ctx, rawQ)
+			if err != nil {
+				degraded = true
+			} else if len(found) > 0 {
+				extraOnline = found
+				source = SourceHybrid
+			}
+		}
+	}
+
+	catFilter := strings.ToLower(strings.TrimSpace(category))
+	tokens := strings.Fields(strings.ToLower(rawQ))
+
+	type scoredItem struct {
+		item  Item
+		score int
+	}
+
+	var matched []scoredItem
+	seenKey := map[string]bool{}
+	dedupKey := func(it Item) string {
+		switch it.Kind {
+		case KindSkill:
+			if it.Git != nil && it.Git.Repo != "" && it.SkillID != "" {
+				return KindSkill + ":" + strings.ToLower(it.Git.Repo+"/"+it.SkillID)
+			}
+		case KindMCP:
+			if it.MCPRemote != nil && it.MCPRemote.URL != "" {
+				return KindMCP + ":remote:" + strings.ToLower(strings.TrimRight(it.MCPRemote.URL, "/"))
+			}
+			if it.MCPStdio != nil && it.MCPStdio.Package != "" {
+				return KindMCP + ":pkg:" + strings.ToLower(it.MCPStdio.RegistryType+":"+it.MCPStdio.Package)
+			}
+		}
+		return it.ID
+	}
+
+	addFrom := func(items []Item, isOnline bool) {
+		for _, it := range items {
+			if catFilter != "" && strings.ToLower(it.Category) != catFilter {
 				continue
 			}
+			dk := dedupKey(it)
+			if seenKey[dk] {
+				continue
+			}
+			if addr != "" && it.Kind == KindMCP {
+				score := AddrScore(addr, it.addrs)
+				if score > 0 {
+					it.Match = true
+					seenKey[dk] = true
+					matched = append(matched, scoredItem{item: it, score: score*1000 + boolInt(!isOnline)})
+					continue
+				}
+				// Fallback to derived address terms (like Magpie) without marking exact Match.
+				terms := AddrTerms(addr)
+				hit := false
+				for _, term := range terms {
+					if strings.Contains(it.searchBlob, strings.ToLower(term)) {
+						hit = true
+						break
+					}
+				}
+				if hit {
+					seenKey[dk] = true
+					matched = append(matched, scoredItem{item: it, score: 10 + boolInt(!isOnline)})
+				}
+				continue
+			}
+			if len(tokens) > 0 && !isOnline {
+				ok := true
+				for _, tok := range tokens {
+					if !strings.Contains(it.searchBlob, tok) {
+						ok = false
+						break
+					}
+				}
+				if !ok {
+					continue
+				}
+			}
+			seenKey[dk] = true
+			matched = append(matched, scoredItem{item: it, score: boolInt(!isOnline)})
 		}
-		out = append(out, it)
 	}
-	return out
+
+	addFrom(pool, false)
+	if len(extraOnline) > 0 {
+		addFrom(extraOnline, true)
+	}
+
+	if addr != "" {
+		sort.SliceStable(matched, func(i, j int) bool {
+			return matched[i].score > matched[j].score
+		})
+	}
+
+	out := make([]Item, len(matched))
+	for i, m := range matched {
+		out[i] = m.item
+	}
+	if source == SourceHybrid && len(extraOnline) > 0 {
+		hasBundled := slices.ContainsFunc(out, func(it Item) bool { return it.Origin != OriginOnline })
+		if !hasBundled && len(out) > 0 {
+			source = SourceOnline
+		}
+	}
+
+	var custom *CustomMCP
+	if (kind == KindMCP || kind == "") && addr != "" {
+		custom = CustomAt(rawQ, out)
+	}
+	return SearchResult{
+		Items:    out,
+		Custom:   custom,
+		Degraded: degraded,
+		Source:   source,
+	}
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // Categories returns the sorted distinct categories for a given kind.

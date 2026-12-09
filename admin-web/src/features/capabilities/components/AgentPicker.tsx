@@ -1,36 +1,210 @@
+import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Badge } from "~/components/ui/badge";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "~/components/ui/field";
+import { useCan } from "~/features/access/useCan";
+import { tenantProvidersQuery } from "~/features/agents/api";
 
-export const AGENT_KINDS = ["claude-code", "codex", "opencode", "cursor"] as const;
+export const AGENT_KINDS = [
+  "claude-code",
+  "codex",
+  "opencode",
+  "pi",
+  "antigravity",
+  "qwen-code",
+  "cursor",
+] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
+
+type TenantProvider = components["schemas"]["TenantProvider"];
+
+/** 实例侧支持自动同步 MCP Server 的 Agent；Skill 已覆盖全部 AGENT_KINDS。 */
+const MCP_SYNCED_AGENTS: ReadonlySet<AgentKind> = new Set(["claude-code", "codex"]);
+const AGENT_KIND_SET: ReadonlySet<string> = new Set(AGENT_KINDS);
+
+function providerToAgentKind(p: TenantProvider): AgentKind | null {
+  if (p.agent_key && AGENT_KIND_SET.has(p.agent_key)) {
+    return p.agent_key as AgentKind;
+  }
+  if (p.driver === "cursor") {
+    return "cursor";
+  }
+  return null;
+}
+
+type AgentOption = {
+  kind: AgentKind;
+  label: string;
+  enabled: boolean;
+  synced: boolean;
+};
+
 type AgentPickerProps = {
+  tenant?: string;
+  capability?: "skill" | "mcp";
   value: AgentKind[];
   onChange: (value: AgentKind[]) => void;
   idPrefix: string;
 };
 
-export function AgentPicker({ value, onChange, idPrefix }: AgentPickerProps) {
+export function AgentPicker({
+  tenant,
+  capability = "skill",
+  value,
+  onChange,
+  idPrefix,
+}: AgentPickerProps) {
   const { t } = useTranslation("capabilities");
+  const canViewAgents = useCan("agents.view");
+  const [showDisabled, setShowDisabled] = useState(false);
+
+  const providersQuery = useQuery({
+    ...tenantProvidersQuery(tenant ?? ""),
+    enabled: Boolean(tenant) && canViewAgents,
+    retry: false,
+  });
+  const providerItems = providersQuery.data?.items as TenantProvider[] | undefined;
+
+  const isSynced = (kind: AgentKind) => capability !== "mcp" || MCP_SYNCED_AGENTS.has(kind);
+
+  const toggle = (kind: AgentKind, checked: boolean) => {
+    if (checked) {
+      if (!value.includes(kind)) onChange([...value, kind]);
+    } else {
+      onChange(value.filter((x) => x !== kind));
+    }
+  };
+
+  let primaryOptions: AgentOption[];
+  let disabledOptions: AgentOption[] = [];
+  const unsupportedEnabledNames: string[] = [];
+  const syncedWithPolicy = Boolean(providerItems && providerItems.length > 0);
+
+  if (syncedWithPolicy && providerItems) {
+    const seen = new Set<AgentKind>();
+    const allOptions: AgentOption[] = [];
+    for (const item of providerItems) {
+      const kind = providerToAgentKind(item);
+      if (kind) {
+        if (seen.has(kind)) continue;
+        seen.add(kind);
+        allOptions.push({
+          kind,
+          label: item.display_name || t(`agents.${kind}`),
+          enabled: item.enabled,
+          synced: isSynced(kind),
+        });
+      } else if (item.enabled) {
+        unsupportedEnabledNames.push(item.display_name || item.driver);
+      }
+    }
+    // 保留历史上已勾选但未出现在策略列表中的 Agent，避免编辑时丢失。
+    for (const kind of value) {
+      if (!seen.has(kind)) {
+        seen.add(kind);
+        allOptions.push({
+          kind,
+          label: t(`agents.${kind}`),
+          enabled: false,
+          synced: isSynced(kind),
+        });
+      }
+    }
+    primaryOptions = allOptions.filter((o) => o.enabled || value.includes(o.kind));
+    disabledOptions = allOptions.filter((o) => !o.enabled && !value.includes(o.kind));
+  } else {
+    primaryOptions = AGENT_KINDS.map((kind) => ({
+      kind,
+      label: t(`agents.${kind}`),
+      enabled: true,
+      synced: isSynced(kind),
+    }));
+  }
+
+  const renderOption = (opt: AgentOption) => (
+    <Field key={opt.kind} orientation="horizontal" className="w-auto gap-2">
+      <Checkbox
+        id={`${idPrefix}-${opt.kind}`}
+        checked={value.includes(opt.kind)}
+        onCheckedChange={(c) => toggle(opt.kind, Boolean(c))}
+      />
+      <FieldLabel htmlFor={`${idPrefix}-${opt.kind}`} className="font-normal">
+        {opt.label}
+      </FieldLabel>
+      {syncedWithPolicy && !opt.enabled ? (
+        <Badge
+          variant="outline"
+          className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+        >
+          {t("agentPicker.disabledBadge")}
+        </Badge>
+      ) : null}
+      {!opt.synced ? (
+        <Badge
+          variant="secondary"
+          className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+        >
+          {t("agentPicker.mcpPendingBadge")}
+        </Badge>
+      ) : null}
+    </Field>
+  );
+
+  const hasUnsyncedVisible =
+    capability === "mcp" &&
+    (primaryOptions.some((o) => !o.synced) ||
+      ((showDisabled || primaryOptions.length === 0) && disabledOptions.some((o) => !o.synced)));
+
   return (
     <FieldSet>
       <FieldLegend variant="label">{t("fields.agents")}</FieldLegend>
-      <div className="flex flex-wrap gap-4">
-        {AGENT_KINDS.map((a) => (
-          <Field key={a} orientation="horizontal" className="w-auto">
-            <Checkbox
-              id={`${idPrefix}-${a}`}
-              checked={value.includes(a)}
-              onCheckedChange={(c) => onChange(c ? [...value, a] : value.filter((x) => x !== a))}
-            />
-            <FieldLabel htmlFor={`${idPrefix}-${a}`} className="font-normal">
-              {t(`agents.${a}`)}
-            </FieldLabel>
-          </Field>
-        ))}
-      </div>
-      <FieldDescription>{t("agentsHelp")}</FieldDescription>
+      {primaryOptions.length > 0 ? (
+        <div className="flex flex-wrap gap-x-4 gap-y-2.5">{primaryOptions.map(renderOption)}</div>
+      ) : (
+        <p className="text-xs text-muted-foreground">{t("agentPicker.noneEnabled")}</p>
+      )}
+      {disabledOptions.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          {primaryOptions.length > 0 ? (
+            <button
+              type="button"
+              className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              aria-expanded={showDisabled}
+              onClick={() => setShowDisabled((prev) => !prev)}
+            >
+              {showDisabled ? (
+                <>
+                  <ChevronDownIcon className="size-3.5" />
+                  {t("agentPicker.hideDisabled")}
+                </>
+              ) : (
+                <>
+                  <ChevronRightIcon className="size-3.5" />
+                  {t("agentPicker.showDisabled", { count: disabledOptions.length })}
+                </>
+              )}
+            </button>
+          ) : null}
+          {showDisabled || primaryOptions.length === 0 ? (
+            <div className="flex flex-wrap gap-x-4 gap-y-2.5">
+              {disabledOptions.map(renderOption)}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <FieldDescription>
+        {t("agentsHelp")}
+        {syncedWithPolicy ? ` ${t("agentPicker.syncedWithPolicy")}` : ""}
+        {hasUnsyncedVisible ? ` ${t("agentPicker.mcpSyncNote")}` : ""}
+        {unsupportedEnabledNames.length > 0
+          ? ` ${t("agentPicker.unsupportedEnabled", { agents: unsupportedEnabledNames.join("、") })}`
+          : ""}
+      </FieldDescription>
     </FieldSet>
   );
 }

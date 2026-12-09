@@ -184,6 +184,8 @@ export const idempotentWrites: readonly (readonly [string, string])[] = [
   ["POST", "/signup-requests/{signup_request}:approve"],
   ["POST", "/signup-requests/{signup_request}:reject"],
   ["POST", "/skills"],
+  ["POST", "/skills:import"],
+  ["POST", "/skills:probe"],
   ["DELETE", "/skills/{skill}"],
   ["PATCH", "/skills/{skill}"],
   ["POST", "/skills/{skill}/versions"],

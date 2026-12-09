@@ -104,6 +104,114 @@ func (s *CapabilityService) CreateAgentPlugin(ctx context.Context, in PluginInpu
 	return out, nil
 }
 
+// createAgentPluginWithPackage fetches and validates the plugin package outside DB transactions,
+// then atomically inserts the plugin, pending-review v1, mode assignment, and audit entry in one transaction.
+func (s *CapabilityService) createAgentPluginWithPackage(
+	ctx context.Context,
+	in PluginInput,
+	pkg PackageInput,
+	auditAction string,
+	extraAudit map[string]any,
+) (PluginView, PluginVersionView, error) {
+	mode, err := validMode(in.Mode)
+	if err != nil {
+		return PluginView{}, PluginVersionView{}, err
+	}
+	if !slices.Contains(domain.PluginAgents, in.Agent) {
+		return PluginView{}, PluginVersionView{}, invalidArgument("agent", errors.New("must be claude-code or codex"))
+	}
+	var token string
+	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		if err := newEntryChecks(ctx, q, a, "tenant", "", in.Name, deref(in.Description)); err != nil {
+			return err
+		}
+		if pkg.Git != nil {
+			var gerr error
+			token, gerr = s.gitToken(ctx, q, a, "tenant", "", pkg.Git.SecretID)
+			return gerr
+		}
+		return nil
+	}); err != nil {
+		return PluginView{}, PluginVersionView{}, err
+	}
+	dir, _ := capability.ManifestDir(in.Agent)
+	files, src, commit, err := s.loadPackage(ctx, pkg, token, in.Agent, dir+"/plugin.json")
+	if err != nil {
+		return PluginView{}, PluginVersionView{}, err
+	}
+	manifest, err := capability.ParsePlugin(files, in.Agent)
+	if err != nil {
+		return PluginView{}, PluginVersionView{}, packageErr(err)
+	}
+	content, sum, err := files.Zip()
+	if err != nil {
+		return PluginView{}, PluginVersionView{}, packageErr(err)
+	}
+	srcJSON, _ := json.Marshal(src)
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return PluginView{}, PluginVersionView{}, err
+	}
+	if auditAction == "" {
+		auditAction = "createAgentPlugin"
+	}
+
+	var pluginOut PluginView
+	var verRow sqlc.CreateAgentPluginVersionRow
+	err = s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		if err := newEntryChecks(ctx, q, a, "tenant", "", in.Name, deref(in.Description)); err != nil {
+			return err
+		}
+		r, err := q.CreateAgentPlugin(ctx, sqlc.CreateAgentPluginParams{
+			ID: ids.New(ids.AgentPlugin), TenantID: a.tenantID, Name: in.Name, Description: deref(in.Description), Agent: in.Agent,
+			CreatedBy: text(a.p.UserID),
+		})
+		if err != nil {
+			return conflictOr(err, "a plugin with this name already exists", "name")
+		}
+		if err := setOwnMode(ctx, q, a.tenantID, domain.CapabilityPlugin, r.ID, "", mode); err != nil {
+			return err
+		}
+		verRow, err = q.CreateAgentPluginVersion(ctx, sqlc.CreateAgentPluginVersionParams{
+			ID: ids.New(ids.AgentPluginVersion), TenantID: a.tenantID, PluginID: r.ID, Version: 1, Sha256: sum,
+			SizeBytes: int64(len(content)), Source: srcJSON, GitCommit: commit, Manifest: manifestJSON, Content: content,
+			CreatedBy: text(a.p.UserID),
+		})
+		if err != nil {
+			return err
+		}
+		views, err := pluginViews(ctx, q, a.tenantID, "", []sqlc.AgentPlugin{r})
+		if err != nil {
+			return err
+		}
+		pluginOut = views[0]
+		params := map[string]any{
+			"name": r.Name, "agent": r.Agent, "mode": pluginOut.Mode,
+			"version": int32(1), "version_id": verRow.ID, "sha256": sum, "source": src, "git_commit": commit,
+			"hooks": len(manifest.Hooks), "mcp_servers": len(manifest.MCPServers), "env": manifest.Env, "domains": manifest.Domains,
+		}
+		for k, v := range extraAudit {
+			params[k] = v
+		}
+		if s.audit == nil {
+			return nil
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: auditAction, ResourceType: "agent_plugin", ResourceID: r.ID, Params: params,
+		})
+	})
+	if err != nil {
+		return PluginView{}, PluginVersionView{}, err
+	}
+	verOut, err := newPluginVersionView(sqlc.ListAgentPluginVersionsRow(verRow))
+	if err != nil {
+		return PluginView{}, PluginVersionView{}, err
+	}
+	verOut.Manifest = manifest
+	verOut.UncoveredDomains = s.uncovered(ctx, "", manifestTargets(verOut.Manifest))
+	return pluginOut, verOut, nil
+}
+
 func loadPlugin(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manage bool) (sqlc.AgentPlugin, error) {
 	var r sqlc.AgentPlugin
 	var err error

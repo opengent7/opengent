@@ -188,14 +188,14 @@ Agent 之间的差异只在 Runtime Agent 的适配层与 Runtime 镜像中处�
 
 登记 Runtime 版本时声明 `acp:<key>` 后控制面才会下发。上架后按真实模型回合验收（参考上文 Qwen Code 的模型 ID 核对）。
 
-**Skill、MCP 与插件的新 Agent**（T3 内置的 Provider，如 Claude Code、Codex；OpenCode、Cursor 计划中）：
+**Skill、MCP 与插件的新 Agent**（Skill 已适配 Claude Code、Codex、OpenCode、Pi、Antigravity、Qwen Code、Cursor；MCP 与插件已适配 Claude Code、Codex）：
 
 | 位置 | 内容 |
 | --- | --- |
 | `server/internal/domain/capability.go` | `SupportedAgents`（条目可选择的 Agent），支持插件时同时加入 `PluginAgents`；Agent 制品另见 `domain/agent_package.go` 的 `AgentPackageAgents` |
 | `server/internal/runtimeagent/adapter/<agent>/` | `Configure`（模型供应商 → 环境变量与文件，在 `runtimeagent/config.go` 的 `Expand` 中调用）与 `ApplyCapabilities(ctx, capsync.Env, capsync.Plan) error`（Skill 链接、MCP 配置、插件市场；遵守上文"托管条目只替换平台上次写入的部分、个人条目保留"的规则与仅托管策略的清理） |
-| `server/internal/runtimeagent/capapply/capapply.go` | 把适配器加入 `Apply` 的列表；一个 Agent 失败不影响其他 Agent |
-| `server/api/openapi.yaml`、`admin-web/src/features/capabilities/components/AgentPicker.tsx` | 条目 Agent 的枚举（OpenCode、Cursor 已在其中）、`AGENT_KINDS` 与中英文案；`make gen` |
+| `server/internal/runtimeagent/capapply/capapply.go` | 把适配器加入 `adapters` 列表（与 `domain.SupportedAgents` 一一对应，由单测守卫）；一个 Agent 失败不影响其他 Agent |
+| `server/api/openapi.yaml`、`admin-web/src/features/capabilities/components/AgentPicker.tsx` | 条目 Agent 的枚举（`AgentKind`）、`AGENT_KINDS` 与中英文案；`AgentPicker` 联动租户「Agent 与接入策略」默认展示已启用条目；`make gen` |
 
 ## 租户、用户与平台设置（D-024）
 
@@ -231,7 +231,7 @@ Agent 之间的差异只在 Runtime Agent 的适配层与 Runtime 镜像中处�
 | 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发。K8s：集群内的代理 DaemonSet + 实例 NetworkPolicy 只放行代理（`arch-egress.md`"K8s / K3s 集群上的接入"）。沙箱平台：经实例主动隧道交给 Gateway（D-061） | — |
 | 生命周期 | 创建、启动、停止、休眠、唤醒（显式与访问唤醒）、重启、保持唤醒、钉住、删除（宽限与撤销）、重试、快照与重建、定时快照（`spec-snapshots.md`）；Runtime 升级与发布计划；长期未用回收、归档恢复与转移所有权（`spec-instance-state-machine.md`）；空闲自动休眠（`spec-lifecycle-policy.md`） | 空闲条件 5（标签页可见）与 7（CPU 阈值）细化 |
 | 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格可以是 `standard` 或 `gvisor`（节点需安装 runsc），允许 SSH 的只能是 `standard` | Docker 上的 Kata |
-| Skill、MCP 与插件 | 包存于 PostgreSQL（单个 ≤ 10 MB）；适配 Claude Code 与 Codex | 对象存储（M2）；OpenCode、Cursor 适配 |
+| Skill、MCP 与插件 | 包存于 PostgreSQL（单个 ≤ 10 MB）；Skill 适配 Claude Code、Codex、OpenCode、Pi、Antigravity、Qwen Code 与 Cursor，MCP 与插件适配 Claude Code 与 Codex | 对象存储（M2）；其余 Agent 的 MCP 适配 |
 | 用量 | 采集并按小时汇总，按项目、成员、实例、机器等维度分组的报表与 CSV 导出（`spec-usage-metering.md`）；概览页显示近 7 天运行时长 | — |
 | 密钥 | 实例启动或重启时注入（`/run/opengent/secrets` 与环境变量） | 不重启的热加载（P1） |
 | 审计 | 查询、筛选与跨租户审计；随租户数据导出 ZIP 导出审计日志（`exportTenantData`） | 单独的审计导出 |

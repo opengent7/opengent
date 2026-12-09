@@ -34,12 +34,14 @@ func newSkillView(r sqlc.Skill, mode string, currentVersion int32) SkillView {
 }
 
 type PackageSourceView struct {
-	Type   string `json:"type"`
-	URL    string `json:"url"`
-	Ref    string `json:"ref"`
-	Commit string `json:"commit"`
-	Path   string `json:"path"`
-	Plugin string `json:"plugin"`
+	Type         string `json:"type"`
+	URL          string `json:"url"`
+	Ref          string `json:"ref"`
+	Commit       string `json:"commit"`
+	Path         string `json:"path"`
+	Plugin       string `json:"plugin"`
+	SkillID      string `json:"skill_id"`
+	NameOverride string `json:"name_override"`
 }
 
 func parsePackageSource(raw []byte) (PackageSourceView, error) {

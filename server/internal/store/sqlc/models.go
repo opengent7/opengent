@@ -326,6 +326,15 @@ type CapabilityDrainHolder struct {
 	CreatedAt          pgtype.Timestamptz
 }
 
+type CapabilityProbeBucket struct {
+	TenantID    string
+	Bucket      string
+	WindowStart pgtype.Timestamptz
+	UsedCount   int32
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type CustomImage struct {
 	ID                string
 	TenantID          string

@@ -119,6 +119,8 @@ from ._models import (
     GetUsageReportGroupBy,
     GitPackageSource,
     ImageBuildSettings,
+    ImportSkillsRequest,
+    ImportSkillsResponse,
     InstallCapabilityMarketplaceRequest,
     InstallCapabilityMarketplaceResponse,
     Instance,
@@ -267,6 +269,9 @@ from ._models import (
     PlatformUserList,
     PoolGrant,
     PoolGrantList,
+    ProbeSkillSourceRequest,
+    ProbeSkillSourceResponse,
+    ProbeSkillSourceScope,
     Project,
     ProjectImageList,
     ProjectList,
@@ -3795,9 +3800,21 @@ class SecretsResource:
         """getSecret (GET /secrets/{secret})."""
         return self._c._call("GET", f"/secrets/{_q(secret)}", Secret)
 
-    def list(self, *, scope: Unset | ListSecretsScope = UNSET, project_id: Unset | str = UNSET) -> SecretList:
+    def list(
+        self,
+        *,
+        idempotency_key: Unset | str = UNSET,
+        scope: Unset | ListSecretsScope = UNSET,
+        project_id: Unset | str = UNSET,
+    ) -> SecretList:
         """listSecrets (GET /secrets)."""
-        return self._c._call("GET", "/secrets", SecretList, params={"scope": scope, "project_id": project_id})
+        return self._c._call(
+            "GET",
+            "/secrets",
+            SecretList,
+            params={"scope": scope, "project_id": project_id},
+            headers={"Idempotency-Key": idempotency_key},
+        )
 
     def list_instance_bindings(self, instance: str) -> InstanceSecretBindingList:
         """listInstanceSecretBindings (GET /instances/{instance}/secret-bindings)."""
@@ -3878,6 +3895,12 @@ class SkillsResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def batch_import(self, *, body: ImportSkillsRequest, idempotency_key: Unset | str = UNSET) -> ImportSkillsResponse:
+        """batchImportSkills (POST /skills:import)."""
+        return self._c._call(
+            "POST", "/skills:import", ImportSkillsResponse, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
     def create(self, *, body: CreateSkillRequest, idempotency_key: Unset | str = UNSET) -> Skill:
         """createSkill (POST /skills)."""
         return self._c._call("POST", "/skills", Skill, headers={"Idempotency-Key": idempotency_key}, body=body)
@@ -3909,6 +3932,24 @@ class SkillsResource:
     def list_versions(self, skill: str) -> SkillVersionList:
         """listSkillVersions (GET /skills/{skill}/versions)."""
         return self._c._call("GET", f"/skills/{_q(skill)}/versions", SkillVersionList)
+
+    def probe_source(
+        self,
+        *,
+        body: ProbeSkillSourceRequest,
+        idempotency_key: Unset | str = UNSET,
+        scope: Unset | ProbeSkillSourceScope = UNSET,
+        project_id: Unset | str = UNSET,
+    ) -> ProbeSkillSourceResponse:
+        """probeSkillSource (POST /skills:probe)."""
+        return self._c._call(
+            "POST",
+            "/skills:probe",
+            ProbeSkillSourceResponse,
+            params={"scope": scope, "project_id": project_id},
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
 
     def update(self, skill: str, *, body: UpdateSkillRequest, idempotency_key: Unset | str = UNSET) -> Skill:
         """updateSkill (PATCH /skills/{skill})."""
@@ -7782,9 +7823,21 @@ class AsyncSecretsResource:
         """getSecret (GET /secrets/{secret})."""
         return await self._c._call("GET", f"/secrets/{_q(secret)}", Secret)
 
-    async def list(self, *, scope: Unset | ListSecretsScope = UNSET, project_id: Unset | str = UNSET) -> SecretList:
+    async def list(
+        self,
+        *,
+        idempotency_key: Unset | str = UNSET,
+        scope: Unset | ListSecretsScope = UNSET,
+        project_id: Unset | str = UNSET,
+    ) -> SecretList:
         """listSecrets (GET /secrets)."""
-        return await self._c._call("GET", "/secrets", SecretList, params={"scope": scope, "project_id": project_id})
+        return await self._c._call(
+            "GET",
+            "/secrets",
+            SecretList,
+            params={"scope": scope, "project_id": project_id},
+            headers={"Idempotency-Key": idempotency_key},
+        )
 
     async def list_instance_bindings(self, instance: str) -> InstanceSecretBindingList:
         """listInstanceSecretBindings (GET /instances/{instance}/secret-bindings)."""
@@ -7869,6 +7922,14 @@ class AsyncSkillsResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def batch_import(
+        self, *, body: ImportSkillsRequest, idempotency_key: Unset | str = UNSET
+    ) -> ImportSkillsResponse:
+        """batchImportSkills (POST /skills:import)."""
+        return await self._c._call(
+            "POST", "/skills:import", ImportSkillsResponse, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
     async def create(self, *, body: CreateSkillRequest, idempotency_key: Unset | str = UNSET) -> Skill:
         """createSkill (POST /skills)."""
         return await self._c._call("POST", "/skills", Skill, headers={"Idempotency-Key": idempotency_key}, body=body)
@@ -7900,6 +7961,24 @@ class AsyncSkillsResource:
     async def list_versions(self, skill: str) -> SkillVersionList:
         """listSkillVersions (GET /skills/{skill}/versions)."""
         return await self._c._call("GET", f"/skills/{_q(skill)}/versions", SkillVersionList)
+
+    async def probe_source(
+        self,
+        *,
+        body: ProbeSkillSourceRequest,
+        idempotency_key: Unset | str = UNSET,
+        scope: Unset | ProbeSkillSourceScope = UNSET,
+        project_id: Unset | str = UNSET,
+    ) -> ProbeSkillSourceResponse:
+        """probeSkillSource (POST /skills:probe)."""
+        return await self._c._call(
+            "POST",
+            "/skills:probe",
+            ProbeSkillSourceResponse,
+            params={"scope": scope, "project_id": project_id},
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
 
     async def update(self, skill: str, *, body: UpdateSkillRequest, idempotency_key: Unset | str = UNSET) -> Skill:
         """updateSkill (PATCH /skills/{skill})."""
@@ -8636,6 +8715,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "setInstanceSecretBindings": ("PUT", "/instances/{instance}/secret-bindings"),
     "listSkills": ("GET", "/skills"),
     "createSkill": ("POST", "/skills"),
+    "probeSkillSource": ("POST", "/skills:probe"),
+    "batchImportSkills": ("POST", "/skills:import"),
     "getSkill": ("GET", "/skills/{skill}"),
     "updateSkill": ("PATCH", "/skills/{skill}"),
     "deleteSkill": ("DELETE", "/skills/{skill}"),

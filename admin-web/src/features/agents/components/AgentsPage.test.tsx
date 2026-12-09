@@ -162,16 +162,6 @@ function mockApi(qwen: Partial<TenantAgent>, providers: TenantProvider[] = DEFAU
   } as components["schemas"]["Tenant"]);
   vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
   vi.spyOn(api.agents, "list").mockResolvedValue({ items: [CLAUDE, QWEN] });
-  vi.spyOn(api.agents, "getTenantPackagePolicy").mockResolvedValue({
-    cli_source: "inherit",
-    member_version_choice: false,
-    compatible_fallback: "inherit",
-    platform_cli_source: "image",
-    tenant_override_allowed: false,
-    effective_cli_source: "image",
-    effective_compatible_fallback: false,
-    effective: true,
-  });
   vi.spyOn(api.agents, "listVersions").mockImplementation((async (opts: {
     path: { agent: string };
   }) => ({
@@ -273,7 +263,7 @@ describe("AgentsPage (tenant)", () => {
     );
   });
 
-  it("organizes the policy tab with providers, personal login and a collapsed legacy package policy", async () => {
+  it("organizes the policy tab with providers and personal login without the deprecated package policy card", async () => {
     mockApi({});
     const updateProvider = vi.spyOn(api.providers, "updateTenant").mockResolvedValue({
       ...DEFAULT_PROVIDERS[1]!,
@@ -285,11 +275,7 @@ describe("AgentsPage (tenant)", () => {
 
     expect(await screen.findByRole("heading", { name: i18n.t("nav:items.agents") })).toBeVisible();
     expect(await screen.findByTestId("tenant-personal-login-card")).toBeVisible();
-    expect(await screen.findByTestId("agent-package-policy")).toBeVisible();
-    expect(screen.getByRole("button", { name: i18n.t("agents:policy.title") })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    expect(screen.queryByTestId("agent-package-policy")).toBeNull();
     expect(screen.queryByTestId("provider-requests-section")).toBeNull();
     const codexSwitch = await screen.findByRole("switch", {
       name: i18n.t("agents:providers.enableAria", { name: "Codex" }),

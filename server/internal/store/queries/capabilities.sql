@@ -466,3 +466,23 @@ SELECT
     )::boolean AS restart_op_active
 FROM capability_drain_holders h
 ORDER BY h.created_at ASC;
+
+-- name: EnsureCapabilityProbeBucket :exec
+INSERT INTO capability_probe_buckets (tenant_id, bucket, window_start, used_count, updated_at)
+VALUES ($1, $2, $3, 0, $3)
+ON CONFLICT (tenant_id, bucket) DO NOTHING;
+
+-- name: GetCapabilityProbeBucketForUpdate :one
+SELECT tenant_id, bucket, window_start, used_count
+FROM capability_probe_buckets
+WHERE tenant_id = $1 AND bucket = $2
+FOR UPDATE;
+
+-- name: UpsertCapabilityProbeBucket :exec
+INSERT INTO capability_probe_buckets (tenant_id, bucket, window_start, used_count, updated_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (tenant_id, bucket) DO UPDATE
+SET window_start = EXCLUDED.window_start,
+    used_count = EXCLUDED.used_count,
+    updated_at = EXCLUDED.updated_at
+WHERE capability_probe_buckets.tenant_id = $1 AND capability_probe_buckets.bucket = $2;

@@ -284,8 +284,43 @@ type McpInput struct {
 	DeliveryMode                       *string
 }
 
+func rejectNewPlaintextCredentialHeaders(cur *domain.MCPRemote, next *domain.MCPRemote) error {
+	if next == nil {
+		return nil
+	}
+	existingLiterals := map[string]string{}
+	// 仅在远端源（scheme + host + port）未变化时豁免未改动的存量明文凭据头，
+	// 防止修改 URL 到其他主机时将既有明文凭据转发给新目标。
+	if cur != nil && sameRemoteOrigin(cur.URL, next.URL) {
+		for _, h := range cur.Headers {
+			if h.SecretID == "" && h.Value != "" {
+				existingLiterals[strings.ToLower(strings.TrimSpace(h.Name))] = h.Value
+			}
+		}
+	}
+	for _, h := range next.Headers {
+		if h.SecretID != "" || h.Value == "" {
+			continue
+		}
+		if !domain.IsCredentialMCPHeader(h.Name) {
+			continue
+		}
+		lk := strings.ToLower(strings.TrimSpace(h.Name))
+		if prev, ok := existingLiterals[lk]; ok && prev == h.Value {
+			// 未改动的存量字面值保持兼容，不阻断编辑其他字段。
+			continue
+		}
+		return invalidArgument("remote.headers", fmt.Errorf("header %s is a credential header and must reference a platform secret (secret_id) instead of a plaintext value", h.Name))
+	}
+	return nil
+}
+
 // 仅限 stdio/直连；Gateway 代理型须走 CreateGatewayMcpServer，防旧副本滚动升级期忽略 delivery_mode 误存为直连。
 func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (McpView, error) {
+	return s.createDirectMcpServer(ctx, in, "createMcpServer", nil)
+}
+
+func (s *CapabilityService) createDirectMcpServer(ctx context.Context, in McpInput, auditAction string, extraAudit map[string]any) (McpView, error) {
 	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
 		return McpView{}, invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
 	}
@@ -300,11 +335,15 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 			return McpView{}, invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
 		}
 	}
-	return s.createMcpServer(ctx, in, "createMcpServer")
+	return s.createMcpServer(ctx, in, auditAction, extraAudit)
 }
 
 // 专用端点确保旧版控制面直接 404，不静默存为直连。
 func (s *CapabilityService) CreateGatewayMcpServer(ctx context.Context, in McpInput) (McpView, error) {
+	return s.createGatewayMcpServerWithAudit(ctx, in, "createGatewayMcpServer", nil)
+}
+
+func (s *CapabilityService) createGatewayMcpServerWithAudit(ctx context.Context, in McpInput, auditAction string, extraAudit map[string]any) (McpView, error) {
 	if in.Remote == nil {
 		return McpView{}, invalidArgument("remote", errors.New("remote config is required"))
 	}
@@ -316,10 +355,10 @@ func (s *CapabilityService) CreateGatewayMcpServer(ctx context.Context, in McpIn
 	in.Kind = "remote"
 	in.Stdio = nil
 	in.Remote = &rm
-	return s.createMcpServer(ctx, in, "createGatewayMcpServer")
+	return s.createMcpServer(ctx, in, auditAction, extraAudit)
 }
 
-func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, auditAction string) (McpView, error) {
+func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, auditAction string, extraAudit map[string]any) (McpView, error) {
 	mode, err := validMode(in.Mode)
 	if err != nil {
 		return McpView{}, err
@@ -331,6 +370,9 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 	cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: in.Remote}
 	if err := cfg.Validate(in.Kind); err != nil {
 		return McpView{}, mcpFieldErr(err)
+	}
+	if err := rejectNewPlaintextCredentialHeaders(nil, cfg.Remote); err != nil {
+		return McpView{}, err
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
@@ -372,9 +414,16 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 			return err
 		}
 		out = views[0]
+		params := map[string]any{"scope": r.Scope, "project_id": r.ProjectID, "name": r.Name, "kind": r.Kind, "secret_ids": secretIDs, "mode": out.Mode}
+		for k, v := range extraAudit {
+			params[k] = v
+		}
+		if s.audit == nil {
+			return nil
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: auditAction, ResourceType: "mcp_server", ResourceID: r.ID,
-			Params: map[string]any{"scope": r.Scope, "project_id": r.ProjectID, "name": r.Name, "kind": r.Kind, "secret_ids": secretIDs, "mode": out.Mode},
+			Params: params,
 		})
 	})
 	if err != nil {
@@ -537,6 +586,11 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: remoteIn}
 			if err := cfg.Validate(cur.Kind); err != nil {
 				return mcpFieldErr(err)
+			}
+			if cur.Kind == "remote" {
+				if err := rejectNewPlaintextCredentialHeaders(curCfg.Remote, cfg.Remote); err != nil {
+					return err
+				}
 			}
 			if cur.Kind == "remote" && cfg.Remote != nil && cfg.Remote.IsGatewayProxied() {
 				wasGateway := curCfg.Remote != nil && curCfg.Remote.IsGatewayProxied()

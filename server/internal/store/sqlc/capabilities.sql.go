@@ -697,6 +697,23 @@ func (q *Queries) DeleteSkill(ctx context.Context, arg DeleteSkillParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const ensureCapabilityProbeBucket = `-- name: EnsureCapabilityProbeBucket :exec
+INSERT INTO capability_probe_buckets (tenant_id, bucket, window_start, used_count, updated_at)
+VALUES ($1, $2, $3, 0, $3)
+ON CONFLICT (tenant_id, bucket) DO NOTHING
+`
+
+type EnsureCapabilityProbeBucketParams struct {
+	TenantID    string
+	Bucket      string
+	WindowStart pgtype.Timestamptz
+}
+
+func (q *Queries) EnsureCapabilityProbeBucket(ctx context.Context, arg EnsureCapabilityProbeBucketParams) error {
+	_, err := q.db.Exec(ctx, ensureCapabilityProbeBucket, arg.TenantID, arg.Bucket, arg.WindowStart)
+	return err
+}
+
 const getAgentPlugin = `-- name: GetAgentPlugin :one
 SELECT id, tenant_id, name, description, agent, status, current_version_id, secret_refs, secret_ids, created_by, created_at, updated_at FROM agent_plugins WHERE tenant_id = $1 AND id = $2
 `
@@ -860,6 +877,37 @@ func (q *Queries) GetCapabilityDrainHolderForUpdate(ctx context.Context, arg Get
 		&i.UnackedStopAttempt,
 		&i.ReleaseRequestedAt,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getCapabilityProbeBucketForUpdate = `-- name: GetCapabilityProbeBucketForUpdate :one
+SELECT tenant_id, bucket, window_start, used_count
+FROM capability_probe_buckets
+WHERE tenant_id = $1 AND bucket = $2
+FOR UPDATE
+`
+
+type GetCapabilityProbeBucketForUpdateParams struct {
+	TenantID string
+	Bucket   string
+}
+
+type GetCapabilityProbeBucketForUpdateRow struct {
+	TenantID    string
+	Bucket      string
+	WindowStart pgtype.Timestamptz
+	UsedCount   int32
+}
+
+func (q *Queries) GetCapabilityProbeBucketForUpdate(ctx context.Context, arg GetCapabilityProbeBucketForUpdateParams) (GetCapabilityProbeBucketForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getCapabilityProbeBucketForUpdate, arg.TenantID, arg.Bucket)
+	var i GetCapabilityProbeBucketForUpdateRow
+	err := row.Scan(
+		&i.TenantID,
+		&i.Bucket,
+		&i.WindowStart,
+		&i.UsedCount,
 	)
 	return i, err
 }
@@ -2363,6 +2411,35 @@ func (q *Queries) UpsertCapabilityAssignment(ctx context.Context, arg UpsertCapa
 		arg.CapabilityType,
 		arg.CapabilityID,
 		arg.Mode,
+	)
+	return err
+}
+
+const upsertCapabilityProbeBucket = `-- name: UpsertCapabilityProbeBucket :exec
+INSERT INTO capability_probe_buckets (tenant_id, bucket, window_start, used_count, updated_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (tenant_id, bucket) DO UPDATE
+SET window_start = EXCLUDED.window_start,
+    used_count = EXCLUDED.used_count,
+    updated_at = EXCLUDED.updated_at
+WHERE capability_probe_buckets.tenant_id = $1 AND capability_probe_buckets.bucket = $2
+`
+
+type UpsertCapabilityProbeBucketParams struct {
+	TenantID    string
+	Bucket      string
+	WindowStart pgtype.Timestamptz
+	UsedCount   int32
+	UpdatedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertCapabilityProbeBucket(ctx context.Context, arg UpsertCapabilityProbeBucketParams) error {
+	_, err := q.db.Exec(ctx, upsertCapabilityProbeBucket,
+		arg.TenantID,
+		arg.Bucket,
+		arg.WindowStart,
+		arg.UsedCount,
+		arg.UpdatedAt,
 	)
 	return err
 }

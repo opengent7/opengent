@@ -23,7 +23,6 @@ export const platformKeys = {
   runtimes: () => [...platformKeys.all, "runtimes"] as const,
   runtimeRegistrationSettings: () =>
     [...platformKeys.all, "runtime-registration-settings"] as const,
-  agentPackageSettings: () => [...platformKeys.all, "agent-package-settings"] as const,
   providerPolicy: () => [...platformKeys.all, "provider-policy"] as const,
   settings: () => [...platformKeys.all, "settings"] as const,
   imageBuild: () => [...platformKeys.all, "image-build-settings"] as const,
@@ -126,12 +125,6 @@ export const runtimeRegistrationSettingsQuery = () =>
   queryOptions({
     queryKey: platformKeys.runtimeRegistrationSettings(),
     queryFn: () => api.platform.getRuntimeRegistrationSettings(),
-  });
-
-export const agentPackageSettingsQuery = () =>
-  queryOptions({
-    queryKey: platformKeys.agentPackageSettings(),
-    queryFn: () => api.platform.getAgentPackageSettings(),
   });
 
 export const platformProviderPolicyQuery = () =>

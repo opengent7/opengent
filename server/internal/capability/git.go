@@ -137,6 +137,30 @@ func publicDialer() func(ctx context.Context, network, addr string) (net.Conn, e
 	return d.DialContext
 }
 
+// NewPublicHTTPClient returns an HTTPS-only HTTP client bound to publicDialer
+// with proxy disabled and cross-host redirects rejected (SSRF-safe for outbound registry/catalog calls).
+func NewPublicHTTPClient(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = publicDialer()
+	tr.Proxy = nil
+	return &http.Client{
+		Transport: tr,
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" || len(via) > 3 {
+				return fmt.Errorf("%w: redirect to %s is not allowed", ErrFetch, req.URL.Redacted())
+			}
+			if len(via) > 0 && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+				return fmt.Errorf("%w: cross-host redirect to %s is not allowed", ErrFetch, req.URL.Host)
+			}
+			return nil
+		},
+	}
+}
+
 // 覆写 go-git 全局 https 传输（进程内仅本包使用 go-git）。
 func installHTTPS() {
 	installClient.Do(func() {
@@ -171,6 +195,88 @@ func ValidateGitURL(raw string) (*url.URL, error) {
 
 func (f *Fetcher) Fetch(ctx context.Context, src GitSource, agent string) (Files, string, error) {
 	return f.fetch(ctx, src, agent, 0)
+}
+
+// Probe clones the repository once (shallow when no fixed commit requires full history)
+// and discovers all SKILL.md candidates under src.Path (or filtered by src.SkillID).
+func (f *Fetcher) Probe(ctx context.Context, src GitSource) ([]SkillCandidate, string, bool, error) {
+	if !f.allowLocal {
+		if _, err := ValidateGitURL(src.URL); err != nil {
+			return nil, "", false, err
+		}
+		installHTTPS()
+	}
+	if src.Commit != "" && !isHexSHA(src.Commit) {
+		return nil, "", false, invalid("commit must be a 40-character hexadecimal SHA")
+	}
+	timeout := f.Timeout
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	tree, commit, cleanup, err := f.clone(ctx, src)
+	if err != nil {
+		return nil, "", false, err
+	}
+	defer cleanup()
+	baseDir := strings.Trim(strings.TrimPrefix(src.Path, "./"), "/")
+	if baseDir != "" {
+		if _, err := cleanPath(baseDir); err != nil {
+			return nil, "", false, err
+		}
+	}
+	candidates, truncated, err := discoverSkillsInTree(tree, baseDir, src.SkillID)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return candidates, commit, truncated, nil
+}
+
+// FetchedPath holds either the extracted files for one requested path or a per-path extraction error.
+type FetchedPath struct {
+	Files Files
+	Err   error
+}
+
+// FetchMulti clones the repository once at src (typically pinned to a commit from Probe)
+// and extracts the file sets for each requested directory path. Per-path extraction failures
+// are recorded in the returned map instead of aborting healthy sibling paths.
+func (f *Fetcher) FetchMulti(ctx context.Context, src GitSource, paths []string) (map[string]FetchedPath, string, error) {
+	if !f.allowLocal {
+		if _, err := ValidateGitURL(src.URL); err != nil {
+			return nil, "", err
+		}
+		installHTTPS()
+	}
+	if src.Commit != "" && !isHexSHA(src.Commit) {
+		return nil, "", invalid("commit must be a 40-character hexadecimal SHA")
+	}
+	timeout := f.Timeout
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	tree, commit, cleanup, err := f.clone(ctx, src)
+	if err != nil {
+		return nil, "", err
+	}
+	defer cleanup()
+	out := make(map[string]FetchedPath, len(paths))
+	for _, rawPath := range paths {
+		dir := strings.Trim(strings.TrimPrefix(rawPath, "./"), "/")
+		if _, seen := out[dir]; seen {
+			continue
+		}
+		files, err := treeFiles(tree, dir)
+		if err != nil {
+			out[dir] = FetchedPath{Err: err}
+			continue
+		}
+		out[dir] = FetchedPath{Files: files}
+	}
+	return out, commit, nil
 }
 
 func (f *Fetcher) fetch(ctx context.Context, src GitSource, agent string, hops int) (Files, string, error) {
@@ -241,24 +347,61 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 	if src.Token != "" {
 		opts.Auth = &githttp.BasicAuth{Username: "git", Password: src.Token}
 	}
-	var repo *git.Repository
-	switch {
-	case src.Commit != "":
-		// 远端不一定支持按 SHA 直接拉取，固定提交须拉取全部分支。
-		opts.Tags = git.AllTags
-		repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
-	case src.Ref != "":
-		opts.Depth, opts.SingleBranch = 1, true
-		for _, ref := range []plumbing.ReferenceName{plumbing.NewBranchReferenceName(src.Ref), plumbing.NewTagReferenceName(src.Ref)} {
-			opts.ReferenceName = ref
-			repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
+	cloneShallow := func(ref string) (*git.Repository, error) {
+		shallow := &git.CloneOptions{
+			URL:          src.URL,
+			NoCheckout:   true,
+			Tags:         git.NoTags,
+			Depth:        1,
+			SingleBranch: true,
+			Auth:         opts.Auth,
+		}
+		if ref == "" {
+			return git.CloneContext(ctx, newStorage(), nil, shallow)
+		}
+		var repo *git.Repository
+		var err error
+		for _, r := range []plumbing.ReferenceName{plumbing.NewBranchReferenceName(ref), plumbing.NewTagReferenceName(ref)} {
+			shallow.ReferenceName = r
+			repo, err = git.CloneContext(ctx, newStorage(), nil, shallow)
 			if !errors.Is(err, plumbing.ErrReferenceNotFound) && !isNoMatchingRef(err) {
 				break
 			}
 		}
+		return repo, err
+	}
+	headCommitHash := func(r *git.Repository) (plumbing.Hash, error) {
+		head, err := r.Head()
+		if err != nil {
+			return plumbing.ZeroHash, err
+		}
+		h := head.Hash()
+		if obj, err := r.TagObject(h); err == nil {
+			if c, err := obj.Commit(); err == nil {
+				h = c.Hash
+			}
+		}
+		return h, nil
+	}
+
+	var repo *git.Repository
+	switch {
+	case src.Commit != "":
+		// 先尝试浅克隆（命中 probe 刚解析的 HEAD 时秒级完成且无需全历史）；若远端分支已前移再共享同一 ctx 回退全量拉取。
+		if r, serr := cloneShallow(src.Ref); serr == nil {
+			if h, herr := headCommitHash(r); herr == nil && h.String() == src.Commit {
+				repo = r
+			}
+		}
+		if repo == nil {
+			// 远端不一定支持按 SHA 直接拉取，固定提交回退为拉取全部分支与标签。
+			opts.Tags = git.AllTags
+			repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
+		}
+	case src.Ref != "":
+		repo, err = cloneShallow(src.Ref)
 	default:
-		opts.Depth, opts.SingleBranch = 1, true
-		repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
+		repo, err = cloneShallow("")
 	}
 	if err != nil {
 		cleanup()
@@ -268,16 +411,10 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 	if src.Commit != "" {
 		hash = plumbing.NewHash(src.Commit)
 	} else {
-		head, err := repo.Head()
+		hash, err = headCommitHash(repo)
 		if err != nil {
 			cleanup()
 			return nil, "", nil, fetchErr(err)
-		}
-		hash = head.Hash()
-		if obj, err := repo.TagObject(hash); err == nil {
-			if c, err := obj.Commit(); err == nil {
-				hash = c.Hash
-			}
 		}
 	}
 	c, err := repo.CommitObject(hash)
@@ -438,6 +575,81 @@ func resolveSource(raw json.RawMessage) (*GitSource, string, error) {
 
 const maxSkillDiscoveryDepth = 6
 
+// discoverSkillsInTree lists SKILL.md candidates in a git tree, reading at most 64 KiB of each SKILL.md.
+func discoverSkillsInTree(tree *object.Tree, baseDir, skillID string) ([]SkillCandidate, bool, error) {
+	want := strings.TrimSpace(skillID)
+	rawDirs := []string{}
+	byDir := map[string][]byte{}
+	err := tree.Files().ForEach(func(f *object.File) error {
+		if path.Base(f.Name) != "SKILL.md" {
+			return nil
+		}
+		switch f.Mode {
+		case filemode.Regular, filemode.Executable, filemode.Deprecated:
+		default:
+			return nil
+		}
+		dir := path.Dir(f.Name)
+		if dir == "." {
+			dir = ""
+		}
+		rel := dir
+		if baseDir != "" {
+			if dir == baseDir {
+				rel = ""
+			} else if cut, ok := strings.CutPrefix(dir, baseDir+"/"); ok {
+				rel = cut
+			} else {
+				return nil
+			}
+		}
+		if skipSkillRelDir(rel) {
+			return nil
+		}
+		r, rerr := f.Reader()
+		if rerr != nil {
+			return nil
+		}
+		data, rerr := io.ReadAll(io.LimitReader(r, maxFrontmatterReadBytes))
+		_ = r.Close()
+		if rerr != nil {
+			return nil
+		}
+		rawDirs = append(rawDirs, dir)
+		byDir[dir] = data
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	filtered := filterSkillDirs(rawDirs)
+	if want != "" {
+		var fmMatch, dirMatch []string
+		for _, dir := range filtered {
+			fm := ParseSkillFrontmatter(byDir[dir])
+			if fm.Name != "" && strings.EqualFold(fm.Name, want) {
+				fmMatch = append(fmMatch, dir)
+			} else if dir != "" && strings.EqualFold(path.Base(dir), want) {
+				dirMatch = append(dirMatch, dir)
+			}
+		}
+		if len(fmMatch) > 0 {
+			filtered = fmMatch
+		} else {
+			filtered = dirMatch
+		}
+	}
+	truncated := len(filtered) > MaxDiscoveredSkills
+	if truncated {
+		filtered = filtered[:MaxDiscoveredSkills]
+	}
+	out := make([]SkillCandidate, 0, len(filtered))
+	for _, dir := range filtered {
+		out = append(out, buildSkillCandidate(dir, byDir[dir]))
+	}
+	return out, truncated, nil
+}
+
 // findSkillDir discovers a SKILL.md matching skillID up to depth 6 (skipping .git and node_modules),
 // matching Magpie's skill discovery semantics: frontmatter name takes priority over parent directory name.
 func findSkillDir(tree *object.Tree, skillID string) (string, error) {
@@ -464,11 +676,16 @@ func findSkillDir(tree *object.Tree, skillID string) (string, error) {
 		if dir == "." {
 			dir = ""
 		}
-		content, err := f.Contents()
-		if err != nil {
+		r, rerr := f.Reader()
+		if rerr != nil {
 			return nil
 		}
-		if fmName := parseSkillFrontmatterName(content); fmName != "" && strings.EqualFold(fmName, want) {
+		data, rerr := io.ReadAll(io.LimitReader(r, maxFrontmatterReadBytes))
+		_ = r.Close()
+		if rerr != nil {
+			return nil
+		}
+		if fmName := ParseSkillFrontmatter(data).Name; fmName != "" && strings.EqualFold(fmName, want) {
 			frontmatterMatches = append(frontmatterMatches, dir)
 			return nil
 		}
@@ -489,26 +706,4 @@ func findSkillDir(tree *object.Tree, skillID string) (string, error) {
 		return dirMatches[0], nil
 	}
 	return "", invalid("skill %q was not found in the repository", want)
-}
-
-func parseSkillFrontmatterName(markdown string) string {
-	s := strings.TrimPrefix(markdown, "\uFEFF")
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	if !strings.HasPrefix(s, "---\n") {
-		return ""
-	}
-	rest := s[4:]
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
-		return ""
-	}
-	for _, line := range strings.Split(rest[:end], "\n") {
-		trimmed := strings.TrimSpace(line)
-		if val, ok := strings.CutPrefix(trimmed, "name:"); ok {
-			val = strings.TrimSpace(val)
-			val = strings.Trim(val, "\"'")
-			return strings.TrimSpace(val)
-		}
-	}
-	return ""
 }

@@ -66,6 +66,16 @@ type Server struct {
 	ModelProviders ModelProviders `koanf:"model_providers"`
 	// Runtime 是实例 Runtime 版本启动引导与镜像清单读取配置（D-131）。
 	Runtime RuntimeConfig `koanf:"runtime"`
+	// Capabilities 是租户能力市场与导入相关的平台开关。
+	Capabilities CapabilitiesConfig `koanf:"capabilities"`
+}
+
+// CapabilitiesConfig 是租户能力市场相关的平台级配置。
+type CapabilitiesConfig struct {
+	// OnlineMarketplace（OPENGENT_CAPABILITIES__ONLINE_MARKETPLACE，默认开启）允许控制面在浏览和安装能力市场时
+	// 向固定白名单上游（skills.sh 与 registry.modelcontextprotocol.io）实时检索并回源安装，上游不可达时自动降级到内置快照；
+	// 离线环境可显式设为 false 关闭出网查询。
+	OnlineMarketplace bool `koanf:"online_marketplace"`
 }
 
 // RuntimeConfig 是实例 Runtime 版本启动引导与镜像清单读取配置（D-131）。
@@ -567,6 +577,7 @@ var serverDefaults = map[string]any{
 	"auth.service_account_rate_limit":        600,
 	"signup.mode":                            "disabled",
 	"agents.npm_registry":                    "https://registry.npmjs.org/",
+	"capabilities.online_marketplace":        true,
 	"model_gateway.enabled":                  false,
 	"image_build.enabled":                    false,
 	"image_build.require_sandboxed_builders": true,

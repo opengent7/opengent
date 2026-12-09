@@ -250,6 +250,16 @@ func IsForbiddenMCPHeader(name string) bool {
 	}
 }
 
+// IsCredentialMCPHeader 标识必须通过平台密钥（secret_id）而非明文字面值配置的敏感请求头。
+func IsCredentialMCPHeader(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "authorization", "cookie", "proxy-authorization", "x-api-key", "x-auth-token", "api-key":
+		return true
+	default:
+		return false
+	}
+}
+
 func validMCPHeaderName(name string) bool {
 	return headerNamePattern.MatchString(name) && !IsForbiddenMCPHeader(name)
 }

@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { CapabilityMarketplaceTab } from "~/features/capabilities/components/CapabilityMarketplaceTab";
 import "~/i18n";
 
+vi.mock("~/features/access/useCan", () => ({
+  useCan: () => false,
+}));
+
 const { listMarketplace, installMarketplaceItem, listSecrets } = vi.hoisted(() => ({
   listMarketplace: vi.fn(),
   installMarketplaceItem: vi.fn(),

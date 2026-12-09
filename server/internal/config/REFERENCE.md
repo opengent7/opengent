@@ -138,6 +138,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE` | `runtime.bootstrap_manifest_file` | 字符串 | — | BootstrapManifestFile（OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE）可选指向本地 /opt/opengent/runtime.json 副本，用于离线部署免访问外部镜像仓库完成启动引导。 |
 | `OPENGENT_RUNTIME__INSECURE_REGISTRIES` | `runtime.insecure_registries` | 列表 | — | InsecureRegistries（OPENGENT_RUNTIME__INSECURE_REGISTRIES）允许以明文 HTTP（含内网地址）读取 OCI Labels 的仓库 host[:port] 列表（如本地 Compose 仓库）。 |
 | `OPENGENT_RUNTIME__PRIVATE_REGISTRIES` | `runtime.private_registries` | 列表 | — | PrivateRegistries（OPENGENT_RUNTIME__PRIVATE_REGISTRIES）允许访问内网/私网地址（HTTPS）读取 OCI Labels 的私有仓库 host[:port] 列表；未配置时私网地址默认拒绝。 |
+| `OPENGENT_CAPABILITIES__ONLINE_MARKETPLACE` | `capabilities.online_marketplace` | 布尔 | `true` | OnlineMarketplace（OPENGENT_CAPABILITIES__ONLINE_MARKETPLACE，默认开启）允许控制面在浏览和安装能力市场时向固定白名单上游（skills.sh 与 registry.modelcontextprotocol.io）实时检索并回源安装，上游不可达时自动降级到内置快照；离线环境可显式设为 false 关闭出网查询。 |
 
 ## Gateway
 

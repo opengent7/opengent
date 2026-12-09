@@ -461,7 +461,6 @@ export type MockState = {
   relayRenewals: S["RelayCertRenewal"][];
   sandboxDriverSettings: S["SandboxDriverSettings"];
   runtimeRegistrationSettings: S["RuntimeRegistrationSettings"];
-  agentPackageSettings: S["AgentPackageSettings"];
 };
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
@@ -665,18 +664,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     runtimeRegistrationSettings: {
       auto_verify_on_register: true,
       auto_promote: "manual",
-    },
-    agentPackageSettings: {
-      cli_source: "image",
-      auto_fetch_on_publish: false,
-      allow_tenant_override: false,
-      start_wait: "bounded",
-      start_wait_seconds: 180,
-      compatible_fallback: false,
-      gc_unreferenced_objects: false,
-      fetch_verified_only: false,
-      fail_on_noncompliant_image: false,
-      effective: true,
     },
     notifications: opts.notifications ?? [],
   };
@@ -960,7 +947,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       ["/platform/relay-settings", "PUT", "relaySettings"],
       ["/platform/sandbox-driver-settings", "PUT", "sandboxDriverSettings"],
       ["/platform/runtime-registration-settings", "PUT", "runtimeRegistrationSettings"],
-      ["/platform/agent-package-settings", "PUT", "agentPackageSettings"],
     ]),
 
     // User & notifications
@@ -1032,16 +1018,235 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "(GET|POST|PATCH|DELETE) /service-accounts(?:/[^?]*)?": handleServiceAccounts,
 
     // Capabilities
+    "GET /tenant-providers": (c) =>
+      c.ok({
+        items: [
+          {
+            driver: "claudeAgent",
+            agent_key: "claude-code",
+            display_name: "Claude Code",
+            category: "gateway",
+            preinstalled_by_default: true,
+            default_enabled: true,
+            enabled: true,
+            configured: true,
+            supported_protocols: ["anthropic"],
+            default_protocol: "anthropic",
+            effective_protocol: "anthropic",
+            available_protocols: ["anthropic"],
+            provider_available: true,
+            supports_personal_login: true,
+            personal_login_allowed: false,
+            lock_fields: [],
+          },
+          {
+            driver: "codex",
+            agent_key: "codex",
+            display_name: "Codex",
+            category: "gateway",
+            preinstalled_by_default: true,
+            default_enabled: true,
+            enabled: true,
+            configured: true,
+            supported_protocols: ["responses"],
+            default_protocol: "responses",
+            effective_protocol: "responses",
+            available_protocols: ["responses"],
+            provider_available: true,
+            supports_personal_login: true,
+            personal_login_allowed: false,
+            lock_fields: [],
+          },
+          {
+            driver: "opencode",
+            agent_key: "opencode",
+            display_name: "OpenCode",
+            category: "gateway",
+            preinstalled_by_default: true,
+            default_enabled: false,
+            enabled: false,
+            configured: false,
+            supported_protocols: ["anthropic", "chat"],
+            default_protocol: "anthropic",
+            effective_protocol: "anthropic",
+            available_protocols: ["anthropic"],
+            provider_available: true,
+            supports_personal_login: true,
+            personal_login_allowed: false,
+            lock_fields: [],
+          },
+          {
+            driver: "pi",
+            agent_key: "pi",
+            display_name: "Pi",
+            category: "gateway",
+            preinstalled_by_default: true,
+            default_enabled: false,
+            enabled: false,
+            configured: false,
+            supported_protocols: ["anthropic", "chat"],
+            default_protocol: "anthropic",
+            effective_protocol: "anthropic",
+            available_protocols: ["anthropic"],
+            provider_available: true,
+            supports_personal_login: true,
+            personal_login_allowed: false,
+            lock_fields: [],
+          },
+          {
+            driver: "acpRegistry",
+            acp_key: "qwen-code",
+            agent_key: "qwen-code",
+            display_name: "Qwen Code",
+            category: "acp",
+            preinstalled_by_default: false,
+            default_enabled: false,
+            enabled: false,
+            configured: false,
+            supported_protocols: ["chat"],
+            default_protocol: "chat",
+            effective_protocol: "chat",
+            available_protocols: [],
+            provider_available: false,
+            supports_personal_login: false,
+            personal_login_allowed: false,
+            lock_fields: [],
+          },
+          {
+            driver: "antigravity",
+            agent_key: "antigravity",
+            display_name: "Antigravity",
+            category: "hybrid",
+            preinstalled_by_default: true,
+            default_enabled: false,
+            enabled: false,
+            configured: false,
+            supported_protocols: [],
+            available_protocols: [],
+            provider_available: false,
+            supports_personal_login: true,
+            personal_login_allowed: false,
+            lock_fields: [],
+          },
+          {
+            driver: "cursor",
+            display_name: "Cursor",
+            category: "account_only",
+            preinstalled_by_default: false,
+            default_enabled: false,
+            enabled: false,
+            configured: false,
+            supported_protocols: [],
+            available_protocols: [],
+            provider_available: false,
+            supports_personal_login: true,
+            personal_login_allowed: false,
+            lock_fields: [],
+          },
+        ],
+        platform_personal_login_enabled: false,
+        platform_allowed_personal_login_drivers: [],
+      }),
     "POST /skills": createIn(state.skills, (b) => ({
       id: `skl_${b.name}`,
       ...b,
       applicable_agents: b.applicable_agents ?? [],
       status: "active",
       mode: b.mode ?? "default",
-      current_version: 0,
+      current_version: b.content !== undefined ? 1 : 0,
       description: b.description ?? "",
       ...META,
     })),
+    "POST /skills:probe": (c) => {
+      const ct = c.header("content-type") ?? "";
+      if (ct.includes("zip")) {
+        return c.ok({
+          source: { type: "zip", sha256: "ab".repeat(32) },
+          candidates: [
+            {
+              path: ".",
+              name: "code-review",
+              suggested_name: "code-review",
+              description: "Code review skill",
+            },
+          ],
+          truncated: false,
+        });
+      }
+      const b = c.body();
+      return c.ok({
+        source: {
+          type: "git",
+          url: String(b.input ?? "https://github.com/acme/skills.git"),
+          ref: "main",
+          commit: "a".repeat(40),
+        },
+        candidates: [
+          {
+            path: "skills/code-review",
+            name: "code-review",
+            suggested_name: "code-review",
+            description: "Code review skill",
+          },
+        ],
+        truncated: false,
+      });
+    },
+    "POST /skills:import": (c) => {
+      const ct = c.header("content-type") ?? "";
+      const isMultipart = ct.includes("multipart/form-data");
+      let items: { path: string; name: string; description?: string }[] = [];
+      let mode = "default";
+      let agents: unknown[] = [];
+      if (isMultipart) {
+        items = [{ path: ".", name: "code-review", description: "Code review skill" }];
+      } else {
+        const b = c.body();
+        items = (b.items as typeof items) ?? [];
+        mode = String(b.mode ?? "default");
+        agents = (b.applicable_agents as unknown[]) ?? [];
+      }
+      const results = items.map((it) => {
+        const sk = {
+          id: `skl_${it.name}`,
+          scope: "tenant",
+          name: it.name,
+          description: it.description ?? "",
+          applicable_agents: agents,
+          status: "active",
+          mode,
+          current_version: 1,
+          ...META,
+        };
+        state.skills.push(sk);
+        return {
+          path: it.path,
+          name: it.name,
+          status: "created",
+          skill_id: sk.id,
+          version_id: `skv_${it.name}_1`,
+        };
+      });
+      return c.ok({ items: results });
+    },
+    "GET /capabilities/marketplace": (c) =>
+      c.ok({
+        items: [],
+        categories: [],
+        total: 0,
+        counts: { mcp: 0, skill: 0, plugin: 0 },
+        source: "offline",
+        degraded: false,
+      }),
+    "POST /capabilities/marketplace:install": (c) => {
+      const b = c.body();
+      return c.created({
+        kind: "skill",
+        resource_id: `skl_${b.name}`,
+        name: String(b.name ?? "demo"),
+        status: "active",
+      });
+    },
     "POST /(skills|agent-plugins)/{id}/versions": (c) => {
       const ct = c.header("content-type") ?? "";
       const size = c.req.postDataBuffer()?.length ?? 0;

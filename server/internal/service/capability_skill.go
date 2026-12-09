@@ -2,13 +2,19 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -48,11 +54,24 @@ func (s *CapabilityService) ListSkills(ctx context.Context, projectID string) ([
 type SkillInput struct {
 	Scope, ProjectID, Name, Mode string
 	Description                  *string
+	Content                      *string
 	Agents                       *[]string
 	Status                       *string
 }
 
 func (s *CapabilityService) CreateSkill(ctx context.Context, in SkillInput) (SkillView, error) {
+	if in.Content != nil {
+		md, err := capability.BuildSkillMarkdown(in.Name, deref(in.Description), *in.Content)
+		if err != nil {
+			return SkillView{}, packageErr(err)
+		}
+		files := capability.Files{"SKILL.md": {Data: md}}
+		skill, _, err := s.createSkillWithPackage(ctx, in, files, packageSource{Type: "upload"}, "", "createSkill", nil)
+		if err != nil {
+			return SkillView{}, fmt.Errorf("create skill: %w", err)
+		}
+		return skill, nil
+	}
 	mode, err := validMode(in.Mode)
 	if err != nil {
 		return SkillView{}, err
@@ -90,6 +109,104 @@ func (s *CapabilityService) CreateSkill(ctx context.Context, in SkillInput) (Ski
 		return SkillView{}, fmt.Errorf("create skill: %w", err)
 	}
 	return out, nil
+}
+
+// createSkillWithPackage validates & zips files outside the transaction (applying src.NameOverride
+// to SKILL.md frontmatter before hashing), then atomically inserts the Skill, v1, mode assignment,
+// and audit entry in a single transaction so failures never leave empty shells or orphan deletes.
+func (s *CapabilityService) createSkillWithPackage(
+	ctx context.Context,
+	in SkillInput,
+	files capability.Files,
+	src packageSource,
+	commit string,
+	auditAction string,
+	extraAudit map[string]any,
+) (SkillView, SkillVersionView, error) {
+	mode, err := validMode(in.Mode)
+	if err != nil {
+		return SkillView{}, SkillVersionView{}, err
+	}
+	agents, err := normalizeAgents(in.Agents)
+	if err != nil {
+		return SkillView{}, SkillVersionView{}, err
+	}
+	files = files.StripWrapper("SKILL.md")
+	if !files.Has("SKILL.md") {
+		return SkillView{}, SkillVersionView{}, invalidArgument("package", errors.New("SKILL.md must be at the root of the package"))
+	}
+	if src.NameOverride != "" {
+		rewritten, rerr := capability.RewriteSkillFrontmatterName(files["SKILL.md"].Data, src.NameOverride)
+		if rerr != nil {
+			return SkillView{}, SkillVersionView{}, packageErr(rerr)
+		}
+		f := files["SKILL.md"]
+		f.Data = rewritten
+		files["SKILL.md"] = f
+	}
+	content, sum, err := files.Zip()
+	if err != nil {
+		return SkillView{}, SkillVersionView{}, packageErr(err)
+	}
+	srcJSON, _ := json.Marshal(src)
+	if auditAction == "" {
+		auditAction = "createSkill"
+	}
+
+	var skillOut SkillView
+	var verRow sqlc.CreateSkillVersionRow
+	err = s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
+		if err := newEntryChecks(ctx, q, a, in.Scope, in.ProjectID, in.Name, deref(in.Description)); err != nil {
+			return err
+		}
+		r, err := q.CreateSkill(ctx, sqlc.CreateSkillParams{
+			ID: ids.New(ids.Skill), TenantID: a.tenantID, Scope: in.Scope, ProjectID: in.ProjectID, Name: in.Name,
+			Description: deref(in.Description), ApplicableAgents: agents, CreatedBy: text(a.p.UserID),
+		})
+		if err != nil {
+			return conflictOr(err, "a skill with this name already exists", "name")
+		}
+		if err := setOwnMode(ctx, q, a.tenantID, domain.CapabilitySkill, r.ID, r.ProjectID, mode); err != nil {
+			return err
+		}
+		verRow, err = q.CreateSkillVersion(ctx, sqlc.CreateSkillVersionParams{
+			ID: ids.New(ids.SkillVersion), TenantID: a.tenantID, SkillID: r.ID, Version: 1, Sha256: sum,
+			SizeBytes: int64(len(content)), Source: srcJSON, GitCommit: commit, Content: content, CreatedBy: text(a.p.UserID),
+		})
+		if err != nil {
+			return err
+		}
+		r, err = q.UpdateSkill(ctx, sqlc.UpdateSkillParams{TenantID: a.tenantID, ID: r.ID, CurrentVersionID: text(verRow.ID)})
+		if err != nil {
+			return err
+		}
+		views, err := skillViews(ctx, q, a.tenantID, "", []sqlc.Skill{r})
+		if err != nil {
+			return err
+		}
+		skillOut = views[0]
+		params := map[string]any{
+			"scope": r.Scope, "project_id": r.ProjectID, "name": r.Name, "mode": skillOut.Mode,
+			"version": int32(1), "version_id": verRow.ID, "sha256": sum, "source": src, "git_commit": commit,
+		}
+		for k, v := range extraAudit {
+			params[k] = v
+		}
+		if s.audit == nil {
+			return nil
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: auditAction, ResourceType: "skill", ResourceID: r.ID, Params: params,
+		})
+	})
+	if err != nil {
+		return SkillView{}, SkillVersionView{}, err
+	}
+	verOut, err := newSkillVersionView(sqlc.ListSkillVersionsRow(verRow))
+	if err != nil {
+		return SkillView{}, SkillVersionView{}, err
+	}
+	return skillOut, verOut, nil
 }
 
 func normalizeAgents(in *[]string) ([]string, error) {
@@ -205,26 +322,98 @@ func (s *CapabilityService) ListSkillVersions(ctx context.Context, id string) ([
 	return mapRowsErr(rows, newSkillVersionView)
 }
 
+func sameNormalizedGitURL(a, b string) bool {
+	na, oka := normalizeGitURLForCompare(a)
+	nb, okb := normalizeGitURLForCompare(b)
+	return oka && okb && na == nb
+}
+
+func normalizeGitURLForCompare(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	p := strings.TrimSuffix(strings.TrimRight(u.Path, "/"), ".git")
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host + p, true
+}
+
 func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, in PackageInput) (SkillVersionView, error) {
-	var token string
+	var (
+		tenantID        string
+		token           string
+		carriedOverride string
+	)
+	if in.Git != nil && in.Git.NameOverride != "" && !domain.ValidCapabilityName(in.Git.NameOverride) {
+		return SkillVersionView{}, invalidArgument("name_override", errors.New("must be 1-64 lower-case letters, digits or '-'"))
+	}
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		tenantID = a.tenantID
 		cur, err := loadSkill(ctx, q, a, id, true)
 		if err != nil {
 			return err
 		}
 		if in.Git != nil {
 			token, err = s.gitToken(ctx, q, a, cur.Scope, cur.ProjectID, in.Git.SecretID)
+			if err != nil {
+				return err
+			}
+			// 若上一版本来自同一 Git 仓库（归一化比较）并设置了 name_override，后续更新默认沿用该改名以防上游 SKILL.md 覆写。
+			if in.Git.NameOverride == "" && cur.CurrentVersionID.Valid {
+				if vers, verr := q.ListSkillVersions(ctx, sqlc.ListSkillVersionsParams{TenantID: a.tenantID, SkillID: id}); verr == nil && len(vers) > 0 {
+					if prev, perr := parsePackageSource(vers[0].Source); perr == nil && prev.NameOverride != "" && sameNormalizedGitURL(prev.URL, in.Git.URL) {
+						carriedOverride = prev.NameOverride
+					}
+				}
+			}
+		} else if len(in.Zip) > 0 && cur.CurrentVersionID.Valid {
+			// 若上一版本通过 zip 批量改名导入，后续重新上传 zip 时同样沿用 name_override。
+			if vers, verr := q.ListSkillVersions(ctx, sqlc.ListSkillVersionsParams{TenantID: a.tenantID, SkillID: id}); verr == nil && len(vers) > 0 {
+				if prev, perr := parsePackageSource(vers[0].Source); perr == nil && prev.Type == "upload" && prev.NameOverride != "" {
+					carriedOverride = prev.NameOverride
+				}
+			}
 		}
-		return err
+		return nil
 	}); err != nil {
 		return SkillVersionView{}, fmt.Errorf("create skill version: %w", err)
+	}
+	if in.Git != nil {
+		if err := s.allowSkillProbe(ctx, tenantID); err != nil {
+			return SkillVersionView{}, err
+		}
+		if in.Git.NameOverride == "" && carriedOverride != "" {
+			g := *in.Git
+			g.NameOverride = carriedOverride
+			in.Git = &g
+		}
 	}
 	files, src, commit, err := s.loadPackage(ctx, in, token, "", "SKILL.md")
 	if err != nil {
 		return SkillVersionView{}, err
 	}
+	if src.Type == "upload" && src.NameOverride == "" && carriedOverride != "" {
+		src.NameOverride = carriedOverride
+	}
 	if !files.Has("SKILL.md") {
 		return SkillVersionView{}, invalidArgument("package", errors.New("SKILL.md must be at the root of the package"))
+	}
+	if src.NameOverride != "" {
+		rewritten, rerr := capability.RewriteSkillFrontmatterName(files["SKILL.md"].Data, src.NameOverride)
+		if rerr != nil {
+			return SkillVersionView{}, packageErr(rerr)
+		}
+		f := files["SKILL.md"]
+		f.Data = rewritten
+		files["SKILL.md"] = f
 	}
 	content, sum, err := files.Zip()
 	if err != nil {
@@ -260,4 +449,438 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 		return SkillVersionView{}, fmt.Errorf("create skill version: %w", err)
 	}
 	return newSkillVersionView(sqlc.ListSkillVersionsRow(out))
+}
+
+type ProbeSkillInput struct {
+	Scope     string
+	ProjectID string
+	Input     string
+	SecretID  string
+	Zip       []byte
+}
+
+type ProbeSkillSourceMeta struct {
+	Type   string
+	URL    string
+	Ref    string
+	Commit string
+	Path   string
+	Sha256 string
+}
+
+type ProbeSkillCandidateView struct {
+	Path             string
+	Name             string
+	SuggestedName    string
+	Description      string
+	FrontmatterError string
+	InstalledID      string
+	Conflict         bool
+}
+
+type ProbeSkillResult struct {
+	Source     ProbeSkillSourceMeta
+	Candidates []ProbeSkillCandidateView
+	Truncated  bool
+}
+
+func validateScopeInput(scope, projectID string) (string, string, error) {
+	scope = strings.TrimSpace(scope)
+	projectID = strings.TrimSpace(projectID)
+	switch {
+	case scope != "tenant" && scope != "project":
+		return "", "", invalidArgument("scope", errors.New("must be tenant or project"))
+	case scope == "project" && projectID == "":
+		return "", "", invalidArgument("project_id", errors.New("is required for project scope"))
+	case scope == "tenant" && projectID != "":
+		return "", "", invalidArgument("project_id", errors.New("is only allowed for project scope"))
+	}
+	return scope, projectID, nil
+}
+
+func (s *CapabilityService) ProbeSkillSource(ctx context.Context, in ProbeSkillInput) (ProbeSkillResult, error) {
+	scope, projectID, err := validateScopeInput(in.Scope, in.ProjectID)
+	if err != nil {
+		return ProbeSkillResult{}, err
+	}
+	if (in.Zip != nil) == (strings.TrimSpace(in.Input) != "") {
+		return ProbeSkillResult{}, invalidArgument("body", errors.New("provide either a zip upload or a git source input"))
+	}
+
+	var tenantID, token string
+	existingByName := map[string]string{}
+	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		if scope == "project" {
+			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
+				return err
+			}
+		}
+		if err := a.canManage(scope, projectID); err != nil {
+			return err
+		}
+		tenantID = a.tenantID
+		if in.Zip == nil && strings.TrimSpace(in.SecretID) != "" {
+			var gerr error
+			token, gerr = s.gitToken(ctx, q, a, scope, projectID, strings.TrimSpace(in.SecretID))
+			if gerr != nil {
+				return gerr
+			}
+		}
+		rows, lerr := q.ListSkills(ctx, a.tenantID)
+		if lerr != nil {
+			return lerr
+		}
+		for _, r := range rows {
+			if scope == "tenant" && r.Scope == "tenant" {
+				existingByName[r.Name] = r.ID
+			} else if scope == "project" && r.Scope == "project" && r.ProjectID == projectID {
+				existingByName[r.Name] = r.ID
+			}
+		}
+		return nil
+	}); err != nil {
+		return ProbeSkillResult{}, fmt.Errorf("probe skill source: %w", err)
+	}
+
+	if err := s.allowSkillProbe(ctx, tenantID); err != nil {
+		return ProbeSkillResult{}, err
+	}
+
+	var meta ProbeSkillSourceMeta
+	var candidates []capability.SkillCandidate
+	var truncated bool
+
+	if in.Zip != nil {
+		sum := sha256.Sum256(in.Zip)
+		files, ferr := capability.FromZip(in.Zip)
+		if ferr != nil {
+			return ProbeSkillResult{}, packageErr(ferr)
+		}
+		candidates, truncated, err = capability.DiscoverSkillsInFiles(files, "")
+		if err != nil {
+			return ProbeSkillResult{}, packageErr(err)
+		}
+		meta = ProbeSkillSourceMeta{Type: "zip", Sha256: hex.EncodeToString(sum[:])}
+	} else {
+		if s.git == nil {
+			return ProbeSkillResult{}, errs.New(errs.CodeUnavailable, "git package fetching is not configured")
+		}
+		parsed, perr := capability.ParseSkillInput(in.Input)
+		if perr != nil {
+			return ProbeSkillResult{}, packageErr(perr)
+		}
+		var commit string
+		candidates, commit, truncated, err = s.git.Probe(ctx, capability.GitSource{
+			URL: parsed.URL, Ref: parsed.Ref, Path: parsed.Path, SkillID: parsed.SkillID, Token: token,
+		})
+		if err != nil {
+			return ProbeSkillResult{}, packageErr(err)
+		}
+		meta = ProbeSkillSourceMeta{
+			Type:   "git",
+			URL:    parsed.URL,
+			Ref:    parsed.Ref,
+			Commit: commit,
+			Path:   parsed.Path,
+		}
+		// 带私有令牌探测时记录审计（只记元数据与 secret_id，不记令牌明文）。
+		if strings.TrimSpace(in.SecretID) != "" && s.audit != nil {
+			if aerr := s.withAccess(ctx, func(q *sqlc.Queries, _ capAccess) error {
+				return s.audit.Record(ctx, q, audit.Entry{
+					Action:       "probeSkillSource",
+					ResourceType: "skill",
+					Params: map[string]any{
+						"scope":      scope,
+						"project_id": projectID,
+						"url":        parsed.URL,
+						"ref":        parsed.Ref,
+						"commit":     commit,
+						"secret_id":  strings.TrimSpace(in.SecretID),
+					},
+				})
+			}); aerr != nil {
+				return ProbeSkillResult{}, fmt.Errorf("audit probe skill source: %w", aerr)
+			}
+		}
+	}
+
+	views := make([]ProbeSkillCandidateView, 0, len(candidates))
+	for _, c := range candidates {
+		instID := existingByName[c.SuggestedName]
+		views = append(views, ProbeSkillCandidateView{
+			Path:             c.Path,
+			Name:             c.Name,
+			SuggestedName:    c.SuggestedName,
+			Description:      c.Description,
+			FrontmatterError: c.FrontmatterError,
+			InstalledID:      instID,
+			Conflict:         instID != "",
+		})
+	}
+	return ProbeSkillResult{
+		Source:     meta,
+		Candidates: views,
+		Truncated:  truncated,
+	}, nil
+}
+
+type ImportSkillItemInput struct {
+	Path        string
+	Name        string
+	Description string
+}
+
+type ImportSkillsGitSourceInput struct {
+	URL      string
+	Ref      string
+	Commit   string
+	SecretID string
+}
+
+type BatchImportSkillsInput struct {
+	Scope          string
+	ProjectID      string
+	Mode           string
+	Agents         *[]string
+	Git            *ImportSkillsGitSourceInput
+	Zip            []byte
+	ExpectedSha256 string
+	Items          []ImportSkillItemInput
+}
+
+type ImportSkillItemResult struct {
+	Path      string
+	Name      string
+	Status    string // created | exists | failed
+	SkillID   string
+	VersionID string
+	Error     string
+}
+
+const maxBatchImportSkills = 100
+
+func (s *CapabilityService) BatchImportSkills(ctx context.Context, in BatchImportSkillsInput) ([]ImportSkillItemResult, error) {
+	scope, projectID, err := validateScopeInput(in.Scope, in.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	mode, err := validMode(in.Mode)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := normalizeAgents(in.Agents); err != nil {
+		return nil, err
+	}
+	if (in.Git != nil) == (in.Zip != nil) {
+		return nil, invalidArgument("body", errors.New("provide either a git source or a zip file"))
+	}
+	if len(in.Items) > maxBatchImportSkills {
+		return nil, invalidArgument("items", fmt.Errorf("at most %d skills can be imported at once", maxBatchImportSkills))
+	}
+
+	var (
+		tenantID string
+		token    string
+	)
+	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		tenantID = a.tenantID
+		if scope == "project" {
+			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
+				return err
+			}
+		}
+		if err := a.canManage(scope, projectID); err != nil {
+			return err
+		}
+		if in.Git != nil && strings.TrimSpace(in.Git.SecretID) != "" {
+			var gerr error
+			token, gerr = s.gitToken(ctx, q, a, scope, projectID, strings.TrimSpace(in.Git.SecretID))
+			return gerr
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("batch import skills: %w", err)
+	}
+
+	items := in.Items
+	var fetchedByPath map[string]capability.FetchedPath
+	var resolvedCommit string
+
+	if in.Zip != nil {
+		if want := strings.ToLower(strings.TrimSpace(in.ExpectedSha256)); want != "" {
+			sum := sha256.Sum256(in.Zip)
+			if hex.EncodeToString(sum[:]) != want {
+				return nil, invalidArgument("expected_sha256", errors.New("uploaded zip digest does not match probed archive"))
+			}
+		}
+		zipFiles, zerr := capability.FromZip(in.Zip)
+		if zerr != nil {
+			return nil, packageErr(zerr)
+		}
+		if len(items) == 0 {
+			cands, _, derr := capability.DiscoverSkillsInFiles(zipFiles, "")
+			if derr != nil {
+				return nil, packageErr(derr)
+			}
+			if len(cands) != 1 {
+				return nil, invalidArgument("items", errors.New("specify which skills to import when the zip does not contain a single skill"))
+			}
+			items = []ImportSkillItemInput{{
+				Path:        cands[0].Path,
+				Name:        cands[0].SuggestedName,
+				Description: cands[0].Description,
+			}}
+		}
+		fetchedByPath = make(map[string]capability.FetchedPath, len(items))
+		for _, it := range items {
+			p := strings.Trim(strings.TrimPrefix(it.Path, "./"), "/")
+			if _, ok := fetchedByPath[p]; ok {
+				continue
+			}
+			sub, serr := zipFiles.Sub(p)
+			if serr != nil {
+				fetchedByPath[p] = capability.FetchedPath{Err: serr}
+				continue
+			}
+			fetchedByPath[p] = capability.FetchedPath{Files: sub}
+		}
+	} else {
+		if s.git == nil {
+			return nil, errs.New(errs.CodeUnavailable, "git package fetching is not configured")
+		}
+		if len(items) == 0 {
+			return nil, invalidArgument("items", errors.New("at least one skill item is required"))
+		}
+		if strings.TrimSpace(in.Git.URL) == "" {
+			return nil, invalidArgument("source.url", errors.New("is required"))
+		}
+		if strings.TrimSpace(in.Git.Commit) == "" {
+			return nil, invalidArgument("source.commit", errors.New("is required (use the commit returned by probe)"))
+		}
+		// Git 批量导入同样执行完整 clone，与 probe 共用每租户限流桶以防跳过 probe 绕过限流。
+		if err := s.allowSkillProbe(ctx, tenantID); err != nil {
+			return nil, err
+		}
+		paths := make([]string, 0, len(items))
+		for _, it := range items {
+			paths = append(paths, strings.Trim(strings.TrimPrefix(it.Path, "./"), "/"))
+		}
+		var ferr error
+		fetchedByPath, resolvedCommit, ferr = s.git.FetchMulti(ctx, capability.GitSource{
+			URL:    strings.TrimSpace(in.Git.URL),
+			Ref:    strings.TrimSpace(in.Git.Ref),
+			Commit: strings.TrimSpace(in.Git.Commit),
+			Token:  token,
+		}, paths)
+		if ferr != nil {
+			return nil, packageErr(ferr)
+		}
+	}
+
+	results := make([]ImportSkillItemResult, 0, len(items))
+	seenNames := map[string]bool{}
+	for _, it := range items {
+		normPath := strings.Trim(strings.TrimPrefix(it.Path, "./"), "/")
+		name := strings.TrimSpace(it.Name)
+		res := ImportSkillItemResult{Path: normPath, Name: name}
+		if !domain.ValidCapabilityName(name) {
+			res.Status = "failed"
+			res.Error = "name must be 1-64 lower-case letters, digits or '-'"
+			results = append(results, res)
+			continue
+		}
+		if seenNames[name] {
+			res.Status = "failed"
+			res.Error = "duplicate skill name in import batch"
+			results = append(results, res)
+			continue
+		}
+		seenNames[name] = true
+
+		fetched := fetchedByPath[normPath]
+		if fetched.Err != nil {
+			res.Status = "failed"
+			res.Error = packageErr(fetched.Err).Error()
+			results = append(results, res)
+			continue
+		}
+		pkgFiles := fetched.Files
+		if len(pkgFiles) == 0 {
+			res.Status = "failed"
+			res.Error = "directory is empty or missing in the archive"
+			results = append(results, res)
+			continue
+		}
+		// 复制一份文件映射，避免同一路径被多个条目复用时互相修改 SKILL.md。
+		cloned := make(capability.Files, len(pkgFiles))
+		for k, v := range pkgFiles {
+			cloned[k] = v
+		}
+		cloned = cloned.StripWrapper("SKILL.md")
+		if !cloned.Has("SKILL.md") {
+			res.Status = "failed"
+			res.Error = "SKILL.md must be at the root of the skill directory"
+			results = append(results, res)
+			continue
+		}
+
+		fm := capability.ParseSkillFrontmatter(cloned["SKILL.md"].Data)
+		desc := strings.TrimSpace(it.Description)
+		if desc == "" {
+			desc = fm.Description
+		}
+		if utf8.RuneCountInString(desc) > 500 {
+			r := []rune(desc)
+			desc = strings.TrimSpace(string(r[:499])) + "…"
+		}
+
+		var src packageSource
+		var extraAudit map[string]any
+		if in.Git != nil {
+			src = packageSource{
+				Type:   "git",
+				URL:    strings.TrimSpace(in.Git.URL),
+				Ref:    strings.TrimSpace(in.Git.Ref),
+				Commit: resolvedCommit,
+				Path:   normPath,
+			}
+			if strings.TrimSpace(in.Git.SecretID) != "" {
+				extraAudit = map[string]any{"secret_id": strings.TrimSpace(in.Git.SecretID)}
+			}
+		} else {
+			src = packageSource{Type: "upload", Path: normPath}
+		}
+		if fm.Error != "" || fm.Name != name {
+			src.NameOverride = name
+		}
+
+		skillView, verView, cerr := s.createSkillWithPackage(ctx, SkillInput{
+			Scope:       scope,
+			ProjectID:   projectID,
+			Name:        name,
+			Mode:        mode,
+			Description: &desc,
+			Agents:      in.Agents,
+		}, cloned, src, resolvedCommit, "importSkill", extraAudit)
+		if cerr != nil {
+			var appErr *errs.Error
+			if errors.As(cerr, &appErr) && appErr.Code == errs.CodeConflict {
+				res.Status = "exists"
+				res.Error = appErr.Message
+			} else if errors.As(cerr, &appErr) {
+				res.Status = "failed"
+				res.Error = appErr.Message
+			} else {
+				res.Status = "failed"
+				res.Error = "failed to import skill"
+			}
+			results = append(results, res)
+			continue
+		}
+		res.Status = "created"
+		res.SkillID = skillView.ID
+		res.VersionID = verView.ID
+		results = append(results, res)
+	}
+	return results, nil
 }

@@ -54,16 +54,11 @@ import {
 } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
-  agentPackageSettingsQuery,
   agentsQuery,
   agentVersionsQuery,
   catalogKeys,
   runtimesQuery,
 } from "~/features/platform/api";
-import {
-  AgentPackageSettingsCard,
-  hasActiveAgentPackageOverrides,
-} from "~/features/platform/components/AgentPackageSettingsCard";
 import { ArtifactList } from "~/features/platform/components/ArtifactList";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { UploadArtifactDialog } from "~/features/platform/components/UploadArtifactDialog";
@@ -76,7 +71,6 @@ type Runtime = components["schemas"]["RuntimeVersion"];
 type AgentCardProps = {
   agent: Agent;
   defaultRuntime?: Runtime;
-  packageModeActive: boolean;
 };
 type AddVersionDialogProps = { agent: Agent; onClose: () => void };
 const CAN = {
@@ -89,9 +83,7 @@ export function AgentCatalogPage() {
   const { t } = useTranslation(["platform", "nav"]);
   const agents = useQuery(agentsQuery());
   const runtimes = useQuery(runtimesQuery());
-  const packageSettings = useQuery(agentPackageSettingsQuery());
   const defaultRuntime = (runtimes.data?.items ?? []).find((r) => r.is_default);
-  const packageModeActive = hasActiveAgentPackageOverrides(packageSettings.data);
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.agentCatalog")} />
@@ -101,20 +93,14 @@ export function AgentCatalogPage() {
         <ErrorAlert error={agents.error} />
       ) : (
         (agents.data.items as Agent[]).map((a) => (
-          <AgentCard
-            key={a.key}
-            agent={a}
-            defaultRuntime={defaultRuntime}
-            packageModeActive={packageModeActive}
-          />
+          <AgentCard key={a.key} agent={a} defaultRuntime={defaultRuntime} />
         ))
       )}
-      <AgentPackageSettingsCard />
     </div>
   );
 }
 
-function AgentCard({ agent, defaultRuntime, packageModeActive }: AgentCardProps) {
+function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "agents", "common"]);
   const versions = useQuery(agentVersionsQuery(agent.key));
@@ -155,7 +141,7 @@ function AgentCard({ agent, defaultRuntime, packageModeActive }: AgentCardProps)
   const preinstalledVersion = defaultRuntime?.installed_clis?.[agent.key];
   const versionItems = versions.data?.items as Version[] | undefined;
   const hasLegacyVersions = (versionItems?.length ?? 0) > 0;
-  const showTable = acp || packageModeActive || hasLegacyVersions || showLegacy || versions.isError;
+  const showTable = acp || hasLegacyVersions || showLegacy || versions.isError;
 
   const columns: ColumnDef<Version>[] = [
     {
@@ -360,7 +346,7 @@ function AgentCard({ agent, defaultRuntime, packageModeActive }: AgentCardProps)
         ) : null}
         {showTable ? (
           <>
-            {!acp && !packageModeActive && !hasLegacyVersions ? (
+            {!acp && !hasLegacyVersions ? (
               <div>
                 <Button
                   type="button"

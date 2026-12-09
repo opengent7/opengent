@@ -187,6 +187,8 @@ IDEMPOTENT_WRITES: tuple[tuple[str, str], ...] = (
     ("DELETE", "/skills/{skill}"),
     ("PATCH", "/skills/{skill}"),
     ("POST", "/skills/{skill}/versions"),
+    ("POST", "/skills:import"),
+    ("POST", "/skills:probe"),
     ("POST", "/targets"),
     ("DELETE", "/targets/{target}"),
     ("PATCH", "/targets/{target}"),

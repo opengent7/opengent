@@ -18,7 +18,20 @@
     "claude-code": "Claude Code",
     "codex": "Codex",
     "opencode": "OpenCode",
+    "pi": "Pi",
+    "antigravity": "Antigravity",
+    "qwen-code": "Qwen Code",
     "cursor": "Cursor"
+  },
+  "agentPicker": {
+    "disabledBadge": "Disabled",
+    "mcpPendingBadge": "Not synced yet",
+    "showDisabled": "Show disabled agents ({count})",
+    "hideDisabled": "Hide disabled agents",
+    "syncedWithPolicy": "Synced with enabled agents from Agent & Access Policy.",
+    "noneEnabled": "No supported agents are currently enabled in Agent & Access Policy. Pick from disabled agents below or leave empty to apply to all.",
+    "mcpSyncNote": "Automatic MCP sync currently applies to Claude Code and Codex only.",
+    "unsupportedEnabled": "Enabled agents without automatic capability sync yet: {agents}."
   },
   "agentsHelp": "Leave empty to apply to all agents.",
   "allAgents": "All agents",
@@ -94,17 +107,55 @@
     "public": "Public repository (no token)",
     "submit": "Upload",
     "published": "New version published",
-    "uploaded": "Uploaded — please review"
+    "uploaded": "Uploaded — please review",
+    "quickProbeLabel": "Quick-fill from URL or command (optional)",
+    "quickProbeAction": "Probe",
+    "quickProbeHelp": "Accepts owner/repo, GitHub/GitLab URLs, HTTPS Git URLs, or npx skills add commands to fill the fields below.",
+    "pickCandidate": "Select skill in repository"
   },
   "skill": {
     "create": "New skill",
     "edit": "Edit {name}",
-    "description": "Skill content comes from a zip upload or a Git repository and is written read-only into the agents' skill directories.",
+    "description": "Skill content comes from a zip upload, Git repository, marketplace, or manual Markdown and is written read-only into the agents' skill directories.",
     "nameHelp": "Lowercase letters, digits and hyphens.",
     "created": "Skill created — upload its content",
+    "createdReady": "Skill created and version 1 published",
     "updated": "Skill updated",
     "empty": "No skills yet",
-    "emptyDescription": "Skills are written into each agent's skill directory on instances."
+    "emptyDescription": "Skills are written into each agent's skill directory on instances.",
+    "contentLabel": "SKILL.md content (optional)",
+    "contentPlaceholder": "Write instructions for the agent; leave blank to generate a minimal starter SKILL.md.",
+    "contentHelp": "Automatically publishes version 1 on save (up to 512 KiB). You can upload newer versions anytime.",
+    "contentTooBig": "SKILL.md content cannot exceed 512 KiB",
+    "tabs": {
+      "url": "URL / Git",
+      "zip": "Upload zip",
+      "market": "Marketplace",
+      "manual": "Manual"
+    },
+    "import": {
+      "urlLabel": "Repository URL or command",
+      "urlPlaceholder": "owner/repo, https://github.com/owner/repo/tree/main/skills/foo, or npx skills add ...",
+      "urlHelp": "Supports GitHub/GitLab repo or subdirectory URLs, owner/repo shorthand, HTTPS Git URLs, or npx skills add commands. Choose an access token below for private repos.",
+      "probe": "Find skills",
+      "tryMarketSearch": "Search \"{q}\" in the marketplace instead?",
+      "zipHelp": "Supports single-skill or multi-skill collection zip archives (up to 10 MB, 50 MB / 5,000 files unpacked). SKILL.md files are scanned automatically.",
+      "noCandidates": "No SKILL.md files were found in this source.",
+      "truncatedNotice": "More than 200 skills were found; only the first 200 are shown. Specify a narrower subdirectory to see others.",
+      "foundCount": "Selected {selected} of {total} skills",
+      "selectAll": "Select all available",
+      "selectNone": "Clear selection",
+      "filterPlaceholder": "Filter by name, path, or description…",
+      "conflictBadge": "Name already exists — rename to import",
+      "frontmatterWarning": "Missing or invalid frontmatter — will be normalized on import",
+      "targetName": "Target name for {name}",
+      "duplicateNames": "Duplicate target names selected: {names}",
+      "installCount": "Import {count} {count, plural, one {skill} other {skills}}",
+      "doneSummary": "Imported {created} of {total} skills",
+      "statusCreated": "Imported",
+      "statusExists": "Already exists",
+      "statusFailed": "Failed"
+    }
   },
   "mcp": {
     "create": "New MCP server",
@@ -171,7 +222,57 @@
     "rowSource": "{label} row {n} source",
     "rowValue": "{label} row {n} value",
     "rowPrefix": "{label} row {n} prefix",
-    "removeRow": "Remove {label} row {n}"
+    "removeRow": "Remove {label} row {n}",
+    "viewMode": "Editor view",
+    "views": {
+      "form": "Form",
+      "json": "JSON",
+      "market": "Marketplace"
+    },
+    "pasteHint": "Tip: paste a .mcp.json snippet anywhere here (supports mcpServers / servers / mcp / context_servers and trailing commas). Multi-server configs open batch import.",
+    "pasteFilled": "Filled form from pasted JSON",
+    "expandArgs": "Edit args per line",
+    "collapseArgs": "Single-line command",
+    "commandLineHelp": "Enter the full command and arguments (quotes supported for spaces), or expand to edit one arg per line.",
+    "commandLineErrors": {
+      "unclosed_quote": "Unclosed quote in command line.",
+      "shell_operator": "Shell operators (pipes, redirects, etc.) aren't supported — switch to per-line args."
+    },
+    "detectedInstallHint": "Detected pinned package ({type}: {pkg}@{version}) — click to fill install source",
+    "credentialHeaderBlocked": "Credential headers cannot be saved in plaintext. Select an existing secret or save as a new secret.",
+    "credentialPlaceholderBlocked": "Unresolved environment placeholder detected. Bind an existing secret or create a new one.",
+    "credentialWarn": "Looks like a sensitive credential. Storing it as a platform secret is recommended.",
+    "saveAsSecret": "Save as secret",
+    "inlineSecretTitle": "Save as platform secret (automatically bound to this row)",
+    "inlineSecretName": "Secret name",
+    "inlineSecretEnvName": "Environment variable",
+    "inlineSecretReservedEnv": "This environment variable name is reserved or managed by the platform.",
+    "inlineSecretValue": "Secret value",
+    "inlineSecretPrefix": "Header prefix (optional)",
+    "inlineSecretSubmit": "Create & bind",
+    "inlineSecretCreated": "Secret {name} created and bound",
+    "jsonLabel": "MCP server JSON",
+    "jsonHelp": "Platform secrets use ${secret:secret-name}. Accepts Claude Code, Cursor, VS Code, or Zed snippets (trailing commas allowed).",
+    "jsonInvalid": "Could not parse a valid MCP server JSON configuration.",
+    "jsonKindImmutable": "Cannot change stdio/remote type when editing an existing MCP server.",
+    "jsonSingleOnly": "Found {count} MCP servers; single-server editor supports 1 entry.",
+    "jsonValidationFailed": "JSON configuration failed validation (check name, HTTPS URL or command, and key/value formats).",
+    "switchedForSecrets": "Switched to Form view so you can bind credential headers or placeholders to platform secrets.",
+    "pasteMany": {
+      "title": "Batch import {count} MCP servers",
+      "description": "Review the parsed MCP servers and choose which ones to import. Servers with plaintext credential headers must be configured individually.",
+      "existsBadge": "Already exists",
+      "invalidUrl": "Remote URL must be a valid HTTPS URL without a # fragment.",
+      "invalidCommand": "Missing a valid stdio command.",
+      "invalidValues": "Environment variables or headers contain invalid names or values.",
+      "unresolvedSecret": "Referenced secret not found: {names}",
+      "ambiguousSecret": "Multiple secrets share the name: {names}",
+      "plaintextCredential": "Contains plaintext credential headers — import individually to save them as platform secrets.",
+      "unresolvedPlaceholder": "Contains unresolved environment placeholders — import individually to bind secrets.",
+      "openFromJson": "Batch import {count} servers",
+      "submit": "Import {count} MCP {count, plural, one {server} other {servers}}",
+      "doneSummary": "Imported {created} of {total} MCP servers"
+    }
   },
   "plugin": {
     "create": "New plugin",
@@ -272,6 +373,13 @@
     "repoLink": "Repository",
     "prevPage": "Previous",
     "nextPage": "Next",
+    "originOnline": "Live catalog",
+    "degradedNotice": "Live marketplace is temporarily unreachable; showing the offline bundled catalog.",
+    "sources": {
+      "offline": "Offline bundled",
+      "online": "Live online",
+      "hybrid": "Bundled + live"
+    },
     "dialog": {
       "title": "Install {name}",
       "nameLabel": "Capability name",
@@ -292,5 +400,28 @@
       "installedToast": "{name} installed",
       "pluginPendingToast": "{name} imported for review — approve it in the Agent plugins tab"
     }
+  },
+  "discover": {
+    "title": {
+      "skill": "Discover skills",
+      "mcp": "Discover MCP servers"
+    },
+    "description": {
+      "skill": "Browse and search community skills; multi-skill repositories can be imported in one batch.",
+      "mcp": "Browse and search community MCP servers, or type a site domain (e.g. linear.app) to match or add manually."
+    },
+    "searchPlaceholder": {
+      "skill": "Search skill name, purpose, or repository…",
+      "mcp": "Search MCP name, purpose, or enter a domain (e.g. linear.app)…"
+    },
+    "exactMatch": "Domain match",
+    "repoBadge": "Repo collection",
+    "repoSkillCount": "{count} {count, plural, one {skill} other {skills}}",
+    "chooseSkills": "Choose skills",
+    "probingRepo": "Scanning repository for SKILL.md files…",
+    "repoFallbackNotice": "Live repo scan failed ({error}); showing catalog entries instead.",
+    "customAtNone": "No built-in entry found for {q} — you can add it manually.",
+    "customAtOthers": "Catalog matches for {q} are shown above, or you can add a custom server manually.",
+    "addYourself": "Add {name} manually"
   }
 }

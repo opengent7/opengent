@@ -116,15 +116,20 @@ func (e AgentDefinitionKind) Valid() bool {
 
 // Defines values for AgentKind.
 const (
-	AgentKindClaudeCode AgentKind = "claude-code"
-	AgentKindCodex      AgentKind = "codex"
-	AgentKindCursor     AgentKind = "cursor"
-	AgentKindOpencode   AgentKind = "opencode"
+	AgentKindAntigravity AgentKind = "antigravity"
+	AgentKindClaudeCode  AgentKind = "claude-code"
+	AgentKindCodex       AgentKind = "codex"
+	AgentKindCursor      AgentKind = "cursor"
+	AgentKindOpencode    AgentKind = "opencode"
+	AgentKindPi          AgentKind = "pi"
+	AgentKindQwenCode    AgentKind = "qwen-code"
 )
 
 // Valid indicates whether the value is a known member of the AgentKind enum.
 func (e AgentKind) Valid() bool {
 	switch e {
+	case AgentKindAntigravity:
+		return true
 	case AgentKindClaudeCode:
 		return true
 	case AgentKindCodex:
@@ -132,6 +137,10 @@ func (e AgentKind) Valid() bool {
 	case AgentKindCursor:
 		return true
 	case AgentKindOpencode:
+		return true
+	case AgentKindPi:
+		return true
+	case AgentKindQwenCode:
 		return true
 	default:
 		return false
@@ -498,6 +507,81 @@ func (e CapabilityEgressStatus) Valid() bool {
 	case CapabilityEgressStatusMissing:
 		return true
 	case CapabilityEgressStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CapabilityMarketplaceCustomMcpKind.
+const (
+	CapabilityMarketplaceCustomMcpKindRemote CapabilityMarketplaceCustomMcpKind = "remote"
+	CapabilityMarketplaceCustomMcpKindStdio  CapabilityMarketplaceCustomMcpKind = "stdio"
+)
+
+// Valid indicates whether the value is a known member of the CapabilityMarketplaceCustomMcpKind enum.
+func (e CapabilityMarketplaceCustomMcpKind) Valid() bool {
+	switch e {
+	case CapabilityMarketplaceCustomMcpKindRemote:
+		return true
+	case CapabilityMarketplaceCustomMcpKindStdio:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CapabilityMarketplaceCustomMcpTransport.
+const (
+	CapabilityMarketplaceCustomMcpTransportSse            CapabilityMarketplaceCustomMcpTransport = "sse"
+	CapabilityMarketplaceCustomMcpTransportStreamableHttp CapabilityMarketplaceCustomMcpTransport = "streamable_http"
+)
+
+// Valid indicates whether the value is a known member of the CapabilityMarketplaceCustomMcpTransport enum.
+func (e CapabilityMarketplaceCustomMcpTransport) Valid() bool {
+	switch e {
+	case CapabilityMarketplaceCustomMcpTransportSse:
+		return true
+	case CapabilityMarketplaceCustomMcpTransportStreamableHttp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CapabilityMarketplaceItemOrigin.
+const (
+	CapabilityMarketplaceItemOriginBundled CapabilityMarketplaceItemOrigin = "bundled"
+	CapabilityMarketplaceItemOriginOnline  CapabilityMarketplaceItemOrigin = "online"
+)
+
+// Valid indicates whether the value is a known member of the CapabilityMarketplaceItemOrigin enum.
+func (e CapabilityMarketplaceItemOrigin) Valid() bool {
+	switch e {
+	case CapabilityMarketplaceItemOriginBundled:
+		return true
+	case CapabilityMarketplaceItemOriginOnline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CapabilityMarketplaceListSource.
+const (
+	CapabilityMarketplaceListSourceHybrid  CapabilityMarketplaceListSource = "hybrid"
+	CapabilityMarketplaceListSourceOffline CapabilityMarketplaceListSource = "offline"
+	CapabilityMarketplaceListSourceOnline  CapabilityMarketplaceListSource = "online"
+)
+
+// Valid indicates whether the value is a known member of the CapabilityMarketplaceListSource enum.
+func (e CapabilityMarketplaceListSource) Valid() bool {
+	switch e {
+	case CapabilityMarketplaceListSourceHybrid:
+		return true
+	case CapabilityMarketplaceListSourceOffline:
+		return true
+	case CapabilityMarketplaceListSourceOnline:
 		return true
 	default:
 		return false
@@ -2157,6 +2241,45 @@ func (e ImagePolicySwitchesVerificationMode) Valid() bool {
 	}
 }
 
+// Defines values for ImportSkillItemResultStatus.
+const (
+	ImportSkillItemResultStatusCreated ImportSkillItemResultStatus = "created"
+	ImportSkillItemResultStatusExists  ImportSkillItemResultStatus = "exists"
+	ImportSkillItemResultStatusFailed  ImportSkillItemResultStatus = "failed"
+)
+
+// Valid indicates whether the value is a known member of the ImportSkillItemResultStatus enum.
+func (e ImportSkillItemResultStatus) Valid() bool {
+	switch e {
+	case ImportSkillItemResultStatusCreated:
+		return true
+	case ImportSkillItemResultStatusExists:
+		return true
+	case ImportSkillItemResultStatusFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportSkillsRequestScope.
+const (
+	ImportSkillsRequestScopeProject ImportSkillsRequestScope = "project"
+	ImportSkillsRequestScopeTenant  ImportSkillsRequestScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the ImportSkillsRequestScope enum.
+func (e ImportSkillsRequestScope) Valid() bool {
+	switch e {
+	case ImportSkillsRequestScopeProject:
+		return true
+	case ImportSkillsRequestScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstallCapabilityMarketplaceRequestDeliveryMode.
 const (
 	InstallCapabilityMarketplaceRequestDeliveryModeDirect  InstallCapabilityMarketplaceRequestDeliveryMode = "direct"
@@ -3146,16 +3269,16 @@ func (e McpProxyRequestTransport) Valid() bool {
 
 // Defines values for McpRemoteTransport.
 const (
-	Sse            McpRemoteTransport = "sse"
-	StreamableHttp McpRemoteTransport = "streamable_http"
+	McpRemoteTransportSse            McpRemoteTransport = "sse"
+	McpRemoteTransportStreamableHttp McpRemoteTransport = "streamable_http"
 )
 
 // Valid indicates whether the value is a known member of the McpRemoteTransport enum.
 func (e McpRemoteTransport) Valid() bool {
 	switch e {
-	case Sse:
+	case McpRemoteTransportSse:
 		return true
-	case StreamableHttp:
+	case McpRemoteTransportStreamableHttp:
 		return true
 	default:
 		return false
@@ -4280,16 +4403,16 @@ func (e ModelGatewayPluginCapabilityStatus) Valid() bool {
 
 // Defines values for ModelGatewayPluginManifestConnectionMode.
 const (
-	Bundled         ModelGatewayPluginManifestConnectionMode = "bundled"
-	ExternalService ModelGatewayPluginManifestConnectionMode = "external_service"
+	ModelGatewayPluginManifestConnectionModeBundled         ModelGatewayPluginManifestConnectionMode = "bundled"
+	ModelGatewayPluginManifestConnectionModeExternalService ModelGatewayPluginManifestConnectionMode = "external_service"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayPluginManifestConnectionMode enum.
 func (e ModelGatewayPluginManifestConnectionMode) Valid() bool {
 	switch e {
-	case Bundled:
+	case ModelGatewayPluginManifestConnectionModeBundled:
 		return true
-	case ExternalService:
+	case ModelGatewayPluginManifestConnectionModeExternalService:
 		return true
 	default:
 		return false
@@ -6540,6 +6663,42 @@ func (e PlatformUserTenantRole) Valid() bool {
 	case PlatformUserTenantRoleMember:
 		return true
 	case PlatformUserTenantRoleTenantAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProbeSkillSourceMetaType.
+const (
+	ProbeSkillSourceMetaTypeGit ProbeSkillSourceMetaType = "git"
+	ProbeSkillSourceMetaTypeZip ProbeSkillSourceMetaType = "zip"
+)
+
+// Valid indicates whether the value is a known member of the ProbeSkillSourceMetaType enum.
+func (e ProbeSkillSourceMetaType) Valid() bool {
+	switch e {
+	case ProbeSkillSourceMetaTypeGit:
+		return true
+	case ProbeSkillSourceMetaTypeZip:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProbeSkillSourceRequestScope.
+const (
+	ProbeSkillSourceRequestScopeProject ProbeSkillSourceRequestScope = "project"
+	ProbeSkillSourceRequestScopeTenant  ProbeSkillSourceRequestScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the ProbeSkillSourceRequestScope enum.
+func (e ProbeSkillSourceRequestScope) Valid() bool {
+	switch e {
+	case ProbeSkillSourceRequestScopeProject:
+		return true
+	case ProbeSkillSourceRequestScopeTenant:
 		return true
 	default:
 		return false
@@ -10551,6 +10710,24 @@ func (e ListSignupRequestsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for ProbeSkillSourceParamsScope.
+const (
+	ProbeSkillSourceParamsScopeProject ProbeSkillSourceParamsScope = "project"
+	ProbeSkillSourceParamsScopeTenant  ProbeSkillSourceParamsScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the ProbeSkillSourceParamsScope enum.
+func (e ProbeSkillSourceParamsScope) Valid() bool {
+	switch e {
+	case ProbeSkillSourceParamsScopeProject:
+		return true
+	case ProbeSkillSourceParamsScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListTenantsParamsStatus.
 const (
 	ListTenantsParamsStatusActive    ListTenantsParamsStatus = "active"
@@ -11229,6 +11406,22 @@ type CapabilityMarketplaceCounts struct {
 	Skill  int `json:"skill"`
 }
 
+// CapabilityMarketplaceCustomMcp defines model for CapabilityMarketplaceCustomMcp.
+type CapabilityMarketplaceCustomMcp struct {
+	Args      *[]string                                `json:"args,omitempty"`
+	Command   *string                                  `json:"command,omitempty"`
+	Kind      CapabilityMarketplaceCustomMcpKind       `json:"kind"`
+	Name      string                                   `json:"name"`
+	Transport *CapabilityMarketplaceCustomMcpTransport `json:"transport,omitempty"`
+	Url       *string                                  `json:"url,omitempty"`
+}
+
+// CapabilityMarketplaceCustomMcpKind defines model for CapabilityMarketplaceCustomMcp.Kind.
+type CapabilityMarketplaceCustomMcpKind string
+
+// CapabilityMarketplaceCustomMcpTransport defines model for CapabilityMarketplaceCustomMcp.Transport.
+type CapabilityMarketplaceCustomMcpTransport string
+
 // CapabilityMarketplaceGitSource defines model for CapabilityMarketplaceGitSource.
 type CapabilityMarketplaceGitSource struct {
 	Commit *string `json:"commit,omitempty"`
@@ -11240,33 +11433,52 @@ type CapabilityMarketplaceGitSource struct {
 
 // CapabilityMarketplaceItem defines model for CapabilityMarketplaceItem.
 type CapabilityMarketplaceItem struct {
-	Author        *string                         `json:"author,omitempty"`
-	Category      *string                         `json:"category,omitempty"`
-	Description   string                          `json:"description"`
-	Git           *CapabilityMarketplaceGitSource `json:"git,omitempty"`
-	HomepageUrl   *string                         `json:"homepage_url,omitempty"`
-	Id            string                          `json:"id"`
-	Installed     bool                            `json:"installed"`
-	InstalledId   *string                         `json:"installed_id,omitempty"`
-	Installs      *int                            `json:"installs,omitempty"`
-	Kind          CapabilityType                  `json:"kind"`
-	McpRemote     *CapabilityMarketplaceMcpRemote `json:"mcp_remote,omitempty"`
-	McpStdio      *CapabilityMarketplaceMcpStdio  `json:"mcp_stdio,omitempty"`
-	RepositoryUrl *string                         `json:"repository_url,omitempty"`
-	SkillId       *string                         `json:"skill_id,omitempty"`
-	Stars         *int                            `json:"stars,omitempty"`
-	SuggestedName string                          `json:"suggested_name"`
-	Title         string                          `json:"title"`
+	Author      *string                         `json:"author,omitempty"`
+	Category    *string                         `json:"category,omitempty"`
+	Description string                          `json:"description"`
+	Git         *CapabilityMarketplaceGitSource `json:"git,omitempty"`
+	HomepageUrl *string                         `json:"homepage_url,omitempty"`
+	Id          string                          `json:"id"`
+	Installed   bool                            `json:"installed"`
+	InstalledId *string                         `json:"installed_id,omitempty"`
+	Installs    *int                            `json:"installs,omitempty"`
+	Kind        CapabilityType                  `json:"kind"`
+
+	// Match 按地址搜索时是否精确命中该条目的仓库/端点/包地址。
+	Match     *bool                           `json:"match,omitempty"`
+	McpRemote *CapabilityMarketplaceMcpRemote `json:"mcp_remote,omitempty"`
+	McpStdio  *CapabilityMarketplaceMcpStdio  `json:"mcp_stdio,omitempty"`
+
+	// Origin 条目来源（内置快照或在线检索）。
+	Origin        *CapabilityMarketplaceItemOrigin `json:"origin,omitempty"`
+	RepositoryUrl *string                          `json:"repository_url,omitempty"`
+	SkillId       *string                          `json:"skill_id,omitempty"`
+	Stars         *int                             `json:"stars,omitempty"`
+	SuggestedName string                           `json:"suggested_name"`
+	Title         string                           `json:"title"`
 }
+
+// CapabilityMarketplaceItemOrigin 条目来源（内置快照或在线检索）。
+type CapabilityMarketplaceItemOrigin string
 
 // CapabilityMarketplaceList defines model for CapabilityMarketplaceList.
 type CapabilityMarketplaceList struct {
-	Categories    []string                    `json:"categories"`
-	Counts        CapabilityMarketplaceCounts `json:"counts"`
+	Categories []string                        `json:"categories"`
+	Counts     CapabilityMarketplaceCounts     `json:"counts"`
+	Custom     *CapabilityMarketplaceCustomMcp `json:"custom,omitempty"`
+
+	// Degraded 在线市场开启但上游查询失败并降级为离线快照时为 true。
+	Degraded      *bool                       `json:"degraded,omitempty"`
 	Items         []CapabilityMarketplaceItem `json:"items"`
 	NextPageToken *string                     `json:"next_page_token,omitempty"`
-	Total         int                         `json:"total"`
+
+	// Source 本次列表实际命中的目录来源。
+	Source *CapabilityMarketplaceListSource `json:"source,omitempty"`
+	Total  int                              `json:"total"`
 }
+
+// CapabilityMarketplaceListSource 本次列表实际命中的目录来源。
+type CapabilityMarketplaceListSource string
 
 // CapabilityMarketplaceMcpRemote defines model for CapabilityMarketplaceMcpRemote.
 type CapabilityMarketplaceMcpRemote struct {
@@ -11979,7 +12191,10 @@ type CreateServiceAccountRequestScopes string
 // CreateSkillRequest defines model for CreateSkillRequest.
 type CreateSkillRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
-	Description      *string      `json:"description,omitempty"`
+
+	// Content 可选的 SKILL.md 正文 Markdown（不超过 512 KiB）；提供时自动生成带 YAML frontmatter 的 SKILL.md 并在同事务内发布首个版本。
+	Content     *string `json:"content,omitempty"`
+	Description *string `json:"description,omitempty"`
 
 	// Mode 下发方式：default 默认启用；optional 可选
 	Mode      *CapabilityMode         `json:"mode,omitempty"`
@@ -12936,6 +13151,9 @@ type GitPackageSource struct {
 	// Commit 固定的提交
 	Commit *string `json:"commit,omitempty"`
 
+	// NameOverride 只用于 Skill：若提供，则在落盘打包时将 SKILL.md frontmatter 的 name 同步改写为该值
+	NameOverride *string `json:"name_override,omitempty"`
+
 	// Path 仓库内的子目录
 	Path *string `json:"path,omitempty"`
 
@@ -12947,6 +13165,9 @@ type GitPackageSource struct {
 
 	// SecretId 私有仓库的访问令牌（平台密钥）
 	SecretId *string `json:"secret_id,omitempty"`
+
+	// SkillId 只用于 Skill：按 SKILL.md frontmatter 名称或目录名在仓库内定位单个 Skill；与 `path` 二选一
+	SkillId *string `json:"skill_id,omitempty"`
 
 	// Url HTTPS 仓库地址
 	Url string `json:"url"`
@@ -13032,16 +13253,65 @@ type ImagePolicySwitchesBlockedRuntimeAction string
 // ImagePolicySwitchesVerificationMode defines model for ImagePolicySwitches.VerificationMode.
 type ImagePolicySwitchesVerificationMode string
 
+// ImportSkillItemInput defines model for ImportSkillItemInput.
+type ImportSkillItemInput struct {
+	Description *string `json:"description,omitempty"`
+	Name        string  `json:"name"`
+	Path        string  `json:"path"`
+}
+
+// ImportSkillItemResult defines model for ImportSkillItemResult.
+type ImportSkillItemResult struct {
+	Error     *string                     `json:"error,omitempty"`
+	Name      string                      `json:"name"`
+	Path      string                      `json:"path"`
+	SkillId   *string                     `json:"skill_id,omitempty"`
+	Status    ImportSkillItemResultStatus `json:"status"`
+	VersionId *string                     `json:"version_id,omitempty"`
+}
+
+// ImportSkillItemResultStatus defines model for ImportSkillItemResult.Status.
+type ImportSkillItemResultStatus string
+
+// ImportSkillsGitSource defines model for ImportSkillsGitSource.
+type ImportSkillsGitSource struct {
+	Commit   string  `json:"commit"`
+	Ref      *string `json:"ref,omitempty"`
+	SecretId *string `json:"secret_id,omitempty"`
+	Url      string  `json:"url"`
+}
+
+// ImportSkillsRequest defines model for ImportSkillsRequest.
+type ImportSkillsRequest struct {
+	ApplicableAgents *[]AgentKind           `json:"applicable_agents,omitempty"`
+	Items            []ImportSkillItemInput `json:"items"`
+
+	// Mode 下发方式：default 默认启用；optional 可选
+	Mode      *CapabilityMode          `json:"mode,omitempty"`
+	ProjectId *string                  `json:"project_id,omitempty"`
+	Scope     ImportSkillsRequestScope `json:"scope"`
+	Source    ImportSkillsGitSource    `json:"source"`
+}
+
+// ImportSkillsRequestScope defines model for ImportSkillsRequest.Scope.
+type ImportSkillsRequestScope string
+
+// ImportSkillsResponse defines model for ImportSkillsResponse.
+type ImportSkillsResponse struct {
+	Items []ImportSkillItemResult `json:"items"`
+}
+
 // InstallCapabilityMarketplaceRequest defines model for InstallCapabilityMarketplaceRequest.
 type InstallCapabilityMarketplaceRequest struct {
-	Bindings     *[]CapabilityMarketplaceBindingInput             `json:"bindings,omitempty"`
-	DeliveryMode *InstallCapabilityMarketplaceRequestDeliveryMode `json:"delivery_mode,omitempty"`
-	Id           string                                           `json:"id"`
-	McpTransport *InstallCapabilityMarketplaceRequestMcpTransport `json:"mcp_transport,omitempty"`
-	Mode         *InstallCapabilityMarketplaceRequestMode         `json:"mode,omitempty"`
-	Name         *string                                          `json:"name,omitempty"`
-	ProjectId    *string                                          `json:"project_id,omitempty"`
-	Scope        *InstallCapabilityMarketplaceRequestScope        `json:"scope,omitempty"`
+	ApplicableAgents *[]AgentKind                                     `json:"applicable_agents,omitempty"`
+	Bindings         *[]CapabilityMarketplaceBindingInput             `json:"bindings,omitempty"`
+	DeliveryMode     *InstallCapabilityMarketplaceRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Id               string                                           `json:"id"`
+	McpTransport     *InstallCapabilityMarketplaceRequestMcpTransport `json:"mcp_transport,omitempty"`
+	Mode             *InstallCapabilityMarketplaceRequestMode         `json:"mode,omitempty"`
+	Name             *string                                          `json:"name,omitempty"`
+	ProjectId        *string                                          `json:"project_id,omitempty"`
+	Scope            *InstallCapabilityMarketplaceRequestScope        `json:"scope,omitempty"`
 }
 
 // InstallCapabilityMarketplaceRequestDeliveryMode defines model for InstallCapabilityMarketplaceRequest.DeliveryMode.
@@ -16728,12 +16998,14 @@ type OperationList struct {
 
 // PackageSource defines model for PackageSource.
 type PackageSource struct {
-	Commit *string           `json:"commit,omitempty"`
-	Path   *string           `json:"path,omitempty"`
-	Plugin *string           `json:"plugin,omitempty"`
-	Ref    *string           `json:"ref,omitempty"`
-	Type   PackageSourceType `json:"type"`
-	Url    *string           `json:"url,omitempty"`
+	Commit       *string           `json:"commit,omitempty"`
+	NameOverride *string           `json:"name_override,omitempty"`
+	Path         *string           `json:"path,omitempty"`
+	Plugin       *string           `json:"plugin,omitempty"`
+	Ref          *string           `json:"ref,omitempty"`
+	SkillId      *string           `json:"skill_id,omitempty"`
+	Type         PackageSourceType `json:"type"`
+	Url          *string           `json:"url,omitempty"`
 }
 
 // PackageSourceType defines model for PackageSource.Type.
@@ -17030,6 +17302,51 @@ type PoolGrant struct {
 // PoolGrantList defines model for PoolGrantList.
 type PoolGrantList struct {
 	Items []PoolGrant `json:"items"`
+}
+
+// ProbeSkillCandidate defines model for ProbeSkillCandidate.
+type ProbeSkillCandidate struct {
+	Conflict         *bool   `json:"conflict,omitempty"`
+	Description      string  `json:"description"`
+	FrontmatterError *string `json:"frontmatter_error,omitempty"`
+	InstalledId      *string `json:"installed_id,omitempty"`
+	Name             string  `json:"name"`
+	Path             string  `json:"path"`
+	SuggestedName    string  `json:"suggested_name"`
+}
+
+// ProbeSkillSourceMeta defines model for ProbeSkillSourceMeta.
+type ProbeSkillSourceMeta struct {
+	Commit *string                  `json:"commit,omitempty"`
+	Path   *string                  `json:"path,omitempty"`
+	Ref    *string                  `json:"ref,omitempty"`
+	Sha256 *string                  `json:"sha256,omitempty"`
+	Type   ProbeSkillSourceMetaType `json:"type"`
+	Url    *string                  `json:"url,omitempty"`
+}
+
+// ProbeSkillSourceMetaType defines model for ProbeSkillSourceMeta.Type.
+type ProbeSkillSourceMetaType string
+
+// ProbeSkillSourceRequest defines model for ProbeSkillSourceRequest.
+type ProbeSkillSourceRequest struct {
+	// Input GitHub/GitLab 仓库或子目录链接、`owner/repo`、HTTPS Git 地址或 `npx skills add` 命令。
+	Input     string                       `json:"input"`
+	ProjectId *string                      `json:"project_id,omitempty"`
+	Scope     ProbeSkillSourceRequestScope `json:"scope"`
+
+	// SecretId 私有仓库的访问令牌（平台密钥）
+	SecretId *string `json:"secret_id,omitempty"`
+}
+
+// ProbeSkillSourceRequestScope defines model for ProbeSkillSourceRequest.Scope.
+type ProbeSkillSourceRequestScope string
+
+// ProbeSkillSourceResponse defines model for ProbeSkillSourceResponse.
+type ProbeSkillSourceResponse struct {
+	Candidates []ProbeSkillCandidate `json:"candidates"`
+	Source     ProbeSkillSourceMeta  `json:"source"`
+	Truncated  bool                  `json:"truncated"`
 }
 
 // Project defines model for Project.
@@ -22851,6 +23168,9 @@ type ListSecretsParams struct {
 	Scope     *ListSecretsParamsScope `form:"scope,omitempty" json:"scope,omitempty"`
 	ProjectId *string                 `form:"project_id,omitempty" json:"project_id,omitempty"`
 
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -23032,6 +23352,42 @@ type CreateSkillVersionParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
+
+// BatchImportSkillsMultipartBody defines parameters for BatchImportSkills.
+type BatchImportSkillsMultipartBody struct {
+	// File Skill zip 压缩包（不超过 10 MB）
+	File openapi_types.File `json:"file"`
+
+	// Meta JSON 编码的 ImportSkillsZipMeta
+	Meta string `json:"meta"`
+}
+
+// BatchImportSkillsParams defines parameters for BatchImportSkills.
+type BatchImportSkillsParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ProbeSkillSourceParams defines parameters for ProbeSkillSource.
+type ProbeSkillSourceParams struct {
+	// Scope 仅在以 `application/zip` 上传时使用，指定探测作用域（`tenant` 或 `project`）。
+	Scope *ProbeSkillSourceParamsScope `form:"scope,omitempty" json:"scope,omitempty"`
+
+	// ProjectId 仅在以 `application/zip` 且 `scope=project` 上传时使用，指定目标项目 ID。
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ProbeSkillSourceParamsScope defines parameters for ProbeSkillSource.
+type ProbeSkillSourceParamsScope string
 
 // GetSystemStatusParams defines parameters for GetSystemStatus.
 type GetSystemStatusParams struct {
@@ -24054,6 +24410,15 @@ type UpdateSkillJSONRequestBody = UpdateSkillRequest
 
 // CreateSkillVersionJSONRequestBody defines body for CreateSkillVersion for application/json ContentType.
 type CreateSkillVersionJSONRequestBody = GitPackageSource
+
+// BatchImportSkillsJSONRequestBody defines body for BatchImportSkills for application/json ContentType.
+type BatchImportSkillsJSONRequestBody = ImportSkillsRequest
+
+// BatchImportSkillsMultipartRequestBody defines body for BatchImportSkills for multipart/form-data ContentType.
+type BatchImportSkillsMultipartRequestBody BatchImportSkillsMultipartBody
+
+// ProbeSkillSourceJSONRequestBody defines body for ProbeSkillSource for application/json ContentType.
+type ProbeSkillSourceJSONRequestBody = ProbeSkillSourceRequest
 
 // CreateTargetJSONRequestBody defines body for CreateTarget for application/json ContentType.
 type CreateTargetJSONRequestBody = CreateTargetRequest
@@ -28628,7 +28993,8 @@ type ClientInterface interface {
 	// CreateSkillWithBody 新建Skill
 	//
 	// `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
-	// （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+	// （`default` 默认启用 / `optional` 可选），缺省为 `default`。若同时提供 `content`（不超过 512 KiB），服务端会在同一事务内自动生成带 YAML frontmatter
+	// 的 `SKILL.md` 并发布首个版本；省略 `content` 时创建空壳，需随后调用 `createSkillVersion` 上传内容后才会下发。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
 	//
 	// Takes any type of body and a specified content type.
@@ -28639,7 +29005,8 @@ type ClientInterface interface {
 	// CreateSkill 新建Skill
 	//
 	// `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
-	// （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+	// （`default` 默认启用 / `optional` 可选），缺省为 `default`。若同时提供 `content`（不超过 512 KiB），服务端会在同一事务内自动生成带 YAML frontmatter
+	// 的 `SKILL.md` 并发布首个版本；省略 `content` 时创建空壳，需随后调用 `createSkillVersion` 上传内容后才会下发。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
 	//
 	// Takes a body of the `application/json` content type.
@@ -28711,6 +29078,56 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /skills/{skill}/versions (the `CreateSkillVersion` operationId).
 	CreateSkillVersion(ctx context.Context, skill string, params *CreateSkillVersionParams, body CreateSkillVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BatchImportSkillsWithBody 批量导入 Skill（Git 固定提交或 zip 包）
+	//
+	// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
+	// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
+	// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
+	// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
+	BatchImportSkillsWithBody(ctx context.Context, params *BatchImportSkillsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BatchImportSkills 批量导入 Skill（Git 固定提交或 zip 包）
+	//
+	// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
+	// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
+	// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
+	// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
+	BatchImportSkills(ctx context.Context, params *BatchImportSkillsParams, body BatchImportSkillsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ProbeSkillSourceWithBody 探测 Skill 来源（Git/URL 或 zip 包）
+	//
+	// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
+	// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
+	// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
+	ProbeSkillSourceWithBody(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ProbeSkillSource 探测 Skill 来源（Git/URL 或 zip 包）
+	//
+	// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
+	// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
+	// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
+	ProbeSkillSource(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSystemStatus 租户概览的系统状态
 	//
@@ -30963,8 +31380,9 @@ func (c *Client) RevokeBreakGlassGrant(ctx context.Context, grant string, params
 
 // ListCapabilityMarketplace 浏览内置 Magpie 能力市场（MCP / Skill / 插件）
 //
-// 浏览随 OpenGent 离线内置的 Magpie 市场目录（MCP 服务器、Agent Skill 与 Claude Code 插件），
-// 支持按类型（`kind`）、分类（`category`）与关键词（`q`）筛选及游标分页，并标注当前租户/项目是否已安装同名能力。
+// 浏览随 OpenGent 离线内置与在线聚合（`capabilities.online_marketplace` 默认开启，离线环境可关闭）的 Magpie 市场目录
+// （MCP 服务器、Agent Skill 与 Claude Code 插件），支持按类型（`kind`）、分类（`category`）、关键词或地址（`q`）筛选及游标分页，
+// 并标注当前租户/项目是否已安装同名能力；当 `q` 为地址且无精确命中时返回 `custom` 预填建议。
 //
 // Corresponds with GET /capabilities/marketplace (the `ListCapabilityMarketplace` operationId).
 func (c *Client) ListCapabilityMarketplace(ctx context.Context, params *ListCapabilityMarketplaceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -30981,10 +31399,11 @@ func (c *Client) ListCapabilityMarketplace(ctx context.Context, params *ListCapa
 
 // InstallCapabilityMarketplaceItemWithBody 一键安装市场条目（MCP / Skill / 插件）
 //
-// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库（支持指定 `applicable_agents`）：
 // - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
-// - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
-// - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+// - Skill 先在事务外从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包校验，再在同一事务内原子创建 Skill、首个版本、下发模式与审计记录，失败不会留下空壳。
+// - Agent 插件先拉取并解析 `plugin.json`，再在同一事务内原子创建插件与待审版本（`pending_review`），绝不自动审批。
+// - 平台开启在线市场开关时支持安装 `sk:` / `reg:` 在线检索条目，全部由服务端按白名单域名与 SSRF 防护回源解析，绝不采信客户端传入的任意 URL/命令。
 //
 // Takes any type of body and a specified content type.
 //
@@ -31003,10 +31422,11 @@ func (c *Client) InstallCapabilityMarketplaceItemWithBody(ctx context.Context, p
 
 // InstallCapabilityMarketplaceItem 一键安装市场条目（MCP / Skill / 插件）
 //
-// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库（支持指定 `applicable_agents`）：
 // - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
-// - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
-// - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+// - Skill 先在事务外从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包校验，再在同一事务内原子创建 Skill、首个版本、下发模式与审计记录，失败不会留下空壳。
+// - Agent 插件先拉取并解析 `plugin.json`，再在同一事务内原子创建插件与待审版本（`pending_review`），绝不自动审批。
+// - 平台开启在线市场开关时支持安装 `sk:` / `reg:` 在线检索条目，全部由服务端按白名单域名与 SSRF 防护回源解析，绝不采信客户端传入的任意 URL/命令。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -39449,7 +39869,8 @@ func (c *Client) ListSkills(ctx context.Context, params *ListSkillsParams, reqEd
 // CreateSkillWithBody 新建Skill
 //
 // `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
-// （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+// （`default` 默认启用 / `optional` 可选），缺省为 `default`。若同时提供 `content`（不超过 512 KiB），服务端会在同一事务内自动生成带 YAML frontmatter
+// 的 `SKILL.md` 并发布首个版本；省略 `content` 时创建空壳，需随后调用 `createSkillVersion` 上传内容后才会下发。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
 //
 // Takes any type of body and a specified content type.
@@ -39470,7 +39891,8 @@ func (c *Client) CreateSkillWithBody(ctx context.Context, params *CreateSkillPar
 // CreateSkill 新建Skill
 //
 // `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
-// （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+// （`default` 默认启用 / `optional` 可选），缺省为 `default`。若同时提供 `content`（不超过 512 KiB），服务端会在同一事务内自动生成带 YAML frontmatter
+// 的 `SKILL.md` 并发布首个版本；省略 `content` 时创建空壳，需随后调用 `createSkillVersion` 上传内容后才会下发。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
 //
 // Takes a body of the `application/json` content type.
@@ -39613,6 +40035,96 @@ func (c *Client) CreateSkillVersionWithBody(ctx context.Context, skill string, p
 // Corresponds with POST /skills/{skill}/versions (the `CreateSkillVersion` operationId).
 func (c *Client) CreateSkillVersion(ctx context.Context, skill string, params *CreateSkillVersionParams, body CreateSkillVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateSkillVersionRequest(c.Server, skill, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BatchImportSkillsWithBody 批量导入 Skill（Git 固定提交或 zip 包）
+//
+// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
+// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
+// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
+// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
+func (c *Client) BatchImportSkillsWithBody(ctx context.Context, params *BatchImportSkillsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBatchImportSkillsRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BatchImportSkills 批量导入 Skill（Git 固定提交或 zip 包）
+//
+// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
+// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
+// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
+// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
+func (c *Client) BatchImportSkills(ctx context.Context, params *BatchImportSkillsParams, body BatchImportSkillsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBatchImportSkillsRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ProbeSkillSourceWithBody 探测 Skill 来源（Git/URL 或 zip 包）
+//
+// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
+// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
+// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
+func (c *Client) ProbeSkillSourceWithBody(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewProbeSkillSourceRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ProbeSkillSource 探测 Skill 来源（Git/URL 或 zip 包）
+//
+// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
+// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
+// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
+func (c *Client) ProbeSkillSource(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewProbeSkillSourceRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -61859,14 +62371,25 @@ func NewListSecretsRequest(server string, params *ListSecretsParams) (*http.Requ
 
 	if params != nil {
 
-		var headerParam0 string
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
 
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
 
 	}
 
@@ -63167,6 +63690,173 @@ func NewCreateSkillVersionRequestWithBody(server string, skill string, params *C
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewBatchImportSkillsRequest calls the generic BatchImportSkills builder with application/json body
+func NewBatchImportSkillsRequest(server string, params *BatchImportSkillsParams, body BatchImportSkillsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBatchImportSkillsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewBatchImportSkillsRequestWithBody constructs an http.Request for the BatchImportSkills method, with any body, and a specified content type
+func NewBatchImportSkillsRequestWithBody(server string, params *BatchImportSkillsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/skills:import")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewProbeSkillSourceRequest calls the generic ProbeSkillSource builder with application/json body
+func NewProbeSkillSourceRequest(server string, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewProbeSkillSourceRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewProbeSkillSourceRequestWithBody constructs an http.Request for the ProbeSkillSource method, with any body, and a specified content type
+func NewProbeSkillSourceRequestWithBody(server string, params *ProbeSkillSourceParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/skills:probe")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Scope != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "scope", *params.Scope, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
@@ -72730,7 +73420,8 @@ type ClientWithResponsesInterface interface {
 	// CreateSkillWithBodyWithResponse 新建Skill
 	//
 	// `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
-	// （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+	// （`default` 默认启用 / `optional` 可选），缺省为 `default`。若同时提供 `content`（不超过 512 KiB），服务端会在同一事务内自动生成带 YAML frontmatter
+	// 的 `SKILL.md` 并发布首个版本；省略 `content` 时创建空壳，需随后调用 `createSkillVersion` 上传内容后才会下发。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -72741,7 +73432,8 @@ type ClientWithResponsesInterface interface {
 	// CreateSkillWithResponse 新建Skill
 	//
 	// `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
-	// （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+	// （`default` 默认启用 / `optional` 可选），缺省为 `default`。若同时提供 `content`（不超过 512 KiB），服务端会在同一事务内自动生成带 YAML frontmatter
+	// 的 `SKILL.md` 并发布首个版本；省略 `content` 时创建空壳，需随后调用 `createSkillVersion` 上传内容后才会下发。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -72819,6 +73511,56 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /skills/{skill}/versions (the `CreateSkillVersion` operationId).
 	CreateSkillVersionWithResponse(ctx context.Context, skill string, params *CreateSkillVersionParams, body CreateSkillVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSkillVersionResp, error)
+
+	// BatchImportSkillsWithBodyWithResponse 批量导入 Skill（Git 固定提交或 zip 包）
+	//
+	// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
+	// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
+	// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
+	// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
+	BatchImportSkillsWithBodyWithResponse(ctx context.Context, params *BatchImportSkillsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BatchImportSkillsResp, error)
+
+	// BatchImportSkillsWithResponse 批量导入 Skill（Git 固定提交或 zip 包）
+	//
+	// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
+	// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
+	// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
+	// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
+	BatchImportSkillsWithResponse(ctx context.Context, params *BatchImportSkillsParams, body BatchImportSkillsJSONRequestBody, reqEditors ...RequestEditorFn) (*BatchImportSkillsResp, error)
+
+	// ProbeSkillSourceWithBodyWithResponse 探测 Skill 来源（Git/URL 或 zip 包）
+	//
+	// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
+	// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
+	// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
+	ProbeSkillSourceWithBodyWithResponse(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
+
+	// ProbeSkillSourceWithResponse 探测 Skill 来源（Git/URL 或 zip 包）
+	//
+	// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
+	// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
+	// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
+	ProbeSkillSourceWithResponse(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
 
 	// GetSystemStatusWithResponse 租户概览的系统状态
 	//
@@ -97446,6 +98188,8 @@ type CreateSkillResp struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *Error
 }
 
 // GetJSON201 returns the response for an HTTP 201 `application/json` response
@@ -97476,6 +98220,11 @@ func (r CreateSkillResp) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r CreateSkillResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r CreateSkillResp) GetJSON413() *Error {
+	return r.JSON413
 }
 
 // GetBody returns the raw response body bytes
@@ -97860,6 +98609,186 @@ func (r CreateSkillVersionResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateSkillVersionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type BatchImportSkillsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ImportSkillsResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BatchImportSkillsResp) GetJSON200() *ImportSkillsResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r BatchImportSkillsResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r BatchImportSkillsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r BatchImportSkillsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r BatchImportSkillsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r BatchImportSkillsResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r BatchImportSkillsResp) GetJSON413() *Error {
+	return r.JSON413
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r BatchImportSkillsResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r BatchImportSkillsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BatchImportSkillsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BatchImportSkillsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BatchImportSkillsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ProbeSkillSourceResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProbeSkillSourceResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON413 the response for an HTTP 413 `application/json` response
+	JSON413 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ProbeSkillSourceResp) GetJSON200() *ProbeSkillSourceResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ProbeSkillSourceResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ProbeSkillSourceResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ProbeSkillSourceResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ProbeSkillSourceResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON413 returns the response for an HTTP 413 `application/json` response
+func (r ProbeSkillSourceResp) GetJSON413() *Error {
+	return r.JSON413
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r ProbeSkillSourceResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ProbeSkillSourceResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ProbeSkillSourceResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ProbeSkillSourceResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ProbeSkillSourceResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ProbeSkillSourceResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -103974,8 +104903,9 @@ func (c *ClientWithResponses) RevokeBreakGlassGrantWithResponse(ctx context.Cont
 
 // ListCapabilityMarketplaceWithResponse 浏览内置 Magpie 能力市场（MCP / Skill / 插件）
 //
-// 浏览随 OpenGent 离线内置的 Magpie 市场目录（MCP 服务器、Agent Skill 与 Claude Code 插件），
-// 支持按类型（`kind`）、分类（`category`）与关键词（`q`）筛选及游标分页，并标注当前租户/项目是否已安装同名能力。
+// 浏览随 OpenGent 离线内置与在线聚合（`capabilities.online_marketplace` 默认开启，离线环境可关闭）的 Magpie 市场目录
+// （MCP 服务器、Agent Skill 与 Claude Code 插件），支持按类型（`kind`）、分类（`category`）、关键词或地址（`q`）筛选及游标分页，
+// 并标注当前租户/项目是否已安装同名能力；当 `q` 为地址且无精确命中时返回 `custom` 预填建议。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -103990,10 +104920,11 @@ func (c *ClientWithResponses) ListCapabilityMarketplaceWithResponse(ctx context.
 
 // InstallCapabilityMarketplaceItemWithBodyWithResponse 一键安装市场条目（MCP / Skill / 插件）
 //
-// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库（支持指定 `applicable_agents`）：
 // - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
-// - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
-// - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+// - Skill 先在事务外从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包校验，再在同一事务内原子创建 Skill、首个版本、下发模式与审计记录，失败不会留下空壳。
+// - Agent 插件先拉取并解析 `plugin.json`，再在同一事务内原子创建插件与待审版本（`pending_review`），绝不自动审批。
+// - 平台开启在线市场开关时支持安装 `sk:` / `reg:` 在线检索条目，全部由服务端按白名单域名与 SSRF 防护回源解析，绝不采信客户端传入的任意 URL/命令。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -104008,10 +104939,11 @@ func (c *ClientWithResponses) InstallCapabilityMarketplaceItemWithBodyWithRespon
 
 // InstallCapabilityMarketplaceItemWithResponse 一键安装市场条目（MCP / Skill / 插件）
 //
-// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库：
+// 按市场条目 `id` 一键创建并导入到当前租户或项目能力库（支持指定 `applicable_agents`）：
 // - MCP 远程条目支持 `direct` 与 `gateway` 代理模式（走 D-126 独立 Gateway MCP 创建通道）；密钥参数仅允许绑定已存 `secret_id`，绝不接受明文密钥值；npm/pypi stdio 包在运行时按上游包版本解析，如需锁定版本请安装后在 MCP 配置中固定版本号。
-// - Skill 自动从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包创建首个版本（默认跟踪上游默认分支最新提交，可在安装后通过固定 commit ref 锁定）；拉取失败时回滚清理新建的 Skill 外壳。
-// - Agent 插件自动从 Git 仓库拉取并解析 `plugin.json`，创建待审版本（`pending_review`），绝不自动审批。
+// - Skill 先在事务外从 Git 仓库按 `skill_id` 发现 `SKILL.md` 并打包校验，再在同一事务内原子创建 Skill、首个版本、下发模式与审计记录，失败不会留下空壳。
+// - Agent 插件先拉取并解析 `plugin.json`，再在同一事务内原子创建插件与待审版本（`pending_review`），绝不自动审批。
+// - 平台开启在线市场开关时支持安装 `sk:` / `reg:` 在线检索条目，全部由服务端按白名单域名与 SSRF 防护回源解析，绝不采信客户端传入的任意 URL/命令。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -111194,7 +112126,8 @@ func (c *ClientWithResponses) ListSkillsWithResponse(ctx context.Context, params
 // CreateSkillWithBodyWithResponse 新建Skill
 //
 // `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
-// （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+// （`default` 默认启用 / `optional` 可选），缺省为 `default`。若同时提供 `content`（不超过 512 KiB），服务端会在同一事务内自动生成带 YAML frontmatter
+// 的 `SKILL.md` 并发布首个版本；省略 `content` 时创建空壳，需随后调用 `createSkillVersion` 上传内容后才会下发。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -111211,7 +112144,8 @@ func (c *ClientWithResponses) CreateSkillWithBodyWithResponse(ctx context.Contex
 // CreateSkillWithResponse 新建Skill
 //
 // `scope=tenant`：租户管理员；`scope=project`：租户管理员或该项目的项目管理员（需求文档 §9.8）。`mode` 是下发方式
-// （`default` 默认启用 / `optional` 可选），缺省为 `default`。创建后用 `createSkillVersion` 上传内容，有版本后才会下发。
+// （`default` 默认启用 / `optional` 可选），缺省为 `default`。若同时提供 `content`（不超过 512 KiB），服务端会在同一事务内自动生成带 YAML frontmatter
+// 的 `SKILL.md` 并发布首个版本；省略 `content` 时创建空壳，需随后调用 `createSkillVersion` 上传内容后才会下发。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（同名）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -111336,6 +112270,80 @@ func (c *ClientWithResponses) CreateSkillVersionWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseCreateSkillVersionResp(rsp)
+}
+
+// BatchImportSkillsWithBodyWithResponse 批量导入 Skill（Git 固定提交或 zip 包）
+//
+// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
+// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
+// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
+// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
+func (c *ClientWithResponses) BatchImportSkillsWithBodyWithResponse(ctx context.Context, params *BatchImportSkillsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BatchImportSkillsResp, error) {
+	rsp, err := c.BatchImportSkillsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBatchImportSkillsResp(rsp)
+}
+
+// BatchImportSkillsWithResponse 批量导入 Skill（Git 固定提交或 zip 包）
+//
+// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
+// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
+// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
+// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
+func (c *ClientWithResponses) BatchImportSkillsWithResponse(ctx context.Context, params *BatchImportSkillsParams, body BatchImportSkillsJSONRequestBody, reqEditors ...RequestEditorFn) (*BatchImportSkillsResp, error) {
+	rsp, err := c.BatchImportSkills(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBatchImportSkillsResp(rsp)
+}
+
+// ProbeSkillSourceWithBodyWithResponse 探测 Skill 来源（Git/URL 或 zip 包）
+//
+// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
+// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
+// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
+func (c *ClientWithResponses) ProbeSkillSourceWithBodyWithResponse(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error) {
+	rsp, err := c.ProbeSkillSourceWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseProbeSkillSourceResp(rsp)
+}
+
+// ProbeSkillSourceWithResponse 探测 Skill 来源（Git/URL 或 zip 包）
+//
+// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
+// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
+// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
+func (c *ClientWithResponses) ProbeSkillSourceWithResponse(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error) {
+	rsp, err := c.ProbeSkillSource(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseProbeSkillSourceResp(rsp)
 }
 
 // GetSystemStatusWithResponse 租户概览的系统状态
@@ -131550,6 +132558,13 @@ func ParseCreateSkillResp(rsp *http.Response) (*CreateSkillResp, error) {
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
 	}
 
 	return response, nil
@@ -131829,6 +132844,156 @@ func ParseCreateSkillVersionResp(rsp *http.Response) (*CreateSkillVersionResp, e
 			return nil, err
 		}
 		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseBatchImportSkillsResp parses an HTTP response from a BatchImportSkillsWithResponse call
+func ParseBatchImportSkillsResp(rsp *http.Response) (*BatchImportSkillsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BatchImportSkillsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ImportSkillsResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseProbeSkillSourceResp parses an HTTP response from a ProbeSkillSourceWithResponse call
+func ParseProbeSkillSourceResp(rsp *http.Response) (*ProbeSkillSourceResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ProbeSkillSourceResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProbeSkillSourceResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

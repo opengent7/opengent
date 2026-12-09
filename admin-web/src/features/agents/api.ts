@@ -71,12 +71,3 @@ export const providerRequestsPendingCountQuery = (tenant: string) =>
     select: (data) => data.total ?? data.items.length,
     staleTime: 60_000,
   });
-
-export const agentPackagePolicyKey = (tenant: string) =>
-  [...tenantKeys.all(tenant), "agent-package-policy"] as const;
-
-export const agentPackagePolicyQuery = (tenant: string) =>
-  queryOptions({
-    queryKey: agentPackagePolicyKey(tenant),
-    queryFn: () => api.agents.getTenantPackagePolicy(),
-  });

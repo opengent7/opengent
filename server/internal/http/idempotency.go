@@ -70,6 +70,7 @@ var credentialResponseOperations = map[string]bool{
 // 实时连通性/凭据探测操作不复用历史缓存结果（保留 OpenAPI 契约中的可选 Idempotency-Key 头）。
 var transientProbeOperations = map[string]bool{
 	"TestMcpServer":                 true,
+	"ProbeSkillSource":              true,
 	"TestModelProvider":             true,
 	"TestModelGatewayProvider":      true,
 	"TestTenantSSO":                 true,

@@ -18,7 +18,20 @@
     "claude-code": "Claude Code",
     "codex": "Codex",
     "opencode": "OpenCode",
+    "pi": "Pi",
+    "antigravity": "Antigravity",
+    "qwen-code": "Qwen Code",
     "cursor": "Cursor"
+  },
+  "agentPicker": {
+    "disabledBadge": "未启用",
+    "mcpPendingBadge": "暂未同步",
+    "showDisabled": "显示未启用的 Agent（{count}）",
+    "hideDisabled": "收起未启用的 Agent",
+    "syncedWithPolicy": "默认展示「Agent 与接入策略」中已启用的 Agent。",
+    "noneEnabled": "当前租户尚未在「Agent 与接入策略」中启用任何支持的 Agent，可展开选择或留空以适用于全部 Agent。",
+    "mcpSyncNote": "MCP 自动同步目前仅对 Claude Code、Codex 生效。",
+    "unsupportedEnabled": "已启用但暂不支持能力自动下发的 Agent：{agents}。"
   },
   "agentsHelp": "不选表示适用于全部 Agent。",
   "allAgents": "全部 Agent",
@@ -94,17 +107,55 @@
     "public": "公开仓库（不需要令牌）",
     "submit": "上传",
     "published": "新版本已发布",
-    "uploaded": "已上传，请审查"
+    "uploaded": "已上传，请审查",
+    "quickProbeLabel": "快捷解析来源（可选）",
+    "quickProbeAction": "解析",
+    "quickProbeHelp": "支持 owner/repo、GitHub/GitLab 链接、HTTPS Git 地址或 npx skills add 命令，自动填充下方字段。",
+    "pickCandidate": "选择仓库中的 Skill"
   },
   "skill": {
     "create": "新建 Skill",
     "edit": "修改 {name}",
-    "description": "Skill 内容通过上传 zip 或 Git 仓库提供，写入实例的 Agent Skill 目录（只读）。",
+    "description": "Skill 内容通过上传 zip、Git 仓库、能力市场或手动编写提供，写入实例的 Agent Skill 目录（只读）。",
     "nameHelp": "小写字母、数字与连字符。",
     "created": "Skill 已创建，请上传内容",
+    "createdReady": "Skill 已创建并发布首个版本",
     "updated": "Skill 已更新",
     "empty": "还没有 Skill",
-    "emptyDescription": "Skill 会写入实例中各 Agent 的 Skill 目录。"
+    "emptyDescription": "Skill 会写入实例中各 Agent 的 Skill 目录。",
+    "contentLabel": "SKILL.md 内容（可选）",
+    "contentPlaceholder": "编写给 Agent 的指令与使用说明；留空将自动生成最小 SKILL.md 模板。",
+    "contentHelp": "保存时自动生成并发布 v1（最大 512 KiB），后续可继续上传新版本。",
+    "contentTooBig": "SKILL.md 内容不能超过 512 KiB",
+    "tabs": {
+      "url": "URL / Git",
+      "zip": "上传 Zip",
+      "market": "市场搜索",
+      "manual": "手动新建"
+    },
+    "import": {
+      "urlLabel": "仓库链接或命令",
+      "urlPlaceholder": "owner/repo、https://github.com/owner/repo/tree/main/skills/foo 或 npx skills add ...",
+      "urlHelp": "支持 GitHub/GitLab 仓库与子目录链接、owner/repo 简写、HTTPS Git 地址或 npx skills add 命令；私有仓库可选择下方访问令牌。",
+      "probe": "查找 Skill",
+      "tryMarketSearch": "想在能力市场中搜索“{q}”？切换到市场搜索",
+      "zipHelp": "支持单 Skill 或多 Skill 合集 zip（最大 10 MB，解压后不超过 50 MB / 5000 个文件）；选择文件后将自动扫描 SKILL.md。",
+      "noCandidates": "未在来源中发现任何 SKILL.md 文件。",
+      "truncatedNotice": "该来源包含的 Skill 数量超过单次扫描上限，仅展示前 200 项，可指定更具体的子目录。",
+      "foundCount": "已选 {selected} / 共 {total} 个 Skill",
+      "selectAll": "全选未冲突项",
+      "selectNone": "取消全选",
+      "filterPlaceholder": "按名称、路径或说明筛选…",
+      "conflictBadge": "已存在同名 Skill，可修改名称",
+      "frontmatterWarning": "缺少或异常的 frontmatter，导入时将自动补全",
+      "targetName": "{name} 的目标名称",
+      "duplicateNames": "所选 Skill 存在重复的目标名称：{names}",
+      "installCount": "导入 {count} 个 Skill",
+      "doneSummary": "已导入 {created} / {total} 个 Skill",
+      "statusCreated": "已导入",
+      "statusExists": "已存在",
+      "statusFailed": "导入失败"
+    }
   },
   "mcp": {
     "create": "新建 MCP Server",
@@ -171,7 +222,57 @@
     "rowSource": "{label}第 {n} 行的来源",
     "rowValue": "{label}第 {n} 行的值",
     "rowPrefix": "{label}第 {n} 行的前缀",
-    "removeRow": "移除{label}第 {n} 行"
+    "removeRow": "移除{label}第 {n} 行",
+    "viewMode": "编辑视图",
+    "views": {
+      "form": "表单",
+      "json": "JSON",
+      "market": "市场"
+    },
+    "pasteHint": "提示：可直接粘贴 README 中的 .mcp.json（支持 mcpServers / servers / mcp / context_servers 与尾随逗号），多条配置将自动进入批量导入。",
+    "pasteFilled": "已从粘贴的 JSON 填入配置",
+    "expandArgs": "展开逐行参数",
+    "collapseArgs": "单行命令",
+    "commandLineHelp": "输入完整命令及参数（支持引号包裹含空格的参数），或展开逐行编辑。",
+    "commandLineErrors": {
+      "unclosed_quote": "命令行存在未闭合的引号。",
+      "shell_operator": "不支持管道或重定向等 Shell 运算符，请展开逐行参数填写。"
+    },
+    "detectedInstallHint": "检测到固定版本包（{type}: {pkg}@{version}），点击填入安装来源",
+    "credentialHeaderBlocked": "凭据类请求头不能以明文保存，请选择已有平台密钥或一键存为新密钥。",
+    "credentialPlaceholderBlocked": "包含未解析的环境变量占位符，请绑定已有平台密钥或一键存为新密钥。",
+    "credentialWarn": "检测到疑似敏感凭据，建议存入平台密钥托管以防泄露。",
+    "saveAsSecret": "存为新密钥",
+    "inlineSecretTitle": "存为平台密钥（创建后自动绑定到当前行）",
+    "inlineSecretName": "密钥名称",
+    "inlineSecretEnvName": "环境变量名",
+    "inlineSecretReservedEnv": "该环境变量名受平台保留或托管，请更换名称。",
+    "inlineSecretValue": "密钥明文",
+    "inlineSecretPrefix": "请求头前缀（可选）",
+    "inlineSecretSubmit": "创建并绑定",
+    "inlineSecretCreated": "密钥 {name} 已创建并绑定",
+    "jsonLabel": "MCP 配置 JSON",
+    "jsonHelp": "平台密钥以 ${secret:密钥名称} 表示；支持粘贴 Claude Code / Cursor / VS Code / Zed 格式（允许尾随逗号）。",
+    "jsonInvalid": "无法解析为有效的 MCP Server 配置 JSON。",
+    "jsonKindImmutable": "编辑已有 MCP Server 时不能切换 stdio / 远程类型。",
+    "jsonSingleOnly": "检测到 {count} 个 MCP Server；单条编辑仅支持 1 个配置。",
+    "jsonValidationFailed": "JSON 配置未通过字段校验（请检查名称、HTTPS 地址或命令与键值格式）。",
+    "switchedForSecrets": "已切换回表单视图，请先将凭据请求头或占位符绑定为平台密钥。",
+    "pasteMany": {
+      "title": "批量导入 {count} 个 MCP Server",
+      "description": "已解析粘贴的 MCP 配置，勾选需要导入的条目；包含明文凭据请求头的条目请单独配置。",
+      "existsBadge": "已存在",
+      "invalidUrl": "远程地址必须为合法的 HTTPS URL（不含 # 锚点）。",
+      "invalidCommand": "缺少有效的启动命令。",
+      "invalidValues": "环境变量或请求头名称/值不符合格式要求。",
+      "unresolvedSecret": "未找到引用的平台密钥：{names}",
+      "ambiguousSecret": "存在多个同名平台密钥，无法自动解析：{names}",
+      "plaintextCredential": "包含明文凭据请求头，请改为单独导入并在表单中一键存为平台密钥。",
+      "unresolvedPlaceholder": "包含未解析的环境变量占位符，请改为单独导入并绑定平台密钥。",
+      "openFromJson": "批量导入 {count} 个 Server",
+      "submit": "导入 {count} 个 MCP Server",
+      "doneSummary": "已导入 {created} / {total} 个 MCP Server"
+    }
   },
   "plugin": {
     "create": "新建插件",
@@ -272,6 +373,13 @@
     "repoLink": "查看仓库",
     "prevPage": "上一页",
     "nextPage": "下一页",
+    "originOnline": "在线目录",
+    "degradedNotice": "在线目录当前不可达，已自动降级为离线内置目录。",
+    "sources": {
+      "offline": "离线内置",
+      "online": "在线实时",
+      "hybrid": "内置 + 在线"
+    },
     "dialog": {
       "title": "安装 {name}",
       "nameLabel": "能力名称",
@@ -292,5 +400,28 @@
       "installedToast": "{name} 已安装",
       "pluginPendingToast": "{name} 已导入待审查，请前往“Agent 插件”页签审批发布"
     }
+  },
+  "discover": {
+    "title": {
+      "skill": "发现 Skill",
+      "mcp": "发现 MCP Server"
+    },
+    "description": {
+      "skill": "浏览并搜索社区 Skill 目录，支持按仓库批量选择并一键导入。",
+      "mcp": "浏览并搜索社区 MCP Server，支持直接输入站点域名（如 linear.app）快速匹配或手动添加。"
+    },
+    "searchPlaceholder": {
+      "skill": "搜索 Skill 名称、用途或仓库…",
+      "mcp": "搜索 MCP 名称、用途，或输入站点域名（如 linear.app）…"
+    },
+    "exactMatch": "地址精准匹配",
+    "repoBadge": "仓库合集",
+    "repoSkillCount": "包含 {count} 个 Skill",
+    "chooseSkills": "选择导入",
+    "probingRepo": "正在扫描仓库中的全部 SKILL.md…",
+    "repoFallbackNotice": "仓库实时扫描未成功（{error}），已回退为目录中的已知条目。",
+    "customAtNone": "目录中未找到 {q} 的内置配置，可以直接手动填写并接入。",
+    "customAtOthers": "以上为目录中与 {q} 相关的配置，也可以直接手动添加自定义地址。",
+    "addYourself": "手动添加 {name}"
   }
 }

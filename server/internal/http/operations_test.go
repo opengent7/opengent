@@ -12,7 +12,12 @@ func TestBodyLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range []string{"POST /api/v1/skills/:skill/versions", "POST /api/v1/agent-plugins/:plugin/versions"} {
+	for _, route := range []string{
+		"POST /api/v1/skills/:skill/versions",
+		"POST /api/v1/skills/_actions/probe",
+		"POST /api/v1/skills/_actions/import",
+		"POST /api/v1/agent-plugins/:plugin/versions",
+	} {
 		if limits[route] < 10<<20 {
 			t.Fatalf("%s must allow 10 MiB packages: %v", route, limits)
 		}

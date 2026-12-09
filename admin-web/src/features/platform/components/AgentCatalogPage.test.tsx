@@ -64,24 +64,11 @@ afterEach(() => vi.restoreAllMocks());
 
 function mockCatalog(overrides?: {
   runtimes?: Runtime[];
-  cliSource?: "image" | "package";
   claudeVersions?: components["schemas"]["AgentVersion"][];
 }) {
   vi.spyOn(api.agents, "list").mockResolvedValue({ items: [CLAUDE, QWEN] });
   vi.spyOn(api.runtimes, "list").mockResolvedValue({
     items: overrides?.runtimes ?? [DEFAULT_RUNTIME],
-  });
-  vi.spyOn(api.platform, "getAgentPackageSettings").mockResolvedValue({
-    cli_source: overrides?.cliSource ?? "image",
-    auto_fetch_on_publish: false,
-    allow_tenant_override: false,
-    start_wait: "bounded",
-    start_wait_seconds: 180,
-    compatible_fallback: false,
-    gc_unreferenced_objects: false,
-    fetch_verified_only: false,
-    fail_on_noncompliant_image: false,
-    effective: true,
   });
   vi.spyOn(api.platform, "getProviderPolicy").mockResolvedValue({
     allow_personal_provider_login: false,
@@ -109,14 +96,14 @@ describe("AgentCatalogPage", () => {
         }),
       ),
     ).toBeVisible();
-    // Dead enabled_by_default switch and deprecated Channel B switches are absent; D-129 platform switch now lives in Platform Settings > Security.
+    // Dead enabled_by_default switch and deprecated Channel B card are absent; D-129 platform switch now lives in Platform Settings > Security.
     expect(screen.queryByTestId("platform-provider-policy-card")).toBeNull();
+    expect(screen.queryByTestId("agent-package-settings-card")).toBeNull();
     expect(screen.queryAllByRole("switch")).toHaveLength(0);
     // ACP agent (qwen-code) keeps its Add version button visible; builtin (claude-code) collapses its empty legacy table.
     expect(
       screen.getAllByRole("button", { name: i18n.t("platform:agents.addVersion") }),
     ).toHaveLength(1);
-    expect(screen.getByText(i18n.t("platform:agentPackages.deprecatedBadge"))).toBeVisible();
 
     await user.click(
       screen.getByRole("button", { name: i18n.t("platform:agents.legacyVersionsToggle") }),

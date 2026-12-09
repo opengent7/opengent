@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 
 	"github.com/opengent7/opengent/server/internal/capability"
@@ -14,25 +16,33 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
+func readZipBytes(r io.Reader) ([]byte, error) {
+	if r == nil {
+		return nil, errInvalidBody
+	}
+	b, err := io.ReadAll(io.LimitReader(r, capability.MaxPackageBytes+1))
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		return nil, errs.New(errs.CodePayloadTooLarge, "request body too large").WithDetails(map[string]any{"limit_bytes": tooLarge.Limit})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > capability.MaxPackageBytes {
+		return nil, errs.New(errs.CodePayloadTooLarge, "package too large").WithDetails(map[string]any{"limit_bytes": capability.MaxPackageBytes})
+	}
+	return b, nil
+}
+
 func readPackage(zipBody io.Reader, git *gen.GitPackageSource) (service.PackageInput, error) {
 	if git != nil {
 		return service.PackageInput{Git: &service.GitPackageInput{
 			URL: git.Url, Ref: deref(git.Ref), Commit: deref(git.Commit), Path: deref(git.Path), Plugin: deref(git.Plugin),
-			SecretID: deref(git.SecretId),
+			SkillID: deref(git.SkillId), NameOverride: deref(git.NameOverride), SecretID: deref(git.SecretId),
 		}}, nil
 	}
-	if zipBody == nil {
-		return service.PackageInput{}, errInvalidBody
-	}
-	b, err := io.ReadAll(io.LimitReader(zipBody, capability.MaxPackageBytes+1))
-	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
-		return service.PackageInput{}, errs.New(errs.CodePayloadTooLarge, "request body too large").WithDetails(map[string]any{"limit_bytes": tooLarge.Limit})
-	}
+	b, err := readZipBytes(zipBody)
 	if err != nil {
 		return service.PackageInput{}, err
-	}
-	if len(b) > capability.MaxPackageBytes {
-		return service.PackageInput{}, errs.New(errs.CodePayloadTooLarge, "package too large").WithDetails(map[string]any{"limit_bytes": capability.MaxPackageBytes})
 	}
 	return service.PackageInput{Zip: b}, nil
 }
@@ -40,7 +50,7 @@ func readPackage(zipBody io.Reader, git *gen.GitPackageSource) (service.PackageI
 func packageSourceDTO(s service.PackageSourceView) gen.PackageSource {
 	return gen.PackageSource{
 		Type: gen.PackageSourceType(s.Type), Url: optStr(s.URL), Ref: optStr(s.Ref), Commit: optStr(s.Commit),
-		Path: optStr(s.Path), Plugin: optStr(s.Plugin),
+		Path: optStr(s.Path), Plugin: optStr(s.Plugin), SkillId: optStr(s.SkillID), NameOverride: optStr(s.NameOverride),
 	}
 }
 
@@ -86,6 +96,11 @@ func marketplaceItemDTO(v service.MarketplaceItemView) gen.CapabilityMarketplace
 		SkillId:       optStr(it.SkillID),
 		Installed:     v.Installed,
 		InstalledId:   optStr(v.InstalledID),
+		Origin:        optEnum[gen.CapabilityMarketplaceItemOrigin](it.Origin),
+	}
+	if it.Match {
+		m := true
+		out.Match = &m
 	}
 	if it.Stars > 0 {
 		s := it.Stars
@@ -136,7 +151,7 @@ func (a *API) ListCapabilityMarketplace(ctx context.Context, req gen.ListCapabil
 	if err != nil {
 		return nil, err
 	}
-	return gen.ListCapabilityMarketplace200JSONResponse{
+	resp := gen.ListCapabilityMarketplace200JSONResponse{
 		Items:         mapSlice(res.Items, marketplaceItemDTO),
 		NextPageToken: optStr(res.NextPageToken),
 		Categories:    nonNil(res.Categories),
@@ -146,7 +161,23 @@ func (a *API) ListCapabilityMarketplace(ctx context.Context, req gen.ListCapabil
 			Skill:  res.SkillCount,
 			Plugin: res.PluginCount,
 		},
-	}, nil
+		Source: optEnum[gen.CapabilityMarketplaceListSource](res.Source),
+	}
+	if res.Degraded {
+		d := true
+		resp.Degraded = &d
+	}
+	if res.Custom != nil {
+		resp.Custom = &gen.CapabilityMarketplaceCustomMcp{
+			Name:      res.Custom.Name,
+			Kind:      gen.CapabilityMarketplaceCustomMcpKind(res.Custom.Kind),
+			Url:       optStr(res.Custom.URL),
+			Transport: optEnum[gen.CapabilityMarketplaceCustomMcpTransport](res.Custom.Transport),
+			Command:   optStr(res.Custom.Command),
+			Args:      optSliceClone(res.Custom.Args),
+		}
+	}
+	return resp, nil
 }
 
 func (a *API) InstallCapabilityMarketplaceItem(ctx context.Context, req gen.InstallCapabilityMarketplaceItemRequestObject) (gen.InstallCapabilityMarketplaceItemResponseObject, error) {
@@ -162,14 +193,15 @@ func (a *API) InstallCapabilityMarketplaceItem(ctx context.Context, req gen.Inst
 			})
 		}
 		return a.Capabilities.InstallMarketplaceItem(ctx, service.InstallMarketplaceInput{
-			ID:           b.Id,
-			Scope:        enumStr(b.Scope),
-			ProjectID:    deref(b.ProjectId),
-			Name:         deref(b.Name),
-			Mode:         enumStr(b.Mode),
-			MCPTransport: enumStr(b.McpTransport),
-			DeliveryMode: enumStr(b.DeliveryMode),
-			Bindings:     bindings,
+			ID:               b.Id,
+			Scope:            enumStr(b.Scope),
+			ProjectID:        deref(b.ProjectId),
+			Name:             deref(b.Name),
+			Mode:             enumStr(b.Mode),
+			MCPTransport:     enumStr(b.McpTransport),
+			DeliveryMode:     enumStr(b.DeliveryMode),
+			ApplicableAgents: strsPtr(b.ApplicableAgents),
+			Bindings:         bindings,
 		})
 	})
 	if err != nil {
@@ -189,13 +221,187 @@ func (a *API) CreateSkill(ctx context.Context, req gen.CreateSkillRequestObject)
 	v, err := requireBody(req.Body, func(b *gen.CreateSkillRequest) (service.SkillView, error) {
 		return a.Capabilities.CreateSkill(ctx, service.SkillInput{
 			Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Mode: enumStr(b.Mode),
-			Description: b.Description, Agents: strsPtr(b.ApplicableAgents),
+			Description: b.Description, Content: b.Content, Agents: strsPtr(b.ApplicableAgents),
 		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	return gen.CreateSkill201JSONResponse(skillDTO(v)), nil
+}
+
+func (a *API) ProbeSkillSource(ctx context.Context, req gen.ProbeSkillSourceRequestObject) (gen.ProbeSkillSourceResponseObject, error) {
+	var in service.ProbeSkillInput
+	if req.JSONBody != nil {
+		in = service.ProbeSkillInput{
+			Scope:     string(req.JSONBody.Scope),
+			ProjectID: deref(req.JSONBody.ProjectId),
+			Input:     req.JSONBody.Input,
+			SecretID:  deref(req.JSONBody.SecretId),
+		}
+	} else {
+		b, err := readZipBytes(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		in = service.ProbeSkillInput{
+			Scope:     enumStr(req.Params.Scope),
+			ProjectID: deref(req.Params.ProjectId),
+			Zip:       b,
+		}
+	}
+	res, err := a.Capabilities.ProbeSkillSource(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.ProbeSkillSource200JSONResponse{
+		Source: gen.ProbeSkillSourceMeta{
+			Type:   gen.ProbeSkillSourceMetaType(res.Source.Type),
+			Url:    optStr(res.Source.URL),
+			Ref:    optStr(res.Source.Ref),
+			Commit: optStr(res.Source.Commit),
+			Path:   optStr(res.Source.Path),
+			Sha256: optStr(res.Source.Sha256),
+		},
+		Candidates: mapSlice(res.Candidates, func(c service.ProbeSkillCandidateView) gen.ProbeSkillCandidate {
+			out := gen.ProbeSkillCandidate{
+				Path:             c.Path,
+				Name:             c.Name,
+				SuggestedName:    c.SuggestedName,
+				Description:      c.Description,
+				FrontmatterError: optStr(c.FrontmatterError),
+				InstalledId:      optStr(c.InstalledID),
+			}
+			if c.Conflict {
+				v := true
+				out.Conflict = &v
+			}
+			return out
+		}),
+		Truncated: res.Truncated,
+	}, nil
+}
+
+const maxImportMetaBytes = 64 << 10
+
+func readImportMultipart(mr *multipart.Reader) (service.BatchImportSkillsInput, error) {
+	if mr == nil {
+		return service.BatchImportSkillsInput{}, errInvalidBody
+	}
+	var zipBytes []byte
+	var metaBytes []byte
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+			return service.BatchImportSkillsInput{}, errs.New(errs.CodePayloadTooLarge, "request body too large").WithDetails(map[string]any{"limit_bytes": tooLarge.Limit})
+		}
+		if err != nil {
+			return service.BatchImportSkillsInput{}, errs.New(errs.CodeInvalidArgument, "invalid multipart request")
+		}
+		switch part.FormName() {
+		case "file":
+			b, rerr := readZipBytes(part)
+			_ = part.Close()
+			if rerr != nil {
+				return service.BatchImportSkillsInput{}, rerr
+			}
+			zipBytes = b
+		case "meta":
+			b, rerr := io.ReadAll(io.LimitReader(part, maxImportMetaBytes+1))
+			_ = part.Close()
+			if tooLarge := (*http.MaxBytesError)(nil); errors.As(rerr, &tooLarge) {
+				return service.BatchImportSkillsInput{}, errs.New(errs.CodePayloadTooLarge, "request body too large").WithDetails(map[string]any{"limit_bytes": tooLarge.Limit})
+			}
+			if rerr != nil {
+				return service.BatchImportSkillsInput{}, rerr
+			}
+			if len(b) > maxImportMetaBytes {
+				return service.BatchImportSkillsInput{}, errs.New(errs.CodeInvalidArgument, "meta part exceeds 64 KiB limit")
+			}
+			metaBytes = b
+		default:
+			_ = part.Close()
+		}
+	}
+	if len(zipBytes) == 0 {
+		return service.BatchImportSkillsInput{}, errs.New(errs.CodeInvalidArgument, "file part is required")
+	}
+	if len(metaBytes) == 0 {
+		return service.BatchImportSkillsInput{}, errs.New(errs.CodeInvalidArgument, "meta part is required")
+	}
+	var meta struct {
+		Scope            gen.ImportSkillsRequestScope `json:"scope"`
+		ProjectID        *string                      `json:"project_id"`
+		Mode             *gen.CapabilityMode          `json:"mode"`
+		ApplicableAgents *[]gen.AgentKind             `json:"applicable_agents"`
+		ExpectedSha256   *string                      `json:"expected_sha256"`
+		Items            *[]gen.ImportSkillItemInput  `json:"items"`
+	}
+	if err := json.Unmarshal(metaBytes, &meta); err != nil {
+		return service.BatchImportSkillsInput{}, errs.New(errs.CodeInvalidArgument, "meta part must be valid JSON")
+	}
+	var items []service.ImportSkillItemInput
+	if meta.Items != nil {
+		items = mapSlice(*meta.Items, func(it gen.ImportSkillItemInput) service.ImportSkillItemInput {
+			return service.ImportSkillItemInput{Path: it.Path, Name: it.Name, Description: deref(it.Description)}
+		})
+	}
+	return service.BatchImportSkillsInput{
+		Scope:          string(meta.Scope),
+		ProjectID:      deref(meta.ProjectID),
+		Mode:           enumStr(meta.Mode),
+		Agents:         strsPtr(meta.ApplicableAgents),
+		Zip:            zipBytes,
+		ExpectedSha256: deref(meta.ExpectedSha256),
+		Items:          items,
+	}, nil
+}
+
+func (a *API) BatchImportSkills(ctx context.Context, req gen.BatchImportSkillsRequestObject) (gen.BatchImportSkillsResponseObject, error) {
+	var in service.BatchImportSkillsInput
+	var err error
+	if req.JSONBody != nil {
+		b := req.JSONBody
+		in = service.BatchImportSkillsInput{
+			Scope:     string(b.Scope),
+			ProjectID: deref(b.ProjectId),
+			Mode:      enumStr(b.Mode),
+			Agents:    strsPtr(b.ApplicableAgents),
+			Git: &service.ImportSkillsGitSourceInput{
+				URL:      b.Source.Url,
+				Ref:      deref(b.Source.Ref),
+				Commit:   b.Source.Commit,
+				SecretID: deref(b.Source.SecretId),
+			},
+			Items: mapSlice(b.Items, func(it gen.ImportSkillItemInput) service.ImportSkillItemInput {
+				return service.ImportSkillItemInput{Path: it.Path, Name: it.Name, Description: deref(it.Description)}
+			}),
+		}
+	} else {
+		in, err = readImportMultipart(req.MultipartBody)
+		if err != nil {
+			return nil, err
+		}
+	}
+	results, err := a.Capabilities.BatchImportSkills(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.BatchImportSkills200JSONResponse{
+		Items: mapSlice(results, func(r service.ImportSkillItemResult) gen.ImportSkillItemResult {
+			return gen.ImportSkillItemResult{
+				Path:      r.Path,
+				Name:      r.Name,
+				Status:    gen.ImportSkillItemResultStatus(r.Status),
+				SkillId:   optStr(r.SkillID),
+				VersionId: optStr(r.VersionID),
+				Error:     optStr(r.Error),
+			}
+		}),
+	}, nil
 }
 
 func (a *API) GetSkill(ctx context.Context, req gen.GetSkillRequestObject) (gen.GetSkillResponseObject, error) {

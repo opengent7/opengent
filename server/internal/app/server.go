@@ -33,6 +33,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/auth/idp"
 	"github.com/opengent7/opengent/server/internal/capability"
+	"github.com/opengent7/opengent/server/internal/capability/magpiemarket"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/egress"
@@ -369,6 +370,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		logger.InfoContext(ctx, "migrated model provider keys to secrets", "count", n)
 	}
 	caps := service.NewCapabilityService(db, rec, box, &capability.Fetcher{}, logger.With("component", "capabilities"))
+	caps.SetSkillProbeLimiter(service.NewPGCapabilityProbeLimiter(db, clk, "skill_git", service.SkillProbeRateLimitPerMinute))
+	caps.SetMCPTestLimiter(service.NewPGCapabilityProbeLimiter(db, clk, "mcp_test", service.MCPTestRateLimitPerMinute))
+	if cfg.Capabilities.OnlineMarketplace {
+		caps.SetOnlineMarketplace(magpiemarket.NewOnlineClient(capability.NewPublicHTTPClient(3 * time.Second)))
+	}
 	if credClient != nil {
 		caps.SetMCPTester(credClient)
 	}

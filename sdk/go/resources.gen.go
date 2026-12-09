@@ -2065,6 +2065,11 @@ func (r *ServiceAccountsResource) Update(ctx context.Context, serviceAccount gen
 // SkillsResource 是 Skills 命名空间的接口。
 type SkillsResource struct{ c *Client }
 
+// BatchImport 调用 batchImportSkills（POST /skills:import）。
+func (r *SkillsResource) BatchImport(ctx context.Context, body gen.BatchImportSkillsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ImportSkillsResponse, error) {
+	return doJSON[gen.ImportSkillsResponse](r.c.raw.BatchImportSkills(ctx, nil, body, reqEditors...))
+}
+
 // Create 调用 createSkill（POST /skills）。
 func (r *SkillsResource) Create(ctx context.Context, body gen.CreateSkillJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Skill, error) {
 	return doJSON[gen.Skill](r.c.raw.CreateSkill(ctx, nil, body, reqEditors...))
@@ -2093,6 +2098,11 @@ func (r *SkillsResource) List(ctx context.Context, params *gen.ListSkillsParams,
 // ListVersions 调用 listSkillVersions（GET /skills/{skill}/versions）。
 func (r *SkillsResource) ListVersions(ctx context.Context, skill string, reqEditors ...gen.RequestEditorFn) (*gen.SkillVersionList, error) {
 	return doJSON[gen.SkillVersionList](r.c.raw.ListSkillVersions(ctx, skill, nil, reqEditors...))
+}
+
+// ProbeSource 调用 probeSkillSource（POST /skills:probe）。
+func (r *SkillsResource) ProbeSource(ctx context.Context, params *gen.ProbeSkillSourceParams, body gen.ProbeSkillSourceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ProbeSkillSourceResponse, error) {
+	return doJSON[gen.ProbeSkillSourceResponse](r.c.raw.ProbeSkillSource(ctx, params, body, reqEditors...))
 }
 
 // Update 调用 updateSkill（PATCH /skills/{skill}）。
@@ -2413,6 +2423,7 @@ var operationTable = map[string]struct {
 	"approveSignupRequest":                     {"POST", "/signup-requests/{signup_request}:approve", true},
 	"archiveInstance":                          {"POST", "/instances/{instance}:archive", true},
 	"archiveProject":                           {"POST", "/projects/{project}:archive", true},
+	"batchImportSkills":                        {"POST", "/skills:import", true},
 	"blockAgentVersion":                        {"POST", "/agents/{agent}/versions/{version}:block", true},
 	"blockRuntime":                             {"POST", "/runtimes/{runtime_version}:block", true},
 	"blockRuntimeCliOverride":                  {"POST", "/platform/cli-overrides/{override}:block", true},
@@ -2671,7 +2682,7 @@ var operationTable = map[string]struct {
 	"listRuntimeVerifications":                 {"GET", "/runtimes/{runtime_version}/verifications", false},
 	"listRuntimes":                             {"GET", "/runtimes", false},
 	"listSandboxDrivers":                       {"GET", "/sandbox-drivers", false},
-	"listSecrets":                              {"GET", "/secrets", false},
+	"listSecrets":                              {"GET", "/secrets", true},
 	"listServiceAccountKeys":                   {"GET", "/service-accounts/{service_account}/keys", false},
 	"listServiceAccounts":                      {"GET", "/service-accounts", false},
 	"listSignupRequests":                       {"GET", "/signup-requests", false},
@@ -2696,6 +2707,7 @@ var operationTable = map[string]struct {
 	"pauseRuntimeRollout":                      {"POST", "/runtime-rollouts/{rollout}:pause", true},
 	"pinInstance":                              {"POST", "/instances/{instance}:pin", true},
 	"previewInvitation":                        {"POST", "/invitations:preview", false},
+	"probeSkillSource":                         {"POST", "/skills:probe", true},
 	"promoteRuntimeRollout":                    {"POST", "/runtime-rollouts/{rollout}:promote", true},
 	"publishAgentVersion":                      {"POST", "/agents/{agent}/versions/{version}:publish", true},
 	"publishCustomImage":                       {"POST", "/custom-images/{custom_image}:publish", true},
