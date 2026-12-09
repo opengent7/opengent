@@ -690,10 +690,15 @@
       "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法测试连接。",
       "RATE_LIMITED": "探测过于频繁，请稍后再试。",
       "ADDRESS_NOT_ALLOWED": "该地址属于云元数据、链路本地或保留网段，出于安全策略禁止探测。",
-      "INVALID_ARGUMENT": "请填写合法的 http(s) 地址（不能指向回环地址）与 API Key。"
+      "INVALID_STATE": "该连接当前已停用；请先启用，或提供临时 API Key 再探测。",
+      "INVALID_ARGUMENT": "地址或参数不符合要求。请填写合法的 http(s) 地址（禁止回环地址）；如果修改了已保存连接的地址，请同时提供临时 API Key。"
     },
     "upstreamModels": {
-      "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法获取上游模型。"
+      "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法获取上游模型。",
+      "RATE_LIMITED": "拉取模型过于频繁，请稍后再试。",
+      "ADDRESS_NOT_ALLOWED": "该地址属于云元数据、链路本地或保留网段，出于安全策略禁止访问。",
+      "INVALID_STATE": "该连接已停用或未开启自动拉取模型列表；请先启用相关设置，或提供临时 API Key。",
+      "INVALID_ARGUMENT": "地址或参数不符合要求。请检查上游地址是否为合法的 http(s) 地址；如果修改了已保存连接的地址，请先保存或提供临时 API Key。"
     },
     "modelSync": {
       "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法同步。"

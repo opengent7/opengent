@@ -690,10 +690,15 @@
       "UNAVAILABLE": "The model gateway is not enabled in this deployment, or the Gateway is unreachable; the connection cannot be tested.",
       "RATE_LIMITED": "Too many probe requests; please wait a moment and try again.",
       "ADDRESS_NOT_ALLOWED": "This address points to cloud metadata, link-local, or reserved space and is blocked.",
-      "INVALID_ARGUMENT": "Enter a valid http(s) URL (loopback is not allowed) and API key."
+      "INVALID_STATE": "This connection is disabled. Enable it or provide a transient API key to probe.",
+      "INVALID_ARGUMENT": "Invalid URL or parameters. Enter a valid http(s) URL (loopback is not allowed); if you changed a saved endpoint, provide a transient API key."
     },
     "upstreamModels": {
-      "UNAVAILABLE": "The model gateway isn't enabled in this deployment, or the Gateway is temporarily unreachable, so upstream models can't be fetched."
+      "UNAVAILABLE": "The model gateway isn't enabled in this deployment, or the Gateway is temporarily unreachable, so upstream models can't be fetched.",
+      "RATE_LIMITED": "Too many model fetch requests; please wait a moment and try again.",
+      "ADDRESS_NOT_ALLOWED": "This address points to cloud metadata, link-local, or reserved space and is blocked.",
+      "INVALID_STATE": "This connection is disabled or upstream model fetching is turned off. Enable it or provide a transient API key.",
+      "INVALID_ARGUMENT": "Invalid URL or parameters. Check that the upstream URL is a valid http(s) URL; if you changed a saved endpoint, save first or provide a transient API key."
     },
     "modelSync": {
       "UNAVAILABLE": "The model gateway is not enabled for this deployment or the Gateway is unreachable, so the models cannot be synced."

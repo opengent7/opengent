@@ -236,3 +236,78 @@ func TestSameOriginAndCatalogAllowEscapedSpaceRejectEncodedSlash(t *testing.T) {
 		t.Fatalf("encoded slash %%2f must still be rejected by MatchesEffectiveCatalogURL")
 	}
 }
+
+func TestValidateSavedProbeOverridesLegacyEquivalentMigration(t *testing.T) {
+	legacyRoot := SavedProviderURLSet{
+		UpstreamProvider: UpstreamOpenAI,
+		UpstreamBaseURL:  "https://modelflare.dev",
+	}
+	// Exact mixed form sent after legacy provider protocol detection (chat without /v1, responses with /v1, anthropic without /v1).
+	if field, err := ValidateSavedProbeOverrides(
+		legacyRoot,
+		"https://modelflare.dev",
+		"https://modelflare.dev",
+		"https://modelflare.dev/v1",
+		"https://modelflare.dev",
+		"",
+	); err != nil {
+		t.Fatalf("equivalent legacy probe overrides should succeed, got field=%q err=%v", field, err)
+	}
+	// Full versioned form on same root host.
+	if field, err := ValidateSavedProbeOverrides(
+		legacyRoot,
+		"https://modelflare.dev/v1",
+		"https://modelflare.dev/v1",
+		"https://modelflare.dev/v1",
+		"https://modelflare.dev",
+		"",
+	); err != nil {
+		t.Fatalf("equivalent versioned probe overrides should succeed, got field=%q err=%v", field, err)
+	}
+	// Reject host change, path prefix change, and query/fragment smuggling.
+	for _, tc := range []struct {
+		name      string
+		responses string
+	}{
+		{"different_host", "https://evil.example/v1"},
+		{"different_prefix", "https://modelflare.dev/other/v1"},
+		{"query_smuggling", "https://modelflare.dev/v1?x=1"},
+		{"fragment_smuggling", "https://modelflare.dev/v1#frag"},
+		{"userinfo_smuggling", "https://user@modelflare.dev/v1"},
+	} {
+		if _, err := ValidateSavedProbeOverrides(legacyRoot, "", "", tc.responses, "", ""); err == nil {
+			t.Fatalf("%s: expected error for responses_base_url=%q", tc.name, tc.responses)
+		}
+	}
+
+	// Legacy custom path prefix: /custom (legacy) == /custom/v1 (versioned) on wire and catalog.
+	legacyCustom := SavedProviderURLSet{
+		UpstreamProvider: UpstreamOpenAICompatible,
+		UpstreamBaseURL:  "https://proxy.example/custom",
+	}
+	if field, err := ValidateSavedProbeOverrides(
+		legacyCustom,
+		"https://proxy.example/custom/v1",
+		"https://proxy.example/custom/v1",
+		"https://proxy.example/custom/v1",
+		"https://proxy.example/custom",
+		"",
+	); err != nil {
+		t.Fatalf("legacy custom prefix equivalent migration should succeed, got field=%q err=%v", field, err)
+	}
+	if _, err := ValidateSavedProbeOverrides(legacyCustom, "", "https://proxy.example/other/v1", "", "", ""); err == nil {
+		t.Fatal("legacy custom prefix with different path must be rejected")
+	}
+
+	// Versioned non-/v1 path prefix must still reject adding or stripping path segments.
+	savedPaas := SavedProviderURLSet{
+		UpstreamProvider: UpstreamOpenAICompatible,
+		ChatBaseURL:      "https://api.z.ai/api/paas/v4",
+	}
+	if _, err := ValidateSavedProbeOverrides(savedPaas, "", "https://api.z.ai/api/paas/v4/v1", "", "", ""); err == nil {
+		t.Fatal("versioned non-/v1 prefix must reject appending /v1")
+	}
+	if _, err := ValidateSavedProbeOverrides(savedPaas, "", "https://api.z.ai/api/paas", "", "", ""); err == nil {
+		t.Fatal("versioned non-/v1 prefix must reject stripping /v4")
+	}
+}

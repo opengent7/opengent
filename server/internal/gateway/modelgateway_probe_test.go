@@ -509,6 +509,73 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 			t.Fatalf("cleared legacy provider with no account = %+v, want no_address", r)
 		}
 	}
+
+	// Legacy single-base saved provider must accept equivalent per-protocol overrides (e.g. responses with /v1).
+	var legacyModelsHits, legacyRespHits atomic.Int32
+	legacySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/models":
+			legacyModelsHits.Add(1)
+			_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4o-mini"}]}`))
+		case "/v1/chat/completions":
+			_, _ = w.Write([]byte(`{"id":"chatcmpl-1","choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]}`))
+		case "/v1/responses":
+			legacyRespHits.Add(1)
+			_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","output":[]}`))
+		case "/v1/messages":
+			_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer legacySrv.Close()
+
+	legacyRootU, _ := url.Parse(legacySrv.URL)
+	e.fake.conns["mgw_legacy_root"] = ModelConnectionProbe{
+		PluginKey: native.PluginKey,
+		Active:    true,
+		BaseURL:   legacyRootU,
+		PathStyle: domain.GatewayPathStyleLegacy,
+		BaseAPI:   "chat",
+		Protocol:  wire.Chat,
+		AccountID: "mga_1",
+	}
+	e.fake.keys["mgw_legacy_root/mga_1"] = "sk-saved-key"
+
+	fetchLegacyMig, err := c.FetchUpstreamModels(context.Background(), FetchModelsRequest{
+		TenantID:         "tnt_x",
+		ProviderID:       "mgw_legacy_root",
+		BaseURL:          legacySrv.URL,
+		BaseAPI:          "chat",
+		ChatBaseURL:      legacySrv.URL,
+		ResponsesBaseURL: legacySrv.URL + "/v1",
+		AnthropicBaseURL: legacySrv.URL,
+	})
+	if err != nil || fetchLegacyMig.ErrorClass != "" || len(fetchLegacyMig.Models) != 1 || fetchLegacyMig.Models[0].ID != "gpt-4o-mini" {
+		t.Fatalf("FetchUpstreamModels legacy equivalent overrides = %+v (err=%v), want gpt-4o-mini", fetchLegacyMig, err)
+	}
+	detLegacyMig, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
+		TenantID:         "tnt_x",
+		ProviderID:       "mgw_legacy_root",
+		BaseURL:          legacySrv.URL,
+		BaseAPI:          "chat",
+		ChatBaseURL:      legacySrv.URL,
+		ResponsesBaseURL: legacySrv.URL + "/v1",
+		AnthropicBaseURL: legacySrv.URL,
+		Model:            "gpt-4o-mini",
+	})
+	if err != nil {
+		t.Fatalf("DetectProtocols legacy equivalent overrides: %v", err)
+	}
+	for _, r := range detLegacyMig.Results {
+		if !r.OK {
+			t.Fatalf("DetectProtocols legacy equivalent overrides failed for %s: %+v", r.Protocol, r)
+		}
+	}
+	if legacyModelsHits.Load() < 1 || legacyRespHits.Load() < 1 {
+		t.Fatalf("expected hits on /v1/models (%d) and /v1/responses (%d)", legacyModelsHits.Load(), legacyRespHits.Load())
+	}
 }
 
 func TestDetectProtocolsAggregatorPerProtocolModelFallback(t *testing.T) {

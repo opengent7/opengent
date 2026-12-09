@@ -378,7 +378,8 @@ func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey
 		return "", "", "", false
 	}
 	u, err := url.Parse(strings.TrimSpace(baseRaw))
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return "", "", "", false
 	}
 	wirePath, pok := canonicalWirePath(u)
@@ -403,7 +404,8 @@ func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey
 // 精确对齐 native.joinEndpoint/joinUnder，不剥离 /v1、/v1beta，防止放宽目录端点路径。
 func EffectiveCatalogURL(baseRaw, proto, pathStyle string) (scheme, hostKey, catalogPath string, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(baseRaw))
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return "", "", "", false
 	}
 	wirePath, pok := canonicalWirePath(u)
@@ -486,18 +488,33 @@ func (s SavedProviderURLSet) MatchesEffectiveCatalogURL(modelsURL string) bool {
 	return false
 }
 
-// 复用已存凭据探测时防外发窃密：已配置槽位与 models_url 禁止改址；
+// 复用已存凭据探测时防外发窃密：已配置槽位与 models_url 禁止改址（但允许与已存槽位
+// 解析出完全相同推理端点与目录端点的等价写法，如旧版单 base_url 迁移到分协议 /v1 地址）；
 // 空槽位仅在已存端点同源同前缀唯一时放行同源同前缀覆盖。
 func ValidateSavedProbeOverrides(saved SavedProviderURLSet, baseURL, chatURL, responsesURL, anthropicURL, modelsURL string) (string, error) {
 	primary, hasSinglePrimary := saved.PrimaryConfiguredURL()
-	checkSlot := func(field, reqVal, savedVal string) (string, error) {
+	sameEffectiveSlot := func(proto, reqVal string, savedEff ResolvedProviderURL) bool {
+		savedVal := strings.TrimSpace(savedEff.Raw)
+		if reqVal == savedVal {
+			return true
+		}
+		s1, h1, p1, ok1 := EffectiveWireEndpointURL(reqVal, proto, GatewayPathStyleVersioned)
+		s2, h2, p2, ok2 := EffectiveWireEndpointURL(savedVal, proto, savedEff.PathStyle)
+		if !ok1 || !ok2 || s1 != s2 || h1 != h2 || p1 != p2 {
+			return false
+		}
+		cs1, ch1, cp1, cok1 := EffectiveCatalogURL(reqVal, proto, GatewayPathStyleVersioned)
+		cs2, ch2, cp2, cok2 := EffectiveCatalogURL(savedVal, proto, savedEff.PathStyle)
+		return cok1 && cok2 && cs1 == cs2 && ch1 == ch2 && cp1 == cp2
+	}
+	checkSlot := func(field, proto, reqVal string, savedEff ResolvedProviderURL) (string, error) {
 		reqVal = strings.TrimSpace(reqVal)
-		savedVal = strings.TrimSpace(savedVal)
+		savedVal := strings.TrimSpace(savedEff.Raw)
 		if reqVal == "" {
 			return "", nil
 		}
 		if savedVal != "" {
-			if reqVal != savedVal {
+			if !sameEffectiveSlot(proto, reqVal, savedEff) {
 				return field, gatewayErr(field, "changing a saved endpoint requires providing a transient api_key")
 			}
 			return "", nil
@@ -523,18 +540,22 @@ func ValidateSavedProbeOverrides(saved SavedProviderURLSet, baseURL, chatURL, re
 	respEff, _ := ResolveNativeProviderURL(saved.UpstreamProvider, saved.UpstreamBaseURL, saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, GatewayProtocolResponses)
 	anthEff, _ := ResolveNativeProviderURL(saved.UpstreamProvider, saved.UpstreamBaseURL, saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, GatewayProtocolAnthropic)
 	for _, slot := range []struct {
-		field, reqVal, savedVal string
+		field, proto, reqVal string
+		savedEff             ResolvedProviderURL
 	}{
-		{"chat_base_url", chatURL, chatEff.Raw},
-		{"responses_base_url", responsesURL, respEff.Raw},
-		{"anthropic_base_url", anthropicURL, anthEff.Raw},
+		{"chat_base_url", GatewayProtocolChat, chatURL, chatEff},
+		{"responses_base_url", GatewayProtocolResponses, responsesURL, respEff},
+		{"anthropic_base_url", GatewayProtocolAnthropic, anthropicURL, anthEff},
 	} {
-		if f, err := checkSlot(slot.field, slot.reqVal, slot.savedVal); err != nil {
+		if f, err := checkSlot(slot.field, slot.proto, slot.reqVal, slot.savedEff); err != nil {
 			return f, err
 		}
 	}
 	if baseURL = strings.TrimSpace(baseURL); baseURL != "" {
-		matchesExisting := baseURL == saved.UpstreamBaseURL || baseURL == chatEff.Raw || baseURL == respEff.Raw || baseURL == anthEff.Raw
+		matchesExisting := baseURL == saved.UpstreamBaseURL ||
+			(strings.TrimSpace(chatEff.Raw) != "" && sameEffectiveSlot(GatewayProtocolChat, baseURL, chatEff)) ||
+			(strings.TrimSpace(respEff.Raw) != "" && sameEffectiveSlot(GatewayProtocolResponses, baseURL, respEff)) ||
+			(strings.TrimSpace(anthEff.Raw) != "" && sameEffectiveSlot(GatewayProtocolAnthropic, baseURL, anthEff))
 		if !matchesExisting && (!hasSinglePrimary || !SameOriginAndPrefix(baseURL, primary)) {
 			return "base_url", gatewayErr("base_url", "base_url does not match the saved provider destination; provide a transient api_key")
 		}
