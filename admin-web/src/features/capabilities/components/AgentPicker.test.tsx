@@ -161,7 +161,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     expect(screen.getByText("未启用")).toBeVisible();
   });
 
-  it("marks non-MCP-synced agents in mcp mode", async () => {
+  it("marks all supported agents as synced in mcp mode", async () => {
     vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: TENANT_PROVIDERS });
 
     renderWithQueryClient(
@@ -177,9 +177,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     await waitFor(() => {
       expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
     });
-    // Pi / Qwen Code / Antigravity 三个已启用但未实现 MCP 自动同步的 Agent 显示徽章。
-    expect(screen.getAllByText("暂未同步")).toHaveLength(3);
-    expect(screen.getByText(/MCP 自动同步目前仅对 Claude Code、Codex 生效/)).toBeVisible();
+    expect(screen.queryByText("暂未同步")).not.toBeInTheDocument();
   });
 
   it("falls back to full AGENT_KINDS without calling tenantProviders when user lacks agents.view", () => {

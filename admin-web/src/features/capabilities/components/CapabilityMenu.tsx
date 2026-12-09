@@ -38,6 +38,16 @@ export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: Capabi
         return api.skills.update({ path: { skill: item.id }, body: { status } });
       if (kind === "mcp")
         return api.mcpServers.update({ path: { mcp_server: item.id }, body: { status } });
+      if (kind === "instruction")
+        return api.instructions.update({
+          path: { instruction: item.id },
+          body: { status: status === "blocked" ? "disabled" : status },
+        });
+      if (kind === "subagent")
+        return api.subagents.update({
+          path: { subagent: item.id },
+          body: { status: status === "blocked" ? "disabled" : status },
+        });
       return api.agentPlugins.update({ path: { plugin: item.id }, body: { status } });
     },
     invalidate,
@@ -47,6 +57,9 @@ export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: Capabi
     mutationFn: (): Promise<unknown> => {
       if (kind === "skill") return api.skills.delete({ path: { skill: item.id } });
       if (kind === "mcp") return api.mcpServers.delete({ path: { mcp_server: item.id } });
+      if (kind === "instruction")
+        return api.instructions.delete({ path: { instruction: item.id } });
+      if (kind === "subagent") return api.subagents.delete({ path: { subagent: item.id } });
       return api.agentPlugins.delete({ path: { plugin: item.id } });
     },
     invalidate,

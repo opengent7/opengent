@@ -23,8 +23,8 @@ export type AgentKind = (typeof AGENT_KINDS)[number];
 
 type TenantProvider = components["schemas"]["TenantProvider"];
 
-/** 实例侧支持自动同步 MCP Server 的 Agent；Skill 已覆盖全部 AGENT_KINDS。 */
-const MCP_SYNCED_AGENTS: ReadonlySet<AgentKind> = new Set(["claude-code", "codex"]);
+/** 实例侧支持自动同步 MCP Server 的 Agent；已覆盖全部 AGENT_KINDS。 */
+const MCP_SYNCED_AGENTS: ReadonlySet<AgentKind> = new Set(AGENT_KINDS);
 const AGENT_KIND_SET: ReadonlySet<string> = new Set(AGENT_KINDS);
 
 function providerToAgentKind(p: TenantProvider): AgentKind | null {
@@ -46,7 +46,7 @@ type AgentOption = {
 
 type AgentPickerProps = {
   tenant?: string;
-  capability?: "skill" | "mcp";
+  capability?: "skill" | "mcp" | "instruction" | "subagent";
   value: AgentKind[];
   onChange: (value: AgentKind[]) => void;
   idPrefix: string;

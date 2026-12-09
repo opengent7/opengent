@@ -3,6 +3,10 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   BlocksIcon,
+  BotIcon,
+  FileTextIcon,
+  GlobeIcon,
+  KeyRoundIcon,
   PlugIcon,
   PlusIcon,
   ServerCogIcon,
@@ -19,16 +23,26 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { toast } from "~/components/ui/toast";
 import { useCan } from "~/features/access/useCan";
-import { capKeys, mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
+import {
+  capKeys,
+  instructionsQuery,
+  mcpQuery,
+  pluginsQuery,
+  skillsQuery,
+  subagentsQuery,
+} from "~/features/capabilities/api";
 import type { CustomMcpPrefill } from "~/features/capabilities/components/CapabilityDiscoverSection";
 import { CapabilityMenu } from "~/features/capabilities/components/CapabilityMenu";
 import { EgressConfirmDialog } from "~/features/capabilities/components/EgressConfirmDialog";
+import { InstructionDialog } from "~/features/capabilities/components/InstructionDialog";
 import { McpDialog } from "~/features/capabilities/components/McpDialog";
+import { McpOAuthDialog } from "~/features/capabilities/components/McpOAuthDialog";
 import { McpProxyAuditSheet } from "~/features/capabilities/components/McpProxyAuditSheet";
 import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
 import { PluginDialog } from "~/features/capabilities/components/PluginDialog";
 import { PluginReviewDialog } from "~/features/capabilities/components/PluginReviewDialog";
 import { SkillDialog } from "~/features/capabilities/components/SkillDialog";
+import { SubagentDialog } from "~/features/capabilities/components/SubagentDialog";
 import { VersionDialog } from "~/features/capabilities/components/VersionDialog";
 import { VersionsSheet } from "~/features/capabilities/components/VersionsSheet";
 
@@ -36,6 +50,8 @@ type Skill = components["schemas"]["Skill"];
 type Mcp = components["schemas"]["McpServer"];
 type Plugin = components["schemas"]["AgentPlugin"];
 type PluginVersion = components["schemas"]["AgentPluginVersion"];
+type Instruction = components["schemas"]["Instruction"];
+type Subagent = components["schemas"]["Subagent"];
 type CapabilityTableProps = { tenant: string; projectId?: string };
 type McpTableProps = CapabilityTableProps & {
   prefill?: CustomMcpPrefill | null;
@@ -104,7 +120,32 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
       header: t("capabilities:fields.version"),
       cell: ({ row }) =>
         row.original.current_version > 0 ? (
-          <span className="tabular-nums">v{row.original.current_version}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="tabular-nums">v{row.original.current_version}</span>
+            {row.original.scan_status && row.original.scan_status !== "pending" ? (
+              <button
+                type="button"
+                className="cursor-pointer"
+                onClick={() => setHistory(row.original)}
+              >
+                <Badge
+                  variant={
+                    row.original.scan_status === "high"
+                      ? "destructive"
+                      : row.original.scan_status === "warn"
+                        ? "outline"
+                        : "secondary"
+                  }
+                  className="text-[10px]"
+                >
+                  {t(`capabilities:scan.status.${row.original.scan_status}`)}
+                  {(row.original.scan_findings_count ?? 0) > 0
+                    ? ` (${row.original.scan_findings_count})`
+                    : ""}
+                </Badge>
+              </button>
+            ) : null}
+          </div>
         ) : (
           <Badge variant="outline">{t("capabilities:noVersion")}</Badge>
         ),
@@ -235,6 +276,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
   const [editing, setEditing] = useState<Mcp | "new" | null>(null);
   const [egress, setEgress] = useState<Mcp | null>(null);
   const [auditMcp, setAuditMcp] = useState<Mcp | null>(null);
+  const [oauthMcp, setOauthMcp] = useState<Mcp | null>(null);
   const [testingIds, setTestingIds] = useState<ReadonlySet<string>>(() => new Set());
   const testConnection = useMutation({
     mutationFn: (m: Mcp) => api.mcpServers.test({ path: { mcp_server: m.id } }),
@@ -314,6 +356,22 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
               ) : (
                 <Badge variant="outline">{t("capabilities:mcp.deliveryBadges.stdio")}</Badge>
               )}
+              {row.original.remote?.builtin_web_search ? (
+                <Badge variant="outline" className="gap-1">
+                  <GlobeIcon className="size-3" />
+                  {t("capabilities:mcp.webSearch.badge", {
+                    provider: t(
+                      `capabilities:mcp.webSearch.providers.${row.original.remote.builtin_web_search.provider}`,
+                    ),
+                  })}
+                </Badge>
+              ) : null}
+              {row.original.remote?.oauth ? (
+                <Badge variant="outline" className="gap-1">
+                  <KeyRoundIcon className="size-3" />
+                  {t("capabilities:mcp.oauth.badge")}
+                </Badge>
+              ) : null}
             </div>
             <span className="max-w-64 truncate font-mono text-muted-foreground">
               {row.original.kind === "remote"
@@ -396,6 +454,15 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                     },
                   ]
                 : []),
+              ...(isGateway && row.original.remote?.oauth
+                ? [
+                    {
+                      key: "oauth",
+                      label: t("capabilities:mcp.oauth.menuAction"),
+                      onSelect: () => setOauthMcp(row.original),
+                    },
+                  ]
+                : []),
               ...(isGateway && canSeeAudit
                 ? [
                     {
@@ -474,6 +541,9 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
       ) : null}
       {auditMcp ? (
         <McpProxyAuditSheet tenant={tenant} mcp={auditMcp} onClose={() => setAuditMcp(null)} />
+      ) : null}
+      {oauthMcp ? (
+        <McpOAuthDialog tenant={tenant} mcp={oauthMcp} onClose={() => setOauthMcp(null)} />
       ) : null}
     </>
   );
@@ -660,6 +730,218 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
           plugin={review.plugin}
           version={review.version}
           onClose={() => setReview(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const query = useQuery(instructionsQuery(tenant, projectId));
+  const [editing, setEditing] = useState<Instruction | "new" | null>(null);
+  const rows = query.data?.items.filter((i) =>
+    projectId ? i.scope === "project" && i.project_id === projectId : i.scope === "tenant",
+  );
+  const columns: ColumnDef<Instruction>[] = [
+    {
+      id: "name",
+      header: t("capabilities:fields.name"),
+      cell: ({ row }) => nameCell(row.original.name, row.original.description),
+    },
+    agentsColumn<Instruction>((k, defaultValue) =>
+      defaultValue !== undefined ? t(k as never, { defaultValue }) : t(k as never),
+    ),
+    {
+      id: "version",
+      header: t("capabilities:fields.version"),
+      cell: ({ row }) => <span className="tabular-nums">v{row.original.version}</span>,
+    },
+    {
+      id: "mode",
+      header: t("capabilities:fields.mode"),
+      cell: ({ row }) => (
+        <ModeSelect
+          tenant={tenant}
+          kind="instruction"
+          id={row.original.id}
+          name={row.original.name}
+          value={row.original.mode as Mode}
+          options={["default", "optional"]}
+          projectId={projectId}
+        />
+      ),
+    },
+    {
+      id: "status",
+      header: t("capabilities:fields.status"),
+      cell: ({ row }) => (
+        <Badge variant={STATUS_VARIANT[row.original.status]}>
+          {t(`capabilities:statuses.${row.original.status}`)}
+        </Badge>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-10" },
+      cell: ({ row }) => (
+        <CapabilityMenu
+          tenant={tenant}
+          kind="instruction"
+          item={row.original}
+          canBlock={false}
+          actions={[
+            {
+              key: "edit",
+              label: t("common:actions.edit"),
+              onSelect: () => setEditing(row.original),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={rows}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(i) => i.id}
+        toolbar={
+          <Button size="sm" onClick={() => setEditing("new")}>
+            <PlusIcon data-icon="inline-start" />
+            {t("capabilities:instruction.create")}
+          </Button>
+        }
+        empty={{
+          icon: FileTextIcon,
+          title: t("capabilities:instruction.empty"),
+          description: t("capabilities:instruction.emptyDescription"),
+        }}
+      />
+      {editing ? (
+        <InstructionDialog
+          tenant={tenant}
+          projectId={projectId}
+          initial={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const query = useQuery(subagentsQuery(tenant, projectId));
+  const [editing, setEditing] = useState<Subagent | "new" | null>(null);
+  const rows = query.data?.items.filter((s) =>
+    projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
+  );
+  const columns: ColumnDef<Subagent>[] = [
+    {
+      id: "name",
+      header: t("capabilities:fields.name"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono font-medium">{row.original.name}</span>
+            {row.original.model ? (
+              <Badge variant="outline" className="font-mono text-[10px]">
+                {row.original.model}
+              </Badge>
+            ) : null}
+          </div>
+          {row.original.description ? (
+            <span className="text-muted-foreground">{row.original.description}</span>
+          ) : null}
+        </div>
+      ),
+    },
+    agentsColumn<Subagent>((k, defaultValue) =>
+      defaultValue !== undefined ? t(k as never, { defaultValue }) : t(k as never),
+    ),
+    {
+      id: "version",
+      header: t("capabilities:fields.version"),
+      cell: ({ row }) => <span className="tabular-nums">v{row.original.version}</span>,
+    },
+    {
+      id: "mode",
+      header: t("capabilities:fields.mode"),
+      cell: ({ row }) => (
+        <ModeSelect
+          tenant={tenant}
+          kind="subagent"
+          id={row.original.id}
+          name={row.original.name}
+          value={row.original.mode as Mode}
+          options={["default", "optional"]}
+          projectId={projectId}
+        />
+      ),
+    },
+    {
+      id: "status",
+      header: t("capabilities:fields.status"),
+      cell: ({ row }) => (
+        <Badge variant={STATUS_VARIANT[row.original.status]}>
+          {t(`capabilities:statuses.${row.original.status}`)}
+        </Badge>
+      ),
+    },
+    {
+      id: "actions",
+      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+      meta: { className: "w-10" },
+      cell: ({ row }) => (
+        <CapabilityMenu
+          tenant={tenant}
+          kind="subagent"
+          item={row.original}
+          canBlock={false}
+          actions={[
+            {
+              key: "edit",
+              label: t("common:actions.edit"),
+              onSelect: () => setEditing(row.original),
+            },
+          ]}
+        />
+      ),
+    },
+  ];
+  return (
+    <>
+      <DataTable
+        columns={columns}
+        data={rows}
+        isPending={query.isPending}
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        getRowId={(s) => s.id}
+        toolbar={
+          <Button size="sm" onClick={() => setEditing("new")}>
+            <PlusIcon data-icon="inline-start" />
+            {t("capabilities:subagent.create")}
+          </Button>
+        }
+        empty={{
+          icon: BotIcon,
+          title: t("capabilities:subagent.empty"),
+          description: t("capabilities:subagent.emptyDescription"),
+        }}
+      />
+      {editing ? (
+        <SubagentDialog
+          tenant={tenant}
+          projectId={projectId}
+          initial={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
         />
       ) : null}
     </>

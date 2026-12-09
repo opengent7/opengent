@@ -58,7 +58,31 @@ import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 type Mcp = components["schemas"]["McpServer"];
 type Install = { type: "npm" | "pypi"; package: string; version: string };
 type ViewMode = "form" | "json" | "market";
+type RemoteMode = "standard" | "oauth" | "web_search";
+type WebSearchProvider = "tavily" | "brave" | "exa" | "searxng";
+type OAuthTokenScope = "shared" | "per_user";
 const NO_INSTALL = "__none__";
+const NO_SECRET = "__none__";
+
+function webSearchCanonicalUrl(provider: WebSearchProvider, baseUrl: string): string {
+  const b = baseUrl.trim();
+  if (b) return b;
+  if (provider === "tavily") return "https://api.tavily.com/search";
+  if (provider === "brave") return "https://api.search.brave.com/res/v1/web/search";
+  if (provider === "exa") return "https://api.exa.ai/search";
+  return "";
+}
+
+function parseScopes(raw: string): string[] {
+  return [
+    ...new Set(
+      raw
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
 
 function sameOriginUrl(a: string | undefined, b: string | undefined): boolean {
   if (!a || !b) return false;
@@ -80,6 +104,18 @@ type ResolvedDraft = {
   url: string;
   transport: "streamable_http" | "sse";
   deliveryMode: "direct" | "gateway";
+  remoteMode: RemoteMode;
+  wsProvider: WebSearchProvider;
+  wsSecretId: string;
+  wsBaseUrl: string;
+  wsMaxResults: number;
+  oauthIssuerUrl: string;
+  oauthAuthUrl: string;
+  oauthTokenUrl: string;
+  oauthClientId: string;
+  oauthClientSecretId: string;
+  oauthScopesText: string;
+  oauthTokenScope: OAuthTokenScope;
   headers: ValueRef[];
   agents: AgentKind[];
   mode: "default" | "optional";
@@ -150,6 +186,35 @@ export function McpDialog({
   const [deliveryMode, setDeliveryMode] = useState<"direct" | "gateway">(
     initial ? (initial.delivery_mode ?? "direct") : "gateway",
   );
+  const [remoteMode, setRemoteMode] = useState<RemoteMode>(() => {
+    if (initial?.remote?.builtin_web_search) return "web_search";
+    if (initial?.remote?.oauth) return "oauth";
+    return "standard";
+  });
+  const [wsProvider, setWsProvider] = useState<WebSearchProvider>(
+    (initial?.remote?.builtin_web_search?.provider as WebSearchProvider | undefined) ?? "tavily",
+  );
+  const [wsSecretId, setWsSecretId] = useState(
+    initial?.remote?.builtin_web_search?.secret_id ?? "",
+  );
+  const [wsBaseUrl, setWsBaseUrl] = useState(initial?.remote?.builtin_web_search?.base_url ?? "");
+  const [wsMaxResults, setWsMaxResults] = useState<number>(
+    initial?.remote?.builtin_web_search?.max_results ?? 5,
+  );
+  const [oauthIssuerUrl, setOauthIssuerUrl] = useState(initial?.remote?.oauth?.issuer_url ?? "");
+  const [oauthAuthUrl, setOauthAuthUrl] = useState(initial?.remote?.oauth?.authorization_url ?? "");
+  const [oauthTokenUrl, setOauthTokenUrl] = useState(initial?.remote?.oauth?.token_url ?? "");
+  const [oauthClientId, setOauthClientId] = useState(initial?.remote?.oauth?.client_id ?? "");
+  const [oauthClientSecretId, setOauthClientSecretId] = useState(
+    initial?.remote?.oauth?.client_secret_id ?? "",
+  );
+  const [oauthScopesText, setOauthScopesText] = useState(
+    (initial?.remote?.oauth?.scopes ?? []).join(" "),
+  );
+  const [oauthTokenScope, setOauthTokenScope] = useState<OAuthTokenScope>(
+    (initial?.remote?.oauth?.token_scope as OAuthTokenScope | undefined) ?? "shared",
+  );
+  const [discoveringOAuth, setDiscoveringOAuth] = useState(false);
   const [headers, setHeaders] = useState<ValueRef[]>(initial?.remote?.headers ?? []);
   const [agents, setAgents] = useState<AgentKind[]>(
     (initial?.applicable_agents as AgentKind[] | undefined) ?? [],
@@ -179,6 +244,12 @@ export function McpDialog({
     const referencedIds = new Set<string>();
     for (const r of [...(initial?.stdio?.env ?? []), ...(initial?.remote?.headers ?? [])]) {
       if (r.secret_id) referencedIds.add(r.secret_id);
+    }
+    if (initial?.remote?.builtin_web_search?.secret_id) {
+      referencedIds.add(initial.remote.builtin_web_search.secret_id);
+    }
+    if (initial?.remote?.oauth?.client_secret_id) {
+      referencedIds.add(initial.remote.oauth.client_secret_id);
     }
     for (const s of secrets.data?.items ?? []) {
       if (referencedIds.has(s.id) && !byId.has(s.id)) {
@@ -236,6 +307,18 @@ export function McpDialog({
     url,
     transport,
     deliveryMode,
+    remoteMode,
+    wsProvider,
+    wsSecretId,
+    wsBaseUrl,
+    wsMaxResults,
+    oauthIssuerUrl,
+    oauthAuthUrl,
+    oauthTokenUrl,
+    oauthClientId,
+    oauthClientSecretId,
+    oauthScopesText,
+    oauthTokenScope,
     headers,
     agents,
     mode,
@@ -269,19 +352,42 @@ export function McpDialog({
     );
   };
 
-  const draftValid = (d: ResolvedDraft, hasCmdErr: boolean) =>
-    CAPABILITY_NAME_RE.test(d.name.trim()) &&
-    d.description.length <= CAPABILITY_DESCRIPTION_MAX &&
-    !hasBlockedCreds(d.kind, d.url, d.headers, d.env) &&
-    (d.kind === "stdio"
-      ? !hasCmdErr &&
+  const isHttpsUrl = (v: string) =>
+    /^https:\/\/\S+$/.test(v) && !v.includes("#") && v.length <= 512;
+
+  const draftValid = (d: ResolvedDraft, hasCmdErr: boolean) => {
+    if (
+      !CAPABILITY_NAME_RE.test(d.name.trim()) ||
+      d.description.length > CAPABILITY_DESCRIPTION_MAX
+    )
+      return false;
+    if (hasBlockedCreds(d.kind, d.url, d.headers, d.env)) return false;
+    if (d.kind === "stdio") {
+      return (
+        !hasCmdErr &&
         d.command.trim() !== "" &&
         valueRowsValid(d.env, "env") &&
         (!d.install || (d.install.package.trim() !== "" && d.install.version.trim() !== ""))
-      : /^https:\/\/\S+$/.test(d.url) &&
-        !d.url.includes("#") &&
-        d.url.length <= 512 &&
-        valueRowsValid(d.headers, "header"));
+      );
+    }
+    if (d.deliveryMode === "gateway" && d.remoteMode === "web_search") {
+      const canonical = webSearchCanonicalUrl(d.wsProvider, d.wsBaseUrl);
+      if (!isHttpsUrl(canonical)) return false;
+      if (d.wsProvider !== "searxng" && d.wsSecretId.trim() === "") return false;
+      if (d.wsProvider === "searxng" && !isHttpsUrl(d.wsBaseUrl.trim())) return false;
+      return d.wsMaxResults >= 1 && d.wsMaxResults <= 20;
+    }
+    if (!isHttpsUrl(d.url) || !valueRowsValid(d.headers, "header")) return false;
+    if (d.deliveryMode === "gateway" && d.remoteMode === "oauth") {
+      if (d.oauthIssuerUrl.trim() && !isHttpsUrl(d.oauthIssuerUrl.trim())) return false;
+      return (
+        isHttpsUrl(d.oauthAuthUrl.trim()) &&
+        isHttpsUrl(d.oauthTokenUrl.trim()) &&
+        d.oauthClientId.trim() !== ""
+      );
+    }
+    return true;
+  };
 
   const currentDraft: ResolvedDraft = {
     name,
@@ -294,6 +400,18 @@ export function McpDialog({
     url,
     transport,
     deliveryMode,
+    remoteMode,
+    wsProvider,
+    wsSecretId,
+    wsBaseUrl,
+    wsMaxResults,
+    oauthIssuerUrl,
+    oauthAuthUrl,
+    oauthTokenUrl,
+    oauthClientId,
+    oauthClientSecretId,
+    oauthScopesText,
+    oauthTokenScope,
     headers,
     agents,
     mode,
@@ -468,22 +586,87 @@ export function McpDialog({
             }
           : undefined;
 
+        const buildGatewayRemote = (): components["schemas"]["McpRemote"] => {
+          if (d.remoteMode === "web_search") {
+            return {
+              url: webSearchCanonicalUrl(d.wsProvider, d.wsBaseUrl),
+              transport: "streamable_http",
+              headers: [],
+              builtin_web_search: {
+                provider: d.wsProvider,
+                ...(d.wsSecretId ? { secret_id: d.wsSecretId } : {}),
+                ...(d.wsBaseUrl.trim() ? { base_url: d.wsBaseUrl.trim() } : {}),
+                max_results: d.wsMaxResults,
+              },
+            };
+          }
+          if (d.remoteMode === "oauth") {
+            const scopes = parseScopes(d.oauthScopesText);
+            return {
+              url: d.url,
+              transport: d.transport,
+              headers: d.headers,
+              oauth: {
+                ...(d.oauthIssuerUrl.trim() ? { issuer_url: d.oauthIssuerUrl.trim() } : {}),
+                authorization_url: d.oauthAuthUrl.trim(),
+                token_url: d.oauthTokenUrl.trim(),
+                client_id: d.oauthClientId.trim(),
+                ...(d.oauthClientSecretId ? { client_secret_id: d.oauthClientSecretId } : {}),
+                ...(scopes.length > 0 ? { scopes } : {}),
+                token_scope: d.oauthTokenScope,
+              },
+            };
+          }
+          return { url: d.url, transport: d.transport, headers: d.headers };
+        };
+
         const initialDeliveryMode = initial.delivery_mode ?? "direct";
         const modeChanged = d.kind === "remote" && d.deliveryMode !== initialDeliveryMode;
+        const nextGatewayRemote =
+          d.kind === "remote" && d.deliveryMode === "gateway" ? buildGatewayRemote() : undefined;
+        const initialRemoteCompare = initial.remote
+          ? {
+              url: initial.remote.url,
+              transport: initial.remote.transport,
+              headers: initial.remote.headers ?? [],
+              builtin_web_search: initial.remote.builtin_web_search ?? undefined,
+              oauth: initial.remote.oauth ?? undefined,
+            }
+          : null;
+        const nextRemoteCompare =
+          d.kind === "remote"
+            ? nextGatewayRemote
+              ? {
+                  url: nextGatewayRemote.url,
+                  transport: nextGatewayRemote.transport,
+                  headers: nextGatewayRemote.headers ?? [],
+                  builtin_web_search: nextGatewayRemote.builtin_web_search ?? undefined,
+                  oauth: nextGatewayRemote.oauth ?? undefined,
+                }
+              : {
+                  url: d.url,
+                  transport: d.transport,
+                  headers: d.headers,
+                  builtin_web_search: undefined,
+                  oauth: undefined,
+                }
+            : null;
         const remoteConfigChanged =
           d.kind === "remote" &&
-          (d.url !== (initial.remote?.url ?? "") ||
-            d.transport !== (initial.remote?.transport ?? "streamable_http") ||
-            JSON.stringify(d.headers) !== JSON.stringify(initial.remote?.headers ?? []) ||
-            modeChanged);
+          (modeChanged ||
+            JSON.stringify(nextRemoteCompare) !== JSON.stringify(initialRemoteCompare));
 
-        if (modeChanged && d.deliveryMode === "gateway") {
-          const gatewayRemote = { url: d.url, transport: d.transport, headers: d.headers };
+        if (
+          d.kind === "remote" &&
+          d.deliveryMode === "gateway" &&
+          (modeChanged ||
+            (remoteConfigChanged && (d.remoteMode === "web_search" || d.remoteMode === "oauth")))
+        ) {
           return api.mcpServers.updateGateway({
             path: { mcp_server: initial.id },
             body: {
               ...(descriptionChanged ? { description: d.description } : {}),
-              remote: gatewayRemote,
+              remote: nextGatewayRemote!,
               expected_config_version: initial.config_version,
               ...(agentsChanged ? { applicable_agents: d.agents } : {}),
             },
@@ -491,7 +674,7 @@ export function McpDialog({
         }
         // 配置变更走带乐观锁的 /config（旧控制面 404，防滚动升级静默丢弃版本校验）；未切模式时省略 delivery_mode 保留原值。
         const patchRemote = remoteConfigChanged
-          ? { url: d.url, transport: d.transport, headers: d.headers }
+          ? (nextGatewayRemote ?? { url: d.url, transport: d.transport, headers: d.headers })
           : undefined;
         if (stdioConfigChanged || remoteConfigChanged) {
           return api.mcpServers.updateConfig({
@@ -524,7 +707,38 @@ export function McpDialog({
             }
           : undefined;
       if (d.kind === "remote" && d.deliveryMode === "gateway") {
-        const gatewayRemote = { url: d.url, transport: d.transport, headers: d.headers };
+        let gatewayRemote: components["schemas"]["McpRemote"];
+        if (d.remoteMode === "web_search") {
+          gatewayRemote = {
+            url: webSearchCanonicalUrl(d.wsProvider, d.wsBaseUrl),
+            transport: "streamable_http",
+            headers: [],
+            builtin_web_search: {
+              provider: d.wsProvider,
+              ...(d.wsSecretId ? { secret_id: d.wsSecretId } : {}),
+              ...(d.wsBaseUrl.trim() ? { base_url: d.wsBaseUrl.trim() } : {}),
+              max_results: d.wsMaxResults,
+            },
+          };
+        } else if (d.remoteMode === "oauth") {
+          const scopes = parseScopes(d.oauthScopesText);
+          gatewayRemote = {
+            url: d.url,
+            transport: d.transport,
+            headers: d.headers,
+            oauth: {
+              ...(d.oauthIssuerUrl.trim() ? { issuer_url: d.oauthIssuerUrl.trim() } : {}),
+              authorization_url: d.oauthAuthUrl.trim(),
+              token_url: d.oauthTokenUrl.trim(),
+              client_id: d.oauthClientId.trim(),
+              ...(d.oauthClientSecretId ? { client_secret_id: d.oauthClientSecretId } : {}),
+              ...(scopes.length > 0 ? { scopes } : {}),
+              token_scope: d.oauthTokenScope,
+            },
+          };
+        } else {
+          gatewayRemote = { url: d.url, transport: d.transport, headers: d.headers };
+        }
         return api.mcpServers.createGateway({
           body: {
             scope,
@@ -932,36 +1146,6 @@ export function McpDialog({
                 </>
               ) : (
                 <>
-                  <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
-                    <Field>
-                      <FieldLabel htmlFor="mcp-url">{t("capabilities:mcp.url")}</FieldLabel>
-                      <Input
-                        id="mcp-url"
-                        className="font-mono"
-                        placeholder="https://mcp.example.com/mcp"
-                        value={url}
-                        onChange={(e) => setUrl(e.target.value.trim())}
-                      />
-                    </Field>
-                    <Field>
-                      <FieldLabel>{t("capabilities:mcp.transport")}</FieldLabel>
-                      <ToggleGroup
-                        variant="outline"
-                        size="sm"
-                        aria-label={t("capabilities:mcp.transport")}
-                        value={[transport]}
-                        onValueChange={(v) =>
-                          v[0] && setTransport(v[0] as "streamable_http" | "sse")
-                        }
-                      >
-                        <ToggleGroupItem value="streamable_http">Streamable HTTP</ToggleGroupItem>
-                        <ToggleGroupItem value="sse">SSE</ToggleGroupItem>
-                      </ToggleGroup>
-                    </Field>
-                  </div>
-                  {transport === "sse" ? (
-                    <FieldDescription>{t("capabilities:mcp.sseHelp")}</FieldDescription>
-                  ) : null}
                   <Field>
                     <FieldLabel>{t("capabilities:mcp.deliveryMode")}</FieldLabel>
                     <ToggleGroup
@@ -969,7 +1153,12 @@ export function McpDialog({
                       size="sm"
                       aria-label={t("capabilities:mcp.deliveryMode")}
                       value={[deliveryMode]}
-                      onValueChange={(v) => v[0] && setDeliveryMode(v[0] as "direct" | "gateway")}
+                      onValueChange={(v) => {
+                        if (!v[0]) return;
+                        const next = v[0] as "direct" | "gateway";
+                        setDeliveryMode(next);
+                        if (next === "direct") setRemoteMode("standard");
+                      }}
                     >
                       <ToggleGroupItem value="gateway">
                         {t("capabilities:mcp.deliveryModes.gateway")}
@@ -984,22 +1173,327 @@ export function McpDialog({
                         : t("capabilities:mcp.deliveryHelp.direct")}
                     </FieldDescription>
                   </Field>
-                  <Field>
-                    <FieldLabel>{t("capabilities:mcp.headers")}</FieldLabel>
-                    <ValueRows
-                      label={t("capabilities:mcp.headers")}
-                      rows={headers}
-                      onChange={setHeaders}
-                      secrets={secretOptions}
-                      namePlaceholder="Authorization"
-                      withPrefix
-                      tenant={tenant}
-                      projectId={projectId}
-                      serverName={name}
-                      fieldKind="header"
-                      legacyPlaintextKeys={legacyPlaintextKeys}
-                    />
-                  </Field>
+                  {deliveryMode === "gateway" ? (
+                    <Field>
+                      <FieldLabel>{t("capabilities:mcp.remoteModeLabel")}</FieldLabel>
+                      <ToggleGroup
+                        variant="outline"
+                        size="sm"
+                        aria-label={t("capabilities:mcp.remoteModeLabel")}
+                        value={[remoteMode]}
+                        onValueChange={(v) => {
+                          if (!v[0]) return;
+                          const next = v[0] as RemoteMode;
+                          setRemoteMode(next);
+                          if (next === "web_search") {
+                            setTransport("streamable_http");
+                            if (!url) setUrl(webSearchCanonicalUrl(wsProvider, wsBaseUrl));
+                          }
+                        }}
+                      >
+                        <ToggleGroupItem value="standard">
+                          {t("capabilities:mcp.remoteModes.standard")}
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="oauth">
+                          {t("capabilities:mcp.remoteModes.oauth")}
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="web_search">
+                          {t("capabilities:mcp.remoteModes.web_search")}
+                        </ToggleGroupItem>
+                      </ToggleGroup>
+                    </Field>
+                  ) : null}
+                  {deliveryMode === "gateway" && remoteMode === "web_search" ? (
+                    <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
+                      <p className="text-xs text-muted-foreground">
+                        {t("capabilities:mcp.webSearch.description")}
+                      </p>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Field>
+                          <FieldLabel>{t("capabilities:mcp.webSearch.provider")}</FieldLabel>
+                          <OptionSelect
+                            label={t("capabilities:mcp.webSearch.provider")}
+                            value={wsProvider}
+                            options={[
+                              {
+                                value: "tavily",
+                                label: t("capabilities:mcp.webSearch.providers.tavily"),
+                              },
+                              {
+                                value: "brave",
+                                label: t("capabilities:mcp.webSearch.providers.brave"),
+                              },
+                              {
+                                value: "exa",
+                                label: t("capabilities:mcp.webSearch.providers.exa"),
+                              },
+                              {
+                                value: "searxng",
+                                label: t("capabilities:mcp.webSearch.providers.searxng"),
+                              },
+                            ]}
+                            onChange={(v) => {
+                              const next = v as WebSearchProvider;
+                              setWsProvider(next);
+                              setUrl(webSearchCanonicalUrl(next, wsBaseUrl));
+                            }}
+                          />
+                        </Field>
+                        <Field>
+                          <FieldLabel>{t("capabilities:mcp.webSearch.secret")}</FieldLabel>
+                          <OptionSelect
+                            label={t("capabilities:mcp.webSearch.secret")}
+                            value={wsSecretId || NO_SECRET}
+                            options={[
+                              {
+                                value: NO_SECRET,
+                                label:
+                                  wsProvider === "searxng"
+                                    ? t("capabilities:mcp.webSearch.secretOptionalPlaceholder")
+                                    : t("capabilities:mcp.webSearch.secretPlaceholder"),
+                              },
+                              ...secretOptions.map((s) => ({ value: s.id, label: s.name })),
+                            ]}
+                            onChange={(v) => setWsSecretId(v === NO_SECRET ? "" : v)}
+                          />
+                        </Field>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+                        <Field>
+                          <FieldLabel htmlFor="mcp-ws-base-url">
+                            {t("capabilities:mcp.webSearch.baseUrl")}
+                          </FieldLabel>
+                          <Input
+                            id="mcp-ws-base-url"
+                            className="font-mono"
+                            placeholder={
+                              wsProvider === "searxng"
+                                ? "https://search.example.com"
+                                : webSearchCanonicalUrl(wsProvider, "")
+                            }
+                            value={wsBaseUrl}
+                            onChange={(e) => {
+                              const next = e.target.value.trim();
+                              setWsBaseUrl(next);
+                              setUrl(webSearchCanonicalUrl(wsProvider, next));
+                            }}
+                          />
+                          <FieldDescription>
+                            {t("capabilities:mcp.webSearch.baseUrlHelp")}
+                          </FieldDescription>
+                        </Field>
+                        <Field>
+                          <FieldLabel htmlFor="mcp-ws-max-results">
+                            {t("capabilities:mcp.webSearch.maxResults")}
+                          </FieldLabel>
+                          <Input
+                            id="mcp-ws-max-results"
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={wsMaxResults}
+                            onChange={(e) => {
+                              const n = Number.parseInt(e.target.value, 10);
+                              setWsMaxResults(Number.isNaN(n) ? 5 : Math.max(1, Math.min(20, n)));
+                            }}
+                          />
+                        </Field>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+                        <Field>
+                          <FieldLabel htmlFor="mcp-url">{t("capabilities:mcp.url")}</FieldLabel>
+                          <Input
+                            id="mcp-url"
+                            className="font-mono"
+                            placeholder="https://mcp.example.com/mcp"
+                            value={url}
+                            onChange={(e) => setUrl(e.target.value.trim())}
+                          />
+                        </Field>
+                        <Field>
+                          <FieldLabel>{t("capabilities:mcp.transport")}</FieldLabel>
+                          <ToggleGroup
+                            variant="outline"
+                            size="sm"
+                            aria-label={t("capabilities:mcp.transport")}
+                            value={[transport]}
+                            onValueChange={(v) =>
+                              v[0] && setTransport(v[0] as "streamable_http" | "sse")
+                            }
+                          >
+                            <ToggleGroupItem value="streamable_http">
+                              Streamable HTTP
+                            </ToggleGroupItem>
+                            <ToggleGroupItem value="sse">SSE</ToggleGroupItem>
+                          </ToggleGroup>
+                        </Field>
+                      </div>
+                      {transport === "sse" ? (
+                        <FieldDescription>{t("capabilities:mcp.sseHelp")}</FieldDescription>
+                      ) : null}
+                      {deliveryMode === "gateway" && remoteMode === "oauth" ? (
+                        <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs text-muted-foreground">
+                              {t("capabilities:mcp.oauth.description")}
+                            </p>
+                            {initial && initial.delivery_mode === "gateway" ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={discoveringOAuth}
+                                onClick={async () => {
+                                  setDiscoveringOAuth(true);
+                                  try {
+                                    const res = await api.mcpServers.discoverOAuth({
+                                      path: { mcp_server: initial.id },
+                                    });
+                                    if (res.issuer_url) setOauthIssuerUrl(res.issuer_url);
+                                    if (res.authorization_url)
+                                      setOauthAuthUrl(res.authorization_url);
+                                    if (res.token_url) setOauthTokenUrl(res.token_url);
+                                    if (res.scopes?.length)
+                                      setOauthScopesText(res.scopes.join(" "));
+                                    toast.add({
+                                      type: "success",
+                                      title: t("capabilities:mcp.oauth.discoverSuccess"),
+                                    });
+                                  } catch (err) {
+                                    setError(err);
+                                  } finally {
+                                    setDiscoveringOAuth(false);
+                                  }
+                                }}
+                              >
+                                {discoveringOAuth ? <Spinner data-icon="inline-start" /> : null}
+                                {discoveringOAuth
+                                  ? t("capabilities:mcp.oauth.discovering")
+                                  : t("capabilities:mcp.oauth.discover")}
+                              </Button>
+                            ) : null}
+                          </div>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <Field>
+                              <FieldLabel htmlFor="mcp-oauth-auth-url">
+                                {t("capabilities:mcp.oauth.authorizationUrl")}
+                              </FieldLabel>
+                              <Input
+                                id="mcp-oauth-auth-url"
+                                className="font-mono"
+                                placeholder="https://auth.example.com/authorize"
+                                value={oauthAuthUrl}
+                                onChange={(e) => setOauthAuthUrl(e.target.value.trim())}
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel htmlFor="mcp-oauth-token-url">
+                                {t("capabilities:mcp.oauth.tokenUrl")}
+                              </FieldLabel>
+                              <Input
+                                id="mcp-oauth-token-url"
+                                className="font-mono"
+                                placeholder="https://auth.example.com/oauth/token"
+                                value={oauthTokenUrl}
+                                onChange={(e) => setOauthTokenUrl(e.target.value.trim())}
+                              />
+                            </Field>
+                          </div>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <Field>
+                              <FieldLabel htmlFor="mcp-oauth-client-id">
+                                {t("capabilities:mcp.oauth.clientId")}
+                              </FieldLabel>
+                              <Input
+                                id="mcp-oauth-client-id"
+                                className="font-mono"
+                                value={oauthClientId}
+                                onChange={(e) => setOauthClientId(e.target.value)}
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel>{t("capabilities:mcp.oauth.clientSecret")}</FieldLabel>
+                              <OptionSelect
+                                label={t("capabilities:mcp.oauth.clientSecret")}
+                                value={oauthClientSecretId || NO_SECRET}
+                                options={[
+                                  {
+                                    value: NO_SECRET,
+                                    label: t("capabilities:mcp.oauth.noClientSecret"),
+                                  },
+                                  ...secretOptions.map((s) => ({ value: s.id, label: s.name })),
+                                ]}
+                                onChange={(v) => setOauthClientSecretId(v === NO_SECRET ? "" : v)}
+                              />
+                            </Field>
+                          </div>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <Field>
+                              <FieldLabel htmlFor="mcp-oauth-scopes">
+                                {t("capabilities:mcp.oauth.scopes")}
+                              </FieldLabel>
+                              <Input
+                                id="mcp-oauth-scopes"
+                                className="font-mono"
+                                placeholder="read write offline_access"
+                                value={oauthScopesText}
+                                onChange={(e) => setOauthScopesText(e.target.value)}
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel>{t("capabilities:mcp.oauth.tokenScope")}</FieldLabel>
+                              <OptionSelect
+                                label={t("capabilities:mcp.oauth.tokenScope")}
+                                value={oauthTokenScope}
+                                options={[
+                                  {
+                                    value: "shared",
+                                    label: t("capabilities:mcp.oauth.tokenScopes.shared"),
+                                  },
+                                  {
+                                    value: "per_user",
+                                    label: t("capabilities:mcp.oauth.tokenScopes.per_user"),
+                                  },
+                                ]}
+                                onChange={(v) => setOauthTokenScope(v as OAuthTokenScope)}
+                              />
+                            </Field>
+                          </div>
+                          <Field>
+                            <FieldLabel htmlFor="mcp-oauth-issuer">
+                              {t("capabilities:mcp.oauth.issuerUrl")}
+                            </FieldLabel>
+                            <Input
+                              id="mcp-oauth-issuer"
+                              className="font-mono"
+                              placeholder="https://auth.example.com"
+                              value={oauthIssuerUrl}
+                              onChange={(e) => setOauthIssuerUrl(e.target.value.trim())}
+                            />
+                          </Field>
+                        </div>
+                      ) : null}
+                      <Field>
+                        <FieldLabel>{t("capabilities:mcp.headers")}</FieldLabel>
+                        <ValueRows
+                          label={t("capabilities:mcp.headers")}
+                          rows={headers}
+                          onChange={setHeaders}
+                          secrets={secretOptions}
+                          namePlaceholder="Authorization"
+                          withPrefix
+                          tenant={tenant}
+                          projectId={projectId}
+                          serverName={name}
+                          fieldKind="header"
+                          legacyPlaintextKeys={legacyPlaintextKeys}
+                        />
+                      </Field>
+                    </>
+                  )}
                 </>
               )}
               <AgentPicker

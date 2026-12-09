@@ -105,3 +105,13 @@ export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>
     staleTime: Infinity,
     gcTime: 0,
   });
+
+export const instanceCapabilitiesQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: [...instanceKeys.detail(tenant, id), "capabilities"] as const,
+    queryFn: () =>
+      api.capabilities.listInstance({
+        path: { instance: id },
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
+  });

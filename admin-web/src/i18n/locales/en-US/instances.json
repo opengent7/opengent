@@ -1,6 +1,8 @@
 {
   "capabilityRestartRequiredTitle": "Restart required to apply MCP / capability environment changes",
   "capabilityRestartRequiredDescription": "Your organization updated MCP or capability environment configuration while this instance was running. Restart manually to apply the updated process environment and clear any stale credentials (automatic idle restart only runs for unpinned instances on Runtimes supporting conditional drain, at most once every 24 hours).",
+  "mcpGatewayUnsupportedTitle": "Runtime upgrade required for gateway-proxied MCP servers",
+  "mcpGatewayUnsupportedDescription": "This instance is running an older Runtime that does not support MCP Gateway proxying; the following remote MCP servers were skipped: {servers}. Upgrade the instance Runtime to enable them.",
   "actions": {
     "start": {
       "label": "Start",
@@ -203,7 +205,35 @@
     "sessionDeadline": "Session limit",
     "plannedRestart": "Planned restart",
     "archiveExpiresAt": "Archived until",
-    "image": "Image"
+    "image": "Image",
+    "capabilitySyncRevision": "Capability sync"
+  },
+  "capabilities": {
+    "title": "Instance capabilities",
+    "description": "Skills, MCP servers, and plugins delivered to this instance. Default and optional items can be toggled per instance or reset to the organization default.",
+    "managedOnly": "Managed only",
+    "managedOnlyDescription": "This tenant enforces managed-only capabilities: only organization-provided items below are kept on sync, and self-added items inside the instance are removed.",
+    "syncRevision": "Rev #{rev}",
+    "version": "v{version}",
+    "empty": "No platform capabilities are assigned to this instance.",
+    "updated": "Instance capability updated",
+    "resetDefault": "Reset default",
+    "toggle": "Toggle capability {name}",
+    "types": {
+      "skill": "Skill",
+      "mcp": "MCP",
+      "plugin": "Plugin",
+      "instruction": "Instruction",
+      "subagent": "Subagent"
+    },
+    "sources": {
+      "tenant": "Tenant",
+      "project": "Project"
+    },
+    "modes": {
+      "default": "Default",
+      "optional": "Optional"
+    }
   },
   "desired": {
     "hibernated": "Hibernated",
