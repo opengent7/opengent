@@ -505,6 +505,21 @@ export const operations = {
     },
     wake: { method: "post", path: "/instances/{instance}:wake", operationId: "wakeInstance" },
   },
+  instructions: {
+    create: { method: "post", path: "/instructions", operationId: "createInstruction" },
+    delete: {
+      method: "delete",
+      path: "/instructions/{instruction}",
+      operationId: "deleteInstruction",
+    },
+    get: { method: "get", path: "/instructions/{instruction}", operationId: "getInstruction" },
+    list: { method: "get", path: "/instructions", operationId: "listInstructions" },
+    update: {
+      method: "patch",
+      path: "/instructions/{instruction}",
+      operationId: "updateInstruction",
+    },
+  },
   invitations: {
     accept: { method: "post", path: "/invitations:accept", operationId: "acceptInvitation" },
     preview: { method: "post", path: "/invitations:preview", operationId: "previewInvitation" },
@@ -536,6 +551,11 @@ export const operations = {
     getMy: { method: "get", path: "/me/llm-usage", operationId: "getMyLlmUsage" },
     getOverview: { method: "get", path: "/usage/llm", operationId: "getLlmUsageOverview" },
     getReport: { method: "get", path: "/usage/llm/report", operationId: "getLlmUsageReport" },
+    getRequestPayload: {
+      method: "get",
+      path: "/usage/llm/requests/{request_id}/payload",
+      operationId: "getLlmUsageRequestPayload",
+    },
     listBackendCosts: {
       method: "get",
       path: "/usage/llm/backend-costs",
@@ -563,6 +583,11 @@ export const operations = {
       path: "/mcp-servers/{mcp_server}/egress:allow",
       operationId: "allowMcpServerEgress",
     },
+    authorizeOAuth: {
+      method: "post",
+      path: "/mcp-servers/{mcp_server}/oauth:authorize",
+      operationId: "authorizeMcpServerOAuth",
+    },
     create: { method: "post", path: "/mcp-servers", operationId: "createMcpServer" },
     createGateway: {
       method: "post",
@@ -570,11 +595,21 @@ export const operations = {
       operationId: "createGatewayMcpServer",
     },
     delete: { method: "delete", path: "/mcp-servers/{mcp_server}", operationId: "deleteMcpServer" },
+    discoverOAuth: {
+      method: "post",
+      path: "/mcp-servers/{mcp_server}/oauth:discover",
+      operationId: "discoverMcpServerOAuth",
+    },
     get: { method: "get", path: "/mcp-servers/{mcp_server}", operationId: "getMcpServer" },
     getEgress: {
       method: "get",
       path: "/mcp-servers/{mcp_server}/egress",
       operationId: "getMcpServerEgress",
+    },
+    getOAuthStatus: {
+      method: "get",
+      path: "/mcp-servers/{mcp_server}/oauth/token",
+      operationId: "getMcpServerOAuthStatus",
     },
     list: { method: "get", path: "/mcp-servers", operationId: "listMcpServers" },
     listMcpProxyRequests: {
@@ -586,6 +621,11 @@ export const operations = {
       method: "get",
       path: "/mcp-servers/{mcp_server}/requests",
       operationId: "listMcpServerRequests",
+    },
+    revokeOAuthToken: {
+      method: "delete",
+      path: "/mcp-servers/{mcp_server}/oauth/token",
+      operationId: "revokeMcpServerOAuthToken",
     },
     test: { method: "post", path: "/mcp-servers/{mcp_server}:test", operationId: "testMcpServer" },
     update: { method: "patch", path: "/mcp-servers/{mcp_server}", operationId: "updateMcpServer" },
@@ -848,10 +888,25 @@ export const operations = {
     },
   },
   modelGatewayPlugins: {
+    addModelGatewayProviderPluginAPIKey: {
+      method: "post",
+      path: "/model-gateway/provider-plugins/{plugin}/accounts/api-key",
+      operationId: "addModelGatewayProviderPluginAPIKey",
+    },
     allow: {
       method: "post",
       path: "/platform/model-gateway/plugins/{plugin}:allow",
       operationId: "allowModelGatewayPlugin",
+    },
+    createProviderFromMagpiePlugin: {
+      method: "post",
+      path: "/model-gateway/provider-plugins/{plugin}:create-provider",
+      operationId: "createProviderFromMagpiePlugin",
+    },
+    deleteModelGatewayProviderPlugin: {
+      method: "delete",
+      path: "/model-gateway/provider-plugins/{plugin}",
+      operationId: "deleteModelGatewayProviderPlugin",
     },
     deny: {
       method: "post",
@@ -868,7 +923,32 @@ export const operations = {
       path: "/model-gateway/plugins/{plugin}:enable",
       operationId: "enableModelGatewayPlugin",
     },
+    finishModelGatewayProviderPluginOAuth: {
+      method: "post",
+      path: "/model-gateway/provider-plugins/{plugin}/oauth/finish",
+      operationId: "finishModelGatewayProviderPluginOAuth",
+    },
+    getModelGatewayProviderPlugin: {
+      method: "get",
+      path: "/model-gateway/provider-plugins/{plugin}",
+      operationId: "getModelGatewayProviderPlugin",
+    },
+    installModelGatewayProviderPlugin: {
+      method: "post",
+      path: "/model-gateway/provider-plugins",
+      operationId: "installModelGatewayProviderPlugin",
+    },
     list: { method: "get", path: "/model-gateway/plugins", operationId: "listModelGatewayPlugins" },
+    listModelGatewayProviderPluginCatalog: {
+      method: "get",
+      path: "/model-gateway/provider-plugins/catalog",
+      operationId: "listModelGatewayProviderPluginCatalog",
+    },
+    listModelGatewayProviderPlugins: {
+      method: "get",
+      path: "/model-gateway/provider-plugins",
+      operationId: "listModelGatewayProviderPlugins",
+    },
     listPlatform: {
       method: "get",
       path: "/platform/model-gateway/plugins",
@@ -883,6 +963,21 @@ export const operations = {
       method: "post",
       path: "/platform/model-gateway/plugins/{plugin}:set-tenant-default",
       operationId: "setModelGatewayPluginTenantDefault",
+    },
+    startModelGatewayProviderPluginOAuth: {
+      method: "post",
+      path: "/model-gateway/provider-plugins/{plugin}/oauth/start",
+      operationId: "startModelGatewayProviderPluginOAuth",
+    },
+    syncModelGatewayProviderPlugin: {
+      method: "post",
+      path: "/model-gateway/provider-plugins/{plugin}:sync",
+      operationId: "syncModelGatewayProviderPlugin",
+    },
+    updateModelGatewayProviderPlugin: {
+      method: "patch",
+      path: "/model-gateway/provider-plugins/{plugin}",
+      operationId: "updateModelGatewayProviderPlugin",
     },
   },
   modelGatewayPolicies: {
@@ -1038,6 +1133,16 @@ export const operations = {
       method: "post",
       path: "/me/model-keys/{key}:rotate",
       operationId: "rotateMyModelKey",
+    },
+    update: {
+      method: "patch",
+      path: "/model-gateway/virtual-keys/{key}",
+      operationId: "updateModelVirtualKey",
+    },
+    updateMyModelKey: {
+      method: "patch",
+      path: "/me/model-keys/{key}",
+      operationId: "updateMyModelKey",
     },
   },
   operations: {
@@ -1487,6 +1592,13 @@ export const operations = {
       operationId: "listInstanceSnapshots",
     },
   },
+  subagents: {
+    create: { method: "post", path: "/subagents", operationId: "createSubagent" },
+    delete: { method: "delete", path: "/subagents/{subagent}", operationId: "deleteSubagent" },
+    get: { method: "get", path: "/subagents/{subagent}", operationId: "getSubagent" },
+    list: { method: "get", path: "/subagents", operationId: "listSubagents" },
+    update: { method: "patch", path: "/subagents/{subagent}", operationId: "updateSubagent" },
+  },
   system: {
     getHealth: { method: "get", path: "/healthz", operationId: "getHealth" },
     getStatus: { method: "get", path: "/system-status", operationId: "getSystemStatus" },
@@ -1607,19 +1719,60 @@ export const operations = {
       operationId: "changeTenantPlan",
     },
     create: { method: "post", path: "/tenants", operationId: "createTenant" },
+    createAlertChannel: {
+      method: "post",
+      path: "/alert-channels",
+      operationId: "createAlertChannel",
+    },
+    createOtlpExporter: {
+      method: "post",
+      path: "/telemetry/otlp-exporters",
+      operationId: "createTenantOtlpExporter",
+    },
     delete: { method: "post", path: "/tenants/{tenant}:delete", operationId: "deleteTenant" },
+    deleteAlertChannel: {
+      method: "delete",
+      path: "/alert-channels/{channel}",
+      operationId: "deleteAlertChannel",
+    },
+    deleteOtlpExporter: {
+      method: "delete",
+      path: "/telemetry/otlp-exporters/{exporter}",
+      operationId: "deleteTenantOtlpExporter",
+    },
     get: { method: "get", path: "/tenants/{tenant}", operationId: "getTenant" },
+    getAlertChannel: {
+      method: "get",
+      path: "/alert-channels/{channel}",
+      operationId: "getAlertChannel",
+    },
     getImagePolicy: {
       method: "get",
       path: "/tenants/{tenant}/image-policy",
       operationId: "getTenantImagePolicy",
     },
+    getOtlpExporter: {
+      method: "get",
+      path: "/telemetry/otlp-exporters/{exporter}",
+      operationId: "getTenantOtlpExporter",
+    },
     getSSO: { method: "get", path: "/tenants/{tenant}/sso", operationId: "getTenantSSO" },
     list: { method: "get", path: "/tenants", operationId: "listTenants" },
+    listAlertChannels: { method: "get", path: "/alert-channels", operationId: "listAlertChannels" },
+    listAlertDeliveries: {
+      method: "get",
+      path: "/alert-deliveries",
+      operationId: "listAlertDeliveries",
+    },
     listAvailablePlans: {
       method: "get",
       path: "/tenants/{tenant}/available-plans",
       operationId: "listAvailablePlans",
+    },
+    listOtlpExporters: {
+      method: "get",
+      path: "/telemetry/otlp-exporters",
+      operationId: "listTenantOtlpExporters",
     },
     putSSO: { method: "put", path: "/tenants/{tenant}/sso", operationId: "putTenantSSO" },
     restore: { method: "post", path: "/tenants/{tenant}:restore", operationId: "restoreTenant" },
@@ -1636,8 +1789,28 @@ export const operations = {
       operationId: "setTenantSecurityPolicy",
     },
     suspend: { method: "post", path: "/tenants/{tenant}:suspend", operationId: "suspendTenant" },
+    testAlertChannel: {
+      method: "post",
+      path: "/alert-channels/{channel}:test",
+      operationId: "testAlertChannel",
+    },
+    testOtlpExporter: {
+      method: "post",
+      path: "/telemetry/otlp-exporters/{exporter}:test",
+      operationId: "testTenantOtlpExporter",
+    },
     testSSO: { method: "post", path: "/tenants/{tenant}/sso:test", operationId: "testTenantSSO" },
     update: { method: "patch", path: "/tenants/{tenant}", operationId: "updateTenant" },
+    updateAlertChannel: {
+      method: "patch",
+      path: "/alert-channels/{channel}",
+      operationId: "updateAlertChannel",
+    },
+    updateOtlpExporter: {
+      method: "patch",
+      path: "/telemetry/otlp-exporters/{exporter}",
+      operationId: "updateTenantOtlpExporter",
+    },
     updatePlan: { method: "patch", path: "/plans/{plan}", operationId: "updatePlan" },
   },
   usage: {

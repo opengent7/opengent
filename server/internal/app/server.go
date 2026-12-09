@@ -227,6 +227,14 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 			} else if n > 0 {
 				logger.DebugContext(ctx, "pruned mcp proxy requests", "count", n)
 			}
+			if err := service.PruneExpiredMCPOAuthStates(ctx, db); err != nil {
+				logger.WarnContext(ctx, "prune expired mcp oauth states", "error", err)
+			}
+			if n, err := service.PruneAlertDeliveries(ctx, db, clock.Real{}.Now()); err != nil {
+				logger.WarnContext(ctx, "prune alert deliveries", "error", err)
+			} else if n > 0 {
+				logger.DebugContext(ctx, "pruned alert deliveries", "count", n)
+			}
 		}
 	}
 }
@@ -610,12 +618,21 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	modelGateway.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetAutoGroupReconciler(routeGroups)
 	tenants.SetAutoGroupReconciler(routeGroups)
+	alerts := service.NewAlertService(db, rec, box, mailer, lc.Queue, logger.With("component", "alerts"))
+	lc.Controller.SetAlertDeliverer(alerts)
+	modelGateway.SetAlertEmitter(alerts)
+	otlpExporters := service.NewOTLPExporterService(db, rec, box, logger.With("component", "otlp"))
 	providerPolicies := service.NewProviderPolicyService(db, rec, cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL)
 	providerPolicies.SetInstanceSyncer(lc.Queue)
 	providerPolicies.SetEgressQueue(lc.Queue)
 	providerPolicies.SetNotifier(notifier)
 	providerPolicies.SetClock(clk)
 	providerPolicies.SetLogger(logger.With("component", "provider-policy"))
+	var providerPluginRuntime service.MagpiePluginRuntimeClient
+	if gwClient != nil {
+		providerPluginRuntime = gwClient
+	}
+	providerPlugins := service.NewModelGatewayProviderPluginService(db, rec, box, modelGateway, providerPluginRuntime, cfg.ModelGateway.PluginCatalogURL)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
@@ -654,8 +671,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		LifecyclePolicies: policies,
 
 		ModelGatewayPlugins:  service.NewModelGatewayPluginService(db, rec, pluginCatalog),
+		ProviderPlugins:      providerPlugins,
 		ModelGatewayPolicies: service.NewModelGatewayPolicyService(db, rec, clk),
 		ModelVirtualKeys:     service.NewModelVirtualKeyService(db, rec, clk, cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL),
+		Alerts:               alerts,
+		OTLPExporters:        otlpExporters,
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
 			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain, RelayAvailable: install.RelayAvailable(),
 			SandboxDrivers: slices.Sorted(maps.Keys(lc.Sandboxes.Drivers)),

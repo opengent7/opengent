@@ -764,6 +764,7 @@ paths:
         - $ref: "#/components/parameters/LlmUsageTo"
         - $ref: "#/components/parameters/LlmUsageTz"
         - $ref: "#/components/parameters/LlmUsageProject"
+        - $ref: "#/components/parameters/LlmUsageGranularity"
       responses:
         "200":
           description: 本人的用量
@@ -812,6 +813,12 @@ paths:
         - $ref: "#/components/parameters/LlmUsageProject"
         - $ref: "#/components/parameters/LlmUsageModel"
         - $ref: "#/components/parameters/LlmUsageStatus"
+        - $ref: "#/components/parameters/LlmUsageProvider"
+        - $ref: "#/components/parameters/LlmUsageRouteGroup"
+        - $ref: "#/components/parameters/LlmUsageVirtualKey"
+        - $ref: "#/components/parameters/LlmUsageErrorClass"
+        - $ref: "#/components/parameters/LlmUsageStatusCode"
+        - $ref: "#/components/parameters/LlmUsageRetriedOnly"
         - $ref: "#/components/parameters/PageSize"
         - $ref: "#/components/parameters/PageToken"
       responses:
@@ -1194,6 +1201,65 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
         "503":
+          $ref: "#/components/responses/Error"
+
+  /me/model-keys/{key}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelVirtualKeyPath"
+    patch:
+      operationId: updateMyModelKey
+      tags: [model-virtual-keys]
+      summary: 编辑模型 API Key
+      description: |
+        更新本人未吊销模型 API Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即按新配置生效。
+        已吊销的 Key 返回 `INVALID_STATE`；不属于本人或其他租户的 Key 返回 `NOT_FOUND`。
+        字段省略表示保持原值；`instance_id` 传空串、`route_group_ids`/`model_patterns` 传空数组、预算或并发传 `0` 表示清除对应限制。
+        写审计 `updateMyModelKey` 与 Key 事件 `update`。
+        错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`NOT_FOUND`、`PERMISSION_DENIED`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelVirtualKeyRequest"
+            example:
+              name: laptop-updated
+              model_patterns: ["claude-*"]
+              budget_usd_daily: 25
+              max_concurrency: 8
+      responses:
+        "200":
+          description: 更新后的 Key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelVirtualKey"
+              example:
+                id: mvk_01jbz3k6x8q2w5e7r9t1y3u5i7
+                name: laptop-updated
+                project_id: prj_01jabcdefghjkmnpqrstvwxyz0
+                project_name: web
+                user_id: usr_01jabcdefghjkmnpqrstvwxyz1
+                route_group_ids: []
+                model_patterns: ["claude-*"]
+                last4: k3mP
+                status: active
+                expires_at: "2026-11-23T08:00:00Z"
+                created_at: "2026-10-24T08:00:00Z"
+                budget_usd_daily: 25
+                max_concurrency: 8
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /me/model-keys/{key}:revoke:
@@ -11206,6 +11272,510 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /model-gateway/provider-plugins/catalog:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listModelGatewayProviderPluginCatalog
+      tags: [model-gateway-plugins]
+      summary: 浏览 Magpie / OpenCode v1 社区供应商插件目录
+      description: |
+        租户管理员。返回 Magpie 社区供应商插件目录（OpenCode v1 `tagged.json`，离线时回退内置精选清单），并标注当前租户已安装状态与 D-129 开关可用性。
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 100
+          description: 按插件名称、包名、仓库或供应商 ID 过滤
+      responses:
+        "200":
+          description: 社区供应商插件目录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProviderPluginCatalog"
+              example:
+                items:
+                  - spec: "@magpie-community/opencode-copilot-auth"
+                    package: "@magpie-community/opencode-copilot-auth"
+                    repo: magpie-community/plugins
+                    name: GitHub Copilot
+                    description: Connect GitHub Copilot subscriptions via OpenCode v1 provider plugin.
+                    provider_id: github-copilot
+                    stars: 120
+                    installed: false
+                remote_loaded: true
+                d129_platform_enabled: false
+                d129_tenant_enabled: false
+                d129_effective: false
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/provider-plugins:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listModelGatewayProviderPlugins
+      tags: [model-gateway-plugins]
+      summary: 列出本租户已安装的 Magpie / OpenCode v1 供应商插件
+      description: |
+        租户管理员。返回本租户已安装的 Magpie / OpenCode v1 供应商插件列表（含解析版本、完整性摘要、认证方法、插件开关 Schema 与已发现模型清单）。
+      responses:
+        "200":
+          description: 已安装的供应商插件列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProviderPluginList"
+              example:
+                items: []
+                d129_platform_enabled: false
+                d129_tenant_enabled: false
+                d129_effective: false
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: installModelGatewayProviderPlugin
+      tags: [model-gateway-plugins]
+      summary: 安装 Magpie / OpenCode v1 供应商插件
+      description: |
+        租户管理员。在 Gateway 隔离目录通过 `--ignore-scripts` 安全安装 npm 或 `github:owner/repo` 插件并执行 `config` / `auth` 探测；
+        需同时开启平台 `allow_provider_plugins` 与租户 `model_gateway_provider_plugins`（D-129 双层开关）。写审计 `installModelGatewayProviderPlugin`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstallModelGatewayProviderPluginRequest"
+            example:
+              spec: "@magpie-community/opencode-copilot-auth"
+              plugin_options: {}
+      responses:
+        "201":
+          description: 已安装的供应商插件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProviderPlugin"
+              example:
+                id: mpp_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                spec: "@magpie-community/opencode-copilot-auth"
+                package_name: "@magpie-community/opencode-copilot-auth"
+                resolved_version: 0.2.0
+                package_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                provider_id: github-copilot
+                display_name: GitHub Copilot
+                website: https://github.com/features/copilot
+                default_npm: "@ai-sdk/openai-compatible"
+                default_api_url: https://api.githubcopilot.com
+                status: ready
+                last_error: ""
+                auth_methods: []
+                plugin_options_schema: []
+                plugin_options: {}
+                discovered_models: []
+                capabilities: {}
+                installed_at: "2026-12-09T00:00:00Z"
+                updated_at: "2026-12-09T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/provider-plugins/{plugin}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 已安装的 Magpie 供应商插件 ID（`mpp_…`）
+    get:
+      operationId: getModelGatewayProviderPlugin
+      tags: [model-gateway-plugins]
+      summary: 获取单个已安装的 Magpie 供应商插件详情
+      responses:
+        "200":
+          description: 供应商插件详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProviderPlugin"
+              example:
+                id: mpp_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                spec: "@magpie-community/opencode-copilot-auth"
+                package_name: "@magpie-community/opencode-copilot-auth"
+                resolved_version: 0.2.0
+                package_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                provider_id: github-copilot
+                display_name: GitHub Copilot
+                website: https://github.com/features/copilot
+                default_npm: "@ai-sdk/openai-compatible"
+                default_api_url: https://api.githubcopilot.com
+                status: ready
+                last_error: ""
+                auth_methods: []
+                plugin_options_schema: []
+                plugin_options: {}
+                discovered_models: []
+                capabilities: {}
+                installed_at: "2026-12-09T00:00:00Z"
+                updated_at: "2026-12-09T00:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateModelGatewayProviderPlugin
+      tags: [model-gateway-plugins]
+      summary: 更新 Magpie 供应商插件启停状态或开关选项
+      description: 租户管理员。修改 `enabled` 或插件声明的 `plugin_options`；若选项变更将自动触发重新探测模型。写审计 `updateModelGatewayProviderPlugin`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelGatewayProviderPluginRequest"
+            example:
+              enabled: true
+              plugin_options:
+                free_only: false
+      responses:
+        "200":
+          description: 更新后的供应商插件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProviderPlugin"
+              example:
+                id: mpp_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                spec: "@magpie-community/opencode-copilot-auth"
+                package_name: "@magpie-community/opencode-copilot-auth"
+                resolved_version: 0.2.0
+                package_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                provider_id: github-copilot
+                display_name: GitHub Copilot
+                website: https://github.com/features/copilot
+                default_npm: "@ai-sdk/openai-compatible"
+                default_api_url: https://api.githubcopilot.com
+                status: ready
+                last_error: ""
+                auth_methods: []
+                plugin_options_schema: []
+                plugin_options: {}
+                discovered_models: []
+                capabilities: {}
+                installed_at: "2026-12-09T00:00:00Z"
+                updated_at: "2026-12-09T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteModelGatewayProviderPlugin
+      tags: [model-gateway-plugins]
+      summary: 卸载 Magpie 供应商插件
+      description: 租户管理员。若仍有模型网关供应商引用该插件则返回 412，需先删除绑定供应商。写审计 `deleteModelGatewayProviderPlugin`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已卸载
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "412":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/provider-plugins/{plugin}:sync:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: syncModelGatewayProviderPlugin
+      tags: [model-gateway-plugins]
+      summary: 重新探测 Magpie 供应商插件元数据与模型清单
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 同步后的供应商插件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProviderPlugin"
+              example:
+                id: mpp_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                spec: "@magpie-community/opencode-copilot-auth"
+                package_name: "@magpie-community/opencode-copilot-auth"
+                resolved_version: 0.2.0
+                package_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                provider_id: github-copilot
+                display_name: GitHub Copilot
+                website: https://github.com/features/copilot
+                default_npm: "@ai-sdk/openai-compatible"
+                default_api_url: https://api.githubcopilot.com
+                status: ready
+                last_error: ""
+                auth_methods: []
+                plugin_options_schema: []
+                plugin_options: {}
+                discovered_models: []
+                capabilities: {}
+                installed_at: "2026-12-09T00:00:00Z"
+                updated_at: "2026-12-09T00:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/provider-plugins/{plugin}:create-provider:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: createProviderFromMagpiePlugin
+      tags: [model-gateway-plugins]
+      summary: 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProviderFromMagpiePluginRequest"
+            example:
+              name: GitHub Copilot
+              allowed_project_ids: []
+      responses:
+        "201":
+          description: 创建的模型网关供应商
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProvider"
+              example:
+                id: mgw_01j9example0000000000000001
+                plugin_key: opengent
+                provider_kind: native
+                plugin_version: "1.0.0"
+                name: GitHub Copilot
+                conversion: opengent
+                upstream_provider: magpie_plugin
+                upstream_base_url: https://api.githubcopilot.com
+                backend_version: ""
+                inference_base_url: ""
+                inference_key_last4: ""
+                management_base_url: ""
+                management_key_last4: ""
+                external_scope_ref: ""
+                management_scope: none
+                management_identity: ""
+                management_result: ""
+                status: active
+                allowed_project_ids: []
+                model_sync: "off"
+                auto_disable_missing: false
+                disable_on_empty_list: false
+                notify_email: false
+                created_at: "2026-12-09T00:00:00Z"
+                updated_at: "2026-12-09T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/provider-plugins/{plugin}/oauth/start:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: startModelGatewayProviderPluginOAuth
+      tags: [model-gateway-plugins]
+      summary: 启动 Magpie 供应商插件的 OAuth / Device-Code 授权登录
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartProviderPluginOAuthRequest"
+            example:
+              method_index: 0
+              inputs: {}
+      responses:
+        "200":
+          description: OAuth 授权会话信息（授权链接与可选设备码）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartProviderPluginOAuthResponse"
+              example:
+                session_id: ogp_1733700000_1
+                url: https://github.com/login/device
+                instructions: Enter code ABCD-1234 in your browser
+                method: code
+                device_code: ABCD-1234
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/provider-plugins/{plugin}/oauth/finish:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: finishModelGatewayProviderPluginOAuth
+      tags: [model-gateway-plugins]
+      summary: 完成 Magpie 供应商插件 OAuth 登录并信封加密保存为供应商账户
+      description: 租户管理员。通过 Gateway 换取凭据后立即信封加密存入 `secrets` 并绑定到目标模型网关供应商账户（永不明文落盘或回显）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinishProviderPluginOAuthRequest"
+            example:
+              provider_id: mgw_01j9example0000000000000001
+              session_id: ogp_1733700000_1
+              code: auth-code
+              account_label: team-copilot
+      responses:
+        "201":
+          description: 已加密保存的供应商账户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayAccount"
+              example:
+                id: mga_01j9example0000000000000001
+                provider_id: mgw_01j9example0000000000000001
+                account_label: team-copilot
+                auth_kind: oauth_subscription
+                credential_last4: abcd
+                external_account_ref: ""
+                limits: {}
+                status: active
+                created_at: "2026-12-09T00:00:00Z"
+                updated_at: "2026-12-09T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/provider-plugins/{plugin}/accounts/api-key:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: addModelGatewayProviderPluginAPIKey
+      tags: [model-gateway-plugins]
+      summary: 通过 Magpie 供应商插件的 API Key 方式添加加密账户
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddProviderPluginAPIKeyRequest"
+            example:
+              provider_id: mgw_01j9example0000000000000001
+              method_index: 0
+              api_key: sk-example
+              account_label: primary-key
+      responses:
+        "201":
+          description: 已加密保存的供应商账户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayAccount"
+              example:
+                id: mga_01j9example0000000000000001
+                provider_id: mgw_01j9example0000000000000001
+                account_label: primary-key
+                auth_kind: api_key
+                credential_last4: mple
+                external_account_ref: ""
+                limits: {}
+                status: active
+                created_at: "2026-12-09T00:00:00Z"
+                updated_at: "2026-12-09T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /model-gateway/policies:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -11608,6 +12178,62 @@ paths:
         "401":
           $ref: "#/components/responses/Error"
         "403":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/virtual-keys/{key}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelVirtualKeyPath"
+    patch:
+      operationId: updateModelVirtualKey
+      tags: [model-virtual-keys]
+      summary: 编辑成员的模型 API Key
+      description: |
+        租户管理员更新本租户未吊销虚拟 Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即生效。
+        已吊销的 Key 返回 `INVALID_STATE`；其他租户的 Key 返回 `NOT_FOUND`。
+        写审计 `updateModelVirtualKey` 与 Key 事件 `update`。
+        错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateModelVirtualKeyRequest"
+            example:
+              name: ci-runner
+              route_group_ids: ["mrg_01j9z3k6x8q2w5e7r9t1y3u5i7"]
+              budget_usd_monthly: 200
+      responses:
+        "200":
+          description: 更新后的 Key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelVirtualKey"
+              example:
+                id: mvk_01jbz3k6x8q2w5e7r9t1y3u5i7
+                name: ci-runner
+                project_id: prj_01jabcdefghjkmnpqrstvwxyz0
+                project_name: web
+                user_id: usr_01jabcdefghjkmnpqrstvwxyz1
+                route_group_ids: ["mrg_01j9z3k6x8q2w5e7r9t1y3u5i7"]
+                model_patterns: []
+                last4: k3mP
+                status: active
+                expires_at: "2026-11-23T08:00:00Z"
+                created_at: "2026-10-24T08:00:00Z"
+                budget_usd_monthly: 200
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /model-gateway/virtual-keys/{key}:revoke:
@@ -14076,6 +14702,569 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /mcp-servers/{mcp_server}/oauth:discover:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: mcp_server
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: discoverMcpServerOAuth
+      tags: [mcp-servers]
+      summary: 自动发现远程 MCP Server 的 OAuth 2.0 授权端点（RFC 9728 / RFC 8414）
+      description: |
+        经公网 SSRF 校验的出站探测目标 MCP 服务器的 `/.well-known/oauth-protected-resource` 与 `/.well-known/oauth-authorization-server`
+        元数据，返回发现到的 `issuer_url`、`authorization_url`、`token_url` 与推荐 `scopes`（不保存，供管理员回填表单）。
+        错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: OAuth 元数据发现结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpOAuthDiscoveryResult"
+              example:
+                issuer_url: https://auth.example.com
+                authorization_url: https://auth.example.com/oauth/authorize
+                token_url: https://auth.example.com/oauth/token
+                scopes: [mcp:read, mcp:write]
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /mcp-servers/{mcp_server}/oauth:authorize:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: mcp_server
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    post:
+      operationId: authorizeMcpServerOAuth
+      tags: [mcp-servers]
+      summary: 发起 Gateway 托管的远程 MCP OAuth PKCE 授权
+      description: |
+        生成一次性高熵 `state` 与 PKCE S256 `code_verifier`（信封加密存库，10 分钟过期），返回授权跳转 URL。
+        仅支持 `delivery_mode=gateway` 且已配置 `remote.oauth` 的 MCP Server。写审计 `authorizeMcpServerOAuth`。
+        错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 授权跳转信息
+          headers:
+            Set-Cookie:
+              description: "`__Host-og_mcp_oauth`（绑定发起授权浏览器的随机 nonce Cookie，SameSite=Lax）"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpOAuthAuthorizeResponse"
+              example:
+                authorization_url: https://auth.example.com/oauth/authorize?response_type=code&client_id=cid&state=st
+                expires_at: "2026-12-09T12:10:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /mcp-servers/{mcp_server}/oauth/token:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: mcp_server
+        in: path
+        required: true
+        schema:
+          type: string
+          example: mcp_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getMcpServerOAuthStatus
+      tags: [mcp-servers]
+      summary: 查看远程 MCP Server 的 OAuth 令牌绑定状态
+      description: |
+        仅返回非敏感状态（是否已授权、令牌作用域、过期时间与是否具备刷新令牌），永不返回任何明文访问或刷新令牌。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: OAuth 令牌状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpOAuthTokenStatus"
+              example:
+                connected: true
+                token_scope: shared
+                scope: "mcp:read mcp:write"
+                has_refresh_token: true
+                expires_at: "2026-12-09T13:00:00Z"
+                updated_at: "2026-12-09T12:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: revokeMcpServerOAuthToken
+      tags: [mcp-servers]
+      summary: 撤销并删除已保存的远程 MCP OAuth 令牌
+      description: 删除当前服务器已托管的 OAuth 令牌并写审计 `revokeMcpServerOAuthToken`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已撤销
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /mcp-oauth/callback:
+    get:
+      operationId: completeMcpOAuthCallback
+      tags: [mcp-servers]
+      summary: 远程 MCP OAuth 授权回调
+      description: 公开回调入口，由 OAuth 授权服务器跳转；消费一次性 PKCE state，换取令牌并信封加密存库后跳回管理后台。
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: __Host-og_mcp_oauth
+          in: cookie
+          required: false
+          description: 发起授权时下发的浏览器绑定随机 nonce Cookie
+          schema:
+            type: string
+      responses:
+        "302":
+          description: 跳回管理后台能力页
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+            Set-Cookie:
+              description: 清除一次性 `__Host-og_mcp_oauth` 绑定 Cookie
+              schema:
+                type: string
+
+  /instructions:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listInstructions
+      tags: [instructions]
+      summary: 列出租户与项目级 Instructions 规则
+      description: 租户成员可查看；支持按 `project_id` 过滤。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Instructions 列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstructionList"
+              example:
+                items:
+                  - id: ist_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    scope: tenant
+                    name: coding-standards
+                    description: Go & TypeScript 编码规范
+                    content: "# Coding Standards\nAlways run unit tests before finishing."
+                    applicable_agents: []
+                    status: active
+                    mode: default
+                    version: 1
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-12-09T08:00:00Z"
+                    updated_at: "2026-12-09T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createInstruction
+      tags: [instructions]
+      summary: 创建 Instruction 规则
+      description: 创建租户公用或项目自用 Markdown Instruction，并自动触发实例能力同步（合并至各 Agent 托管指令区块）。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInstructionRequest"
+            example:
+              scope: tenant
+              name: coding-standards
+              description: Go & TypeScript 编码规范
+              content: "# Coding Standards\nAlways run unit tests before finishing."
+              applicable_agents: []
+      responses:
+        "201":
+          description: 已创建的 Instruction
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instruction"
+              example:
+                id: ist_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: coding-standards
+                description: Go & TypeScript 编码规范
+                content: "# Coding Standards\nAlways run unit tests before finishing."
+                applicable_agents: []
+                status: active
+                mode: default
+                version: 1
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-12-09T08:00:00Z"
+                updated_at: "2026-12-09T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /instructions/{instruction}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: instruction
+        in: path
+        required: true
+        schema:
+          type: string
+          example: ist_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getInstruction
+      tags: [instructions]
+      summary: 查看单个 Instruction 详情
+      responses:
+        "200":
+          description: Instruction 详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instruction"
+              example:
+                id: ist_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: coding-standards
+                description: Go & TypeScript 编码规范
+                content: "# Coding Standards\nAlways run unit tests before finishing."
+                applicable_agents: []
+                status: active
+                mode: default
+                version: 1
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-12-09T08:00:00Z"
+                updated_at: "2026-12-09T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateInstruction
+      tags: [instructions]
+      summary: 更新 Instruction 规则
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateInstructionRequest"
+            example:
+              description: 更新后的编码规范
+              content: "# Coding Standards\nRun make lint and tests."
+              status: active
+      responses:
+        "200":
+          description: 更新后的 Instruction
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Instruction"
+              example:
+                id: ist_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: coding-standards
+                description: 更新后的编码规范
+                content: "# Coding Standards\nRun make lint and tests."
+                applicable_agents: []
+                status: active
+                mode: default
+                version: 2
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-12-09T08:00:00Z"
+                updated_at: "2026-12-09T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteInstruction
+      tags: [instructions]
+      summary: 删除 Instruction 规则
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /subagents:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listSubagents
+      tags: [subagents]
+      summary: 列出租户与项目级 Subagent 定义
+      parameters:
+        - name: project_id
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Subagents 列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubagentList"
+              example:
+                items:
+                  - id: sag_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    scope: tenant
+                    name: security-reviewer
+                    description: 安全代码审查子代理
+                    model: claude-sonnet-4-5
+                    tools: [Read, Grep, Glob]
+                    prompt: "Review pull requests for injection, SSRF, and authz flaws."
+                    applicable_agents: [claude-code, codex]
+                    status: active
+                    mode: default
+                    version: 1
+                    created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    created_at: "2026-12-09T08:00:00Z"
+                    updated_at: "2026-12-09T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSubagent
+      tags: [subagents]
+      summary: 创建 Subagent 定义
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSubagentRequest"
+            example:
+              scope: tenant
+              name: security-reviewer
+              description: 安全代码审查子代理
+              model: claude-sonnet-4-5
+              tools: [Read, Grep, Glob]
+              prompt: "Review pull requests for injection, SSRF, and authz flaws."
+              applicable_agents: [claude-code, codex]
+      responses:
+        "201":
+          description: 已创建的 Subagent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subagent"
+              example:
+                id: sag_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: security-reviewer
+                description: 安全代码审查子代理
+                model: claude-sonnet-4-5
+                tools: [Read, Grep, Glob]
+                prompt: "Review pull requests for injection, SSRF, and authz flaws."
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: default
+                version: 1
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-12-09T08:00:00Z"
+                updated_at: "2026-12-09T08:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /subagents/{subagent}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: subagent
+        in: path
+        required: true
+        schema:
+          type: string
+          example: sag_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: getSubagent
+      tags: [subagents]
+      summary: 查看单个 Subagent 详情
+      responses:
+        "200":
+          description: Subagent 详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subagent"
+              example:
+                id: sag_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: security-reviewer
+                description: 安全代码审查子代理
+                model: claude-sonnet-4-5
+                tools: [Read, Grep, Glob]
+                prompt: "Review pull requests for injection, SSRF, and authz flaws."
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: default
+                version: 1
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-12-09T08:00:00Z"
+                updated_at: "2026-12-09T08:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateSubagent
+      tags: [subagents]
+      summary: 更新 Subagent 定义
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSubagentRequest"
+            example:
+              description: 更新后的安全审查子代理
+              prompt: "Check authz, RLS, and SSRF invariants."
+      responses:
+        "200":
+          description: 更新后的 Subagent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Subagent"
+              example:
+                id: sag_01j9z3k6x8q2w5e7r9t1y3u5i7
+                scope: tenant
+                name: security-reviewer
+                description: 更新后的安全审查子代理
+                model: claude-sonnet-4-5
+                tools: [Read, Grep, Glob]
+                prompt: "Check authz, RLS, and SSRF invariants."
+                applicable_agents: [claude-code, codex]
+                status: active
+                mode: default
+                version: 2
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-12-09T08:00:00Z"
+                updated_at: "2026-12-09T09:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteSubagent
+      tags: [subagents]
+      summary: 删除 Subagent 定义
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /mcp-servers/{mcp_server}:test:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -15098,6 +16287,7 @@ paths:
         - $ref: "#/components/parameters/LlmUsageTo"
         - $ref: "#/components/parameters/LlmUsageTz"
         - $ref: "#/components/parameters/LlmUsageProject"
+        - $ref: "#/components/parameters/LlmUsageGranularity"
       responses:
         "200":
           description: 总览
@@ -15316,6 +16506,53 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /usage/llm/requests/{request_id}/payload:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: request_id
+        in: path
+        required: true
+        description: LLM 请求明细中的 `request_id`（或底层 Gateway 请求 ID）
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    get:
+      operationId: getLlmUsageRequestPayload
+      tags: [llm-usage]
+      summary: 查看单次 LLM 请求的 D-129 留存正文、PII 脱敏记录与上游错误详情
+      description: |
+        租户管理员（`model_route_group.manage`）。仅在平台与租户双层开启对应 D-129 开关期间发起的请求才会留存数据；
+        包含经密钥清洗并按字节截断的请求/响应预览、PII 脱敏前后对照（不含 SECRET 类条目，仅返回掩码预览）及脱敏后的上游错误摘要。
+        每次读取均写入审计日志 `getLlmUsageRequestPayload`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+      responses:
+        "200":
+          description: 留存的请求正文与诊断记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LlmRequestPayload"
+              example:
+                request_id: mrq_01JBCDEFGHJKMNPQRSTVWXYZ01
+                request_body_preview: '{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hello"}]}'
+                response_body_preview: '{"id":"msg_1","content":[{"type":"text","text":"hi"}]}'
+                request_truncated: false
+                response_truncated: false
+                pii_records:
+                  - category: EMAIL
+                    placeholder: "<PII_EMAIL_1a2b3c4d>"
+                    masked_original: "a***@example.com"
+                    count: 1
+                upstream_error_detail: ""
+                created_at: "2026-12-09T12:00:00Z"
+                expires_at: "2026-12-16T12:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /usage/llm/requests/{request_id}/attempts:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -15394,6 +16631,12 @@ paths:
         - $ref: "#/components/parameters/LlmUsageMember"
         - $ref: "#/components/parameters/LlmUsageModel"
         - $ref: "#/components/parameters/LlmUsageStatus"
+        - $ref: "#/components/parameters/LlmUsageProvider"
+        - $ref: "#/components/parameters/LlmUsageRouteGroup"
+        - $ref: "#/components/parameters/LlmUsageVirtualKey"
+        - $ref: "#/components/parameters/LlmUsageErrorClass"
+        - $ref: "#/components/parameters/LlmUsageStatusCode"
+        - $ref: "#/components/parameters/LlmUsageRetriedOnly"
         - $ref: "#/components/parameters/PageSize"
         - $ref: "#/components/parameters/PageToken"
       responses:
@@ -19053,6 +20296,473 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /alert-channels:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listAlertChannels
+      summary: 列出当前租户配置的多渠道告警通道
+      tags: [tenants]
+      responses:
+        "200":
+          description: 告警通道列表（凭据与 Webhook 路径仅返回脱敏摘要）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannelList"
+              example:
+                items:
+                  - id: alc_01j9example0000000000000001
+                    name: ops-slack
+                    channel_type: slack
+                    enabled: true
+                    events: [budget_exceeded, failover_exhausted]
+                    url_host: hooks.slack.com
+                    has_secret: false
+                    header_names: []
+                    recipients: []
+                    created_by: usr_01j9example0000000000000001
+                    created_at: "2026-12-09T12:00:00Z"
+                    updated_at: "2026-12-09T12:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createAlertChannel
+      summary: 创建多渠道告警通道（Webhook / Slack / 飞书 / 钉钉 / 邮件）
+      tags: [tenants]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAlertChannelRequest"
+            example:
+              name: ops-slack
+              channel_type: slack
+              enabled: true
+              events: [budget_exceeded, failover_exhausted]
+              config:
+                url: https://hooks.slack.com/services/T000/B000/XXX
+      responses:
+        "201":
+          description: 告警通道已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannel"
+              example:
+                id: alc_01j9example0000000000000001
+                name: ops-slack
+                channel_type: slack
+                enabled: true
+                events: [budget_exceeded, failover_exhausted]
+                url_host: hooks.slack.com
+                has_secret: false
+                header_names: []
+                recipients: []
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-09T12:00:00Z"
+                updated_at: "2026-12-09T12:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /alert-channels/{channel}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: channel
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    get:
+      operationId: getAlertChannel
+      summary: 获取单个告警通道摘要
+      tags: [tenants]
+      responses:
+        "200":
+          description: 告警通道详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannel"
+              example:
+                id: alc_01j9example0000000000000001
+                name: ops-slack
+                channel_type: slack
+                enabled: true
+                events: [budget_exceeded]
+                url_host: hooks.slack.com
+                has_secret: false
+                header_names: []
+                recipients: []
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-09T12:00:00Z"
+                updated_at: "2026-12-09T12:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateAlertChannel
+      summary: 更新告警通道配置或启用状态
+      tags: [tenants]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAlertChannelRequest"
+            example:
+              enabled: false
+      responses:
+        "200":
+          description: 告警通道已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannel"
+              example:
+                id: alc_01j9example0000000000000001
+                name: ops-slack
+                channel_type: slack
+                enabled: false
+                events: [budget_exceeded]
+                url_host: hooks.slack.com
+                has_secret: false
+                header_names: []
+                recipients: []
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-09T12:00:00Z"
+                updated_at: "2026-12-09T12:05:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteAlertChannel
+      summary: 删除告警通道
+      tags: [tenants]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /alert-channels/{channel}:test:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: channel
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: testAlertChannel
+      summary: 发送测试告警以验证通道连通性与签名配置
+      tags: [tenants]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 通道测试结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertChannelTestResult"
+              example:
+                ok: true
+                status_code: 200
+                latency_ms: 145
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /alert-deliveries:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listAlertDeliveries
+      summary: 列出近期告警投递历史记录
+      tags: [tenants]
+      parameters:
+        - name: channel_id
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 近期告警投递记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertDeliveryList"
+              example:
+                items:
+                  - id: ald_01j9example0000000000000001
+                    channel_id: alc_01j9example0000000000000001
+                    event_type: test
+                    status: delivered
+                    status_code: 200
+                    attempt_count: 1
+                    created_at: "2026-12-09T12:00:00Z"
+                    delivered_at: "2026-12-09T12:00:01Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /telemetry/otlp-exporters:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listTenantOtlpExporters
+      summary: 列出当前租户配置的元数据级 OTLP 导出器
+      tags: [tenants]
+      responses:
+        "200":
+          description: OTLP 导出器列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantOtlpExporterList"
+              example:
+                items:
+                  - id: otl_01j9example0000000000000001
+                    name: grafana-cloud
+                    endpoint: https://otlp-gateway.example.com/otlp
+                    protocol: http/json
+                    enabled: true
+                    header_names: [Authorization]
+                    export_traces: true
+                    export_metrics: true
+                    include_bodies: false
+                    created_by: usr_01j9example0000000000000001
+                    created_at: "2026-12-09T12:00:00Z"
+                    updated_at: "2026-12-09T12:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createTenantOtlpExporter
+      summary: 创建租户级 OTLP/HTTP JSON 导出器（默认仅导出元数据）
+      tags: [tenants]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTenantOtlpExporterRequest"
+            example:
+              name: grafana-cloud
+              endpoint: https://otlp-gateway.example.com/otlp
+              enabled: true
+              export_traces: true
+              export_metrics: true
+              include_bodies: false
+              headers:
+                Authorization: Basic dGVzdDp0b2tlbg==
+      responses:
+        "201":
+          description: OTLP 导出器已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantOtlpExporter"
+              example:
+                id: otl_01j9example0000000000000001
+                name: grafana-cloud
+                endpoint: https://otlp-gateway.example.com/otlp
+                protocol: http/json
+                enabled: true
+                header_names: [Authorization]
+                export_traces: true
+                export_metrics: true
+                include_bodies: false
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-09T12:00:00Z"
+                updated_at: "2026-12-09T12:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /telemetry/otlp-exporters/{exporter}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: exporter
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    get:
+      operationId: getTenantOtlpExporter
+      summary: 获取单个 OTLP 导出器配置
+      tags: [tenants]
+      responses:
+        "200":
+          description: OTLP 导出器详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantOtlpExporter"
+              example:
+                id: otl_01j9example0000000000000001
+                name: grafana-cloud
+                endpoint: https://otlp-gateway.example.com/otlp
+                protocol: http/json
+                enabled: true
+                header_names: [Authorization]
+                export_traces: true
+                export_metrics: true
+                include_bodies: false
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-09T12:00:00Z"
+                updated_at: "2026-12-09T12:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateTenantOtlpExporter
+      summary: 更新 OTLP 导出器配置
+      tags: [tenants]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTenantOtlpExporterRequest"
+            example:
+              enabled: false
+      responses:
+        "200":
+          description: OTLP 导出器已更新
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantOtlpExporter"
+              example:
+                id: otl_01j9example0000000000000001
+                name: grafana-cloud
+                endpoint: https://otlp-gateway.example.com/otlp
+                protocol: http/json
+                enabled: false
+                header_names: [Authorization]
+                export_traces: true
+                export_metrics: true
+                include_bodies: false
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-09T12:00:00Z"
+                updated_at: "2026-12-09T12:05:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteTenantOtlpExporter
+      summary: 删除 OTLP 导出器
+      tags: [tenants]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 已删除
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /telemetry/otlp-exporters/{exporter}:test:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: exporter
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: testTenantOtlpExporter
+      summary: 探测 OTLP 接收器连通性与鉴权
+      tags: [tenants]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 探测结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantOtlpExporterTestResult"
+              example:
+                ok: true
+                status_code: 200
+                latency_ms: 88
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -19183,7 +20893,7 @@ components:
       name: model
       in: query
       required: false
-      description: 模型名，同时匹配请求模型与服务模型（精确匹配）
+      description: 模型名关键字（不区分大小写子串匹配请求模型或服务模型）
       schema:
         type: string
         maxLength: 256
@@ -19195,6 +20905,63 @@ components:
       schema:
         type: string
         enum: [succeeded, failed, denied, aborted]
+    LlmUsageProvider:
+      name: provider_id
+      in: query
+      required: false
+      description: 按供应商 ID 筛选
+      schema:
+        type: string
+        maxLength: 128
+    LlmUsageRouteGroup:
+      name: route_group_id
+      in: query
+      required: false
+      description: 按路由组 ID 筛选
+      schema:
+        type: string
+        maxLength: 128
+    LlmUsageVirtualKey:
+      name: virtual_key_id
+      in: query
+      required: false
+      description: 按虚拟 Key ID 筛选
+      schema:
+        type: string
+        maxLength: 128
+    LlmUsageErrorClass:
+      name: error_class
+      in: query
+      required: false
+      description: 按错误分类筛选
+      schema:
+        type: string
+        enum: [none, denied, bad_request, upstream_http, upstream_unreachable, upstream_stream, client_aborted, internal, plugin_disabled, loop_detected]
+    LlmUsageStatusCode:
+      name: status_code
+      in: query
+      required: false
+      description: 按 HTTP 状态码筛选
+      schema:
+        type: integer
+        format: int32
+        minimum: 100
+        maximum: 599
+    LlmUsageRetriedOnly:
+      name: retried_only
+      in: query
+      required: false
+      description: 为 true 时仅返回发生过重试或故障切换（尝试数 > 1）的请求
+      schema:
+        type: boolean
+    LlmUsageGranularity:
+      name: granularity
+      in: query
+      required: false
+      description: 趋势分桶粒度：`day`（默认，只返回 `daily`）或 `hour`（额外返回 `hourly` 按小时分桶，仅当时间范围不超过 14 天时生效）
+      schema:
+        type: string
+        enum: [day, hour]
     TenantHeader:
       name: X-OpenGent-Tenant
       in: header
@@ -20572,6 +22339,85 @@ components:
         allow_member_provider_requests:
           type: boolean
           description: 是否允许项目成员在客户端发起启用 Provider 申请（默认 true）。省略时保持当前值。
+        model_gateway_body_capture:
+          type: boolean
+          description: |
+            租户级 D-129 请求/响应正文留存开关（默认 false）。仅当平台总闸门 `allow_body_capture` 同时开启时可启用或生效；
+            开启后模型网关在严格清洗凭据并按上限截断后异步写入 `llm_request_payloads` 表，供管理员在请求详情页审计查看。省略时保持当前值。
+        model_gateway_pii_audit_records:
+          type: boolean
+          description: |
+            租户级 D-129 PII 脱敏对照记录开关（默认 false）。仅当平台总闸门 `allow_pii_audit_records` 同时开启时可启用或生效；
+            开启且请求触发 PII 脱敏时，记录脱敏类别、占位符与脱敏后掩码预览（永不记录 SECRET 类条目或明文凭据）。省略时保持当前值。
+        model_gateway_upstream_error_echo:
+          type: boolean
+          description: |
+            租户级 D-129 上游错误详情回显与留存开关（默认 false）。仅当平台总闸门 `allow_upstream_error_echo` 同时开启时可启用或生效；
+            开启后模型网关返回并留存经密钥清洗的截断上游错误摘要，便于排查 4xx/5xx 问题。省略时保持当前值。
+        model_gateway_policy_system_prompt:
+          type: boolean
+          description: |
+            租户级 D-129 策略系统提示词注入开关（默认 false）。仅当平台总闸门 `allow_policy_system_prompt` 同时开启时可启用或生效；
+            允许模型网关策略规则配置 `inject_system_prompt` 动作。省略时保持当前值。
+        model_gateway_policy_regex:
+          type: boolean
+          description: |
+            租户级 D-129 策略正则条件开关（默认 false）。仅当平台总闸门 `allow_policy_regex` 同时开启时可启用或生效；
+            允许模型网关策略规则使用受限 Go RE2 `prompt_regexes` 条件。省略时保持当前值。
+        model_gateway_provider_plugins:
+          type: boolean
+          description: |
+            租户级 D-129 Magpie / OpenCode v1 供应商插件开关（默认 false）。仅当平台总闸门 `allow_provider_plugins` 同时开启时可启用或生效；
+            开启后允许租户安装与执行社区供应商插件接入模型供应商（凭据经信封加密存库，严禁明文落盘）。省略时保持当前值。
+        skill_scan_high_action:
+          type: string
+          enum: [warn, block]
+          description: |
+            Skill 安全扫描发现 high 风险时的租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
+            `block` 严格阻断高危 Skill 的创建/导入/新版本上传，并在实例能力同步时自动跳过已有高危 Skill。省略时保持当前值。
+        platform_model_gateway_d129:
+          $ref: "#/components/schemas/ModelGatewayD129Gates"
+          readOnly: true
+          description: 只读：当前平台总闸门的 D-129 放开状态与上限，供租户管理界面提示可用性。写入时忽略。
+    ModelGatewayD129Gates:
+      type: object
+      description: 平台级 D-129 模型网关总闸门只读快照（用于租户管理界面展示当前平台允许项）。
+      required:
+        - allow_body_capture
+        - allow_pii_audit_records
+        - allow_upstream_error_echo
+        - allow_policy_system_prompt
+        - allow_policy_regex
+        - allow_provider_plugins
+        - body_capture_max_bytes
+        - body_capture_retention_days
+      properties:
+        allow_body_capture:
+          type: boolean
+        allow_otlp_body_export:
+          type: boolean
+        allow_pii_audit_records:
+          type: boolean
+        allow_upstream_error_echo:
+          type: boolean
+        allow_policy_system_prompt:
+          type: boolean
+        allow_policy_regex:
+          type: boolean
+        allow_provider_plugins:
+          type: boolean
+        provider_plugin_allowed_specs:
+          type: array
+          items:
+            type: string
+        body_capture_max_bytes:
+          type: integer
+          minimum: 1024
+          maximum: 65536
+        body_capture_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 30
     BrandAssetUpload:
       type: object
       required: [content_type, data]
@@ -23669,6 +25515,14 @@ components:
           type: string
           format: date-time
           description: 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP 变更时的标记时间（重启完成后清除，D-126）
+        capability_sync_revision:
+          type: integer
+          format: int64
+          description: 最近一次成功确认的能力同步版本号（单调递增，D-126）
+        mcp_gateway_unsupported_servers:
+          type: array
+          items: { type: string }
+          description: 运行在旧版 Runtime 上而被跳过的 Gateway 代理型远程 MCP 名称列表（D-126）；为空时省略
         created_at:
           type: string
           format: date-time
@@ -24830,6 +26684,14 @@ components:
         cache_write_tokens:
           type: integer
           format: int64
+        cache_write_1h_tokens:
+          type: integer
+          format: int64
+          description: 1 小时 TTL 缓存写入 Token（为 `cache_write_tokens` 的子集，D-133）；为 0 时省略
+        reasoning_tokens:
+          type: integer
+          format: int64
+          description: 推理 / 思考 Token 合计（D-133）；为 0 时省略
         web_search_requests:
           type: integer
           format: int64
@@ -24966,6 +26828,47 @@ components:
           type: integer
           format: int64
           description: 缓存命中（读取）Token
+        cache_write_tokens:
+          type: integer
+          format: int64
+          description: 缓存写入 Token；没有报告用量时省略
+        cache_write_1h_tokens:
+          type: integer
+          format: int64
+          description: 1 小时 TTL 缓存写入 Token（为 `cache_write_tokens` 的子集，D-133）；为 0 或未知时省略
+        reasoning_tokens:
+          type: integer
+          format: int64
+          description: 推理 / 思考 Token（D-133）；为 0 或未知时省略
+        stop_reason:
+          type: string
+          description: 上游终止原因枚举（D-133）；未知时省略
+        stream:
+          type: boolean
+          description: 客户端是否请求流式输出（D-133）；未知时省略
+        provider_id:
+          type: string
+          description: 最终服务的供应商 ID（无路由或未命中时省略）
+        provider_label:
+          type: string
+          description: 最终服务的供应商名称
+        route_group_id:
+          type: string
+          description: 路由组 ID（非模型网关路径省略）
+        route_group_label:
+          type: string
+          description: 路由组名称
+        virtual_key_id:
+          type: string
+          description: 虚拟 Key ID（非虚拟 Key 调用省略）
+        bytes_in:
+          type: integer
+          format: int64
+          description: 请求入站字节数
+        bytes_out:
+          type: integer
+          format: int64
+          description: 响应出站字节数
         web_search_requests:
           type: integer
           format: int64
@@ -25031,6 +26934,14 @@ components:
         cache_write_tokens:
           type: integer
           format: int64
+        cache_write_1h_tokens:
+          type: integer
+          format: int64
+          description: 1 小时 TTL 缓存写入 Token（为 `cache_write_tokens` 的子集，D-133）；为 0 时省略
+        reasoning_tokens:
+          type: integer
+          format: int64
+          description: 推理 / 思考 Token 合计（D-133）；为 0 时省略
         web_search_requests:
           type: integer
           format: int64
@@ -25126,6 +27037,32 @@ components:
         content_route_source:
           type: string
           enum: ["", rule, decision_model]
+        input_tokens:
+          type: integer
+          format: int64
+          description: 该次尝试的输入 Token（仅当记录了用量时返回）
+        output_tokens:
+          type: integer
+          format: int64
+          description: 该次尝试的输出 Token
+        cache_read_tokens:
+          type: integer
+          format: int64
+        cache_write_tokens:
+          type: integer
+          format: int64
+        cache_write_1h_tokens:
+          type: integer
+          format: int64
+        reasoning_tokens:
+          type: integer
+          format: int64
+        web_search_requests:
+          type: integer
+          format: int64
+        cost_usd:
+          type: string
+          description: 该次尝试的内部估算费用（USD）
     LlmRequestAttemptsResponse:
       type: object
       required: [request_id, items]
@@ -25136,6 +27073,47 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/LlmRequestAttempt"
+    LlmRequestPiiRecord:
+      type: object
+      description: 单条 PII 脱敏对照元数据（不含 SECRET 类条目，仅返回掩码预览）。
+      required: [category, placeholder, masked_original, count]
+      properties:
+        category:
+          type: string
+        placeholder:
+          type: string
+        masked_original:
+          type: string
+        count:
+          type: integer
+          minimum: 1
+    LlmRequestPayload:
+      type: object
+      description: D-129 留存的经密钥清洗并截断的 LLM 请求诊断正文与 PII 脱敏记录。
+      required: [request_id, request_truncated, response_truncated, pii_records, created_at, expires_at]
+      properties:
+        request_id:
+          type: string
+        request_body_preview:
+          type: string
+        response_body_preview:
+          type: string
+        request_truncated:
+          type: boolean
+        response_truncated:
+          type: boolean
+        pii_records:
+          type: array
+          items:
+            $ref: "#/components/schemas/LlmRequestPiiRecord"
+        upstream_error_detail:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
     LlmUsageDay:
       type: object
       required: [date, metrics]
@@ -25143,6 +27121,18 @@ components:
         date:
           type: string
           format: date
+        metrics:
+          $ref: "#/components/schemas/LlmUsageMetrics"
+        cost:
+          $ref: "#/components/schemas/LlmUsageCost"
+    LlmUsageHour:
+      type: object
+      required: [hour, metrics]
+      properties:
+        hour:
+          type: string
+          format: date-time
+          description: 小时分桶起始时刻（UTC RFC3339）
         metrics:
           $ref: "#/components/schemas/LlmUsageMetrics"
         cost:
@@ -25169,6 +27159,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/LlmUsageDay"
+        hourly:
+          type: array
+          description: 仅在 `granularity=hour` 时返回按小时汇总的时间序列
+          items:
+            $ref: "#/components/schemas/LlmUsageHour"
     UsageReportRow:
       type: object
       required: [key, label, metrics]
@@ -25583,6 +27578,9 @@ components:
         name:
           type: string
           description: 显示名
+        route_group_id:
+          type: string
+          description: 对应的路由组 ID（用于创建虚拟 Key 时按路由组限定范围）
     ModelVirtualKeyList:
       example:
         items:
@@ -25677,6 +27675,50 @@ components:
           type: integer
           minimum: 1
           maximum: 365
+    UpdateModelVirtualKeyRequest:
+      type: object
+      description: 省略字段保持不变；`instance_id` 传空串、`route_group_ids`/`model_patterns` 传空数组、预算或并发传 0 表示清除限制。
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        instance_id:
+          type: string
+        route_group_ids:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+        model_patterns:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 128
+        budget_usd_daily:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1000000
+          description: 每日 USD 预算上限；0 表示清除上限
+        budget_usd_monthly:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 10000000
+          description: 每月 USD 预算上限；0 表示清除上限
+        budget_tokens_daily:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000000
+          description: 每日 Token 上限；0 表示清除上限
+        max_concurrency:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 1000
+          description: 单 Gateway 副本最大在途并发数；0 表示清除上限
     CreateApiTokenRequest:
       type: object
       required: [name, scopes, expires_in_days]
@@ -25854,11 +27896,13 @@ components:
           type: string
         upstream_provider:
           type: string
-          enum: ["", anthropic, openai, gemini, openai_compatible]
+          enum: ["", anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure, magpie_plugin]
           description: 自有类型的上游供应商；外部连接为空
         upstream_base_url:
           type: string
           description: 自有类型的上游地址；为空表示官方地址
+        upstream_config:
+          $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_api:
           type: string
           enum: ["", chat, responses, anthropic]
@@ -25877,7 +27921,7 @@ components:
           description: 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124）
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, both]
+          enum: ["", x-api-key, bearer, api-key, both]
           description: 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
         fetch_models:
           type: boolean
@@ -26428,8 +28472,16 @@ components:
         personal_tokens_manage_model_keys: false
         audit_virtual_key_requests: false
         effort_rounding: up
+        allow_body_capture: false
+        allow_pii_audit_records: false
+        allow_upstream_error_echo: false
+        allow_policy_system_prompt: false
+        allow_policy_regex: false
+        allow_provider_plugins: false
+        body_capture_max_bytes: 16384
+        body_capture_retention_days: 7
       type: object
-      description: 模型网关的平台设置（D-084）。
+      description: 模型网关的平台设置（D-084 / D-129）。
       required: [new_tenant_allow_model_virtual_keys, personal_tokens_manage_model_keys, audit_virtual_key_requests, effort_rounding]
       properties:
         new_tenant_allow_model_virtual_keys:
@@ -26452,6 +28504,44 @@ components:
           description: |
             推理强度的默认取舍方向（第 155 项）：上游模型家族不接受客户端的取值、两个最近的取值距离相同时，`up`（默认）取较高的，`down`
             取较低的。连接可以用 `effort_rounding` 覆盖。
+        allow_body_capture:
+          type: boolean
+          description: 平台级 D-129 总闸门：是否允许租户开启请求/响应正文留存预览（默认 false）。
+        allow_otlp_body_export:
+          type: boolean
+          description: 平台级 D-134 独立总闸门：是否允许租户 OTLP 导出器向外附带已脱敏正文预览（默认 false；且须同时开启 allow_body_capture 与租户正文留存）。
+        allow_pii_audit_records:
+          type: boolean
+          description: 平台级 D-129 总闸门：是否允许租户开启 PII 脱敏前后对照记录（默认 false；永不含 SECRET 类）。
+        allow_upstream_error_echo:
+          type: boolean
+          description: 平台级 D-129 总闸门：是否允许租户开启脱敏上游错误详情回显与留存（默认 false）。
+        allow_policy_system_prompt:
+          type: boolean
+          description: 平台级 D-129 总闸门：是否允许租户在策略规则中注入系统提示词（默认 false）。
+        allow_policy_regex:
+          type: boolean
+          description: 平台级 D-129 总闸门：是否允许租户在策略规则中使用受限 Go RE2 正则条件（默认 false）。
+        allow_provider_plugins:
+          type: boolean
+          description: 平台级 D-129 总闸门：是否允许租户安装与执行 Magpie / OpenCode v1 供应商插件（默认 false）。
+        provider_plugin_allowed_specs:
+          type: array
+          maxItems: 128
+          items:
+            type: string
+            maxLength: 200
+          description: 平台级允许安装的 Magpie 供应商插件 spec 白名单（D-134，默认空列表即拒绝全部；支持精确包名/版本、@scope/*、github:owner/* 或显式 "*"）。
+        body_capture_max_bytes:
+          type: integer
+          minimum: 1024
+          maximum: 65536
+          description: 平台级单侧（请求/响应各自）正文留存截断上限（字节，1024–65536，默认 16384）。
+        body_capture_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 30
+          description: 平台级请求正文留存保留天数（1–30 天，默认 7 天）。
     ModelGatewaySettingsUpdate:
       type: object
       properties:
@@ -26464,6 +28554,34 @@ components:
         effort_rounding:
           type: string
           enum: [up, down]
+        allow_body_capture:
+          type: boolean
+        allow_otlp_body_export:
+          type: boolean
+        allow_pii_audit_records:
+          type: boolean
+        allow_upstream_error_echo:
+          type: boolean
+        allow_policy_system_prompt:
+          type: boolean
+        allow_policy_regex:
+          type: boolean
+        allow_provider_plugins:
+          type: boolean
+        provider_plugin_allowed_specs:
+          type: array
+          maxItems: 128
+          items:
+            type: string
+            maxLength: 200
+        body_capture_max_bytes:
+          type: integer
+          minimum: 1024
+          maximum: 65536
+        body_capture_retention_days:
+          type: integer
+          minimum: 1
+          maximum: 30
     ModelGatewayPlatformPluginList:
       type: object
       required: [items]
@@ -27461,6 +29579,11 @@ components:
           description: 只在 `:sync-models` 的响应中：本次自动停用的目录条目
           items:
             $ref: "#/components/schemas/ModelGatewaySyncDisabledEntry"
+        reappeared_entries:
+          type: array
+          description: 此前因上游缺失被自动停用、但现已重新出现在上游模型列表中的目录条目
+          items:
+            $ref: "#/components/schemas/ModelGatewaySyncDisabledEntry"
         auto_disable_skipped:
           type: string
           enum: [truncated, empty]
@@ -27543,6 +29666,406 @@ components:
             $ref: "#/components/schemas/ModelGatewayOperation"
         next_page_token:
           type: string
+    ModelGatewayUpstreamConfig:
+      type: object
+      description: 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+      properties:
+        aws_region:
+          type: string
+          maxLength: 64
+          description: AWS Bedrock 区域，如 `us-east-1`、`us-west-2`
+        aws_auth_mode:
+          type: string
+          enum: ["", sigv4, bearer]
+          description: AWS Bedrock 认证方式：`sigv4`（默认，凭据为 JSON `{access_key_id, secret_access_key, session_token?}`）或 `bearer`（Bedrock API Key）
+        gcp_project_id:
+          type: string
+          maxLength: 128
+          description: GCP Vertex AI 项目 ID
+        gcp_location:
+          type: string
+          maxLength: 64
+          description: GCP Vertex AI 区域，如 `us-central1`、`us-east5`、`global`
+        gcp_publisher:
+          type: string
+          enum: ["", anthropic, google, openai]
+          description: GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google` 或 `openai`（OpenAI 兼容端点）
+        azure_api_version:
+          type: string
+          maxLength: 64
+          description: Azure OpenAI API 版本，如 `2025-04-01-preview`
+        azure_deployment:
+          type: string
+          maxLength: 128
+          description: 可选：Azure OpenAI 默认部署名；留空时使用目录条目的 `backend_model`
+        plugin_id:
+          type: string
+          maxLength: 64
+          description: Magpie 插件供应商绑定的已安装插件 ID（`mpp_…`），仅 `upstream_provider=magpie_plugin` 时使用
+        plugin_spec:
+          type: string
+          maxLength: 200
+          description: Magpie 插件安装标识快照（npm 包或 `github:owner/repo`）
+        plugin_provider_id:
+          type: string
+          maxLength: 128
+          description: OpenCode 插件声明的 provider ID（如 `github-copilot`、`cursor`）
+        plugin_npm:
+          type: string
+          maxLength: 128
+          description: OpenCode 插件声明的 AI SDK 协议提示（如 `@ai-sdk/openai-compatible`、`@ai-sdk/anthropic`）
+        plugin_options:
+          type: object
+          additionalProperties:
+            type: boolean
+          description: 可选：按供应商覆盖插件声明的布尔选项开关
+    ModelGatewayProviderPluginAuthPrompt:
+      type: object
+      required: [type, key, message]
+      properties:
+        type:
+          type: string
+        key:
+          type: string
+        message:
+          type: string
+        placeholder:
+          type: string
+        options:
+          type: array
+          items:
+            type: string
+    ModelGatewayProviderPluginAuthMethod:
+      type: object
+      required: [type, label]
+      properties:
+        type:
+          type: string
+          enum: [api, oauth]
+        label:
+          type: string
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        placeholder:
+          type: string
+        keyless:
+          type: boolean
+        key_asked:
+          type: boolean
+        prompts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayProviderPluginAuthPrompt"
+    ModelGatewayProviderPluginOptionSchema:
+      type: object
+      required: [key, label]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        description:
+          type: string
+        default:
+          type: boolean
+        confirm:
+          type: string
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        descriptions:
+          type: object
+          additionalProperties:
+            type: string
+        confirms:
+          type: object
+          additionalProperties:
+            type: string
+        filters_models:
+          type: boolean
+        placement:
+          type: string
+    ModelGatewayProviderPluginModel:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        npm:
+          type: string
+        url:
+          type: string
+        api_id:
+          type: string
+        context:
+          type: integer
+          format: int64
+        input:
+          type: integer
+          format: int64
+        output:
+          type: integer
+          format: int64
+        reasoning:
+          type: boolean
+        image:
+          type: boolean
+        free:
+          type: boolean
+        variants:
+          type: array
+          items:
+            type: string
+        protocols:
+          type: array
+          items:
+            type: string
+    ModelGatewayProviderPluginCapabilities:
+      type: object
+      properties:
+        usage:
+          type: boolean
+        checkin:
+          type: boolean
+        renews:
+          type: boolean
+        rotating:
+          type: boolean
+        searches:
+          type: boolean
+        passthrough:
+          type: boolean
+        max_concurrency:
+          type: integer
+        max_accounts:
+          type: integer
+    ModelGatewayProviderPlugin:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - spec
+        - package_name
+        - resolved_version
+        - package_digest
+        - provider_id
+        - display_name
+        - website
+        - default_npm
+        - default_api_url
+        - status
+        - last_error
+        - auth_methods
+        - plugin_options_schema
+        - plugin_options
+        - discovered_models
+        - capabilities
+        - installed_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        spec:
+          type: string
+        package_name:
+          type: string
+        resolved_version:
+          type: string
+        package_digest:
+          type: string
+        provider_id:
+          type: string
+        display_name:
+          type: string
+        website:
+          type: string
+        default_npm:
+          type: string
+        default_api_url:
+          type: string
+        status:
+          type: string
+          enum: [installed, ready, disabled, error]
+        last_error:
+          type: string
+        auth_methods:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayProviderPluginAuthMethod"
+        plugin_options_schema:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayProviderPluginOptionSchema"
+        plugin_options:
+          type: object
+          additionalProperties:
+            type: boolean
+        discovered_models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayProviderPluginModel"
+        capabilities:
+          $ref: "#/components/schemas/ModelGatewayProviderPluginCapabilities"
+        installed_at:
+          type: string
+          format: date-time
+        synced_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+    ModelGatewayProviderPluginList:
+      type: object
+      required: [items, d129_platform_enabled, d129_tenant_enabled, d129_effective]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayProviderPlugin"
+        d129_platform_enabled:
+          type: boolean
+        d129_tenant_enabled:
+          type: boolean
+        d129_effective:
+          type: boolean
+    ModelGatewayProviderPluginCatalogEntry:
+      type: object
+      required: [spec, package, repo, name, description, installed]
+      properties:
+        spec:
+          type: string
+        package:
+          type: string
+        repo:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        provider_id:
+          type: string
+        stars:
+          type: integer
+        version:
+          type: string
+        website:
+          type: string
+        installed:
+          type: boolean
+        plugin_id:
+          type: string
+    ModelGatewayProviderPluginCatalog:
+      type: object
+      required: [items, remote_loaded, d129_platform_enabled, d129_tenant_enabled, d129_effective]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelGatewayProviderPluginCatalogEntry"
+        remote_loaded:
+          type: boolean
+        d129_platform_enabled:
+          type: boolean
+        d129_tenant_enabled:
+          type: boolean
+        d129_effective:
+          type: boolean
+    InstallModelGatewayProviderPluginRequest:
+      type: object
+      required: [spec]
+      properties:
+        spec:
+          type: string
+          maxLength: 200
+          description: npm 包名（如 `@magpie-community/opencode-copilot-auth`）或 `github:owner/repo[#ref]`
+        plugin_options:
+          type: object
+          additionalProperties:
+            type: boolean
+    UpdateModelGatewayProviderPluginRequest:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        plugin_options:
+          type: object
+          additionalProperties:
+            type: boolean
+    CreateProviderFromMagpiePluginRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        allowed_project_ids:
+          type: array
+          items:
+            type: string
+    StartProviderPluginOAuthRequest:
+      type: object
+      properties:
+        method_index:
+          type: integer
+          minimum: 0
+        inputs:
+          type: object
+          additionalProperties:
+            type: string
+    StartProviderPluginOAuthResponse:
+      type: object
+      required: [session_id, url, instructions, method]
+      properties:
+        session_id:
+          type: string
+        url:
+          type: string
+        instructions:
+          type: string
+        method:
+          type: string
+          enum: [code, auto]
+        device_code:
+          type: string
+    FinishProviderPluginOAuthRequest:
+      type: object
+      required: [provider_id, session_id]
+      properties:
+        provider_id:
+          type: string
+        session_id:
+          type: string
+        code:
+          type: string
+        account_label:
+          type: string
+          maxLength: 100
+    AddProviderPluginAPIKeyRequest:
+      type: object
+      required: [provider_id]
+      properties:
+        provider_id:
+          type: string
+        method_index:
+          type: integer
+          minimum: 0
+        inputs:
+          type: object
+          additionalProperties:
+            type: string
+        api_key:
+          type: string
+        account_label:
+          type: string
+          maxLength: 100
     ModelGatewayProviderList:
       type: object
       required: [items]
@@ -27569,11 +30092,13 @@ components:
           maxLength: 100
         upstream_provider:
           type: string
-          enum: [anthropic, openai, gemini, openai_compatible]
+          enum: [anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure, magpie_plugin]
           description: 自有类型上游分类；提供按协议独立基址（`chat_base_url` / `responses_base_url` / `anthropic_base_url`）时可省略，由服务端自动推断
         upstream_base_url:
           type: string
           maxLength: 512
+        upstream_config:
+          $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_api:
           type: string
           enum: ["", chat, responses, anthropic]
@@ -27596,7 +30121,7 @@ components:
           description: 可选的自定义上游模型列表地址（D-124）
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, both]
+          enum: ["", x-api-key, bearer, api-key, both]
           description: 自有类型的认证头模式（D-124）
         fetch_models:
           type: boolean
@@ -27714,6 +30239,8 @@ components:
         upstream_base_url:
           type: string
           maxLength: 512
+        upstream_config:
+          $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_api:
           type: string
           enum: ["", chat, responses, anthropic]
@@ -27736,7 +30263,7 @@ components:
           description: 自定义上游模型列表地址（设为空串清除，D-124）
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, both]
+          enum: ["", x-api-key, bearer, api-key, both]
           description: 自有类型的认证头模式（D-124）
         fetch_models:
           type: boolean
@@ -27846,7 +30373,7 @@ components:
           type: string
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, both]
+          enum: ["", x-api-key, bearer, api-key, both]
         fetch_models:
           type: boolean
         website_url:
@@ -27873,7 +30400,9 @@ components:
           enum: [vendor, relay]
         upstream_provider:
           type: string
-          enum: [anthropic, openai, gemini, openai_compatible]
+          enum: [anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure, magpie_plugin]
+        upstream_config:
+          $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_api:
           type: string
           enum: [chat, responses, anthropic]
@@ -27887,7 +30416,7 @@ components:
           type: string
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, both]
+          enum: ["", x-api-key, bearer, api-key, both]
         fetch_models:
           type: boolean
         note:
@@ -27949,7 +30478,7 @@ components:
           description: 可选：瞬态 API Key（仅用于本次探测，不落盘不记录，返回前清零）
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, both]
+          enum: ["", x-api-key, bearer, api-key, both]
         model:
           type: string
           maxLength: 256
@@ -28049,7 +30578,7 @@ components:
           maxLength: 4096
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, both]
+          enum: ["", x-api-key, bearer, api-key, both]
     ModelGatewayAccount:
       type: object
       required: [id, provider_id, account_label, auth_kind, status, credential_last4, external_account_ref, limits, created_at, updated_at]
@@ -28121,12 +30650,12 @@ components:
           maxLength: 100
         auth_kind:
           type: string
-          enum: [api_key]
-          description: 本阶段只支持 `api_key`
+          enum: [api_key, service_token]
+          description: 凭据类型：`api_key`（API Key / Bedrock Bearer Key / Azure Key）或 `service_token`（AWS SigV4 JSON / GCP Vertex Service Account JSON）
         api_key:
           type: string
-          maxLength: 4096
-          description: 上游 API Key；只写不读
+          maxLength: 16384
+          description: 上游凭据（API Key 或云厂商 JSON 凭据）；只写不读
         status:
           type: string
           enum: [active, disabled]
@@ -28140,8 +30669,8 @@ components:
           maxLength: 100
         api_key:
           type: string
-          maxLength: 4096
-          description: 轮换上游 API Key
+          maxLength: 16384
+          description: 轮换上游凭据（API Key 或云厂商 JSON 凭据）
         status:
           type: string
           enum: [active, disabled]
@@ -28227,6 +30756,22 @@ components:
         context_tokens:
           type: integer
           format: int64
+        output_tokens:
+          type: integer
+          format: int64
+          description: 最大输出 Token（来自 models.dev 离线元数据）
+        reasoning:
+          type: boolean
+          description: 是否支持深度推理
+        tool_call:
+          type: boolean
+          description: 是否支持工具调用
+        vision:
+          type: boolean
+          description: 是否支持图像输入
+        family:
+          type: string
+          description: 模型家族标识
         price:
           $ref: "#/components/schemas/ModelPrice"
     CreateModelCatalogEntryRequest:
@@ -29354,6 +31899,11 @@ components:
         current_version:
           type: integer
           description: 当前版本号；0 表示还没有版本
+        scan_status:
+          $ref: "#/components/schemas/SkillScanStatus"
+        scan_findings_count:
+          type: integer
+          description: 当前版本静态安全扫描发现的问题数
         created_by:
           type: string
         created_at:
@@ -29449,6 +31999,10 @@ components:
           type: string
         conflict:
           type: boolean
+        scan_status:
+          $ref: "#/components/schemas/SkillScanStatus"
+        scan_report:
+          $ref: "#/components/schemas/SkillScanReport"
     ProbeSkillSourceResponse:
       type: object
       required: [source, candidates, truncated]
@@ -29649,11 +32203,52 @@ components:
           $ref: "#/components/schemas/PackageSource"
         git_commit:
           type: string
+        scan_status:
+          $ref: "#/components/schemas/SkillScanStatus"
+        scan_report:
+          $ref: "#/components/schemas/SkillScanReport"
         created_by:
           type: string
         created_at:
           type: string
           format: date-time
+    SkillScanStatus:
+      type: string
+      enum: [pending, clean, warn, high]
+      description: Skill 包静态安全扫描结论（pending 未扫描、clean 无风险、warn 中低风险、high 高危/致命风险）
+    SkillScanFinding:
+      type: object
+      required: [rule_id, severity, category, path, message]
+      description: 单条静态扫描风险发现（仅含规则、路径、行号与固定说明，绝不回显密钥明文）
+      properties:
+        rule_id:
+          type: string
+        severity:
+          type: string
+          enum: [low, medium, high, critical]
+        category:
+          type: string
+          enum: [secret, prompt_injection, execution, binary]
+        path:
+          type: string
+        line:
+          type: integer
+        message:
+          type: string
+    SkillScanReport:
+      type: object
+      required: [status, score, findings]
+      properties:
+        status:
+          $ref: "#/components/schemas/SkillScanStatus"
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        findings:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillScanFinding"
     SkillVersionList:
       type: object
       required: [items]
@@ -29710,6 +32305,100 @@ components:
               type: string
               maxLength: 64
               description: 固定版本号
+    McpBuiltinWebSearch:
+      type: object
+      description: Gateway 内置托管的联网搜索 MCP 配置（仅 `delivery_mode=gateway` 且 `transport=streamable_http` 可用；凭据仅在 Gateway 内存解密）。
+      required: [provider]
+      properties:
+        provider:
+          type: string
+          enum: [tavily, brave, exa, searxng]
+          description: 搜索后端：`tavily`、`brave`、`exa` 或自建 `searxng`
+        secret_id:
+          type: string
+          description: 引用保存搜索 API Key 的密钥 ID（`tavily`、`brave`、`exa` 必填；`searxng` 可选）
+        base_url:
+          type: string
+          maxLength: 512
+          description: 可选自定义搜索基址（`searxng` 必填，须为合法公网 HTTPS 地址）
+        max_results:
+          type: integer
+          minimum: 1
+          maximum: 20
+          default: 5
+          description: 单次搜索返回的最大结果条数（1–20，默认 5）
+    McpRemoteOAuth:
+      type: object
+      description: Gateway 托管的远程 MCP OAuth 2.0 PKCE 配置（仅 `delivery_mode=gateway` 可用；访问/刷新令牌仅驻留 Gateway 与加密表）。
+      required: [authorization_url, token_url, client_id]
+      properties:
+        issuer_url:
+          type: string
+          maxLength: 512
+        authorization_url:
+          type: string
+          maxLength: 512
+        token_url:
+          type: string
+          maxLength: 512
+        client_id:
+          type: string
+          maxLength: 256
+        client_secret_id:
+          type: string
+          description: 可选：机密客户端的 `client_secret` 密钥 ID（PKCE 公共客户端可留空）
+        scopes:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+            maxLength: 128
+        token_scope:
+          type: string
+          enum: [shared, per_user]
+          default: shared
+          description: 令牌隔离范围：`shared`（全租户/项目共享管理员授权的令牌）或 `per_user`（按实例所有者隔离）
+    McpOAuthDiscoveryResult:
+      type: object
+      properties:
+        issuer_url:
+          type: string
+        authorization_url:
+          type: string
+        token_url:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+    McpOAuthAuthorizeResponse:
+      type: object
+      required: [authorization_url, expires_at]
+      properties:
+        authorization_url:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+    McpOAuthTokenStatus:
+      type: object
+      required: [connected, token_scope, has_refresh_token]
+      properties:
+        connected:
+          type: boolean
+        token_scope:
+          type: string
+          enum: [shared, per_user]
+        scope:
+          type: string
+        has_refresh_token:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
     McpRemote:
       type: object
       required: [url, transport]
@@ -29727,6 +32416,10 @@ components:
           maxItems: 20
           items:
             $ref: "#/components/schemas/SecretValueRef"
+        builtin_web_search:
+          $ref: "#/components/schemas/McpBuiltinWebSearch"
+        oauth:
+          $ref: "#/components/schemas/McpRemoteOAuth"
     McpServer:
       type: object
       required: [id, scope, name, description, kind, applicable_agents, status, mode, config_version, created_by, created_at, updated_at]
@@ -30201,9 +32894,219 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AgentPluginVersion"
+    Instruction:
+      type: object
+      required: [id, scope, name, description, content, applicable_agents, status, mode, version, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        scope:
+          type: string
+          enum: [tenant, project]
+        project_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        content:
+          type: string
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled]
+        mode:
+          type: string
+          enum: [default, optional, disabled]
+        version:
+          type: integer
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    InstructionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Instruction"
+    CreateInstructionRequest:
+      type: object
+      required: [scope, name, content]
+      properties:
+        scope:
+          type: string
+          enum: [tenant, project]
+        project_id:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 512
+        content:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        mode:
+          type: string
+          enum: [default, optional]
+    UpdateInstructionRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 512
+        content:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled]
+    Subagent:
+      type: object
+      required: [id, scope, name, description, model, tools, prompt, applicable_agents, status, mode, version, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        scope:
+          type: string
+          enum: [tenant, project]
+        project_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        model:
+          type: string
+        tools:
+          type: array
+          items:
+            type: string
+        prompt:
+          type: string
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled]
+        mode:
+          type: string
+          enum: [default, optional, disabled]
+        version:
+          type: integer
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    SubagentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Subagent"
+    CreateSubagentRequest:
+      type: object
+      required: [scope, name, prompt]
+      properties:
+        scope:
+          type: string
+          enum: [tenant, project]
+        project_id:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 512
+        model:
+          type: string
+          maxLength: 128
+        tools:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 64
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        mode:
+          type: string
+          enum: [default, optional]
+    UpdateSubagentRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 512
+        model:
+          type: string
+          maxLength: 128
+        tools:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 64
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        applicable_agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentKind"
+        status:
+          type: string
+          enum: [active, disabled]
     CapabilityType:
       type: string
-      enum: [skill, mcp, plugin]
+      enum: [skill, mcp, plugin, instruction, subagent]
     CapabilityAssignment:
       type: object
       required: [capability_type, capability_id, name, scope, tenant_mode, project_mode, mode]
@@ -31818,6 +34721,28 @@ components:
           minimum: 0
           maximum: 10000000
           description: 瞬态内存结构信号；仅在租户开启 `model_gateway_content_routing` 时生效
+        prompt_regexes:
+          type: array
+          maxItems: 8
+          description: 受限 Go RE2 正则列表（单条最长 256 字符，对内存请求正文做线性时间匹配）；仅在平台与租户双层开启 D-129 `policy_regex` 时允许保存并生效
+          items:
+            type: string
+            minLength: 1
+            maxLength: 256
+    ModelGatewayPolicySystemPrompt:
+      type: object
+      description: D-129 策略系统提示词注入动作配置；仅在平台与租户双层开启 `policy_system_prompt` 时允许保存并生效
+      required: [mode, content]
+      properties:
+        mode:
+          type: string
+          enum: [prepend, append, replace]
+          description: 注入模式：`prepend`（前置到现有系统提示词之前）、`append`（追加到末尾）或 `replace`（替换）
+        content:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          description: 注入的系统提示词文本
     ModelGatewayPolicyActions:
       type: object
       description: 命中后执行的受控动作；至少配置一项，且 `deny` 不能与其他改写动作同时配置
@@ -31841,6 +34766,8 @@ components:
         require_pii_redaction:
           type: boolean
           description: 强制对命中流量启用纯内存规则 PII 脱敏回填（与 D-085 continuation 互斥）
+        inject_system_prompt:
+          $ref: "#/components/schemas/ModelGatewayPolicySystemPrompt"
     ModelGatewayPolicy:
       type: object
       required: [id, tenant_id, name, enabled, priority, mode, conditions, actions, created_at, updated_at]
@@ -32651,3 +35578,266 @@ components:
           type: string
           minLength: 1
           maxLength: 1000
+
+    AlertChannelType:
+      type: string
+      enum: [webhook, slack, feishu, dingtalk, email]
+    AlertEventType:
+      type: string
+      enum:
+        - budget_threshold
+        - budget_exceeded
+        - provider_cooldown
+        - failover_exhausted
+        - model_sync_disabled
+        - key_rotation_failed
+    AlertChannelConfigInput:
+      type: object
+      description: 告警通道连接配置（写入后信封加密保存，读接口不回显明文 URL 路径、密钥或自定义请求头值）
+      properties:
+        url:
+          type: string
+          maxLength: 1024
+        secret:
+          type: string
+          maxLength: 512
+        clear_secret:
+          type: boolean
+          description: 显式清除已配置的签名密钥（仅更新时生效）
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        recipients:
+          type: array
+          items:
+            type: string
+    AlertChannel:
+      type: object
+      required: [id, name, channel_type, enabled, events, has_secret, header_names, recipients, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        channel_type:
+          $ref: "#/components/schemas/AlertChannelType"
+        enabled:
+          type: boolean
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertEventType"
+        url_host:
+          type: string
+        has_secret:
+          type: boolean
+        header_names:
+          type: array
+          items:
+            type: string
+        recipients:
+          type: array
+          items:
+            type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    AlertChannelList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertChannel"
+    CreateAlertChannelRequest:
+      type: object
+      required: [name, channel_type, config]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        channel_type:
+          $ref: "#/components/schemas/AlertChannelType"
+        enabled:
+          type: boolean
+          default: true
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertEventType"
+        config:
+          $ref: "#/components/schemas/AlertChannelConfigInput"
+    UpdateAlertChannelRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        enabled:
+          type: boolean
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertEventType"
+        config:
+          $ref: "#/components/schemas/AlertChannelConfigInput"
+    AlertChannelTestResult:
+      type: object
+      required: [ok, latency_ms]
+      properties:
+        ok:
+          type: boolean
+        status_code:
+          type: integer
+        error_class:
+          type: string
+        latency_ms:
+          type: integer
+          format: int64
+    AlertDelivery:
+      type: object
+      required: [id, channel_id, event_type, status, status_code, attempt_count, created_at]
+      properties:
+        id:
+          type: string
+        channel_id:
+          type: string
+        event_type:
+          type: string
+        status:
+          type: string
+          enum: [pending, delivered, failed]
+        status_code:
+          type: integer
+        error_class:
+          type: string
+        attempt_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        delivered_at:
+          type: string
+          format: date-time
+    AlertDeliveryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlertDelivery"
+
+    TenantOtlpExporter:
+      type: object
+      required: [id, name, endpoint, protocol, enabled, header_names, export_traces, export_metrics, include_bodies, created_by, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        endpoint:
+          type: string
+        protocol:
+          type: string
+          enum: [http/json]
+        enabled:
+          type: boolean
+        header_names:
+          type: array
+          items:
+            type: string
+        export_traces:
+          type: boolean
+        export_metrics:
+          type: boolean
+        include_bodies:
+          type: boolean
+          description: 仅在平台与租户 D-129 BodyCapture 均开启时才附带已脱敏正文预览；默认关闭
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    TenantOtlpExporterList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TenantOtlpExporter"
+    CreateTenantOtlpExporterRequest:
+      type: object
+      required: [name, endpoint]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        endpoint:
+          type: string
+          maxLength: 512
+        enabled:
+          type: boolean
+          default: true
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        export_traces:
+          type: boolean
+          default: true
+        export_metrics:
+          type: boolean
+          default: true
+        include_bodies:
+          type: boolean
+          default: false
+    UpdateTenantOtlpExporterRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        endpoint:
+          type: string
+          maxLength: 512
+        enabled:
+          type: boolean
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        export_traces:
+          type: boolean
+        export_metrics:
+          type: boolean
+        include_bodies:
+          type: boolean
+    TenantOtlpExporterTestResult:
+      type: object
+      required: [ok, latency_ms]
+      properties:
+        ok:
+          type: boolean
+        status_code:
+          type: integer
+        error_class:
+          type: string
+        latency_ms:
+          type: integer
+          format: int64

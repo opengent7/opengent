@@ -49,6 +49,13 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 			AllowPersonalProviderLogin:        b.AllowPersonalProviderLogin,
 			PersonalLoginDrivers:              providerDriversFromDTO(b.PersonalLoginDrivers),
 			AllowMemberProviderRequests:       b.AllowMemberProviderRequests,
+			ModelGatewayBodyCapture:           b.ModelGatewayBodyCapture,
+			ModelGatewayPIIAuditRecords:       b.ModelGatewayPiiAuditRecords,
+			ModelGatewayUpstreamErrorEcho:     b.ModelGatewayUpstreamErrorEcho,
+			ModelGatewayPolicySystemPrompt:    b.ModelGatewayPolicySystemPrompt,
+			ModelGatewayPolicyRegex:           b.ModelGatewayPolicyRegex,
+			ModelGatewayProviderPlugins:       b.ModelGatewayProviderPlugins,
+			SkillScanHighAction:               strPtr(b.SkillScanHighAction),
 		})
 	})
 	if err != nil {
@@ -135,6 +142,13 @@ func applySecurityPolicySwitches(p gen.TenantSecurityPolicy, s domain.SecurityPo
 	personalDrivers := providerDriverKindsDTO(s.PersonalLoginDrivers)
 	p.PersonalLoginDrivers = &personalDrivers
 	p.AllowMemberProviderRequests = &s.AllowMemberProviderRequests
+	p.ModelGatewayBodyCapture = &s.ModelGatewayBodyCapture
+	p.ModelGatewayPiiAuditRecords = &s.ModelGatewayPIIAuditRecords
+	p.ModelGatewayUpstreamErrorEcho = &s.ModelGatewayUpstreamErrorEcho
+	p.ModelGatewayPolicySystemPrompt = &s.ModelGatewayPolicySystemPrompt
+	p.ModelGatewayPolicyRegex = &s.ModelGatewayPolicyRegex
+	p.ModelGatewayProviderPlugins = &s.ModelGatewayProviderPlugins
+	p.SkillScanHighAction = ptr(gen.TenantSecurityPolicySkillScanHighAction(s.EffectiveSkillScanHighAction()))
 	return p
 }
 

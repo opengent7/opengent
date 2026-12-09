@@ -49,35 +49,43 @@ var instanceManagedIdempotency = map[string]bool{
 
 // 返回一次性凭据或非幂等瞬态探测的操作禁止幂等缓存，防重放再次泄露凭据或复用过时结果。
 var credentialResponseOperations = map[string]bool{
-	"CreateTenant":                    true, // 可能返回初始密码
-	"ConnectInstance":                 true,
-	"CreateGatewayTicket":             true,
-	"CreateRegistrationToken":         true,
-	"CreateNativeAuthorization":       true,
-	"CreateMyAPIToken":                true,
-	"CreateServiceAccountKey":         true,
-	"ConnectBreakGlassGrant":          true,
-	"CreateMcpConnection":             true,
-	"OpenInstancePreview":             true, // 含一次性票据
-	"OpenInstanceIde":                 true, // 含一次性票据
-	"CreateMyModelKey":                true,
-	"RotateMyModelKey":                true,
-	"DetectModelGatewayProtocols":     true, // 可能含未保存 api_key
-	"FetchModelGatewayUpstreamModels": true, // 可能含未保存 api_key
-	"EvaluateModelGatewayPolicies":    true, // 实时策略干跑
+	"CreateTenant":                          true, // 可能返回初始密码
+	"ConnectInstance":                       true,
+	"CreateGatewayTicket":                   true,
+	"CreateRegistrationToken":               true,
+	"CreateNativeAuthorization":             true,
+	"CreateMyAPIToken":                      true,
+	"CreateServiceAccountKey":               true,
+	"ConnectBreakGlassGrant":                true,
+	"CreateMcpConnection":                   true,
+	"OpenInstancePreview":                   true, // 含一次性票据
+	"OpenInstanceIde":                       true, // 含一次性票据
+	"CreateMyModelKey":                      true,
+	"RotateMyModelKey":                      true,
+	"DetectModelGatewayProtocols":           true, // 可能含未保存 api_key
+	"FetchModelGatewayUpstreamModels":       true, // 可能含未保存 api_key
+	"EvaluateModelGatewayPolicies":          true, // 实时策略干跑
+	"FinishModelGatewayProviderPluginOAuth": true, // 含一次性 OAuth code
+	"AddModelGatewayProviderPluginAPIKey":   true, // 含明文 api_key
 }
 
 // 实时连通性/凭据探测操作不复用历史缓存结果（保留 OpenAPI 契约中的可选 Idempotency-Key 头）。
 var transientProbeOperations = map[string]bool{
-	"TestMcpServer":                 true,
-	"ProbeSkillSource":              true,
-	"TestModelProvider":             true,
-	"TestModelGatewayProvider":      true,
-	"TestTenantSSO":                 true,
-	"CheckSandboxDriver":            true,
-	"VerifyTargetSandboxCredential": true,
-	"CheckK8sCredential":            true,
-	"VerifyTargetK8sCredential":     true,
+	"TestMcpServer":                        true,
+	"DiscoverMcpServerOAuth":               true,
+	"AuthorizeMcpServerOAuth":              true,
+	"TestAlertChannel":                     true,
+	"TestTenantOtlpExporter":               true,
+	"StartModelGatewayProviderPluginOAuth": true,
+	"SyncModelGatewayProviderPlugin":       true,
+	"ProbeSkillSource":                     true,
+	"TestModelProvider":                    true,
+	"TestModelGatewayProvider":             true,
+	"TestTenantSSO":                        true,
+	"CheckSandboxDriver":                   true,
+	"VerifyTargetSandboxCredential":        true,
+	"CheckK8sCredential":                   true,
+	"VerifyTargetK8sCredential":            true,
 }
 
 func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *slog.Logger, ops map[string]operation,

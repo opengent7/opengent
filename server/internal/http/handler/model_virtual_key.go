@@ -69,7 +69,10 @@ func (a *API) ListMyModelKeyModels(ctx context.Context, req gen.ListMyModelKeyMo
 	}
 	return gen.ListMyModelKeyModels200JSONResponse{
 		Items: mapSlice(models, func(m service.ModelKeyModel) gen.ModelKeyModel {
-			return gen.ModelKeyModel{Name: optStr(m.Name), Protocol: gen.ModelKeyModelProtocol(m.Protocol), Slug: m.Slug}
+			return gen.ModelKeyModel{
+				Name: optStr(m.Name), Protocol: gen.ModelKeyModelProtocol(m.Protocol),
+				Slug: m.Slug, RouteGroupId: optStr(m.RouteGroupID),
+			}
 		}),
 	}, nil
 }
@@ -101,6 +104,20 @@ func (a *API) RotateMyModelKey(ctx context.Context, req gen.RotateMyModelKeyRequ
 	return gen.RotateMyModelKey200JSONResponse(issuedModelVirtualKeyDTO(k)), nil
 }
 
+func (a *API) UpdateMyModelKey(ctx context.Context, req gen.UpdateMyModelKeyRequestObject) (gen.UpdateMyModelKeyResponseObject, error) {
+	v, err := requireBody(req.Body, func(b *gen.UpdateModelVirtualKeyRequest) (service.ModelVirtualKeyView, error) {
+		return a.ModelVirtualKeys.UpdateMine(ctx, req.Key, service.UpdateModelVirtualKeyInput{
+			Name: b.Name, InstanceID: b.InstanceId, RouteGroupIDs: b.RouteGroupIds, ModelPatterns: b.ModelPatterns,
+			BudgetUSDDaily: b.BudgetUsdDaily, BudgetUSDMonthly: b.BudgetUsdMonthly,
+			BudgetTokensDaily: b.BudgetTokensDaily, MaxConcurrency: b.MaxConcurrency,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateMyModelKey200JSONResponse(modelVirtualKeyDTO(v)), nil
+}
+
 func (a *API) RevokeMyModelKey(ctx context.Context, req gen.RevokeMyModelKeyRequestObject) (gen.RevokeMyModelKeyResponseObject, error) {
 	v, err := a.ModelVirtualKeys.RevokeMine(ctx, req.Key)
 	if err != nil {
@@ -117,6 +134,20 @@ func (a *API) ListModelVirtualKeys(ctx context.Context, req gen.ListModelVirtual
 		return nil, err
 	}
 	return gen.ListModelVirtualKeys200JSONResponse(modelVirtualKeyListDTO(page)), nil
+}
+
+func (a *API) UpdateModelVirtualKey(ctx context.Context, req gen.UpdateModelVirtualKeyRequestObject) (gen.UpdateModelVirtualKeyResponseObject, error) {
+	v, err := requireBody(req.Body, func(b *gen.UpdateModelVirtualKeyRequest) (service.ModelVirtualKeyView, error) {
+		return a.ModelVirtualKeys.UpdateTenant(ctx, req.Key, service.UpdateModelVirtualKeyInput{
+			Name: b.Name, InstanceID: b.InstanceId, RouteGroupIDs: b.RouteGroupIds, ModelPatterns: b.ModelPatterns,
+			BudgetUSDDaily: b.BudgetUsdDaily, BudgetUSDMonthly: b.BudgetUsdMonthly,
+			BudgetTokensDaily: b.BudgetTokensDaily, MaxConcurrency: b.MaxConcurrency,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateModelVirtualKey200JSONResponse(modelVirtualKeyDTO(v)), nil
 }
 
 func (a *API) RevokeModelVirtualKey(ctx context.Context, req gen.RevokeModelVirtualKeyRequestObject) (gen.RevokeModelVirtualKeyResponseObject, error) {

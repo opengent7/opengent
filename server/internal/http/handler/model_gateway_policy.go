@@ -221,6 +221,7 @@ func policyConditionsIn(in gen.ModelGatewayPolicyConditions) domain.ModelGateway
 		Stream: in.Stream, RequestBytesGT: in.RequestBytesGt, HasTools: in.HasTools, HasImages: in.HasImages,
 		MinMessageChars: in.MinMessageChars, MaxMessageChars: in.MaxMessageChars,
 		ProjectIDs: slices.Clone(deref(in.ProjectIds)), RouteGroupIDs: slices.Clone(deref(in.RouteGroupIds)), ModelSlugs: slices.Clone(deref(in.ModelSlugs)),
+		PromptRegexes: slices.Clone(deref(in.PromptRegexes)),
 	}
 	if in.CallerKinds != nil {
 		out.CallerKinds = strs(*in.CallerKinds)
@@ -239,9 +240,17 @@ func policyActionsIn(in gen.ModelGatewayPolicyActions) (domain.ModelGatewayPolic
 		return domain.ModelGatewayPolicyActions{}, errs.New(errs.CodeInvalidArgument, "actions.set_reasoning_effort must be none, low, medium, high, xhigh or max").
 			WithDetails(map[string]any{"field": "actions.set_reasoning_effort"})
 	}
+	var sysPrompt *domain.PolicySystemPromptAction
+	if in.InjectSystemPrompt != nil {
+		sysPrompt = &domain.PolicySystemPromptAction{
+			Mode:    string(in.InjectSystemPrompt.Mode),
+			Content: in.InjectSystemPrompt.Content,
+		}
+	}
 	return domain.ModelGatewayPolicyActions{
 		Deny: deref(in.Deny), CapMaxTokens: in.CapMaxTokens, SetReasoningEffort: enumStr(in.SetReasoningEffort),
 		RequirePIIRedaction: deref(in.RequirePiiRedaction), PreferProviderIDs: slices.Clone(deref(in.PreferProviderIds)),
+		InjectSystemPrompt: sysPrompt,
 	}, nil
 }
 
@@ -254,6 +263,7 @@ func policyConditionsDTO(c domain.ModelGatewayPolicyConditions) gen.ModelGateway
 		RouteGroupIds: optSliceClone(c.RouteGroupIDs),
 		ModelSlugs:    optSliceClone(c.ModelSlugs),
 		Protocols:     optTyped[gen.ModelGatewayPolicyProtocol](c.Protocols),
+		PromptRegexes: optSliceClone(c.PromptRegexes),
 	}
 	if c.TimeWindowUTC != nil {
 		out.TimeWindowUtc = &gen.ModelGatewayPolicyTimeWindowUTC{StartHour: c.TimeWindowUTC.StartHour, EndHour: c.TimeWindowUTC.EndHour}
@@ -262,11 +272,18 @@ func policyConditionsDTO(c domain.ModelGatewayPolicyConditions) gen.ModelGateway
 }
 
 func policyActionsDTO(a domain.ModelGatewayPolicyActions) gen.ModelGatewayPolicyActions {
-	return gen.ModelGatewayPolicyActions{
+	out := gen.ModelGatewayPolicyActions{
 		CapMaxTokens: a.CapMaxTokens, Deny: optBool(a.Deny),
 		SetReasoningEffort: optEnum[gen.ModelGatewayPolicyEffort](a.SetReasoningEffort),
 		PreferProviderIds:  optSliceClone(a.PreferProviderIDs), RequirePiiRedaction: optBool(a.RequirePIIRedaction),
 	}
+	if a.InjectSystemPrompt != nil {
+		out.InjectSystemPrompt = &gen.ModelGatewayPolicySystemPrompt{
+			Mode:    gen.ModelGatewayPolicySystemPromptMode(a.InjectSystemPrompt.Mode),
+			Content: a.InjectSystemPrompt.Content,
+		}
+	}
+	return out
 }
 
 func modelGatewayPolicyDTO(p *domain.ModelGatewayPolicy) gen.ModelGatewayPolicy {

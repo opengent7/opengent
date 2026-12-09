@@ -64,6 +64,11 @@ func (a *API) LookupModelGatewayCatalogMetadata(ctx context.Context, req gen.Loo
 		ModelId:       optStr(meta.ModelID),
 		DisplayName:   optStr(meta.DisplayName),
 		ContextTokens: meta.ContextTokens,
+		OutputTokens:  meta.OutputTokens,
+		Reasoning:     meta.Reasoning,
+		ToolCall:      meta.ToolCall,
+		Vision:        meta.Vision,
+		Family:        optStr(meta.Family),
 	}
 	if p := meta.Price; p != nil {
 		out.Price = &gen.ModelPrice{
@@ -84,7 +89,8 @@ func (a *API) ListModelGatewayPresets(ctx context.Context, _ gen.ListModelGatewa
 			return gen.ModelGatewayPreset{
 				Id: p.ID, Name: p.Name, ShortName: optStr(p.ShortName),
 				Category: gen.ModelGatewayPresetCategory(p.Category), UpstreamProvider: gen.ModelGatewayPresetUpstreamProvider(p.UpstreamProvider),
-				BaseApi: gen.ModelGatewayPresetBaseApi(p.BaseAPI), ChatBaseUrl: optStr(p.ChatBaseURL),
+				UpstreamConfig: upstreamConfigDTO(p.UpstreamConfig),
+				BaseApi:        gen.ModelGatewayPresetBaseApi(p.BaseAPI), ChatBaseUrl: optStr(p.ChatBaseURL),
 				ResponsesBaseUrl: optStr(p.ResponsesBaseURL), AnthropicBaseUrl: optStr(p.AnthropicBaseURL),
 				ModelsUrl: optStr(p.ModelsURL), FetchModels: p.FetchModels, Note: optStr(p.Note),
 				WebsiteUrl: optStr(p.WebsiteURL), KeysUrl: optStr(p.KeysURL),
@@ -137,7 +143,8 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 		}
 		return a.ModelGateway.CreateProvider(ctx, service.GatewayProviderInput{
 			PluginKey: string(b.PluginKey), Conversion: strPtr(b.Conversion), UpstreamProvider: enumStr(b.UpstreamProvider), Name: &b.Name,
-			UpstreamBaseURL: b.UpstreamBaseUrl, BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl,
+			UpstreamBaseURL: b.UpstreamBaseUrl, UpstreamConfig: upstreamConfigFromDTO(b.UpstreamConfig),
+			BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl,
 			ResponsesBaseURL: b.ResponsesBaseUrl, AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl,
 			AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels, Accounts: accounts, Models: models,
 			BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
@@ -169,7 +176,8 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 	p, err := requireBody(req.Body, func(b *gen.UpdateModelGatewayProviderRequest) (*service.GatewayProvider, error) {
 		return a.ModelGateway.UpdateProvider(ctx, req.Provider, service.GatewayProviderInput{
 			Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl,
-			BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl, ResponsesBaseURL: b.ResponsesBaseUrl,
+			UpstreamConfig: upstreamConfigFromDTO(b.UpstreamConfig),
+			BaseAPI:        strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl, ResponsesBaseURL: b.ResponsesBaseUrl,
 			AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl, AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels,
 			BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
 			InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
@@ -357,6 +365,12 @@ func modelSyncDTO(v *service.ModelSyncView) gen.ModelGatewayModelSync {
 		})
 		out.DisabledEntries = &entries
 	}
+	if len(v.Reappeared) > 0 {
+		entries := mapSlice(v.Reappeared, func(d service.SyncDisabledEntry) gen.ModelGatewaySyncDisabledEntry {
+			return gen.ModelGatewaySyncDisabledEntry{Id: d.ID, BackendModel: d.BackendModel, ModelSlug: d.ModelSlug}
+		})
+		out.ReappearedEntries = &entries
+	}
 	return out
 }
 
@@ -463,7 +477,7 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 	return gen.ModelGatewayProvider{
 		Id: p.ID, PluginKey: gen.ModelGatewayProviderPluginKey(p.PluginKey), ProviderKind: gen.ModelGatewayProviderProviderKind(p.ProviderKind),
 		PluginVersion: p.PluginVersion, Name: p.Name, Conversion: gen.ModelGatewayProviderConversion(p.Conversion), UpstreamProvider: gen.ModelGatewayProviderUpstreamProvider(p.UpstreamProvider),
-		UpstreamBaseUrl: p.UpstreamBaseURL, BaseApi: ptr(gen.ModelGatewayProviderBaseApi(p.BaseAPI)),
+		UpstreamBaseUrl: p.UpstreamBaseURL, UpstreamConfig: upstreamConfigDTO(p.UpstreamConfig), BaseApi: ptr(gen.ModelGatewayProviderBaseApi(p.BaseAPI)),
 		ChatBaseUrl: optStr(p.ChatBaseURL), ResponsesBaseUrl: optStr(p.ResponsesBaseURL),
 		AnthropicBaseUrl: optStr(p.AnthropicBaseURL), ModelsUrl: optStr(p.ModelsURL),
 		AuthHeader: ptr(gen.ModelGatewayProviderAuthHeader(p.AuthHeader)), FetchModels: ptr(p.FetchModels),
@@ -489,6 +503,61 @@ func probeResult(r string) gen.ModelGatewayManagementProbeResult {
 		return gen.ModelGatewayManagementProbeResultInternal
 	}
 	return v
+}
+
+func upstreamConfigFromDTO(in *gen.ModelGatewayUpstreamConfig) *domain.UpstreamCloudConfig {
+	if in == nil {
+		return nil
+	}
+	var pluginOpts map[string]bool
+	if in.PluginOptions != nil {
+		pluginOpts = make(map[string]bool, len(*in.PluginOptions))
+		for k, v := range *in.PluginOptions {
+			pluginOpts[k] = v
+		}
+	}
+	return &domain.UpstreamCloudConfig{
+		AWSRegion:        deref(in.AwsRegion),
+		AWSAuthMode:      enumStr(in.AwsAuthMode),
+		GCPProjectID:     deref(in.GcpProjectId),
+		GCPLocation:      deref(in.GcpLocation),
+		GCPPublisher:     enumStr(in.GcpPublisher),
+		AzureAPIVersion:  deref(in.AzureApiVersion),
+		AzureDeployment:  deref(in.AzureDeployment),
+		PluginID:         deref(in.PluginId),
+		PluginSpec:       deref(in.PluginSpec),
+		PluginProviderID: deref(in.PluginProviderId),
+		PluginNPM:        deref(in.PluginNpm),
+		PluginOptions:    pluginOpts,
+	}
+}
+
+func upstreamConfigDTO(c domain.UpstreamCloudConfig) *gen.ModelGatewayUpstreamConfig {
+	if c.IsEmpty() {
+		return nil
+	}
+	var pluginOpts *map[string]bool
+	if len(c.PluginOptions) > 0 {
+		cp := make(map[string]bool, len(c.PluginOptions))
+		for k, v := range c.PluginOptions {
+			cp[k] = v
+		}
+		pluginOpts = &cp
+	}
+	return &gen.ModelGatewayUpstreamConfig{
+		AwsRegion:        optStr(c.AWSRegion),
+		AwsAuthMode:      optEnum[gen.ModelGatewayUpstreamConfigAwsAuthMode](c.AWSAuthMode),
+		GcpProjectId:     optStr(c.GCPProjectID),
+		GcpLocation:      optStr(c.GCPLocation),
+		GcpPublisher:     optEnum[gen.ModelGatewayUpstreamConfigGcpPublisher](c.GCPPublisher),
+		AzureApiVersion:  optStr(c.AzureAPIVersion),
+		AzureDeployment:  optStr(c.AzureDeployment),
+		PluginId:         optStr(c.PluginID),
+		PluginSpec:       optStr(c.PluginSpec),
+		PluginProviderId: optStr(c.PluginProviderID),
+		PluginNpm:        optStr(c.PluginNPM),
+		PluginOptions:    pluginOpts,
+	}
 }
 
 func (a *API) CheckModelGatewayProviderManagement(ctx context.Context, req gen.CheckModelGatewayProviderManagementRequestObject) (gen.CheckModelGatewayProviderManagementResponseObject, error) {

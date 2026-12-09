@@ -154,6 +154,7 @@ type API struct {
 	ModelGateway         ModelGatewayService
 	ModelRouteGroups     *service.ModelRouteGroupService
 	ModelGatewayPlugins  *service.ModelGatewayPluginService
+	ProviderPlugins      *service.ModelGatewayProviderPluginService
 	ModelGatewayPolicies *service.ModelGatewayPolicyService
 	ModelVirtualKeys     *service.ModelVirtualKeyService
 	Secrets              *service.SecretService
@@ -163,6 +164,8 @@ type API struct {
 	Registry             *service.RegistryService
 	Usage                *service.UsageService
 	LLMUsage             *service.LLMUsageService
+	Alerts               *service.AlertService
+	OTLPExporters        *service.OTLPExporterService
 	SystemStatus         *service.SystemStatusService
 	PublicURL            string
 	Clock                interface{ Now() time.Time }

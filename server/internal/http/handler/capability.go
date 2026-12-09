@@ -10,6 +10,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/capability/magpiemarket"
+	"github.com/opengent7/opengent/server/internal/capability/skillscan"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -54,12 +55,40 @@ func packageSourceDTO(s service.PackageSourceView) gen.PackageSource {
 	}
 }
 
+func skillScanReportDTO(r *skillscan.Report) *gen.SkillScanReport {
+	if r == nil {
+		return nil
+	}
+	findings := make([]gen.SkillScanFinding, 0, len(r.Findings))
+	for _, f := range r.Findings {
+		findings = append(findings, gen.SkillScanFinding{
+			RuleId:   f.RuleID,
+			Severity: gen.SkillScanFindingSeverity(f.Severity),
+			Category: gen.SkillScanFindingCategory(f.Category),
+			Path:     f.Path,
+			Line:     optPos(f.Line),
+			Message:  f.Message,
+		})
+	}
+	return &gen.SkillScanReport{
+		Status:   gen.SkillScanStatus(r.Status),
+		Score:    r.Score,
+		Findings: findings,
+	}
+}
+
 func skillDTO(v service.SkillView) gen.Skill {
-	return gen.Skill{
+	out := gen.Skill{
 		Id: v.ID, Scope: gen.SkillScope(v.Scope), ProjectId: optStr(v.ProjectID), Name: v.Name, Description: v.Description,
 		ApplicableAgents: typed[gen.AgentKind](v.ApplicableAgents), Status: gen.SkillStatus(v.Status), Mode: gen.SkillMode(v.Mode),
-		CurrentVersion: int(v.CurrentVersion), CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+		CurrentVersion: int(v.CurrentVersion), ScanStatus: optEnum[gen.SkillScanStatus](v.ScanStatus),
+		CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
+	if v.ScanStatus != "" {
+		c := v.ScanFindingsCount
+		out.ScanFindingsCount = &c
+	}
+	return out
 }
 
 func (a *API) ListSkills(ctx context.Context, req gen.ListSkillsRequestObject) (gen.ListSkillsResponseObject, error) {
@@ -271,6 +300,8 @@ func (a *API) ProbeSkillSource(ctx context.Context, req gen.ProbeSkillSourceRequ
 				Description:      c.Description,
 				FrontmatterError: optStr(c.FrontmatterError),
 				InstalledId:      optStr(c.InstalledID),
+				ScanStatus:       optEnum[gen.SkillScanStatus](c.ScanStatus),
+				ScanReport:       skillScanReportDTO(c.ScanReport),
 			}
 			if c.Conflict {
 				v := true
@@ -434,7 +465,8 @@ func (a *API) DeleteSkill(ctx context.Context, req gen.DeleteSkillRequestObject)
 func skillVersionDTO(v service.SkillVersionView) gen.SkillVersion {
 	return gen.SkillVersion{
 		Id: v.ID, Version: int(v.Version), Sha256: v.Sha256, SizeBytes: v.SizeBytes, Source: packageSourceDTO(v.Source),
-		GitCommit: v.GitCommit, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt,
+		GitCommit: v.GitCommit, ScanStatus: optEnum[gen.SkillScanStatus](v.ScanStatus), ScanReport: skillScanReportDTO(v.ScanReport),
+		CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt,
 	}
 }
 
