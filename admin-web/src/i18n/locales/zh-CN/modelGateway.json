@@ -644,6 +644,10 @@
   "errors": {
     "providerSave": {
       "CONFLICT": "名称已被占用；或该连接正被路由组引用，不能修改地址或隔离范围（请新建连接）。",
+      "CONFLICT_NAME": "该名称已被占用，请更换一个名称。",
+      "CONFLICT_BACKEND": "该连接正被路由组引用，不能修改上游地址或隔离范围（如需指向新后端，请新建连接）。",
+      "CONFLICT_INFERENCE_KEY": "修改推理地址时必须同时提供新的推理凭据。",
+      "CONFLICT_MANAGEMENT_KEY": "修改管理地址时必须同时提供新的管理凭据。",
       "INVALID_ARGUMENT": "输入不符合要求。地址不能指向回环、链路本地或云元数据地址；管理地址与管理凭据要同时提供。",
       "UNAVAILABLE": "平台未配置密钥主密钥，暂时不能保存凭据。",
       "MODEL_GATEWAY_PLUGIN_DISABLED": "该插件没有在本租户启用。请先在“模型网关插件”中启用，再新建或修改它的连接。",

@@ -1440,12 +1440,33 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 	return s.probeAfterSave(ctx, out)
 }
 
-// 逐协议比对 scheme/host/port/path 及目录与外部范围；仅允许同源同前缀新增原本缺失的兄弟协议。
+func sameNativeWireEndpoint(oldEff, newEff domain.ResolvedProviderURL, proto string) bool {
+	if oldEff.Raw == "" && newEff.Raw == "" {
+		return true
+	}
+	if oldEff.Raw == "" || newEff.Raw == "" {
+		return false
+	}
+	oldScheme, oldHost, oldPath, oldOK := domain.EffectiveWireEndpointURL(oldEff.Raw, proto, oldEff.PathStyle)
+	newScheme, newHost, newPath, newOK := domain.EffectiveWireEndpointURL(newEff.Raw, proto, newEff.PathStyle)
+	return oldOK && newOK && oldScheme == newScheme && oldHost == newHost && oldPath == newPath
+}
+
+// 逐协议比对 scheme/host/port/path 及目录与外部范围；允许同源同前缀新增原本缺失的兄弟协议，
+// 以及将旧式单地址（upstream_base_url）无损迁移为等效的按协议地址（最终推理与目录端点完全不变）。
 func providerBackendChanged(cur sqlc.ModelGatewayProvider, spec domain.GatewayProviderSpec) bool {
 	if spec.InferenceBaseURL != cur.InferenceBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef {
 		return true
 	}
 	curSet := savedProviderURLSet(cur)
+	newSet := domain.SavedProviderURLSet{
+		UpstreamProvider: spec.UpstreamProvider,
+		UpstreamBaseURL:  spec.UpstreamBaseURL,
+		ChatBaseURL:      spec.ChatBaseURL,
+		ResponsesBaseURL: spec.ResponsesBaseURL,
+		AnthropicBaseURL: spec.AnthropicBaseURL,
+		ModelsURL:        spec.ModelsURL,
+	}
 	primary, hasSinglePrimary := curSet.PrimaryConfiguredURL()
 	allowSameOriginAddition := func(oldVal, newVal string) bool {
 		if oldVal != "" || newVal == "" {
@@ -1453,32 +1474,34 @@ func providerBackendChanged(cur sqlc.ModelGatewayProvider, spec domain.GatewayPr
 		}
 		return hasSinglePrimary && domain.SameOriginAndPrefix(newVal, primary)
 	}
+	isLegacyToPerProtocolMigration := cur.UpstreamBaseUrl != "" &&
+		cur.ChatBaseUrl == "" && cur.ResponsesBaseUrl == "" && cur.AnthropicBaseUrl == "" &&
+		spec.HasProtocolBaseURLs()
+
 	for _, proto := range []string{domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic} {
 		oldEff, _ := domain.ResolveNativeProviderURL(cur.UpstreamProvider, cur.UpstreamBaseUrl, cur.ChatBaseUrl, cur.ResponsesBaseUrl, cur.AnthropicBaseUrl, proto)
 		newEff, _ := domain.ResolveNativeProviderURL(spec.UpstreamProvider, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, proto)
-		if oldEff.Raw != newEff.Raw || (oldEff.Raw != "" && oldEff.PathStyle != newEff.PathStyle) {
-			if !allowSameOriginAddition(oldEff.Raw, newEff.Raw) {
-				return true
-			}
+		if sameNativeWireEndpoint(oldEff, newEff, proto) {
+			continue
 		}
+		if allowSameOriginAddition(oldEff.Raw, newEff.Raw) {
+			continue
+		}
+		// 从旧式单地址迁移到按协议地址时，仅禁用未勾选/不支持的协议（newEff 为空）不会将凭据发往新目标。
+		if isLegacyToPerProtocolMigration && newEff.Raw == "" {
+			continue
+		}
+		return true
 	}
 	// models_url 携带鉴权凭据，须按规范化有效目录端点比对，避免改址泄露或等价清空误删账户。
-	if spec.ModelsURL != cur.ModelsUrl {
-		newSet := domain.SavedProviderURLSet{
-			UpstreamProvider: spec.UpstreamProvider,
-			UpstreamBaseURL:  spec.UpstreamBaseURL,
-			ChatBaseURL:      spec.ChatBaseURL,
-			ResponsesBaseURL: spec.ResponsesBaseURL,
-			AnthropicBaseURL: spec.AnthropicBaseURL,
-			ModelsURL:        spec.ModelsURL,
-		}
+	if spec.ModelsURL != cur.ModelsUrl || isLegacyToPerProtocolMigration {
 		oldScheme, oldHost, oldPath, oldOK := domain.EffectiveProviderCatalogURL(curSet, cur.BaseApi)
 		newScheme, newHost, newPath, newOK := domain.EffectiveProviderCatalogURL(newSet, spec.BaseAPI)
 		if !oldOK || !newOK || oldScheme != newScheme || oldHost != newHost || oldPath != newPath {
 			return true
 		}
 	}
-	if spec.UpstreamBaseURL != cur.UpstreamBaseUrl && !allowSameOriginAddition(cur.UpstreamBaseUrl, spec.UpstreamBaseURL) {
+	if spec.UpstreamBaseURL != cur.UpstreamBaseUrl && !isLegacyToPerProtocolMigration && !allowSameOriginAddition(cur.UpstreamBaseUrl, spec.UpstreamBaseURL) {
 		return true
 	}
 	return false

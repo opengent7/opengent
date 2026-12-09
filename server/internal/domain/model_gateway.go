@@ -364,6 +364,42 @@ func DefaultCatalogProtocol(baseAPI, upstreamProvider, chatBase, responsesBase, 
 	}
 }
 
+// 精确对齐 native.joinEndpoint/joinUnder，返回某协议最终发往上游的规范化推理端点（scheme、hostKey、path）。
+func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey, endpointPath string, ok bool) {
+	var rest string
+	switch proto {
+	case GatewayProtocolChat:
+		rest = "v1/chat/completions"
+	case GatewayProtocolResponses:
+		rest = "v1/responses"
+	case GatewayProtocolAnthropic:
+		rest = "v1/messages"
+	default:
+		return "", "", "", false
+	}
+	u, err := url.Parse(strings.TrimSpace(baseRaw))
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", "", "", false
+	}
+	wirePath, pok := canonicalWirePath(u)
+	if !pok {
+		return "", "", "", false
+	}
+	hk := BackendHostKey(baseRaw)
+	if hk == "" {
+		return "", "", "", false
+	}
+	prefix := strings.TrimRight(wirePath, "/")
+	if pathStyle == GatewayPathStyleVersioned && (proto == GatewayProtocolChat || proto == GatewayProtocolResponses) {
+		if prefix != "" {
+			rest = strings.TrimPrefix(rest, "v1/")
+		}
+	} else if strings.HasSuffix(prefix, "/v1") {
+		prefix = strings.TrimSuffix(prefix, "/v1")
+	}
+	return strings.ToLower(u.Scheme), hk, prefix + "/" + rest, true
+}
+
 // 精确对齐 native.joinEndpoint/joinUnder，不剥离 /v1、/v1beta，防止放宽目录端点路径。
 func EffectiveCatalogURL(baseRaw, proto, pathStyle string) (scheme, hostKey, catalogPath string, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(baseRaw))

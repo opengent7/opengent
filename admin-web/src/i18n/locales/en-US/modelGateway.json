@@ -644,6 +644,10 @@
   "errors": {
     "providerSave": {
       "CONFLICT": "The name is taken, or the connection is referenced by a route group and its URL or isolation scope cannot change (create a new connection instead).",
+      "CONFLICT_NAME": "This name is already taken. Choose another name.",
+      "CONFLICT_BACKEND": "This connection is referenced by a route group, so its upstream URL or isolation scope cannot change (create a new connection instead).",
+      "CONFLICT_INFERENCE_KEY": "Changing the inference URL requires providing a new inference credential.",
+      "CONFLICT_MANAGEMENT_KEY": "Changing the management URL requires providing a new management credential.",
       "INVALID_ARGUMENT": "Invalid input. Loopback, link-local and cloud metadata addresses are not allowed; provide the management URL and credential together.",
       "UNAVAILABLE": "The platform has no secret master key configured, so credentials cannot be saved right now.",
       "MODEL_GATEWAY_PLUGIN_DISABLED": "This plugin is not enabled for this tenant. Enable it under Model gateway plugins before creating or changing its connections.",

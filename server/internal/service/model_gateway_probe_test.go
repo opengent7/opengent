@@ -195,6 +195,50 @@ func TestProviderBackendChangedStrictPerProtocolAndModelsURL(t *testing.T) {
 	if providerBackendChanged(unusedLegacyModels, unusedLegacyCleared) {
 		t.Fatal("clearing equivalent models_url with unused legacy upstream_base_url must NOT count as backend change")
 	}
+
+	// Legacy single-URL provider migrated via protocol detection to equivalent per-protocol URLs on the exact same backend.
+	legacyRelay := sqlc.ModelGatewayProvider{
+		PluginKey:        domain.GatewayPluginOpenGent,
+		ProviderKind:     domain.GatewayKindNative,
+		UpstreamProvider: domain.UpstreamOpenAI,
+		UpstreamBaseUrl:  "https://modelflare.dev",
+	}
+	legacyToPerProtoAll := domain.GatewayProviderSpec{
+		PluginKey:        domain.GatewayPluginOpenGent,
+		UpstreamProvider: domain.UpstreamOpenAI,
+		ChatBaseURL:      "https://modelflare.dev/v1",
+		ResponsesBaseURL: "https://modelflare.dev/v1",
+		AnthropicBaseURL: "https://modelflare.dev",
+	}
+	if providerBackendChanged(legacyRelay, legacyToPerProtoAll) {
+		t.Fatal("migrating legacy upstream_base_url to identical per-protocol wire endpoints must NOT count as backend change")
+	}
+	legacyToPerProtoPartial := domain.GatewayProviderSpec{
+		PluginKey:        domain.GatewayPluginOpenGent,
+		UpstreamProvider: domain.UpstreamOpenAI,
+		ChatBaseURL:      "https://modelflare.dev/v1",
+		ResponsesBaseURL: "https://modelflare.dev/v1",
+	}
+	if providerBackendChanged(legacyRelay, legacyToPerProtoPartial) {
+		t.Fatal("migrating legacy upstream_base_url to a subset of identical per-protocol wire endpoints must NOT count as backend change")
+	}
+	legacyToDiffPath := legacyToPerProtoAll
+	legacyToDiffPath.ChatBaseURL = "https://modelflare.dev/tenant-b/v1"
+	if !providerBackendChanged(legacyRelay, legacyToDiffPath) {
+		t.Fatal("migrating legacy upstream_base_url to a different path prefix MUST count as backend change")
+	}
+	legacyToDiffHost := legacyToPerProtoAll
+	legacyToDiffHost.AnthropicBaseURL = "https://evil.example"
+	if !providerBackendChanged(legacyRelay, legacyToDiffHost) {
+		t.Fatal("migrating legacy upstream_base_url to a different host MUST count as backend change")
+	}
+	legacyClearedToOfficial := domain.GatewayProviderSpec{
+		PluginKey:        domain.GatewayPluginOpenGent,
+		UpstreamProvider: domain.UpstreamOpenAI,
+	}
+	if !providerBackendChanged(legacyRelay, legacyClearedToOfficial) {
+		t.Fatal("clearing legacy upstream_base_url back to official upstream host MUST count as backend change")
+	}
 }
 
 func TestMemberSurfaceSignatureDetectsProviderSwapAndEnabledToggle(t *testing.T) {
