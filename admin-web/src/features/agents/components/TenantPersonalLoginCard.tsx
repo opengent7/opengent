@@ -270,7 +270,7 @@ export function TenantPersonalLoginForm({
                           </Badge>
                         </FieldLabel>
                         {domains.length > 0 ? (
-                          <FieldDescription className="font-mono break-all">
+                          <FieldDescription className="font-mono break-words">
                             {t("agents:personalLogin.egressDomains", {
                               domains: domains.join(", "),
                             })}

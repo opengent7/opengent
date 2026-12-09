@@ -9,6 +9,7 @@ import { HelpTip } from "~/components/HelpTip";
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   platformKeys,
@@ -119,13 +120,17 @@ export function RuntimeVerificationSettingsCard({
         </Field>
         <Field>
           <FieldLabel>{t("platform:verification.project")}</FieldLabel>
-          <OptionSelect
-            label={t("platform:verification.project")}
-            value={value.project_id || undefined}
-            disabled={!value.tenant_id || projects.isPending}
-            options={activeProjects.map((x) => ({ value: x.id, label: x.name }))}
-            onChange={(project_id) => setValue({ ...value, project_id })}
-          />
+          {value.tenant_id && projects.isPending ? (
+            <Skeleton className="h-9 w-full" aria-label={t("platform:verification.project")} />
+          ) : (
+            <OptionSelect
+              label={t("platform:verification.project")}
+              value={value.project_id || undefined}
+              disabled={!value.tenant_id}
+              options={activeProjects.map((x) => ({ value: x.id, label: x.name }))}
+              onChange={(project_id) => setValue({ ...value, project_id })}
+            />
+          )}
         </Field>
         <Field>
           <div className="flex items-center gap-1.5">

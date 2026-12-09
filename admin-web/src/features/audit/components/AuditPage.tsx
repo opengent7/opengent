@@ -384,8 +384,13 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
               <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 px-4 text-xs">
                 <dt className="text-muted-foreground">{t("audit:fields.actor")}</dt>
                 <dd>
-                  {actorName(open)}{" "}
-                  <span className="font-mono text-muted-foreground">{open.actor_id}</span>
+                  {actorName(open)}
+                  {actorName(open) !== open.actor_id ? (
+                    <>
+                      {" "}
+                      <span className="font-mono text-muted-foreground">{open.actor_id}</span>
+                    </>
+                  ) : null}
                 </dd>
                 <dt className="text-muted-foreground">{t("audit:fields.role")}</dt>
                 <dd>{open.actor_role ? roleLabel(open.actor_role) : "—"}</dd>

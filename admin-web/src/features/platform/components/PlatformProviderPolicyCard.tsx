@@ -198,7 +198,7 @@ export function PlatformProviderPolicyForm({
                             {def.driver}
                           </Badge>
                         </FieldLabel>
-                        <FieldDescription className="font-mono break-all">
+                        <FieldDescription className="font-mono break-words">
                           {domains.length > 0
                             ? t("platform:providerPolicy.egressDomains", {
                                 domains: domains.join(", "),
