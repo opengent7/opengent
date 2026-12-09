@@ -2,12 +2,16 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   BlocksIcon,
+  BotIcon,
   BoxIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   CircleCheckIcon,
+  ContainerIcon,
   CpuIcon,
   GaugeIcon,
   type LucideIcon,
+  NetworkIcon,
   ServerIcon,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -17,6 +21,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import {
   Card,
   CardAction,
@@ -33,19 +38,24 @@ import {
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { isTenantAdmin } from "~/features/access/permissions";
 import { useCan } from "~/features/access/useCan";
 import { mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
 import { egressPendingCountQuery, tenantQuotaQuery } from "~/features/config/api";
+import { customImagesQuery } from "~/features/custom-images/api";
 import { dashboardAlerts, targetUtilization } from "~/features/dashboard/alerts";
 import {
   dashboardInstanceStatsQuery,
+  dashboardPendingProviderRequestsCountQuery,
   dashboardSystemStatusQuery,
   dashboardUsageQuery,
+  PENDING_COUNT_STALE_MS,
   type TrendDays,
 } from "~/features/dashboard/api";
 import { DashboardFeeds } from "~/features/dashboard/components/DashboardFeeds";
 import { TenantSetupChecklist } from "~/features/dashboard/components/TenantSetupChecklist";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
+import { useCurrentAccess } from "~/features/shell/context";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
@@ -73,8 +83,13 @@ const TREND_DAYS: readonly TrendDays[] = [7, 30];
 export function DashboardPage({ tenant }: DashboardPageProps) {
   const { t, i18n } = useTranslation(["dashboard", "nav"]);
   const [days, setDays] = useState<TrendDays>(7);
+  const access = useCurrentAccess();
   const canCaps = useCan("capabilities.view");
   const canInstances = useCan("instances.view");
+  const canEgress = useCan("config.view");
+  const canProviderRequests = Boolean(access && isTenantAdmin(access));
+  const canImageApprovals = useCan("custom_image.approve");
+  const hasPendingScope = canEgress || canProviderRequests || canImageApprovals;
 
   const targets = useQuery(targetsQuery(tenant));
   const nodes = useAllNodes(tenant, targets.data?.items);
@@ -82,7 +97,21 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const quota = useQuery(tenantQuotaQuery(tenant));
   const { timeZone } = useTimeZoneFormats();
   const usage = useQuery(dashboardUsageQuery(tenant, timeZone, days));
-  const egress = useQuery(egressPendingCountQuery(tenant));
+  const egress = useQuery({
+    ...egressPendingCountQuery(tenant),
+    staleTime: PENDING_COUNT_STALE_MS,
+    enabled: canEgress,
+  });
+  const providerRequests = useQuery({
+    ...dashboardPendingProviderRequestsCountQuery(tenant),
+    enabled: canProviderRequests,
+  });
+  const imageApprovals = useQuery({
+    ...customImagesQuery(tenant),
+    staleTime: PENDING_COUNT_STALE_MS,
+    enabled: canImageApprovals,
+    select: (data) => data.items.reduce((sum, img) => sum + img.pending_revisions, 0),
+  });
   const systemStatus = useQuery(dashboardSystemStatusQuery(tenant));
   const skills = useQuery({ ...skillsQuery(tenant), enabled: canCaps });
   const mcp = useQuery({ ...mcpQuery(tenant), enabled: canCaps });
@@ -122,8 +151,20 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
       ? formatNumber(Math.round(wakeStats.totalMs / wakeStats.succeeded / 100) / 10)
       : "—";
 
-  const alerts =
-    targets.data && instances.data ? dashboardAlerts(nodes.nodes, byState, egress.data ?? 0) : null;
+  const alerts = targets.data && instances.data ? dashboardAlerts(nodes.nodes, byState) : null;
+  const pendingEgressCount = canEgress ? (egress.data ?? 0) : 0;
+  const pendingProviderCount = canProviderRequests ? (providerRequests.data ?? 0) : 0;
+  const pendingImageCount = canImageApprovals ? (imageApprovals.data ?? 0) : 0;
+  const totalPending = pendingEgressCount + pendingProviderCount + pendingImageCount;
+  const pendingLoading =
+    (canEgress && egress.isPending) ||
+    (canProviderRequests && providerRequests.isPending) ||
+    (canImageApprovals && imageApprovals.isPending);
+  const pendingError =
+    (canEgress ? egress.error : null) ??
+    (canProviderRequests ? providerRequests.error : null) ??
+    (canImageApprovals ? imageApprovals.error : null) ??
+    null;
   const trend = (usage.data?.items ?? []).map((d) => ({
     day: new Intl.DateTimeFormat(i18n.language, { month: "numeric", day: "numeric" }).format(
       new Date(`${d.date}T00:00:00`),
@@ -167,14 +208,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     other: { label: t("dashboard:stateBreakdown.other"), color: "var(--chart-4)" },
   } satisfies ChartConfig;
 
-  const error =
-    targets.error ??
-    nodes.error ??
-    instances.error ??
-    quota.error ??
-    egress.error ??
-    capsError ??
-    null;
+  const error = targets.error ?? nodes.error ?? instances.error ?? quota.error ?? capsError ?? null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -319,103 +353,206 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
             )}
           </CardContent>
         </Card>
-        <Card>
-          <CardHeader className="border-b">
-            <CardTitle>{t("dashboard:alerts.title")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {alerts === null ? (
-              <Skeleton className="h-40" />
-            ) : alerts.length === 0 ? (
-              <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                <CircleCheckIcon className="size-4 text-success-foreground" />
-                {t("dashboard:alerts.none")}
-              </p>
-            ) : (
-              <ul className="flex flex-col gap-2" aria-label={t("dashboard:alerts.title")}>
-                {alerts.map((a, i) => {
-                  const text = t(`dashboard:alerts.${a.kind}`, { ...a });
-                  const targetMatch =
-                    a.kind === "nodeOffline" || a.kind === "capacity"
-                      ? items.find((x) => x.name === a.target)
-                      : undefined;
-                  const content =
-                    a.kind === "nodeOffline" ? (
-                      targetMatch ? (
+        <div className="flex flex-col gap-5">
+          {hasPendingScope ? (
+            <Card>
+              <CardHeader className="border-b">
+                <CardTitle className="flex items-center justify-between gap-2">
+                  <span>{t("dashboard:pendingActions.title")}</span>
+                  {totalPending > 0 ? (
+                    <Badge
+                      variant="secondary"
+                      className="bg-warning/15 text-warning-foreground tabular-nums"
+                    >
+                      {t("dashboard:pendingActions.totalBadge", {
+                        count: formatNumber(totalPending),
+                      })}
+                    </Badge>
+                  ) : null}
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {pendingLoading && totalPending === 0 ? (
+                  <Skeleton className="h-16" />
+                ) : totalPending === 0 && pendingError ? (
+                  <ErrorAlert error={pendingError} />
+                ) : totalPending === 0 ? (
+                  <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <CircleCheckIcon className="size-4 text-success-foreground" />
+                    {t("dashboard:pendingActions.none")}
+                  </p>
+                ) : (
+                  <ul
+                    className="flex flex-col divide-y"
+                    aria-label={t("dashboard:pendingActions.title")}
+                  >
+                    {pendingEgressCount > 0 ? (
+                      <li className="py-2 first:pt-0 last:pb-0">
                         <Link
-                          to="/t/$tenantSlug/targets/$targetId"
-                          params={{ tenantSlug: tenant, targetId: targetMatch.id }}
+                          to="/t/$tenantSlug/config/egress"
+                          params={{ tenantSlug: tenant }}
+                          search={{ tab: "requests", status: "pending" }}
+                          className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
+                        >
+                          <span className="flex min-w-0 items-center gap-2 font-medium">
+                            <NetworkIcon className="size-4 shrink-0 text-warning-foreground" />
+                            <span className="truncate">{t("dashboard:pendingActions.egress")}</span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
+                            <Badge variant="outline">
+                              {t("dashboard:pendingActions.count", {
+                                count: formatNumber(pendingEgressCount),
+                              })}
+                            </Badge>
+                            <ChevronRightIcon className="size-3.5" />
+                          </span>
+                        </Link>
+                      </li>
+                    ) : null}
+                    {pendingProviderCount > 0 ? (
+                      <li className="py-2 first:pt-0 last:pb-0">
+                        <Link
+                          to="/t/$tenantSlug/agents"
+                          params={{ tenantSlug: tenant }}
+                          search={{ tab: "requests" }}
+                          className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
+                        >
+                          <span className="flex min-w-0 items-center gap-2 font-medium">
+                            <BotIcon className="size-4 shrink-0 text-warning-foreground" />
+                            <span className="truncate">
+                              {t("dashboard:pendingActions.providerRequests")}
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
+                            <Badge variant="outline">
+                              {t("dashboard:pendingActions.count", {
+                                count: formatNumber(pendingProviderCount),
+                              })}
+                            </Badge>
+                            <ChevronRightIcon className="size-3.5" />
+                          </span>
+                        </Link>
+                      </li>
+                    ) : null}
+                    {pendingImageCount > 0 ? (
+                      <li className="py-2 first:pt-0 last:pb-0">
+                        <Link
+                          to="/t/$tenantSlug/config/custom-images"
+                          params={{ tenantSlug: tenant }}
+                          search={{ approval: "pending" }}
+                          className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
+                        >
+                          <span className="flex min-w-0 items-center gap-2 font-medium">
+                            <ContainerIcon className="size-4 shrink-0 text-warning-foreground" />
+                            <span className="truncate">
+                              {t("dashboard:pendingActions.customImages")}
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
+                            <Badge variant="outline">
+                              {t("dashboard:pendingActions.count", {
+                                count: formatNumber(pendingImageCount),
+                              })}
+                            </Badge>
+                            <ChevronRightIcon className="size-3.5" />
+                          </span>
+                        </Link>
+                      </li>
+                    ) : null}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          ) : null}
+          <Card className="flex-1">
+            <CardHeader className="border-b">
+              <CardTitle>{t("dashboard:alerts.title")}</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {alerts === null ? (
+                <Skeleton className="h-40" />
+              ) : alerts.length === 0 ? (
+                <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <CircleCheckIcon className="size-4 text-success-foreground" />
+                  {t("dashboard:alerts.none")}
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-2" aria-label={t("dashboard:alerts.title")}>
+                  {alerts.map((a, i) => {
+                    const text = t(`dashboard:alerts.${a.kind}`, { ...a });
+                    const targetMatch =
+                      a.kind === "nodeOffline" || a.kind === "capacity"
+                        ? items.find((x) => x.name === a.target)
+                        : undefined;
+                    const content =
+                      a.kind === "nodeOffline" ? (
+                        targetMatch ? (
+                          <Link
+                            to="/t/$tenantSlug/targets/$targetId"
+                            params={{ tenantSlug: tenant, targetId: targetMatch.id }}
+                            className="hover:underline"
+                          >
+                            {text}
+                          </Link>
+                        ) : (
+                          <Link
+                            to="/t/$tenantSlug/nodes"
+                            params={{ tenantSlug: tenant }}
+                            className="hover:underline"
+                          >
+                            {text}
+                          </Link>
+                        )
+                      ) : a.kind === "capacity" ? (
+                        targetMatch ? (
+                          <Link
+                            to="/t/$tenantSlug/targets/$targetId"
+                            params={{ tenantSlug: tenant, targetId: targetMatch.id }}
+                            className="hover:underline"
+                          >
+                            {text}
+                          </Link>
+                        ) : (
+                          <Link
+                            to="/t/$tenantSlug/targets"
+                            params={{ tenantSlug: tenant }}
+                            className="hover:underline"
+                          >
+                            {text}
+                          </Link>
+                        )
+                      ) : a.kind === "failedInstances" ? (
+                        <Link
+                          to="/t/$tenantSlug/instances"
+                          params={{ tenantSlug: tenant }}
+                          search={{ state: ["failed", "unavailable"] }}
                           className="hover:underline"
                         >
                           {text}
                         </Link>
                       ) : (
                         <Link
-                          to="/t/$tenantSlug/nodes"
+                          to="/t/$tenantSlug/instances"
                           params={{ tenantSlug: tenant }}
+                          search={{ state: ["delete_pending"] }}
                           className="hover:underline"
                         >
                           {text}
                         </Link>
-                      )
-                    ) : a.kind === "capacity" ? (
-                      targetMatch ? (
-                        <Link
-                          to="/t/$tenantSlug/targets/$targetId"
-                          params={{ tenantSlug: tenant, targetId: targetMatch.id }}
-                          className="hover:underline"
-                        >
-                          {text}
-                        </Link>
-                      ) : (
-                        <Link
-                          to="/t/$tenantSlug/targets"
-                          params={{ tenantSlug: tenant }}
-                          className="hover:underline"
-                        >
-                          {text}
-                        </Link>
-                      )
-                    ) : a.kind === "failedInstances" ? (
-                      <Link
-                        to="/t/$tenantSlug/instances"
-                        params={{ tenantSlug: tenant }}
-                        search={{ state: ["failed", "unavailable"] }}
-                        className="hover:underline"
-                      >
-                        {text}
-                      </Link>
-                    ) : a.kind === "pendingDeletion" ? (
-                      <Link
-                        to="/t/$tenantSlug/instances"
-                        params={{ tenantSlug: tenant }}
-                        search={{ state: ["delete_pending"] }}
-                        className="hover:underline"
-                      >
-                        {text}
-                      </Link>
-                    ) : (
-                      <Link
-                        to="/t/$tenantSlug/config/egress"
-                        params={{ tenantSlug: tenant }}
-                        search={{ tab: "requests" }}
-                        className="hover:underline"
-                      >
-                        {text}
-                      </Link>
+                      );
+                    return (
+                      // oxlint-disable-next-line react/no-array-index-key -- 告警由当前数据计算，没有稳定 ID。
+                      <li key={i} className="flex items-start gap-2 text-xs">
+                        <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
+                        {content}
+                      </li>
                     );
-                  return (
-                    // oxlint-disable-next-line react/no-array-index-key -- 告警由当前数据计算，没有稳定 ID。
-                    <li key={i} className="flex items-start gap-2 text-xs">
-                      <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
-                      {content}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
+                  })}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       </div>
 
       <div className="grid gap-5 @3xl:grid-cols-2 @5xl:grid-cols-3">

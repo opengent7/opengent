@@ -156,7 +156,9 @@ test("auditor opens only model usage and never requests the resource report", as
   await expect(page.getByRole("heading", { name: "审计日志", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "用量", exact: true }).click();
   await expect(page.getByRole("heading", { name: "模型用量", exact: true })).toBeVisible();
-  await expect(page.getByRole("tablist", { name: "用量类型" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "资源用量" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "模型用量" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "请求明细" })).toBeVisible();
   expect(state.usageRequests).toEqual([]);
 });
 

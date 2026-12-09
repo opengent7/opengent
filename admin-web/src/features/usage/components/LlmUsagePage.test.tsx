@@ -164,6 +164,7 @@ it.each(["tenantAdmin", "superAdmin"])("shows the USD estimated cost to %s", asy
   expect(await screen.findByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "估算费用（EUR）" })).toBeNull();
   expect(screen.getByRole("columnheader", { name: "上游尝试数" })).toBeVisible();
+  expect(screen.getAllByRole("tablist")).toHaveLength(1);
   expect(screen.getByRole("tablist", { name: "用量类型" })).toBeVisible();
 });
 
@@ -181,7 +182,11 @@ it.each(["auditor", "projectAdmin"])("shows cost to %s", async (role) => {
 it("shows only model usage to an auditor, without the resource tab", async () => {
   const { getOverview } = setup(ROLES.auditor!, true, { ...SEARCH, view: "resources" });
   expect(await screen.findByRole("heading", { name: "模型用量" })).toBeVisible();
-  expect(screen.queryByRole("tablist", { name: "用量类型" })).toBeNull();
+  expect(screen.getAllByRole("tablist")).toHaveLength(1);
+  expect(screen.queryByRole("tab", { name: "资源用量" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "模型用量" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "请求明细" })).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "后端实际费用" })).toBeNull();
   await waitFor(() => expect(getOverview).toHaveBeenCalled());
 });
 

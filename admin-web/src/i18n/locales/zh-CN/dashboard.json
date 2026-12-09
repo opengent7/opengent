@@ -87,8 +87,16 @@
     "nodeOffline": "{target} 的节点 {node} 离线",
     "capacity": "{target} 容量已用 {percent}%",
     "failedInstances": "{count} 个实例失败或不可用",
-    "pendingDeletion": "{count} 个实例待删除",
-    "pendingEgress": "{count} 个出站申请待审批"
+    "pendingDeletion": "{count} 个实例待删除"
+  },
+  "pendingActions": {
+    "title": "待我处理",
+    "none": "暂无待审批事项",
+    "totalBadge": "{count} 项待处理",
+    "egress": "出站放行申请",
+    "providerRequests": "Provider 接入申请",
+    "customImages": "自定义镜像修订审批",
+    "count": "{count} 项"
   },
   "feeds": {
     "tasks": "最近任务",

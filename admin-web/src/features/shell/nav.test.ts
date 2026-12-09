@@ -164,19 +164,25 @@ describe("merged navigation entries", () => {
     ).toBe(true);
   });
 
-  it("shows section tabs on child list pages only", () => {
+  it("shows section tabs on child list and detail pages", () => {
     const nav = visibleNav(TENANT_NAV, () => true);
     const params = { tenantSlug: "acme" };
     expect(sectionTabs(nav, params, "/t/acme/nodes").map((t) => t.key)).toEqual([
       "targets",
       "nodes",
     ]);
-    expect(sectionTabs(nav, params, "/t/acme/targets/tgt_1")).toEqual([]);
+    expect(sectionTabs(nav, params, "/t/acme/targets/tgt_1").map((t) => t.key)).toEqual([
+      "targets",
+      "nodes",
+    ]);
     expect(sectionTabs(nav, params, "/t/acme/config/custom-images").map((t) => t.key)).toEqual([
       "customImages",
       "instanceClasses",
       "lifecycle",
     ]);
+    expect(
+      sectionTabs(nav, params, "/t/acme/config/custom-images/cim_1").map((t) => t.key),
+    ).toEqual(["customImages", "instanceClasses", "lifecycle"]);
     expect(sectionTabs(nav, params, "/t/acme/users").map((t) => t.key)).toEqual([
       "users",
       "serviceAccounts",
@@ -185,6 +191,7 @@ describe("merged navigation entries", () => {
       "usage",
       "quotas",
     ]);
+    expect(sectionTabs(nav, params, "/t/acme/projects/prj_1")).toEqual([]);
     expect(sectionTabs(PLATFORM_NAV, {}, "/platform/tenants").map((t) => t.key)).toEqual([
       "tenants",
       "signupRequests",
@@ -197,9 +204,19 @@ describe("merged navigation entries", () => {
       "plans",
       "pool",
     ]);
+    expect(sectionTabs(PLATFORM_NAV, {}, "/platform/pool/tgt_1").map((t) => t.key)).toEqual([
+      "plans",
+      "pool",
+    ]);
     expect(
       sectionTabs(visibleNav(TENANT_NAV, modelGatewayOnly), params, "/t/acme/config/route-groups"),
     ).toHaveLength(3);
+    expect(sectionTabs(nav, params, "/t/acme/config/route-groups/rg_1").map((t) => t.key)).toEqual([
+      "modelGateway",
+      "routeGroups",
+      "modelGatewayPolicies",
+      "modelVirtualKeys",
+    ]);
     expect(
       sectionTabs(nav, params, "/t/acme/config/model-gateway-policies").map((t) => t.key),
     ).toEqual(["modelGateway", "routeGroups", "modelGatewayPolicies", "modelVirtualKeys"]);

@@ -94,7 +94,7 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
           </AlertDescription>
         </Alert>
       ) : null}
-      <GatewayConnectPanel endpoints={policy?.endpoints} defaultOpen />
+      <GatewayConnectPanel endpoints={policy?.endpoints} defaultOpen={false} />
       <ModelKeysTable
         showMember
         data={query.data?.items}

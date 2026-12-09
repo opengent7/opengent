@@ -383,9 +383,7 @@ export function sectionTabs<To extends string>(
   const normalized = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
   for (const item of groups.flatMap((g) => g.items)) {
     const children = item.children ?? [];
-    const here = children.some(
-      (c) => c.to.replace("$tenantSlug", params.tenantSlug ?? "") === normalized,
-    );
+    const here = children.some((c) => isNavActive(c.to, params, normalized));
     if (here && children.length > 1) return children;
   }
   return [];

@@ -7,8 +7,7 @@ export type Alert =
   | { kind: "nodeOffline"; target: string; node: string }
   | { kind: "capacity"; target: string; percent: number }
   | { kind: "failedInstances"; count: number }
-  | { kind: "pendingDeletion"; count: number }
-  | { kind: "pendingEgress"; count: number };
+  | { kind: "pendingDeletion"; count: number };
 
 export const CAPACITY_ALERT = 0.85;
 
@@ -34,11 +33,7 @@ export function targetUtilization(
   }));
 }
 
-export function dashboardAlerts(
-  nodes: Node[],
-  instancesByState: InstanceCounts,
-  pendingEgress: number,
-): Alert[] {
+export function dashboardAlerts(nodes: Node[], instancesByState: InstanceCounts): Alert[] {
   const out: Alert[] = [];
   for (const n of nodes) {
     if (n.status === "not_ready")
@@ -54,6 +49,5 @@ export function dashboardAlerts(
   if (failed > 0) out.push({ kind: "failedInstances", count: failed });
   const deleting = count("delete_pending");
   if (deleting > 0) out.push({ kind: "pendingDeletion", count: deleting });
-  if (pendingEgress > 0) out.push({ kind: "pendingEgress", count: pendingEgress });
   return out;
 }

@@ -40,7 +40,7 @@ it("keeps recording backend costs off by default and saves the switch (item 202)
       </Sheet>
     </QueryClientProvider>,
   );
-  const toggle = screen.getByRole("switch", { name: "记录后端实际费用" });
+  const toggle = screen.getByRole("switch", { name: "记录外部后端实际费用" });
   expect(toggle).not.toBeChecked();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.click(toggle);

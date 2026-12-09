@@ -12,6 +12,7 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
@@ -21,6 +22,12 @@ import {
 } from "~/components/ui/sidebar";
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { publicBrandingQuery } from "~/features/auth/api";
+import { egressPendingCountQuery } from "~/features/config/api";
+import { customImagesQuery } from "~/features/custom-images/api";
+import {
+  dashboardPendingProviderRequestsCountQuery,
+  PENDING_COUNT_STALE_MS,
+} from "~/features/dashboard/api";
 import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
 import { isNavItemActive, PLATFORM_NAV, TENANT_NAV, visibleNav } from "~/features/shell/nav";
 import { useShellStore } from "~/features/shell/store";
@@ -117,6 +124,29 @@ function TenantNav({ access }: TenantNavProps) {
   const showManaged = !isTenantAdmin(access) && access.managedProjectIds.length > 0;
   const projects = useQuery({ ...tenantProjectsQuery(access.tenant.slug), enabled: showManaged });
   const managed = (projects.data ?? []).filter((p) => access.managedProjectIds.includes(p.id));
+  const canEgress = can(access, "config.view");
+  const canProviderRequests = isTenantAdmin(access);
+  const canImageApprovals = can(access, "custom_image.approve");
+  const egressPending = useQuery({
+    ...egressPendingCountQuery(access.tenant.slug),
+    staleTime: PENDING_COUNT_STALE_MS,
+    enabled: canEgress,
+  });
+  const providerRequestsPending = useQuery({
+    ...dashboardPendingProviderRequestsCountQuery(access.tenant.slug),
+    enabled: canProviderRequests,
+  });
+  const imageApprovalsPending = useQuery({
+    ...customImagesQuery(access.tenant.slug),
+    staleTime: PENDING_COUNT_STALE_MS,
+    enabled: canImageApprovals,
+    select: (data) => data.items.reduce((sum, img) => sum + img.pending_revisions, 0),
+  });
+  const pendingCounts: Record<string, number> = {
+    egress: canEgress ? (egressPending.data ?? 0) : 0,
+    agents: canProviderRequests ? (providerRequestsPending.data ?? 0) : 0,
+    instanceTemplates: canImageApprovals ? (imageApprovalsPending.data ?? 0) : 0,
+  };
 
   return visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }).map(
     (group) => {
@@ -129,16 +159,23 @@ function TenantNav({ access }: TenantNavProps) {
               {items.map((item) => {
                 const labelKey = item.children?.length === 1 ? item.children[0]!.key : item.key;
                 const label = t(`nav:items.${labelKey}` as never);
+                const badgeCount = pendingCounts[item.key] ?? 0;
                 return (
                   <SidebarMenuItem key={item.key}>
                     <SidebarMenuButton
                       tooltip={label}
                       isActive={isNavItemActive(item, params, pathname)}
+                      className={badgeCount > 0 ? "pr-9" : undefined}
                       render={<Link to={item.to} params={params} />}
                     >
                       <item.icon />
                       <span>{label}</span>
                     </SidebarMenuButton>
+                    {badgeCount > 0 ? (
+                      <SidebarMenuBadge className="top-2.5 right-2 rounded-full bg-warning/15 px-1.5 text-[11px] font-semibold text-warning-foreground">
+                        {badgeCount > 99 ? "99+" : badgeCount}
+                      </SidebarMenuBadge>
+                    ) : null}
                     {item.key === "projects" && showManaged && managed.length > 0 ? (
                       <SidebarMenuSub aria-label={t("shell:sidebar.managedProjects")}>
                         {managed.map((p) => (

@@ -3,7 +3,7 @@
   "description": "Call the tenant's published models through the model gateway from outside instances (local clients, scripts, CI). Usage is attributed to you and the selected project; a key is shown only once when created.",
   "tenantTitle": "Model API keys",
   "tenantDescription": "Model API keys that members and service accounts issued for calls from outside instances. You can revoke them but never see the keys themselves.",
-  "tenantPolicyOff": "Model API keys are currently off for this tenant (Tenant settings → Security policy); all issued keys are rejected.",
+  "tenantPolicyOff": "Model API keys are currently off for this tenant. Enable them in Model gateway settings; all issued keys are rejected.",
   "create": "Create model API key",
   "issueMine": "Issue my key",
   "openKeySettings": "Enable model API keys",
@@ -68,7 +68,7 @@
   },
   "unavailable": {
     "title": "Can't create keys right now",
-    "policy": "Model API keys are off for this tenant. Ask a tenant admin to turn them on in the security policy.",
+    "policy": "Model API keys are off for this tenant. Ask a tenant admin to turn them on in Model gateway settings.",
     "gateway": "This platform doesn't expose the model gateway outside instances. Contact the platform admin."
   },
   "validation": {

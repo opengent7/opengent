@@ -21,7 +21,6 @@ import {
 import { Field, FieldError, FieldGroup, FieldLabel, FieldTitle } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -36,7 +35,6 @@ import { formatCurrency } from "~/features/usage/format";
 import {
   defaultUsageRange,
   LLM_GROUP_BY,
-  LLM_VIEWS,
   type LlmUsageFilters,
   type UsageSearch,
   validUsageRange,
@@ -83,7 +81,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   const { from, to } = filters;
   const groupBy = search.llm_group_by;
   const backendCostsVisible = isTenantAdmin(access);
-  const views = LLM_VIEWS.filter((v) => v !== "backend_costs" || backendCostsVisible);
   const llmView =
     search.llm_view === "backend_costs" && !backendCostsVisible ? "report" : search.llm_view;
   const valid = validUsageRange(from, to);
@@ -260,21 +257,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
         }
       />
       {tabs}
-      <Tabs
-        value={llmView}
-        onValueChange={(value) => {
-          const next = views.find((v) => v === value);
-          if (next) set({ llm_view: next });
-        }}
-      >
-        <TabsList aria-label={t("views.label")}>
-          {views.map((value) => (
-            <TabsTrigger key={value} value={value}>
-              {t(`views.${value}`)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
       <FieldGroup
         className={
           llmView === "report"

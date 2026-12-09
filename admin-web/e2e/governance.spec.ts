@@ -13,7 +13,9 @@ test.describe("dashboard, audit and settings", () => {
     const alerts = page.getByRole("list", { name: "告警" });
     await expect(alerts).toContainText("main 的节点 worker-2 离线");
     await expect(alerts).toContainText("1 个实例失败或不可用");
-    await expect(alerts).toContainText("2 个出站申请待审批");
+    const pending = page.getByRole("list", { name: "待我处理" });
+    await expect(pending).toContainText("出站放行申请");
+    await expect(pending).toContainText("2 项");
     await expect(page.getByText("平台服务", { exact: true })).toBeVisible();
     await expect(page.getByText(/唤醒 · bob-dev/)).toBeVisible();
     await expect(page.getByText(/休眠 · alice-api/)).toHaveCount(0);

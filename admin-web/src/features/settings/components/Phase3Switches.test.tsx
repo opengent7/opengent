@@ -41,14 +41,14 @@ it("keeps Phase 3 model gateway opt-in switches off by default and saves them (D
     </QueryClientProvider>,
   );
 
-  const cont = screen.getByRole("switch", { name: "跨协议流中断有界续写" });
-  const routing = screen.getByRole("switch", { name: "内容路由与决策模型" });
+  const cont = screen.getByRole("switch", { name: "输出中途断流时自动续写（最多 2 次）" });
+  const routing = screen.getByRole("switch", { name: "按内容自动路由（规则与决策模型）" });
 
   expect(cont).not.toBeChecked();
   expect(routing).not.toBeChecked();
   // PII masking toggle is single-sourced under Policies > PII masking (only status summary shown here).
-  expect(screen.queryByRole("switch", { name: "纯内存规则 PII 脱敏回填" })).toBeNull();
-  expect(screen.getByText("纯内存规则 PII 脱敏回填")).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "自动脱敏敏感信息（仅内存处理）" })).toBeNull();
+  expect(screen.getByText("自动脱敏敏感信息（仅内存处理）")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 
   await user.click(cont);
@@ -95,7 +95,7 @@ it("preserves model_gateway_pii_masking on save and guards unsaved changes befor
   expect(onOpenPii).toHaveBeenCalledTimes(1);
 
   // Dirty form asks for confirmation before discarding unsaved changes.
-  await user.click(screen.getByRole("switch", { name: "跨协议流中断有界续写" }));
+  await user.click(screen.getByRole("switch", { name: "输出中途断流时自动续写（最多 2 次）" }));
   await user.click(manageBtn);
   expect(onOpenPii).toHaveBeenCalledTimes(1);
   const dialog = await screen.findByRole("alertdialog");

@@ -4,6 +4,7 @@ import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type TrendDays = 7 | 30;
+export const PENDING_COUNT_STALE_MS = 60_000;
 
 export const dashboardKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "dashboard"] as const,
@@ -13,6 +14,8 @@ export const dashboardKeys = {
   operations: (tenant: string, actorType?: "user" | "system") =>
     [...dashboardKeys.all(tenant), "operations", actorType ?? "all"] as const,
   systemStatus: (tenant: string) => [...dashboardKeys.all(tenant), "system-status"] as const,
+  pendingProviderRequests: (tenant: string) =>
+    [...dashboardKeys.all(tenant), "pending-provider-requests"] as const,
 };
 
 export const dashboardInstanceStatsQuery = (tenant: string) =>
@@ -43,4 +46,15 @@ export const dashboardSystemStatusQuery = (tenant: string) =>
     queryKey: dashboardKeys.systemStatus(tenant),
     queryFn: () => api.system.getStatus(),
     refetchInterval: 30_000,
+  });
+
+export const dashboardPendingProviderRequestsCountQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: dashboardKeys.pendingProviderRequests(tenant),
+    queryFn: () =>
+      api.providers.listRequests({
+        query: { status: "pending", page_size: 1, include_total: true },
+      }),
+    select: (data) => data.total ?? data.items.length,
+    staleTime: PENDING_COUNT_STALE_MS,
   });

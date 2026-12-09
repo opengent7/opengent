@@ -22,7 +22,7 @@
     "instanceClasses": "Instance classes",
     "lifecycle": "Lifecycle policies",
     "quotas": "Plans & quotas",
-    "modelProviders": "Legacy providers & secrets",
+    "modelProviders": "Legacy providers",
     "egress": "Egress policy",
     "audit": "Audit log",
     "settings": "Tenant settings",
@@ -48,8 +48,8 @@
     "platformModelGatewayPlugins": "Model gateway plugins",
     "customImages": "Custom images",
     "imageBuild": "Image builds",
-    "modelVirtualKeys": "Connect & keys",
-    "secrets": "Secrets",
+    "modelVirtualKeys": "Model API keys",
+    "secrets": "Environment secrets",
     "machines": "Machines",
     "models": "Models",
     "instanceTemplates": "Images & templates",
@@ -72,7 +72,7 @@
     "instanceClasses": "Sizes members can choose for instances.",
     "lifecycle": "Idle hibernation, keep-awake and deletion grace.",
     "quotas": "Current plan, self-service switching, and tenant / project / member quotas.",
-    "modelProviders": "Tenant secrets, plus legacy single-connection model providers used only when the model gateway is disabled (at most one per protocol).",
+    "modelProviders": "Legacy single-connection model providers used only when the model gateway is disabled (at most one per protocol).",
     "egress": "Egress allowlist, presets and project requests.",
     "audit": "Activity in this tenant.",
     "settings": "Profile, branding, single sign-on and security policy.",
@@ -96,7 +96,7 @@
     "customImages": "Platform Runtime images extended with system and language packages, files and build commands, built for member instances.",
     "imageBuild": "Limits, architectures and the vulnerability scan floor for custom image builds.",
     "modelVirtualKeys": "Model gateway endpoints, ready-to-copy client snippets and model API keys issued by members and service accounts.",
-    "secrets": "Tenant-level secrets referenced as environment variables or tmpfs files by skills, MCP servers and instances."
+    "secrets": "Tenant-level environment secrets referenced as environment variables or tmpfs files by skills, MCP servers and instances."
   },
   "commandKeywords": {
     "modelGatewayHealth": "health diagnostics cooldown circuit breaker status",

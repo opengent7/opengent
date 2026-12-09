@@ -40,7 +40,7 @@ it("keeps model gateway loop guard off by default and saves the switch (D-122)",
       </Sheet>
     </QueryClientProvider>,
   );
-  const toggle = screen.getByRole("switch", { name: "模型回复死循环检测" });
+  const toggle = screen.getByRole("switch", { name: "自动中断模型复读死循环" });
   expect(toggle).not.toBeChecked();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.click(toggle);

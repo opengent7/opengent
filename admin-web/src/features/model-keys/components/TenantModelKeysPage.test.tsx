@@ -1,6 +1,25 @@
-import { describe, expect, it } from "vite-plus/test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { api } from "~/api/client";
 import { buildCreateModelKeyBody } from "~/features/model-keys/components/CreateModelKeyDialog";
+import { TenantModelKeysPage } from "~/features/model-keys/components/TenantModelKeysPage";
+
+vi.mock("~/features/shell/context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/features/shell/context")>()),
+  useMe: () => ({ user: { id: "usr_1", email: "admin@acme.test", is_super_admin: false } }),
+}));
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("buildCreateModelKeyBody", () => {
   it("preserves all budget and concurrency limit fields when set", () => {
@@ -41,5 +60,57 @@ describe("buildCreateModelKeyBody", () => {
       ttl_days: 7,
       model_patterns: undefined,
     });
+  });
+});
+
+describe("TenantModelKeysPage", () => {
+  it("renders GatewayConnectPanel collapsed by default and expands on click", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelVirtualKeys, "list").mockResolvedValue({
+      items: [],
+      policy: {
+        enabled: true,
+        gateway_available: true,
+        default_ttl_days: 30,
+        max_ttl_days: 90,
+        endpoints: {
+          anthropic: "https://gw.example.com/m/anthropic",
+          responses: "https://gw.example.com/m/responses",
+          chat: "https://gw.example.com/m/chat",
+        },
+      },
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_1",
+      slug: "acme",
+      security_policy: { instance_model_gateway: true },
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRootRoute();
+    const page = createRoute({
+      getParentRoute: () => root,
+      path: "/",
+      component: () => <TenantModelKeysPage tenant="acme" />,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([page]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const panel = await screen.findByTestId("gateway-connect-panel");
+    const toggleBtn = panel.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("https://gw.example.com/m/anthropic")).toBeNull();
+
+    await user.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("https://gw.example.com/m/anthropic")).toBeVisible();
   });
 });

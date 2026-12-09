@@ -87,8 +87,16 @@
     "nodeOffline": "Node {node} of {target} is offline",
     "capacity": "{target} is at {percent}% capacity",
     "failedInstances": "{count, plural, one {# instance has} other {# instances have}} failed or are unavailable",
-    "pendingDeletion": "{count, plural, one {# instance is} other {# instances are}} pending deletion",
-    "pendingEgress": "{count, plural, one {# egress request is} other {# egress requests are}} waiting for approval"
+    "pendingDeletion": "{count, plural, one {# instance is} other {# instances are}} pending deletion"
+  },
+  "pendingActions": {
+    "title": "Pending actions",
+    "none": "No pending approvals",
+    "totalBadge": "{count} pending",
+    "egress": "Egress allowlist requests",
+    "providerRequests": "Provider access requests",
+    "customImages": "Custom image revision approvals",
+    "count": "{count}"
   },
   "feeds": {
     "tasks": "Recent tasks",

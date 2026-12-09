@@ -25,7 +25,7 @@ import {
   validUsageRange,
 } from "~/features/usage/search";
 import { LlmUsagePage } from "~/features/usage/components/LlmUsagePage";
-import { UsageTabs } from "~/features/usage/components/UsageTabs";
+import { type UnifiedUsageTab, UsageTabs } from "~/features/usage/components/UsageTabs";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
@@ -51,11 +51,49 @@ const METRICS = [
 const IMAGE_METRICS = ["imageBuild", "imageStorage"] as const;
 
 export function UsagePage({ access, search, onSearch }: UsagePageProps) {
-  const resources = can(access, "resource_usage.view");
-  const view = resources ? search.view : "llm";
-  const tabs = resources ? (
-    <UsageTabs view={view} onChange={(next) => onSearch({ ...search, view: next })} />
-  ) : null;
+  const canResources = can(access, "resource_usage.view");
+  const canBackendCosts = isTenantAdmin(access);
+  const view = canResources ? search.view : "llm";
+  const llmView =
+    search.llm_view === "backend_costs" && !canBackendCosts ? "report" : search.llm_view;
+  const activeTab: UnifiedUsageTab =
+    view === "resources"
+      ? "resources"
+      : llmView === "requests"
+        ? "llm_requests"
+        : llmView === "backend_costs"
+          ? "llm_backend_costs"
+          : "llm_report";
+
+  const handleSelectTab = (next: UnifiedUsageTab) => {
+    if (next === "resources") {
+      onSearch({ ...search, view: "resources", cursor: undefined });
+      return;
+    }
+    const nextLlmView =
+      next === "llm_requests"
+        ? "requests"
+        : next === "llm_backend_costs"
+          ? "backend_costs"
+          : "report";
+    onSearch({
+      ...search,
+      view: "llm",
+      llm_view: nextLlmView,
+      llm_cursor: undefined,
+      req_cursor: undefined,
+      bc_cursor: undefined,
+    });
+  };
+
+  const tabs = (
+    <UsageTabs
+      activeTab={activeTab}
+      canResources={canResources}
+      canBackendCosts={canBackendCosts}
+      onSelect={handleSelectTab}
+    />
+  );
   return view === "llm" ? (
     <LlmUsagePage access={access} search={search} onSearch={onSearch} tabs={tabs} />
   ) : (

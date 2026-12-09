@@ -3,7 +3,7 @@
   "description": "在实例之外（本地客户端、脚本、CI）经模型网关调用租户已发布的模型。用量记在你和所选项目名下；Key 只在创建时显示一次。",
   "tenantTitle": "模型 API Key",
   "tenantDescription": "成员与服务账号为实例外调用签发的模型 API Key。可以吊销，看不到 Key 本身。",
-  "tenantPolicyOff": "本租户当前未开启模型 API Key（租户设置 → 安全策略），已签发的 Key 都会被拒绝。",
+  "tenantPolicyOff": "本租户当前未开启模型 API Key，请在模型网关设置中开启；已签发的 Key 都会被拒绝。",
   "create": "创建模型 API Key",
   "issueMine": "签发我的 Key",
   "openKeySettings": "开启模型 API Key",
@@ -68,7 +68,7 @@
   },
   "unavailable": {
     "title": "暂时不能创建",
-    "policy": "本租户未开启模型 API Key，请联系租户管理员在租户设置的安全策略中开启。",
+    "policy": "本租户未开启模型 API Key，请联系租户管理员在模型网关设置中开启。",
     "gateway": "本平台未开放实例外的模型网关入口，请联系平台管理员。"
   },
   "validation": {

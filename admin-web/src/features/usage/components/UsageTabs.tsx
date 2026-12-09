@@ -1,27 +1,54 @@
 import { useTranslation } from "react-i18next";
 
 import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { USAGE_VIEWS, type UsageView } from "~/features/usage/search";
+
+export const UNIFIED_USAGE_TABS = [
+  "resources",
+  "llm_report",
+  "llm_requests",
+  "llm_backend_costs",
+] as const;
+
+export type UnifiedUsageTab = (typeof UNIFIED_USAGE_TABS)[number];
 
 type UsageTabsProps = {
-  view: UsageView;
-  onChange: (view: UsageView) => void;
+  activeTab: UnifiedUsageTab;
+  canResources: boolean;
+  canBackendCosts: boolean;
+  onSelect: (tab: UnifiedUsageTab) => void;
 };
 
-export function UsageTabs({ view, onChange }: UsageTabsProps) {
-  const { t } = useTranslation("usage");
+export function UsageTabs({ activeTab, canResources, canBackendCosts, onSelect }: UsageTabsProps) {
+  const { t } = useTranslation(["usage", "llmUsage"]);
+  const tabs = UNIFIED_USAGE_TABS.filter((tab) => {
+    if (tab === "resources") return canResources;
+    if (tab === "llm_backend_costs") return canBackendCosts;
+    return true;
+  });
+  const labelFor = (tab: UnifiedUsageTab) => {
+    switch (tab) {
+      case "resources":
+        return t("usage:tabs.resources");
+      case "llm_report":
+        return t("usage:tabs.llm");
+      case "llm_requests":
+        return t("llmUsage:views.requests");
+      case "llm_backend_costs":
+        return t("llmUsage:views.backend_costs");
+    }
+  };
   return (
     <Tabs
-      value={view}
+      value={activeTab}
       onValueChange={(value) => {
-        const next = USAGE_VIEWS.find((v) => v === value);
-        if (next) onChange(next);
+        const next = tabs.find((tab) => tab === value);
+        if (next) onSelect(next);
       }}
     >
-      <TabsList variant="line" aria-label={t("tabs.label")}>
-        {USAGE_VIEWS.map((value) => (
-          <TabsTrigger key={value} value={value}>
-            {t(`tabs.${value}`)}
+      <TabsList variant="line" aria-label={t("usage:tabs.label")}>
+        {tabs.map((tab) => (
+          <TabsTrigger key={tab} value={tab}>
+            {labelFor(tab)}
           </TabsTrigger>
         ))}
       </TabsList>

@@ -143,7 +143,7 @@ it("lets project admins loosen their project only when switched on (item 157)", 
 it("reads and saves the continuation model-name rule (item 191)", async () => {
   const user = userEvent.setup();
   const save = renderDrawer();
-  const select = screen.getByRole("combobox", { name: "会话续接的模型名不一致时" });
+  const select = screen.getByRole("combobox", { name: "续接会话换模型时的处理" });
   expect(select).toHaveTextContent("拒绝（默认）");
   await user.click(select);
   await user.click(await screen.findByRole("option", { name: "忽略模型名，按原会话继续" }));
@@ -167,7 +167,7 @@ it("shows the saved continuation rule and loosen switch", () => {
       model_virtual_key_project_admins_loosen: true,
     },
   });
-  expect(screen.getByRole("combobox", { name: "会话续接的模型名不一致时" })).toHaveTextContent(
+  expect(screen.getByRole("combobox", { name: "续接会话换模型时的处理" })).toHaveTextContent(
     "忽略模型名，按原会话继续",
   );
   expect(screen.getByRole("switch", { name: "允许项目管理员放宽本项目" })).toBeChecked();

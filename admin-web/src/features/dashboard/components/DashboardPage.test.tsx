@@ -81,6 +81,8 @@ function setupMocks() {
     },
   } as never);
   vi.spyOn(api.egress, "listRuleRequests").mockResolvedValue({ items: [], total: 0 } as never);
+  vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [], total: 0 } as never);
+  vi.spyOn(api.customImages, "list").mockResolvedValue({ items: [] } as never);
   vi.spyOn(api.skills, "list").mockResolvedValue({
     items: [
       {
@@ -234,6 +236,9 @@ it("does not query capabilities, operations or audit when the role lacks permiss
   const { ops } = setupMocks();
   const skills = vi.spyOn(api.skills, "list");
   const audit = vi.spyOn(api.auditLogs, "list");
+  const egress = vi.spyOn(api.egress, "listRuleRequests");
+  const providerReqs = vi.spyOn(api.providers, "listRequests");
+  const customImages = vi.spyOn(api.customImages, "list");
 
   accessRef.current = {
     tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
@@ -261,11 +266,15 @@ it("does not query capabilities, operations or audit when the role lacks permiss
 
   expect(await screen.findByText("执行目标")).toBeVisible();
   expect(screen.queryByText("能力与工具")).toBeNull();
+  expect(screen.queryByText("待我处理")).toBeNull();
   expect(screen.queryByText("最近任务")).toBeNull();
   expect(screen.queryByText("最新动态")).toBeNull();
   expect(skills).not.toHaveBeenCalled();
   expect(ops).not.toHaveBeenCalled();
   expect(audit).not.toHaveBeenCalled();
+  expect(egress).not.toHaveBeenCalled();
+  expect(providerReqs).not.toHaveBeenCalled();
+  expect(customImages).not.toHaveBeenCalled();
 });
 
 it("renders empty states and avoids partial capability counts on error", async () => {
@@ -278,4 +287,36 @@ it("renders empty states and avoids partial capability counts on error", async (
   expect(await screen.findByText("还没有实例。")).toBeVisible();
   expect((await screen.findAllByText("暂无记录。")).length).toBeGreaterThanOrEqual(1);
   expect(screen.queryByText("已启用 1")).toBeNull();
+});
+
+it("aggregates pending egress, provider requests, and image approvals in the pending actions card without duplicating egress in alerts", async () => {
+  setupMocks();
+  vi.spyOn(api.egress, "listRuleRequests").mockResolvedValue({ items: [], total: 2 } as never);
+  vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [], total: 1 } as never);
+  vi.spyOn(api.customImages, "list").mockResolvedValue({
+    items: [
+      { id: "cim_1", name: "node-22", pending_revisions: 2 },
+      { id: "cim_2", name: "py-312", pending_revisions: 1 },
+    ],
+  } as never);
+  renderDashboard();
+
+  expect(await screen.findByText("6 项待处理")).toBeVisible();
+  const egressLink = await screen.findByRole("link", { name: /出站放行申请/ });
+  expect(egressLink).toHaveAttribute(
+    "href",
+    expect.stringContaining("/t/acme/config/egress?tab=requests&status=pending"),
+  );
+  const providerLink = screen.getByRole("link", { name: /Provider 接入申请/ });
+  expect(providerLink).toHaveAttribute(
+    "href",
+    expect.stringContaining("/t/acme/agents?tab=requests"),
+  );
+  const imageLink = screen.getByRole("link", { name: /自定义镜像修订审批/ });
+  expect(imageLink).toHaveAttribute(
+    "href",
+    expect.stringContaining("/t/acme/config/custom-images?approval=pending"),
+  );
+  // Alerts card remains clean ("一切正常") instead of duplicating egress requests.
+  expect(await screen.findByText("一切正常")).toBeVisible();
 });

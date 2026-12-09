@@ -1,4 +1,6 @@
 import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -14,6 +16,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { providersQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import {
@@ -124,6 +127,16 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
     isApiError(error, "INVALID_STATE") && Array.isArray(error.details.model_provider_ids)
       ? (error.details.model_provider_ids as string[])
       : null;
+  const legacyProviders = useQuery({
+    ...providersQuery(tenant.slug),
+    enabled: directProviders !== null && directProviders.length > 0,
+  });
+  const directProviderNames = directProviders
+    ? directProviders.map((id) => {
+        const match = legacyProviders.data?.items.find((item) => item.id === id);
+        return match?.name || id;
+      })
+    : [];
   const hasNonDefaultAdvanced =
     !(tenant.security_policy.allow_direct_model_keys ?? true) ||
     Boolean(tenant.security_policy.hide_tenant_egress_rules) ||
@@ -145,8 +158,20 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
           ) : directProviders ? (
             <Alert variant="destructive">
               <AlertTitle>{t("settings:security.directBlockedTitle")}</AlertTitle>
-              <AlertDescription>
-                {t("settings:security.directBlocked", { count: directProviders.length })}
+              <AlertDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>
+                  {t("settings:security.directBlocked", {
+                    count: directProviders.length,
+                    providers: directProviderNames.join(", "),
+                  })}
+                </span>
+                <Link
+                  to="/t/$tenantSlug/config/model-providers"
+                  params={{ tenantSlug: tenant.slug }}
+                  className="font-medium underline underline-offset-4"
+                >
+                  {t("settings:security.goToLegacyProviders")}
+                </Link>
               </AlertDescription>
             </Alert>
           ) : error ? (

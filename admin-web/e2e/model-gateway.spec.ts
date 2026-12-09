@@ -841,7 +841,9 @@ test.describe("model usage", () => {
     const gw = await mockModelGateway(page, { persona: "auditor" });
     await page.goto("./t/acme/usage");
     await expect(page.getByRole("heading", { name: "模型用量", exact: true })).toBeVisible();
-    await expect(page.getByRole("tablist", { name: "用量类型" })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "资源用量" })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "模型用量" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "请求明细" })).toBeVisible();
     await expect(page.getByRole("row", { name: /Alice Zhang/ })).toBeVisible();
     const totals = page.getByRole("region", { name: "模型用量合计" });
     await expect(totals.locator("[data-slot=card-description]")).toHaveText([

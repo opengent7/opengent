@@ -29,12 +29,11 @@ describe("dashboard alerts", () => {
       node("b", "t2", { used: { cpu_millis: 7200, memory_bytes: 4 * GiB, disk_bytes: 0 } }),
     ];
     const instances = { failed: 1, delete_pending: 1, running: 1 };
-    expect(dashboardAlerts(nodes, instances, 2)).toEqual([
+    expect(dashboardAlerts(nodes, instances)).toEqual([
       { kind: "nodeOffline", target: "t1", node: "a" },
       { kind: "capacity", target: "t2", percent: 90 },
       { kind: "failedInstances", count: 1 },
       { kind: "pendingDeletion", count: 1 },
-      { kind: "pendingEgress", count: 2 },
     ]);
   });
 });

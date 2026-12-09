@@ -1,4 +1,4 @@
-import type { components } from "@opengent/sdk";
+import { type components, OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -45,8 +45,8 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
     );
     expect(screen.getByTestId("security-model-gateway-entry")).toBeVisible();
     expect(screen.queryByRole("switch", { name: "实例经模型网关使用模型" })).toBeNull();
-    expect(screen.queryByRole("switch", { name: "模型回复死循环检测" })).toBeNull();
-    expect(screen.queryByRole("switch", { name: "纯内存规则 PII 脱敏回填" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "自动中断模型复读死循环" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "自动脱敏敏感信息（仅内存处理）" })).toBeNull();
   });
 
   it("keeps advanced section collapsed when only instance_model_gateway is false and scopes remount key to own fields", () => {
@@ -115,9 +115,9 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
     // Virtual key TTL and sub-switches stay hidden while allow_model_virtual_keys is off.
     expect(screen.queryByLabelText("模型 API Key 最长有效期（天）")).toBeNull();
-    await user.click(screen.getByRole("switch", { name: "允许签发模型 API Key（虚拟 Key）" }));
+    await user.click(screen.getByRole("switch", { name: "允许签发模型 API Key" }));
     expect(screen.getByLabelText("模型 API Key 最长有效期（天）")).toBeVisible();
-    await user.click(screen.getByRole("switch", { name: "允许签发模型 API Key（虚拟 Key）" }));
+    await user.click(screen.getByRole("switch", { name: "允许签发模型 API Key" }));
     expect(screen.queryByLabelText("模型 API Key 最长有效期（天）")).toBeNull();
 
     await user.click(toggle);
@@ -129,5 +129,49 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
         body: expect.objectContaining({ instance_model_gateway: false }),
       }),
     );
+  });
+
+  it("resolves blocking legacy provider names and renders a direct link when disabling direct keys fails", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "setSecurityPolicy").mockRejectedValue(
+      new OpenGentApiError(409, "INVALID_STATE", "direct providers exist", {
+        model_provider_ids: ["mpr_1"],
+      }),
+    );
+    const listProviders = vi.spyOn(api.modelProviders, "list").mockResolvedValue({
+      items: [{ id: "mpr_1", name: "Legacy Claude" }],
+    } as never);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const root = createRootRoute({
+      component: () => (
+        <QueryClientProvider client={client}>
+          <SecurityCard tenant={BASE_TENANT} />
+        </QueryClientProvider>
+      ),
+    });
+    const legacy = createRoute({
+      getParentRoute: () => root,
+      path: "/t/$tenantSlug/config/model-providers",
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([legacy]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    render(<RouterProvider router={router} />);
+
+    // Expand advanced section and toggle off allow_direct_model_keys.
+    const advancedBtn = (await screen.findByTestId("security-advanced-section")).querySelector(
+      "button",
+    )!;
+    await user.click(advancedBtn);
+    await user.click(screen.getByRole("switch", { name: "允许直接注入模型 Key" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByText(/Legacy Claude/)).toBeVisible();
+    expect(listProviders).toHaveBeenCalledTimes(1);
+    const link = screen.getByRole("link", { name: "前往兼容模式供应商" });
+    expect(link).toHaveAttribute("href", "/t/acme/config/model-providers");
   });
 });

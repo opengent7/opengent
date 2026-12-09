@@ -72,7 +72,7 @@
     "confirmLabel": "Turn off"
   },
   "continuation": {
-    "label": "When a continuation names another model",
+    "label": "When a resumed conversation switches models",
     "reject": "Reject (default)",
     "ignore": "Ignore the model name and continue",
     "help": "When a Responses continuation (previous_response_id) names a model other than the route group of the conversation it continues: reject it, or ignore the name and continue on the connection and revision the conversation is bound to. Member, instance, expiry and revocation checks are unchanged."
@@ -85,23 +85,23 @@
     "help": "When instances only use the model gateway, changes such as publishing the first route group, or all of an Agent's models coming online or going offline, take effect only after a restart. By default they apply on the member's next start, wake or restart without notifying the member. You can instead send the instance owner one restart reminder, or let the platform restart the instance after it has been idle for 30 minutes. With either of these, the models of an Agent that went offline are removed from running instances' model lists right away."
   },
   "backendCost": {
-    "label": "Record backend actual costs",
+    "label": "Record external backend actual costs",
     "help": "Off by default: costs reported by New API and Sub2API backends are only shown live on the external connection's Quota & usage and Reconciliation tabs and are not recorded. When on, you can sync backend costs from the connection's Reconciliation tab: the backend's actual charge (Sub2API actual cost, New API quota points) is recorded per backend request ID as a separate cost type, and the matching request's catalog estimate is shown as reversed under Model usage → Backend actual costs. Only tenant admins can see it; it is never split across members and does not change the usage and costs members and project admins see. Kept for 30 days."
   },
   "loopGuard": {
-    "label": "Stop runaway repetition loops (loop guard)",
+    "label": "Auto-stop model repetition loops",
     "help": "Off by default. When on, the model gateway watches streaming and translated replies in memory using hash fingerprints only (no reply text is ever kept, logged or echoed). If a model falls into a runaway repetition loop, the gateway cancels the upstream call immediately, returns a fixed error event to the client, bills tokens consumed before cutoff normally, and marks the request error class as loop_detected."
   },
   "streamContinuation": {
-    "label": "Bounded stream-interruption continuation",
+    "label": "Auto-resume interrupted streams (up to 2 times)",
     "help": "Off by default. Applies only to cross-protocol translated streams on models that support assistant prefill: when an upstream stream drops mid-text without tool calls and input tokens are within the 128k budget, the gateway resumes up to 2 times on the same upstream account and bills all rounds together."
   },
   "piiMasking": {
-    "label": "In-memory rules-only PII masking",
+    "label": "Auto-mask sensitive data in memory (PII)",
     "help": "Off by default. Masks emails, CN mobile phones, 18-digit CN IDs, US SSNs, Luhn-valid card numbers, and common API secrets in memory with deterministic per-tenant HMAC placeholders (skipping historical thinking blocks) and restores them losslessly in responses. No models or external services are used, and no PII or masking counts are stored or logged. Mutually exclusive with stateful Responses continuations (previous_response_id)."
   },
   "contentRouting": {
-    "label": "Content-based routing & decision model",
+    "label": "Auto-route by content (rules & decision model)",
     "help": "Off by default. Enables route-group intent rules (tools, images, message size, keywords) and optional native-provider decision models (external backends excluded; decision calls are billed independently and turn decisions are never persisted). Mutually exclusive with stateful Responses continuations on route groups using content routing."
   }
 }
