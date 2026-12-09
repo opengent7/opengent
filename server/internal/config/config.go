@@ -68,6 +68,52 @@ type Server struct {
 	Runtime RuntimeConfig `koanf:"runtime"`
 	// Capabilities 是租户能力市场与导入相关的平台开关。
 	Capabilities CapabilitiesConfig `koanf:"capabilities"`
+	// Telemetry 是平台级元数据遥测导出配置（D-105 修订，OTLP/HTTP JSON）。
+	Telemetry TelemetryConfig `koanf:"telemetry"`
+}
+
+// TelemetryConfig 是平台级遥测导出配置。
+type TelemetryConfig struct {
+	// OTLP 控制向 OpenTelemetry Collector 导出元数据级 LLM Trace 与 Metric。
+	OTLP TelemetryOTLPConfig `koanf:"otlp"`
+}
+
+// TelemetryOTLPConfig 配置平台级 OTLP/HTTP JSON 导出器（默认关闭，仅导出元数据，严禁导出明文凭据）。
+type TelemetryOTLPConfig struct {
+	// Enabled 开启平台级 OTLP 导出（OPENGENT_TELEMETRY__OTLP__ENABLED），默认关闭。
+	Enabled bool `koanf:"enabled"`
+	// Endpoint 是 OTLP/HTTP 接收器基址（例如 http://otel-collector:4318 或 https://otlp.example.com）；导出器会自动拼接 /v1/traces 与 /v1/metrics。
+	Endpoint string `koanf:"endpoint"`
+	// ServiceName 写入 OTLP resource 的 service.name 属性，默认 opengent-gateway。
+	ServiceName string `koanf:"service_name"`
+	// Headers 是随 OTLP HTTP 请求发送的可选附加请求头（如鉴权令牌，不落日志）。
+	Headers map[string]string `koanf:"headers"`
+	// ExportTraces 控制是否导出 GenAI Semantic Conventions Span 至 /v1/traces，默认开启。
+	ExportTraces bool `koanf:"export_traces"`
+	// ExportMetrics 控制是否导出 Token/延迟/请求计数指标至 /v1/metrics，默认开启。
+	ExportMetrics bool `koanf:"export_metrics"`
+	// BatchSize 是单批导出的最大记录条数，默认 64。
+	BatchSize int `koanf:"batch_size"`
+	// FlushInterval 是后台异步刷盘周期，默认 5s。
+	FlushInterval time.Duration `koanf:"flush_interval"`
+}
+
+func (t TelemetryConfig) validate() error {
+	if !t.OTLP.Enabled {
+		return nil
+	}
+	var errs []error
+	u, err := url.Parse(strings.TrimSpace(t.OTLP.Endpoint))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		errs = append(errs, errors.New("telemetry.otlp.endpoint must be a valid http(s) URL when telemetry.otlp.enabled is true"))
+	}
+	if t.OTLP.BatchSize < 1 || t.OTLP.BatchSize > 1024 {
+		errs = append(errs, errors.New("telemetry.otlp.batch_size must be between 1 and 1024"))
+	}
+	if t.OTLP.FlushInterval < 500*time.Millisecond || t.OTLP.FlushInterval > 5*time.Minute {
+		errs = append(errs, errors.New("telemetry.otlp.flush_interval must be between 500ms and 5m"))
+	}
+	return errors.Join(errs...)
 }
 
 // CapabilitiesConfig 是租户能力市场相关的平台级配置。
@@ -247,6 +293,9 @@ type ServerModelGateway struct {
 	// （OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS，Compose 与 Helm 在启用时设置）。推理或管理地址的主机与其中之一相同的连接不能使用
 	// dedicated 级别（产品决定 165：平台自带的 Sub2API 的 Admin API Key 不交给租户）。为空表示没有平台自带的 Sub2API。
 	BundledSub2APIURLs []string `koanf:"bundled_sub2api_urls"`
+	// PluginCatalogURL 是 Magpie 社区供应商插件目录地址（OpenCode v1 插件市场 tagged.json）；为空时使用默认社区地址，
+	// 设为 "off" 可在离线环境禁用远端拉取。
+	PluginCatalogURL string `koanf:"plugin_catalog_url"`
 }
 
 const (
@@ -578,6 +627,12 @@ var serverDefaults = map[string]any{
 	"signup.mode":                            "disabled",
 	"agents.npm_registry":                    "https://registry.npmjs.org/",
 	"capabilities.online_marketplace":        true,
+	"telemetry.otlp.enabled":                 false,
+	"telemetry.otlp.service_name":            "opengent-gateway",
+	"telemetry.otlp.export_traces":           true,
+	"telemetry.otlp.export_metrics":          true,
+	"telemetry.otlp.batch_size":              64,
+	"telemetry.otlp.flush_interval":          "5s",
 	"model_gateway.enabled":                  false,
 	"image_build.enabled":                    false,
 	"image_build.require_sandboxed_builders": true,
@@ -698,6 +753,8 @@ type Gateway struct {
 	ModelGateway ModelGateway `koanf:"model_gateway"`
 	// Relay 是公网中继的连接器（D-080）：Gateway 向外连接中继，把经中继进来的沙箱连接接到 Hub、代换端点与注册服务。
 	Relay GatewayRelay `koanf:"relay"`
+	// Telemetry 是平台级元数据遥测导出配置（D-105 修订，OTLP/HTTP JSON）。
+	Telemetry TelemetryConfig `koanf:"telemetry"`
 }
 
 // ModelGateway 是模型网关插件的部署开关与请求上限（D-077）。
@@ -746,11 +803,25 @@ type ModelGateway struct {
 	// cooldown 距最后一次被拒满 30 分钟后自动解除。CLIProxyAPI 对同一客户端 IP 连续 5 次管理密钥错误封禁 30 分钟，Gateway 在第 4 次
 	// 后暂停；后端的失败计数只在成功或封禁过期时清零，cooldown 解除后再被拒一两次仍会被后端封禁该 IP。
 	ManagementLockoutRecovery string `koanf:"management_lockout_recovery"`
+	// PluginRuntime 是执行 Magpie / OpenCode v1 供应商插件的 JS 运行时路径（bun 或 node）；为空时自动在 PATH 中依次探测 bun、node。
+	PluginRuntime string `koanf:"plugin_runtime"`
+	// PluginStorageDir 是 Gateway 存放已安装 Magpie / OpenCode v1 供应商插件包的隔离目录；为空时使用系统临时目录子路径。
+	PluginStorageDir string `koanf:"plugin_storage_dir"`
+	// PluginCatalogURL 是 Magpie 社区供应商插件目录地址（与 ServerModelGateway 同名变量）；设为 "off" 禁用远端目录。
+	PluginCatalogURL string `koanf:"plugin_catalog_url"`
+	// PluginSandboxMode 控制 Magpie / OpenCode v1 供应商插件子进程的 OS 级沙箱隔离（D-134）：
+	// auto（默认，Linux 下启用 --unshare-all 空网络命名空间与受控 Unix Socket 出站代理，生产模式缺失可用 bwrap 时默认拒绝启动，仅非生产环境告警降级）、
+	// bwrap（强制模式，任意环境下必须存在可用 bwrap，否则拒绝启动）、off（显式关闭 OS 沙箱）。
+	PluginSandboxMode string `koanf:"plugin_sandbox_mode"`
 }
 
 const (
 	ManagementLockoutRestart  = "restart"
 	ManagementLockoutCooldown = "cooldown"
+
+	PluginSandboxAuto  = "auto"
+	PluginSandboxBwrap = "bwrap"
+	PluginSandboxOff   = "off"
 )
 
 func (m ModelGateway) ManagementLockoutCooldownDuration() time.Duration {
@@ -837,9 +908,16 @@ var gatewayDefaults = map[string]any{
 	"model_gateway.metrics_listen_addr":         "",
 	"model_gateway.plugin_digest_mismatch":      PluginDigestMismatchFail,
 	"model_gateway.management_lockout_recovery": ManagementLockoutRestart,
+	"model_gateway.plugin_sandbox_mode":         PluginSandboxAuto,
 	"relay.connections_per_peer":                2,
 	"relay.max_streams":                         2048,
 	"relay.cert_ttl":                            "2160h",
+	"telemetry.otlp.enabled":                    false,
+	"telemetry.otlp.service_name":               "opengent-gateway",
+	"telemetry.otlp.export_traces":              true,
+	"telemetry.otlp.export_metrics":             true,
+	"telemetry.otlp.batch_size":                 64,
+	"telemetry.otlp.flush_interval":             "5s",
 }
 
 func LoadGateway(configFile string) (*Gateway, error) {
@@ -963,11 +1041,17 @@ func (c *Gateway) Validate() error {
 	if r := c.ModelGateway.ManagementLockoutRecovery; r != "" && r != ManagementLockoutRestart && r != ManagementLockoutCooldown {
 		errs = append(errs, errors.New("model_gateway.management_lockout_recovery must be restart or cooldown"))
 	}
+	if sm := c.ModelGateway.PluginSandboxMode; sm != "" && sm != PluginSandboxAuto && sm != PluginSandboxBwrap && sm != PluginSandboxOff {
+		errs = append(errs, errors.New("model_gateway.plugin_sandbox_mode must be auto, bwrap or off"))
+	}
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
 	}
 	if c.Mode == ModeProduction && c.Database.AppRole == "" {
 		errs = append(errs, errAppRoleRequired)
+	}
+	if err := c.Telemetry.validate(); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
@@ -1016,6 +1100,9 @@ func (c *Server) Validate() error {
 		errs = append(errs, err)
 	}
 	if err := c.Runtime.validate(); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.Telemetry.validate(); err != nil {
 		errs = append(errs, err)
 	}
 	if c.HTTP.Addr == "" {

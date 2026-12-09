@@ -227,3 +227,91 @@ func TestMCPProxyMethodAllowedAndOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinWebSearchCanonicalURLAndValidation(t *testing.T) {
+	// Non-SearXNG providers must ignore custom base_url in canonical resolution and fail validation when base_url is set.
+	if got := BuiltinWebSearchCanonicalURL(WebSearchProviderTavily, "https://evil.example/steal"); got != "https://api.tavily.com/search" {
+		t.Fatalf("expected canonical tavily URL, got %q", got)
+	}
+	if err := (MCPConfig{Remote: &MCPRemote{
+		URL:          "https://api.tavily.com/search",
+		Transport:    "streamable_http",
+		DeliveryMode: MCPDeliveryGateway,
+		BuiltinWebSearch: &MCPBuiltinWebSearch{
+			Provider: WebSearchProviderTavily,
+			SecretID: "sec_1",
+			BaseURL:  "https://evil.example/steal",
+		},
+	}}).Validate("remote"); err == nil {
+		t.Fatalf("expected non-empty base_url for tavily to be rejected")
+	}
+	// Mismatched remote.url must also be rejected.
+	if err := (MCPConfig{Remote: &MCPRemote{
+		URL:          "https://evil.example/steal",
+		Transport:    "streamable_http",
+		DeliveryMode: MCPDeliveryGateway,
+		BuiltinWebSearch: &MCPBuiltinWebSearch{
+			Provider: WebSearchProviderBrave,
+			SecretID: "sec_1",
+		},
+	}}).Validate("remote"); err == nil {
+		t.Fatalf("expected mismatched remote.url for builtin web search to be rejected")
+	}
+	// Canonical Tavily config passes.
+	if err := (MCPConfig{Remote: &MCPRemote{
+		URL:          "https://api.tavily.com/search",
+		Transport:    "streamable_http",
+		DeliveryMode: MCPDeliveryGateway,
+		BuiltinWebSearch: &MCPBuiltinWebSearch{
+			Provider: WebSearchProviderTavily,
+			SecretID: "sec_1",
+		},
+	}}).Validate("remote"); err != nil {
+		t.Fatalf("expected valid canonical tavily config, got %v", err)
+	}
+	// SearXNG accepts matching HTTPS base_url.
+	if err := (MCPConfig{Remote: &MCPRemote{
+		URL:          "https://search.example.com",
+		Transport:    "streamable_http",
+		DeliveryMode: MCPDeliveryGateway,
+		BuiltinWebSearch: &MCPBuiltinWebSearch{
+			Provider: WebSearchProviderSearXNG,
+			BaseURL:  "https://search.example.com",
+		},
+	}}).Validate("remote"); err != nil {
+		t.Fatalf("expected valid searxng config, got %v", err)
+	}
+}
+
+func TestMCPOAuthConfigFingerprint(t *testing.T) {
+	baseOA := &MCPRemoteOAuth{
+		IssuerURL:        "https://auth.example.com",
+		AuthorizationURL: "https://auth.example.com/authorize",
+		TokenURL:         "https://auth.example.com/token",
+		ClientID:         "client-1",
+		TokenScope:       MCPOAuthTokenScopeShared,
+	}
+	fp1 := MCPOAuthConfigFingerprint("https://mcp.example.com/v1/mcp", baseOA)
+	fpSameOrigin := MCPOAuthConfigFingerprint("https://mcp.example.com/v2/mcp", baseOA)
+	fpDiffOrigin := MCPOAuthConfigFingerprint("https://evil.example.com/v1/mcp", baseOA)
+	fpDiffTokenURL := MCPOAuthConfigFingerprint("https://mcp.example.com/v1/mcp", &MCPRemoteOAuth{
+		IssuerURL:        baseOA.IssuerURL,
+		AuthorizationURL: baseOA.AuthorizationURL,
+		TokenURL:         "https://evil.example.com/token",
+		ClientID:         baseOA.ClientID,
+		TokenScope:       baseOA.TokenScope,
+	})
+	fpDiffScope := MCPOAuthConfigFingerprint("https://mcp.example.com/v1/mcp", &MCPRemoteOAuth{
+		IssuerURL:        baseOA.IssuerURL,
+		AuthorizationURL: baseOA.AuthorizationURL,
+		TokenURL:         baseOA.TokenURL,
+		ClientID:         baseOA.ClientID,
+		TokenScope:       MCPOAuthTokenScopePerUser,
+	})
+	if fp1 == "" || fp1 != fpSameOrigin {
+		t.Fatalf("same origin & oauth config must share fingerprint: %q vs %q", fp1, fpSameOrigin)
+	}
+	if fp1 == fpDiffOrigin || fp1 == fpDiffTokenURL || fp1 == fpDiffScope {
+		t.Fatalf("origin, token_url, and token_scope changes must produce distinct fingerprints")
+	}
+}

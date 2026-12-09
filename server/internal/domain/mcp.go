@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,11 +58,95 @@ const (
 	MCPProxyErrorInternal            = "internal"
 )
 
+const (
+	WebSearchProviderTavily  = "tavily"
+	WebSearchProviderBrave   = "brave"
+	WebSearchProviderExa     = "exa"
+	WebSearchProviderSearXNG = "searxng"
+
+	MCPOAuthTokenScopeShared  = "shared"
+	MCPOAuthTokenScopePerUser = "per_user"
+)
+
+type MCPBuiltinWebSearch struct {
+	Provider   string `json:"provider"`
+	SecretID   string `json:"secret_id,omitempty"`
+	BaseURL    string `json:"base_url,omitempty"`
+	MaxResults int    `json:"max_results,omitempty"`
+}
+
+func (w *MCPBuiltinWebSearch) EffectiveMaxResults() int {
+	if w == nil || w.MaxResults < 1 || w.MaxResults > 20 {
+		return 5
+	}
+	return w.MaxResults
+}
+
+func BuiltinWebSearchCanonicalURL(provider, baseURL string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case WebSearchProviderTavily:
+		return "https://api.tavily.com/search"
+	case WebSearchProviderBrave:
+		return "https://api.search.brave.com/res/v1/web/search"
+	case WebSearchProviderExa:
+		return "https://api.exa.ai/search"
+	case WebSearchProviderSearXNG:
+		return strings.TrimSpace(baseURL)
+	default:
+		return ""
+	}
+}
+
+// MCPOAuthConfigFingerprint returns a stable SHA-256 fingerprint binding stored OAuth tokens
+// to the MCP server's remote origin and OAuth endpoint/client configuration.
+func MCPOAuthConfigFingerprint(remoteURL string, oa *MCPRemoteOAuth) string {
+	if oa == nil {
+		return ""
+	}
+	origin := ""
+	if u, err := url.Parse(strings.TrimSpace(remoteURL)); err == nil && u.Scheme != "" && u.Host != "" {
+		port := u.Port()
+		if port == "" && strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		}
+		origin = strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Hostname()) + ":" + port
+	}
+	raw := strings.Join([]string{
+		origin,
+		strings.TrimSpace(oa.IssuerURL),
+		strings.TrimSpace(oa.AuthorizationURL),
+		strings.TrimSpace(oa.TokenURL),
+		strings.TrimSpace(oa.ClientID),
+		oa.EffectiveTokenScope(),
+	}, "\x00")
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+type MCPRemoteOAuth struct {
+	IssuerURL        string   `json:"issuer_url,omitempty"`
+	AuthorizationURL string   `json:"authorization_url"`
+	TokenURL         string   `json:"token_url"`
+	ClientID         string   `json:"client_id"`
+	ClientSecretID   string   `json:"client_secret_id,omitempty"`
+	Scopes           []string `json:"scopes,omitempty"`
+	TokenScope       string   `json:"token_scope,omitempty"`
+}
+
+func (o *MCPRemoteOAuth) EffectiveTokenScope() string {
+	if o != nil && o.TokenScope == MCPOAuthTokenScopePerUser {
+		return MCPOAuthTokenScopePerUser
+	}
+	return MCPOAuthTokenScopeShared
+}
+
 type MCPRemote struct {
-	URL          string     `json:"url"`
-	Transport    string     `json:"transport"`
-	DeliveryMode string     `json:"delivery_mode,omitempty"`
-	Headers      []MCPValue `json:"headers,omitempty"`
+	URL              string               `json:"url"`
+	Transport        string               `json:"transport"`
+	DeliveryMode     string               `json:"delivery_mode,omitempty"`
+	Headers          []MCPValue           `json:"headers,omitempty"`
+	BuiltinWebSearch *MCPBuiltinWebSearch `json:"builtin_web_search,omitempty"`
+	OAuth            *MCPRemoteOAuth      `json:"oauth,omitempty"`
 }
 
 func (r *MCPRemote) EffectiveDeliveryMode() string {
@@ -154,10 +240,21 @@ func (c MCPConfig) SecretIDs() []string {
 	}
 	seen := map[string]bool{}
 	out := []string{}
+	addSecret := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
 	for _, v := range vals {
-		if v.SecretID != "" && !seen[v.SecretID] {
-			seen[v.SecretID] = true
-			out = append(out, v.SecretID)
+		addSecret(v.SecretID)
+	}
+	if c.Remote != nil {
+		if c.Remote.BuiltinWebSearch != nil {
+			addSecret(c.Remote.BuiltinWebSearch.SecretID)
+		}
+		if c.Remote.OAuth != nil {
+			addSecret(c.Remote.OAuth.ClientSecretID)
 		}
 	}
 	return out
@@ -199,6 +296,76 @@ func (c MCPConfig) Validate(kind string) error {
 		}
 	}
 	if r := c.Remote; r != nil {
+		if r.BuiltinWebSearch != nil && r.OAuth != nil {
+			return mcpErr("remote.builtin_web_search", "cannot be combined with remote.oauth")
+		}
+		if r.BuiltinWebSearch != nil {
+			if r.EffectiveDeliveryMode() != MCPDeliveryGateway {
+				return mcpErr("remote.builtin_web_search", "requires delivery_mode=gateway")
+			}
+			if r.Transport != "streamable_http" {
+				return mcpErr("remote.transport", "builtin_web_search requires streamable_http transport")
+			}
+			ws := r.BuiltinWebSearch
+			switch ws.Provider {
+			case WebSearchProviderTavily, WebSearchProviderBrave, WebSearchProviderExa:
+				if strings.TrimSpace(ws.SecretID) == "" {
+					return mcpErr("remote.builtin_web_search.secret_id", "is required for "+ws.Provider)
+				}
+				if strings.TrimSpace(ws.BaseURL) != "" {
+					return mcpErr("remote.builtin_web_search.base_url", "is only allowed for searxng")
+				}
+			case WebSearchProviderSearXNG:
+				if strings.TrimSpace(ws.BaseURL) == "" {
+					return mcpErr("remote.builtin_web_search.base_url", "is required for searxng")
+				}
+			default:
+				return mcpErr("remote.builtin_web_search.provider", "must be tavily, brave, exa or searxng")
+			}
+			if ws.BaseURL != "" {
+				if err := validRemoteURLField("remote.builtin_web_search.base_url", ws.BaseURL); err != nil {
+					return err
+				}
+			}
+			canonical := BuiltinWebSearchCanonicalURL(ws.Provider, ws.BaseURL)
+			if canonical == "" || strings.TrimSpace(r.URL) != canonical {
+				return mcpErr("remote.url", "must match the canonical URL for builtin_web_search")
+			}
+			if ws.MaxResults != 0 && (ws.MaxResults < 1 || ws.MaxResults > 20) {
+				return mcpErr("remote.builtin_web_search.max_results", "must be between 1 and 20")
+			}
+		}
+		if r.OAuth != nil {
+			if r.EffectiveDeliveryMode() != MCPDeliveryGateway {
+				return mcpErr("remote.oauth", "requires delivery_mode=gateway")
+			}
+			oa := r.OAuth
+			if oa.IssuerURL != "" {
+				if err := validRemoteURLField("remote.oauth.issuer_url", oa.IssuerURL); err != nil {
+					return err
+				}
+			}
+			if err := validRemoteURLField("remote.oauth.authorization_url", oa.AuthorizationURL); err != nil {
+				return err
+			}
+			if err := validRemoteURLField("remote.oauth.token_url", oa.TokenURL); err != nil {
+				return err
+			}
+			if strings.TrimSpace(oa.ClientID) == "" || len(oa.ClientID) > 256 || controlCharPattern.MatchString(oa.ClientID) {
+				return mcpErr("remote.oauth.client_id", "must be 1-256 printable characters")
+			}
+			if oa.TokenScope != "" && oa.TokenScope != MCPOAuthTokenScopeShared && oa.TokenScope != MCPOAuthTokenScopePerUser {
+				return mcpErr("remote.oauth.token_scope", "must be shared or per_user")
+			}
+			if len(oa.Scopes) > 32 {
+				return mcpErr("remote.oauth.scopes", "at most 32 scopes")
+			}
+			for _, sc := range oa.Scopes {
+				if strings.TrimSpace(sc) == "" || len(sc) > 128 || controlCharPattern.MatchString(sc) {
+					return mcpErr("remote.oauth.scopes", "contains invalid scope")
+				}
+			}
+		}
 		if err := validRemoteURL(r.URL); err != nil {
 			return err
 		}
@@ -265,12 +432,16 @@ func validMCPHeaderName(name string) bool {
 }
 
 func validRemoteURL(raw string) error {
+	return validRemoteURLField("remote.url", raw)
+}
+
+func validRemoteURLField(field, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || strings.Contains(raw, "#") || len(raw) > 512 {
-		return mcpErr("remote.url", "must be an https URL without credentials or fragment")
+		return mcpErr(field, "must be an https URL without credentials or fragment")
 	}
 	if egress.IsPrivateHost(u.Hostname()) || egress.CheckURL(u) != nil {
-		return mcpErr("remote.url", "must not point to a private or metadata address")
+		return mcpErr(field, "must not point to a private or metadata address")
 	}
 	return nil
 }

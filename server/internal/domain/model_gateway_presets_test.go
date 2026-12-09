@@ -49,6 +49,7 @@ func TestGatewayPresetsCatalogValid(t *testing.T) {
 			PluginKey:        GatewayPluginOpenGent,
 			Name:             p.Name,
 			UpstreamProvider: p.UpstreamProvider,
+			UpstreamConfig:   p.UpstreamConfig,
 			BaseAPI:          p.BaseAPI,
 			ChatBaseURL:      chat,
 			ResponsesBaseURL: resp,

@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -35,10 +37,24 @@ const (
 	UpstreamOpenAI           = "openai"
 	UpstreamGemini           = "gemini"
 	UpstreamOpenAICompatible = "openai_compatible"
+	UpstreamBedrock          = "bedrock"
+	UpstreamVertex           = "vertex"
+	UpstreamAzure            = "azure"
+	UpstreamMagpiePlugin     = "magpie_plugin"
+
+	AWSAuthModeSigV4  = "sigv4"
+	AWSAuthModeBearer = "bearer"
+
+	GCPPublisherAnthropic = "anthropic"
+	GCPPublisherGoogle    = "google"
+	GCPPublisherOpenAI    = "openai"
+
+	DefaultAzureAPIVersion = "2025-04-01-preview"
 
 	GatewayAuthHeaderDefault = ""
 	GatewayAuthHeaderXAPIKey = "x-api-key"
 	GatewayAuthHeaderBearer  = "bearer"
+	GatewayAuthHeaderAPIKey  = "api-key"
 	// 仅限非官方 Anthropic 兼容端点同时发 x-api-key 与 Bearer。
 	GatewayAuthHeaderBoth = "both"
 
@@ -162,9 +178,174 @@ func GatewayPluginKind(pluginKey string) (string, error) {
 	return "", gatewayErr("plugin_key", "must be opengent, cliproxyapi, new-api, sub2api or litellm")
 }
 
+var (
+	awsRegionRE       = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)+-\d+$`)
+	gcpProjectIDRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	gcpLocationRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	azureAPIVersionRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	azureDeploymentRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+)
+
+// UpstreamCloudConfig 保存 AWS Bedrock / GCP Vertex AI / Azure OpenAI 及 Magpie 插件供应商的非敏感上游配置。
+type UpstreamCloudConfig struct {
+	AWSRegion        string          `json:"aws_region,omitempty"`
+	AWSAuthMode      string          `json:"aws_auth_mode,omitempty"`
+	GCPProjectID     string          `json:"gcp_project_id,omitempty"`
+	GCPLocation      string          `json:"gcp_location,omitempty"`
+	GCPPublisher     string          `json:"gcp_publisher,omitempty"`
+	AzureAPIVersion  string          `json:"azure_api_version,omitempty"`
+	AzureDeployment  string          `json:"azure_deployment,omitempty"`
+	PluginID         string          `json:"plugin_id,omitempty"`
+	PluginSpec       string          `json:"plugin_spec,omitempty"`
+	PluginProviderID string          `json:"plugin_provider_id,omitempty"`
+	PluginNPM        string          `json:"plugin_npm,omitempty"`
+	PluginOptions    map[string]bool `json:"plugin_options,omitempty"`
+	PluginVersion    string          `json:"plugin_version,omitempty"`
+	PluginDigest     string          `json:"plugin_digest,omitempty"`
+}
+
+func (c UpstreamCloudConfig) IsEmpty() bool {
+	return c.AWSRegion == "" && c.AWSAuthMode == "" &&
+		c.GCPProjectID == "" && c.GCPLocation == "" && c.GCPPublisher == "" &&
+		c.AzureAPIVersion == "" && c.AzureDeployment == "" &&
+		c.PluginID == "" && c.PluginSpec == "" && c.PluginProviderID == "" &&
+		c.PluginNPM == "" && len(c.PluginOptions) == 0 &&
+		c.PluginVersion == "" && c.PluginDigest == ""
+}
+
+func ParseUpstreamCloudConfig(raw []byte) (UpstreamCloudConfig, error) {
+	var cfg UpstreamCloudConfig
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return cfg, nil
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return UpstreamCloudConfig{}, fmt.Errorf("parse upstream_config: %w", err)
+	}
+	return cfg, nil
+}
+
+func (c UpstreamCloudConfig) JSON() []byte {
+	if c.IsEmpty() {
+		return []byte("{}")
+	}
+	raw, _ := json.Marshal(c)
+	return raw
+}
+
+func (c UpstreamCloudConfig) Normalize(upstreamProvider string) (UpstreamCloudConfig, error) {
+	c.AWSRegion = strings.ToLower(strings.TrimSpace(c.AWSRegion))
+	c.AWSAuthMode = strings.ToLower(strings.TrimSpace(c.AWSAuthMode))
+	c.GCPProjectID = strings.TrimSpace(c.GCPProjectID)
+	c.GCPLocation = strings.ToLower(strings.TrimSpace(c.GCPLocation))
+	c.GCPPublisher = strings.ToLower(strings.TrimSpace(c.GCPPublisher))
+	c.AzureAPIVersion = strings.TrimSpace(c.AzureAPIVersion)
+	c.AzureDeployment = strings.TrimSpace(c.AzureDeployment)
+	c.PluginID = strings.TrimSpace(c.PluginID)
+	c.PluginSpec = strings.TrimSpace(c.PluginSpec)
+	c.PluginProviderID = strings.TrimSpace(c.PluginProviderID)
+	c.PluginNPM = strings.TrimSpace(c.PluginNPM)
+
+	hasPluginFields := c.PluginID != "" || c.PluginSpec != "" || c.PluginProviderID != "" || c.PluginNPM != "" || len(c.PluginOptions) > 0
+
+	switch upstreamProvider {
+	case UpstreamBedrock:
+		if c.GCPProjectID != "" || c.GCPLocation != "" || c.GCPPublisher != "" || c.AzureAPIVersion != "" || c.AzureDeployment != "" || hasPluginFields {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "contains non-Bedrock fields")
+		}
+		if c.AWSRegion == "" || !awsRegionRE.MatchString(c.AWSRegion) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.aws_region", "must be a valid AWS region such as us-east-1")
+		}
+		if c.AWSAuthMode == "" {
+			c.AWSAuthMode = AWSAuthModeSigV4
+		}
+		if c.AWSAuthMode != AWSAuthModeSigV4 && c.AWSAuthMode != AWSAuthModeBearer {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.aws_auth_mode", "must be sigv4 or bearer")
+		}
+		return c, nil
+	case UpstreamVertex:
+		if c.AWSRegion != "" || c.AWSAuthMode != "" || c.AzureAPIVersion != "" || c.AzureDeployment != "" || hasPluginFields {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "contains non-Vertex fields")
+		}
+		if !gcpProjectIDRE.MatchString(c.GCPProjectID) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_project_id", "is required for vertex upstreams")
+		}
+		if !gcpLocationRE.MatchString(c.GCPLocation) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_location", "is required for vertex upstreams (e.g. us-east5 or global)")
+		}
+		if c.GCPPublisher == "" {
+			c.GCPPublisher = GCPPublisherAnthropic
+		}
+		switch c.GCPPublisher {
+		case GCPPublisherAnthropic, GCPPublisherGoogle, GCPPublisherOpenAI:
+		default:
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_publisher", "must be anthropic, google or openai")
+		}
+		return c, nil
+	case UpstreamAzure:
+		if c.AWSRegion != "" || c.AWSAuthMode != "" || c.GCPProjectID != "" || c.GCPLocation != "" || c.GCPPublisher != "" || hasPluginFields {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "contains non-Azure fields")
+		}
+		if c.AzureAPIVersion == "" {
+			c.AzureAPIVersion = DefaultAzureAPIVersion
+		}
+		if !azureAPIVersionRE.MatchString(c.AzureAPIVersion) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.azure_api_version", "must be a valid Azure OpenAI API version")
+		}
+		if c.AzureDeployment != "" && !azureDeploymentRE.MatchString(c.AzureDeployment) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.azure_deployment", "must be 1-128 letters, digits, ., _ or -")
+		}
+		return c, nil
+	case UpstreamMagpiePlugin:
+		if c.AWSRegion != "" || c.AWSAuthMode != "" || c.GCPProjectID != "" || c.GCPLocation != "" || c.GCPPublisher != "" || c.AzureAPIVersion != "" || c.AzureDeployment != "" {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "contains non-plugin fields")
+		}
+		if c.PluginID == "" {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.plugin_id", "is required for magpie_plugin upstreams")
+		}
+		if len(c.PluginID) > 64 {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.plugin_id", "must be at most 64 characters")
+		}
+		if c.PluginSpec != "" {
+			spec, err := ValidateMagpiePluginSpec(c.PluginSpec)
+			if err != nil {
+				return UpstreamCloudConfig{}, gatewayCause("upstream_config.plugin_spec", err)
+			}
+			c.PluginSpec = spec
+		}
+		if len(c.PluginProviderID) > 128 {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.plugin_provider_id", "must be at most 128 characters")
+		}
+		if len(c.PluginNPM) > 128 {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.plugin_npm", "must be at most 128 characters")
+		}
+		if len(c.PluginOptions) > 0 {
+			opts, err := ValidateMagpiePluginOptions(c.PluginOptions)
+			if err != nil {
+				return UpstreamCloudConfig{}, gatewayCause("upstream_config.plugin_options", err)
+			}
+			c.PluginOptions = opts
+		}
+		return c, nil
+	default:
+		if !c.IsEmpty() {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "is only allowed for bedrock, vertex, azure or magpie_plugin upstreams")
+		}
+		return UpstreamCloudConfig{}, nil
+	}
+}
+
+func IsCloudUpstreamProvider(upstreamProvider string) bool {
+	return upstreamProvider == UpstreamBedrock || upstreamProvider == UpstreamVertex || upstreamProvider == UpstreamAzure
+}
+
+func IsMagpiePluginProvider(upstreamProvider string) bool {
+	return upstreamProvider == UpstreamMagpiePlugin
+}
+
 type GatewayProviderSpec struct {
 	PluginKey, Name, Conversion         string
 	UpstreamProvider, UpstreamBaseURL   string
+	UpstreamConfig                      UpstreamCloudConfig
 	BaseAPI                             string
 	ChatBaseURL                         string
 	ResponsesBaseURL                    string
@@ -227,8 +408,38 @@ func OfficialProviderURL(upstreamProvider, protocol string) (ResolvedProviderURL
 	return ResolvedProviderURL{}, false
 }
 
+func OfficialCloudProviderURL(upstreamProvider string, cfg UpstreamCloudConfig) (ResolvedProviderURL, bool) {
+	switch upstreamProvider {
+	case UpstreamBedrock:
+		if cfg.AWSRegion != "" {
+			return ResolvedProviderURL{
+				Raw:       "https://bedrock-runtime." + cfg.AWSRegion + ".amazonaws.com",
+				PathStyle: GatewayPathStyleVersioned,
+			}, true
+		}
+	case UpstreamVertex:
+		if cfg.GCPLocation == "global" {
+			return ResolvedProviderURL{
+				Raw:       "https://aiplatform.googleapis.com",
+				PathStyle: GatewayPathStyleVersioned,
+			}, true
+		}
+		if cfg.GCPLocation != "" {
+			return ResolvedProviderURL{
+				Raw:       "https://" + cfg.GCPLocation + "-aiplatform.googleapis.com",
+				PathStyle: GatewayPathStyleVersioned,
+			}, true
+		}
+	}
+	return ResolvedProviderURL{}, false
+}
+
 // 一旦配置任一协议独立基址即严禁回退 legacy 或官方地址，防止将未配协议的密钥发往第三方或官方域名。
 func ResolveNativeProviderURL(upstreamProvider, legacyBase, chatBase, responsesBase, anthropicBase, protocol string) (ResolvedProviderURL, bool) {
+	return ResolveNativeProviderURLWithConfig(upstreamProvider, UpstreamCloudConfig{}, legacyBase, chatBase, responsesBase, anthropicBase, protocol)
+}
+
+func ResolveNativeProviderURLWithConfig(upstreamProvider string, cfg UpstreamCloudConfig, legacyBase, chatBase, responsesBase, anthropicBase, protocol string) (ResolvedProviderURL, bool) {
 	if chatBase != "" || responsesBase != "" || anthropicBase != "" {
 		switch protocol {
 		case GatewayProtocolChat:
@@ -248,6 +459,12 @@ func ResolveNativeProviderURL(upstreamProvider, legacyBase, chatBase, responsesB
 	}
 	if legacyBase != "" {
 		return ResolvedProviderURL{Raw: legacyBase, PathStyle: GatewayPathStyleLegacy}, true
+	}
+	if u, ok := OfficialCloudProviderURL(upstreamProvider, cfg); ok {
+		return u, true
+	}
+	if upstreamProvider == UpstreamMagpiePlugin {
+		return ResolvedProviderURL{Raw: MagpiePluginSentinelBaseURL, PathStyle: GatewayPathStyleVersioned}, true
 	}
 	return OfficialProviderURL(upstreamProvider, protocol)
 }
@@ -610,9 +827,9 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 	}
 	s.AuthHeader = strings.ToLower(strings.TrimSpace(s.AuthHeader))
 	switch s.AuthHeader {
-	case GatewayAuthHeaderDefault, GatewayAuthHeaderXAPIKey, GatewayAuthHeaderBearer, GatewayAuthHeaderBoth:
+	case GatewayAuthHeaderDefault, GatewayAuthHeaderXAPIKey, GatewayAuthHeaderBearer, GatewayAuthHeaderAPIKey, GatewayAuthHeaderBoth:
 	default:
-		return s, "", gatewayErr("auth_header", "must be empty, x-api-key, bearer or both")
+		return s, "", gatewayErr("auth_header", "must be empty, x-api-key, bearer, api-key or both")
 	}
 	if kind == GatewayKindNative {
 		if s.Conversion != GatewayConversionOpenGent {
@@ -623,12 +840,17 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 			s.UpstreamProvider = UpstreamOpenAICompatible
 		}
 		switch s.UpstreamProvider {
-		case UpstreamAnthropic, UpstreamOpenAI, UpstreamGemini, UpstreamOpenAICompatible:
+		case UpstreamAnthropic, UpstreamOpenAI, UpstreamGemini, UpstreamOpenAICompatible, UpstreamBedrock, UpstreamVertex, UpstreamAzure, UpstreamMagpiePlugin:
 		default:
-			return s, "", gatewayErr("upstream_provider", "must be anthropic, openai, gemini or openai_compatible")
+			return s, "", gatewayErr("upstream_provider", "must be anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure or magpie_plugin")
 		}
-		if s.UpstreamProvider == UpstreamOpenAICompatible && s.UpstreamBaseURL == "" && !s.HasProtocolBaseURLs() {
-			return s, "", gatewayErr("upstream_base_url", "is required for openai_compatible upstreams")
+		cfg, cfgErr := s.UpstreamConfig.Normalize(s.UpstreamProvider)
+		if cfgErr != nil {
+			return s, "", cfgErr
+		}
+		s.UpstreamConfig = cfg
+		if (s.UpstreamProvider == UpstreamOpenAICompatible || s.UpstreamProvider == UpstreamAzure) && s.UpstreamBaseURL == "" && !s.HasProtocolBaseURLs() {
+			return s, "", gatewayErr("upstream_base_url", "is required for "+s.UpstreamProvider+" upstreams")
 		}
 		// 滚动升级兼容：按协议基址兼容旧 joinUnder 时同步回写 upstream_base_url。
 		if s.UpstreamBaseURL == "" && s.HasProtocolBaseURLs() {
@@ -649,6 +871,9 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 			return s, "", gatewayErr("management_api_key", "is only for external connections")
 		}
 		return s, kind, nil
+	}
+	if !s.UpstreamConfig.IsEmpty() {
+		return s, "", gatewayErr("upstream_config", "is only for opengent providers")
 	}
 	for field, v := range map[string]string{
 		"upstream_provider": s.UpstreamProvider, "upstream_base_url": s.UpstreamBaseURL,
@@ -717,10 +942,85 @@ func ValidateNewAccount(providerKind, authKind string) error {
 	if providerKind != GatewayKindNative {
 		return gatewayErr("provider_id", "accounts of external connections are synchronized from the backend")
 	}
-	if authKind != AccountAuthAPIKey {
-		return gatewayErr("auth_kind", "only api_key accounts are supported for now")
+	if authKind != AccountAuthAPIKey && authKind != AccountAuthServiceToken {
+		return gatewayErr("auth_kind", "only api_key and service_token accounts are supported for now")
 	}
 	return nil
+}
+
+const MaxServiceTokenBytes = 16384
+
+// ValidateGatewayCredential 校验自有模型网关账户凭据，返回归一化后的凭据与脱敏末 4 位标识（永不回显私密内容）。
+func ValidateGatewayCredential(upstreamProvider, authKind, raw string) (credential, last4 string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", gatewayErr("api_key", "is required")
+	}
+	isJSONCred := authKind == AccountAuthServiceToken ||
+		((upstreamProvider == UpstreamBedrock || upstreamProvider == UpstreamVertex || upstreamProvider == UpstreamMagpiePlugin) && strings.HasPrefix(trimmed, "{"))
+	if !isJSONCred {
+		if err := ValidateAPIKey(trimmed); err != nil {
+			return "", "", gatewayCause("api_key", err)
+		}
+		return trimmed, safeLast4(trimmed), nil
+	}
+	if len(trimmed) > MaxServiceTokenBytes {
+		return "", "", gatewayErr("api_key", fmt.Sprintf("must be at most %d bytes", MaxServiceTokenBytes))
+	}
+	switch upstreamProvider {
+	case UpstreamBedrock:
+		var awsCred struct {
+			AccessKeyID     string `json:"access_key_id"`
+			SecretAccessKey string `json:"secret_access_key"`
+			SessionToken    string `json:"session_token"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &awsCred); err != nil {
+			return "", "", gatewayErr("api_key", "must be valid JSON with access_key_id and secret_access_key")
+		}
+		if strings.TrimSpace(awsCred.AccessKeyID) == "" || strings.TrimSpace(awsCred.SecretAccessKey) == "" {
+			return "", "", gatewayErr("api_key", "must include non-empty access_key_id and secret_access_key")
+		}
+		return trimmed, safeLast4(strings.TrimSpace(awsCred.AccessKeyID)), nil
+	case UpstreamVertex:
+		var sa struct {
+			ClientEmail  string `json:"client_email"`
+			PrivateKey   string `json:"private_key"`
+			PrivateKeyID string `json:"private_key_id"`
+			TokenURI     string `json:"token_uri"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &sa); err != nil {
+			return "", "", gatewayErr("api_key", "must be valid GCP service account JSON")
+		}
+		if strings.TrimSpace(sa.ClientEmail) == "" || !strings.Contains(sa.PrivateKey, "PRIVATE KEY") {
+			return "", "", gatewayErr("api_key", "must include client_email and PEM private_key")
+		}
+		label := strings.TrimSpace(sa.PrivateKeyID)
+		if label == "" {
+			label = strings.TrimSpace(sa.ClientEmail)
+		}
+		return trimmed, safeLast4(label), nil
+	case UpstreamMagpiePlugin:
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &obj); err != nil || len(obj) == 0 {
+			return "", "", gatewayErr("api_key", "must be a valid Magpie/OpenCode auth JSON object")
+		}
+		for _, k := range []string{"key", "access", "refresh", "accountId"} {
+			if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
+				return trimmed, safeLast4(strings.TrimSpace(v)), nil
+			}
+		}
+		return trimmed, "json", nil
+	default:
+		return "", "", gatewayErr("auth_kind", "service_token JSON credentials are only supported for bedrock, vertex and magpie_plugin upstreams")
+	}
+}
+
+func safeLast4(s string) string {
+	r := []rune(s)
+	if len(r) <= 4 {
+		return s
+	}
+	return string(r[len(r)-4:])
 }
 
 func ValidateAccountStatus(status string) error {

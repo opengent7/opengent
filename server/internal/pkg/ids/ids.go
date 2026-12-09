@@ -84,6 +84,12 @@ const (
 	AgentArtifact           Kind = "aga"
 	CLIOverride             Kind = "clo"
 	ProviderRequest         Kind = "pvq"
+	Instruction             Kind = "ist"
+	Subagent                Kind = "sag"
+	AlertChannel            Kind = "alc"
+	AlertDelivery           Kind = "ald"
+	OTLPExporter            Kind = "otl"
+	ProviderPlugin          Kind = "mpp"
 )
 
 // 平台资源池保留系统租户，须与迁移中的 app_pool_tenant() 一致。
@@ -99,6 +105,7 @@ var prefixes = map[Kind]bool{
 	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
 	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayPolicy: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
 	RelayCertRenewal: true, AgentArtifact: true, CLIOverride: true, ProviderRequest: true, EnvironmentRun: true,
+	Instruction: true, Subagent: true, AlertChannel: true, AlertDelivery: true, OTLPExporter: true, ProviderPlugin: true,
 }
 
 var (

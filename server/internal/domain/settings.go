@@ -94,6 +94,27 @@ type SecurityPolicy struct {
 	SandboxSwitches
 	VisibilitySwitches
 	ProviderPolicySwitches
+	ModelGatewayD129Switches
+	// D-134: Skill 安全扫描发现 high 风险时的处置动作（warn 默认仅告警，block 阻断发布与实例下发）。
+	SkillScanHighAction string `json:"skill_scan_high_action,omitempty"`
+}
+
+const (
+	SkillScanHighWarn  = "warn"
+	SkillScanHighBlock = "block"
+)
+
+var ErrInvalidSkillScanHighAction = errors.New("skill_scan_high_action must be warn or block")
+
+func (p SecurityPolicy) EffectiveSkillScanHighAction() string {
+	if p.SkillScanHighAction == SkillScanHighBlock {
+		return SkillScanHighBlock
+	}
+	return SkillScanHighWarn
+}
+
+func (p SecurityPolicy) BlocksHighRiskSkills() bool {
+	return p.SkillScanHighAction == SkillScanHighBlock
 }
 
 type InstanceModelSource string
@@ -128,6 +149,7 @@ func DefaultSecurityPolicy() SecurityPolicy {
 		ModelRestartSwitches:        DefaultModelRestartSwitches(),
 		ModelGatewayRoutingDefaults: DefaultModelGatewayRoutingDefaults(),
 		ProviderPolicySwitches:      DefaultProviderPolicySwitches(),
+		SkillScanHighAction:         SkillScanHighWarn,
 	}
 }
 
@@ -152,6 +174,9 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 	p.ModelRestartSwitches = p.ModelRestartSwitches.lenient()
 	p.ModelGatewayRoutingDefaults = p.ModelGatewayRoutingDefaults.lenient()
 	p.ProviderPolicySwitches = p.ProviderPolicySwitches.lenient()
+	if p.SkillScanHighAction != SkillScanHighBlock {
+		p.SkillScanHighAction = SkillScanHighWarn
+	}
 	return p, nil
 }
 
@@ -187,6 +212,9 @@ func (p SecurityPolicy) Validate() error {
 		if _, err := p.ModelGatewayPIIConfig.NormalizeAndValidate(); err != nil {
 			return err
 		}
+	}
+	if p.SkillScanHighAction != "" && p.SkillScanHighAction != SkillScanHighWarn && p.SkillScanHighAction != SkillScanHighBlock {
+		return ErrInvalidSkillScanHighAction
 	}
 	return ValidateSandboxLevel(p.MinSandboxLevel)
 }
