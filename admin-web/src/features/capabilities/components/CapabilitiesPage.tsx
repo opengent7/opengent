@@ -9,7 +9,6 @@ import {
   CapabilityDiscoverSection,
   type CustomMcpPrefill,
 } from "~/features/capabilities/components/CapabilityDiscoverSection";
-import { CapabilityMarketplaceTab } from "~/features/capabilities/components/CapabilityMarketplaceTab";
 import {
   McpTable,
   PluginsTable,
@@ -51,14 +50,9 @@ export function CapabilitiesPage({ tenant, tab }: CapabilitiesPageProps) {
             onAddCustomMcp={setCustomMcp}
           />
         </TabsContent>
-        <TabsContent value="plugins" className="pt-4">
+        <TabsContent value="plugins" className="flex flex-col gap-6 pt-4">
           <PluginsTable tenant={tenant} />
-        </TabsContent>
-        <TabsContent value="marketplace" className="pt-4">
-          <CapabilityMarketplaceTab
-            tenant={tenant}
-            onOpenTab={(next) => void navigate({ search: { tab: next }, replace: true })}
-          />
+          <CapabilityDiscoverSection tenant={tenant} kind="plugin" canInstall={canManage} />
         </TabsContent>
       </Tabs>
     </div>

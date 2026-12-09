@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { CapabilityMarketplaceTab } from "~/features/capabilities/components/CapabilityMarketplaceTab";
+import { CapabilityDiscoverSection } from "~/features/capabilities/components/CapabilityDiscoverSection";
 import "~/i18n";
 
 vi.mock("~/features/access/useCan", () => ({
@@ -27,13 +27,13 @@ vi.mock("~/api/client", () => ({
   },
 }));
 
-function renderTab() {
+function renderSection(kind: "skill" | "mcp" | "plugin") {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={qc}>
-      <CapabilityMarketplaceTab tenant="acme" />
+      <CapabilityDiscoverSection tenant="acme" kind={kind} />
     </QueryClientProvider>,
   );
 }
@@ -77,9 +77,9 @@ afterEach(() => {
   cleanup();
 });
 
-describe("CapabilityMarketplaceTab", () => {
-  it("lists bundled marketplace items and installs a remote MCP via gateway mode", async () => {
-    renderTab();
+describe("CapabilityDiscoverSection", () => {
+  it("lists MCP marketplace items and installs a remote MCP via gateway mode", async () => {
+    renderSection("mcp");
 
     expect(await screen.findByText("Context7")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^安装$|^Install$/ }));
@@ -102,8 +102,7 @@ describe("CapabilityMarketplaceTab", () => {
     });
   });
 
-  it("shows reinstall label for installed items and switches to plugins tab when a plugin is imported for review", async () => {
-    const onOpenTab = vi.fn();
+  it("lists plugin items with category badge and imports them as optional pending_review", async () => {
     listMarketplace.mockResolvedValueOnce({
       items: [
         {
@@ -116,7 +115,7 @@ describe("CapabilityMarketplaceTab", () => {
           installed: true,
         },
       ],
-      categories: ["workflow"],
+      categories: ["workflow", "development"],
       total: 1,
       counts: { mcp: 0, skill: 0, plugin: 1 },
     });
@@ -127,19 +126,22 @@ describe("CapabilityMarketplaceTab", () => {
       status: "pending_review",
     });
 
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={qc}>
-        <CapabilityMarketplaceTab tenant="acme" onOpenTab={onOpenTab} />
-      </QueryClientProvider>,
-    );
+    renderSection("plugin");
 
     expect(await screen.findByText("Review Bot")).toBeInTheDocument();
+    expect(screen.getByText("workflow")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^再次安装$|^Install again$/ }));
     fireEvent.click(await screen.findByRole("button", { name: /确认安装|^Install$/ }));
 
-    await waitFor(() => expect(onOpenTab).toHaveBeenCalledWith("plugins"));
+    await waitFor(() => {
+      expect(installMarketplaceItem).toHaveBeenCalledWith({
+        body: {
+          id: "plugin:acme/review-bot",
+          scope: "tenant",
+          name: "review-bot",
+          mode: "optional",
+        },
+      });
+    });
   });
 });

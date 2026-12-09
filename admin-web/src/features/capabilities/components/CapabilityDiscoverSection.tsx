@@ -102,7 +102,7 @@ function groupSkillEntries(items: readonly MarketplaceItem[]): DiscoverEntry[] {
 type CapabilityDiscoverSectionProps = {
   tenant: string;
   projectId?: string;
-  kind: "skill" | "mcp";
+  kind: "skill" | "mcp" | "plugin";
   initialQuery?: string;
   compact?: boolean;
   canInstall?: boolean;
@@ -356,6 +356,11 @@ export function CapabilityDiscoverSection({
                       {entry.item.origin === "online" ? (
                         <Badge variant="outline" className="text-[11px]">
                           {t("capabilities:marketplace.originOnline")}
+                        </Badge>
+                      ) : null}
+                      {entry.item.category ? (
+                        <Badge variant="outline" className="text-[11px]">
+                          {entry.item.category}
                         </Badge>
                       ) : null}
                       {entry.item.mcp_remote ? (

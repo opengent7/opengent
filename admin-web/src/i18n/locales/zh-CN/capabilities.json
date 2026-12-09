@@ -2,8 +2,7 @@
   "tabs": {
     "skills": "Skill",
     "mcp": "MCP Server",
-    "plugins": "Agent 插件",
-    "marketplace": "能力市场"
+    "plugins": "Agent 插件"
   },
   "fields": {
     "name": "名称",
@@ -352,15 +351,8 @@
     "ownMcp": "项目自用 MCP Server"
   },
   "marketplace": {
-    "description": "社区能力目录（支持内置离线目录与在线实时搜索），支持一键导入 MCP Server、Agent Skill 与 Claude Code 插件到当前租户能力库。",
-    "searchPlaceholder": "搜索名称、描述或仓库…",
     "allCategories": "全部分类",
     "totalCount": "共 {total} 项",
-    "kindCounts": {
-      "mcp": "MCP Server ({count})",
-      "skill": "Skill ({count})",
-      "plugin": "Agent 插件 ({count})"
-    },
     "installed": "已安装",
     "install": "安装",
     "reinstall": "再次安装",
@@ -394,25 +386,28 @@
       "pickSecret": "选择平台密钥（必填）",
       "pickSecretOptional": "不绑定（可选）",
       "noSecretsHint": "请先在“密钥”页面创建租户级密钥后再绑定。",
-      "pluginReviewNotice": "安全提示：安装后将从 Git 拉取并解析清单，创建“待审查”版本，不会自动审批下发；请前往“Agent 插件”页签完成审查并发布。",
+      "pluginReviewNotice": "安全提示：安装后将从 Git 拉取并解析清单，创建“待审查”版本，不会自动审批下发；请在上方插件列表中完成审查并发布。",
       "skillGitNotice": "安装时将自动从 Git 仓库按 Skill 标识定位 SKILL.md 并打包创建首个版本。",
       "submit": "确认安装",
       "installedToast": "{name} 已安装",
-      "pluginPendingToast": "{name} 已导入待审查，请前往“Agent 插件”页签审批发布"
+      "pluginPendingToast": "{name} 已导入待审查，请在上方插件列表中审批发布"
     }
   },
   "discover": {
     "title": {
       "skill": "发现 Skill",
-      "mcp": "发现 MCP Server"
+      "mcp": "发现 MCP Server",
+      "plugin": "发现 Agent 插件"
     },
     "description": {
       "skill": "浏览并搜索社区 Skill 目录，支持按仓库批量选择并一键导入。",
-      "mcp": "浏览并搜索社区 MCP Server，支持直接输入端点 URL、GitHub 仓库或包名（如 https://mcp.context7.com/mcp、@playwright/mcp）快速匹配或手动添加。"
+      "mcp": "浏览并搜索社区 MCP Server，支持直接输入端点 URL、GitHub 仓库或包名（如 https://mcp.context7.com/mcp、@playwright/mcp）快速匹配或手动添加。",
+      "plugin": "浏览并搜索社区 Claude Code 插件，一键导入后将在上方列表生成“待审查”版本，审批确认后才会下发。"
     },
     "searchPlaceholder": {
       "skill": "搜索 Skill 名称、用途或仓库…",
-      "mcp": "搜索 MCP 名称、用途，或输入端点 URL / owner/repo / @scope/pkg…"
+      "mcp": "搜索 MCP 名称、用途，或输入端点 URL / owner/repo / @scope/pkg…",
+      "plugin": "搜索插件名称、用途或分类…"
     },
     "exactMatch": "地址精准匹配",
     "repoBadge": "仓库合集",

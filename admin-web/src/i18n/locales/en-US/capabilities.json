@@ -2,8 +2,7 @@
   "tabs": {
     "skills": "Skills",
     "mcp": "MCP servers",
-    "plugins": "Agent plugins",
-    "marketplace": "Marketplace"
+    "plugins": "Agent plugins"
   },
   "fields": {
     "name": "Name",
@@ -352,15 +351,8 @@
     "ownMcp": "Project MCP servers"
   },
   "marketplace": {
-    "description": "Community catalog (offline bundled plus live online search) for one-click import of MCP servers, Agent Skills, and Claude Code plugins into this tenant.",
-    "searchPlaceholder": "Search name, description, or repository…",
     "allCategories": "All categories",
     "totalCount": "{total} items",
-    "kindCounts": {
-      "mcp": "MCP servers ({count})",
-      "skill": "Skills ({count})",
-      "plugin": "Agent plugins ({count})"
-    },
     "installed": "Installed",
     "install": "Install",
     "reinstall": "Install again",
@@ -394,25 +386,28 @@
       "pickSecret": "Select a tenant secret (required)",
       "pickSecretOptional": "Not bound (optional)",
       "noSecretsHint": "Create a tenant secret under Secrets first to bind secret parameters.",
-      "pluginReviewNotice": "Security note: installing fetches the Git repo and parses plugin.json into a pending-review version; plugins are never auto-approved. Review and publish it from the Agent plugins tab.",
+      "pluginReviewNotice": "Security note: installing fetches the Git repo and parses plugin.json into a pending-review version; plugins are never auto-approved. Review and publish it from the plugins list above.",
       "skillGitNotice": "Installing automatically discovers SKILL.md in the Git repository and publishes version 1.",
       "submit": "Install",
       "installedToast": "{name} installed",
-      "pluginPendingToast": "{name} imported for review — approve it in the Agent plugins tab"
+      "pluginPendingToast": "{name} imported for review — approve it in the plugins list above"
     }
   },
   "discover": {
     "title": {
       "skill": "Discover skills",
-      "mcp": "Discover MCP servers"
+      "mcp": "Discover MCP servers",
+      "plugin": "Discover agent plugins"
     },
     "description": {
       "skill": "Browse and search community skills; multi-skill repositories can be imported in one batch.",
-      "mcp": "Browse and search community MCP servers, or paste an endpoint URL, GitHub repo, or package (e.g. https://mcp.context7.com/mcp, @playwright/mcp) to match or add manually."
+      "mcp": "Browse and search community MCP servers, or paste an endpoint URL, GitHub repo, or package (e.g. https://mcp.context7.com/mcp, @playwright/mcp) to match or add manually.",
+      "plugin": "Browse and search community Claude Code plugins; imported plugins appear in the list above as pending review until approved."
     },
     "searchPlaceholder": {
       "skill": "Search skill name, purpose, or repository…",
-      "mcp": "Search MCP name, purpose, or paste URL / owner/repo / @scope/pkg…"
+      "mcp": "Search MCP name, purpose, or paste URL / owner/repo / @scope/pkg…",
+      "plugin": "Search plugin name, purpose, or category…"
     },
     "exactMatch": "Address match",
     "repoBadge": "Repo collection",
