@@ -95,7 +95,7 @@
     "totalBadge": "{count} 项待处理",
     "egress": "出站放行申请",
     "providerRequests": "Provider 接入申请",
-    "customImages": "自定义镜像修订审批",
+    "customImages": "待审批的自定义镜像",
     "count": "{count} 项"
   },
   "feeds": {

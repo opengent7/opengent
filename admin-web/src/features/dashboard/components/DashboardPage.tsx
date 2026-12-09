@@ -40,13 +40,14 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { isTenantAdmin } from "~/features/access/permissions";
 import { useCan } from "~/features/access/useCan";
+import { providerRequestsPendingCountQuery } from "~/features/agents/api";
 import { mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
 import { egressPendingCountQuery, tenantQuotaQuery } from "~/features/config/api";
 import { customImagesQuery } from "~/features/custom-images/api";
+import { useCanApproveImages } from "~/features/custom-images/useImageAccess";
 import { dashboardAlerts, targetUtilization } from "~/features/dashboard/alerts";
 import {
   dashboardInstanceStatsQuery,
-  dashboardPendingProviderRequestsCountQuery,
   dashboardSystemStatusQuery,
   dashboardUsageQuery,
   PENDING_COUNT_STALE_MS,
@@ -88,7 +89,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const canInstances = useCan("instances.view");
   const canEgress = useCan("config.view");
   const canProviderRequests = Boolean(access && isTenantAdmin(access));
-  const canImageApprovals = useCan("custom_image.approve");
+  const canImageApprovals = useCanApproveImages();
   const hasPendingScope = canEgress || canProviderRequests || canImageApprovals;
 
   const targets = useQuery(targetsQuery(tenant));
@@ -103,14 +104,14 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     enabled: canEgress,
   });
   const providerRequests = useQuery({
-    ...dashboardPendingProviderRequestsCountQuery(tenant),
+    ...providerRequestsPendingCountQuery(tenant),
     enabled: canProviderRequests,
   });
   const imageApprovals = useQuery({
     ...customImagesQuery(tenant),
     staleTime: PENDING_COUNT_STALE_MS,
     enabled: canImageApprovals,
-    select: (data) => data.items.reduce((sum, img) => sum + img.pending_revisions, 0),
+    select: (data) => data.items.filter((img) => img.pending_revisions > 0).length,
   });
   const systemStatus = useQuery(dashboardSystemStatusQuery(tenant));
   const skills = useQuery({ ...skillsQuery(tenant), enabled: canCaps });
@@ -382,84 +383,89 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                     {t("dashboard:pendingActions.none")}
                   </p>
                 ) : (
-                  <ul
-                    className="flex flex-col divide-y"
-                    aria-label={t("dashboard:pendingActions.title")}
-                  >
-                    {pendingEgressCount > 0 ? (
-                      <li className="py-2 first:pt-0 last:pb-0">
-                        <Link
-                          to="/t/$tenantSlug/config/egress"
-                          params={{ tenantSlug: tenant }}
-                          search={{ tab: "requests", status: "pending" }}
-                          className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
-                        >
-                          <span className="flex min-w-0 items-center gap-2 font-medium">
-                            <NetworkIcon className="size-4 shrink-0 text-warning-foreground" />
-                            <span className="truncate">{t("dashboard:pendingActions.egress")}</span>
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
-                            <Badge variant="outline">
-                              {t("dashboard:pendingActions.count", {
-                                count: formatNumber(pendingEgressCount),
-                              })}
-                            </Badge>
-                            <ChevronRightIcon className="size-3.5" />
-                          </span>
-                        </Link>
-                      </li>
-                    ) : null}
-                    {pendingProviderCount > 0 ? (
-                      <li className="py-2 first:pt-0 last:pb-0">
-                        <Link
-                          to="/t/$tenantSlug/agents"
-                          params={{ tenantSlug: tenant }}
-                          search={{ tab: "requests" }}
-                          className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
-                        >
-                          <span className="flex min-w-0 items-center gap-2 font-medium">
-                            <BotIcon className="size-4 shrink-0 text-warning-foreground" />
-                            <span className="truncate">
-                              {t("dashboard:pendingActions.providerRequests")}
+                  <div className="flex flex-col gap-3">
+                    <ul
+                      className="flex flex-col divide-y"
+                      aria-label={t("dashboard:pendingActions.title")}
+                    >
+                      {pendingEgressCount > 0 ? (
+                        <li className="py-2 first:pt-0 last:pb-0">
+                          <Link
+                            to="/t/$tenantSlug/config/egress"
+                            params={{ tenantSlug: tenant }}
+                            search={{ tab: "requests", status: "pending" }}
+                            className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
+                          >
+                            <span className="flex min-w-0 items-center gap-2 font-medium">
+                              <NetworkIcon className="size-4 shrink-0 text-warning-foreground" />
+                              <span className="truncate">
+                                {t("dashboard:pendingActions.egress")}
+                              </span>
                             </span>
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
-                            <Badge variant="outline">
-                              {t("dashboard:pendingActions.count", {
-                                count: formatNumber(pendingProviderCount),
-                              })}
-                            </Badge>
-                            <ChevronRightIcon className="size-3.5" />
-                          </span>
-                        </Link>
-                      </li>
-                    ) : null}
-                    {pendingImageCount > 0 ? (
-                      <li className="py-2 first:pt-0 last:pb-0">
-                        <Link
-                          to="/t/$tenantSlug/config/custom-images"
-                          params={{ tenantSlug: tenant }}
-                          search={{ approval: "pending" }}
-                          className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
-                        >
-                          <span className="flex min-w-0 items-center gap-2 font-medium">
-                            <ContainerIcon className="size-4 shrink-0 text-warning-foreground" />
-                            <span className="truncate">
-                              {t("dashboard:pendingActions.customImages")}
+                            <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
+                              <Badge variant="outline">
+                                {t("dashboard:pendingActions.count", {
+                                  count: formatNumber(pendingEgressCount),
+                                })}
+                              </Badge>
+                              <ChevronRightIcon className="size-3.5" />
                             </span>
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
-                            <Badge variant="outline">
-                              {t("dashboard:pendingActions.count", {
-                                count: formatNumber(pendingImageCount),
-                              })}
-                            </Badge>
-                            <ChevronRightIcon className="size-3.5" />
-                          </span>
-                        </Link>
-                      </li>
-                    ) : null}
-                  </ul>
+                          </Link>
+                        </li>
+                      ) : null}
+                      {pendingProviderCount > 0 ? (
+                        <li className="py-2 first:pt-0 last:pb-0">
+                          <Link
+                            to="/t/$tenantSlug/agents"
+                            params={{ tenantSlug: tenant }}
+                            search={{ tab: "requests" }}
+                            className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
+                          >
+                            <span className="flex min-w-0 items-center gap-2 font-medium">
+                              <BotIcon className="size-4 shrink-0 text-warning-foreground" />
+                              <span className="truncate">
+                                {t("dashboard:pendingActions.providerRequests")}
+                              </span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
+                              <Badge variant="outline">
+                                {t("dashboard:pendingActions.count", {
+                                  count: formatNumber(pendingProviderCount),
+                                })}
+                              </Badge>
+                              <ChevronRightIcon className="size-3.5" />
+                            </span>
+                          </Link>
+                        </li>
+                      ) : null}
+                      {pendingImageCount > 0 ? (
+                        <li className="py-2 first:pt-0 last:pb-0">
+                          <Link
+                            to="/t/$tenantSlug/config/custom-images"
+                            params={{ tenantSlug: tenant }}
+                            search={{ approval: "pending" }}
+                            className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
+                          >
+                            <span className="flex min-w-0 items-center gap-2 font-medium">
+                              <ContainerIcon className="size-4 shrink-0 text-warning-foreground" />
+                              <span className="truncate">
+                                {t("dashboard:pendingActions.customImages")}
+                              </span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
+                              <Badge variant="outline">
+                                {t("dashboard:pendingActions.count", {
+                                  count: formatNumber(pendingImageCount),
+                                })}
+                              </Badge>
+                              <ChevronRightIcon className="size-3.5" />
+                            </span>
+                          </Link>
+                        </li>
+                      ) : null}
+                    </ul>
+                    {pendingError ? <ErrorAlert error={pendingError} /> : null}
+                  </div>
                 )}
               </CardContent>
             </Card>

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { PageHeader } from "~/components/PageHeader";
 import { Badge } from "~/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { providerRequestsQuery } from "~/features/agents/api";
+import { providerRequestsPendingCountQuery } from "~/features/agents/api";
 import { AgentPackagePolicyCard } from "~/features/agents/components/AgentPackagePolicyCard";
 import { ProviderRequestsSection } from "~/features/agents/components/ProviderRequestsSection";
 import { TenantPersonalLoginCard } from "~/features/agents/components/TenantPersonalLoginCard";
@@ -26,8 +26,8 @@ export function AgentsPage({ tenant, tab, onTabChange }: AgentsPageProps) {
     setLocalTab(next);
     onTabChange?.(next);
   };
-  const pendingRequests = useQuery(providerRequestsQuery(tenant, "pending"));
-  const pendingCount = pendingRequests.data?.items.length ?? 0;
+  const pendingRequests = useQuery(providerRequestsPendingCountQuery(tenant));
+  const pendingCount = pendingRequests.data ?? 0;
 
   return (
     <div className="flex flex-col gap-6">

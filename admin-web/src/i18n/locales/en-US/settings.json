@@ -120,7 +120,7 @@
     "instanceModelGateway": "Instances use the model gateway",
     "instanceModelGatewayHelp": "Enabled by default. When on, agents inside instances use the built-in model gateway and only this tenant's published route groups allowed for the instance's project (the model list is the route groups' model names; instances only hold a placeholder credential). Agents with no usable route group receive no model and show a warning until an administrator publishes a route group. If the deployment or Runtime cannot use the model gateway, no model is delivered. Turn off to fall back to legacy single-connection providers. Takes effect after the instance restarts.",
     "modelGatewaySummaryTitle": "Model gateway runtime, API keys & guardrails",
-    "modelGatewaySummaryDescription": "Managed in one place via Gateway settings, including instance routing mode, model API key policy, PII masking, loop guard, and content routing.",
+    "modelGatewaySummaryDescription": "Managed in one place via Gateway settings, including instance routing mode, model API key policy, PII auto-masking, repetition loop guard, and content routing.",
     "advancedTitle": "Advanced isolation & compatibility",
     "advancedDescription": "Resource visibility hardening and legacy direct-key injection switch (defaults are recommended).",
     "modelVirtualKeys": "Allow model API keys",

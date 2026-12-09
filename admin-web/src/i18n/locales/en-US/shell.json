@@ -70,7 +70,8 @@
     "toggle": "Collapse sidebar",
     "expand": "Expand sidebar",
     "managedProjects": "Projects I manage",
-    "backToConsole": "Back to console"
+    "backToConsole": "Back to console",
+    "pendingTooltip": "{label} ({count} pending)"
   },
   "tabs": {
     "scrollLeft": "Scroll tabs left",

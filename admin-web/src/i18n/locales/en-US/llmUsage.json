@@ -52,7 +52,6 @@
     "description": "No model usage matches this date range and project filter. Try changing the filters."
   },
   "views": {
-    "label": "Model usage view",
     "report": "Summary",
     "requests": "Request log",
     "backend_costs": "Backend actual costs"

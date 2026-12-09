@@ -70,7 +70,8 @@
     "toggle": "折叠侧边栏",
     "expand": "展开侧边栏",
     "managedProjects": "我管理的项目",
-    "backToConsole": "返回控制台"
+    "backToConsole": "返回控制台",
+    "pendingTooltip": "{label}（{count} 项待处理）"
   },
   "tabs": {
     "scrollLeft": "向左滚动标签",

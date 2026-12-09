@@ -61,6 +61,17 @@ export const providerRequestsQuery = (
   });
 };
 
+export const providerRequestsPendingCountQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: [...providerRequestKeys.all(tenant), "pending-count"] as const,
+    queryFn: () =>
+      api.providers.listRequests({
+        query: { status: "pending", page_size: 1, include_total: true },
+      }),
+    select: (data) => data.total ?? data.items.length,
+    staleTime: 60_000,
+  });
+
 export const agentPackagePolicyKey = (tenant: string) =>
   [...tenantKeys.all(tenant), "agent-package-policy"] as const;
 

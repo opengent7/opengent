@@ -124,7 +124,9 @@ export function SecurityCard({ tenant }: SecurityCardProps) {
       ? (error.details.instance_classes as string[])
       : null;
   const directProviders =
-    isApiError(error, "INVALID_STATE") && Array.isArray(error.details.model_provider_ids)
+    isApiError(error, "INVALID_STATE") &&
+    Array.isArray(error.details.model_provider_ids) &&
+    error.details.model_provider_ids.length > 0
       ? (error.details.model_provider_ids as string[])
       : null;
   const legacyProviders = useQuery({

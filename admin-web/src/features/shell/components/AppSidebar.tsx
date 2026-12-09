@@ -21,13 +21,12 @@ import {
   SidebarRail,
 } from "~/components/ui/sidebar";
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
+import { providerRequestsPendingCountQuery } from "~/features/agents/api";
 import { publicBrandingQuery } from "~/features/auth/api";
 import { egressPendingCountQuery } from "~/features/config/api";
 import { customImagesQuery } from "~/features/custom-images/api";
-import {
-  dashboardPendingProviderRequestsCountQuery,
-  PENDING_COUNT_STALE_MS,
-} from "~/features/dashboard/api";
+import { useCanApproveImages } from "~/features/custom-images/useImageAccess";
+import { PENDING_COUNT_STALE_MS } from "~/features/dashboard/api";
 import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
 import { isNavItemActive, PLATFORM_NAV, TENANT_NAV, visibleNav } from "~/features/shell/nav";
 import { useShellStore } from "~/features/shell/store";
@@ -126,21 +125,21 @@ function TenantNav({ access }: TenantNavProps) {
   const managed = (projects.data ?? []).filter((p) => access.managedProjectIds.includes(p.id));
   const canEgress = can(access, "config.view");
   const canProviderRequests = isTenantAdmin(access);
-  const canImageApprovals = can(access, "custom_image.approve");
+  const canImageApprovals = useCanApproveImages();
   const egressPending = useQuery({
     ...egressPendingCountQuery(access.tenant.slug),
     staleTime: PENDING_COUNT_STALE_MS,
     enabled: canEgress,
   });
   const providerRequestsPending = useQuery({
-    ...dashboardPendingProviderRequestsCountQuery(access.tenant.slug),
+    ...providerRequestsPendingCountQuery(access.tenant.slug),
     enabled: canProviderRequests,
   });
   const imageApprovalsPending = useQuery({
     ...customImagesQuery(access.tenant.slug),
     staleTime: PENDING_COUNT_STALE_MS,
     enabled: canImageApprovals,
-    select: (data) => data.items.reduce((sum, img) => sum + img.pending_revisions, 0),
+    select: (data) => data.items.filter((img) => img.pending_revisions > 0).length,
   });
   const pendingCounts: Record<string, number> = {
     egress: canEgress ? (egressPending.data ?? 0) : 0,
@@ -160,10 +159,15 @@ function TenantNav({ access }: TenantNavProps) {
                 const labelKey = item.children?.length === 1 ? item.children[0]!.key : item.key;
                 const label = t(`nav:items.${labelKey}` as never);
                 const badgeCount = pendingCounts[item.key] ?? 0;
+                const tooltipText =
+                  badgeCount > 0
+                    ? t("shell:sidebar.pendingTooltip", { label, count: badgeCount })
+                    : label;
                 return (
                   <SidebarMenuItem key={item.key}>
                     <SidebarMenuButton
-                      tooltip={label}
+                      tooltip={tooltipText}
+                      aria-label={badgeCount > 0 ? tooltipText : undefined}
                       isActive={isNavItemActive(item, params, pathname)}
                       className={badgeCount > 0 ? "pr-9" : undefined}
                       render={<Link to={item.to} params={params} />}
@@ -172,9 +176,18 @@ function TenantNav({ access }: TenantNavProps) {
                       <span>{label}</span>
                     </SidebarMenuButton>
                     {badgeCount > 0 ? (
-                      <SidebarMenuBadge className="top-2.5 right-2 rounded-full bg-warning/15 px-1.5 text-[11px] font-semibold text-warning-foreground">
-                        {badgeCount > 99 ? "99+" : badgeCount}
-                      </SidebarMenuBadge>
+                      <>
+                        <SidebarMenuBadge
+                          aria-hidden="true"
+                          className="top-1/2! right-2 -translate-y-1/2 rounded-full bg-warning/15 px-1.5 text-[11px] font-semibold text-warning-foreground"
+                        >
+                          {badgeCount > 99 ? "99+" : badgeCount}
+                        </SidebarMenuBadge>
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-warning-foreground group-data-[collapsible=icon]:block"
+                        />
+                      </>
                     ) : null}
                     {item.key === "projects" && showManaged && managed.length > 0 ? (
                       <SidebarMenuSub aria-label={t("shell:sidebar.managedProjects")}>

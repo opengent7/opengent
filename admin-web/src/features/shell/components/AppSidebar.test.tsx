@@ -88,7 +88,10 @@ describe("AppSidebar pending badges", () => {
     vi.spyOn(api.egress, "listRuleRequests").mockResolvedValue({ items: [], total: 3 } as never);
     vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [], total: 2 } as never);
     vi.spyOn(api.customImages, "list").mockResolvedValue({
-      items: [{ id: "cim_1", name: "img", pending_revisions: 4 }],
+      items: [
+        { id: "cim_1", name: "img-a", pending_revisions: 4 },
+        { id: "cim_2", name: "img-b", pending_revisions: 1 },
+      ],
     } as never);
 
     renderSidebar({
@@ -99,20 +102,44 @@ describe("AppSidebar pending badges", () => {
       managedProjectIds: [],
     });
 
-    const egressItem = (await screen.findByRole("link", { name: "网络出站策略" })).closest(
-      "[data-sidebar=menu-item]",
-    ) as HTMLElement;
+    const egressItem = (
+      await screen.findByRole("link", { name: "网络出站策略（3 项待处理）" })
+    ).closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(egressItem).findByText("3")).toBeVisible();
 
     const agentsItem = screen
-      .getByRole("link", { name: "Agent 与接入策略" })
+      .getByRole("link", { name: "Agent 与接入策略（2 项待处理）" })
       .closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(agentsItem).findByText("2")).toBeVisible();
 
     const imagesItem = screen
-      .getByRole("link", { name: "镜像与模板" })
+      .getByRole("link", { name: "镜像与模板（2 项待处理）" })
       .closest("[data-sidebar=menu-item]") as HTMLElement;
-    expect(await within(imagesItem).findByText("4")).toBeVisible();
+    expect(await within(imagesItem).findByText("2")).toBeVisible();
+  });
+
+  it("hides custom image approval badge for read-only platform super admins", async () => {
+    vi.spyOn(api.egress, "listRuleRequests").mockResolvedValue({ items: [], total: 0 } as never);
+    vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [], total: 0 } as never);
+    vi.spyOn(api.platform, "getImageBuildSettings").mockResolvedValue({
+      super_admin_tenant_image_access: "read_only",
+    } as never);
+    vi.spyOn(api.customImages, "list").mockResolvedValue({
+      items: [{ id: "cim_1", name: "img-a", pending_revisions: 2 }],
+    } as never);
+
+    renderSidebar({
+      tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      isSuperAdmin: true,
+      tenantRole: null,
+      viaPlatform: true,
+      managedProjectIds: [],
+    });
+
+    const imagesLink = await screen.findByRole("link", { name: "镜像与模板" });
+    expect(imagesLink).toBeVisible();
+    const imagesItem = imagesLink.closest("[data-sidebar=menu-item]") as HTMLElement;
+    expect(within(imagesItem).queryByText("1")).toBeNull();
   });
 
   it("does not query pending approval queues for project admins lacking tenant approval permissions", async () => {

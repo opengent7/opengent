@@ -95,7 +95,7 @@
     "totalBadge": "{count} pending",
     "egress": "Egress allowlist requests",
     "providerRequests": "Provider access requests",
-    "customImages": "Custom image revision approvals",
+    "customImages": "Custom images awaiting approval",
     "count": "{count}"
   },
   "feeds": {

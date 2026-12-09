@@ -301,7 +301,7 @@ it("aggregates pending egress, provider requests, and image approvals in the pen
   } as never);
   renderDashboard();
 
-  expect(await screen.findByText("6 项待处理")).toBeVisible();
+  expect(await screen.findByText("5 项待处理")).toBeVisible();
   const egressLink = await screen.findByRole("link", { name: /出站放行申请/ });
   expect(egressLink).toHaveAttribute(
     "href",
@@ -312,11 +312,21 @@ it("aggregates pending egress, provider requests, and image approvals in the pen
     "href",
     expect.stringContaining("/t/acme/agents?tab=requests"),
   );
-  const imageLink = screen.getByRole("link", { name: /自定义镜像修订审批/ });
+  const imageLink = screen.getByRole("link", { name: /待审批的自定义镜像/ });
   expect(imageLink).toHaveAttribute(
     "href",
     expect.stringContaining("/t/acme/config/custom-images?approval=pending"),
   );
   // Alerts card remains clean ("一切正常") instead of duplicating egress requests.
   expect(await screen.findByText("一切正常")).toBeVisible();
+});
+
+it("surfaces partial pending-queue errors even when another queue has pending items", async () => {
+  setupMocks();
+  vi.spyOn(api.egress, "listRuleRequests").mockRejectedValue(new Error("egress down"));
+  vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [], total: 2 } as never);
+  renderDashboard();
+
+  expect(await screen.findByRole("link", { name: /Provider 接入申请/ })).toBeVisible();
+  expect(await screen.findByRole("alert")).toBeVisible();
 });

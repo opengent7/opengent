@@ -52,7 +52,6 @@
     "description": "当前日期范围和项目筛选下没有模型用量，请尝试调整筛选条件。"
   },
   "views": {
-    "label": "模型用量视图",
     "report": "汇总",
     "requests": "请求明细",
     "backend_costs": "后端实际费用"

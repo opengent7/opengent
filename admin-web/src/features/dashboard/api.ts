@@ -1,7 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
-import { providerRequestKeys } from "~/features/agents/api";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type TrendDays = 7 | 30;
@@ -45,15 +44,4 @@ export const dashboardSystemStatusQuery = (tenant: string) =>
     queryKey: dashboardKeys.systemStatus(tenant),
     queryFn: () => api.system.getStatus(),
     refetchInterval: 30_000,
-  });
-
-export const dashboardPendingProviderRequestsCountQuery = (tenant: string) =>
-  queryOptions({
-    queryKey: [...providerRequestKeys.all(tenant), "pending-count"] as const,
-    queryFn: () =>
-      api.providers.listRequests({
-        query: { status: "pending", page_size: 1, include_total: true },
-      }),
-    select: (data) => data.total ?? data.items.length,
-    staleTime: PENDING_COUNT_STALE_MS,
   });
