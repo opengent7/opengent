@@ -119,15 +119,23 @@ export function McpDialog({
   const [viewMode, setViewMode] = useState<ViewMode>("form");
   const [name, setName] = useState(initial?.name ?? prefill?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
-  const [kind, setKind] = useState<"stdio" | "remote">(
-    initial?.kind ?? (prefill ? "remote" : "stdio"),
+  const [kind, setKind] = useState<"stdio" | "remote">(initial?.kind ?? prefill?.kind ?? "stdio");
+  const [command, setCommand] = useState(initial?.stdio?.command ?? prefill?.command ?? "");
+  const [argsText, setArgsText] = useState(
+    (initial?.stdio?.args ?? prefill?.args ?? []).join("\n"),
   );
-  const [command, setCommand] = useState(initial?.stdio?.command ?? "");
-  const [argsText, setArgsText] = useState((initial?.stdio?.args ?? []).join("\n"));
-  const [advancedArgs, setAdvancedArgs] = useState<boolean>(Boolean(initial));
-  const [cmdLine, setCmdLine] = useState(() =>
-    initial?.stdio ? formatCommandLine(initial.stdio.command, initial.stdio.args ?? []) : "",
+  const [advancedArgs, setAdvancedArgs] = useState<boolean>(
+    Boolean(initial) || !canEditAsSingleLine(prefill?.args ?? []),
   );
+  const [cmdLine, setCmdLine] = useState(() => {
+    if (initial?.stdio) {
+      return formatCommandLine(initial.stdio.command, initial.stdio.args ?? []);
+    }
+    if (prefill?.kind === "stdio" && prefill.command) {
+      return formatCommandLine(prefill.command, prefill.args ?? []);
+    }
+    return "";
+  });
   const [cmdLineError, setCmdLineError] = useState<"unclosed_quote" | "shell_operator" | null>(
     null,
   );

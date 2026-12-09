@@ -31,6 +31,7 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { type CapabilityKind, marketplaceQuery } from "~/features/capabilities/api";
 import { MarketplaceInstallDialog } from "~/features/capabilities/components/CapabilityDiscoverSection";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
 type MarketplaceItem = components["schemas"]["CapabilityMarketplaceItem"];
 
@@ -57,7 +58,10 @@ export function CapabilityMarketplaceTab({
   const [installing, setInstalling] = useState<MarketplaceItem | null>(null);
 
   const pageToken = cursorStack[cursorStack.length - 1];
-  const query = useQuery(marketplaceQuery(tenant, { kind, category, q: q.trim(), pageToken }));
+  const trimmedQ = q.trim();
+  const debouncedQ = useDebouncedValue(trimmedQ, 250);
+  const effectiveQ = trimmedQ === "" ? "" : debouncedQ;
+  const query = useQuery(marketplaceQuery(tenant, { kind, category, q: effectiveQ, pageToken }));
 
   const counts = query.data?.counts ?? { mcp: 0, skill: 0, plugin: 0 };
   const categories = query.data?.categories ?? [];

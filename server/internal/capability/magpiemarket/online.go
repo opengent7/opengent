@@ -20,6 +20,7 @@ const (
 	maxOnlineResponseBytes    = 4 << 20
 	onlineCacheTTL            = 10 * time.Minute
 	onlineCacheMaxEntries     = 256
+	onlineSearchTimeout       = 8 * time.Second
 )
 
 var (
@@ -163,11 +164,13 @@ func (c *OnlineClient) SearchSkills(ctx context.Context, q string) ([]Item, erro
 	if cached, ok := c.cacheGet(key); ok {
 		return cached, nil
 	}
+	searchCtx, cancel := context.WithTimeout(ctx, onlineSearchTimeout)
+	defer cancel()
 	u := c.skillsShURL + "/api/search?" + url.Values{"q": {q}, "limit": {"100"}}.Encode()
 	var body struct {
 		Skills []rawSkill `json:"skills"`
 	}
-	if err := c.getJSON(ctx, u, &body); err != nil {
+	if err := c.getJSON(searchCtx, u, &body); err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
@@ -220,7 +223,7 @@ func (c *OnlineClient) SearchMCP(ctx context.Context, q string) ([]Item, error) 
 		return cached, nil
 	}
 	// Cap total fan-out across derived address terms so multi-term queries never stall linearly.
-	searchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	searchCtx, cancel := context.WithTimeout(ctx, onlineSearchTimeout)
 	defer cancel()
 
 	terms := []string{q}
@@ -318,9 +321,11 @@ func (c *OnlineClient) Resolve(ctx context.Context, id string) (Item, error) {
 		if version != "" && (!onlineMCPVersionRE.MatchString(version) || strings.Contains(version, "..")) {
 			return Item{}, fmt.Errorf("%w: invalid registry server version", ErrInvalidOnlineItem)
 		}
+		resolveCtx, cancel := context.WithTimeout(ctx, onlineSearchTimeout)
+		defer cancel()
 		u := c.mcpRegistryURL + "/v0.1/servers?" + url.Values{"search": {serverName}, "limit": {"50"}}.Encode()
 		var body registryServerList
-		if err := c.getJSON(ctx, u, &body); err != nil {
+		if err := c.getJSON(resolveCtx, u, &body); err != nil {
 			return Item{}, err
 		}
 		var fallback *Item

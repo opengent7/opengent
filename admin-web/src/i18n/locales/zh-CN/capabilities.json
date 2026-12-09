@@ -352,7 +352,7 @@
     "ownMcp": "项目自用 MCP Server"
   },
   "marketplace": {
-    "description": "离线内置社区能力目录，支持一键导入 MCP Server、Agent Skill 与 Claude Code 插件到当前租户能力库。",
+    "description": "社区能力目录（支持内置离线目录与在线实时搜索），支持一键导入 MCP Server、Agent Skill 与 Claude Code 插件到当前租户能力库。",
     "searchPlaceholder": "搜索名称、描述或仓库…",
     "allCategories": "全部分类",
     "totalCount": "共 {total} 项",
@@ -408,11 +408,11 @@
     },
     "description": {
       "skill": "浏览并搜索社区 Skill 目录，支持按仓库批量选择并一键导入。",
-      "mcp": "浏览并搜索社区 MCP Server，支持直接输入站点域名（如 linear.app）快速匹配或手动添加。"
+      "mcp": "浏览并搜索社区 MCP Server，支持直接输入端点 URL、GitHub 仓库或包名（如 https://mcp.context7.com/mcp、@playwright/mcp）快速匹配或手动添加。"
     },
     "searchPlaceholder": {
       "skill": "搜索 Skill 名称、用途或仓库…",
-      "mcp": "搜索 MCP 名称、用途，或输入站点域名（如 linear.app）…"
+      "mcp": "搜索 MCP 名称、用途，或输入端点 URL / owner/repo / @scope/pkg…"
     },
     "exactMatch": "地址精准匹配",
     "repoBadge": "仓库合集",

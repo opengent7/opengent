@@ -373,7 +373,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	caps.SetSkillProbeLimiter(service.NewPGCapabilityProbeLimiter(db, clk, "skill_git", service.SkillProbeRateLimitPerMinute))
 	caps.SetMCPTestLimiter(service.NewPGCapabilityProbeLimiter(db, clk, "mcp_test", service.MCPTestRateLimitPerMinute))
 	if cfg.Capabilities.OnlineMarketplace {
-		caps.SetOnlineMarketplace(magpiemarket.NewOnlineClient(capability.NewPublicHTTPClient(3 * time.Second)))
+		caps.SetOnlineMarketplace(magpiemarket.NewOnlineClient(capability.NewPublicHTTPClient(8 * time.Second)))
 	}
 	if credClient != nil {
 		caps.SetMCPTester(credClient)

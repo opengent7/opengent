@@ -583,25 +583,6 @@ func (s *CapabilityService) ProbeSkillSource(ctx context.Context, in ProbeSkillI
 			Commit: commit,
 			Path:   parsed.Path,
 		}
-		// 带私有令牌探测时记录审计（只记元数据与 secret_id，不记令牌明文）。
-		if strings.TrimSpace(in.SecretID) != "" && s.audit != nil {
-			if aerr := s.withAccess(ctx, func(q *sqlc.Queries, _ capAccess) error {
-				return s.audit.Record(ctx, q, audit.Entry{
-					Action:       "probeSkillSource",
-					ResourceType: "skill",
-					Params: map[string]any{
-						"scope":      scope,
-						"project_id": projectID,
-						"url":        parsed.URL,
-						"ref":        parsed.Ref,
-						"commit":     commit,
-						"secret_id":  strings.TrimSpace(in.SecretID),
-					},
-				})
-			}); aerr != nil {
-				return ProbeSkillResult{}, fmt.Errorf("audit probe skill source: %w", aerr)
-			}
-		}
 	}
 
 	views := make([]ProbeSkillCandidateView, 0, len(candidates))
@@ -616,6 +597,34 @@ func (s *CapabilityService) ProbeSkillSource(ctx context.Context, in ProbeSkillI
 			InstalledID:      instID,
 			Conflict:         instID != "",
 		})
+	}
+	if s.audit != nil {
+		params := map[string]any{
+			"scope":       scope,
+			"project_id":  projectID,
+			"source_type": meta.Type,
+			"candidates":  len(views),
+			"truncated":   truncated,
+		}
+		if meta.Type == "zip" {
+			params["sha256"] = meta.Sha256
+		} else {
+			params["url"] = meta.URL
+			params["ref"] = meta.Ref
+			params["commit"] = meta.Commit
+			if sid := strings.TrimSpace(in.SecretID); sid != "" {
+				params["secret_id"] = sid
+			}
+		}
+		if aerr := s.withAccess(ctx, func(q *sqlc.Queries, _ capAccess) error {
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action:       "probeSkillSource",
+				ResourceType: "skill",
+				Params:       params,
+			})
+		}); aerr != nil {
+			return ProbeSkillResult{}, fmt.Errorf("audit probe skill source: %w", aerr)
+		}
 	}
 	return ProbeSkillResult{
 		Source:     meta,

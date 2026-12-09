@@ -352,7 +352,7 @@
     "ownMcp": "Project MCP servers"
   },
   "marketplace": {
-    "description": "Offline-bundled community catalog for one-click import of MCP servers, Agent Skills, and Claude Code plugins into this tenant.",
+    "description": "Community catalog (offline bundled plus live online search) for one-click import of MCP servers, Agent Skills, and Claude Code plugins into this tenant.",
     "searchPlaceholder": "Search name, description, or repository…",
     "allCategories": "All categories",
     "totalCount": "{total} items",
@@ -408,13 +408,13 @@
     },
     "description": {
       "skill": "Browse and search community skills; multi-skill repositories can be imported in one batch.",
-      "mcp": "Browse and search community MCP servers, or type a site domain (e.g. linear.app) to match or add manually."
+      "mcp": "Browse and search community MCP servers, or paste an endpoint URL, GitHub repo, or package (e.g. https://mcp.context7.com/mcp, @playwright/mcp) to match or add manually."
     },
     "searchPlaceholder": {
       "skill": "Search skill name, purpose, or repository…",
-      "mcp": "Search MCP name, purpose, or enter a domain (e.g. linear.app)…"
+      "mcp": "Search MCP name, purpose, or paste URL / owner/repo / @scope/pkg…"
     },
-    "exactMatch": "Domain match",
+    "exactMatch": "Address match",
     "repoBadge": "Repo collection",
     "repoSkillCount": "{count} {count, plural, one {skill} other {skills}}",
     "chooseSkills": "Choose skills",

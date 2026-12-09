@@ -53,6 +53,7 @@ import { filterMcpSecrets } from "~/features/capabilities/secretFilter";
 import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
 export type MarketplaceItem = components["schemas"]["CapabilityMarketplaceItem"];
 export type MarketplaceParam = components["schemas"]["CapabilityMarketplaceParam"];
@@ -136,11 +137,14 @@ export function CapabilityDiscoverSection({
   }
 
   const pageToken = cursorStack[cursorStack.length - 1];
+  const trimmedQ = q.trim();
+  const debouncedQ = useDebouncedValue(trimmedQ, 250);
+  const effectiveQ = trimmedQ === "" ? "" : debouncedQ;
   const query = useQuery(
     marketplaceQuery(tenant, {
       kind,
       category,
-      q: q.trim(),
+      q: effectiveQ,
       projectId,
       pageToken,
       pageSize: compact ? 12 : 24,
@@ -216,12 +220,12 @@ export function CapabilityDiscoverSection({
         </Alert>
       ) : null}
 
-      {custom && q.trim() ? (
+      {custom && effectiveQ && effectiveQ === trimmedQ ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3 text-sm">
           <span>
             {items.length > 0
-              ? t("capabilities:discover.customAtOthers", { q: q.trim() })
-              : t("capabilities:discover.customAtNone", { q: q.trim() })}
+              ? t("capabilities:discover.customAtOthers", { q: effectiveQ })
+              : t("capabilities:discover.customAtNone", { q: effectiveQ })}
           </span>
           {canInstall && onAddCustomMcp ? (
             <Button

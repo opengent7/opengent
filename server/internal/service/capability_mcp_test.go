@@ -1,7 +1,12 @@
 package service
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -10,11 +15,15 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 func TestSameRemoteOrigin(t *testing.T) {
@@ -254,5 +263,149 @@ func TestPGCapabilityProbeLimiterBucketIsolation(t *testing.T) {
 	clk.Advance(time.Minute + time.Second)
 	if ok, _, err := skillLim.AllowN(context.Background(), "ten_a", 1); err != nil || !ok {
 		t.Fatalf("skill_git after window reset = (%v, %v), want allowed", ok, err)
+	}
+}
+
+type fakeEmptyRows struct {
+	pgx.Rows
+}
+
+func (fakeEmptyRows) Close()                                       {}
+func (fakeEmptyRows) Err() error                                   { return nil }
+func (fakeEmptyRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (fakeEmptyRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (fakeEmptyRows) Next() bool                                   { return false }
+func (fakeEmptyRows) Scan(...any) error                            { return nil }
+func (fakeEmptyRows) Values() ([]any, error)                       { return nil, nil }
+func (fakeEmptyRows) RawValues() [][]byte                          { return nil }
+func (fakeEmptyRows) Conn() *pgx.Conn                              { return nil }
+
+type fakeProbeAuditDB struct {
+	auditActions []string
+	auditParams  []map[string]any
+}
+
+func (d *fakeProbeAuditDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "INSERT INTO audit_logs") {
+		action, _ := args[7].(string)
+		d.auditActions = append(d.auditActions, action)
+		var p map[string]any
+		if raw, ok := args[10].([]byte); ok {
+			_ = json.Unmarshal(raw, &p)
+		}
+		d.auditParams = append(d.auditParams, p)
+	}
+	return pgconn.CommandTag{}, nil
+}
+
+func (d *fakeProbeAuditDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return fakeEmptyRows{}, nil
+}
+
+func (d *fakeProbeAuditDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+}
+
+type fakeProbeAuditStore struct{ db *fakeProbeAuditDB }
+
+func (s *fakeProbeAuditStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
+func (s *fakeProbeAuditStore) WithTx(_ context.Context, fn func(*sqlc.Queries) error) error {
+	return fn(sqlc.New(s.db))
+}
+
+func (s *fakeProbeAuditStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	return fn(sqlc.New(s.db))
+}
+
+func (s *fakeProbeAuditStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	return fn(sqlc.New(s.db), nil)
+}
+
+type fakeSkillGitFetcher struct {
+	candidates []capability.SkillCandidate
+	commit     string
+}
+
+func (f fakeSkillGitFetcher) Fetch(context.Context, capability.GitSource, string) (capability.Files, string, error) {
+	return nil, f.commit, nil
+}
+
+func (f fakeSkillGitFetcher) Probe(context.Context, capability.GitSource) ([]capability.SkillCandidate, string, bool, error) {
+	return f.candidates, f.commit, false, nil
+}
+
+func (f fakeSkillGitFetcher) FetchMulti(context.Context, capability.GitSource, []string) (map[string]capability.FetchedPath, string, error) {
+	return nil, f.commit, nil
+}
+
+func makeTestSkillZip(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("demo/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(w, "---\nname: demo\ndescription: Demo skill\n---\n# Demo\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestProbeSkillSourceAlwaysRecordsAudit(t *testing.T) {
+	t.Parallel()
+	clk := clocktest.New(time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC))
+	db := &fakeProbeAuditDB{}
+	svc := NewCapabilityService(
+		&fakeProbeAuditStore{db: db},
+		audit.NewRecorder(clk),
+		nil,
+		fakeSkillGitFetcher{
+			commit: "0123456789abcdef0123456789abcdef01234567",
+			candidates: []capability.SkillCandidate{
+				{Path: "skills/alpha", Name: "alpha", SuggestedName: "alpha", Description: "Alpha"},
+			},
+		},
+		slog.New(slog.DiscardHandler),
+	)
+
+	baseCtx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_1", IsSuperAdmin: true})
+	baseCtx = tenant.With(baseCtx, tenant.Scope{TenantID: "ten_1", SuperAdmin: true})
+
+	// 1. Zip probe must record audit and satisfy auditWrites tracker.
+	zipCtx, zipTracker := audit.WithTracker(baseCtx)
+	if _, err := svc.ProbeSkillSource(zipCtx, ProbeSkillInput{
+		Scope: "tenant",
+		Zip:   makeTestSkillZip(t),
+	}); err != nil {
+		t.Fatalf("zip ProbeSkillSource failed: %v", err)
+	}
+	if ok, _ := zipTracker.Recorded(); !ok {
+		t.Fatal("expected zip ProbeSkillSource to mark audit tracker as recorded")
+	}
+
+	// 2. Public Git probe (without SecretID) must also record audit.
+	gitCtx, gitTracker := audit.WithTracker(baseCtx)
+	if _, err := svc.ProbeSkillSource(gitCtx, ProbeSkillInput{
+		Scope: "tenant",
+		Input: "acme/skills",
+	}); err != nil {
+		t.Fatalf("public git ProbeSkillSource failed: %v", err)
+	}
+	if ok, _ := gitTracker.Recorded(); !ok {
+		t.Fatal("expected public git ProbeSkillSource to mark audit tracker as recorded")
+	}
+
+	if len(db.auditActions) != 2 || db.auditActions[0] != "probeSkillSource" || db.auditActions[1] != "probeSkillSource" {
+		t.Fatalf("auditActions = %v, want [probeSkillSource probeSkillSource]", db.auditActions)
+	}
+	if db.auditParams[0]["source_type"] != "zip" || db.auditParams[0]["sha256"] == "" {
+		t.Fatalf("unexpected zip audit params: %+v", db.auditParams[0])
+	}
+	if db.auditParams[1]["source_type"] != "git" || db.auditParams[1]["url"] != "https://github.com/acme/skills.git" {
+		t.Fatalf("unexpected git audit params: %+v", db.auditParams[1])
 	}
 }

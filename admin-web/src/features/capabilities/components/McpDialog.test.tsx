@@ -283,4 +283,76 @@ describe("McpDialog Magpie parity features", () => {
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("respects stdio prefill kind, command, and args from Discover custom add", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const createSpy = vi.spyOn(api.mcpServers, "create").mockResolvedValue({
+      id: "mcp_prefill",
+      scope: "tenant",
+      name: "my-demo-mcp",
+      description: "",
+      kind: "stdio",
+      stdio: { command: "npx", args: ["-y", "@acme/my-demo-mcp"] },
+      applicable_agents: [],
+      status: "active",
+      mode: "default",
+      config_version: 1,
+      created_by: "usr_1",
+      created_at: "",
+      updated_at: "",
+    });
+    const onClose = vi.fn();
+
+    renderWithQueryClient(
+      <McpDialog
+        tenant="acme"
+        initial={null}
+        prefill={{
+          name: "my-demo-mcp",
+          kind: "stdio",
+          command: "npx",
+          args: ["-y", "@acme/my-demo-mcp"],
+        }}
+        onClose={onClose}
+      />,
+    );
+
+    expect(screen.getByLabelText("名称")).toHaveValue("my-demo-mcp");
+    expect(screen.getByLabelText("命令")).toHaveValue("npx -y @acme/my-demo-mcp");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy.mock.calls[0]?.[0]?.body).toMatchObject({
+      name: "my-demo-mcp",
+      kind: "stdio",
+      stdio: { command: "npx", args: ["-y", "@acme/my-demo-mcp"] },
+    });
+  });
+
+  it("respects remote prefill url and transport from Discover custom add", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const onClose = vi.fn();
+
+    renderWithQueryClient(
+      <McpDialog
+        tenant="acme"
+        initial={null}
+        prefill={{
+          name: "demo-remote",
+          kind: "remote",
+          url: "https://mcp.demo.example/sse",
+          transport: "sse",
+        }}
+        onClose={onClose}
+      />,
+    );
+
+    expect(screen.getByLabelText("名称")).toHaveValue("demo-remote");
+    expect(screen.getByLabelText("地址")).toHaveValue("https://mcp.demo.example/sse");
+    // Unmodified prefilled dialog closes immediately without dirty prompt.
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
