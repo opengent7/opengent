@@ -13,6 +13,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -58,9 +59,54 @@ import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { cn } from "~/lib/utils";
 
 const MAX_MEMBERS = 20;
+
+type RouteGroupDraft = {
+  name: string;
+  modelSlug: string;
+  description: string;
+  strategy: RouteStrategy;
+  affinityMode: RouteAffinityMode;
+  sinkMode: RouteSinkMode;
+  firstTokenSec: number;
+  patienceSec: number;
+  manualMemberRef: string;
+  members: RouteMemberInput[];
+  contentRouting: RouteContentRouting | undefined;
+  allowedProjectIds: string[];
+  piiMaskingOverride: string;
+};
+
+/** 规范化后的草稿签名：只包含会被保存的字段，用于判断是否存在未保存修改。 */
+function routeGroupDraftSignature(d: RouteGroupDraft): string {
+  return JSON.stringify({
+    name: d.name.trim(),
+    modelSlug: d.modelSlug.trim(),
+    description: d.description.trim(),
+    strategy: d.strategy,
+    affinityMode: d.affinityMode,
+    sinkMode: d.sinkMode,
+    firstTokenSec: d.firstTokenSec,
+    patienceSec: d.patienceSec,
+    manualMemberRef: d.strategy === "manual" ? d.manualMemberRef : "",
+    members: d.members.map((m) => [
+      m.id ?? "",
+      m.provider_id,
+      m.backend_model,
+      m.backend_route_ref || "",
+      m.protocol,
+      m.weight ?? 1,
+      m.enabled !== false,
+      m.reasoning_effort ?? "",
+    ]),
+    contentRouting: d.contentRouting?.rules?.length ? d.contentRouting : null,
+    allowedProjectIds: [...d.allowedProjectIds].sort(),
+    piiMaskingOverride: d.piiMaskingOverride,
+  });
+}
 
 type RouteGroupEditorSheetProps = {
   tenant: string;
@@ -127,6 +173,25 @@ export function RouteGroupEditorSheet({
     ),
   );
   const [error, setError] = useState<unknown>(null);
+
+  const draft: RouteGroupDraft = {
+    name,
+    modelSlug,
+    description,
+    strategy,
+    affinityMode,
+    sinkMode,
+    firstTokenSec,
+    patienceSec,
+    manualMemberRef,
+    members,
+    contentRouting,
+    allowedProjectIds,
+    piiMaskingOverride,
+  };
+  // 以初始化后（成员已规范化并补齐草稿 id）的快照作为未保存修改的基线。
+  const [baselineSignature] = useState(() => routeGroupDraftSignature(draft));
+  const isDirty = routeGroupDraftSignature(draft) !== baselineSignature;
 
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
   const providerNames = new Map((providersQuery.data ?? []).map((p) => [p.id, p.name]));
@@ -323,9 +388,10 @@ export function RouteGroupEditorSheet({
   });
 
   const sinkable = isSinkableStrategy(strategy);
+  const closeGuard = useDirtyGuard({ dirty: isDirty, onClose, blocked: saveMutation.isPending });
 
   return (
-    <Sheet open onOpenChange={(o) => !o && !saveMutation.isPending && onClose()}>
+    <Sheet open onOpenChange={closeGuard.onOpenChange}>
       <SheetContent
         showCloseButton={false}
         className="flex h-full w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-3xl"
@@ -883,7 +949,7 @@ export function RouteGroupEditorSheet({
             variant="ghost"
             size="sm"
             disabled={saveMutation.isPending}
-            onClick={onClose}
+            onClick={closeGuard.requestClose}
           >
             {t("common:actions.cancel")}
           </Button>
@@ -923,6 +989,7 @@ export function RouteGroupEditorSheet({
           </Button>
         </SheetFooter>
       </SheetContent>
+      <ConfirmDialog {...closeGuard.confirmProps} />
     </Sheet>
   );
 }

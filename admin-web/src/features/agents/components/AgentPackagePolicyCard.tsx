@@ -1,16 +1,13 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDownIcon, ChevronRightIcon, TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { TriangleAlertIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Badge } from "~/components/ui/badge";
-import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
@@ -38,59 +35,27 @@ function isDefaultImagePolicy(policy: Policy): boolean {
   );
 }
 
+/** 旧版制品策略：放在 Agent 策略页底部的「高级」区，默认折叠；存在非默认配置时自动展开。 */
 export function AgentPackagePolicyCard({ tenant }: AgentPackagePolicyCardProps) {
   const { t } = useTranslation("agents");
   const query = useQuery(agentPackagePolicyQuery(tenant));
-  const [expanded, setExpanded] = useState(false);
-  const defaultImageOnly = query.data ? isDefaultImagePolicy(query.data) : false;
-  const open = !defaultImageOnly || expanded;
+  // 拿到策略后再挂载折叠区，使「非默认配置自动展开」基于首次拿到的策略，且不会在用户编辑时来回折叠。
+  if (query.isPending) return <Skeleton className="h-10" data-testid="agent-package-policy" />;
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-4">
-        <CardTitle className="flex items-center gap-2">
-          {t("policy.title")}
-          <Badge variant="secondary">{t("policy.deprecatedBadge")}</Badge>
-        </CardTitle>
-        {defaultImageOnly && open ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 text-xs text-muted-foreground"
-            aria-expanded={true}
-            onClick={() => setExpanded(false)}
-          >
-            <ChevronDownIcon data-icon="inline-start" />
-            {t("policy.collapse")}
-          </Button>
-        ) : null}
-      </CardHeader>
-      <CardContent>
-        {query.isPending ? (
-          <Skeleton className="h-24" />
-        ) : query.isError ? (
-          <ErrorAlert error={query.error} />
-        ) : !open ? (
-          <div className="flex flex-col gap-3">
-            <p className="text-xs text-muted-foreground">{t("policy.collapsedDescription")}</p>
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-expanded={false}
-                onClick={() => setExpanded(true)}
-              >
-                <ChevronRightIcon data-icon="inline-start" />
-                {t("policy.expand")}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <AgentPackagePolicyFields tenant={tenant} policy={query.data} />
-        )}
-      </CardContent>
-    </Card>
+    <AdvancedSection
+      title={t("policy.title")}
+      badge={t("policy.deprecatedBadge")}
+      description={t("policy.collapsedDescription")}
+      defaultOpen={query.isSuccess && !isDefaultImagePolicy(query.data)}
+      forceOpen={query.isError}
+      testId="agent-package-policy"
+    >
+      {query.isError ? (
+        <ErrorAlert error={query.error} />
+      ) : (
+        <AgentPackagePolicyFields tenant={tenant} policy={query.data} />
+      )}
+    </AdvancedSection>
   );
 }
 

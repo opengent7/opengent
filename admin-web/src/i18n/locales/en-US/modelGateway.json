@@ -267,6 +267,7 @@
     "pickerDone": "Done",
     "contentRoutingOffTitle": "Content routing & request inspection is turned off",
     "contentRoutingOffDesc": "Rules can be saved, but tenant security policy has content inspection disabled, so content-based conditions are skipped at runtime (mutually exclusive with stateful continuations).",
+    "contentRoutingOffHint": "Turn it on from Gateway settings at the top of the page.",
     "validationCharRange": "Rule \"{name}\" has min chars greater than max chars.",
     "validationDecisionModel": "Select a decision model for the chosen provider.",
     "disabledPublishHint": "Disabled route groups cannot be published directly; enable it first.",

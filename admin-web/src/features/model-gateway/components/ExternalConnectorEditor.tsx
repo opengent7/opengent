@@ -2,11 +2,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { PlugIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Controller, useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -48,6 +49,7 @@ import { connectorCompat } from "~/features/model-gateway/connectorCompat";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 export const EXTERNAL_PLUGIN_KEYS = ["cliproxyapi", "litellm", "new-api", "sub2api"] as const;
 export type ExternalPluginKey = (typeof EXTERNAL_PLUGIN_KEYS)[number];
@@ -360,11 +362,19 @@ export function ExternalConnectorEditor({
     },
   });
 
+  const { isDirty } = useFormState({ control: form.control });
+  const closeGuard = useDirtyGuard({ dirty: isDirty, onClose, blocked: save.isPending });
+  const switchGuard = useDirtyGuard({
+    dirty: isDirty,
+    onClose: () => onSwitchToNative?.(),
+    blocked: save.isPending,
+  });
+
   const keepHint = (last4: string) =>
     last4 ? t("modelGateway:keepKey", { last4 }) : t("modelGateway:keyPlaceholder");
 
   return (
-    <Sheet open onOpenChange={(o) => !o && !save.isPending && onClose()}>
+    <Sheet open onOpenChange={closeGuard.onOpenChange}>
       <SheetContent
         side="right"
         showCloseButton={false}
@@ -385,7 +395,7 @@ export function ExternalConnectorEditor({
                 <ToggleGroup
                   value={["external"]}
                   onValueChange={(vals) => {
-                    if (vals[0] === "native") onSwitchToNative();
+                    if (vals[0] === "native") switchGuard.requestClose();
                   }}
                   variant="outline"
                   size="sm"
@@ -866,7 +876,12 @@ export function ExternalConnectorEditor({
           </div>
 
           <SheetFooter className="flex-row justify-end gap-2 border-t px-6 py-3.5">
-            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={save.isPending}
+              onClick={closeGuard.requestClose}
+            >
               {t("common:actions.cancel")}
             </Button>
             <Button
@@ -879,6 +894,8 @@ export function ExternalConnectorEditor({
           </SheetFooter>
         </form>
       </SheetContent>
+      <ConfirmDialog {...closeGuard.confirmProps} />
+      <ConfirmDialog {...switchGuard.confirmProps} />
     </Sheet>
   );
 }

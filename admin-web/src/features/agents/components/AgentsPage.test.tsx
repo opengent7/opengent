@@ -1,19 +1,30 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import type { TenantAccess } from "~/features/access/permissions";
 import { AgentsPage } from "~/features/agents/components/AgentsPage";
+import { Route as AgentsRoute } from "~/routes/_app/t/$tenantSlug/agents";
 import { i18n } from "~/i18n";
 
-vi.mock("@tanstack/react-router", () => ({
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   Link: ({ children, to }: { children?: ReactNode; to?: string }) => (
     <a href={to ?? "/"}>{children}</a>
   ),
 }));
+const ADMIN: TenantAccess = {
+  tenant: { id: "ten_1", slug: "acme", name: "Acme", status: "active" },
+  isSuperAdmin: false,
+  tenantRole: "tenant_admin",
+  viaPlatform: false,
+  managedProjectIds: [],
+};
+vi.mock("~/features/shell/context", () => ({ useCurrentAccess: () => ADMIN }));
 
 type Agent = components["schemas"]["AgentDefinition"];
 type TenantAgent = components["schemas"]["TenantAgent"];
@@ -101,6 +112,25 @@ const DEFAULT_PROVIDERS: TenantProvider[] = [
     personal_login_allowed: false,
     lock_fields: [],
   },
+  {
+    driver: "acpRegistry",
+    acp_key: "qwen-code",
+    agent_key: "qwen-code",
+    display_name: "Qwen Code",
+    category: "acp",
+    preinstalled_by_default: false,
+    default_enabled: false,
+    enabled: false,
+    configured: false,
+    supported_protocols: ["chat"],
+    default_protocol: "chat",
+    effective_protocol: "chat",
+    available_protocols: ["chat"],
+    provider_available: true,
+    supports_personal_login: false,
+    personal_login_allowed: false,
+    lock_fields: [],
+  },
 ];
 
 function mockApi(qwen: Partial<TenantAgent>, providers: TenantProvider[] = DEFAULT_PROVIDERS) {
@@ -170,7 +200,7 @@ function mockApi(qwen: Partial<TenantAgent>, providers: TenantProvider[] = DEFAU
   });
 }
 
-function setup(tab?: "policy" | "requests" | "versions") {
+function setup(tab?: "policy" | "requests") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -185,42 +215,65 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function openVersions(name: string) {
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: i18n.t("agents:versions.openAria", { name }) }),
+  );
+  return user;
+}
+
 describe("AgentsPage (tenant)", () => {
-  it("shows the enable switch only for ACP agents and enables one", async () => {
+  it("keeps only the policy and requests tabs and maps the legacy ?tab=versions to policy", async () => {
     mockApi({});
-    const listProviders = vi.spyOn(api.providers, "listTenant");
+    setup();
+    expect(await screen.findByRole("tab", { name: i18n.t("agents:tabs.policy") })).toBeVisible();
+    expect(screen.getByRole("tab", { name: i18n.t("agents:tabs.requests") })).toBeVisible();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(AgentsRoute.options.validateSearch).toBeDefined();
+    const parse = AgentsRoute.options.validateSearch as unknown as {
+      parse: (v: unknown) => { tab: string };
+    };
+    expect(parse.parse({ tab: "versions" }).tab).toBe("policy");
+    expect(parse.parse({ tab: "requests" }).tab).toBe("requests");
+  });
+
+  it("opens a provider's versions drawer without a duplicate ACP enable switch", async () => {
+    mockApi({});
     const update = vi.spyOn(api.agents, "updateTenant").mockResolvedValue({
       agent_key: "qwen-code",
       kind: "acp",
       display_name: "Qwen Code",
-      enabled: true,
+      enabled: false,
+      pinned_version: "0.5.0",
       provider_available: true,
     });
-    const user = userEvent.setup();
     setup();
-    await waitFor(() => expect(listProviders).toHaveBeenCalled());
-    await user.click(screen.getByRole("tab", { name: i18n.t("agents:tabs.versions") }));
+    const user = await openVersions("Qwen Code");
+    const drawer = await screen.findByTestId("agent-versions-qwen-code");
+    expect(within(drawer).getByText("@qwen-code/qwen-code@0.5.0")).toBeVisible();
+    expect(within(drawer).queryByRole("switch")).toBeNull();
+    // 页面上只剩 Provider 行上的启用开关（抽屉打开时背景对辅助技术隐藏）。
+    expect(
+      screen.getAllByRole("switch", {
+        name: i18n.t("agents:providers.enableAria", { name: "Qwen Code" }),
+        hidden: true,
+      }),
+    ).toHaveLength(1);
 
-    const toggle = await screen.findByRole("switch", { name: i18n.t("agents:tenant.enabled") });
-    expect(screen.getAllByRole("switch", { name: i18n.t("agents:tenant.enabled") })).toHaveLength(
-      1,
+    await user.click(
+      within(drawer).getByRole("combobox", { name: i18n.t("agents:tenant.version") }),
     );
-    expect(toggle).not.toBeChecked();
-    expect(screen.getByText("@qwen-code/qwen-code@0.5.0")).toBeVisible();
-
-    const callsBefore = listProviders.mock.calls.length;
-    await user.click(toggle);
+    await user.click(await screen.findByRole("option", { name: /0\.5\.0/ }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
         path: { agent: "qwen-code" },
-        body: { enabled: true },
+        body: { pinned_version: "0.5.0" },
       }),
     );
-    await user.click(screen.getByRole("tab", { name: i18n.t("agents:tabs.policy") }));
-    await waitFor(() => expect(listProviders.mock.calls.length).toBeGreaterThan(callsBefore));
   });
 
-  it("organizes AgentsPage into policy, requests, and versions tabs", async () => {
+  it("organizes the policy tab with providers, personal login and a collapsed legacy package policy", async () => {
     mockApi({});
     const updateProvider = vi.spyOn(api.providers, "updateTenant").mockResolvedValue({
       ...DEFAULT_PROVIDERS[1]!,
@@ -232,6 +285,11 @@ describe("AgentsPage (tenant)", () => {
 
     expect(await screen.findByRole("heading", { name: i18n.t("nav:items.agents") })).toBeVisible();
     expect(await screen.findByTestId("tenant-personal-login-card")).toBeVisible();
+    expect(await screen.findByTestId("agent-package-policy")).toBeVisible();
+    expect(screen.getByRole("button", { name: i18n.t("agents:policy.title") })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
     expect(screen.queryByTestId("provider-requests-section")).toBeNull();
     const codexSwitch = await screen.findByRole("switch", {
       name: i18n.t("agents:providers.enableAria", { name: "Codex" }),
@@ -252,7 +310,8 @@ describe("AgentsPage (tenant)", () => {
 
   it("warns when an enabled ACP agent has no model provider of the required type", async () => {
     mockApi({ enabled: true, provider_available: false });
-    setup("versions");
+    setup();
+    await openVersions("Qwen Code");
 
     expect(
       await screen.findByText(i18n.t("agents:tenant.hints.noProvider", { provider: "openai" })),
@@ -269,8 +328,8 @@ describe("AgentsPage (tenant)", () => {
       provider_available: true,
       channel: "beta",
     });
-    const user = userEvent.setup();
-    setup("versions");
+    setup();
+    const user = await openVersions("Claude Code");
 
     const channel = await screen.findByRole("combobox", { name: i18n.t("agents:tenant.channel") });
     expect(channel).toHaveTextContent(i18n.t("agents:channels.stable"));
@@ -287,7 +346,8 @@ describe("AgentsPage (tenant)", () => {
 
   it("warns when the pinned version was blocked", async () => {
     mockApi({ enabled: true, pinned_version: "0.4.0", effective_version: undefined });
-    setup("versions");
+    setup();
+    await openVersions("Qwen Code");
 
     expect(
       await screen.findByText(i18n.t("agents:tenant.hints.pinnedBlocked", { version: "0.4.0" })),

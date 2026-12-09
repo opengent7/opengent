@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -44,9 +44,13 @@ import {
 import { useImageReadOnly } from "~/features/custom-images/useImageAccess";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-type ImagePolicyCardProps = { tenant: string };
+type ImagePolicyCardProps = {
+  tenant: string;
+  /** 表单是否存在未保存修改（用于外层抽屉的草稿保护）。 */
+  onDirtyChange?: (dirty: boolean) => void;
+};
 
-export function ImagePolicyCard({ tenant }: ImagePolicyCardProps) {
+export function ImagePolicyCard({ tenant, onDirtyChange }: ImagePolicyCardProps) {
   const { t } = useTranslation("customImages");
   const query = useQuery(imagePolicyQuery(tenant));
   return (
@@ -63,7 +67,12 @@ export function ImagePolicyCard({ tenant }: ImagePolicyCardProps) {
           <ErrorAlert error={query.error} />
         </CardContent>
       ) : (
-        <PolicyForm key={JSON.stringify(query.data)} tenant={tenant} view={query.data} />
+        <PolicyForm
+          key={JSON.stringify(query.data)}
+          tenant={tenant}
+          view={query.data}
+          onDirtyChange={onDirtyChange}
+        />
       )}
     </Card>
   );
@@ -81,9 +90,13 @@ function toPolicy(v: TenantImagePolicyView): PolicyState {
   };
 }
 
-type PolicyFormProps = { tenant: string; view: TenantImagePolicyView };
+type PolicyFormProps = {
+  tenant: string;
+  view: TenantImagePolicyView;
+  onDirtyChange?: (dirty: boolean) => void;
+};
 
-function PolicyForm({ tenant, view }: PolicyFormProps) {
+function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
   const { t } = useTranslation(["customImages", "common", "settings"]);
   const floor = view.platform_floor;
   const saved = toPolicy(view);
@@ -93,12 +106,20 @@ function PolicyForm({ tenant, view }: PolicyFormProps) {
   );
   const [error, setError] = useState<unknown>(null);
   const dirty = JSON.stringify(p) !== JSON.stringify(saved);
+  // 未保存修改以「打开时（已按平台底线收敛）的表单值」为基线，保存成功后更新基线。
+  const [baseline, setBaseline] = useState(() => JSON.stringify(p));
+  const unsaved = JSON.stringify(p) !== baseline;
+  useEffect(() => {
+    onDirtyChange?.(unsaved);
+    return () => onDirtyChange?.(false);
+  }, [onDirtyChange, unsaved]);
   const valid = graceHoursValid(p.blocked_runtime_grace_hours, view.switch_floor);
   const save = useApiMutation({
     mutationFn: () => api.tenants.setImagePolicy({ path: { tenant }, body: p }),
     invalidate: [customImageKeys.policy(tenant)],
     success: t("settings:saved"),
     error: (err) => imageErrorMessage(err, "policy"),
+    onSuccess: () => setBaseline(JSON.stringify(p)),
   });
   return (
     <>

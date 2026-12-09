@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -29,6 +30,7 @@ import {
 import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Mcp = components["schemas"]["McpServer"];
 type Install = { type: "npm" | "pypi"; package: string; version: string };
@@ -69,6 +71,23 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
   );
   const [mode, setMode] = useState<"default" | "optional">("default");
   const [error, setError] = useState<unknown>(null);
+  const draftSignature = JSON.stringify([
+    name,
+    description,
+    kind,
+    command,
+    argsText,
+    env,
+    install,
+    url,
+    transport,
+    deliveryMode,
+    headers,
+    agents,
+    mode,
+  ]);
+  // 初始化后的快照作为未保存修改的基线。
+  const [baselineSignature] = useState(draftSignature);
 
   const valid =
     CAPABILITY_NAME_RE.test(name.trim()) &&
@@ -204,11 +223,16 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
       onCreated?.(m);
     },
   });
+  const closeGuard = useDirtyGuard({
+    dirty: draftSignature !== baselineSignature,
+    onClose,
+    blocked: save.isPending,
+  });
   const secretOptions = (secrets.data?.items ?? [])
     .filter((s) => s.type !== "file")
     .map((s) => ({ id: s.id, name: s.name }));
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={closeGuard.onOpenChange}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
@@ -427,7 +451,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={save.isPending} onClick={closeGuard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -442,6 +466,7 @@ export function McpDialog({ tenant, projectId, initial, onClose, onCreated }: Mc
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...closeGuard.confirmProps} />
     </Dialog>
   );
 }

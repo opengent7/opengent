@@ -1,13 +1,14 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
 import { ChevronLeftIcon } from "lucide-react";
 import { useState } from "react";
-import { Controller, FormProvider, useForm, useWatch } from "react-hook-form";
+import { Controller, FormProvider, useForm, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -97,6 +98,13 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
     },
   });
   const { errors } = form.formState;
+  const { isDirty } = useFormState({ control: form.control });
+  // 未保存草稿保护：站内跳转弹确认，刷新 / 关闭标签页交给浏览器原生提示；保存成功跳转带 ignoreBlocker 绕过。
+  const blocker = useBlocker({
+    shouldBlockFn: () => isDirty,
+    enableBeforeUnload: isDirty,
+    withResolver: true,
+  });
   const scope = useWatch({ control: form.control, name: "scope" });
   const specValues = useWatch({ control: form.control, name: "spec" }) as SpecFormValues;
 
@@ -121,6 +129,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
       navigate({
         to: "/t/$tenantSlug/config/custom-images/$imageId",
         params: { tenantSlug: tenant, imageId: img.id },
+        ignoreBlocker: true,
       }),
   });
 
@@ -309,6 +318,19 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
           </div>
         </form>
       </FormProvider>
+      <ConfirmDialog
+        open={blocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+        title={t("common:unsavedChanges.title")}
+        description={t("common:unsavedChanges.description")}
+        confirmLabel={t("common:unsavedChanges.discard")}
+        destructive
+        onConfirm={async () => {
+          blocker.proceed?.();
+        }}
+      />
     </div>
   );
 }

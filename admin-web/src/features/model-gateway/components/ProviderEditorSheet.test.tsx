@@ -736,3 +736,64 @@ describe("ProviderEditorSheet", () => {
     expect(createAccount).not.toHaveBeenCalled();
   });
 });
+
+describe("ProviderEditorSheet unsaved draft guard", () => {
+  it("closes an untouched editor right away once the catalog has loaded", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    const listCatalog = vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({
+      items: [
+        {
+          id: "mce_1",
+          provider_id: CREATED_PROVIDER.id,
+          backend_model: "deepseek-v4.1-flash-1017",
+          model_slug: "deepseek-v4.1-flash-1017",
+          display_name: "",
+          protocols: ["chat", "responses"],
+          source: "manual",
+          enabled: true,
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    } as never);
+    const onClose = vi.fn();
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={onClose} />,
+    );
+    await waitFor(() => expect(listCatalog).toHaveBeenCalled());
+    expect((await screen.findAllByText(/deepseek-v4\.1-flash-1017/)).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
+  });
+
+  it("asks before discarding edits and keeps the draft when the user backs out", async () => {
+    const user = userEvent.setup();
+    const { onClose } = setup(CREATED_PROVIDER);
+    const nameInput = await screen.findByDisplayValue("基元律动");
+    await user.type(nameInput, " 2");
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+    expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("基元律动 2")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "放弃修改" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("confirms before switching a dirty native draft to an external connection", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGatewayPlugins, "list").mockResolvedValue({ items: [] });
+    setup(null);
+    await user.type(await screen.findByLabelText("名称"), "My relay");
+    await user.click(screen.getByRole("button", { name: "外部网关连接" }));
+    expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(await screen.findByText("新增外部网关连接")).toBeInTheDocument();
+  });
+});

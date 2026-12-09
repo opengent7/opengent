@@ -1,8 +1,7 @@
 {
   "tabs": {
     "policy": "Agent 策略",
-    "requests": "成员申请",
-    "versions": "版本与目录"
+    "requests": "成员申请"
   },
   "description": "平台目录中的 Agent 版本、状态与通道。经审核的 ACP Agent 默认未启用，可在这里启用并固定版本，变更在实例下次启动时生效。",
   "empty": "平台目录中还没有 Agent。",
@@ -32,7 +31,6 @@
     "acp": "ACP"
   },
   "tenant": {
-    "enabled": "启用",
     "version": "使用的版本",
     "followStable": "跟随 stable 通道",
     "effective": "当前使用版本：{version}",
@@ -51,8 +49,6 @@
     "description": "本租户实例中的内置 Agent（Claude Code、Codex）从哪里来。变更在实例下次启动、唤醒或重启时生效。",
     "deprecatedBadge": "已废弃",
     "collapsedDescription": "已由 Runtime 镜像预装与通用 CLI 覆盖取代，无需配置旧版制品挂载策略。",
-    "expand": "展开旧版制品策略",
-    "collapse": "收起",
     "ineffective": "实例设置为使用制品，但部署没有配置对象存储，实例仍使用 Runtime 镜像中的 CLI。",
     "sources": {
       "image": "Runtime 镜像",
@@ -111,9 +107,9 @@
     "defaultModel": "默认模型",
     "defaultModelAria": "{name} 默认模型",
     "defaultModelSelectAria": "{name} 默认模型选择",
-    "defaultModelAuto": "跟随默认",
-    "defaultModelCustom": "自定义模型 slug…",
     "defaultModelPlaceholder": "留空跟随默认，或输入模型 slug",
+    "defaultModelComboPlaceholder": "留空跟随默认，或选择 / 输入模型 slug",
+    "defaultModelNoMatch": "没有匹配的已发布路由组，可直接保存输入的 slug",
     "saveDefaultModel": "保存",
     "saveDefaultModelAria": "保存 {name} 默认模型",
     "clearDefaultModel": "清除",
@@ -131,6 +127,13 @@
         "account_only": "仅个人账号"
       }
     }
+  },
+  "versions": {
+    "open": "版本",
+    "openAria": "{name} 版本",
+    "title": "{name} · 版本",
+    "description": "选择发布通道或固定版本，并查看该 Agent 的全部发行版本。",
+    "notFound": "平台目录中没有这个 Agent 的版本信息。"
   },
   "personalLogin": {
     "title": "个人订阅登录与成员申请策略",
@@ -205,9 +208,5 @@
       "reasonLabel": "拒绝原因",
       "reasonPlaceholder": "请填写拒绝原因（必填）…"
     }
-  },
-  "catalogSection": {
-    "title": "Agent 目录与版本固定",
-    "description": "固定已审核 ACP Agent（如 Qwen Code）的发行版本，或查看旧版内置 Agent 通道与制品挂载策略。"
   }
 }

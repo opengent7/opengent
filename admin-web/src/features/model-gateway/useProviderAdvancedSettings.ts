@@ -41,8 +41,31 @@ export function useProviderAdvancedSettings({
     initial?.disable_on_empty_list ?? false,
   );
   const [notifyEmail, setNotifyEmail] = useState(initial?.notify_email ?? false);
+  // 初始化后的快照：用于判断高级设置是否存在未保存修改。
+  const [baseline] = useState(() => ({
+    authHeader,
+    allowedProjectIds: [...allowedProjectIds].sort().join("\n"),
+    effortRounding,
+    priceRateInput,
+    countFree,
+    modelSync,
+    autoDisableMissing,
+    disableOnEmptyList,
+    notifyEmail,
+  }));
+  const isDirty =
+    authHeader !== baseline.authHeader ||
+    [...allowedProjectIds].sort().join("\n") !== baseline.allowedProjectIds ||
+    effortRounding !== baseline.effortRounding ||
+    Number(priceRateInput.trim() || "1") !== Number(baseline.priceRateInput.trim() || "1") ||
+    countFree !== baseline.countFree ||
+    modelSync !== baseline.modelSync ||
+    autoDisableMissing !== baseline.autoDisableMissing ||
+    disableOnEmptyList !== baseline.disableOnEmptyList ||
+    notifyEmail !== baseline.notifyEmail;
 
   return {
+    isDirty,
     showAdvanced,
     onToggleAdvanced: () => setShowAdvanced((v) => !v),
     authHeader,

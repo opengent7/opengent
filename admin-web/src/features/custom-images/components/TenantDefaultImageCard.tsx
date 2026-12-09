@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -22,7 +22,11 @@ import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Tenant = components["schemas"]["Tenant"];
-type TenantDefaultImageCardProps = { tenant: Tenant };
+type TenantDefaultImageCardProps = {
+  tenant: Tenant;
+  /** 表单是否存在未保存修改（用于外层抽屉的草稿保护）。 */
+  onDirtyChange?: (dirty: boolean) => void;
+};
 
 const STANDARD = "__standard__";
 
@@ -32,7 +36,7 @@ export function tenantDefaultCandidates(images: readonly CustomImage[]): CustomI
   );
 }
 
-export function TenantDefaultImageCard({ tenant }: TenantDefaultImageCardProps) {
+export function TenantDefaultImageCard({ tenant, onDirtyChange }: TenantDefaultImageCardProps) {
   const { t } = useTranslation("customImages");
   const query = useQuery(customImagesQuery(tenant.slug));
   return (
@@ -53,20 +57,31 @@ export function TenantDefaultImageCard({ tenant }: TenantDefaultImageCardProps) 
           key={tenant.default_custom_image_id ?? STANDARD}
           tenant={tenant}
           images={query.data.items}
+          onDirtyChange={onDirtyChange}
         />
       )}
     </Card>
   );
 }
 
-type TenantDefaultFormProps = { tenant: Tenant; images: CustomImage[] };
+type TenantDefaultFormProps = {
+  tenant: Tenant;
+  images: CustomImage[];
+  onDirtyChange?: (dirty: boolean) => void;
+};
 
-function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
+function TenantDefaultForm({ tenant, images, onDirtyChange }: TenantDefaultFormProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const readOnly = useImageReadOnly();
   const saved = tenant.default_custom_image_id ?? STANDARD;
   const [value, setValue] = useState(saved);
   const [error, setError] = useState<unknown>(null);
+  const [committed, setCommitted] = useState(saved);
+  const unsaved = value !== saved && value !== committed;
+  useEffect(() => {
+    onDirtyChange?.(unsaved);
+    return () => onDirtyChange?.(false);
+  }, [onDirtyChange, unsaved]);
   const candidates = tenantDefaultCandidates(images);
   const current = images.find((x) => x.id === tenant.default_custom_image_id);
   const unavailable =
@@ -104,6 +119,7 @@ function TenantDefaultForm({ tenant, images }: TenantDefaultFormProps) {
     invalidate: [tenantKeys.detail(tenant.slug), customImageKeys.all(tenant.slug)],
     success: t("customImages:tenantDefault.saved"),
     error: defaultImageErrorMessage,
+    onSuccess: () => setCommitted(value),
   });
   return (
     <>

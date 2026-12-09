@@ -1,9 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ClipboardCheckIcon, ContainerIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ClipboardCheckIcon,
+  ContainerIcon,
+  PlusIcon,
+  SearchIcon,
+  ShieldCheckIcon,
+  XIcon,
+} from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
@@ -12,8 +21,14 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/u
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { useCan } from "~/features/access/useCan";
 import {
   type CustomImage,
@@ -24,13 +39,10 @@ import {
 import { ImagePolicyCard } from "~/features/custom-images/components/ImagePolicyCard";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { TenantDefaultImageCard } from "~/features/custom-images/components/TenantDefaultImageCard";
-import {
-  CUSTOM_IMAGE_LIST_TABS,
-  type CustomImageFilters,
-  type CustomImageListTab,
-} from "~/features/custom-images/search";
+import type { CustomImageFilters } from "~/features/custom-images/search";
 import { useCanApproveImages, useCanCreateImage } from "~/features/custom-images/useImageAccess";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type CustomImagesPageProps = {
@@ -51,12 +63,19 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
   const query = useQuery(customImagesQuery(tenant, filters.project));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const canManagePolicy = useCan("settings.view");
-  const activeTab: CustomImageListTab = canManagePolicy ? filters.tab : "images";
-  const tenantDetail = useQuery({ ...tenantQuery(tenant), enabled: activeTab === "policy" });
+  // 镜像策略抽屉：由 URL 的 ?tab=policy 驱动，兼容旧链接直接打开；关闭时 replace 清除 tab。
+  const policyOpen = canManagePolicy && filters.tab === "policy";
+  const tenantDetail = useQuery({ ...tenantQuery(tenant), enabled: policyOpen });
+  const [policyDirty, setPolicyDirty] = useState(false);
+  const [defaultDirty, setDefaultDirty] = useState(false);
   const canCreate = useCanCreateImage();
   const canApprove = useCanApproveImages();
   const awaiting = (query.data?.items ?? []).filter((img) => img.pending_revisions > 0);
   const set = (patch: Partial<CustomImageFilters>) => onFiltersChange({ ...filters, ...patch });
+  const policyGuard = useDirtyGuard({
+    dirty: policyDirty || defaultDirty,
+    onClose: () => set({ tab: "images" }),
+  });
   const projectName = (id?: string) =>
     id ? (projects.data?.find((p) => p.id === id)?.name ?? id) : "";
   const rows = query.data?.items.filter(
@@ -261,47 +280,56 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
       <PageHeader
         title={t("nav:items.customImages")}
         actions={
-          canCreate && activeTab === "images" ? (
-            <Button
-              nativeButton={false}
-              render={
-                <Link
-                  to="/t/$tenantSlug/config/custom-images/new"
-                  params={{ tenantSlug: tenant }}
-                  search={filters.project ? { project: filters.project } : {}}
-                />
-              }
-            >
-              <PlusIcon data-icon="inline-start" />
-              {t("customImages:create")}
-            </Button>
+          canCreate || canManagePolicy ? (
+            <>
+              {canManagePolicy ? (
+                <Button variant="outline" onClick={() => set({ tab: "policy" })}>
+                  <ShieldCheckIcon data-icon="inline-start" />
+                  {t("customImages:policySheet.open")}
+                </Button>
+              ) : null}
+              {canCreate ? (
+                <Button
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to="/t/$tenantSlug/config/custom-images/new"
+                      params={{ tenantSlug: tenant }}
+                      search={filters.project ? { project: filters.project } : {}}
+                    />
+                  }
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  {t("customImages:create")}
+                </Button>
+              ) : null}
+            </>
           ) : null
         }
       />
+      {listSection}
       {canManagePolicy ? (
-        <Tabs value={activeTab} onValueChange={(next) => set({ tab: next as CustomImageListTab })}>
-          <TabsList variant="line">
-            {CUSTOM_IMAGE_LIST_TABS.map((x) => (
-              <TabsTrigger key={x} value={x}>
-                {t(`customImages:listTabs.${x}`)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <TabsContent value="images" className="pt-4">
-            {listSection}
-          </TabsContent>
-          <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
-            {tenantDetail.isPending ? (
-              <Skeleton className="h-48" />
-            ) : tenantDetail.data ? (
-              <TenantDefaultImageCard tenant={tenantDetail.data} />
-            ) : null}
-            <ImagePolicyCard tenant={tenant} />
-          </TabsContent>
-        </Tabs>
-      ) : (
-        listSection
-      )}
+        <Sheet open={policyOpen} onOpenChange={policyGuard.onOpenChange}>
+          <SheetContent className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-2xl">
+            <SheetHeader className="border-b px-6 py-4">
+              <SheetTitle>{t("customImages:policySheet.title")}</SheetTitle>
+              <SheetDescription>{t("customImages:policySheet.description")}</SheetDescription>
+            </SheetHeader>
+            <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+              {tenantDetail.isPending ? (
+                <Skeleton className="h-48" />
+              ) : tenantDetail.data ? (
+                <TenantDefaultImageCard
+                  tenant={tenantDetail.data}
+                  onDirtyChange={setDefaultDirty}
+                />
+              ) : null}
+              <ImagePolicyCard tenant={tenant} onDirtyChange={setPolicyDirty} />
+            </div>
+          </SheetContent>
+          <ConfirmDialog {...policyGuard.confirmProps} />
+        </Sheet>
+      ) : null}
     </div>
   );
 }

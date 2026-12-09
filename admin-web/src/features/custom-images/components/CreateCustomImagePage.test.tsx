@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({ access: vi.fn(), navigate: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
   useNavigate: () => mocks.navigate,
+  useBlocker: () => ({ status: "idle" }),
 }));
 vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
 
@@ -134,6 +135,7 @@ it("renders the Dockerfile preview while editing and creates a tenant image", as
   expect(mocks.navigate).toHaveBeenCalledWith({
     to: "/t/$tenantSlug/config/custom-images/$imageId",
     params: { tenantSlug: "acme", imageId: "cim_1" },
+    ignoreBlocker: true,
   });
 });
 

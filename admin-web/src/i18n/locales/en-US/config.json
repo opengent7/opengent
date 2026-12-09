@@ -269,6 +269,16 @@
       "requests": "Requests",
       "blocks": "Blocked"
     },
+    "presetsHelp": "One-click allowances for model providers, Git hosting, package managers and other common destinations. When off, these domains need their own rules.",
+    "presetDomainsLabel": "Show domains in {name}",
+    "pendingBanner": {
+      "title": "{count, plural, one {# egress request awaits review} other {# egress requests await review}}",
+      "description": "Members file these after being blocked inside an instance; approving one creates an allowlist rule.",
+      "review": "Review"
+    },
+    "requestsSheet": {
+      "description": "Review egress requests from members, or browse approved and rejected history."
+    },
     "addRule": "Add rule",
     "ruleHelp": "Egress is denied by default and only the allowlist is let through; deny rules win. Rules reach nodes within 60 seconds.",
     "ruleCreated": "Rule added",

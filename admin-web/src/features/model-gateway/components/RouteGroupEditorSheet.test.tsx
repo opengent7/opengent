@@ -200,4 +200,26 @@ describe("RouteGroupEditorSheet", () => {
       rules: [{ name: "to-second", target_member_index: 0, target_member_ref: "mrm_2" }],
     });
   });
+  it("closes an untouched group right away", async () => {
+    const user = userEvent.setup();
+    const { onClose } = setup();
+    await user.click(await screen.findByRole("button", { name: "取消" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
+  });
+
+  it("keeps a dirty group draft open when the user backs out of discarding", async () => {
+    const user = userEvent.setup();
+    const { onClose } = setup();
+    await user.click(screen.getByRole("button", { name: /显示更多策略/ }));
+    await user.click(screen.getByRole("button", { name: "速度优先" }));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(await screen.findByRole("button", { name: "放弃修改" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
 });

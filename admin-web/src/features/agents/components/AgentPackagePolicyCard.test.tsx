@@ -92,9 +92,7 @@ it("warns when packages are in use but object storage is missing", async () => {
   ).toBeInTheDocument();
 });
 
-it("collapses AgentPackagePolicyCard by default in image mode and expands on demand", async () => {
-  vi.spyOn(api.agents, "getTenantPackagePolicy").mockResolvedValue(DEFAULT_POLICY);
-  const user = userEvent.setup();
+function renderCard() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -103,12 +101,34 @@ it("collapses AgentPackagePolicyCard by default in image mode and expands on dem
       <AgentPackagePolicyCard tenant="acme" />
     </QueryClientProvider>,
   );
+}
+
+it("collapses AgentPackagePolicyCard by default in image mode and expands on demand", async () => {
+  vi.spyOn(api.agents, "getTenantPackagePolicy").mockResolvedValue(DEFAULT_POLICY);
+  const user = userEvent.setup();
+  renderCard();
 
   expect(await screen.findByText(i18n.t("agents:policy.deprecatedBadge"))).toBeVisible();
-  const expand = await screen.findByRole("button", { name: i18n.t("agents:policy.expand") });
+  const expand = await screen.findByRole("button", { name: i18n.t("agents:policy.title") });
+  await waitFor(() => expect(expand).toHaveAttribute("aria-expanded", "false"));
   expect(screen.queryByRole("switch")).toBeNull();
   await user.click(expand);
   expect(
-    screen.getByRole("switch", { name: i18n.t("agents:policy.memberChoice.label") }),
+    await screen.findByRole("switch", { name: i18n.t("agents:policy.memberChoice.label") }),
   ).toBeVisible();
+});
+
+it("auto-expands the legacy package policy when it has a non-default configuration", async () => {
+  vi.spyOn(api.agents, "getTenantPackagePolicy").mockResolvedValue({
+    ...DEFAULT_POLICY,
+    member_version_choice: true,
+  });
+  renderCard();
+  expect(
+    await screen.findByRole("switch", { name: i18n.t("agents:policy.memberChoice.label") }),
+  ).toBeChecked();
+  expect(screen.getByRole("button", { name: i18n.t("agents:policy.title") })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
 });

@@ -785,3 +785,42 @@ it("does not navigate when the wizard unmounts while a sandbox save is still in 
   });
   expect(mocks.navigate).not.toHaveBeenCalled();
 });
+
+it("closes an untouched configure step right away", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  const onOpenChange = vi.fn();
+  setup({ onOpenChange });
+  await screen.findByLabelText("名称");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
+});
+
+it("asks before discarding a typed configure step and keeps it when the user backs out", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  const onOpenChange = vi.fn();
+  setup({ onOpenChange });
+  await user.type(await screen.findByLabelText("名称"), "edge-01");
+  await user.click(screen.getByRole("button", { name: "关闭" }));
+  expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
+  expect(onOpenChange).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("名称")).toHaveValue("edge-01");
+
+  await user.click(screen.getByRole("button", { name: "关闭" }));
+  await user.click(await screen.findByRole("button", { name: "放弃修改" }));
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+});

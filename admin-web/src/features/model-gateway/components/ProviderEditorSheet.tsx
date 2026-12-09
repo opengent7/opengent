@@ -64,6 +64,7 @@ import {
 } from "~/features/model-gateway/useProviderModels";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 export type ProviderEditorDuplicate = {
   name: string;
@@ -357,6 +358,16 @@ function NativeProviderEditor({
   const [responsesBaseUrl, setResponsesBaseUrl] = useState(initUrls.responses);
   const [anthropicBaseUrl, setAnthropicBaseUrl] = useState(initUrls.anthropic);
   const [modelsUrl, setModelsUrl] = useState(duplicateFrom?.modelsUrl ?? initial?.models_url ?? "");
+  // 初始化后的快照：用于判断基础字段是否存在未保存修改。
+  const [baseline] = useState(() => ({
+    name,
+    enabled,
+    baseApi,
+    chatBaseUrl,
+    responsesBaseUrl,
+    anthropicBaseUrl,
+    modelsUrl,
+  }));
   const [showMoreEndpoints, setShowMoreEndpoints] = useState(
     Boolean(
       modelsUrl || [chatBaseUrl, responsesBaseUrl, anthropicBaseUrl].filter(Boolean).length > 1,
@@ -1018,13 +1029,29 @@ function NativeProviderEditor({
 
   const otherProtocols = PROTOCOLS.filter((p) => p !== baseApi);
 
+  const isDirty =
+    name !== baseline.name ||
+    enabled !== baseline.enabled ||
+    baseApi !== baseline.baseApi ||
+    chatBaseUrl.trim() !== baseline.chatBaseUrl.trim() ||
+    responsesBaseUrl.trim() !== baseline.responsesBaseUrl.trim() ||
+    anthropicBaseUrl.trim() !== baseline.anthropicBaseUrl.trim() ||
+    modelsUrl.trim() !== baseline.modelsUrl.trim() ||
+    selectedPresetId !== null ||
+    accounts.hasDraftKey ||
+    accounts.rotateKeyValue.trim() !== "" ||
+    models.isDirty ||
+    advanced.isDirty;
+  const closeBlocked = saveMutation.isPending || accounts.addAccountPending;
+  const closeGuard = useDirtyGuard({ dirty: isDirty, onClose, blocked: closeBlocked });
+  const switchGuard = useDirtyGuard({
+    dirty: isDirty,
+    onClose: () => onSwitchToExternal?.(),
+    blocked: closeBlocked,
+  });
+
   return (
-    <Sheet
-      open
-      onOpenChange={(o) =>
-        !o && !saveMutation.isPending && !accounts.addAccountPending && onClose()
-      }
-    >
+    <Sheet open onOpenChange={closeGuard.onOpenChange}>
       <SheetContent
         showCloseButton={false}
         className="flex h-full w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-3xl"
@@ -1043,7 +1070,7 @@ function NativeProviderEditor({
                 <ToggleGroup
                   value={["native"]}
                   onValueChange={(vals) => {
-                    if (vals[0] === "external") onSwitchToExternal();
+                    if (vals[0] === "external") switchGuard.requestClose();
                   }}
                   variant="outline"
                   size="sm"
@@ -1344,8 +1371,8 @@ function NativeProviderEditor({
               type="button"
               variant="outline"
               size="sm"
-              disabled={saveMutation.isPending || accounts.addAccountPending}
-              onClick={onClose}
+              disabled={closeBlocked}
+              onClick={closeGuard.requestClose}
             >
               {t("modelGateway:providerEditor.close")}
             </Button>
@@ -1395,6 +1422,8 @@ function NativeProviderEditor({
         destructive
         onConfirm={accounts.onConfirmDeleteAccount}
       />
+      <ConfirmDialog {...closeGuard.confirmProps} />
+      <ConfirmDialog {...switchGuard.confirmProps} />
       {editing && initial && models.editingCatalogEntry ? (
         <CatalogDialog
           tenant={tenant}

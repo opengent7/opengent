@@ -1,7 +1,8 @@
 {
-  "listTabs": {
-    "images": "镜像列表",
-    "policy": "默认与策略"
+  "policySheet": {
+    "open": "镜像策略",
+    "title": "镜像默认与策略",
+    "description": "设置租户默认镜像，以及自定义镜像的审批、扫描拦截与构建发布策略。"
   },
   "create": "新建镜像",
   "createHelp": "以平台 Runtime 镜像为基础追加内容；平台按规范渲染 Dockerfile，入口、用户与平台组件保持不变。",

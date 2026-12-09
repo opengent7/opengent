@@ -267,6 +267,7 @@
     "pickerDone": "完成",
     "contentRoutingOffTitle": "租户未开启“内容意图路由与请求体检查”",
     "contentRoutingOffDesc": "规则与内容条件可以保存，但当前租户安全策略关闭了内容检查，网关运行时将跳过这些条件（内容检查与 Responses 续接互斥）。",
+    "contentRoutingOffHint": "可在页面右上角的「网关设置」中开启。",
     "validationCharRange": "规则「{name}」的最小字数不能大于最大字数。",
     "validationDecisionModel": "已选择决策模型供应商，请选择具体的决策模型。",
     "disabledPublishHint": "已停用的路由组无法直接发布，请先启用。",

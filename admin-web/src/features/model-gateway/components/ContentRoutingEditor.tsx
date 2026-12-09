@@ -21,7 +21,6 @@ import {
   type RouteContentRule,
   type RouteMemberInput,
 } from "~/features/model-gateway/api";
-import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { tenantQuery } from "~/features/tenants/api";
 
 export type ContentRoutingValidationError =
@@ -193,9 +192,9 @@ export function ContentRoutingEditor({
         <Alert data-testid="content-routing-off-warning">
           <TriangleAlertIcon className="text-warning-foreground" />
           <AlertTitle>{t("modelGateway:routeEditor.contentRoutingOffTitle")}</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>{t("modelGateway:routeEditor.contentRoutingOffDesc")}</span>
-            <GatewaySettingsButton tenant={tenant} focusSection="protection" variant="outline" />
+          <AlertDescription>
+            {t("modelGateway:routeEditor.contentRoutingOffDesc")}{" "}
+            {t("modelGateway:routeEditor.contentRoutingOffHint")}
           </AlertDescription>
         </Alert>
       ) : null}

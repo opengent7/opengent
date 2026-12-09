@@ -116,5 +116,10 @@
   },
   "toast": {
     "notifications": "Notifications"
+  },
+  "unsavedChanges": {
+    "title": "Discard unsaved changes?",
+    "description": "You have unsaved changes. They will be lost if you leave now.",
+    "discard": "Discard changes"
   }
 }

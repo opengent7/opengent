@@ -1,7 +1,8 @@
 {
-  "listTabs": {
-    "images": "Images",
-    "policy": "Default & policy"
+  "policySheet": {
+    "open": "Image policy",
+    "title": "Image defaults & policy",
+    "description": "Set the tenant default image and the approval, scan-blocking and build/publish policy for custom images."
   },
   "create": "New image",
   "createHelp": "Add content on top of a platform Runtime image. The platform renders the Dockerfile from the spec; the entrypoint, users and platform components stay unchanged.",

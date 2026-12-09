@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -67,6 +68,7 @@ import {
 import { SSHInstallForm } from "~/features/machines/components/SSHInstallForm";
 import { VisibilityEditor, type Visibility } from "~/features/machines/components/VisibilityEditor";
 import { parseLabels } from "~/features/machines/labels";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { cn } from "~/lib/utils";
 
@@ -466,10 +468,27 @@ export function ConnectTargetWizard({
     onOpenChange(false);
   }
 
+  // 只有「配置」步骤中的输入算作未保存草稿；安装步骤的目标已创建，关闭不拦截。
+  const configureDirty =
+    view === "configure" &&
+    (type !== "docker" ||
+      accessMode !== "agent" ||
+      name.trim() !== "" ||
+      labelsText.trim() !== "" ||
+      visibility.mode !== "tenant" ||
+      visibility.project_ids.length > 0 ||
+      sandboxApiKey.trim() !== "" ||
+      JSON.stringify(sandbox) !== JSON.stringify(emptySandboxInput) ||
+      JSON.stringify(k8sCred) !== JSON.stringify(emptyK8sCredential));
+  const closeGuard = useDirtyGuard({
+    dirty: configureDirty,
+    onClose: resetAndClose,
+    blocked: closeBlocked,
+  });
+
   function close(next: boolean) {
-    if (!next && closeBlocked) return;
     if (!next) {
-      resetAndClose();
+      closeGuard.requestClose();
       return;
     }
     onOpenChange(true);
@@ -987,6 +1006,7 @@ export function ConnectTargetWizard({
           ) : null}
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...closeGuard.confirmProps} />
     </Dialog>
   );
 }

@@ -602,3 +602,29 @@ it("hides management fields for LiteLLM and clears prior management inputs on pl
     ),
   );
 });
+
+it("closes an untouched connection editor without asking", async () => {
+  const user = userEvent.setup();
+  const { onClose } = setup(EXTERNAL);
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "取消" }));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("asks before discarding an edited connection and bypasses the prompt on save", async () => {
+  const user = userEvent.setup();
+  const { update, onClose } = setup(EXTERNAL);
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.clear(dialog.getByLabelText("推理地址"));
+  await user.type(dialog.getByLabelText("推理地址"), "https://other.example.com");
+  await user.click(dialog.getByRole("button", { name: "取消" }));
+  expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
+  expect(onClose).not.toHaveBeenCalled();
+
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
+});

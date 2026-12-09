@@ -1,4 +1,5 @@
 import type { components } from "@opengent/sdk";
+import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -6,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CircleCheckIcon,
+  HistoryIcon,
   LockIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -22,7 +24,9 @@ import { Field, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
+import { useCan } from "~/features/access/useCan";
 import { tenantAgentKeys, tenantProviderKeys, tenantProvidersQuery } from "~/features/agents/api";
+import { AgentVersionsSheet } from "~/features/agents/components/AgentVersionsSheet";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -35,10 +39,8 @@ type TenantProvidersSectionProps = {
   tenant: string;
 };
 
-/** 协议自动模式与默认模型选项的哨兵值（含前导空格，避免与服务端 trim 后的真实值冲突）。 */
+/** 协议自动模式选项的哨兵值（含前导空格，避免与服务端 trim 后的真实值冲突）。 */
 const AUTO_PROTOCOL = " auto";
-const FOLLOW_DEFAULT_MODEL = " default";
-const CUSTOM_DEFAULT_MODEL = " custom";
 
 function providerRowKey(item: Pick<TenantProvider, "driver" | "acp_key">): string {
   return item.acp_key ? `${item.driver}:${item.acp_key}` : item.driver;
@@ -61,7 +63,13 @@ function buildPatchBody(
 export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) {
   const { t } = useTranslation("agents");
   const providers = useQuery(tenantProvidersQuery(tenant));
-  const routeGroups = useQuery({ ...allRouteGroupsQuery(tenant), retry: false });
+  // 只有能管理模型网关的人才拉路由组作为默认模型候选；其他人退回纯文本输入。
+  const canManageGateway = useCan("model_gateway.manage");
+  const routeGroups = useQuery({
+    ...allRouteGroupsQuery(tenant),
+    retry: false,
+    enabled: canManageGateway,
+  });
 
   if (providers.isPending) {
     return <Skeleton className="h-64" />;
@@ -82,7 +90,7 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
 
   const publishedSlugs = Array.from(
     new Set(
-      (routeGroups.data ?? [])
+      (canManageGateway ? (routeGroups.data ?? []) : [])
         .filter((g) => g.status === "published" && g.model_slug.trim() !== "")
         .map((g) => g.model_slug),
     ),
@@ -140,6 +148,7 @@ function GatewayProviderRow({
   const { t } = useTranslation("agents");
   const rowKey = providerRowKey(item);
   const switchId = `tenant-provider-${rowKey}`;
+  const [versionsOpen, setVersionsOpen] = useState(false);
 
   const update = useApiMutation({
     mutationFn: (patch: Omit<UpdateTenantProviderRequest, "acp_key">) =>
@@ -213,17 +222,40 @@ function GatewayProviderRow({
           ) : null}
         </div>
 
-        <Field orientation="horizontal" className="w-auto shrink-0">
-          <Switch
-            id={switchId}
-            aria-label={t("providers.enableAria", { name: item.display_name })}
-            checked={item.enabled}
-            disabled={update.isPending}
-            onCheckedChange={(enabled) => update.mutate({ enabled })}
-          />
-          <FieldLabel htmlFor={switchId}>{t("providers.enabled")}</FieldLabel>
-        </Field>
+        <div className="flex shrink-0 items-center gap-3">
+          {item.agent_key ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={t("versions.openAria", { name: item.display_name })}
+              onClick={() => setVersionsOpen(true)}
+            >
+              <HistoryIcon data-icon="inline-start" />
+              {t("versions.open")}
+            </Button>
+          ) : null}
+          <Field orientation="horizontal" className="w-auto shrink-0">
+            <Switch
+              id={switchId}
+              aria-label={t("providers.enableAria", { name: item.display_name })}
+              checked={item.enabled}
+              disabled={update.isPending}
+              onCheckedChange={(enabled) => update.mutate({ enabled })}
+            />
+            <FieldLabel htmlFor={switchId}>{t("providers.enabled")}</FieldLabel>
+          </Field>
+        </div>
       </div>
+      {item.agent_key ? (
+        <AgentVersionsSheet
+          tenant={tenant}
+          agentKey={item.agent_key}
+          displayName={item.display_name}
+          open={versionsOpen}
+          onOpenChange={setVersionsOpen}
+        />
+      ) : null}
 
       {item.enabled && !item.provider_available ? (
         <Alert data-testid={`provider-unavailable-${rowKey}`}>
@@ -292,7 +324,7 @@ function GatewayProviderRow({
             key={`${rowKey}:${item.default_model ?? ""}`}
             displayName={item.display_name}
             saved={item.default_model ?? ""}
-            publishedSlugs={publishedSlugs}
+            suggestions={publishedSlugs}
             disabled={update.isPending}
             onSave={(default_model) => update.mutate({ default_model })}
           />
@@ -302,116 +334,107 @@ function GatewayProviderRow({
   );
 }
 
+/**
+ * 默认模型：有已发布路由组候选时用 Combobox（输入即筛选，选中即保存，也可手填任意 slug 后保存）；
+ * 没有候选（无模型网关管理权限或尚无已发布路由组）时退回纯文本输入。
+ */
 function DefaultModelControl({
   displayName,
   saved,
-  publishedSlugs,
+  suggestions,
   disabled,
   onSave,
 }: {
   displayName: string;
   saved: string;
-  publishedSlugs: string[];
+  suggestions: string[];
   disabled: boolean;
   onSave: (value: string) => void;
 }) {
   const { t } = useTranslation("agents");
   const [draft, setDraft] = useState(saved);
-  const [customRequested, setCustomRequested] = useState(false);
-
-  const hasSuggestions = publishedSlugs.length > 0;
-  const isCustomSaved = saved !== "" && !publishedSlugs.includes(saved);
-  const showInput = !hasSuggestions || isCustomSaved || customRequested;
-  const selectValue =
-    customRequested || isCustomSaved ? CUSTOM_DEFAULT_MODEL : saved || FOLLOW_DEFAULT_MODEL;
-
-  const options = hasSuggestions
-    ? [
-        { value: FOLLOW_DEFAULT_MODEL, label: t("providers.defaultModelAuto") },
-        ...publishedSlugs.map((slug) => ({ value: slug, label: slug })),
-        { value: CUSTOM_DEFAULT_MODEL, label: t("providers.defaultModelCustom") },
-      ]
-    : [];
+  const submit = (next: string) => {
+    if (next !== saved) onSave(next);
+  };
+  const inputClassName = "w-full font-mono sm:w-60";
 
   return (
-    <div className="flex flex-col gap-2">
-      {hasSuggestions ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <OptionSelect
-            label={t("providers.defaultModelSelectAria", { name: displayName })}
-            className="w-full sm:w-60"
-            value={selectValue}
-            options={options}
-            disabled={disabled}
-            onChange={(v) => {
-              if (v === CUSTOM_DEFAULT_MODEL) {
-                setCustomRequested(true);
-                return;
-              }
-              setCustomRequested(false);
-              const next = v === FOLLOW_DEFAULT_MODEL ? "" : v;
-              if (next !== saved) onSave(next);
-            }}
-          />
-          {!showInput && saved !== "" ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label={t("providers.clearDefaultModelAria", { name: displayName })}
-              disabled={disabled}
-              onClick={() => onSave("")}
-            >
-              {t("providers.clearDefaultModel")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {showInput ? (
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const next = draft.trim();
-            if (next !== saved) onSave(next);
+    <form
+      className="flex flex-wrap items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit(draft.trim());
+      }}
+    >
+      {suggestions.length > 0 ? (
+        <Autocomplete.Root
+          items={suggestions}
+          value={draft}
+          openOnInputClick
+          onValueChange={(next, details) => {
+            setDraft(next);
+            if (details.reason === "item-press") submit(next.trim());
           }}
         >
-          <Input
-            aria-label={t("providers.defaultModelAria", { name: displayName })}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={t("providers.defaultModelPlaceholder")}
+          <Autocomplete.Input
+            aria-label={t("providers.defaultModelSelectAria", { name: displayName })}
+            placeholder={t("providers.defaultModelComboPlaceholder")}
             disabled={disabled}
-            className="w-full font-mono sm:w-60"
+            render={<Input className={inputClassName} />}
           />
-          <Button
-            type="submit"
-            variant="outline"
-            size="sm"
-            aria-label={t("providers.saveDefaultModelAria", { name: displayName })}
-            disabled={disabled || draft.trim() === saved}
-          >
-            {t("providers.saveDefaultModel")}
-          </Button>
-          {saved !== "" ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label={t("providers.clearDefaultModelAria", { name: displayName })}
-              disabled={disabled}
-              onClick={() => {
-                setCustomRequested(false);
-                onSave("");
-              }}
-            >
-              {t("providers.clearDefaultModel")}
-            </Button>
-          ) : null}
-        </form>
+          <Autocomplete.Portal>
+            <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
+              <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
+                <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
+                  {t("providers.defaultModelNoMatch")}
+                </Autocomplete.Empty>
+                <Autocomplete.List>
+                  {(slug: string) => (
+                    <Autocomplete.Item
+                      key={slug}
+                      value={slug}
+                      className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                    >
+                      {slug}
+                    </Autocomplete.Item>
+                  )}
+                </Autocomplete.List>
+              </Autocomplete.Popup>
+            </Autocomplete.Positioner>
+          </Autocomplete.Portal>
+        </Autocomplete.Root>
+      ) : (
+        <Input
+          aria-label={t("providers.defaultModelAria", { name: displayName })}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={t("providers.defaultModelPlaceholder")}
+          disabled={disabled}
+          className={inputClassName}
+        />
+      )}
+      <Button
+        type="submit"
+        variant="outline"
+        size="sm"
+        aria-label={t("providers.saveDefaultModelAria", { name: displayName })}
+        disabled={disabled || draft.trim() === saved}
+      >
+        {t("providers.saveDefaultModel")}
+      </Button>
+      {saved !== "" ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={t("providers.clearDefaultModelAria", { name: displayName })}
+          disabled={disabled}
+          onClick={() => onSave("")}
+        >
+          {t("providers.clearDefaultModel")}
+        </Button>
       ) : null}
-    </div>
+    </form>
   );
 }
 

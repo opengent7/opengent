@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -39,9 +40,9 @@ import {
   type Protocol,
   type RouteGroup,
 } from "~/features/model-gateway/api";
-import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Project = components["schemas"]["Project"];
 type TriBool = "any" | "yes" | "no";
@@ -163,6 +164,33 @@ export function PolicyDialog({
   );
   const [requirePii, setRequirePii] = useState(Boolean(policy?.actions.require_pii_redaction));
   const [clientErr, setClientErr] = useState<string | null>(null);
+  const draftSignature = JSON.stringify([
+    name,
+    description,
+    priority,
+    mode,
+    enabled,
+    callerKinds,
+    protocols,
+    modelSlugsRaw,
+    projectIds,
+    routeGroupIds,
+    stream,
+    requestBytesGt,
+    startHour,
+    endHour,
+    hasTools,
+    hasImages,
+    minChars,
+    maxChars,
+    actionKind,
+    capMaxTokens,
+    effort,
+    preferProviderIds,
+    requirePii,
+  ]);
+  // 初始化后的快照作为未保存修改的基线。
+  const [baselineSignature] = useState(draftSignature);
   const tenantDetail = useQuery(tenantQuery(tenant));
   const contentRoutingOff =
     tenantDetail.data?.security_policy.model_gateway_content_routing === false;
@@ -178,6 +206,11 @@ export function PolicyDialog({
     success: () =>
       t(isEdit ? "modelGateway:policies.toast.updated" : "modelGateway:policies.toast.created"),
     onSuccess: () => onClose(),
+  });
+  const closeGuard = useDirtyGuard({
+    dirty: draftSignature !== baselineSignature,
+    onClose,
+    blocked: mutation.isPending,
   });
 
   const toggleIn = <T extends string>(list: readonly T[], value: T, set: (next: T[]) => void) => {
@@ -342,12 +375,7 @@ export function PolicyDialog({
   ];
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
+    <Dialog open onOpenChange={closeGuard.onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
@@ -609,13 +637,9 @@ export function PolicyDialog({
                 <Alert data-testid="policy-content-routing-off-warning">
                   <TriangleAlertIcon className="text-warning-foreground" />
                   <AlertTitle>{t("modelGateway:routeEditor.contentRoutingOffTitle")}</AlertTitle>
-                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-                    <span>{t("modelGateway:routeEditor.contentRoutingOffDesc")}</span>
-                    <GatewaySettingsButton
-                      tenant={tenant}
-                      focusSection="protection"
-                      variant="outline"
-                    />
+                  <AlertDescription>
+                    {t("modelGateway:routeEditor.contentRoutingOffDesc")}{" "}
+                    {t("modelGateway:routeEditor.contentRoutingOffHint")}
                   </AlertDescription>
                 </Alert>
               ) : null}
@@ -800,7 +824,12 @@ export function PolicyDialog({
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={mutation.isPending}
+              onClick={closeGuard.requestClose}
+            >
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit" disabled={mutation.isPending}>
@@ -809,6 +838,7 @@ export function PolicyDialog({
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...closeGuard.confirmProps} />
     </Dialog>
   );
 }

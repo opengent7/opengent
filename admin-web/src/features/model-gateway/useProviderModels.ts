@@ -55,6 +55,41 @@ type UseProviderModelsOptions = {
   officialUpstreamForDefaults?: GatewayPreset["upstream_provider"];
 };
 
+function sameProtocols(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const sortedB = [...b].sort();
+  return [...a].sort().every((p, i) => p === sortedB[i]);
+}
+
+/** 当前合并后的模型视图与「服务端目录 + 复制模板」基线相比是否有差异（只关心会被保存的字段）。 */
+function modelsDiffer(
+  merged: ProviderDraftModel[],
+  catalog: CatalogEntry[],
+  duplicateModels: ManualDraftModel[],
+): boolean {
+  const base = new Map<string, { selected: boolean; protocols: readonly string[] }>();
+  for (const entry of catalog) {
+    base.set(entry.backend_model, { selected: entry.enabled, protocols: entry.protocols });
+  }
+  for (const m of duplicateModels) {
+    if (!base.has(m.id)) base.set(m.id, { selected: true, protocols: m.protocols });
+  }
+  const seen = new Set<string>();
+  for (const m of merged) {
+    seen.add(m.id);
+    const b = base.get(m.id);
+    if (!b) {
+      if (m.selected) return true;
+      continue;
+    }
+    if (b.selected !== m.selected || !sameProtocols(b.protocols, m.protocols)) return true;
+  }
+  for (const id of base.keys()) {
+    if (!seen.has(id)) return true;
+  }
+  return false;
+}
+
 export function useProviderModels({
   tenant,
   initial,
@@ -90,6 +125,12 @@ export function useProviderModels({
   const [fetchModels, setFetchModels] = useState(initialFetchModels);
   const [fetchError, setFetchError] = useState<unknown>(null);
   const [autoPublishRoutes, setAutoPublishRoutes] = useState(!editing && defaultAutoPublishRoutes);
+  // 初始化后的快照：用于判断「模型」区是否存在未保存修改。
+  const [baseline] = useState(() => ({
+    fetchModels: initialFetchModels,
+    autoPublishRoutes: !editing && defaultAutoPublishRoutes,
+    duplicateModels: duplicateModels ?? [],
+  }));
 
   const reconcileForUrls = (nextUrls: DraftUrls, opts?: { clearPresets?: boolean }) => {
     const configured = configuredProtocolsForUrls(nextUrls);
@@ -351,6 +392,10 @@ export function useProviderModels({
   }
   const mergedModels: ProviderDraftModel[] = [...mergedModelsMap.values()];
   const selectedModels = mergedModels.filter((m) => m.selected);
+  const isDirty =
+    fetchModels !== baseline.fetchModels ||
+    autoPublishRoutes !== baseline.autoPublishRoutes ||
+    modelsDiffer(mergedModels, catalogQuery.data ?? [], baseline.duplicateModels);
 
   let filteredModels = mergedModels;
   if (modelTab === "selected") {
@@ -390,6 +435,7 @@ export function useProviderModels({
   };
 
   return {
+    isDirty,
     catalogReady,
     catalogError: catalogQuery.isError ? catalogQuery.error : null,
     catalogFetching: catalogQuery.isFetching,

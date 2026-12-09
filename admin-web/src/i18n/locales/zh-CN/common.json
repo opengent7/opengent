@@ -116,5 +116,10 @@
   },
   "toast": {
     "notifications": "通知"
+  },
+  "unsavedChanges": {
+    "title": "放弃未保存的修改？",
+    "description": "你有尚未保存的修改，离开后这些修改将会丢失。",
+    "discard": "放弃修改"
   }
 }

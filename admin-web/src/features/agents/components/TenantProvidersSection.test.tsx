@@ -3,9 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import type { TenantAccess } from "~/features/access/permissions";
 import { TenantProvidersSection } from "~/features/agents/components/TenantProvidersSection";
 import { i18n } from "~/i18n";
 
@@ -14,6 +15,17 @@ vi.mock("@tanstack/react-router", () => ({
     <a href={to ?? "/"}>{children}</a>
   ),
 }));
+const mocks = vi.hoisted(() => ({ access: vi.fn() }));
+vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
+
+const ADMIN: TenantAccess = {
+  tenant: { id: "ten_1", slug: "acme", name: "Acme", status: "active" },
+  isSuperAdmin: false,
+  tenantRole: "tenant_admin",
+  viaPlatform: false,
+  managedProjectIds: [],
+};
+beforeEach(() => mocks.access.mockReturnValue(ADMIN));
 
 type TenantProvider = components["schemas"]["TenantProvider"];
 type RouteGroup = components["schemas"]["ModelRouteGroup"];
@@ -412,6 +424,7 @@ describe("TenantProvidersSection", () => {
       name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Claude Code" }),
     });
     await user.click(modelSelect);
+    expect(await screen.findByRole("option", { name: "gpt-5" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "draft-only" })).toBeNull();
     await user.click(await screen.findByRole("option", { name: "claude-sonnet" }));
 
@@ -432,6 +445,54 @@ describe("TenantProvidersSection", () => {
         body: { default_model: "" },
       }),
     );
+  });
+
+  it("keeps a manual slug fallback inside the default model combobox", async () => {
+    const user = userEvent.setup();
+    setup();
+    const update = vi.spyOn(api.providers, "updateTenant").mockResolvedValue(ALL_PROVIDERS[0]!);
+    const combo = await screen.findByRole("combobox", {
+      name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Claude Code" }),
+    });
+    await user.type(combo, "my-custom-slug");
+    expect(await screen.findByText(i18n.t("agents:providers.defaultModelNoMatch"))).toBeVisible();
+    await user.keyboard("{Escape}");
+    await user.click(
+      screen.getByRole("button", {
+        name: i18n.t("agents:providers.saveDefaultModelAria", { name: "Claude Code" }),
+      }),
+    );
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { driver: "claudeAgent" },
+        body: { default_model: "my-custom-slug" },
+      }),
+    );
+  });
+
+  it("uses a plain text default model input without loading route groups when the viewer cannot manage the gateway", async () => {
+    mocks.access.mockReturnValue({ ...ADMIN, tenantRole: "auditor" });
+    const { routeGroupsList } = { routeGroupsList: vi.spyOn(api.modelRouteGroups, "list") };
+    vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: ALL_PROVIDERS });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <TenantProvidersSection tenant="acme" />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("textbox", {
+        name: i18n.t("agents:providers.defaultModelAria", { name: "Claude Code" }),
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("combobox", {
+        name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Claude Code" }),
+      }),
+    ).toBeNull();
+    expect(routeGroupsList).not.toHaveBeenCalled();
   });
 
   it("falls back to direct default_model input when route groups are unavailable and supports save/clear", async () => {

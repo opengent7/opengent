@@ -134,12 +134,20 @@ test.describe("configuration", () => {
     await expect(page.getByRole("row", { name: /10\.20\.0\.0\/16/ })).toBeVisible();
     expect(state.rules.at(-1)?.expires_at).toBe("2026-10-20T13:30:00.000Z");
 
-    await page.getByRole("tab", { name: /放行申请/ }).click();
-    const first = page.getByRole("row", { name: /internal\.example\.com/ });
+    // 内置预设已并入白名单规则页顶部的紧凑开关区。
+    await expect(page.getByRole("region", { name: "内置预设" })).toBeVisible();
+    await expect(page).not.toHaveURL(/tab=/);
+
+    // 放行申请：规则页顶部的待审批横幅打开宽抽屉，关闭后清除 tab 参数。
+    await page.getByTestId("egress-pending-banner").getByRole("button", { name: "去审批" }).click();
+    await expect(page).toHaveURL(/tab=requests/);
+    const sheet = page.getByRole("dialog", { name: "放行申请" });
+    const first = sheet.getByRole("row", { name: /internal\.example\.com/ });
     await first.getByRole("button", { name: "批准" }).click();
-    await dialog.getByLabel("目标").fill("artifacts.internal.example.com");
-    await dialog.getByRole("switch", { name: "升级为租户级规则（对全部项目生效）" }).click();
-    await dialog.getByRole("button", { name: "批准" }).click();
+    const decision = page.getByRole("dialog").last();
+    await decision.getByLabel("目标").fill("artifacts.internal.example.com");
+    await decision.getByRole("switch", { name: "升级为租户级规则（对全部项目生效）" }).click();
+    await decision.getByRole("button", { name: "批准" }).click();
     await expect
       .poll(
         () => state.writes.find((w) => w.key === "POST /egress-rule-requests/egr_1:approve")?.body,
@@ -149,14 +157,26 @@ test.describe("configuration", () => {
         to_tenant: true,
       });
 
-    await page
+    await sheet
       .getByRole("row", { name: /api\.example\.org/ })
       .getByRole("button", { name: "拒绝" })
       .click();
-    await expect(dialog.getByRole("button", { name: "拒绝" })).toBeDisabled();
-    await dialog.getByLabel("拒绝原因（会通知申请人）").fill("请改用代理");
-    await dialog.getByRole("button", { name: "拒绝" }).click();
-    await expect(page.getByText("没有待审批的申请")).toBeVisible();
+    await expect(decision.getByRole("button", { name: "拒绝" })).toBeDisabled();
+    await decision.getByLabel("拒绝原因（会通知申请人）").fill("请改用代理");
+    await decision.getByRole("button", { name: "拒绝" }).click();
+    await expect(sheet.getByText("没有待审批的申请")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(page).not.toHaveURL(/tab=/);
+
+    // 旧链接 ?tab=requests&status=pending 仍落到规则页并自动打开申请抽屉。
+    await page.goto("./t/acme/config/egress?tab=requests&status=pending");
+    await expect(page.getByRole("dialog", { name: "放行申请" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tab", { name: "白名单规则" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
 
     await page.getByRole("tab", { name: "拦截记录" }).click();
     await expect(page.getByText("域名不在白名单", { exact: true })).toBeVisible();

@@ -1,8 +1,7 @@
 {
   "tabs": {
     "policy": "Agent policy",
-    "requests": "Member requests",
-    "versions": "Versions & catalog"
+    "requests": "Member requests"
   },
   "description": "Agent versions, states and channels from the platform catalog. Vetted ACP agents are disabled by default; enable them and pin a version here. Changes apply when instances next start.",
   "empty": "The platform catalog has no agents yet.",
@@ -32,7 +31,6 @@
     "acp": "ACP"
   },
   "tenant": {
-    "enabled": "Enabled",
     "version": "Version in use",
     "followStable": "Follow the stable channel",
     "effective": "Version in use: {version}",
@@ -51,8 +49,6 @@
     "description": "How this tenant's instances get built-in agents (Claude Code, Codex). Changes apply when instances next start, wake or restart.",
     "deprecatedBadge": "Deprecated",
     "collapsedDescription": "Superseded by preinstalled Runtime CLIs and universal CLI overrides; legacy package mount policy is not needed.",
-    "expand": "Expand legacy package policy",
-    "collapse": "Collapse",
     "ineffective": "Instances are set to use packages, but object storage is not configured in this deployment, so they still use the CLI in the Runtime image.",
     "sources": {
       "image": "Runtime image",
@@ -111,9 +107,9 @@
     "defaultModel": "Default model",
     "defaultModelAria": "{name} default model",
     "defaultModelSelectAria": "{name} default model selection",
-    "defaultModelAuto": "Follow default",
-    "defaultModelCustom": "Custom model slug…",
     "defaultModelPlaceholder": "Leave empty for default, or enter model slug",
+    "defaultModelComboPlaceholder": "Leave blank to follow the default, or pick / type a model slug",
+    "defaultModelNoMatch": "No published route group matches; save to use the typed slug",
     "saveDefaultModel": "Save",
     "saveDefaultModelAria": "Save {name} default model",
     "clearDefaultModel": "Clear",
@@ -131,6 +127,13 @@
         "account_only": "Account-only"
       }
     }
+  },
+  "versions": {
+    "open": "Versions",
+    "openAria": "{name} versions",
+    "title": "{name} · Versions",
+    "description": "Pick a release channel or pin a version, and browse every release of this agent.",
+    "notFound": "The platform catalog has no version information for this agent."
   },
   "personalLogin": {
     "title": "Personal subscription login & member requests",
@@ -205,9 +208,5 @@
       "reasonLabel": "Rejection reason",
       "reasonPlaceholder": "Enter a rejection reason (required)…"
     }
-  },
-  "catalogSection": {
-    "title": "Agent catalog & version pinning",
-    "description": "Pin published versions for vetted ACP agents (such as Qwen Code), or inspect legacy built-in agent channels and package mount policies."
   }
 }
