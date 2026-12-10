@@ -809,17 +809,15 @@ func resolveProbeCloudConfig(saved *ModelConnectionProbe, reqProvider string, re
 	return up, cfg, true
 }
 
-func probeSavedURLAllowed(upstreamProvider, rawURL, savedPrimary string, hasSavedPrimary bool) bool {
-	if !hasSavedPrimary {
+func probeSavedURLAllowed(upstreamProvider, rawURL string, savedSet domain.SavedProviderURLSet) bool {
+	if domain.IsCloudUpstreamProvider(upstreamProvider) {
+		return domain.IsAllowedSavedCloudProbeURL(upstreamProvider, rawURL, savedSet)
+	}
+	primary, hasPrimary := savedSet.PrimaryConfiguredURL()
+	if !hasPrimary {
 		return true
 	}
-	if domain.SameOriginAndPrefix(rawURL, savedPrimary) {
-		return true
-	}
-	if domain.IsCloudUpstreamProvider(upstreamProvider) && domain.IsOfficialCloudHost(upstreamProvider, rawURL) {
-		return true
-	}
-	return false
+	return domain.SameOriginAndPrefix(rawURL, primary)
 }
 
 func validateSavedProbeRequestOverrides(saved *ModelConnectionProbe, upstreamProvider string, baseURL, chatURL, respURL, anthURL, gemURL, modelsURL string) bool {
@@ -832,12 +830,11 @@ func validateSavedProbeRequestOverrides(saved *ModelConnectionProbe, upstreamPro
 	if !domain.IsCloudUpstreamProvider(upstreamProvider) {
 		return false
 	}
-	primary, hasPrimary := savedSet.PrimaryConfiguredURL()
 	for _, u := range []string{baseURL, chatURL, respURL, anthURL, gemURL, modelsURL} {
 		if strings.TrimSpace(u) == "" {
 			continue
 		}
-		if !probeSavedURLAllowed(upstreamProvider, u, primary, hasPrimary) {
+		if !domain.IsAllowedSavedCloudProbeURL(upstreamProvider, u, savedSet) {
 			return false
 		}
 	}
@@ -930,8 +927,7 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		return done(domain.GatewayTestNoAddress)
 	}
 	if saved != nil && len(transientKey) == 0 {
-		primary, hasPrimary := savedURLSetFromProbe(saved).PrimaryConfiguredURL()
-		if !probeSavedURLAllowed(upstreamProvider, chosenURL.String(), primary, hasPrimary) {
+		if !probeSavedURLAllowed(upstreamProvider, chosenURL.String(), savedURLSetFromProbe(saved)) {
 			return done(domain.GatewayTestBadRequest)
 		}
 	}
@@ -1003,20 +999,18 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		return failAll(domain.GatewayTestBadRequest)
 	}
 
-	var savedPrimary string
-	var hasSavedPrimary bool
+	var savedSet domain.SavedProviderURLSet
 	if saved != nil && len(transientKey) == 0 {
 		if !saved.Active {
 			return failAll(domain.GatewayTestDisabled)
 		}
-		savedSet := savedURLSetFromProbe(saved)
+		savedSet = savedURLSetFromProbe(saved)
 		if !validateSavedProbeRequestOverrides(
 			saved, upstreamProvider,
 			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
 		) {
 			return failAll(domain.GatewayTestBadRequest)
 		}
-		savedPrimary, hasSavedPrimary = savedSet.PrimaryConfiguredURL()
 	}
 
 	cleared := probeClearedURLs{
@@ -1101,7 +1095,7 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			}
 			if listRaw != "" {
 				if u, ok := g.validateProbeURL(listRaw); ok {
-					if saved == nil || len(transientKey) > 0 || probeSavedURLAllowed(upstreamProvider, u.String(), savedPrimary, hasSavedPrimary) {
+					if saved == nil || len(transientKey) > 0 || probeSavedURLAllowed(upstreamProvider, u.String(), savedSet) {
 						listCtx, listCancel := context.WithTimeout(ctx, 5*time.Second)
 						if models, err := probePlugin.ListModels(listCtx, modelgateway.Upstream{
 							TenantID:         req.TenantID,
@@ -1140,7 +1134,7 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 				Model:      model,
 			}
 		}
-		if saved != nil && len(transientKey) == 0 && !probeSavedURLAllowed(upstreamProvider, u.String(), savedPrimary, hasSavedPrimary) {
+		if saved != nil && len(transientKey) == 0 && !probeSavedURLAllowed(upstreamProvider, u.String(), savedSet) {
 			return ProtocolProbeItem{
 				Protocol:   string(proto),
 				BaseURL:    rawBase,

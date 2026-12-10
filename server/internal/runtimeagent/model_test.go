@@ -279,6 +279,8 @@ func TestModelProxyPreservesMCPQuerySemicolonsAndEscapedPaths(t *testing.T) {
 	}{
 		{name: "header", target: "/m/gemini/v1beta/models/gemini-2.5-pro:generateContent?alt=sse", googHdr: ph, wantQuery: "alt=sse"},
 		{name: "query", target: "/m/gemini/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse;key=" + ph, wantQuery: "alt=sse"},
+		{name: "passthrough_semicolons", target: "/p/prov_1/v1/chat/completions?q=a;b&c=1", googHdr: ph, wantQuery: "q=a;b&c=1"},
+		{name: "strip_keeps_semicolon", target: "/p/prov_1/v1/chat/completions?key=" + ph + ";q=a;b", wantQuery: "q=a;b"},
 	} {
 		greq, err := http.NewRequest(http.MethodPost, a.ModelBaseURL()+tc.target, strings.NewReader(`{}`))
 		if err != nil {

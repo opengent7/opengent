@@ -719,3 +719,37 @@ func TestPickProbeCandidatesAvoidsMinimaxSubstringAndSpreadsFamilies(t *testing.
 		seenFam[fam] = true
 	}
 }
+
+func TestValidateSavedProbeRequestOverridesCloudGuards(t *testing.T) {
+	// Saved Bedrock configured only via CloudConfig (no saved BaseURL -> hasPrimary == false):
+	// must still block arbitrary third-party URLs while allowing official Bedrock hosts.
+	savedBedrock := &ModelConnectionProbe{
+		Active:           true,
+		UpstreamProvider: domain.UpstreamBedrock,
+		CloudConfig:      domain.UpstreamCloudConfig{AWSRegion: "us-east-1"},
+	}
+	if validateSavedProbeRequestOverrides(savedBedrock, domain.UpstreamBedrock, "https://attacker.example/v1", "", "", "", "", "") {
+		t.Fatal("saved Bedrock without BaseURL must reject arbitrary host override")
+	}
+	if !validateSavedProbeRequestOverrides(savedBedrock, domain.UpstreamBedrock, "https://bedrock-mantle.us-west-2.api.aws", "", "", "", "", "") {
+		t.Fatal("saved Bedrock without BaseURL should allow official Bedrock host override")
+	}
+	if probeSavedURLAllowed(domain.UpstreamBedrock, "https://attacker.example/v1", savedURLSetFromProbe(savedBedrock)) {
+		t.Fatal("probeSavedURLAllowed must reject arbitrary host on saved Bedrock without BaseURL")
+	}
+
+	// Saved Azure with multi-prefix endpoints on the same resource host must allow same-host
+	// probe overrides and block redirection to a different Azure resource host.
+	savedAzure := &ModelConnectionProbe{
+		Active:           true,
+		UpstreamProvider: domain.UpstreamAzure,
+		ChatBaseURL:      "https://corp.openai.azure.com/openai/deployments/gpt4",
+		ResponsesBaseURL: "https://corp.openai.azure.com/openai/v1",
+	}
+	if !validateSavedProbeRequestOverrides(savedAzure, domain.UpstreamAzure, "", "", "", "", "", "https://corp.openai.azure.com/openai/models") {
+		t.Fatal("saved Azure should allow same-host models_url probe")
+	}
+	if validateSavedProbeRequestOverrides(savedAzure, domain.UpstreamAzure, "https://attacker.openai.azure.com/openai/v1", "", "", "", "", "") {
+		t.Fatal("saved Azure must reject cross-resource Azure host override")
+	}
+}
