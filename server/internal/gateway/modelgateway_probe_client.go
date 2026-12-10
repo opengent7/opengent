@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -19,22 +23,52 @@ import (
 
 var ErrModelGatewayUnavailable = errors.New("model gateway unavailable")
 
+const (
+	maxGatewayInstancePeerCache = 1024
+	maxGatewayPeerResolveIPs    = 16
+	maxGatewayVIPConflictRetry  = 4
+)
+
 type ConnectionTestClient struct {
-	base string
-	http *http.Client
+	addr            string
+	host            string
+	port            string
+	base            string
+	http            *http.Client
+	noKeepAliveHTTP *http.Client
+	instancePeers   sync.Map // gatewayInstanceID -> resolved host:port
+	peerCount       atomic.Int32
+	lookupIPAddr    func(ctx context.Context, host string) ([]net.IPAddr, error)
+	resolvePeersFn  func(ctx context.Context) []string
 }
 
 const connectionTestClientTimeout = DefaultConnectionTestTimeout + 5*time.Second
 
 func NewConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *pki.CA) *ConnectionTestClient {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+		port = "443"
+	}
+	tlsServerName := serverName
+	if tlsServerName == "" && host != "" && net.ParseIP(host) == nil {
+		tlsServerName = host
+	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	tr.TLSClientConfig = &tls.Config{
-		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: ca.Pool(), ServerName: serverName,
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: ca.Pool(), ServerName: tlsServerName,
 	}
+	noKeepTr := tr.Clone()
+	noKeepTr.DisableKeepAlives = true
 	return &ConnectionTestClient{
-		base: "https://" + addr,
-		http: &http.Client{Transport: tr},
+		addr:            addr,
+		host:            host,
+		port:            port,
+		base:            "https://" + addr,
+		http:            &http.Client{Transport: tr},
+		noKeepAliveHTTP: &http.Client{Transport: noKeepTr},
+		lookupIPAddr:    net.DefaultResolver.LookupIPAddr,
 	}
 }
 
@@ -158,18 +192,140 @@ func (c *ConnectionTestClient) InspectProviderPlugin(ctx context.Context, req Pr
 
 func (c *ConnectionTestClient) StartProviderPluginOAuth(ctx context.Context, req ProviderPluginOAuthStartRequest) (magpieplugin.OAuthStartResult, error) {
 	var out magpieplugin.OAuthStartResult
-	if err := c.postJSON(ctx, ProviderPluginOAuthStartPath, req, 256<<10, providerPluginRPCTimeout+5*time.Second, &out); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, providerPluginRPCTimeout+5*time.Second)
+	defer cancel()
+	remoteAddr, err := c.postJSONTarget(ctx, c.http, c.base, "", ProviderPluginOAuthStartPath, req, 256<<10, &out)
+	if err != nil {
 		return magpieplugin.OAuthStartResult{}, err
+	}
+	if out.OK && out.GatewayInstanceID != "" && remoteAddr != "" {
+		c.rememberInstancePeer(out.GatewayInstanceID, remoteAddr)
 	}
 	return out, nil
 }
 
 func (c *ConnectionTestClient) FinishProviderPluginOAuth(ctx context.Context, req ProviderPluginOAuthFinishRequest) (magpieplugin.AuthCallbackResult, error) {
 	var out magpieplugin.AuthCallbackResult
-	if err := c.postJSON(ctx, ProviderPluginOAuthFinishPath, req, 256<<10, providerPluginRPCTimeout+5*time.Second, &out); err != nil {
-		return magpieplugin.AuthCallbackResult{}, err
+	timeout := providerPluginRPCTimeout + 5*time.Second
+	if req.ExpectedGatewayInstanceID == "" {
+		if err := c.postJSON(ctx, ProviderPluginOAuthFinishPath, req, 256<<10, timeout, &out); err != nil {
+			return magpieplugin.AuthCallbackResult{}, err
+		}
+		return out, nil
 	}
-	return out, nil
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	tried := map[string]bool{}
+	var lastErr error
+	// 1. Try cached peer IP for this gateway instance first (O(1) single-hop fast path).
+	if rawPeer, ok := c.instancePeers.Load(req.ExpectedGatewayInstanceID); ok {
+		if peerAddr, ok := rawPeer.(string); ok && peerAddr != "" {
+			tried[peerAddr] = true
+			_, err := c.postJSONTarget(ctx, c.http, "https://"+peerAddr, c.addr, ProviderPluginOAuthFinishPath, req, 256<<10, &out)
+			if err == nil {
+				return out, nil
+			}
+			lastErr = err
+			c.instancePeers.Delete(req.ExpectedGatewayInstanceID)
+		}
+	}
+
+	// 2. Resolve all DNS A/AAAA peers for headless multi-replica Services and fan out on 409/error.
+	peers := c.resolvePeerAddrs(ctx)
+	for _, peerAddr := range peers {
+		if tried[peerAddr] {
+			continue
+		}
+		tried[peerAddr] = true
+		_, err := c.postJSONTarget(ctx, c.http, "https://"+peerAddr, c.addr, ProviderPluginOAuthFinishPath, req, 256<<10, &out)
+		if err == nil {
+			c.rememberInstancePeer(req.ExpectedGatewayInstanceID, peerAddr)
+			return out, nil
+		}
+		lastErr = err
+	}
+
+	// 3. Single-VIP fallback (e.g. Kubernetes ClusterIP): retry fresh TCP connections without keep-alive.
+	if len(peers) <= 1 && (lastErr == nil || errors.Is(lastErr, ErrGatewayInstanceConflict)) {
+		client := c.noKeepAliveHTTP
+		if client == nil {
+			client = c.http
+		}
+		for range maxGatewayVIPConflictRetry {
+			if ctx.Err() != nil {
+				break
+			}
+			remoteAddr, err := c.postJSONTarget(ctx, client, c.base, "", ProviderPluginOAuthFinishPath, req, 256<<10, &out)
+			if err == nil {
+				if remoteAddr != "" {
+					c.rememberInstancePeer(req.ExpectedGatewayInstanceID, remoteAddr)
+				}
+				return out, nil
+			}
+			lastErr = err
+			if !errors.Is(err, ErrGatewayInstanceConflict) {
+				break
+			}
+		}
+	}
+	if lastErr == nil {
+		lastErr = ErrGatewayInstanceConflict
+	}
+	return magpieplugin.AuthCallbackResult{}, lastErr
+}
+
+func (c *ConnectionTestClient) rememberInstancePeer(instanceID, peerAddr string) {
+	if instanceID == "" || peerAddr == "" {
+		return
+	}
+	if _, existed := c.instancePeers.Load(instanceID); !existed {
+		if c.peerCount.Add(1) > maxGatewayInstancePeerCache {
+			c.instancePeers.Range(func(k, _ any) bool {
+				c.instancePeers.Delete(k)
+				return true
+			})
+			c.peerCount.Store(1)
+		}
+	}
+	c.instancePeers.Store(instanceID, peerAddr)
+}
+
+func (c *ConnectionTestClient) resolvePeerAddrs(ctx context.Context) []string {
+	if c.resolvePeersFn != nil {
+		return c.resolvePeersFn(ctx)
+	}
+	if c.host == "" {
+		return nil
+	}
+	if ip := net.ParseIP(c.host); ip != nil {
+		return []string{net.JoinHostPort(ip.String(), c.port)}
+	}
+	lookup := c.lookupIPAddr
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupIPAddr
+	}
+	ips, err := lookup(ctx, c.host)
+	if err != nil || len(ips) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(ips), maxGatewayPeerResolveIPs))
+	seen := make(map[string]bool, len(ips))
+	for _, ipa := range ips {
+		if ipa.IP == nil {
+			continue
+		}
+		hp := net.JoinHostPort(ipa.IP.String(), c.port)
+		if seen[hp] {
+			continue
+		}
+		seen[hp] = true
+		out = append(out, hp)
+		if len(out) >= maxGatewayPeerResolveIPs {
+			break
+		}
+	}
+	return out
 }
 
 func (c *ConnectionTestClient) ProviderPluginAPIKey(ctx context.Context, req ProviderPluginAPIKeyRequest) (magpieplugin.AuthCallbackResult, error) {
@@ -191,37 +347,53 @@ func (c *ConnectionTestClient) post(ctx context.Context, path string, in Managem
 func (c *ConnectionTestClient) postJSON(ctx context.Context, path string, in any, limit int64, timeout time.Duration, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	_, err := c.postJSONTarget(ctx, c.http, c.base, "", path, in, limit, out)
+	return err
+}
+
+func (c *ConnectionTestClient) postJSONTarget(ctx context.Context, client *http.Client, baseURL, hostHeader, path string, in any, limit int64, out any) (string, error) {
 	body, err := json.Marshal(in)
 	defer clear(body)
 	if err != nil {
-		return fmt.Errorf("encode gateway internal request: %w", err)
+		return "", fmt.Errorf("encode gateway internal request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(body))
+	var remoteAddr string
+	traceCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			if info.Conn != nil && info.Conn.RemoteAddr() != nil {
+				remoteAddr = info.Conn.RemoteAddr().String()
+			}
+		},
+	})
+	req, err := http.NewRequestWithContext(traceCtx, http.MethodPost, baseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("create gateway internal request: %w", err)
+		return "", fmt.Errorf("create gateway internal request: %w", err)
+	}
+	if hostHeader != "" {
+		req.Host = hostHeader
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrModelGatewayUnavailable, err)
+		return remoteAddr, fmt.Errorf("%w: %w", ErrModelGatewayUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return fmt.Errorf("%w: read response: %w", ErrModelGatewayUnavailable, err)
+		return remoteAddr, fmt.Errorf("%w: read response: %w", ErrModelGatewayUnavailable, err)
 	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound && strings.TrimSpace(string(raw)) == connectionNotFoundBody:
-		return ErrModelConnectionNotFound
+		return remoteAddr, ErrModelConnectionNotFound
 	case resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(raw)) == routeRevisionConflictBody:
-		return ErrRouteRevisionConflict
+		return remoteAddr, ErrRouteRevisionConflict
 	case resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(raw)) == gatewayInstanceConflictBody:
-		return ErrGatewayInstanceConflict
+		return remoteAddr, ErrGatewayInstanceConflict
 	case resp.StatusCode != http.StatusOK:
-		return fmt.Errorf("%w: gateway status %d", ErrModelGatewayUnavailable, resp.StatusCode)
+		return remoteAddr, fmt.Errorf("%w: gateway status %d", ErrModelGatewayUnavailable, resp.StatusCode)
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("%w: decode response: %w", ErrModelGatewayUnavailable, err)
+		return remoteAddr, fmt.Errorf("%w: decode response: %w", ErrModelGatewayUnavailable, err)
 	}
-	return nil
+	return remoteAddr, nil
 }

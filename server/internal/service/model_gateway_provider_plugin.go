@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -511,6 +514,91 @@ type StartProviderPluginOAuthInput struct {
 	Inputs      map[string]string
 }
 
+const (
+	pluginOAuthRouteHKDFLabel     = "opengent-plugin-oauth-route-v1"
+	pluginOAuthSessionTokenPrefix = "ogps2."
+	pluginOAuthSessionTokenTTL    = 15 * time.Minute
+)
+
+type pluginOAuthRouteClaims struct {
+	TenantID          string `json:"t"`
+	PluginID          string `json:"p"`
+	GatewayInstanceID string `json:"g"`
+	SessionID         string `json:"s"`
+	ExpiresAt         int64  `json:"e"`
+}
+
+// wrapPluginOAuthSession binds a Gateway replica's opaque instance ID into an
+// HMAC-authenticated opaque session token so multi-replica Control Plane &
+// Gateway deployments route FinishOAuth back to the owning replica without
+// exposing any pod IP or internal hostname to browser clients.
+func wrapPluginOAuthSession(box *secret.Box, tenantID, pluginID, gatewayInstanceID, rawSessionID string, now time.Time) string {
+	if box == nil || !box.Configured() || gatewayInstanceID == "" || rawSessionID == "" {
+		return rawSessionID
+	}
+	key, err := box.DeriveKey(pluginOAuthRouteHKDFLabel)
+	if err != nil {
+		return rawSessionID
+	}
+	defer clear(key)
+	raw, err := json.Marshal(pluginOAuthRouteClaims{
+		TenantID:          tenantID,
+		PluginID:          pluginID,
+		GatewayInstanceID: gatewayInstanceID,
+		SessionID:         rawSessionID,
+		ExpiresAt:         now.UTC().Add(pluginOAuthSessionTokenTTL).Unix(),
+	})
+	if err != nil {
+		return rawSessionID
+	}
+	payloadB64 := base64.RawURLEncoding.EncodeToString(raw)
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(payloadB64))
+	sigB64 := base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16])
+	return pluginOAuthSessionTokenPrefix + payloadB64 + "." + sigB64
+}
+
+func unwrapPluginOAuthSession(box *secret.Box, tenantID, pluginID, token string, now time.Time) (rawSessionID, expectedGatewayInstanceID string, err error) {
+	token = strings.TrimSpace(token)
+	if !strings.HasPrefix(token, pluginOAuthSessionTokenPrefix) {
+		return token, "", nil
+	}
+	if box == nil || !box.Configured() {
+		return "", "", errors.New("oauth session verification key unavailable")
+	}
+	rest := strings.TrimPrefix(token, pluginOAuthSessionTokenPrefix)
+	payloadB64, sigB64, ok := strings.Cut(rest, ".")
+	if !ok || payloadB64 == "" || sigB64 == "" || strings.Contains(sigB64, ".") {
+		return "", "", errors.New("malformed oauth session token")
+	}
+	key, err := box.DeriveKey(pluginOAuthRouteHKDFLabel)
+	if err != nil {
+		return "", "", err
+	}
+	defer clear(key)
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(payloadB64))
+	wantSigB64 := base64.RawURLEncoding.EncodeToString(mac.Sum(nil)[:16])
+	if !hmac.Equal([]byte(sigB64), []byte(wantSigB64)) {
+		return "", "", errors.New("invalid oauth session signature")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	if err != nil {
+		return "", "", errors.New("malformed oauth session payload")
+	}
+	var claims pluginOAuthRouteClaims
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		return "", "", errors.New("invalid oauth session payload")
+	}
+	if claims.TenantID != tenantID || claims.PluginID != pluginID || claims.SessionID == "" {
+		return "", "", errors.New("oauth session scope mismatch")
+	}
+	if claims.ExpiresAt < now.UTC().Unix() {
+		return "", "", errors.New("oauth session expired")
+	}
+	return claims.SessionID, claims.GatewayInstanceID, nil
+}
+
 func (s *ModelGatewayProviderPluginService) StartOAuth(ctx context.Context, id string, in StartProviderPluginOAuthInput) (magpieplugin.OAuthStartResult, error) {
 	var cur domain.MagpieProviderPlugin
 	var tenantID string
@@ -556,6 +644,10 @@ func (s *ModelGatewayProviderPluginService) StartOAuth(ctx context.Context, id s
 			WithDetails(map[string]any{"reason": "plugin_oauth_failed"})
 	}
 	res.URL = safeHTTPSWebsite(res.URL)
+	if res.SessionID != "" && res.GatewayInstanceID != "" {
+		res.SessionID = wrapPluginOAuthSession(s.box, tenantID, id, res.GatewayInstanceID, res.SessionID, time.Now().UTC())
+	}
+	res.GatewayInstanceID = ""
 	return res, nil
 }
 
@@ -601,12 +693,22 @@ func (s *ModelGatewayProviderPluginService) FinishOAuth(ctx context.Context, id 
 	if s.runtime == nil {
 		return nil, errs.New(errs.CodeUnavailable, "model gateway plugin runtime is not connected")
 	}
+	rawSessionID, expectedGwID, err := unwrapPluginOAuthSession(s.box, tenantID, id, in.SessionID, time.Now().UTC())
+	if err != nil {
+		return nil, errs.New(errs.CodeInvalidState, "invalid or expired oauth session; restart oauth authorization").
+			WithDetails(map[string]any{"reason": "plugin_oauth_failed"})
+	}
 	cb, err := s.runtime.FinishProviderPluginOAuth(ctx, gateway.ProviderPluginOAuthFinishRequest{
-		TenantID:  tenantID,
-		Spec:      cur.Spec,
-		SessionID: in.SessionID,
-		Code:      in.Code,
+		TenantID:                  tenantID,
+		Spec:                      cur.Spec,
+		SessionID:                 rawSessionID,
+		ExpectedGatewayInstanceID: expectedGwID,
+		Code:                      in.Code,
 	})
+	if errors.Is(err, gateway.ErrGatewayInstanceConflict) {
+		return nil, errs.New(errs.CodeInvalidState, "the gateway replica holding this oauth session is no longer reachable; restart oauth authorization").
+			WithDetails(map[string]any{"reason": "plugin_oauth_failed"})
+	}
 	if err != nil {
 		return nil, gatewayCallError(err)
 	}

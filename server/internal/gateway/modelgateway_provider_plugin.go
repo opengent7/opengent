@@ -60,10 +60,11 @@ type ProviderPluginOAuthStartRequest struct {
 }
 
 type ProviderPluginOAuthFinishRequest struct {
-	TenantID  string `json:"tenant_id"`
-	Spec      string `json:"spec"`
-	SessionID string `json:"session_id"`
-	Code      string `json:"code,omitempty"`
+	TenantID                  string `json:"tenant_id"`
+	Spec                      string `json:"spec"`
+	SessionID                 string `json:"session_id"`
+	ExpectedGatewayInstanceID string `json:"expected_gateway_instance_id,omitempty"`
+	Code                      string `json:"code,omitempty"`
 }
 
 type ProviderPluginAPIKeyRequest struct {
@@ -180,27 +181,59 @@ func (p *CredentialProxy) serveProviderPluginOAuthStart(w http.ResponseWriter, r
 		if res.Error != "" {
 			res.Error = scrubPluginErr(res.Error)
 		}
+		if res.OK {
+			res.GatewayInstanceID = p.ModelGateway.instanceID()
+		}
 		return res, http.StatusOK
 	})
 }
 
 func (p *CredentialProxy) serveProviderPluginOAuthFinish(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
-	p.serveProviderPluginOp(w, r, leaf, func(ctx context.Context, mgr *magpieplugin.Manager) (any, int) {
-		var req ProviderPluginOAuthFinishRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || req.SessionID == "" || req.TenantID == "" {
-			return magpieplugin.AuthCallbackResult{OK: false, Error: "tenant_id and session_id are required"}, http.StatusBadRequest
-		}
-		ctx, cancel := context.WithTimeout(ctx, providerPluginRPCTimeout)
-		defer cancel()
-		res, err := mgr.FinishOAuth(ctx, req.TenantID, req.Spec, req.SessionID, req.Code)
-		if err != nil {
-			return magpieplugin.AuthCallbackResult{OK: false, Error: scrubPluginErr(err.Error())}, http.StatusOK
-		}
-		if res.Error != "" {
-			res.Error = scrubPluginErr(res.Error)
-		}
-		return res, http.StatusOK
-	})
+	g := p.ModelGateway
+	if g == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !isControlPlane(leaf) {
+		http.Error(w, "control plane certificate required", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if g.MagpiePlugins == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "magpie provider plugin runtime is not configured on gateway"})
+		return
+	}
+	var req ProviderPluginOAuthFinishRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || req.SessionID == "" || req.TenantID == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(magpieplugin.AuthCallbackResult{OK: false, Error: "tenant_id and session_id are required"})
+		return
+	}
+	// Multi-replica OAuth sticky fence: fail fast with 409 before touching local oauthRefs.
+	if req.ExpectedGatewayInstanceID != "" && req.ExpectedGatewayInstanceID != g.instanceID() {
+		http.Error(w, gatewayInstanceConflictBody, http.StatusConflict)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), providerPluginRPCTimeout)
+	defer cancel()
+	res, err := g.MagpiePlugins.FinishOAuth(ctx, req.TenantID, req.Spec, req.SessionID, req.Code)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(magpieplugin.AuthCallbackResult{OK: false, Error: scrubPluginErr(err.Error())})
+		return
+	}
+	if res.Error != "" {
+		res.Error = scrubPluginErr(res.Error)
+	}
+	_ = json.NewEncoder(w).Encode(res)
 }
 
 func (p *CredentialProxy) serveProviderPluginAPIKey(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {

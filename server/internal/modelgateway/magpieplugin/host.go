@@ -70,13 +70,14 @@ type InspectResult struct {
 }
 
 type OAuthStartResult struct {
-	OK           bool   `json:"ok"`
-	SessionID    string `json:"session_id,omitempty"`
-	URL          string `json:"url,omitempty"`
-	Instructions string `json:"instructions,omitempty"`
-	Method       string `json:"method,omitempty"`
-	DeviceCode   string `json:"device_code,omitempty"`
-	Error        string `json:"error,omitempty"`
+	OK                bool   `json:"ok"`
+	SessionID         string `json:"session_id,omitempty"`
+	GatewayInstanceID string `json:"gateway_instance_id,omitempty"`
+	URL               string `json:"url,omitempty"`
+	Instructions      string `json:"instructions,omitempty"`
+	Method            string `json:"method,omitempty"`
+	DeviceCode        string `json:"device_code,omitempty"`
+	Error             string `json:"error,omitempty"`
 }
 
 type AuthCallbackResult struct {
