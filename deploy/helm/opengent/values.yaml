@@ -208,6 +208,18 @@ imageBuild:
   trivyDBRepository: null
   trivyJavaDBRepository: null
 
+# 实例 Runtime 版本启动引导与镜像清单读取（D-131）。
+runtime:
+  # 固定 digest 的 Runtime 镜像引用（repo@sha256:<64 位十六进制>）；非空时控制面启动会幂等登记该版本。
+  # 随每次发布同步更新为对应版本的多架构镜像摘要；纯离线环境可置空或配合 bootstrapManifestFile 使用。
+  bootstrapImageRef: "registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:b4f9e9c36bbf8874a9d296c5ab73be3253de9baeefe1898f87f9eb4420548779"
+  # 可选：离线部署指向容器内 /opt/opengent/runtime.json 副本路径（须同时配置 bootstrapImageRef）。
+  bootstrapManifestFile: ""
+  # 允许控制面经 HTTPS 读取私网地址 OCI Labels 的私有仓库 host[:port] 列表（默认拒绝私网地址）。
+  privateRegistries: []
+  # 允许控制面经明文 HTTP 读取 OCI Labels 的仓库 host[:port] 列表（仅限内网/本地仓库）。
+  insecureRegistries: []
+
 # S3 兼容对象存储（快照与桌面端更新源）；可指向外部 S3 或启用自带 Silo（AGPL-3.0 独立运行）。
 objectstore:
   endpoint: ""

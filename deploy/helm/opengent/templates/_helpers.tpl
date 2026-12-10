@@ -255,3 +255,32 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ printf "http://%s-registry:5000" (include "opengent.fullname" .) | quote }}
 {{- end }}
 {{- end }}
+
+{{/* 控制面的 Runtime 启动引导与镜像自描述清单读取配置（D-131）。 */}}
+{{- define "opengent.runtimeEnv" -}}
+{{- $rt := .Values.runtime | default dict }}
+{{- $ref := trim (default "" $rt.bootstrapImageRef) }}
+{{- $manifest := trim (default "" $rt.bootstrapManifestFile) }}
+{{- if and $ref (not (regexMatch "^[^@\\s]+@sha256:[0-9a-f]{64}$" $ref)) }}
+{{- fail "runtime.bootstrapImageRef must be pinned by digest (repo@sha256:<64 hex>)" }}
+{{- end }}
+{{- if and $manifest (not $ref) }}
+{{- fail "runtime.bootstrapManifestFile requires runtime.bootstrapImageRef" }}
+{{- end }}
+{{- if $ref }}
+- name: OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF
+  value: {{ $ref | quote }}
+{{- end }}
+{{- if $manifest }}
+- name: OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE
+  value: {{ $manifest | quote }}
+{{- end }}
+{{- with $rt.privateRegistries }}
+- name: OPENGENT_RUNTIME__PRIVATE_REGISTRIES
+  value: {{ join "," . | quote }}
+{{- end }}
+{{- with $rt.insecureRegistries }}
+- name: OPENGENT_RUNTIME__INSECURE_REGISTRIES
+  value: {{ join "," . | quote }}
+{{- end }}
+{{- end }}

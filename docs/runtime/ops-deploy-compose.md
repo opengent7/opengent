@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-12-03（基线提交 13de2009；自带 PostgreSQL 默认升级为 `postgres:18-alpine` 与 `/var/lib/postgresql` 卷布局，D-119；补充生产模式 `OPENGENT_DATABASE__APP_ROLE`、自定义镜像构建机沙箱开关与 `rollout environment-id` 运维边界）。此前 2026-11-27（D-115：没有容量时先等待 `lifecycle.schedule_timeout`；Docker 节点扣除非 OpenGent 容器的资源上限）。此前 2026-11-19（Admin Web 构建镜像与端到端检查改用 Node.js 26）。此前 2026-11-17（链接到生成的配置参考 `server/internal/config/REFERENCE.md`）。此前 2026-11-06（`GO_BINARIES=go-prebuilt` 与 `make image-binaries`；同日 `E2E_IMAGE_BUILDS=pool`：资源池中的独立构建机 + SSH 主机上的实例；保留环境时 SSH 反向转发不随脚本退出关闭）。此前 2026-10-29（新增"对外部署：端口、域名与反向代理"）。此前 2026-10-26（`E2E_IMAGE_BUILDS`：本机 Docker 机器兼作构建机，平台内置仓库用回环地址，Docker 节点不需要 insecure-registries）。此前 2026-10-25（Agent 制品的部署 / 节点配置 `OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL`、`OPENGENT_AGENTS__NPM_TARBALL_HOSTS`、`OPENGENT_NODE_AGENT_PACKAGE_REVERIFY`，确认事项 263、264、266）。此前同日（容器型主机的安装参数 `--allow-container-host` 与探测；`make runtime-image-multiarch` 多架构 Runtime 镜像；`E2E_NODE_EXTERNAL` 与 `E2E_K8S_PLATFORM_HOST` 时本地镜像仓库也发布在平台地址上）。此前同日（打包桌面端用例 `member-desktop-gateway.spec.ts`：`E2E_DESKTOP_APP`，平台模式 + 模型网关，Linux 经 `gio open` 交回 `opengent://` 回调）。此前同日（Agent 制品的节点缓存卷 `OPENGENT_AGENT_PACKAGE_VOLUME`；同日`OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS`：平台自带的 Sub2API 不能用于租户连接的专属后端级别）。此前 2026-10-24（E2E_MODEL_GATEWAY：用例在模型选择器中按 Provider 实例显式选择 Agent，`/m/` 增加经协议转换的另一个 Agent 的回合，账本分别检查 `protocol_path`（路径类别）与 `client_protocol`；e2e 清理不再删除开始时已存在的 `opengent-egress-out` 与非本项目的策略卷，nftables 表的去留写明原因。同日 Docker 目标真实 Runtime 的注册服务也发布在默认网桥网关上，`OPENGENT_ENROLL_BIND`；Node Agent 作用域标签 `OPENGENT_NODE_SCOPE`，e2e 结束时默认按标签清理实例、出站代理、策略卷与 nftables 表（`E2E_KEEP_INSTANCES=1` 保留）；OrbStack 上 `kubectl exec` 需去掉代理环境变量。同日 `E2E_MODEL_GATEWAY` 在 Docker 目标上可用：凭据代换端点发布在默认网桥网关上，`OPENGENT_CREDENTIAL_BIND`；`make runtime-image` 的 `RUNTIME_BUILD_ARGS` 与本机代理）。此前 2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
+> 最后核对：2026-12-10（补齐 Compose `OPENGENT_RUNTIME__*` 启动引导透传、OrbStack 原生 containerd 多架构构建支持及 `UPDATE_BOOTSTRAP=1` / `REGISTER=1` 推送后自动回填与登记，D-131）。此前 2026-12-03（基线提交 13de2009；自带 PostgreSQL 默认升级为 `postgres:18-alpine` 与 `/var/lib/postgresql` 卷布局，D-119；补充生产模式 `OPENGENT_DATABASE__APP_ROLE`、自定义镜像构建机沙箱开关与 `rollout environment-id` 运维边界）。此前 2026-11-27（D-115：没有容量时先等待 `lifecycle.schedule_timeout`；Docker 节点扣除非 OpenGent 容器的资源上限）。此前 2026-11-19（Admin Web 构建镜像与端到端检查改用 Node.js 26）。此前 2026-11-17（链接到生成的配置参考 `server/internal/config/REFERENCE.md`）。此前 2026-11-06（`GO_BINARIES=go-prebuilt` 与 `make image-binaries`；同日 `E2E_IMAGE_BUILDS=pool`：资源池中的独立构建机 + SSH 主机上的实例；保留环境时 SSH 反向转发不随脚本退出关闭）。此前 2026-10-29（新增"对外部署：端口、域名与反向代理"）。此前 2026-10-26（`E2E_IMAGE_BUILDS`：本机 Docker 机器兼作构建机，平台内置仓库用回环地址，Docker 节点不需要 insecure-registries）。此前 2026-10-25（Agent 制品的部署 / 节点配置 `OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL`、`OPENGENT_AGENTS__NPM_TARBALL_HOSTS`、`OPENGENT_NODE_AGENT_PACKAGE_REVERIFY`，确认事项 263、264、266）。此前同日（容器型主机的安装参数 `--allow-container-host` 与探测；`make runtime-image-multiarch` 多架构 Runtime 镜像；`E2E_NODE_EXTERNAL` 与 `E2E_K8S_PLATFORM_HOST` 时本地镜像仓库也发布在平台地址上）。此前同日（打包桌面端用例 `member-desktop-gateway.spec.ts`：`E2E_DESKTOP_APP`，平台模式 + 模型网关，Linux 经 `gio open` 交回 `opengent://` 回调）。此前同日（Agent 制品的节点缓存卷 `OPENGENT_AGENT_PACKAGE_VOLUME`；同日`OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS`：平台自带的 Sub2API 不能用于租户连接的专属后端级别）。此前 2026-10-24（E2E_MODEL_GATEWAY：用例在模型选择器中按 Provider 实例显式选择 Agent，`/m/` 增加经协议转换的另一个 Agent 的回合，账本分别检查 `protocol_path`（路径类别）与 `client_protocol`；e2e 清理不再删除开始时已存在的 `opengent-egress-out` 与非本项目的策略卷，nftables 表的去留写明原因。同日 Docker 目标真实 Runtime 的注册服务也发布在默认网桥网关上，`OPENGENT_ENROLL_BIND`；Node Agent 作用域标签 `OPENGENT_NODE_SCOPE`，e2e 结束时默认按标签清理实例、出站代理、策略卷与 nftables 表（`E2E_KEEP_INSTANCES=1` 保留）；OrbStack 上 `kubectl exec` 需去掉代理环境变量。同日 `E2E_MODEL_GATEWAY` 在 Docker 目标上可用：凭据代换端点发布在默认网桥网关上，`OPENGENT_CREDENTIAL_BIND`；`make runtime-image` 的 `RUNTIME_BUILD_ARGS` 与本机代理）。此前 2026-10-23（平台内置镜像仓库：profile `images` 的 `image-registry`、`OPENGENT_REGISTRY_*`，自定义镜像 CI2；同日公网中继：连接器 `OPENGENT_RELAY__*` 与控制面 `OPENGENT_RELAY_ENTRY_*`，D-080）。此前 2026-10-22（可选的 Sub2API：profile `sub2api` 与真实冒烟；同日M6 L：模型网关配置项与 E2E_MODEL_GATEWAY 真实模型验收）
 > 关联代码：deploy/compose/、deploy/docker/Dockerfile、scripts/build-image-binaries.sh、deploy/scripts/install-node.sh、scripts/build-runtime-multiarch.sh、server/internal/provider/docker/docker.go、server/internal/registry/、server/internal/service/registry.go、deploy/helm/opengent-operator/、deploy/docker/Dockerfile、deploy/e2e/、.dockerignore、Makefile、runtime/Dockerfile、scripts/e2e-m1a.sh、server/cmd/ogctl/、admin-web/e2e-live/、deploy/helm/opengent/files/sub2api-init-db.sh、server/internal/modelgateway/connector/sub2api/smoke_integration_test.go、server/internal/config/relay.go
 
 全部配置项、对应的环境变量与默认值见 [`server/internal/config/REFERENCE.md`](../../server/internal/config/REFERENCE.md)（由代码生成）；本文只说明部署相关的取值。
@@ -89,23 +89,26 @@ make runtime-image RUNTIME_IMAGE=opengent/runtime:<标签> \
 `make runtime-image` 一次只构建一种架构（`RUNTIME_ARCH`，默认本机 Docker 的架构）。同一平台既有 amd64 又有 arm64 机器时，Runtime 版本必须登记多架构 index 的 digest，否则其中一种机器会拉到另一种架构的镜像。`make runtime-image-multiarch` 用 buildx 一次构建 `linux/amd64` 与 `linux/arm64`（`RUNTIME_PLATFORMS`），og-init 与 runtime-agent 按架构交叉编译到 `runtime/.build/linux-<arch>/`。前提：
 
 - 两种架构的 T3 归档都是当前 t3code 提交的（`make t3-fetch`）；缺少或混有其他提交的归档时拒绝构建，不会退回 npm 上的上游 t3。
-- buildx builder 使用 `docker-container` 驱动（默认的 `docker` 驱动不能输出多架构 index），用 `RUNTIME_BUILDER` 指定；另一种架构由 QEMU / Rosetta 模拟，耗时明显长于本机架构。
+- buildx builder 使用 `docker-container` 驱动，或启用了 containerd 镜像存储（`io.containerd.snapshotter.v1`，如 OrbStack 默认驱动，无需额外创建 builder）；经典 `docker` 驱动无法输出多架构 index 时需用 `RUNTIME_BUILDER` 指定 `docker-container` builder。另一种架构由 QEMU / Rosetta 模拟，耗时明显长于本机架构。
 
 ```bash
-docker buildx create --name og-multiarch --driver docker-container \
-  --driver-opt env.https_proxy=http://proxy.orb.internal:8305     # OrbStack：builder 拉取基础镜像需要代理时
-make runtime-image-multiarch RUNTIME_BUILDER=og-multiarch DRY_RUN=1   # 只检查前提并打印 buildx 命令
-make runtime-image-multiarch RUNTIME_BUILDER=og-multiarch \
-  RUNTIME_BUILD_ARGS='--build-arg HTTPS_PROXY=http://host.docker.internal:6152'   # 构建两种架构，不推送
-docker login registry.cn-hangzhou.aliyuncs.com                       # 交互输入，不把密码写进文件
-make runtime-image-multiarch RUNTIME_BUILDER=og-multiarch PUSH=1 VERSION=<版本>
-# 输出 registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:<index digest>，用它登记 Runtime 版本
-docker buildx rm og-multiarch
+# 仅在未启用 containerd 镜像存储的 Docker 环境中需要创建 docker-container builder：
+# docker buildx create --name og-multiarch --driver docker-container \
+#   --driver-opt env.https_proxy=http://proxy.orb.internal:8305
+make runtime-image-multiarch VERSION=<版本> DRY_RUN=1                                        # 只检查前提并打印 buildx 命令
+make runtime-image-multiarch VERSION=<版本> \
+  RUNTIME_BUILD_ARGS='--build-arg HTTPS_PROXY=http://host.docker.internal:6152'              # 构建两种架构，不推送
+docker login registry.cn-hangzhou.aliyuncs.com                                               # 交互输入，不把密码写进文件
+make runtime-image-multiarch VERSION=<版本> PUSH=1 UPDATE_BOOTSTRAP=1 REGISTER=1 \
+  RUNTIME_BUILD_ARGS='--build-arg HTTPS_PROXY=http://host.docker.internal:6152'
+# 输出 registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:<index digest>
+# UPDATE_BOOTSTRAP=1 同步回填 deploy/helm/opengent/values.yaml 与 deploy/compose/.env.example；
+# REGISTER=1 推送后立即调用 ogctl platform runtime register --from-image 幂等登记（需设置 OPENGENT_BASE_URL 与 OPENGENT_PLATFORM_TOKEN 或 OGCTL_TOKEN_FILE）。
 ```
 
-默认推送到 `RUNTIME_PUBLISH_IMAGE=registry.cn-hangzhou.aliyuncs.com/opengent/runtime:$(VERSION)`（与平台镜像相同的阿里云命名空间，每个组件一个仓库；仓库不存在时按命名空间的设置自动创建，节点需要匿名拉取时确认仓库为公开），也可以指向自己的仓库。构建关闭 provenance 与 SBOM（阿里云容器镜像服务不接受 OCI attestation manifest），index 中只有两个镜像 manifest。不带 `PUSH=1` 时结果只留在 buildx 缓存中。CI 不构建或发布 Runtime 镜像。
+默认推送到 `RUNTIME_PUBLISH_IMAGE=registry.cn-hangzhou.aliyuncs.com/opengent/runtime:$(VERSION)`（与平台镜像相同的阿里云命名空间，每个组件一个仓库；仓库不存在时按命名空间的设置自动创建，节点需要匿名拉取时确认仓库为公开），也可以指向自己的仓库。构建关闭 provenance 与 SBOM（阿里云容器镜像服务不接受 OCI attestation manifest），index 中只有两个镜像 manifest。不带 `PUSH=1` 时结果只留在 buildx 缓存中。`.github/workflows/images.yml` 的 `runtime` 任务在标签 `v*`、手动触发或改动 Runtime 相关文件时同样会执行多架构构建与推送（并在配置了 `OPENGENT_BASE_URL` / `OPENGENT_PLATFORM_TOKEN` Secrets 时自动登记）。
 
-超级管理员 `POST /runtimes`（`image` 用 `127.0.0.1:5000/opengent/runtime@sha256:…`，Node Agent 在宿主机网络中拉取），再 `:publish` 与 `:set-default`。租户管理员 `POST /model-providers` 配置 Anthropic 兼容（Claude Code）与 OpenAI Responses 兼容（Codex）的供应商，Key 只写不读；修改后需重启实例生效。
+Compose 部署可在 `deploy/compose/.env` 中设置 `OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF=<repo@sha256:…>`（见 `.env.example`），控制面启动时自动读取镜像 OCI Labels 幂等登记该版本（支持瞬时网络故障后台退避重试）；也可在 Admin Web「平台管理 → Runtime 版本 → 添加版本」粘贴镜像摘要或通过 `ogctl platform runtime register --from-image <ref@sha256:…>` 登记（默认验证通过后需人工发布并设为默认，可在「注册与校验策略」切为 `on_verified` 实现验证通过自动发布并设为默认）。使用本机回环仓库（`127.0.0.1:5000`）做 OCI Labels 读取时，按需设置 `OPENGENT_RUNTIME__INSECURE_REGISTRIES=127.0.0.1:5000`。租户管理员 `POST /model-providers` 配置 Anthropic 兼容（Claude Code）与 OpenAI Responses 兼容（Codex）的供应商，Key 只写不读；修改后需重启实例生效。
 
 ## 对象存储（可选）
 
