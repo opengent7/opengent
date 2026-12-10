@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { api } from "~/api/client";
+import { api, ApiError } from "~/api/client";
 import { McpDialog } from "~/features/capabilities/components/McpDialog";
 import { renderWithQueryClient } from "~/test/render";
 
@@ -37,6 +37,28 @@ describe("McpDialog unsaved draft guard", () => {
 
     await user.click(screen.getByRole("button", { name: "取消" }));
     await user.click(await screen.findByRole("button", { name: "放弃修改" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("still allows canceling and discarding after a 409 conflict error on save", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.mcpServers, "createGateway").mockRejectedValue(
+      new ApiError(409, "CONFLICT", "conflict", {}, "req_409"),
+    );
+    const onClose = vi.fn();
+
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
+    await user.type(await screen.findByLabelText("名称"), "qa-mcp");
+    await user.click(screen.getByRole("button", { name: "远程" }));
+    await user.type(screen.getByLabelText("地址"), "https://example.com/mcp");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByText(/req_409/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "关闭" }));
+    expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "放弃修改" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });
