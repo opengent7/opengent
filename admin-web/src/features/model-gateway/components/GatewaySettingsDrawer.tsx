@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { isApiError } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
@@ -149,6 +150,15 @@ export function GatewaySettingsDrawer({
   );
 }
 
+const D129_FIELD_LABEL_KEYS: Record<string, string> = {
+  model_gateway_body_capture: "gatewaySwitches:d129.bodyCapture",
+  model_gateway_pii_audit_records: "gatewaySwitches:d129.piiAuditRecords",
+  model_gateway_upstream_error_echo: "gatewaySwitches:d129.upstreamErrorEcho",
+  model_gateway_policy_system_prompt: "gatewaySwitches:d129.policySystemPrompt",
+  model_gateway_policy_regex: "gatewaySwitches:d129.policyRegex",
+  model_gateway_provider_plugins: "gatewaySwitches:d129.providerPlugins",
+};
+
 export function GatewaySettingsForm({
   tenant,
   policy,
@@ -250,6 +260,16 @@ export function GatewaySettingsForm({
       ? "rounded-lg border border-primary/50 bg-primary/5 p-3.5"
       : "rounded-lg border p-3.5";
 
+  const errorOverride = (() => {
+    if (!isApiError(error, "INVALID_STATE")) return undefined;
+    const field = typeof error.details.field === "string" ? error.details.field : undefined;
+    const labelKey = field ? D129_FIELD_LABEL_KEYS[field] : undefined;
+    if (!labelKey) return undefined;
+    return t("gatewaySwitches:d129.platformLockedFieldError", {
+      field: t(labelKey as never),
+    });
+  })();
+
   return (
     <>
       <SheetHeader className="border-b">
@@ -258,7 +278,7 @@ export function GatewaySettingsForm({
       </SheetHeader>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-6">
-        {error ? <ErrorAlert error={error} /> : null}
+        {error ? <ErrorAlert error={error} message={errorOverride} /> : null}
 
         <section className={highlight("protection")}>
           <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">

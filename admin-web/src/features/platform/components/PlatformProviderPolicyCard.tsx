@@ -33,6 +33,7 @@ import {
   platformProviderPolicyQuery,
   providerDefinitionsQuery,
 } from "~/features/platform/api";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type PlatformProviderPolicy = components["schemas"]["PlatformProviderPolicy"];
@@ -117,7 +118,7 @@ export function PlatformProviderPolicyForm({
           allowed_personal_login_drivers: selectedDrivers,
         },
       }),
-    invalidate: [platformKeys.providerPolicy()],
+    invalidate: [platformKeys.providerPolicy(), tenantKeys.root],
     success: t("platform:providerPolicy.saved"),
   });
 

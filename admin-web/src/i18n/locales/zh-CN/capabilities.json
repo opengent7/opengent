@@ -27,11 +27,13 @@
   "agentPicker": {
     "disabledBadge": "未启用",
     "mcpPendingBadge": "暂未同步",
+    "subagentPendingBadge": "暂不支持子代理",
     "showDisabled": "显示未启用的 Agent（{count}）",
     "hideDisabled": "收起未启用的 Agent",
     "syncedWithPolicy": "默认展示「Agent 与接入策略」中已启用的 Agent。",
     "noneEnabled": "当前租户尚未在「Agent 与接入策略」中启用任何支持的 Agent，可展开选择或留空以适用于全部 Agent。",
-    "mcpSyncNote": "MCP 自动同步目前仅对 Claude Code、Codex 生效。",
+    "mcpSyncNote": "MCP 自动同步已覆盖全部 7 个托管 Agent（Claude Code、Codex、OpenCode、Pi、Antigravity、Qwen Code 与 Cursor）。",
+    "subagentSyncNote": "托管子代理文件自动同步支持 Claude Code、Codex（.toml）、Cursor、OpenCode、Antigravity 与 Qwen Code；标有「暂不支持子代理」的 Agent 在实例内会跳过同步。",
     "unsupportedEnabled": "已启用但暂不支持能力自动下发的 Agent：{agents}。"
   },
   "agentsHelp": "不选表示适用于全部 Agent。",
@@ -302,6 +304,19 @@
       "doneSummary": "已导入 {created} / {total} 个 MCP Server"
     },
     "remoteModeLabel": "Gateway 接入模式",
+    "testOkWithTools": "{name} 连通正常（{ms} ms，发现 {count} 个工具）",
+    "disabledToolsBadge": "已禁用 {count} 个工具",
+    "disabledTools": {
+      "label": "按工具禁用（disabled_tools）",
+      "help": "每行或逗号分隔填写要屏蔽的 MCP 工具名；Gateway 代理层与支持的 Agent 配置（Claude Code / Codex / OpenCode / Qwen Code）均会禁用所选工具。",
+      "placeholder": "delete_repository\ndrop_table",
+      "discoverAction": "测试并发现工具",
+      "discovering": "正在发现工具…",
+      "discoveredSummary": "已从上游发现 {count} 个工具（取消勾选即可禁用）",
+      "discoveredTruncated": "上游工具超过 256 个，仅展示前 256 项。",
+      "discoveredEmpty": "连通正常，但上游未返回工具清单（仍可手动填写要禁用的工具名）。",
+      "discoverFailed": "工具发现失败：{reason}"
+    },
     "remoteModes": {
       "standard": "标准远程 MCP",
       "oauth": "远程 MCP（OAuth 2.0 托管）",
@@ -372,9 +387,19 @@
   "subagent": {
     "create": "新建子代理",
     "edit": "编辑 {name}",
-    "description": "托管子代理会以带 YAML frontmatter 的 <name>.md 同步至实例内各 Agent 的子代理目录。",
+    "description": "托管子代理会按各 Agent 原生格式自动同步至实例内子代理目录（Codex 为 .codex/agents/<name>.toml，Claude Code / Cursor / OpenCode / Antigravity / Qwen Code 为 <name>.md）。",
     "model": "指定模型（可选）",
     "modelPlaceholder": "例如 claude-sonnet-4-6",
+    "effort": "推理强度（可选）",
+    "effortHelp": "同步写入 Claude Code 的 effort 与 Codex 的 model_reasoning_effort。",
+    "efforts": {
+      "default": "默认（不覆盖）",
+      "low": "低（low）",
+      "medium": "中（medium）",
+      "high": "高（high）",
+      "xhigh": "极高（xhigh）",
+      "max": "最高（max）"
+    },
     "tools": "可用工具（可选，逗号或换行分隔）",
     "toolsPlaceholder": "Read, Grep, Glob, Bash",
     "prompt": "系统提示词",
@@ -459,7 +484,9 @@
     "shared": "租户公用条目在本项目的下发方式",
     "noShared": "没有租户公用条目",
     "ownSkills": "项目自用 Skill",
-    "ownMcp": "项目自用 MCP Server"
+    "ownMcp": "项目自用 MCP Server",
+    "ownInstructions": "项目自用托管指令",
+    "ownSubagents": "项目自用托管子代理"
   },
   "marketplace": {
     "allCategories": "全部分类",

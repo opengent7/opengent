@@ -390,6 +390,7 @@
     "description": "全平台的审计日志，包括不属于任何租户的记录（如登录失败）。每次查询本身也会记入审计",
     "tenant": "租户",
     "noTenant": "平台",
+    "platformPool": "平台资源池",
     "actorPlaceholder": "操作者 ID"
   },
   "system": {

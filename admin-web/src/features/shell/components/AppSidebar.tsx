@@ -1,6 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { ArrowLeftIcon, BotIcon, KeyIcon, KeyRoundIcon, ShieldIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  BarChart3Icon,
+  BotIcon,
+  KeyIcon,
+  KeyRoundIcon,
+  ShieldIcon,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { BrandMark } from "~/components/BrandMark";
@@ -294,6 +301,16 @@ function AccountNav() {
               >
                 <BotIcon />
                 <span>{t("userMenu.modelKeys")}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip={t("userMenu.myLlmUsage")}
+                isActive={pathname === "/account/llm-usage"}
+                render={<Link to="/account/llm-usage" />}
+              >
+                <BarChart3Icon />
+                <span>{t("userMenu.myLlmUsage")}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
             <SidebarMenuItem>

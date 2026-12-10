@@ -65,7 +65,8 @@
     "protocols": {
       "anthropic": "Anthropic (anthropic)",
       "responses": "Responses (responses)",
-      "chat": "Chat Completions (chat)"
+      "chat": "Chat Completions (chat)",
+      "gemini": "Google Gemini (gemini)"
     },
     "defaultModel": "默认模型",
     "defaultModelAria": "{name} 默认模型",

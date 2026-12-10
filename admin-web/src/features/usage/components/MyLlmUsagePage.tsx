@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ListIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { BarChart3Icon, ListIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
@@ -20,6 +20,13 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "~/components/ui/chart";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
@@ -648,6 +655,16 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
             }}
           />
         </>
+      ) : !tenant ? (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <BarChart3Icon />
+            </EmptyMedia>
+            <EmptyTitle>{t("llmUsage:mine.noTenantTitle")}</EmptyTitle>
+            <EmptyDescription>{t("llmUsage:mine.noTenantDescription")}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : null}
     </div>
   );

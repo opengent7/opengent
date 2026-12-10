@@ -383,7 +383,7 @@ function RouteGroupCard({
   };
 
   const protoTag = (proto: string) =>
-    proto === "anthropic" ? "A" : proto === "responses" ? "R" : "C";
+    proto === "anthropic" ? "A" : proto === "responses" ? "R" : proto === "gemini" ? "G" : "C";
 
   return (
     <div

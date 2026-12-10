@@ -187,7 +187,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                     <TableHead>{t("settings:alerts.name")}</TableHead>
                     <TableHead>{t("settings:alerts.type")}</TableHead>
                     <TableHead>{t("settings:alerts.target")}</TableHead>
-                    <TableHead>{t("settings:alerts.events")}</TableHead>
+                    <TableHead>{t("settings:alerts.eventsColumn")}</TableHead>
                     <TableHead className="w-36 text-right">{t("common:table.actions")}</TableHead>
                   </TableRow>
                 </TableHeader>

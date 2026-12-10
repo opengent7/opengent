@@ -130,6 +130,7 @@
   },
   "d129": {
     "platformLocked": "平台未放开",
+    "platformLockedFieldError": "无法开启「{field}」：对应平台 D-129 总闸门尚未开放，请先由平台超级管理员在「系统设置 → 模型网关」中启用。",
     "bodyCapture": "留存经清洗的请求/响应正文预览",
     "bodyCaptureHelp": "默认关闭（须平台总闸门同时开启）。对请求与响应清洗密钥并按上限截断后留存，供租户管理员在排障抽屉中审计查看（保留 {days} 天，单侧上限 {bytes} B）。",
     "piiAuditRecords": "记录 PII 脱敏掩码对照",

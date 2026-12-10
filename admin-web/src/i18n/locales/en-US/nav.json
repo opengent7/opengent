@@ -75,7 +75,7 @@
     "modelProviders": "Legacy single-connection model providers used only when the model gateway is disabled (at most one per protocol).",
     "egress": "Egress allowlist, presets and project requests.",
     "audit": "Activity in this tenant.",
-    "settings": "Profile, branding, single sign-on and security policy.",
+    "settings": "Profile, branding, single sign-on, security policy and alerts & telemetry.",
     "overview": "Tenants, resources and alerts across the platform.",
     "tenants": "Create, suspend and manage tenants.",
     "allProjects": "Projects across tenants.",

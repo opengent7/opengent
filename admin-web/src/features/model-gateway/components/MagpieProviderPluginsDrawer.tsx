@@ -299,9 +299,11 @@ function MagpieProviderPluginsPanel({
                             href={safeWebsite}
                             target="_blank"
                             rel="noopener noreferrer"
+                            aria-label={t("modelGateway:magpiePlugins.websiteLink", { name })}
+                            title={safeWebsite}
                             className="inline-flex items-center gap-0.5 text-primary hover:underline"
                           >
-                            <ExternalLinkIcon className="size-3" />
+                            <ExternalLinkIcon className="size-3" aria-hidden="true" />
                           </a>
                         ) : null}
                       </CardDescription>
@@ -512,50 +514,67 @@ function MagpieProviderPluginsPanel({
                   {t("modelGateway:magpiePlugins.catalog.empty")}
                 </p>
               ) : (
-                catalogQuery.data.items.map((item) => (
-                  <Card key={item.spec}>
-                    <CardContent className="flex items-start justify-between gap-3 py-3.5">
-                      <div className="flex min-w-0 flex-col gap-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{item.name}</span>
-                          {item.provider_id ? (
-                            <Badge variant="outline" className="font-mono text-[11px]">
-                              {item.provider_id}
-                            </Badge>
-                          ) : null}
-                          {item.stars ? (
-                            <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground">
-                              <StarIcon className="size-3" />
-                              {item.stars}
-                            </span>
+                catalogQuery.data.items.map((item) => {
+                  const safeWebsite = safeHttpsUrl(item.website);
+                  return (
+                    <Card key={item.spec}>
+                      <CardContent className="flex items-start justify-between gap-3 py-3.5">
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium">{item.name}</span>
+                            {item.provider_id ? (
+                              <Badge variant="outline" className="font-mono text-[11px]">
+                                {item.provider_id}
+                              </Badge>
+                            ) : null}
+                            {item.stars ? (
+                              <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground">
+                                <StarIcon className="size-3" />
+                                {item.stars}
+                              </span>
+                            ) : null}
+                            {safeWebsite ? (
+                              <a
+                                href={safeWebsite}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={t("modelGateway:magpiePlugins.websiteLink", {
+                                  name: item.name,
+                                })}
+                                className="inline-flex items-center gap-0.5 text-xs text-primary hover:underline"
+                              >
+                                {t("modelGateway:magpiePlugins.catalog.website")}
+                                <ExternalLinkIcon className="size-3" aria-hidden="true" />
+                              </a>
+                            ) : null}
+                          </div>
+                          <span className="truncate font-mono text-xs text-muted-foreground">
+                            {item.spec}
+                          </span>
+                          {item.description ? (
+                            <p className="text-xs text-muted-foreground">{item.description}</p>
                           ) : null}
                         </div>
-                        <span className="truncate font-mono text-xs text-muted-foreground">
-                          {item.spec}
-                        </span>
-                        {item.description ? (
-                          <p className="text-xs text-muted-foreground">{item.description}</p>
+                        {item.installed ? (
+                          <Badge variant="secondary">
+                            {t("modelGateway:magpiePlugins.catalog.installed")}
+                          </Badge>
+                        ) : canManage ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!d129Effective || installMutation.isPending}
+                            onClick={() => installMutation.mutate(item.spec)}
+                          >
+                            <DownloadIcon data-icon="inline-start" />
+                            {t("modelGateway:magpiePlugins.install.action")}
+                          </Button>
                         ) : null}
-                      </div>
-                      {item.installed ? (
-                        <Badge variant="secondary">
-                          {t("modelGateway:magpiePlugins.catalog.installed")}
-                        </Badge>
-                      ) : canManage ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={!d129Effective || installMutation.isPending}
-                          onClick={() => installMutation.mutate(item.spec)}
-                        >
-                          <DownloadIcon data-icon="inline-start" />
-                          {t("modelGateway:magpiePlugins.install.action")}
-                        </Button>
-                      ) : null}
-                    </CardContent>
-                  </Card>
-                ))
+                      </CardContent>
+                    </Card>
+                  );
+                })
               )}
             </div>
           )}

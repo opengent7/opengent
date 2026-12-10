@@ -36,6 +36,7 @@ describe("useProviderDraftGuard", () => {
       chat: "https://api.openai.com/v1",
       responses: "",
       anthropic: "",
+      gemini: "",
       models: "",
     };
     result.current.bindKeyDestinationsIfUnbound(false, initialUrls, null, null, undefined);
@@ -194,6 +195,7 @@ describe("useProviderModels", () => {
             chat: "https://api.openai.com/v1",
             responses: "",
             anthropic: "",
+            gemini: "",
             models: "",
           }),
         }),
@@ -237,6 +239,7 @@ describe("useProviderModels", () => {
             chat: "https://modelflare.dev/v1",
             responses: "",
             anthropic: "",
+            gemini: "",
             models: "",
           }),
         }),

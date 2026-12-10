@@ -130,6 +130,7 @@
   },
   "d129": {
     "platformLocked": "Disabled by platform",
+    "platformLockedFieldError": "Cannot enable “{field}”: the corresponding platform D-129 master gate is disabled. Ask a super-admin to enable it under Platform Settings → Model gateway.",
     "bodyCapture": "Capture scrubbed request & response previews",
     "bodyCaptureHelp": "Off by default (requires platform master gate). Stores secret-scrubbed, byte-bounded request and response previews for audited inspection in Request diagnostics (retained up to {days} days, max {bytes} B per side).",
     "piiAuditRecords": "Record masked PII before/after audit entries",

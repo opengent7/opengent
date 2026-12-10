@@ -261,6 +261,7 @@
     "headersInvalid": "第 {lines} 行格式无效或使用了保留的 X-OpenGent-* 前缀，请按 Name: Value 填写。",
     "recipients": "收件人邮箱（逗号或换行分隔）",
     "events": "订阅事件（全部不勾选表示订阅全部告警事件）",
+    "eventsColumn": "订阅事件",
     "allEvents": "全部事件",
     "eventNames": {
       "budget_threshold": "预算阈值提醒",

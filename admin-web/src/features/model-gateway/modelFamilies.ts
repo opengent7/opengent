@@ -1,14 +1,14 @@
 import type { Protocol, RouteStrategy } from "~/features/model-gateway/api";
 
-/** OpenAI Chat/Responses prefer /v1; Anthropic prefers the root without /v1. */
+/** OpenAI Chat/Responses prefer /v1; Anthropic and Gemini prefer the root without /v1 or /v1beta. */
 export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed || fromApi === toApi) return raw;
   try {
     const u = new URL(trimmed);
     const p = u.pathname.replace(/\/+$/, "");
-    if (toApi === "anthropic") {
-      if (p === "/v1") {
+    if (toApi === "anthropic" || toApi === "gemini") {
+      if (p === "/v1" || p === "/v1beta") {
         u.pathname = "";
         return u.toString().replace(/\/+$/, "");
       }
@@ -16,9 +16,13 @@ export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol):
         u.pathname = p.slice(0, -3);
         return u.toString().replace(/\/+$/, "");
       }
+      if (p.endsWith("/v1beta")) {
+        u.pathname = p.slice(0, -7);
+        return u.toString().replace(/\/+$/, "");
+      }
       return trimmed;
     }
-    if (fromApi === "anthropic" && p === "") {
+    if ((fromApi === "anthropic" || fromApi === "gemini") && p === "") {
       u.pathname = "/v1";
       return u.toString().replace(/\/+$/, "");
     }
@@ -28,18 +32,20 @@ export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol):
   }
 }
 
-/** Maps legacy upstream_base_url (joinUnder) to per-protocol versioned URLs: /api -> /api/v1 for OpenAI, /api for Anthropic. */
+/** Maps legacy upstream_base_url (joinUnder) to per-protocol versioned URLs: /api -> /api/v1 for OpenAI, /api for Anthropic/Gemini. */
 export function legacyBaseToVersionedUrl(raw: string, proto: Protocol): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
   try {
     const u = new URL(trimmed);
     const p = u.pathname.replace(/\/+$/, "");
-    if (proto === "anthropic") {
-      if (p === "/v1") {
+    if (proto === "anthropic" || proto === "gemini") {
+      if (p === "/v1" || p === "/v1beta") {
         u.pathname = "";
       } else if (p.endsWith("/v1")) {
         u.pathname = p.slice(0, -3);
+      } else if (p.endsWith("/v1beta")) {
+        u.pathname = p.slice(0, -7);
       } else {
         u.pathname = p;
       }

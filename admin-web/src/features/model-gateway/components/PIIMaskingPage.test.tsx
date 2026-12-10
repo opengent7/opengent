@@ -69,7 +69,7 @@ beforeEach(() => {
   testPii.mockResolvedValue({
     masked_text: "Reach __OG_PII_EMAIL_1234567890ab__ about __OG_PII_CUSTOM_abcdef123456__",
     replacement_count: 2,
-    categories_hit: ["EMAIL", "CUSTOM"],
+    categories_hit: ["emails", "phones", "secrets", "custom_terms"],
   });
 });
 
@@ -107,6 +107,10 @@ describe("PIIMaskingPage", () => {
       "SecretPhoenix",
     ]);
     expect(await screen.findByText(/__OG_PII_CUSTOM_abcdef123456__/)).toBeInTheDocument();
+    // categories_hit keys from the backend are rendered as localized labels, not raw enum keys.
+    expect(screen.queryByText("emails")).not.toBeInTheDocument();
+    expect(screen.queryByText("custom_terms")).not.toBeInTheDocument();
+    expect(screen.getByText(/^(自定义脱敏词|Custom terms)$/)).toBeInTheDocument();
 
     // Save updated PII configuration.
     const saveBtn = screen.getByRole("button", { name: /保存|Save/ });

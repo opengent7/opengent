@@ -41,7 +41,13 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { isTenantAdmin } from "~/features/access/permissions";
 import { useCan } from "~/features/access/useCan";
 import { providerRequestsPendingCountQuery } from "~/features/agents/api";
-import { mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
+import {
+  instructionsQuery,
+  mcpQuery,
+  pluginsQuery,
+  skillsQuery,
+  subagentsQuery,
+} from "~/features/capabilities/api";
 import { egressPendingCountQuery, tenantQuotaQuery } from "~/features/config/api";
 import { customImagesQuery } from "~/features/custom-images/api";
 import { useCanApproveImages } from "~/features/custom-images/useImageAccess";
@@ -136,6 +142,8 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const skills = useQuery({ ...skillsQuery(tenant), enabled: canCaps });
   const mcp = useQuery({ ...mcpQuery(tenant), enabled: canCaps });
   const plugins = useQuery({ ...pluginsQuery(tenant), enabled: canCaps });
+  const instructions = useQuery({ ...instructionsQuery(tenant), enabled: canCaps });
+  const subagents = useQuery({ ...subagentsQuery(tenant), enabled: canCaps });
 
   const byState = instances.data?.by_state ?? {};
   const count = (state: string) => byState[state] ?? 0;
@@ -147,10 +155,18 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     ...(skills.data?.items ?? []),
     ...(mcp.data?.items ?? []),
     ...(plugins.data?.items ?? []),
+    ...(instructions.data?.items ?? []),
+    ...(subagents.data?.items ?? []),
   ];
   const activeCaps = allCaps.filter((c) => c.status === "active").length;
-  const capsLoading = skills.isPending || mcp.isPending || plugins.isPending;
-  const capsError = skills.error ?? mcp.error ?? plugins.error ?? null;
+  const capsLoading =
+    skills.isPending ||
+    mcp.isPending ||
+    plugins.isPending ||
+    instructions.isPending ||
+    subagents.isPending;
+  const capsError =
+    skills.error ?? mcp.error ?? plugins.error ?? instructions.error ?? subagents.error ?? null;
 
   const today = usage.data?.items.at(-1);
   const wakeStats = (usage.data?.items ?? []).reduce(

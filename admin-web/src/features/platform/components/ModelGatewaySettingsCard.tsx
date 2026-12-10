@@ -15,6 +15,7 @@ import {
   QuerySettingsCard,
   SettingsCardForm,
 } from "~/features/platform/components/SettingsCardForm";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Settings = components["schemas"]["ModelGatewaySettings"];
@@ -91,7 +92,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
   const dirty = specsChanged || JSON.stringify(value) !== JSON.stringify(settings);
   const save = useApiMutation({
     mutationFn: () => api.platform.updateModelGatewaySettings({ body: nextPayload }),
-    invalidate: [modelGatewaySettingsKey()],
+    invalidate: [modelGatewaySettingsKey(), tenantKeys.root],
     success: t("settings:saved"),
   });
   return (

@@ -248,7 +248,20 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
                 ],
               ] satisfies [string, ReactNode][])
             : []),
-          ...(!p.chat_base_url && !p.responses_base_url && !p.anthropic_base_url
+          ...(p.gemini_base_url
+            ? ([
+                [
+                  t("modelGateway:providerEditor.geminiUrlLabel"),
+                  <span key="gemini" className="font-mono">
+                    {p.gemini_base_url}
+                  </span>,
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
+          ...(!p.chat_base_url &&
+          !p.responses_base_url &&
+          !p.anthropic_base_url &&
+          !p.gemini_base_url
             ? ([
                 [
                   t("modelGateway:providers.fields.upstreamUrl"),

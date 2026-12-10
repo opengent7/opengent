@@ -261,6 +261,7 @@
     "headersInvalid": "Invalid header format or reserved X-OpenGent-* name on line(s): {lines}. Use Name: Value.",
     "recipients": "Email recipients (comma or newline separated)",
     "events": "Subscribed events (leave all unchecked for all events)",
+    "eventsColumn": "Subscribed events",
     "allEvents": "All events",
     "eventNames": {
       "budget_threshold": "Budget threshold",

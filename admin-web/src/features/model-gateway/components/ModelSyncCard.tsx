@@ -42,9 +42,11 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
     if (provider.chat_base_url) out.push("chat");
     if (provider.responses_base_url) out.push("responses");
     if (provider.anthropic_base_url) out.push("anthropic");
+    if (provider.gemini_base_url) out.push("gemini");
     if (out.length > 0) return out;
     if (provider.base_api) return [provider.base_api];
     if (provider.upstream_provider === "anthropic") return ["anthropic"];
+    if (provider.upstream_provider === "gemini") return ["gemini", "chat"];
     if (provider.upstream_provider === "openai") return ["responses", "chat"];
     return ["chat"];
   };

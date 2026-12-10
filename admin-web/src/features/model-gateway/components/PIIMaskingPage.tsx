@@ -101,7 +101,7 @@ export function PIIMaskingSection({ tenant }: { tenant: string }) {
 }
 
 function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }) {
-  const { t } = useTranslation(["modelGateway", "common"]);
+  const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const id = useId();
   const initialEnabled = policy.model_gateway_pii_masking ?? false;
   const initialForm = fromPolicyConfig(policy.model_gateway_pii_config);
@@ -361,11 +361,15 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
                   <span className="text-muted-foreground">
                     {t("modelGateway:piiPage.tryIt.categoriesHit")}
                   </span>
-                  {testResult.categories_hit.map((cat) => (
-                    <Badge key={cat} variant="outline" className="font-mono text-[11px]">
-                      {cat}
-                    </Badge>
-                  ))}
+                  {testResult.categories_hit.map((cat) => {
+                    const key = `modelGateway:piiPage.categories.${cat}`;
+                    const label = i18n.exists(key) ? t(key as never) : cat;
+                    return (
+                      <Badge key={cat} variant="outline" className="text-[11px]">
+                        {label}
+                      </Badge>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground">

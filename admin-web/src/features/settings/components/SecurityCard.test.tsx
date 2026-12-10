@@ -174,4 +174,54 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
     const link = screen.getByRole("link", { name: "前往兼容模式供应商" });
     expect(link).toHaveAttribute("href", "/t/acme/config/model-providers");
   });
+
+  it("shows a field-specific error when saving a platform-locked D-129 switch returns 409 INVALID_STATE", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "setSecurityPolicy").mockRejectedValue(
+      new OpenGentApiError(409, "INVALID_STATE", "platform switch disabled", {
+        field: "model_gateway_policy_system_prompt",
+      }),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const root = createRootRoute({
+      component: () => (
+        <QueryClientProvider client={client}>
+          <Sheet open>
+            <SheetContent>
+              <GatewaySettingsForm
+                tenant="acme"
+                policy={{
+                  ...BASE_TENANT.security_policy,
+                  platform_model_gateway_d129: {
+                    allow_body_capture: true,
+                    allow_otlp_body_export: true,
+                    allow_pii_audit_records: true,
+                    allow_upstream_error_echo: true,
+                    allow_policy_system_prompt: true,
+                    allow_policy_regex: true,
+                    allow_provider_plugins: true,
+                    body_capture_max_bytes: 65536,
+                    body_capture_retention_days: 7,
+                  },
+                }}
+                onClose={() => {}}
+              />
+            </SheetContent>
+          </Sheet>
+        </QueryClientProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    render(<RouterProvider router={router} />);
+
+    await user.click(await screen.findByRole("switch", { name: "允许策略注入系统提示词" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByText(/无法开启「允许策略注入系统提示词」/)).toBeVisible();
+  });
 });

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
+import { tenantKeys } from "~/features/tenants/api";
 import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
@@ -16,7 +17,7 @@ const DEFAULTS = {
 } as const;
 
 function setup() {
-  renderWithQueryClient(<ModelGatewaySettingsCard />);
+  return renderWithQueryClient(<ModelGatewaySettingsCard />);
 }
 
 it("shows the defaults and saves every switch", async () => {
@@ -25,7 +26,8 @@ it("shows the defaults and saves every switch", async () => {
   const save = vi
     .spyOn(api.platform, "updateModelGatewaySettings")
     .mockImplementation(async ({ body }) => ({ ...DEFAULTS, ...body }));
-  setup();
+  const { queryClient } = setup();
+  const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
   const newTenants = await screen.findByRole("switch", { name: "新租户默认允许模型 API Key" });
   const pat = screen.getByRole("switch", { name: "允许个人 API Token 管理模型 API Key" });
   const audit = screen.getByRole("switch", { name: "审计每个模型 API Key 推理请求" });
@@ -50,6 +52,7 @@ it("shows the defaults and saves every switch", async () => {
       },
     }),
   );
+  await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: tenantKeys.root }));
 });
 
 it("shows loading and error states", async () => {

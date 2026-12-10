@@ -114,7 +114,7 @@ export const UPSTREAM_PROVIDERS = [
   "azure",
   "magpie_plugin",
 ] as const;
-export const PROTOCOLS = ["chat", "responses", "anthropic"] as const;
+export const PROTOCOLS = ["chat", "responses", "anthropic", "gemini"] as const;
 export const CORE_ROUTE_STRATEGIES = [
   "order",
   "weighted",
@@ -145,7 +145,14 @@ export const AFFINITY_MODES = [
   "strict",
 ] as const satisfies readonly RouteAffinityMode[];
 export const SINK_MODES = ["sink", "keep"] as const satisfies readonly RouteSinkMode[];
-export const AUTH_HEADERS = ["", "x-api-key", "bearer", "api-key", "both"] as const;
+export const AUTH_HEADERS = [
+  "",
+  "x-api-key",
+  "x-goog-api-key",
+  "bearer",
+  "api-key",
+  "both",
+] as const;
 export const REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const FIRST_TOKEN_PRESETS = [0, 30, 60, 120] as const;
 export const PATIENCE_PRESETS = [0, 60, 120, 240] as const;

@@ -116,14 +116,16 @@
       "user": "Manual",
       "all": "All"
     },
-    "capabilities": "Recently updated Skills / MCP / plugins",
+    "capabilities": "Recently updated capabilities",
     "activity": "Latest activity",
     "viewAll": "View all",
     "empty": "Nothing yet.",
     "kind": {
       "skill": "Skill",
       "mcp": "MCP server",
-      "plugin": "Agent plugin"
+      "plugin": "Agent plugin",
+      "instruction": "Instruction",
+      "subagent": "Subagent"
     }
   }
 }

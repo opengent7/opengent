@@ -11,6 +11,7 @@ import { Switch } from "~/components/ui/switch";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import type { PlatformPlugin } from "~/features/model-gateway/api";
 import { platformKeys } from "~/features/platform/api";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type TenantDefault = "enabled" | "disabled";
@@ -37,7 +38,7 @@ export function PluginTenantDefaultField({
         path: { plugin: plugin.id },
         body: { tenant_default_status: status },
       }),
-    invalidate: [platformKeys.modelGatewayPlugins()],
+    invalidate: [platformKeys.modelGatewayPlugins(), tenantKeys.root],
     success: t("pluginDefault.toast", { name }),
   });
   const label = t("pluginDefault.label");
@@ -95,7 +96,7 @@ export function PluginDedicatedManagementField({
         path: { plugin: plugin.id },
         body: { allow_dedicated_management: allow },
       }),
-    invalidate: [platformKeys.modelGatewayPlugins()],
+    invalidate: [platformKeys.modelGatewayPlugins(), tenantKeys.root],
     success: (_, allow) => t(allow ? "dedicated.toastOn" : "dedicated.toastOff", { name }),
   });
   if (!offersDedicated(plugin)) return null;

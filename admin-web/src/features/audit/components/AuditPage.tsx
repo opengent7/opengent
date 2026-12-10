@@ -45,6 +45,8 @@ type AuditPageProps = {
 };
 
 /** 操作者按 ID 输入：每次查询本身也写审计，不为了显示名称去拉全部用户。 */
+const PLATFORM_POOL_TENANT_ID = "tnt_0000000000000000000000000p";
+
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t, i18n } = useTranslation(["audit", "nav", "common", "platform", "shell"]);
@@ -99,7 +101,11 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     if (e.actor_type === "system") return t("audit:system");
     return members.name(e.actor_id);
   };
-  const tenantName = (id?: string) => (id ? tenants.name(id) : t("platform:audit.noTenant"));
+  const tenantName = (id?: string) => {
+    if (!id) return t("platform:audit.noTenant");
+    if (id === PLATFORM_POOL_TENANT_ID) return t("platform:audit.platformPool");
+    return tenants.name(id);
+  };
 
   const tenantColumn: ColumnDef<Entry> = {
     id: "tenant",

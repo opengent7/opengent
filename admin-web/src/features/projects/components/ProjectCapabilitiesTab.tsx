@@ -13,7 +13,12 @@ import {
   CapabilityDiscoverSection,
   type CustomMcpPrefill,
 } from "~/features/capabilities/components/CapabilityDiscoverSection";
-import { McpTable, SkillsTable } from "~/features/capabilities/components/CapabilityTables";
+import {
+  InstructionsTable,
+  McpTable,
+  SkillsTable,
+  SubagentsTable,
+} from "~/features/capabilities/components/CapabilityTables";
 import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
 
 type Assignment = components["schemas"]["CapabilityAssignment"];
@@ -114,6 +119,14 @@ export function ProjectCapabilitiesTab({ tenant, project }: ProjectCapabilitiesT
           canInstall={canManageProject}
           onAddCustomMcp={setCustomMcp}
         />
+      </section>
+      <section className="flex flex-col gap-4">
+        <h2 className="text-base font-semibold">{t("capabilities:project.ownInstructions")}</h2>
+        <InstructionsTable tenant={tenant} projectId={project.id} />
+      </section>
+      <section className="flex flex-col gap-4">
+        <h2 className="text-base font-semibold">{t("capabilities:project.ownSubagents")}</h2>
+        <SubagentsTable tenant={tenant} projectId={project.id} />
       </section>
     </div>
   );

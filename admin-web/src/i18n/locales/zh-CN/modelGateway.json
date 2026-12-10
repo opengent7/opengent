@@ -41,7 +41,8 @@
   "protocols": {
     "anthropic": "Anthropic Messages",
     "chat": "Chat Completions",
-    "responses": "Responses"
+    "responses": "Responses",
+    "gemini": "Google Gemini"
   },
   "authKinds": {
     "api_key": "API Key",
@@ -135,10 +136,11 @@
     "label": "认证头",
     "default": "默认（按协议）",
     "x-api-key": "仅 x-api-key",
+    "x-goog-api-key": "x-goog-api-key（Gemini / Vertex）",
     "bearer": "仅 Authorization Bearer",
     "api-key": "api-key（Azure）",
     "both": "双头发送（Anthropic 中转兼容）",
-    "hint": "默认对 Anthropic 发送 x-api-key，Azure 发送 api-key，其余发送 Bearer；仅部分非官方 Anthropic 中转需要双头发送。"
+    "hint": "默认对 Anthropic 发送 x-api-key，Gemini 发送 x-goog-api-key，Azure 发送 api-key，其余发送 Bearer；仅部分非官方 Anthropic 中转需要双头发送。"
   },
   "cloudConfig": {
     "heading": "企业云供应商路由配置",
@@ -147,14 +149,22 @@
     "awsAuthMode": "Bedrock 认证方式",
     "awsAuthSigv4": "IAM SigV4 JSON（access_key_id + secret_access_key）",
     "awsAuthBearer": "Bedrock API Key（Bearer）",
+    "awsApiMode": "Bedrock API 模式",
+    "awsApiInvokeModel": "InvokeModel（Anthropic）",
+    "awsApiConverse": "Converse（OpenAI Chat）",
+    "awsApiMantle": "Mantle（/v1 · /openai/v1 · /anthropic）",
+    "gcpAuthMode": "Vertex 认证方式",
+    "gcpAuthServiceAccount": "Service Account JSON（OAuth2）",
+    "gcpAuthApiKey": "Express Mode（API Key · x-goog-api-key）",
     "gcpProjectId": "GCP 项目 ID",
     "gcpProjectIdPlaceholder": "my-gcp-project",
+    "gcpProjectIdOptionalPlaceholder": "Express Mode 可留空（默认 global publishers/google）",
     "gcpLocation": "GCP 区域",
-    "gcpLocationPlaceholder": "us-east5 或 global",
+    "gcpLocationPlaceholder": "global / us / eu / us-east5",
     "gcpPublisher": "Vertex 发布方",
     "gcpPublisherAnthropic": "Anthropic（Claude rawPredict）",
-    "gcpPublisherGoogle": "Google（OpenAI 兼容）",
-    "gcpPublisherOpenai": "OpenAI 兼容",
+    "gcpPublisherGoogle": "Google（Gemini 原生）",
+    "gcpPublisherOpenai": "OpenAI 兼容（Partner MaaS）",
     "azureApiVersion": "Azure API 版本",
     "azureApiVersionPlaceholder": "2025-04-01-preview",
     "azureDeployment": "默认部署名（可选）",
@@ -191,7 +201,8 @@
     "protocolTabs": {
       "chat": "OpenAI 兼容",
       "responses": "OpenAI Responses",
-      "anthropic": "Anthropic 兼容"
+      "anthropic": "Anthropic 兼容",
+      "gemini": "Google Gemini"
     },
     "detectProtocols": "检测协议",
     "detecting": "正在检测…",
@@ -239,6 +250,7 @@
     "chatUrlLabel": "OpenAI Chat 地址",
     "responsesUrlLabel": "Responses 地址",
     "anthropicUrlLabel": "Anthropic 地址",
+    "geminiUrlLabel": "Gemini 原生地址",
     "modelsUrlLabel": "模型列表地址",
     "duplicate": "复制",
     "remove": "移除",
@@ -1387,7 +1399,7 @@
     "noCooldown": "正常可调度"
   },
   "policies": {
-    "subtitle": "在模型网关派发上游前按优先级执行纯声明式、纯内存有界规则（零任意代码、零正则，不记录提示词正文）。",
+    "subtitle": "在模型网关派发上游前按优先级执行纯声明式、纯内存有界规则（默认无正则且不留存正文；开启 D-129 开关后支持受限 RE2 正则与系统提示词注入）。",
     "readOnlyNotice": "当前为只读视图（审计员权限）：可以查看生效策略与运行干跑模拟，不能新增、修改或删除规则。",
     "actions": {
       "create": "新建策略",
@@ -1438,11 +1450,18 @@
       "hasImagesNo": "不含图片/文件",
       "minChars": "消息 ≥ {count} 字符",
       "maxChars": "消息 ≤ {count} 字符",
+      "promptRegexes": "正则匹配：{count} 条",
       "deny": "拒绝请求（403 POLICY_DENIED）",
       "capTokens": "输出上限 ≤ {tokens}",
       "effort": "推理强度 → {effort}",
       "preferProviders": "优先连接：{count} 个",
-      "requirePii": "强制纯内存 PII 脱敏"
+      "requirePii": "强制纯内存 PII 脱敏",
+      "injectSystemPrompt": "注入系统提示词（{mode}）",
+      "injectModes": {
+        "prepend": "前置",
+        "append": "追加",
+        "replace": "替换"
+      }
     },
     "empty": {
       "title": "还没有策略规则",
@@ -1551,6 +1570,8 @@
       "resultHeading": "模拟结果",
       "matchedKeywords": "模拟命中关键词（逗号分隔，仅用于测试内容路由规则，不保存）",
       "matchedKeywordsPlaceholder": "例如 urgent, 翻译",
+      "promptText": "样例提示词正文（可选，仅在纯内存中用于测试 D-129 RE2 正则策略，不保存不记日志）",
+      "promptTextPlaceholder": "输入一段样例提示词验证 prompt_regexes 命中效果",
       "simulateRouteBtn": "模拟路由",
       "stageContentRoute": "内容意图路由",
       "contentRouteMatched": "命中规则「{name}」→ 成员 #{index}",
@@ -1577,7 +1598,7 @@
       "deniedBy": "拦截策略：{name}（{id}）",
       "contentOn": "租户已开启内容结构特征检测",
       "contentOff": "租户未开启内容结构特征检测",
-      "skippedContent": "已跳过 {count} 条依赖请求结构特征的策略（需在租户安全策略开启“内容意图路由”）。",
+      "skippedContent": "已跳过 {count} 条依赖请求结构特征或 D-129 RE2 正则的策略（请确认已开启“内容意图路由”或 D-129 正则开关）。",
       "effectiveActions": "合并后生效动作",
       "noEffectiveActions": "无改写动作（按原请求与路由组默认顺序派发）。",
       "matchedHeading": "命中的策略（按优先级顺序）",
@@ -1675,7 +1696,8 @@
       "ips": "IPv4 地址（IP）",
       "secrets": "密钥与 Token（sk- / AKIA / ghp_ / glpat-）",
       "credit_cards": "银行卡号（Luhn 校验）",
-      "national_ids": "身份证 / SSN（CN_ID / SSN）"
+      "national_ids": "身份证 / SSN（CN_ID / SSN）",
+      "custom_terms": "自定义脱敏词"
     },
     "customTerms": {
       "label": "自定义脱敏词（精确字面匹配）",
@@ -1708,6 +1730,7 @@
     "button": "Magpie 插件供应商",
     "title": "Magpie 供应商插件",
     "description": "安装 OpenCode v1 / Magpie 社区供应商插件，直接通过 OpenGent 模型网关接入更多订阅与第三方供应商。",
+    "websiteLink": "打开 {name} 官网",
     "tabs": {
       "installed": "已安装（{count}）",
       "catalog": "社区插件市场"
@@ -1728,6 +1751,7 @@
       "searchPlaceholder": "搜索 Magpie 社区供应商插件…",
       "offlineNotice": "当前展示内置精选清单（远端 Magpie 插件目录暂不可达）。",
       "installed": "已安装",
+      "website": "官网",
       "empty": "未找到匹配的供应商插件。"
     },
     "installed": {

@@ -21,7 +21,7 @@ import {
 } from "~/features/model-gateway/providerDraft";
 import { arb, type Command, forAll, runCommands } from "~/test/proptest";
 
-const PROTOCOLS: readonly Protocol[] = ["chat", "responses", "anthropic"];
+const PROTOCOLS: readonly Protocol[] = ["chat", "responses", "anthropic", "gemini"];
 const OFFICIAL_UPSTREAMS: readonly NonNullable<GatewayPreset["upstream_provider"]>[] = [
   "openai",
   "anthropic",
@@ -96,7 +96,7 @@ const SAMPLE_PRESETS: readonly GatewayPreset[] = [
   },
 ];
 
-const EMPTY_URLS: DraftUrls = { chat: "", responses: "", anthropic: "", models: "" };
+const EMPTY_URLS: DraftUrls = { chat: "", responses: "", anthropic: "", gemini: "", models: "" };
 
 function makeDraftState(over: Partial<ProviderDraftState> = {}): ProviderDraftState {
   return {

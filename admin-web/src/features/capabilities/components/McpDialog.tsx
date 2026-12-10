@@ -84,6 +84,17 @@ function parseScopes(raw: string): string[] {
   ];
 }
 
+function parseDisabledTools(raw: string): string[] {
+  return [
+    ...new Set(
+      raw
+        .split(/[\r\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
 function sameOriginUrl(a: string | undefined, b: string | undefined): boolean {
   if (!a || !b) return false;
   try {
@@ -117,6 +128,7 @@ type ResolvedDraft = {
   oauthScopesText: string;
   oauthTokenScope: OAuthTokenScope;
   headers: ValueRef[];
+  disabledToolsText: string;
   agents: AgentKind[];
   mode: "default" | "optional";
 };
@@ -216,6 +228,14 @@ export function McpDialog({
   );
   const [discoveringOAuth, setDiscoveringOAuth] = useState(false);
   const [headers, setHeaders] = useState<ValueRef[]>(initial?.remote?.headers ?? []);
+  const [disabledToolsText, setDisabledToolsText] = useState(
+    (initial?.disabled_tools ?? []).join("\n"),
+  );
+  const [discoveringTools, setDiscoveringTools] = useState(false);
+  const [discoveredTools, setDiscoveredTools] = useState<
+    components["schemas"]["McpServerTool"][] | null
+  >(null);
+  const [discoveredTruncated, setDiscoveredTruncated] = useState(false);
   const [agents, setAgents] = useState<AgentKind[]>(
     (initial?.applicable_agents as AgentKind[] | undefined) ?? [],
   );
@@ -320,6 +340,7 @@ export function McpDialog({
     oauthScopesText,
     oauthTokenScope,
     headers,
+    disabledToolsText,
     agents,
     mode,
   ]);
@@ -413,6 +434,7 @@ export function McpDialog({
     oauthScopesText,
     oauthTokenScope,
     headers,
+    disabledToolsText,
     agents,
     mode,
   };
@@ -655,6 +677,10 @@ export function McpDialog({
           d.kind === "remote" &&
           (modeChanged ||
             JSON.stringify(nextRemoteCompare) !== JSON.stringify(initialRemoteCompare));
+        const nextDisabledTools = parseDisabledTools(d.disabledToolsText);
+        const initialDisabledTools = initial.disabled_tools ?? [];
+        const disabledToolsChanged =
+          JSON.stringify(nextDisabledTools) !== JSON.stringify(initialDisabledTools);
 
         if (
           d.kind === "remote" &&
@@ -667,6 +693,7 @@ export function McpDialog({
             body: {
               ...(descriptionChanged ? { description: d.description } : {}),
               remote: nextGatewayRemote!,
+              ...(disabledToolsChanged ? { disabled_tools: nextDisabledTools } : {}),
               expected_config_version: initial.config_version,
               ...(agentsChanged ? { applicable_agents: d.agents } : {}),
             },
@@ -676,7 +703,7 @@ export function McpDialog({
         const patchRemote = remoteConfigChanged
           ? (nextGatewayRemote ?? { url: d.url, transport: d.transport, headers: d.headers })
           : undefined;
-        if (stdioConfigChanged || remoteConfigChanged) {
+        if (stdioConfigChanged || remoteConfigChanged || disabledToolsChanged) {
           return api.mcpServers.updateConfig({
             path: { mcp_server: initial.id },
             body: {
@@ -684,6 +711,7 @@ export function McpDialog({
               ...(descriptionChanged ? { description: d.description } : {}),
               ...(patchStdio ? { stdio: patchStdio } : {}),
               ...(patchRemote ? { remote: patchRemote } : {}),
+              ...(disabledToolsChanged ? { disabled_tools: nextDisabledTools } : {}),
               ...(modeChanged ? { delivery_mode: "direct" as const } : {}),
               ...(agentsChanged ? { applicable_agents: d.agents } : {}),
             },
@@ -697,6 +725,7 @@ export function McpDialog({
           },
         });
       }
+      const nextDisabledTools = parseDisabledTools(d.disabledToolsText);
       const stdio =
         d.kind === "stdio"
           ? {
@@ -746,6 +775,7 @@ export function McpDialog({
             name: d.name.trim(),
             description: d.description,
             remote: gatewayRemote,
+            ...(nextDisabledTools.length > 0 ? { disabled_tools: nextDisabledTools } : {}),
             applicable_agents: d.agents,
             mode: d.mode,
           },
@@ -764,6 +794,7 @@ export function McpDialog({
           kind: d.kind,
           stdio,
           remote: directRemote,
+          ...(nextDisabledTools.length > 0 ? { disabled_tools: nextDisabledTools } : {}),
           applicable_agents: d.agents,
           mode: d.mode,
         },
@@ -1496,6 +1527,121 @@ export function McpDialog({
                   )}
                 </>
               )}
+              <Field>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <FieldLabel htmlFor="mcp-disabled-tools">
+                    {t("capabilities:mcp.disabledTools.label")}
+                  </FieldLabel>
+                  {initial && initial.kind === "remote" ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={discoveringTools}
+                      onClick={async () => {
+                        setDiscoveringTools(true);
+                        try {
+                          const res = await api.mcpServers.test({
+                            path: { mcp_server: initial.id },
+                          });
+                          if (!res.ok) {
+                            const reason = res.error_class
+                              ? t(`capabilities:mcp.errorClasses.${res.error_class}`, {
+                                  defaultValue: res.error_class,
+                                })
+                              : t("capabilities:mcp.errorClasses.internal");
+                            toast.add({
+                              type: "error",
+                              title: t("capabilities:mcp.disabledTools.discoverFailed", {
+                                reason: res.status_code
+                                  ? `${reason} (HTTP ${res.status_code})`
+                                  : reason,
+                              }),
+                            });
+                            return;
+                          }
+                          setDiscoveredTools(res.tools ?? []);
+                          setDiscoveredTruncated(Boolean(res.tools_truncated));
+                        } catch (err) {
+                          setError(err);
+                        } finally {
+                          setDiscoveringTools(false);
+                        }
+                      }}
+                    >
+                      {discoveringTools ? <Spinner data-icon="inline-start" /> : null}
+                      {t(
+                        discoveringTools
+                          ? "capabilities:mcp.disabledTools.discovering"
+                          : "capabilities:mcp.disabledTools.discoverAction",
+                      )}
+                    </Button>
+                  ) : null}
+                </div>
+                {discoveredTools ? (
+                  discoveredTools.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t("capabilities:mcp.disabledTools.discoveredEmpty")}
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-2 rounded-md border bg-muted/20 p-3">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {t("capabilities:mcp.disabledTools.discoveredSummary", {
+                          count: discoveredTools.length,
+                        })}
+                      </p>
+                      {discoveredTruncated ? (
+                        <p className="text-xs text-muted-foreground">
+                          {t("capabilities:mcp.disabledTools.discoveredTruncated")}
+                        </p>
+                      ) : null}
+                      <div className="flex max-h-48 flex-col gap-1.5 overflow-y-auto pr-1">
+                        {discoveredTools.map((tool) => {
+                          const disabledSet = new Set(parseDisabledTools(disabledToolsText));
+                          const enabled = !disabledSet.has(tool.name);
+                          return (
+                            <label
+                              key={tool.name}
+                              className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 text-xs hover:bg-muted/60"
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 size-3.5 shrink-0"
+                                checked={enabled}
+                                onChange={(e) => {
+                                  const next = new Set(parseDisabledTools(disabledToolsText));
+                                  if (e.target.checked) next.delete(tool.name);
+                                  else next.add(tool.name);
+                                  setDisabledToolsText([...next].join("\n"));
+                                }}
+                              />
+                              <span className="flex min-w-0 flex-col">
+                                <span className="font-mono font-medium text-foreground">
+                                  {tool.name}
+                                </span>
+                                {tool.description ? (
+                                  <span className="line-clamp-2 text-muted-foreground">
+                                    {tool.description}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )
+                ) : null}
+                <Textarea
+                  id="mcp-disabled-tools"
+                  rows={2}
+                  className="font-mono text-xs"
+                  placeholder={t("capabilities:mcp.disabledTools.placeholder")}
+                  value={disabledToolsText}
+                  onChange={(e) => setDisabledToolsText(e.target.value)}
+                />
+                <FieldDescription>{t("capabilities:mcp.disabledTools.help")}</FieldDescription>
+              </Field>
               <AgentPicker
                 tenant={tenant}
                 capability="mcp"

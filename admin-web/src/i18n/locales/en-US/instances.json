@@ -210,7 +210,7 @@
   },
   "capabilities": {
     "title": "Instance capabilities",
-    "description": "Skills, MCP servers, and plugins delivered to this instance. Default and optional items can be toggled per instance or reset to the organization default.",
+    "description": "Skills, MCP servers, plugins, managed instructions, and subagents delivered to this instance. Default and optional items can be toggled per instance or reset to the organization default.",
     "managedOnly": "Managed only",
     "managedOnlyDescription": "This tenant enforces managed-only capabilities: only organization-provided items below are kept on sync, and self-added items inside the instance are removed.",
     "syncRevision": "Rev #{rev}",

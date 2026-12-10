@@ -12,13 +12,17 @@ import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import { MyLlmUsagePage } from "~/features/usage/components/MyLlmUsagePage";
 
-vi.mock("~/features/shell/context", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/features/shell/context")>()),
-  useMe: () => ({
+const meMock = vi.hoisted(() => ({
+  value: {
     user: { id: "usr_1", email: "alice@acme.test", name: "Alice", is_super_admin: false },
     last_tenant_id: "tnt_1",
     tenants: [{ id: "tnt_1", slug: "acme", name: "Acme", status: "active", role: "member" }],
-  }),
+  },
+}));
+
+vi.mock("~/features/shell/context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/features/shell/context")>()),
+  useMe: () => meMock.value,
 }));
 
 beforeAll(() => {
@@ -30,6 +34,11 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  meMock.value = {
+    user: { id: "usr_1", email: "alice@acme.test", name: "Alice", is_super_admin: false },
+    last_tenant_id: "tnt_1",
+    tenants: [{ id: "tnt_1", slug: "acme", name: "Acme", status: "active", role: "member" }],
+  };
   vi.restoreAllMocks();
 });
 
@@ -132,4 +141,38 @@ it("loads personal LLM overview and requests via /me/llm-usage endpoints", async
   expect(await screen.findByText("claude-sonnet")).toBeVisible();
   expect(screen.getAllByText("US$1.25").length).toBeGreaterThanOrEqual(1);
   expect(screen.getAllByText("75%").length).toBeGreaterThanOrEqual(1);
+});
+
+it("shows an empty state instead of blank space when user has no active tenant membership", async () => {
+  meMock.value = {
+    user: {
+      id: "usr_sa",
+      email: "admin@opengent.local",
+      name: "Super Admin",
+      is_super_admin: true,
+    },
+    last_tenant_id: "",
+    tenants: [],
+  };
+  const getMy = vi.spyOn(api.llmUsage, "getMy");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRootRoute();
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: () => <MyLlmUsagePage search={{ from: "2026-10-01", to: "2026-10-07" }} />,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("尚未加入任何有效租户")).toBeVisible();
+  expect(getMy).not.toHaveBeenCalled();
 });

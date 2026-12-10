@@ -61,11 +61,14 @@ function defaultProtocols(p: GatewayProvider): Protocol[] {
   if (p.chat_base_url) configured.push("chat");
   if (p.responses_base_url) configured.push("responses");
   if (p.anthropic_base_url) configured.push("anthropic");
+  if (p.gemini_base_url) configured.push("gemini");
   if (configured.length > 0) return configured;
   if (p.base_api === "anthropic") return ["anthropic"];
   if (p.base_api === "responses") return ["responses"];
+  if (p.base_api === "gemini") return ["gemini"];
   if (p.base_api === "chat") return ["chat"];
   if (p.upstream_provider === "anthropic") return ["anthropic"];
+  if (p.upstream_provider === "gemini") return ["gemini", "chat"];
   if (p.upstream_provider === "openai") return ["responses", "chat"];
   return ["chat"];
 }
@@ -177,6 +180,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
           : provider.chat_base_url ||
             provider.responses_base_url ||
             provider.anthropic_base_url ||
+            provider.gemini_base_url ||
             provider.upstream_base_url ||
             provider.inference_base_url ||
             undefined;

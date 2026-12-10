@@ -289,9 +289,17 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
     onSuccess: (res, m) => {
       if (res.ok) {
         const isDirect = m.delivery_mode !== "gateway";
+        const toolCount = res.tools?.length ?? 0;
         toast.add({
           type: "success",
-          title: t("capabilities:mcp.testOk", { name: m.name, ms: res.latency_ms }),
+          title:
+            toolCount > 0
+              ? t("capabilities:mcp.testOkWithTools", {
+                  name: m.name,
+                  ms: res.latency_ms,
+                  count: toolCount,
+                })
+              : t("capabilities:mcp.testOk", { name: m.name, ms: res.latency_ms }),
           description: isDirect ? t("capabilities:mcp.testOkDirectNote") : undefined,
         });
         return;
@@ -370,6 +378,13 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                 <Badge variant="outline" className="gap-1">
                   <KeyRoundIcon className="size-3" />
                   {t("capabilities:mcp.oauth.badge")}
+                </Badge>
+              ) : null}
+              {row.original.disabled_tools?.length ? (
+                <Badge variant="outline">
+                  {t("capabilities:mcp.disabledToolsBadge", {
+                    count: row.original.disabled_tools.length,
+                  })}
                 </Badge>
               ) : null}
             </div>
@@ -853,6 +868,11 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
             {row.original.model ? (
               <Badge variant="outline" className="font-mono text-[10px]">
                 {row.original.model}
+              </Badge>
+            ) : null}
+            {row.original.effort ? (
+              <Badge variant="secondary" className="text-[10px]">
+                {t(`capabilities:subagent.efforts.${row.original.effort}`)}
               </Badge>
             ) : null}
           </div>

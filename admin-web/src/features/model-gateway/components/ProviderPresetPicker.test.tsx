@@ -1311,11 +1311,11 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(create.mock.calls[0]?.[0]?.body).toEqual(
       expect.objectContaining({
         upstream_provider: "gemini",
-        base_api: "chat",
+        base_api: "gemini",
         models: [
           expect.objectContaining({
             backend_model: "gemini-2.5-pro",
-            protocols: ["chat"],
+            protocols: ["gemini"],
           }),
         ],
       }),

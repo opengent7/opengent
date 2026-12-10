@@ -10,6 +10,7 @@ export type DraftUrls = {
   chat: string;
   responses: string;
   anthropic: string;
+  gemini: string;
   models: string;
 };
 
@@ -62,7 +63,10 @@ export function officialDestinationUrls(
   if (upstreamProvider === "anthropic") return ["https://api.anthropic.com"];
   if (upstreamProvider === "openai") return ["https://api.openai.com/v1"];
   if (upstreamProvider === "gemini") {
-    return ["https://generativelanguage.googleapis.com/v1beta/openai"];
+    return [
+      "https://generativelanguage.googleapis.com",
+      "https://generativelanguage.googleapis.com/v1beta/openai",
+    ];
   }
   return [];
 }
@@ -81,6 +85,12 @@ export function officialProbeFallback(
     return { protocol: "anthropic", baseUrl: "https://api.anthropic.com" };
   }
   if (upstreamProvider === "gemini") {
+    if (preferred === "gemini") {
+      return {
+        protocol: "gemini",
+        baseUrl: "https://generativelanguage.googleapis.com",
+      };
+    }
     return {
       protocol: "chat",
       baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -94,23 +104,25 @@ export function configuredProtocolsForUrls(urls: DraftUrls): Protocol[] {
   if (urls.chat.trim()) out.push("chat");
   if (urls.responses.trim()) out.push("responses");
   if (urls.anthropic.trim()) out.push("anthropic");
+  if (urls.gemini.trim()) out.push("gemini");
   return out;
 }
 
-// Official Gemini without custom URLs only resolves OpenAI Chat; avoid emitting unpublishable Responses/Anthropic entries.
+// Official Gemini without custom URLs resolves native Gemini and OpenAI Chat.
 export function effectiveConfiguredProtocols(
   urls: DraftUrls,
   upstreamProvider?: GatewayPreset["upstream_provider"],
 ): Protocol[] {
   const explicit = configuredProtocolsForUrls(urls);
   if (explicit.length > 0) return explicit;
-  if (upstreamProvider === "gemini") return ["chat"];
+  if (upstreamProvider === "gemini") return ["gemini", "chat"];
   return [];
 }
 
 export function protocolUrlFromDraft(urls: DraftUrls, proto: Protocol): string {
   if (proto === "chat") return urls.chat.trim();
   if (proto === "responses") return urls.responses.trim();
+  if (proto === "gemini") return urls.gemini.trim();
   return urls.anthropic.trim();
 }
 
@@ -121,10 +133,12 @@ export function effectiveFetchProtocol(
 ): { protocol: Protocol; baseUrl: string } {
   const order: Protocol[] =
     preferred === "anthropic"
-      ? ["anthropic", "chat", "responses"]
+      ? ["anthropic", "chat", "responses", "gemini"]
       : preferred === "responses"
-        ? ["responses", "chat", "anthropic"]
-        : ["chat", "responses", "anthropic"];
+        ? ["responses", "chat", "anthropic", "gemini"]
+        : preferred === "gemini"
+          ? ["gemini", "chat", "responses", "anthropic"]
+          : ["chat", "responses", "anthropic", "gemini"];
   for (const proto of order) {
     const u = protocolUrlFromDraft(urls, proto);
     if (u) return { protocol: proto, baseUrl: u };
@@ -154,8 +168,10 @@ export function effectiveDestinationOrigins(
   allowPendingVersionPrefix = false,
 ): Set<string> {
   const out = new Set<string>();
-  const hasProtoUrl = Boolean(urls.chat.trim() || urls.responses.trim() || urls.anthropic.trim());
-  for (const raw of [urls.chat, urls.responses, urls.anthropic, urls.models]) {
+  const hasProtoUrl = Boolean(
+    urls.chat.trim() || urls.responses.trim() || urls.anthropic.trim() || urls.gemini.trim(),
+  );
+  for (const raw of [urls.chat, urls.responses, urls.anthropic, urls.gemini, urls.models]) {
     const key = urlDestinationKey(raw, allowPendingVersionPrefix);
     if (key) out.add(key);
   }
@@ -312,7 +328,10 @@ export function transitionModelsUrl(
 ): { state: ProviderDraftState; wasPreset: boolean; clearedKeys: boolean } {
   const wasPreset = Boolean(state.selectedPresetId);
   const hasInferenceUrl = Boolean(
-    state.urls.chat.trim() || state.urls.responses.trim() || state.urls.anthropic.trim(),
+    state.urls.chat.trim() ||
+    state.urls.responses.trim() ||
+    state.urls.anthropic.trim() ||
+    state.urls.gemini.trim(),
   );
   // Keep cloud upstream_provider always, and keep official upstream_provider when inference endpoints remain default.
   const nextUpstreamProvider = isCloudUpstreamProvider(state.upstreamProvider)
@@ -383,6 +402,7 @@ export function transitionSelectPreset(
     chat: region ? (region.chat_base_url ?? "") : (preset.chat_base_url ?? ""),
     responses: region ? (region.responses_base_url ?? "") : (preset.responses_base_url ?? ""),
     anthropic: region ? (region.anthropic_base_url ?? "") : (preset.anthropic_base_url ?? ""),
+    gemini: region ? (region.gemini_base_url ?? "") : (preset.gemini_base_url ?? ""),
     models: region ? (region.models_url ?? "") : (preset.models_url ?? ""),
   };
   const nextPresetPlan = presetPlanKey(preset.id, nextRegionId);
@@ -392,6 +412,7 @@ export function transitionSelectPreset(
     nextUrls.chat !== state.urls.chat ||
     nextUrls.responses !== state.urls.responses ||
     nextUrls.anthropic !== state.urls.anthropic ||
+    nextUrls.gemini !== state.urls.gemini ||
     nextUrls.models !== state.urls.models;
 
   const { binding, shouldClearKeys } = state.editing
@@ -406,7 +427,8 @@ export function transitionSelectPreset(
   const nextBaseApi: Protocol =
     (preset.base_api === "chat" && nextUrls.chat) ||
     (preset.base_api === "responses" && nextUrls.responses) ||
-    (preset.base_api === "anthropic" && nextUrls.anthropic)
+    (preset.base_api === "anthropic" && nextUrls.anthropic) ||
+    (preset.base_api === "gemini" && nextUrls.gemini)
       ? preset.base_api
       : (configuredProtos[0] ?? "chat");
 
@@ -471,9 +493,12 @@ export function transitionProtocolTab(
   }
   const activeUrl = state.urls[state.baseApi];
   const targetCurrent = state.urls[nextApi];
-  const otherFilledCount = [state.urls.chat, state.urls.responses, state.urls.anthropic].filter(
-    (u) => u.trim() !== "",
-  ).length;
+  const otherFilledCount = [
+    state.urls.chat,
+    state.urls.responses,
+    state.urls.anthropic,
+    state.urls.gemini,
+  ].filter((u) => u.trim() !== "").length;
   if (!targetCurrent.trim() && activeUrl.trim() && otherFilledCount === 1) {
     const wasPreset = Boolean(state.selectedPresetId);
     const respelledUrl = respellBaseUrl(activeUrl, state.baseApi, nextApi);
@@ -491,6 +516,8 @@ export function transitionProtocolTab(
           : state.baseApi === "anthropic"
             ? ""
             : state.urls.anthropic,
+      gemini:
+        nextApi === "gemini" ? respelledUrl : state.baseApi === "gemini" ? "" : state.urls.gemini,
       models: state.urls.models,
     };
     const nextUpstreamProvider = isCloudUpstreamProvider(state.upstreamProvider)

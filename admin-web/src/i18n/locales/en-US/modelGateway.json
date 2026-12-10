@@ -41,7 +41,8 @@
   "protocols": {
     "anthropic": "Anthropic Messages",
     "chat": "Chat Completions",
-    "responses": "Responses"
+    "responses": "Responses",
+    "gemini": "Google Gemini"
   },
   "authKinds": {
     "api_key": "API key",
@@ -135,10 +136,11 @@
     "label": "Auth header",
     "default": "Default (by protocol)",
     "x-api-key": "x-api-key only",
+    "x-goog-api-key": "x-goog-api-key (Gemini / Vertex)",
     "bearer": "Authorization Bearer only",
     "api-key": "api-key (Azure)",
     "both": "Send both (Anthropic relay)",
-    "hint": "Defaults to x-api-key for Anthropic, api-key for Azure OpenAI, and Bearer for others; send both only for third-party Anthropic relays that require it."
+    "hint": "Defaults to x-api-key for Anthropic, x-goog-api-key for Gemini, api-key for Azure OpenAI, and Bearer for others; send both only for third-party Anthropic relays that require it."
   },
   "cloudConfig": {
     "heading": "Enterprise cloud routing configuration",
@@ -147,14 +149,22 @@
     "awsAuthMode": "Bedrock auth mode",
     "awsAuthSigv4": "IAM SigV4 JSON (access_key_id + secret_access_key)",
     "awsAuthBearer": "Bedrock API Key (Bearer)",
+    "awsApiMode": "Bedrock API mode",
+    "awsApiInvokeModel": "InvokeModel (Anthropic)",
+    "awsApiConverse": "Converse (OpenAI Chat)",
+    "awsApiMantle": "Mantle (/v1 · /openai/v1 · /anthropic)",
+    "gcpAuthMode": "Vertex auth mode",
+    "gcpAuthServiceAccount": "Service Account JSON (OAuth2)",
+    "gcpAuthApiKey": "Express Mode (API Key · x-goog-api-key)",
     "gcpProjectId": "GCP Project ID",
     "gcpProjectIdPlaceholder": "my-gcp-project",
+    "gcpProjectIdOptionalPlaceholder": "Optional in Express Mode (uses global publishers/google)",
     "gcpLocation": "GCP Location",
-    "gcpLocationPlaceholder": "us-east5 or global",
+    "gcpLocationPlaceholder": "global / us / eu / us-east5",
     "gcpPublisher": "Vertex publisher",
     "gcpPublisherAnthropic": "Anthropic (Claude rawPredict)",
-    "gcpPublisherGoogle": "Google (OpenAI-compat)",
-    "gcpPublisherOpenai": "OpenAI-compatible",
+    "gcpPublisherGoogle": "Google (Native Gemini)",
+    "gcpPublisherOpenai": "OpenAI-compatible (Partner MaaS)",
     "azureApiVersion": "Azure API version",
     "azureApiVersionPlaceholder": "2025-04-01-preview",
     "azureDeployment": "Default deployment name (optional)",
@@ -191,7 +201,8 @@
     "protocolTabs": {
       "chat": "OpenAI compatible",
       "responses": "OpenAI Responses",
-      "anthropic": "Anthropic compatible"
+      "anthropic": "Anthropic compatible",
+      "gemini": "Google Gemini"
     },
     "detectProtocols": "Detect protocols",
     "detecting": "Detecting…",
@@ -239,6 +250,7 @@
     "chatUrlLabel": "OpenAI Chat URL",
     "responsesUrlLabel": "Responses URL",
     "anthropicUrlLabel": "Anthropic URL",
+    "geminiUrlLabel": "Gemini Native URL",
     "modelsUrlLabel": "Models list URL",
     "duplicate": "Duplicate",
     "remove": "Remove",
@@ -1387,7 +1399,7 @@
     "noCooldown": "Ready"
   },
   "policies": {
-    "subtitle": "Evaluate declarative, bounded, purely in-memory guardrail and routing preference rules before upstream dispatch (zero arbitrary code, zero regex, no prompt logging).",
+    "subtitle": "Evaluate declarative, bounded, purely in-memory guardrail and routing preference rules before upstream dispatch (no regex or prompt storage by default; optional bounded RE2 regex and system prompt injection under D-129).",
     "readOnlyNotice": "Read-only view (auditor role): you can inspect active policies and run the dry-run simulator, but cannot create, edit or delete rules.",
     "actions": {
       "create": "New policy",
@@ -1438,11 +1450,18 @@
       "hasImagesNo": "No images/files",
       "minChars": "Messages ≥ {count} chars",
       "maxChars": "Messages ≤ {count} chars",
+      "promptRegexes": "Regex rules: {count}",
       "deny": "Deny (403 POLICY_DENIED)",
       "capTokens": "Cap output ≤ {tokens}",
       "effort": "Effort → {effort}",
       "preferProviders": "Prefer providers: {count}",
-      "requirePii": "Require in-memory PII masking"
+      "requirePii": "Require in-memory PII masking",
+      "injectSystemPrompt": "Inject system prompt ({mode})",
+      "injectModes": {
+        "prepend": "prepend",
+        "append": "append",
+        "replace": "replace"
+      }
     },
     "empty": {
       "title": "No policy rules yet",
@@ -1551,6 +1570,8 @@
       "resultHeading": "Simulation result",
       "matchedKeywords": "Simulated matched keywords (comma-separated, dry-run only)",
       "matchedKeywordsPlaceholder": "e.g. urgent, translate",
+      "promptText": "Sample prompt text (optional, in-memory only for testing D-129 RE2 regex rules; never stored or logged)",
+      "promptTextPlaceholder": "Enter sample prompt text to test prompt_regexes matching",
       "simulateRouteBtn": "Simulate routing",
       "stageContentRoute": "Content routing",
       "contentRouteMatched": "Matched rule \"{name}\" → member #{index}",
@@ -1577,7 +1598,7 @@
       "deniedBy": "Denied by: {name} ({id})",
       "contentOn": "Tenant content inspection enabled",
       "contentOff": "Tenant content inspection disabled",
-      "skippedContent": "Skipped {count} policy rule(s) requiring request-shape inspection (enable content routing in tenant security policy).",
+      "skippedContent": "Skipped {count} policy rule(s) requiring request-shape inspection or D-129 RE2 regex (enable content routing or the D-129 regex switch).",
       "effectiveActions": "Effective merged actions",
       "noEffectiveActions": "No rewrite actions (dispatched with original request and route-group defaults).",
       "matchedHeading": "Matched policies (priority order)",
@@ -1675,7 +1696,8 @@
       "ips": "IPv4 addresses (IP)",
       "secrets": "Secrets & tokens (sk- / AKIA / ghp_ / glpat-)",
       "credit_cards": "Credit card numbers (Luhn validated)",
-      "national_ids": "National IDs / SSN (CN_ID / SSN)"
+      "national_ids": "National IDs / SSN (CN_ID / SSN)",
+      "custom_terms": "Custom terms"
     },
     "customTerms": {
       "label": "Custom terms (exact literal match)",
@@ -1708,6 +1730,7 @@
     "button": "Magpie plugins",
     "title": "Magpie provider plugins",
     "description": "Install OpenCode v1 / Magpie community provider plugins to connect additional vendors and subscriptions through OpenGent's Model Gateway.",
+    "websiteLink": "Open {name} website",
     "tabs": {
       "installed": "Installed ({count})",
       "catalog": "Community catalog"
@@ -1728,6 +1751,7 @@
       "searchPlaceholder": "Search Magpie community provider plugins…",
       "offlineNotice": "Showing curated offline catalog (remote Magpie registry unavailable).",
       "installed": "Installed",
+      "website": "Website",
       "empty": "No matching provider plugins found."
     },
     "installed": {

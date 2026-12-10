@@ -106,6 +106,8 @@ function setupMocks() {
     ],
   } as never);
   vi.spyOn(api.agentPlugins, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.instructions, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.subagents, "list").mockResolvedValue({ items: [] } as never);
   vi.spyOn(api.members, "listTenant").mockResolvedValue({
     items: [{ user_id: "usr_1", name: "Alice", email: "alice@example.com" }],
   } as never);

@@ -80,7 +80,9 @@
   },
   "mine": {
     "title": "My model usage",
-    "description": "Your model gateway requests, tokens, and estimated USD cost across instances and model API keys."
+    "description": "Your model gateway requests, tokens, and estimated USD cost across instances and model API keys.",
+    "noTenantTitle": "No active tenant membership",
+    "noTenantDescription": "Personal model usage is tracked per tenant. Join an active tenant to view your model gateway requests, tokens, and estimated cost here."
   },
   "empty": {
     "title": "No model usage records",
@@ -129,12 +131,14 @@
     "apps": {
       "claude_code": "Claude Code",
       "codex": "Codex",
+      "gemini": "Google Gemini",
       "qwen_code": "Qwen Code etc."
     },
     "protocols": {
       "anthropic": "Anthropic Messages",
       "responses": "OpenAI Responses",
-      "chat": "OpenAI Chat"
+      "chat": "OpenAI Chat",
+      "gemini": "Google Gemini"
     },
     "paths": {
       "messages": "Messages",

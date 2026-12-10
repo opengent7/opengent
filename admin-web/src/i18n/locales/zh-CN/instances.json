@@ -210,7 +210,7 @@
   },
   "capabilities": {
     "title": "实例能力开关",
-    "description": "下发到该实例的 Skill、MCP 与插件。默认项与可选项可按实例单独启停，也可一键恢复组织默认。",
+    "description": "下发到该实例的 Skill、MCP、插件、托管指令与子代理。默认项与可选项可按实例单独启停，也可一键恢复组织默认。",
     "managedOnly": "仅托管条目",
     "managedOnlyDescription": "当前租户开启了仅托管能力策略：每次同步仅保留下方组织统一下发的条目，实例内成员自行添加的条目会被清除。",
     "syncRevision": "同步版 #{rev}",

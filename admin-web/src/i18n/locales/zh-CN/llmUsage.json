@@ -80,7 +80,9 @@
   },
   "mine": {
     "title": "我的模型用量",
-    "description": "查看你在各实例及模型 API Key 下经模型网关发起的请求、Token 与美元估算费用。"
+    "description": "查看你在各实例及模型 API Key 下经模型网关发起的请求、Token 与美元估算费用。",
+    "noTenantTitle": "尚未加入任何有效租户",
+    "noTenantDescription": "个人模型用量按所属租户统计；加入租户后即可在此查看你的模型调用、Token 与费用明细。"
   },
   "empty": {
     "title": "暂无模型用量记录",
@@ -129,12 +131,14 @@
     "apps": {
       "claude_code": "Claude Code",
       "codex": "Codex",
+      "gemini": "Google Gemini",
       "qwen_code": "Qwen Code 等"
     },
     "protocols": {
       "anthropic": "Anthropic Messages",
       "responses": "OpenAI Responses",
-      "chat": "OpenAI Chat"
+      "chat": "OpenAI Chat",
+      "gemini": "Google Gemini"
     },
     "paths": {
       "messages": "Messages",

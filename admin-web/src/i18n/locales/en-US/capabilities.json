@@ -27,11 +27,13 @@
   "agentPicker": {
     "disabledBadge": "Disabled",
     "mcpPendingBadge": "Not synced yet",
+    "subagentPendingBadge": "No subagent sync",
     "showDisabled": "Show disabled agents ({count})",
     "hideDisabled": "Hide disabled agents",
     "syncedWithPolicy": "Synced with enabled agents from Agent & Access Policy.",
     "noneEnabled": "No supported agents are currently enabled in Agent & Access Policy. Pick from disabled agents below or leave empty to apply to all.",
-    "mcpSyncNote": "Automatic MCP sync currently applies to Claude Code and Codex only.",
+    "mcpSyncNote": "Automatic MCP sync covers all 7 managed agents (Claude Code, Codex, OpenCode, Pi, Antigravity, Qwen Code, and Cursor).",
+    "subagentSyncNote": "Automatic managed subagent sync supports Claude Code, Codex (.toml), Cursor, OpenCode, Antigravity, and Qwen Code; agents marked \"No subagent sync\" skip subagent files inside instances.",
     "unsupportedEnabled": "Enabled agents without automatic capability sync yet: {agents}."
   },
   "agentsHelp": "Leave empty to apply to all agents.",
@@ -302,6 +304,19 @@
       "doneSummary": "Imported {created} of {total} MCP servers"
     },
     "remoteModeLabel": "Gateway integration mode",
+    "testOkWithTools": "{name} connected ({ms} ms, {count} tools discovered)",
+    "disabledToolsBadge": "{count} disabled",
+    "disabledTools": {
+      "label": "Disabled tools (disabled_tools)",
+      "help": "One MCP tool name per line or comma-separated. Blocked at the Gateway proxy and synced to supporting agents (Claude Code, Codex, OpenCode, Qwen Code).",
+      "placeholder": "delete_repository\ndrop_table",
+      "discoverAction": "Test & discover tools",
+      "discovering": "Discovering tools…",
+      "discoveredSummary": "Discovered {count} tools from upstream (uncheck to disable)",
+      "discoveredTruncated": "Upstream returned more than 256 tools; showing the first 256.",
+      "discoveredEmpty": "Connected, but upstream returned no tools list (you can still disable tools by name below).",
+      "discoverFailed": "Tool discovery failed: {reason}"
+    },
     "remoteModes": {
       "standard": "Standard remote MCP",
       "oauth": "Remote MCP with OAuth 2.0",
@@ -372,9 +387,19 @@
   "subagent": {
     "create": "New subagent",
     "edit": "Edit {name}",
-    "description": "Managed subagents are synced as <name>.md definitions with YAML frontmatter into each agent's subagents directory.",
+    "description": "Managed subagents are synced into each agent's subagents directory in its native format (.codex/agents/<name>.toml for Codex; <name>.md with YAML frontmatter for Claude Code, Cursor, OpenCode, Antigravity, and Qwen Code).",
     "model": "Model override (optional)",
     "modelPlaceholder": "e.g. claude-sonnet-4-6",
+    "effort": "Reasoning effort (optional)",
+    "effortHelp": "Written as effort in Claude Code and model_reasoning_effort in Codex.",
+    "efforts": {
+      "default": "Default (inherit)",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high (xhigh)",
+      "max": "Max"
+    },
     "tools": "Allowed tools (optional, comma or newline separated)",
     "toolsPlaceholder": "Read, Grep, Glob, Bash",
     "prompt": "System prompt",
@@ -459,7 +484,9 @@
     "shared": "Delivery of tenant-wide entries in this project",
     "noShared": "No tenant-wide entries",
     "ownSkills": "Project skills",
-    "ownMcp": "Project MCP servers"
+    "ownMcp": "Project MCP servers",
+    "ownInstructions": "Project instructions",
+    "ownSubagents": "Project subagents"
   },
   "marketplace": {
     "allCategories": "All categories",

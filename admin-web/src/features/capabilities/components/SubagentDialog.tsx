@@ -21,10 +21,14 @@ import { Textarea } from "~/components/ui/textarea";
 import { capKeys } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
 import { CAPABILITY_DESCRIPTION_MAX, CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Subagent = components["schemas"]["Subagent"];
+type SubagentEffort = NonNullable<Subagent["effort"]>;
+
+const EFFORT_OPTIONS: readonly SubagentEffort[] = ["", "low", "medium", "high", "xhigh", "max"];
 
 type SubagentDialogProps = {
   tenant: string;
@@ -50,6 +54,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [model, setModel] = useState(initial?.model ?? "");
+  const [effort, setEffort] = useState<SubagentEffort>((initial?.effort as SubagentEffort) ?? "");
   const [toolsText, setToolsText] = useState((initial?.tools ?? []).join(", "));
   const [prompt, setPrompt] = useState(initial?.prompt ?? "");
   const [agents, setAgents] = useState<AgentKind[]>(
@@ -57,7 +62,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
   );
   const [error, setError] = useState<unknown>(null);
 
-  const sig = JSON.stringify([name, description, model, toolsText, prompt, agents]);
+  const sig = JSON.stringify([name, description, model, effort, toolsText, prompt, agents]);
   const [baseline] = useState(sig);
   const isDirty = sig !== baseline;
 
@@ -76,6 +81,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
             body: {
               description,
               model: model.trim(),
+              effort,
               tools,
               prompt,
               applicable_agents: agents,
@@ -88,6 +94,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
               name: name.trim(),
               description,
               model: model.trim() || undefined,
+              effort: effort || undefined,
               tools,
               prompt,
               applicable_agents: agents,
@@ -157,16 +164,29 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="subagent-tools">{t("capabilities:subagent.tools")}</FieldLabel>
-                <Input
-                  id="subagent-tools"
-                  className="font-mono"
-                  placeholder={t("capabilities:subagent.toolsPlaceholder")}
-                  value={toolsText}
-                  onChange={(e) => setToolsText(e.target.value)}
+                <FieldLabel>{t("capabilities:subagent.effort")}</FieldLabel>
+                <OptionSelect
+                  label={t("capabilities:subagent.effort")}
+                  value={effort}
+                  onChange={(v) => setEffort(v as SubagentEffort)}
+                  options={EFFORT_OPTIONS.map((value) => ({
+                    value,
+                    label: t(`capabilities:subagent.efforts.${value || "default"}`),
+                  }))}
                 />
+                <FieldDescription>{t("capabilities:subagent.effortHelp")}</FieldDescription>
               </Field>
             </div>
+            <Field>
+              <FieldLabel htmlFor="subagent-tools">{t("capabilities:subagent.tools")}</FieldLabel>
+              <Input
+                id="subagent-tools"
+                className="font-mono"
+                placeholder={t("capabilities:subagent.toolsPlaceholder")}
+                value={toolsText}
+                onChange={(e) => setToolsText(e.target.value)}
+              />
+            </Field>
             <Field>
               <FieldLabel htmlFor="subagent-prompt">{t("capabilities:subagent.prompt")}</FieldLabel>
               <Textarea
@@ -180,6 +200,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
             </Field>
             <AgentPicker
               tenant={tenant}
+              capability="subagent"
               idPrefix="subagent-agent"
               value={agents}
               onChange={setAgents}
