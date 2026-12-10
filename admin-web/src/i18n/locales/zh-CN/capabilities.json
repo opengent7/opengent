@@ -111,6 +111,21 @@
         "warn": "仅告警（默认）",
         "block": "阻断发布与下发"
       }
+    },
+    "mcpPolicy": {
+      "title": "高危 stdio MCP 安全扫描处置策略",
+      "saved": "高危 stdio MCP 处置策略已更新",
+      "warnDescription": "当前为仅告警模式：扫描出高危风险（内联 shell/eval、远程 URL 包执行、敏感注入环境变量或明文密钥）的 stdio MCP 会标记警示供审查，但仍允许保存与下发。",
+      "blockDescription": "当前为严格阻断模式：禁止创建或修改扫描为高危的 stdio MCP，并在实例同步时自动跳过已有高危 stdio MCP。",
+      "options": {
+        "warn": "仅告警（默认）",
+        "block": "阻断保存与下发"
+      }
+    },
+    "mcpReport": {
+      "title": "{name} 的静态安全扫描报告",
+      "description": "针对 stdio 命令、参数与字面环境变量的静态风险检测（仅展示规则与位置，绝不回显明文密钥或参数值）。",
+      "empty": "未检出安全风险项。"
     }
   },
   "version": {

@@ -65,10 +65,12 @@
       "SSO_REQUIRED": "Sign in with your tenant’s single sign-on provider.",
       "TENANT_SUSPENDED": "This tenant is suspended.",
       "SKILL_SCAN_BLOCKED": "Skill security scan detected high-risk findings and tenant policy blocks publishing.",
+      "MCP_SCAN_BLOCKED": "stdio MCP security scan detected high-risk findings and tenant policy blocks saving.",
       "PROVIDER_PLUGIN_NOT_ALLOWED": "This Magpie provider plugin is not in the platform allowlist or provider plugins are disabled."
     },
     "details": {
       "skillScanBlocked": "Skill security scan found {count} risk finding(s) (score {score}/100) and was blocked by tenant policy. Remove high-risk patterns or switch the Skill scan policy to Warn.",
+      "mcpScanBlocked": "stdio MCP security scan found {count} risk finding(s) (score {score}/100) and was blocked by tenant policy. Remove high-risk commands/secrets or switch the stdio MCP scan policy to Warn.",
       "originChangeHeaders": "Changing the target URL origin requires re-entering or clearing encrypted custom headers so existing credentials are not sent to a different host.",
       "originChangeSecret": "Changing the target URL origin requires rotating or clearing the signing secret so existing credentials are not sent to a different host.",
       "pluginInUse": "{count} model gateway provider(s) still reference this plugin. Delete those providers first before uninstalling.",

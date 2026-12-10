@@ -25,6 +25,14 @@ describe("errorMessage", () => {
     expect(errorMessage(scanErr)).toContain("95");
     expect(errorMessage(scanErr)).toContain("3");
 
+    const mcpScanErr = new OpenGentApiError(409, "MCP_SCAN_BLOCKED", "blocked", {
+      score: 65,
+      findings_count: 2,
+    });
+    expect(errorMessage(mcpScanErr)).toContain("65");
+    expect(errorMessage(mcpScanErr)).toContain("2");
+    expect(errorMessage(mcpScanErr)).not.toBe(errorMessage(scanErr));
+
     const allowErr = new OpenGentApiError(403, "PROVIDER_PLUGIN_NOT_ALLOWED", "not allowed", {
       reason: "spec_not_in_allowlist",
     });

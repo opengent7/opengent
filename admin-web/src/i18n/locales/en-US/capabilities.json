@@ -111,6 +111,21 @@
         "warn": "Warn only (default)",
         "block": "Block publish & delivery"
       }
+    },
+    "mcpPolicy": {
+      "title": "High-risk stdio MCP security policy",
+      "saved": "High-risk stdio MCP policy updated",
+      "warnDescription": "High-risk stdio MCP scan findings (inline shell/eval, remote URL runners, loader env overrides, hardcoded secrets) are flagged for review while still allowing saving and instance delivery.",
+      "blockDescription": "High-risk stdio MCP servers are blocked on create and config update, and existing high-risk stdio MCP servers are skipped during instance sync.",
+      "options": {
+        "warn": "Warn only (default)",
+        "block": "Block save & delivery"
+      }
+    },
+    "mcpReport": {
+      "title": "Static security scan for {name}",
+      "description": "Metadata-only findings for stdio command, arguments, and literal environment variables (no secret values are ever echoed).",
+      "empty": "No risk findings detected."
     }
   },
   "version": {

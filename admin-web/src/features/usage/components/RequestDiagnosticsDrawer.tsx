@@ -125,7 +125,25 @@ export function RequestDiagnosticsDrawer({
                     {t("llmUsage:requests.diagnostics.virtualKey", { id: request.virtual_key_id })}
                   </span>
                 ) : null}
+                {request.session_hash ? (
+                  <span className="font-mono">
+                    {t("llmUsage:requests.diagnostics.sessionHash", { hash: request.session_hash })}
+                  </span>
+                ) : null}
               </div>
+              {request.system_bytes !== undefined ||
+              request.tools_bytes !== undefined ||
+              request.messages_bytes !== undefined ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular-nums">
+                  <span>
+                    {t("llmUsage:requests.diagnostics.contextSegments", {
+                      system: formatBytes(request.system_bytes ?? 0),
+                      tools: formatBytes(request.tools_bytes ?? 0),
+                      messages: formatBytes(request.messages_bytes ?? 0),
+                    })}
+                  </span>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -281,6 +299,20 @@ export function RequestDiagnosticsDrawer({
                     ) : attempt.content_route_source === "decision_model" ? (
                       <Badge variant="secondary" className="text-[11px] font-normal">
                         {t("llmUsage:requests.diagnostics.contentRouteDecision")}
+                      </Badge>
+                    ) : null}
+                    {attempt.content_route_rule_id ? (
+                      <Badge variant="outline" className="font-mono text-[11px] font-normal">
+                        {t("llmUsage:requests.diagnostics.contentRouteRuleId", {
+                          id: attempt.content_route_rule_id,
+                        })}
+                      </Badge>
+                    ) : null}
+                    {attempt.content_route_confidence ? (
+                      <Badge variant="outline" className="text-[11px] font-normal">
+                        {t(
+                          `llmUsage:requests.diagnostics.contentRouteConfidence.${attempt.content_route_confidence}` as never,
+                        )}
                       </Badge>
                     ) : null}
                     {attempt.matched_policy_ids.length > 0 ? (

@@ -17,6 +17,7 @@ import {
   SkillsTable,
   SubagentsTable,
 } from "~/features/capabilities/components/CapabilityTables";
+import { McpStdioScanPolicyBar } from "~/features/capabilities/components/McpStdioScanPolicyBar";
 import { SkillScanPolicyBar } from "~/features/capabilities/components/SkillScanPolicyBar";
 import { CAPABILITY_TABS, type CapabilityTab } from "~/features/capabilities/search";
 
@@ -62,6 +63,7 @@ export function CapabilitiesPage({ tenant, tab, oauthResult }: CapabilitiesPageP
           <CapabilityDiscoverSection tenant={tenant} kind="skill" canInstall={canManage} />
         </TabsContent>
         <TabsContent value="mcp" className="flex flex-col gap-6 pt-4">
+          <McpStdioScanPolicyBar tenant={tenant} />
           <McpTable tenant={tenant} prefill={customMcp} onClearPrefill={() => setCustomMcp(null)} />
           <CapabilityDiscoverSection
             tenant={tenant}

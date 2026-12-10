@@ -26,6 +26,13 @@ export function errorMessage(err: unknown): string {
         return i18n.t("common:errors.details.skillScanBlocked", { score, count });
       }
     }
+    if (err.code === "MCP_SCAN_BLOCKED") {
+      const score = detailNumber(err.details, "score");
+      const count = detailNumber(err.details, "findings_count");
+      if (score !== undefined && count !== undefined) {
+        return i18n.t("common:errors.details.mcpScanBlocked", { score, count });
+      }
+    }
     if (err.code === "PROVIDER_PLUGIN_NOT_ALLOWED" && reason) {
       const detailKey = `common:errors.details.providerPlugin.${reason}`;
       if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));

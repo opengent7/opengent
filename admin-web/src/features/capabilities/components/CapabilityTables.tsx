@@ -21,6 +21,13 @@ import { errorMessage, errorRequestId } from "~/api/errors";
 import { DataTable } from "~/components/DataTable";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { toast } from "~/components/ui/toast";
 import { useCan } from "~/features/access/useCan";
 import {
@@ -277,6 +284,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
   const [egress, setEgress] = useState<Mcp | null>(null);
   const [auditMcp, setAuditMcp] = useState<Mcp | null>(null);
   const [oauthMcp, setOauthMcp] = useState<Mcp | null>(null);
+  const [scanMcp, setScanMcp] = useState<Mcp | null>(null);
   const [testingIds, setTestingIds] = useState<ReadonlySet<string>>(() => new Set());
   const testConnection = useMutation({
     mutationFn: (m: Mcp) => api.mcpServers.test({ path: { mcp_server: m.id } }),
@@ -362,7 +370,32 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                   )}
                 </Badge>
               ) : (
-                <Badge variant="outline">{t("capabilities:mcp.deliveryBadges.stdio")}</Badge>
+                <>
+                  <Badge variant="outline">{t("capabilities:mcp.deliveryBadges.stdio")}</Badge>
+                  {row.original.scan_status && row.original.scan_status !== "pending" ? (
+                    <button
+                      type="button"
+                      className="cursor-pointer"
+                      onClick={() => setScanMcp(row.original)}
+                    >
+                      <Badge
+                        variant={
+                          row.original.scan_status === "high"
+                            ? "destructive"
+                            : row.original.scan_status === "warn"
+                              ? "outline"
+                              : "secondary"
+                        }
+                        className="text-[10px]"
+                      >
+                        {t(`capabilities:scan.status.${row.original.scan_status}`)}
+                        {(row.original.scan_report?.findings.length ?? 0) > 0
+                          ? ` (${row.original.scan_report?.findings.length})`
+                          : ""}
+                      </Badge>
+                    </button>
+                  ) : null}
+                </>
               )}
               {row.original.remote?.builtin_web_search ? (
                 <Badge variant="outline" className="gap-1">
@@ -559,6 +592,71 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
       ) : null}
       {oauthMcp ? (
         <McpOAuthDialog tenant={tenant} mcp={oauthMcp} onClose={() => setOauthMcp(null)} />
+      ) : null}
+      {scanMcp ? (
+        <Dialog open onOpenChange={(open) => !open && setScanMcp(null)}>
+          <DialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>
+                {t("capabilities:scan.mcpReport.title", { name: scanMcp.name })}
+              </DialogTitle>
+              <DialogDescription>{t("capabilities:scan.mcpReport.description")}</DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col gap-3 text-xs">
+              <div className="flex items-center gap-2">
+                <Badge
+                  variant={
+                    scanMcp.scan_status === "high"
+                      ? "destructive"
+                      : scanMcp.scan_status === "warn"
+                        ? "outline"
+                        : "secondary"
+                  }
+                >
+                  {t(`capabilities:scan.status.${scanMcp.scan_status ?? "pending"}`)}
+                </Badge>
+                {scanMcp.scan_report ? (
+                  <span className="text-muted-foreground tabular-nums">
+                    {t("capabilities:scan.findingsHeading", {
+                      count: scanMcp.scan_report.findings.length,
+                      score: scanMcp.scan_report.score,
+                    })}
+                  </span>
+                ) : null}
+              </div>
+              {scanMcp.scan_report && scanMcp.scan_report.findings.length > 0 ? (
+                <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
+                  {scanMcp.scan_report.findings.map((f) => (
+                    <div
+                      key={`${f.rule_id}-${f.path}-${f.line ?? 0}`}
+                      className="flex flex-col gap-1 rounded-md border bg-muted/20 p-2.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge
+                          variant={
+                            f.severity === "critical" || f.severity === "high"
+                              ? "destructive"
+                              : "outline"
+                          }
+                          className="text-[10px]"
+                        >
+                          {t(`capabilities:scan.severity.${f.severity}`)}
+                        </Badge>
+                        <span className="font-mono font-medium">{f.rule_id}</span>
+                        <span className="font-mono text-muted-foreground">{f.path}</span>
+                      </div>
+                      <p className="text-muted-foreground">{f.message}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="rounded-md border border-dashed p-4 text-center text-muted-foreground">
+                  {t("capabilities:scan.mcpReport.empty")}
+                </p>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
       ) : null}
     </>
   );
