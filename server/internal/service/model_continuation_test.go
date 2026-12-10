@@ -82,7 +82,19 @@ func TestBoundMember(t *testing.T) {
 		t.Fatalf("price of the bound member: %+v", out.Prices)
 	}
 
+	emailsTrue := true
+	piiCfg := &domain.PIIMaskingConfig{Emails: &emailsTrue}
 	rt.ModelSlug = "claude-sonnet-4-5"
+	rt.PIIMasking = true
+	rt.PIIMaskingOverride = domain.RoutePIIBypass
+	rt.PIIConfig = piiCfg
+	rt.D129 = domain.EffectiveModelGatewayD129{
+		PolicyRegex:              true,
+		BodyCapture:              true,
+		BodyCaptureMaxBytes:      4096,
+		BodyCaptureRetentionDays: 7,
+		UpstreamErrorEcho:        true,
+	}
 	rt.Policies = []domain.ModelGatewayPolicy{{
 		ID:      "mgpol_1",
 		Name:    "deny-all",
@@ -96,5 +108,11 @@ func TestBoundMember(t *testing.T) {
 	}
 	if outWithPol.ModelSlug != "claude-sonnet-4-5" || len(outWithPol.Policies) != 1 || outWithPol.Policies[0].ID != "mgpol_1" {
 		t.Fatalf("boundMember dropped policies or ModelSlug: %+v", outWithPol)
+	}
+	if outWithPol.D129 != rt.D129 {
+		t.Fatalf("boundMember dropped D129: got %+v want %+v", outWithPol.D129, rt.D129)
+	}
+	if outWithPol.PIIMaskingOverride != domain.RoutePIIBypass || outWithPol.PIIConfig != piiCfg {
+		t.Fatalf("boundMember dropped PIIMaskingOverride or PIIConfig: override=%q cfg=%+v", outWithPol.PIIMaskingOverride, outWithPol.PIIConfig)
 	}
 }

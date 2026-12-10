@@ -4,6 +4,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { api } from "~/api/client";
 
 export const tenantKeys = {
+  root: ["tenant"] as const,
   all: (tenant: string) => ["tenant", tenant] as const,
   detail: (tenant: string) => [...tenantKeys.all(tenant), "detail"] as const,
   projects: (tenant: string) => [...tenantKeys.all(tenant), "projects"] as const,

@@ -20,6 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
 const llmUsageRecompute = time.Hour
@@ -32,7 +33,10 @@ type LLMUsageService struct {
 	logger              *slog.Logger
 	audit               *audit.Recorder
 	attemptUnknownAfter time.Duration
+	otlp                *telemetry.Exporter
 }
+
+func (s *LLMUsageService) SetOTLPExporter(exp *telemetry.Exporter) { s.otlp = exp }
 
 func NewLLMUsageService(s Store, logger *slog.Logger) *LLMUsageService {
 	return NewLLMUsageServiceWithUnknownAfter(s, logger, LLMAttemptUnknownAfter)
@@ -66,6 +70,14 @@ func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttem
 	if crSource != "" && crSource != "rule" && crSource != "decision_model" {
 		crSource = ""
 	}
+	crRuleID := a.ContentRouteRuleID
+	if len(crRuleID) > 64 {
+		crRuleID = crRuleID[:64]
+	}
+	crConfidence := a.ContentRouteConfidence
+	if !domain.ValidContentRouteConfidence(crConfidence) {
+		crConfidence = ""
+	}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: a.TenantID}, func(q *sqlc.Queries) error {
 		return q.StartLLMAttempt(ctx, sqlc.StartLLMAttemptParams{
 			AttemptID: a.AttemptID, TenantID: a.TenantID, RequestID: a.RequestID, AttemptNo: int32(a.AttemptNo), //nolint:gosec // 上面已校验 1..MaxInt32
@@ -74,6 +86,7 @@ func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttem
 			RouteGroupID: a.RouteGroupID, RevisionID: a.RevisionID, ProviderID: a.ProviderID, AccountID: a.AccountID,
 			RequestedModel: a.RequestedModel, StartedAt: ts(a.StartedAt.UTC()), Continuation: a.Continuation,
 			MatchedPolicyIds: policyIDs, ContentRouteSource: crSource,
+			ContentRouteRuleID: crRuleID, ContentRouteConfidence: crConfidence,
 		})
 	})
 	if err != nil {
@@ -100,7 +113,7 @@ func validAttemptResult(r gateway.ModelAttemptResult) error {
 		return domain.ErrInvalidLLMRequest
 	}
 	if u := r.Usage; u != nil {
-		if err := domain.ValidateLLMUsage(u.UsageStatus, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.WebSearchRequests); err != nil {
+		if err := domain.ValidateLLMUsage(u.UsageStatus, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CacheWrite1hTokens, u.ReasoningTokens, u.WebSearchRequests); err != nil {
 			return err
 		}
 	}
@@ -128,7 +141,7 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 	}
 	tokens := func(n int64) pgtype.Int8 { return pgtype.Int8{Int64: n, Valid: usage != domain.LLMUsageUnknown} }
 	cost, err := estimateCost(u.Price, usage, domain.LLMTokens{
-		Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheWrite: u.CacheWriteTokens,
+		Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheWrite: u.CacheWriteTokens, CacheWrite1h: u.CacheWrite1hTokens,
 	})
 	if err != nil {
 		return err
@@ -138,6 +151,7 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 		TenantID: r.TenantID, RequestID: r.RequestID, AttemptID: r.AttemptID, ServedModel: optText(u.ServedModel),
 		Status: r.Status, ErrorClass: r.ErrorClass, UsageStatus: usage, InputTokens: tokens(u.InputTokens),
 		OutputTokens: tokens(u.OutputTokens), CacheReadTokens: tokens(u.CacheReadTokens), CacheWriteTokens: tokens(u.CacheWriteTokens),
+		CacheWrite1hTokens: tokens(u.CacheWrite1hTokens), ReasoningTokens: tokens(u.ReasoningTokens),
 		WebSearchRequests: tokens(u.WebSearchRequests),
 		PriceSnapshot:     cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
 		CostStatus: optText(cost.Status), CostSource: optText(cost.Source), OccurredAt: ts(at),
@@ -200,10 +214,13 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 		return err
 	}
 	if e.LatencyMS < 0 || e.BytesIn < 0 || e.BytesOut < 0 || e.OccurredAt.IsZero() || e.FirstByteMS < 0 ||
-		(!e.HasFirstByte && e.FirstByteMS != 0) || !domain.ValidLLMClientProtocol(e.ClientProtocol) {
+		(!e.HasFirstByte && e.FirstByteMS != 0) || !domain.ValidLLMClientProtocol(e.ClientProtocol) ||
+		(e.SystemBytes != nil && *e.SystemBytes < 0) ||
+		(e.ToolsBytes != nil && *e.ToolsBytes < 0) ||
+		(e.MessagesBytes != nil && *e.MessagesBytes < 0) {
 		return domain.ErrInvalidLLMRequest
 	}
-	if err := domain.ValidateLLMUsage(e.UsageStatus, e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens, e.WebSearchRequests); err != nil {
+	if err := domain.ValidateLLMUsage(e.UsageStatus, e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens, e.CacheWrite1hTokens, e.ReasoningTokens, e.WebSearchRequests); err != nil {
 		return err
 	}
 	attemptID := ""
@@ -226,6 +243,7 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	if err != nil {
 		return err
 	}
+	var inserted bool
 	err = s.store.WithScope(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries) error {
 		if e.FinalAttempt != nil {
 			if err := finishAttempt(ctx, q, *e.FinalAttempt); err != nil {
@@ -240,10 +258,17 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 			RequestedModel: optText(e.RequestedModel), ServedModel: optText(e.ServedModel),
 			BackendRequestID: optText(e.BackendRequestID), InputTokens: tokens(e.InputTokens),
 			OutputTokens: tokens(e.OutputTokens), CacheReadTokens: tokens(e.CacheReadTokens),
-			CacheWriteTokens: tokens(e.CacheWriteTokens), WebSearchRequests: tokens(e.WebSearchRequests),
+			CacheWriteTokens: tokens(e.CacheWriteTokens), CacheWrite1hTokens: tokens(e.CacheWrite1hTokens),
+			ReasoningTokens: tokens(e.ReasoningTokens), WebSearchRequests: tokens(e.WebSearchRequests),
+			StopReason: optText(e.StopReason), Stream: optBool(e.Stream),
 			UsageStatus: usage, Status: e.Status,
 			ErrorClass: e.ErrorClass, Method: e.Method, ProtocolPath: e.ProtocolPath, StatusCode: e.StatusCode,
-			LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut, ClientAborted: e.ClientAborted,
+			LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut,
+			SessionHash:   optText(e.SessionHash),
+			SystemBytes:   optInt64Ptr(e.SystemBytes),
+			ToolsBytes:    optInt64Ptr(e.ToolsBytes),
+			MessagesBytes: optInt64Ptr(e.MessagesBytes),
+			ClientAborted: e.ClientAborted,
 			PriceSnapshot: cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
 			CostStatus: optText(cost.Status), CostSource: optText(cost.Source), OccurredAt: ts(e.OccurredAt.UTC()),
 			FirstByteMs:    pgtype.Int8{Int64: e.FirstByteMS, Valid: e.HasFirstByte},
@@ -252,10 +277,76 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 		if err != nil || n == 0 {
 			return err
 		}
+		inserted = true
 		return markLateHour(ctx, q, e.TenantID, e.OccurredAt)
 	})
 	if err != nil {
 		return fmt.Errorf("record model request %s: %w", e.RequestID, err)
+	}
+	// Persist optional D-129 body/PII/error preview in an independent transaction so payload failures never roll back billing.
+	if inserted && e.Payload != nil {
+		piiJSON := []byte("[]")
+		if len(e.Payload.PIIRecords) > 0 {
+			if raw, merr := json.Marshal(e.Payload.PIIRecords); merr == nil {
+				piiJSON = raw
+			}
+		}
+		expiresAt := e.Payload.ExpiresAt
+		if expiresAt.IsZero() {
+			expiresAt = e.OccurredAt.UTC().AddDate(0, 0, domain.DefaultBodyCaptureRetention)
+		}
+		if perr := s.store.WithScope(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries) error {
+			return q.UpsertLLMRequestPayload(ctx, sqlc.UpsertLLMRequestPayloadParams{
+				RequestID:           e.RequestID,
+				TenantID:            e.TenantID,
+				ProjectID:           e.ProjectID,
+				UserID:              e.UserID,
+				OccurredAt:          ts(e.OccurredAt.UTC()),
+				RequestBody:         optText(e.Payload.RequestBodyPreview),
+				ResponseBody:        optText(e.Payload.ResponseBodyPreview),
+				Truncated:           e.Payload.RequestTruncated || e.Payload.ResponseTruncated,
+				PiiRecords:          piiJSON,
+				UpstreamErrorDetail: optText(e.Payload.UpstreamErrorDetail),
+				ExpiresAt:           ts(expiresAt.UTC()),
+			})
+		}); perr != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "persist d129 llm request payload failed", "tenant_id", e.TenantID, "request_id", e.RequestID, "error", perr)
+		}
+	}
+	if s.otlp != nil {
+		ev := telemetry.LLMSpanEvent{
+			RequestID:        e.RequestID,
+			TenantID:         e.TenantID,
+			ProjectID:        e.ProjectID,
+			UserID:           e.UserID,
+			CallerKind:       callerKind,
+			RouteGroupID:     e.RouteGroupID,
+			ProviderID:       e.ProviderID,
+			RequestedModel:   e.RequestedModel,
+			ServedModel:      e.ServedModel,
+			ClientProtocol:   e.ClientProtocol,
+			Status:           e.Status,
+			ErrorClass:       e.ErrorClass,
+			StopReason:       e.StopReason,
+			StatusCode:       e.StatusCode,
+			Stream:           e.Stream != nil && *e.Stream,
+			LatencyMS:        e.LatencyMS,
+			FirstByteMS:      e.FirstByteMS,
+			HasFirstByte:     e.HasFirstByte,
+			InputTokens:      e.InputTokens,
+			OutputTokens:     e.OutputTokens,
+			CacheReadTokens:  e.CacheReadTokens,
+			CacheWriteTokens: e.CacheWriteTokens,
+			ReasoningTokens:  e.ReasoningTokens,
+			CostAmount:       cost.Amount,
+			CostCurrency:     cost.Currency,
+			OccurredAt:       e.OccurredAt.UTC(),
+		}
+		if e.Payload != nil {
+			ev.RequestBodyPreview = e.Payload.RequestBodyPreview
+			ev.ResponseBodyPreview = e.Payload.ResponseBodyPreview
+		}
+		s.otlp.Emit(ev)
 	}
 	return nil
 }
@@ -272,7 +363,7 @@ func llmCost(e gateway.ModelRequestEvent, usage string) (eventCost, error) {
 		return eventCost{}, nil
 	}
 	return estimateCost(e.Price, usage, domain.LLMTokens{
-		Input: e.InputTokens, Output: e.OutputTokens, CacheRead: e.CacheReadTokens, CacheWrite: e.CacheWriteTokens,
+		Input: e.InputTokens, Output: e.OutputTokens, CacheRead: e.CacheReadTokens, CacheWrite: e.CacheWriteTokens, CacheWrite1h: e.CacheWrite1hTokens,
 	})
 }
 
@@ -410,7 +501,8 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 				DeniedCount: r.DeniedCount, AbortedCount: r.AbortedCount, LatencyMs: r.LatencyMs,
 				BytesIn: r.BytesIn, BytesOut: r.BytesOut, UsageReportedCount: r.UsageReportedCount,
 				InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CacheReadTokens: r.CacheReadTokens,
-				CacheWriteTokens: r.CacheWriteTokens, WebSearchRequests: r.WebSearchRequests,
+				CacheWriteTokens: r.CacheWriteTokens, CacheWrite1hTokens: r.CacheWrite1hTokens,
+				ReasoningTokens: r.ReasoningTokens, WebSearchRequests: r.WebSearchRequests,
 				CostAmount: r.CostAmount, AttemptCount: r.AttemptCount,
 			}); err != nil {
 				return err
@@ -460,7 +552,11 @@ func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64,
 			}
 			c += bc
 			d, err := q.PruneModelContinuationBindings(ctx, sqlc.PruneModelContinuationBindingsParams{TenantID: tenantID, Before: ts(now)})
-			n = a + b + c + d
+			if err != nil {
+				return err
+			}
+			p, err := q.PruneExpiredLLMRequestPayloads(ctx, sqlc.PruneExpiredLLMRequestPayloadsParams{TenantID: tenantID, Now: ts(now)})
+			n = a + b + c + d + p
 			return err
 		})
 		if err != nil {

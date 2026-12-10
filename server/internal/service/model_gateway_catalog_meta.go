@@ -21,6 +21,11 @@ type CatalogMetadataView struct {
 	ModelID       string
 	DisplayName   string
 	ContextTokens *int64
+	OutputTokens  *int64
+	Reasoning     *bool
+	ToolCall      *bool
+	Vision        *bool
+	Family        string
 	Price         *domain.ModelPrice
 }
 
@@ -29,17 +34,26 @@ func (s *ModelGatewayService) LookupCatalogMetadata(ctx context.Context, backend
 	if backendModel == "" {
 		return CatalogMetadataView{}, invalidArgument("backend_model", fmt.Errorf("backend_model is required"))
 	}
+	hint := strings.TrimSpace(providerHint)
+	if strings.HasPrefix(hint, "http://") || strings.HasPrefix(hint, "https://") {
+		hint = providerMetaHint("", hint, "", "", "", "")
+	}
 	var out CatalogMetadataView
 	err := s.manage(ctx, func(_ *sqlc.Queries, _, _ string) error {
-		meta, ok := modelmeta.Lookup(providerHint, backendModel)
+		meta, ok := modelmeta.Lookup(hint, backendModel)
 		if !ok {
 			return nil
 		}
+		reasoning, toolCall, vision := meta.Reasoning, meta.ToolCall, meta.Vision
 		out = CatalogMetadataView{
 			Found:       true,
 			ProviderID:  meta.Provider,
 			ModelID:     meta.ID,
 			DisplayName: meta.Name,
+			Reasoning:   &reasoning,
+			ToolCall:    &toolCall,
+			Vision:      &vision,
+			Family:      meta.Family,
 		}
 		if meta.ContextTokens > 0 {
 			ct := int64(meta.ContextTokens)
@@ -47,6 +61,10 @@ func (s *ModelGatewayService) LookupCatalogMetadata(ctx context.Context, backend
 				ct = domain.MaxContextTokens
 			}
 			out.ContextTokens = &ct
+		}
+		if meta.OutputTokens > 0 {
+			ot := int64(meta.OutputTokens)
+			out.OutputTokens = &ot
 		}
 		if p, ok := modelMetaToPrice(meta); ok {
 			out.Price = &p
@@ -73,8 +91,8 @@ func modelMetaToPrice(meta modelmeta.Meta) (domain.ModelPrice, bool) {
 	return p, true
 }
 
-func providerMetaHint(upstreamProvider, upstreamBaseURL, chatURL, respURL, anthURL string) string {
-	for _, raw := range []string{chatURL, respURL, anthURL, upstreamBaseURL} {
+func providerMetaHint(upstreamProvider, upstreamBaseURL, chatURL, respURL, anthURL, geminiURL string) string {
+	for _, raw := range []string{chatURL, respURL, anthURL, geminiURL, upstreamBaseURL} {
 		if raw == "" {
 			continue
 		}

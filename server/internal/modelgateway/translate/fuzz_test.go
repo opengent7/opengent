@@ -54,7 +54,7 @@ func FuzzParseRequest(f *testing.F) {
 			var head struct {
 				Model string `json:"model"`
 			}
-			if json.Unmarshal(built, &head) != nil || head.Model != "upstream-model" {
+			if json.Unmarshal(built, &head) != nil || (up != wire.Gemini && head.Model != "upstream-model") || (up == wire.Gemini && head.Model != "") {
 				t.Fatalf("%s->%s: built request is not a JSON request for the routed model: %s\nfrom %s", client, up, built, body)
 			}
 			if _, err := ParseRequest(up, built); err != nil {

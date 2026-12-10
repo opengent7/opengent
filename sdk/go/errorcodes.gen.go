@@ -47,4 +47,7 @@ const (
 	CodeImageApprovalRequired             = "IMAGE_APPROVAL_REQUIRED"
 	CodeAddressNotAllowed                 = "ADDRESS_NOT_ALLOWED"
 	CodeObjectStorageNotConfigured        = "OBJECT_STORAGE_NOT_CONFIGURED"
+	CodeSkillScanBlocked                  = "SKILL_SCAN_BLOCKED"
+	CodeMcpScanBlocked                    = "MCP_SCAN_BLOCKED"
+	CodeProviderPluginNotAllowed          = "PROVIDER_PLUGIN_NOT_ALLOWED"
 )

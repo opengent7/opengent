@@ -169,4 +169,15 @@ describe("CommandMenu merged sub-view aliases", () => {
       search: { tab: "gateway" },
     });
   });
+
+  it("exposes API Token navigation in the account group", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+
+    const input = await screen.findByRole("combobox");
+    await user.type(input, "API Token");
+    await user.click(await screen.findByRole("option", { name: "API Token" }));
+
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: "/account/api-tokens" });
+  });
 });

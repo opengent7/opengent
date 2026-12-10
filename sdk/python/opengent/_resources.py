@@ -11,6 +11,7 @@ from ._models import (
     AcceptInvitationRequest,
     AcceptInvitationResponse,
     AddProjectMemberRequest,
+    AddProviderPluginAPIKeyRequest,
     AgentDefinition,
     AgentPackageSettings,
     AgentPlugin,
@@ -18,6 +19,10 @@ from ._models import (
     AgentPluginVersion,
     AgentPluginVersionList,
     AgentVersion,
+    AlertChannel,
+    AlertChannelList,
+    AlertChannelTestResult,
+    AlertDeliveryList,
     AllowCapabilityEgressRequest,
     ApproveAgentPluginVersionRequest,
     ApproveProviderEnableRequest,
@@ -40,6 +45,7 @@ from ._models import (
     ConnectResponse,
     CreateAgentPluginRequest,
     CreateAgentVersionRequest,
+    CreateAlertChannelRequest,
     CreateApiTokenRequest,
     CreateBreakGlassGrantRequest,
     CreateCustomImageRequest,
@@ -50,6 +56,7 @@ from ._models import (
     CreateGatewayMcpServerRequest,
     CreateInstanceRequest,
     CreateInstanceShareRequest,
+    CreateInstructionRequest,
     CreateMcpConnectionRequest,
     CreateMcpServerRequest,
     CreateModelCatalogEntryRequest,
@@ -62,6 +69,7 @@ from ._models import (
     CreatePoolGrantRequest,
     CreateProjectRequest,
     CreateProviderEnableRequest,
+    CreateProviderFromMagpiePluginRequest,
     CreateRuntimeCliOverrideRequest,
     CreateRuntimeRequest,
     CreateRuntimeRolloutRequest,
@@ -69,8 +77,10 @@ from ._models import (
     CreateServiceAccountKeyRequest,
     CreateServiceAccountRequest,
     CreateSkillRequest,
+    CreateSubagentRequest,
     CreateTargetRequest,
     CreateTenantDomainBody,
+    CreateTenantOtlpExporterRequest,
     CreateTenantRequest,
     CreateTenantResponse,
     CustomImage,
@@ -108,12 +118,15 @@ from ._models import (
     EvaluateModelGatewayPoliciesResponse,
     FetchAgentArtifactsRequest,
     FetchModelGatewayUpstreamModelsRequest,
+    FinishProviderPluginOAuthRequest,
     GatewayTicket,
     GetCustomImageBuildScanLayer,
     GetCustomImageBuildScanSeverity,
     GetHealthResponse200,
     GetK8SRbacManifestResponse200,
+    GetLlmUsageOverviewGranularity,
     GetLlmUsageReportGroupBy,
+    GetMyLlmUsageGranularity,
     GetSignupOptionsResponse200,
     GetTargetK8SRbacResponse200,
     GetUsageReportGroupBy,
@@ -123,6 +136,7 @@ from ._models import (
     ImportSkillsResponse,
     InstallCapabilityMarketplaceRequest,
     InstallCapabilityMarketplaceResponse,
+    InstallModelGatewayProviderPluginRequest,
     Instance,
     InstanceAgentVersionChoice,
     InstanceCapabilityList,
@@ -138,6 +152,8 @@ from ._models import (
     InstanceSecretBindingList,
     InstanceSessionRevocation,
     InstanceStats,
+    Instruction,
+    InstructionList,
     InvitationPreview,
     InvitationTokenRequest,
     InviteMemberRequest,
@@ -162,10 +178,12 @@ from ._models import (
     ListInstancesScope,
     ListInstancesStateItem,
     ListInvitationsResponse200,
+    ListLlmUsageRequestsErrorClass,
     ListLlmUsageRequestsStatus,
     ListMcpProxyRequestsStatus,
     ListMcpServerRequestsStatus,
     ListMyAPITokensResponse200,
+    ListMyLlmUsageRequestsErrorClass,
     ListMyLlmUsageRequestsStatus,
     ListMySessionsResponse200,
     ListOperationsActorType,
@@ -191,11 +209,15 @@ from ._models import (
     ListTenantsStatus,
     LlmBackendCostList,
     LlmRequestAttemptsResponse,
+    LlmRequestPayload,
     LlmUsageOverview,
     LlmUsageReport,
     LlmUsageRequestList,
     LoginRequest,
     McpConnection,
+    McpOAuthAuthorizeResponse,
+    McpOAuthDiscoveryResult,
+    McpOAuthTokenStatus,
     McpProxyRequestList,
     McpServer,
     McpServerList,
@@ -228,6 +250,9 @@ from ._models import (
     ModelGatewayProviderCapabilities,
     ModelGatewayProviderDeletion,
     ModelGatewayProviderList,
+    ModelGatewayProviderPlugin,
+    ModelGatewayProviderPluginCatalog,
+    ModelGatewayProviderPluginList,
     ModelGatewayReconciliation,
     ModelGatewaySettings,
     ModelGatewaySettingsUpdate,
@@ -353,6 +378,10 @@ from ._models import (
     SSOConfigInput,
     SSORoute,
     SSOTestResult,
+    StartProviderPluginOAuthRequest,
+    StartProviderPluginOAuthResponse,
+    Subagent,
+    SubagentList,
     SyncBackendCostsRequest,
     SystemSettings,
     SystemSettingsUpdate,
@@ -367,6 +396,9 @@ from ._models import (
     TenantList,
     TenantMember,
     TenantMemberList,
+    TenantOtlpExporter,
+    TenantOtlpExporterList,
+    TenantOtlpExporterTestResult,
     TenantProvider,
     TenantQuota,
     TenantSecurityPolicy,
@@ -378,9 +410,11 @@ from ._models import (
     TransferInstanceRequest,
     UpdateAgentPluginRequest,
     UpdateAgentRequest,
+    UpdateAlertChannelRequest,
     UpdateCustomImageRequest,
     UpdateGatewayMcpServerRequest,
     UpdateInstanceRequest,
+    UpdateInstructionRequest,
     UpdateMcpServerConfigRequest,
     UpdateMcpServerRequest,
     UpdateMemberRequest,
@@ -388,9 +422,11 @@ from ._models import (
     UpdateModelCatalogEntryRequest,
     UpdateModelGatewayAccountRequest,
     UpdateModelGatewayPolicyRequest,
+    UpdateModelGatewayProviderPluginRequest,
     UpdateModelGatewayProviderRequest,
     UpdateModelProviderRequest,
     UpdateModelRouteGroupRequest,
+    UpdateModelVirtualKeyRequest,
     UpdatePlatformProviderPolicyRequest,
     UpdateProjectLlmBudgetRequest,
     UpdateProjectMemberRequest,
@@ -398,10 +434,12 @@ from ._models import (
     UpdateSecretRequest,
     UpdateServiceAccountRequest,
     UpdateSkillRequest,
+    UpdateSubagentRequest,
     UpdateTargetRequest,
     UpdateTenantAgentPackagePolicyRequest,
     UpdateTenantAgentRequest,
     UpdateTenantDomainBody,
+    UpdateTenantOtlpExporterRequest,
     UpdateTenantProviderRequest,
     UpgradeInstanceRequest,
     UpgradeInstanceResponse,
@@ -436,6 +474,7 @@ class _Resources:
         self.egress = EgressResource(self)  # type: ignore[arg-type]
         self.instance_classes = InstanceClassesResource(self)  # type: ignore[arg-type]
         self.instances = InstancesResource(self)  # type: ignore[arg-type]
+        self.instructions = InstructionsResource(self)  # type: ignore[arg-type]
         self.invitations = InvitationsResource(self)  # type: ignore[arg-type]
         self.lifecycle_policies = LifecyclePoliciesResource(self)  # type: ignore[arg-type]
         self.llm_usage = LlmUsageResource(self)  # type: ignore[arg-type]
@@ -461,6 +500,7 @@ class _Resources:
         self.service_accounts = ServiceAccountsResource(self)  # type: ignore[arg-type]
         self.skills = SkillsResource(self)  # type: ignore[arg-type]
         self.snapshots = SnapshotsResource(self)  # type: ignore[arg-type]
+        self.subagents = SubagentsResource(self)  # type: ignore[arg-type]
         self.system = SystemResource(self)  # type: ignore[arg-type]
         self.targets = TargetsResource(self)  # type: ignore[arg-type]
         self.tenants = TenantsResource(self)  # type: ignore[arg-type]
@@ -1762,6 +1802,45 @@ class InstancesResource:
         )
 
 
+class InstructionsResource:
+    """instructions namespace."""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create(self, *, body: CreateInstructionRequest, idempotency_key: Unset | str = UNSET) -> Instruction:
+        """createInstruction (POST /instructions)."""
+        return self._c._call(
+            "POST", "/instructions", Instruction, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def delete(self, instruction: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteInstruction (DELETE /instructions/{instruction})."""
+        return self._c._call(
+            "DELETE", f"/instructions/{_q(instruction)}", None, headers={"Idempotency-Key": idempotency_key}
+        )
+
+    def get(self, instruction: str) -> Instruction:
+        """getInstruction (GET /instructions/{instruction})."""
+        return self._c._call("GET", f"/instructions/{_q(instruction)}", Instruction)
+
+    def list(self, *, project_id: Unset | str = UNSET) -> InstructionList:
+        """listInstructions (GET /instructions)."""
+        return self._c._call("GET", "/instructions", InstructionList, params={"project_id": project_id})
+
+    def update(
+        self, instruction: str, *, body: UpdateInstructionRequest, idempotency_key: Unset | str = UNSET
+    ) -> Instruction:
+        """updateInstruction (PATCH /instructions/{instruction})."""
+        return self._c._call(
+            "PATCH",
+            f"/instructions/{_q(instruction)}",
+            Instruction,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+
 class InvitationsResource:
     """invitations namespace."""
 
@@ -1852,13 +1931,14 @@ class LlmUsageResource:
         to: Unset | datetime.date = UNSET,
         tz: Unset | str = UNSET,
         project_id: Unset | str = UNSET,
+        granularity: Unset | GetMyLlmUsageGranularity = UNSET,
     ) -> LlmUsageOverview:
         """getMyLlmUsage (GET /me/llm-usage)."""
         return self._c._call(
             "GET",
             "/me/llm-usage",
             LlmUsageOverview,
-            params={"from": from_, "to": to, "tz": tz, "project_id": project_id},
+            params={"from": from_, "to": to, "tz": tz, "project_id": project_id, "granularity": granularity},
         )
 
     def get_overview(
@@ -1868,10 +1948,14 @@ class LlmUsageResource:
         to: Unset | datetime.date = UNSET,
         tz: Unset | str = UNSET,
         project_id: Unset | str = UNSET,
+        granularity: Unset | GetLlmUsageOverviewGranularity = UNSET,
     ) -> LlmUsageOverview:
         """getLlmUsageOverview (GET /usage/llm)."""
         return self._c._call(
-            "GET", "/usage/llm", LlmUsageOverview, params={"from": from_, "to": to, "tz": tz, "project_id": project_id}
+            "GET",
+            "/usage/llm",
+            LlmUsageOverview,
+            params={"from": from_, "to": to, "tz": tz, "project_id": project_id, "granularity": granularity},
         )
 
     def get_report(
@@ -1900,6 +1984,10 @@ class LlmUsageResource:
                 "page_token": page_token,
             },
         )
+
+    def get_request_payload(self, request_id: str) -> LlmRequestPayload:
+        """getLlmUsageRequestPayload (GET /usage/llm/requests/{request_id}/payload)."""
+        return self._c._call("GET", f"/usage/llm/requests/{_q(request_id)}/payload", LlmRequestPayload)
 
     def list_backend_costs(
         self,
@@ -1933,6 +2021,12 @@ class LlmUsageResource:
         project_id: Unset | str = UNSET,
         model: Unset | str = UNSET,
         status: Unset | ListMyLlmUsageRequestsStatus = UNSET,
+        provider_id: Unset | str = UNSET,
+        route_group_id: Unset | str = UNSET,
+        virtual_key_id: Unset | str = UNSET,
+        error_class: Unset | ListMyLlmUsageRequestsErrorClass = UNSET,
+        status_code: Unset | int = UNSET,
+        retried_only: Unset | bool = UNSET,
         page_size: Unset | int = 50,
         page_token: Unset | str = UNSET,
     ) -> LlmUsageRequestList:
@@ -1948,6 +2042,12 @@ class LlmUsageResource:
                 "project_id": project_id,
                 "model": model,
                 "status": status,
+                "provider_id": provider_id,
+                "route_group_id": route_group_id,
+                "virtual_key_id": virtual_key_id,
+                "error_class": error_class,
+                "status_code": status_code,
+                "retried_only": retried_only,
                 "page_size": page_size,
                 "page_token": page_token,
             },
@@ -1967,6 +2067,12 @@ class LlmUsageResource:
         user_id: Unset | str = UNSET,
         model: Unset | str = UNSET,
         status: Unset | ListLlmUsageRequestsStatus = UNSET,
+        provider_id: Unset | str = UNSET,
+        route_group_id: Unset | str = UNSET,
+        virtual_key_id: Unset | str = UNSET,
+        error_class: Unset | ListLlmUsageRequestsErrorClass = UNSET,
+        status_code: Unset | int = UNSET,
+        retried_only: Unset | bool = UNSET,
         page_size: Unset | int = 50,
         page_token: Unset | str = UNSET,
     ) -> LlmUsageRequestList:
@@ -1983,6 +2089,12 @@ class LlmUsageResource:
                 "user_id": user_id,
                 "model": model,
                 "status": status,
+                "provider_id": provider_id,
+                "route_group_id": route_group_id,
+                "virtual_key_id": virtual_key_id,
+                "error_class": error_class,
+                "status_code": status_code,
+                "retried_only": retried_only,
                 "page_size": page_size,
                 "page_token": page_token,
             },
@@ -2007,6 +2119,15 @@ class McpServersResource:
             body=body,
         )
 
+    def authorize_o_auth(self, mcp_server: str, *, idempotency_key: Unset | str = UNSET) -> McpOAuthAuthorizeResponse:
+        """authorizeMcpServerOAuth (POST /mcp-servers/{mcp_server}/oauth:authorize)."""
+        return self._c._call(
+            "POST",
+            f"/mcp-servers/{_q(mcp_server)}/oauth:authorize",
+            McpOAuthAuthorizeResponse,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     def create(self, *, body: CreateMcpServerRequest, idempotency_key: Unset | str = UNSET) -> McpServer:
         """createMcpServer (POST /mcp-servers)."""
         return self._c._call("POST", "/mcp-servers", McpServer, headers={"Idempotency-Key": idempotency_key}, body=body)
@@ -2023,6 +2144,15 @@ class McpServersResource:
             "DELETE", f"/mcp-servers/{_q(mcp_server)}", None, headers={"Idempotency-Key": idempotency_key}
         )
 
+    def discover_o_auth(self, mcp_server: str, *, idempotency_key: Unset | str = UNSET) -> McpOAuthDiscoveryResult:
+        """discoverMcpServerOAuth (POST /mcp-servers/{mcp_server}/oauth:discover)."""
+        return self._c._call(
+            "POST",
+            f"/mcp-servers/{_q(mcp_server)}/oauth:discover",
+            McpOAuthDiscoveryResult,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     def get(self, mcp_server: str) -> McpServer:
         """getMcpServer (GET /mcp-servers/{mcp_server})."""
         return self._c._call("GET", f"/mcp-servers/{_q(mcp_server)}", McpServer)
@@ -2030,6 +2160,10 @@ class McpServersResource:
     def get_egress(self, mcp_server: str) -> CapabilityEgressList:
         """getMcpServerEgress (GET /mcp-servers/{mcp_server}/egress)."""
         return self._c._call("GET", f"/mcp-servers/{_q(mcp_server)}/egress", CapabilityEgressList)
+
+    def get_o_auth_status(self, mcp_server: str) -> McpOAuthTokenStatus:
+        """getMcpServerOAuthStatus (GET /mcp-servers/{mcp_server}/oauth/token)."""
+        return self._c._call("GET", f"/mcp-servers/{_q(mcp_server)}/oauth/token", McpOAuthTokenStatus)
 
     def list(self, *, project_id: Unset | str = UNSET) -> McpServerList:
         """listMcpServers (GET /mcp-servers)."""
@@ -2072,6 +2206,12 @@ class McpServersResource:
             f"/mcp-servers/{_q(mcp_server)}/requests",
             McpProxyRequestList,
             params={"status": status, "page_size": page_size, "page_token": page_token},
+        )
+
+    def revoke_o_auth_token(self, mcp_server: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """revokeMcpServerOAuthToken (DELETE /mcp-servers/{mcp_server}/oauth/token)."""
+        return self._c._call(
+            "DELETE", f"/mcp-servers/{_q(mcp_server)}/oauth/token", None, headers={"Idempotency-Key": idempotency_key}
         )
 
     def test(self, mcp_server: str, *, idempotency_key: Unset | str = UNSET) -> McpServerTestResult:
@@ -2582,12 +2722,45 @@ class ModelGatewayPluginsResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def add_model_gateway_provider_plugin_api_key(
+        self, plugin: str, *, body: AddProviderPluginAPIKeyRequest
+    ) -> ModelGatewayAccount:
+        """addModelGatewayProviderPluginAPIKey (POST /model-gateway/provider-plugins/{plugin}/accounts/api-key)."""
+        return self._c._call(
+            "POST", f"/model-gateway/provider-plugins/{_q(plugin)}/accounts/api-key", ModelGatewayAccount, body=body
+        )
+
     def allow(self, plugin: str, *, idempotency_key: Unset | str = UNSET) -> ModelGatewayPlatformPlugin:
         """allowModelGatewayPlugin (POST /platform/model-gateway/plugins/{plugin}:allow)."""
         return self._c._call(
             "POST",
             f"/platform/model-gateway/plugins/{_q(plugin)}:allow",
             ModelGatewayPlatformPlugin,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
+    def create_provider_from_magpie_plugin(
+        self,
+        plugin: str,
+        *,
+        body: Unset | CreateProviderFromMagpiePluginRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> ModelGatewayProvider:
+        """createProviderFromMagpiePlugin (POST /model-gateway/provider-plugins/{plugin}:create-provider)."""
+        return self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}:create-provider",
+            ModelGatewayProvider,
+            headers={"Idempotency-Key": idempotency_key},
+            body=CreateProviderFromMagpiePluginRequest() if isinstance(body, Unset) else body,
+        )
+
+    def delete_model_gateway_provider_plugin(self, plugin: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteModelGatewayProviderPlugin (DELETE /model-gateway/provider-plugins/{plugin})."""
+        return self._c._call(
+            "DELETE",
+            f"/model-gateway/provider-plugins/{_q(plugin)}",
+            None,
             headers={"Idempotency-Key": idempotency_key},
         )
 
@@ -2618,9 +2791,45 @@ class ModelGatewayPluginsResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
+    def finish_model_gateway_provider_plugin_o_auth(
+        self, plugin: str, *, body: FinishProviderPluginOAuthRequest
+    ) -> ModelGatewayAccount:
+        """finishModelGatewayProviderPluginOAuth (POST /model-gateway/provider-plugins/{plugin}/oauth/finish)."""
+        return self._c._call(
+            "POST", f"/model-gateway/provider-plugins/{_q(plugin)}/oauth/finish", ModelGatewayAccount, body=body
+        )
+
+    def get_model_gateway_provider_plugin(self, plugin: str) -> ModelGatewayProviderPlugin:
+        """getModelGatewayProviderPlugin (GET /model-gateway/provider-plugins/{plugin})."""
+        return self._c._call("GET", f"/model-gateway/provider-plugins/{_q(plugin)}", ModelGatewayProviderPlugin)
+
+    def install_model_gateway_provider_plugin(
+        self, *, body: InstallModelGatewayProviderPluginRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelGatewayProviderPlugin:
+        """installModelGatewayProviderPlugin (POST /model-gateway/provider-plugins)."""
+        return self._c._call(
+            "POST",
+            "/model-gateway/provider-plugins",
+            ModelGatewayProviderPlugin,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def list(self) -> ModelGatewayTenantPluginList:
         """listModelGatewayPlugins (GET /model-gateway/plugins)."""
         return self._c._call("GET", "/model-gateway/plugins", ModelGatewayTenantPluginList)
+
+    def list_model_gateway_provider_plugin_catalog(
+        self, *, q: Unset | str = UNSET
+    ) -> ModelGatewayProviderPluginCatalog:
+        """listModelGatewayProviderPluginCatalog (GET /model-gateway/provider-plugins/catalog)."""
+        return self._c._call(
+            "GET", "/model-gateway/provider-plugins/catalog", ModelGatewayProviderPluginCatalog, params={"q": q}
+        )
+
+    def list_model_gateway_provider_plugins(self) -> ModelGatewayProviderPluginList:
+        """listModelGatewayProviderPlugins (GET /model-gateway/provider-plugins)."""
+        return self._c._call("GET", "/model-gateway/provider-plugins", ModelGatewayProviderPluginList)
 
     def list_platform(self) -> ModelGatewayPlatformPluginList:
         """listPlatformModelGatewayPlugins (GET /platform/model-gateway/plugins)."""
@@ -2649,6 +2858,41 @@ class ModelGatewayPluginsResource:
             "POST",
             f"/platform/model-gateway/plugins/{_q(plugin)}:set-tenant-default",
             ModelGatewayPlatformPlugin,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def start_model_gateway_provider_plugin_o_auth(
+        self, plugin: str, *, body: StartProviderPluginOAuthRequest, idempotency_key: Unset | str = UNSET
+    ) -> StartProviderPluginOAuthResponse:
+        """startModelGatewayProviderPluginOAuth (POST /model-gateway/provider-plugins/{plugin}/oauth/start)."""
+        return self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}/oauth/start",
+            StartProviderPluginOAuthResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def sync_model_gateway_provider_plugin(
+        self, plugin: str, *, idempotency_key: Unset | str = UNSET
+    ) -> ModelGatewayProviderPlugin:
+        """syncModelGatewayProviderPlugin (POST /model-gateway/provider-plugins/{plugin}:sync)."""
+        return self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}:sync",
+            ModelGatewayProviderPlugin,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
+    def update_model_gateway_provider_plugin(
+        self, plugin: str, *, body: UpdateModelGatewayProviderPluginRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelGatewayProviderPlugin:
+        """updateModelGatewayProviderPlugin (PATCH /model-gateway/provider-plugins/{plugin})."""
+        return self._c._call(
+            "PATCH",
+            f"/model-gateway/provider-plugins/{_q(plugin)}",
+            ModelGatewayProviderPlugin,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
         )
@@ -2963,6 +3207,30 @@ class ModelVirtualKeysResource:
             f"/me/model-keys/{_q(key)}:rotate",
             CreatedModelVirtualKey,
             body=RotateModelVirtualKeyRequest() if isinstance(body, Unset) else body,
+        )
+
+    def update(
+        self, key: str, *, body: UpdateModelVirtualKeyRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelVirtualKey:
+        """updateModelVirtualKey (PATCH /model-gateway/virtual-keys/{key})."""
+        return self._c._call(
+            "PATCH",
+            f"/model-gateway/virtual-keys/{_q(key)}",
+            ModelVirtualKey,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def update_my_model_key(
+        self, key: str, *, body: UpdateModelVirtualKeyRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelVirtualKey:
+        """updateMyModelKey (PATCH /me/model-keys/{key})."""
+        return self._c._call(
+            "PATCH",
+            f"/me/model-keys/{_q(key)}",
+            ModelVirtualKey,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
 
@@ -3989,6 +4257,35 @@ class SnapshotsResource:
         )
 
 
+class SubagentsResource:
+    """subagents namespace."""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def create(self, *, body: CreateSubagentRequest, idempotency_key: Unset | str = UNSET) -> Subagent:
+        """createSubagent (POST /subagents)."""
+        return self._c._call("POST", "/subagents", Subagent, headers={"Idempotency-Key": idempotency_key}, body=body)
+
+    def delete(self, subagent: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteSubagent (DELETE /subagents/{subagent})."""
+        return self._c._call("DELETE", f"/subagents/{_q(subagent)}", None, headers={"Idempotency-Key": idempotency_key})
+
+    def get(self, subagent: str) -> Subagent:
+        """getSubagent (GET /subagents/{subagent})."""
+        return self._c._call("GET", f"/subagents/{_q(subagent)}", Subagent)
+
+    def list(self, *, project_id: Unset | str = UNSET) -> SubagentList:
+        """listSubagents (GET /subagents)."""
+        return self._c._call("GET", "/subagents", SubagentList, params={"project_id": project_id})
+
+    def update(self, subagent: str, *, body: UpdateSubagentRequest, idempotency_key: Unset | str = UNSET) -> Subagent:
+        """updateSubagent (PATCH /subagents/{subagent})."""
+        return self._c._call(
+            "PATCH", f"/subagents/{_q(subagent)}", Subagent, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+
 class SystemResource:
     """system namespace."""
 
@@ -4202,19 +4499,59 @@ class TenantsResource:
         """createTenant (POST /tenants)."""
         return self._c._call("POST", "/tenants", CreateTenantResponse, body=body)
 
+    def create_alert_channel(
+        self, *, body: CreateAlertChannelRequest, idempotency_key: Unset | str = UNSET
+    ) -> AlertChannel:
+        """createAlertChannel (POST /alert-channels)."""
+        return self._c._call(
+            "POST", "/alert-channels", AlertChannel, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def create_otlp_exporter(
+        self, *, body: CreateTenantOtlpExporterRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantOtlpExporter:
+        """createTenantOtlpExporter (POST /telemetry/otlp-exporters)."""
+        return self._c._call(
+            "POST",
+            "/telemetry/otlp-exporters",
+            TenantOtlpExporter,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def delete(self, tenant: str, *, body: DeleteTenantRequest, idempotency_key: Unset | str = UNSET) -> Tenant:
         """deleteTenant (POST /tenants/{tenant}:delete)."""
         return self._c._call(
             "POST", f"/tenants/{_q(tenant)}:delete", Tenant, headers={"Idempotency-Key": idempotency_key}, body=body
         )
 
+    def delete_alert_channel(self, channel: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteAlertChannel (DELETE /alert-channels/{channel})."""
+        return self._c._call(
+            "DELETE", f"/alert-channels/{_q(channel)}", None, headers={"Idempotency-Key": idempotency_key}
+        )
+
+    def delete_otlp_exporter(self, exporter: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteTenantOtlpExporter (DELETE /telemetry/otlp-exporters/{exporter})."""
+        return self._c._call(
+            "DELETE", f"/telemetry/otlp-exporters/{_q(exporter)}", None, headers={"Idempotency-Key": idempotency_key}
+        )
+
     def get(self, tenant: str) -> Tenant:
         """getTenant (GET /tenants/{tenant})."""
         return self._c._call("GET", f"/tenants/{_q(tenant)}", Tenant)
 
+    def get_alert_channel(self, channel: str) -> AlertChannel:
+        """getAlertChannel (GET /alert-channels/{channel})."""
+        return self._c._call("GET", f"/alert-channels/{_q(channel)}", AlertChannel)
+
     def get_image_policy(self, tenant: str) -> TenantImagePolicyView:
         """getTenantImagePolicy (GET /tenants/{tenant}/image-policy)."""
         return self._c._call("GET", f"/tenants/{_q(tenant)}/image-policy", TenantImagePolicyView)
+
+    def get_otlp_exporter(self, exporter: str) -> TenantOtlpExporter:
+        """getTenantOtlpExporter (GET /telemetry/otlp-exporters/{exporter})."""
+        return self._c._call("GET", f"/telemetry/otlp-exporters/{_q(exporter)}", TenantOtlpExporter)
 
     def get_sso(self, tenant: str) -> SSOConfig:
         """getTenantSSO (GET /tenants/{tenant}/sso)."""
@@ -4245,9 +4582,23 @@ class TenantsResource:
             },
         )
 
+    def list_alert_channels(self) -> AlertChannelList:
+        """listAlertChannels (GET /alert-channels)."""
+        return self._c._call("GET", "/alert-channels", AlertChannelList)
+
+    def list_alert_deliveries(self, *, channel_id: Unset | str = UNSET, limit: Unset | int = 50) -> AlertDeliveryList:
+        """listAlertDeliveries (GET /alert-deliveries)."""
+        return self._c._call(
+            "GET", "/alert-deliveries", AlertDeliveryList, params={"channel_id": channel_id, "limit": limit}
+        )
+
     def list_available_plans(self, tenant: str) -> ListAvailablePlansResponse200:
         """listAvailablePlans (GET /tenants/{tenant}/available-plans)."""
         return self._c._call("GET", f"/tenants/{_q(tenant)}/available-plans", ListAvailablePlansResponse200)
+
+    def list_otlp_exporters(self) -> TenantOtlpExporterList:
+        """listTenantOtlpExporters (GET /telemetry/otlp-exporters)."""
+        return self._c._call("GET", "/telemetry/otlp-exporters", TenantOtlpExporterList)
 
     def put_sso(self, tenant: str, *, body: SSOConfigInput, idempotency_key: Unset | str = UNSET) -> SSOConfig:
         """putTenantSSO (PUT /tenants/{tenant}/sso)."""
@@ -4315,6 +4666,26 @@ class TenantsResource:
             body=TenantStatusChange() if isinstance(body, Unset) else body,
         )
 
+    def test_alert_channel(self, channel: str, *, idempotency_key: Unset | str = UNSET) -> AlertChannelTestResult:
+        """testAlertChannel (POST /alert-channels/{channel}:test)."""
+        return self._c._call(
+            "POST",
+            f"/alert-channels/{_q(channel)}:test",
+            AlertChannelTestResult,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
+    def test_otlp_exporter(
+        self, exporter: str, *, idempotency_key: Unset | str = UNSET
+    ) -> TenantOtlpExporterTestResult:
+        """testTenantOtlpExporter (POST /telemetry/otlp-exporters/{exporter}:test)."""
+        return self._c._call(
+            "POST",
+            f"/telemetry/otlp-exporters/{_q(exporter)}:test",
+            TenantOtlpExporterTestResult,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     def test_sso(self, tenant: str, *, idempotency_key: Unset | str = UNSET) -> SSOTestResult:
         """testTenantSSO (POST /tenants/{tenant}/sso:test)."""
         return self._c._call(
@@ -4325,6 +4696,30 @@ class TenantsResource:
         """updateTenant (PATCH /tenants/{tenant})."""
         return self._c._call(
             "PATCH", f"/tenants/{_q(tenant)}", Tenant, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def update_alert_channel(
+        self, channel: str, *, body: UpdateAlertChannelRequest, idempotency_key: Unset | str = UNSET
+    ) -> AlertChannel:
+        """updateAlertChannel (PATCH /alert-channels/{channel})."""
+        return self._c._call(
+            "PATCH",
+            f"/alert-channels/{_q(channel)}",
+            AlertChannel,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def update_otlp_exporter(
+        self, exporter: str, *, body: UpdateTenantOtlpExporterRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantOtlpExporter:
+        """updateTenantOtlpExporter (PATCH /telemetry/otlp-exporters/{exporter})."""
+        return self._c._call(
+            "PATCH",
+            f"/telemetry/otlp-exporters/{_q(exporter)}",
+            TenantOtlpExporter,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def update_plan(self, plan: str, *, body: PlanUpdate, idempotency_key: Unset | str = UNSET) -> Plan:
@@ -4393,6 +4788,7 @@ class _AsyncResources:
         self.egress = AsyncEgressResource(self)  # type: ignore[arg-type]
         self.instance_classes = AsyncInstanceClassesResource(self)  # type: ignore[arg-type]
         self.instances = AsyncInstancesResource(self)  # type: ignore[arg-type]
+        self.instructions = AsyncInstructionsResource(self)  # type: ignore[arg-type]
         self.invitations = AsyncInvitationsResource(self)  # type: ignore[arg-type]
         self.lifecycle_policies = AsyncLifecyclePoliciesResource(self)  # type: ignore[arg-type]
         self.llm_usage = AsyncLlmUsageResource(self)  # type: ignore[arg-type]
@@ -4418,6 +4814,7 @@ class _AsyncResources:
         self.service_accounts = AsyncServiceAccountsResource(self)  # type: ignore[arg-type]
         self.skills = AsyncSkillsResource(self)  # type: ignore[arg-type]
         self.snapshots = AsyncSnapshotsResource(self)  # type: ignore[arg-type]
+        self.subagents = AsyncSubagentsResource(self)  # type: ignore[arg-type]
         self.system = AsyncSystemResource(self)  # type: ignore[arg-type]
         self.targets = AsyncTargetsResource(self)  # type: ignore[arg-type]
         self.tenants = AsyncTenantsResource(self)  # type: ignore[arg-type]
@@ -5741,6 +6138,45 @@ class AsyncInstancesResource:
         )
 
 
+class AsyncInstructionsResource:
+    """instructions namespace."""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create(self, *, body: CreateInstructionRequest, idempotency_key: Unset | str = UNSET) -> Instruction:
+        """createInstruction (POST /instructions)."""
+        return await self._c._call(
+            "POST", "/instructions", Instruction, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def delete(self, instruction: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteInstruction (DELETE /instructions/{instruction})."""
+        return await self._c._call(
+            "DELETE", f"/instructions/{_q(instruction)}", None, headers={"Idempotency-Key": idempotency_key}
+        )
+
+    async def get(self, instruction: str) -> Instruction:
+        """getInstruction (GET /instructions/{instruction})."""
+        return await self._c._call("GET", f"/instructions/{_q(instruction)}", Instruction)
+
+    async def list(self, *, project_id: Unset | str = UNSET) -> InstructionList:
+        """listInstructions (GET /instructions)."""
+        return await self._c._call("GET", "/instructions", InstructionList, params={"project_id": project_id})
+
+    async def update(
+        self, instruction: str, *, body: UpdateInstructionRequest, idempotency_key: Unset | str = UNSET
+    ) -> Instruction:
+        """updateInstruction (PATCH /instructions/{instruction})."""
+        return await self._c._call(
+            "PATCH",
+            f"/instructions/{_q(instruction)}",
+            Instruction,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+
 class AsyncInvitationsResource:
     """invitations namespace."""
 
@@ -5831,13 +6267,14 @@ class AsyncLlmUsageResource:
         to: Unset | datetime.date = UNSET,
         tz: Unset | str = UNSET,
         project_id: Unset | str = UNSET,
+        granularity: Unset | GetMyLlmUsageGranularity = UNSET,
     ) -> LlmUsageOverview:
         """getMyLlmUsage (GET /me/llm-usage)."""
         return await self._c._call(
             "GET",
             "/me/llm-usage",
             LlmUsageOverview,
-            params={"from": from_, "to": to, "tz": tz, "project_id": project_id},
+            params={"from": from_, "to": to, "tz": tz, "project_id": project_id, "granularity": granularity},
         )
 
     async def get_overview(
@@ -5847,10 +6284,14 @@ class AsyncLlmUsageResource:
         to: Unset | datetime.date = UNSET,
         tz: Unset | str = UNSET,
         project_id: Unset | str = UNSET,
+        granularity: Unset | GetLlmUsageOverviewGranularity = UNSET,
     ) -> LlmUsageOverview:
         """getLlmUsageOverview (GET /usage/llm)."""
         return await self._c._call(
-            "GET", "/usage/llm", LlmUsageOverview, params={"from": from_, "to": to, "tz": tz, "project_id": project_id}
+            "GET",
+            "/usage/llm",
+            LlmUsageOverview,
+            params={"from": from_, "to": to, "tz": tz, "project_id": project_id, "granularity": granularity},
         )
 
     async def get_report(
@@ -5879,6 +6320,10 @@ class AsyncLlmUsageResource:
                 "page_token": page_token,
             },
         )
+
+    async def get_request_payload(self, request_id: str) -> LlmRequestPayload:
+        """getLlmUsageRequestPayload (GET /usage/llm/requests/{request_id}/payload)."""
+        return await self._c._call("GET", f"/usage/llm/requests/{_q(request_id)}/payload", LlmRequestPayload)
 
     async def list_backend_costs(
         self,
@@ -5912,6 +6357,12 @@ class AsyncLlmUsageResource:
         project_id: Unset | str = UNSET,
         model: Unset | str = UNSET,
         status: Unset | ListMyLlmUsageRequestsStatus = UNSET,
+        provider_id: Unset | str = UNSET,
+        route_group_id: Unset | str = UNSET,
+        virtual_key_id: Unset | str = UNSET,
+        error_class: Unset | ListMyLlmUsageRequestsErrorClass = UNSET,
+        status_code: Unset | int = UNSET,
+        retried_only: Unset | bool = UNSET,
         page_size: Unset | int = 50,
         page_token: Unset | str = UNSET,
     ) -> LlmUsageRequestList:
@@ -5927,6 +6378,12 @@ class AsyncLlmUsageResource:
                 "project_id": project_id,
                 "model": model,
                 "status": status,
+                "provider_id": provider_id,
+                "route_group_id": route_group_id,
+                "virtual_key_id": virtual_key_id,
+                "error_class": error_class,
+                "status_code": status_code,
+                "retried_only": retried_only,
                 "page_size": page_size,
                 "page_token": page_token,
             },
@@ -5946,6 +6403,12 @@ class AsyncLlmUsageResource:
         user_id: Unset | str = UNSET,
         model: Unset | str = UNSET,
         status: Unset | ListLlmUsageRequestsStatus = UNSET,
+        provider_id: Unset | str = UNSET,
+        route_group_id: Unset | str = UNSET,
+        virtual_key_id: Unset | str = UNSET,
+        error_class: Unset | ListLlmUsageRequestsErrorClass = UNSET,
+        status_code: Unset | int = UNSET,
+        retried_only: Unset | bool = UNSET,
         page_size: Unset | int = 50,
         page_token: Unset | str = UNSET,
     ) -> LlmUsageRequestList:
@@ -5962,6 +6425,12 @@ class AsyncLlmUsageResource:
                 "user_id": user_id,
                 "model": model,
                 "status": status,
+                "provider_id": provider_id,
+                "route_group_id": route_group_id,
+                "virtual_key_id": virtual_key_id,
+                "error_class": error_class,
+                "status_code": status_code,
+                "retried_only": retried_only,
                 "page_size": page_size,
                 "page_token": page_token,
             },
@@ -5986,6 +6455,17 @@ class AsyncMcpServersResource:
             body=body,
         )
 
+    async def authorize_o_auth(
+        self, mcp_server: str, *, idempotency_key: Unset | str = UNSET
+    ) -> McpOAuthAuthorizeResponse:
+        """authorizeMcpServerOAuth (POST /mcp-servers/{mcp_server}/oauth:authorize)."""
+        return await self._c._call(
+            "POST",
+            f"/mcp-servers/{_q(mcp_server)}/oauth:authorize",
+            McpOAuthAuthorizeResponse,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     async def create(self, *, body: CreateMcpServerRequest, idempotency_key: Unset | str = UNSET) -> McpServer:
         """createMcpServer (POST /mcp-servers)."""
         return await self._c._call(
@@ -6006,6 +6486,17 @@ class AsyncMcpServersResource:
             "DELETE", f"/mcp-servers/{_q(mcp_server)}", None, headers={"Idempotency-Key": idempotency_key}
         )
 
+    async def discover_o_auth(
+        self, mcp_server: str, *, idempotency_key: Unset | str = UNSET
+    ) -> McpOAuthDiscoveryResult:
+        """discoverMcpServerOAuth (POST /mcp-servers/{mcp_server}/oauth:discover)."""
+        return await self._c._call(
+            "POST",
+            f"/mcp-servers/{_q(mcp_server)}/oauth:discover",
+            McpOAuthDiscoveryResult,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     async def get(self, mcp_server: str) -> McpServer:
         """getMcpServer (GET /mcp-servers/{mcp_server})."""
         return await self._c._call("GET", f"/mcp-servers/{_q(mcp_server)}", McpServer)
@@ -6013,6 +6504,10 @@ class AsyncMcpServersResource:
     async def get_egress(self, mcp_server: str) -> CapabilityEgressList:
         """getMcpServerEgress (GET /mcp-servers/{mcp_server}/egress)."""
         return await self._c._call("GET", f"/mcp-servers/{_q(mcp_server)}/egress", CapabilityEgressList)
+
+    async def get_o_auth_status(self, mcp_server: str) -> McpOAuthTokenStatus:
+        """getMcpServerOAuthStatus (GET /mcp-servers/{mcp_server}/oauth/token)."""
+        return await self._c._call("GET", f"/mcp-servers/{_q(mcp_server)}/oauth/token", McpOAuthTokenStatus)
 
     async def list(self, *, project_id: Unset | str = UNSET) -> McpServerList:
         """listMcpServers (GET /mcp-servers)."""
@@ -6055,6 +6550,12 @@ class AsyncMcpServersResource:
             f"/mcp-servers/{_q(mcp_server)}/requests",
             McpProxyRequestList,
             params={"status": status, "page_size": page_size, "page_token": page_token},
+        )
+
+    async def revoke_o_auth_token(self, mcp_server: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """revokeMcpServerOAuthToken (DELETE /mcp-servers/{mcp_server}/oauth/token)."""
+        return await self._c._call(
+            "DELETE", f"/mcp-servers/{_q(mcp_server)}/oauth/token", None, headers={"Idempotency-Key": idempotency_key}
         )
 
     async def test(self, mcp_server: str, *, idempotency_key: Unset | str = UNSET) -> McpServerTestResult:
@@ -6583,12 +7084,45 @@ class AsyncModelGatewayPluginsResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def add_model_gateway_provider_plugin_api_key(
+        self, plugin: str, *, body: AddProviderPluginAPIKeyRequest
+    ) -> ModelGatewayAccount:
+        """addModelGatewayProviderPluginAPIKey (POST /model-gateway/provider-plugins/{plugin}/accounts/api-key)."""
+        return await self._c._call(
+            "POST", f"/model-gateway/provider-plugins/{_q(plugin)}/accounts/api-key", ModelGatewayAccount, body=body
+        )
+
     async def allow(self, plugin: str, *, idempotency_key: Unset | str = UNSET) -> ModelGatewayPlatformPlugin:
         """allowModelGatewayPlugin (POST /platform/model-gateway/plugins/{plugin}:allow)."""
         return await self._c._call(
             "POST",
             f"/platform/model-gateway/plugins/{_q(plugin)}:allow",
             ModelGatewayPlatformPlugin,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
+    async def create_provider_from_magpie_plugin(
+        self,
+        plugin: str,
+        *,
+        body: Unset | CreateProviderFromMagpiePluginRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> ModelGatewayProvider:
+        """createProviderFromMagpiePlugin (POST /model-gateway/provider-plugins/{plugin}:create-provider)."""
+        return await self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}:create-provider",
+            ModelGatewayProvider,
+            headers={"Idempotency-Key": idempotency_key},
+            body=CreateProviderFromMagpiePluginRequest() if isinstance(body, Unset) else body,
+        )
+
+    async def delete_model_gateway_provider_plugin(self, plugin: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteModelGatewayProviderPlugin (DELETE /model-gateway/provider-plugins/{plugin})."""
+        return await self._c._call(
+            "DELETE",
+            f"/model-gateway/provider-plugins/{_q(plugin)}",
+            None,
             headers={"Idempotency-Key": idempotency_key},
         )
 
@@ -6619,9 +7153,45 @@ class AsyncModelGatewayPluginsResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
+    async def finish_model_gateway_provider_plugin_o_auth(
+        self, plugin: str, *, body: FinishProviderPluginOAuthRequest
+    ) -> ModelGatewayAccount:
+        """finishModelGatewayProviderPluginOAuth (POST /model-gateway/provider-plugins/{plugin}/oauth/finish)."""
+        return await self._c._call(
+            "POST", f"/model-gateway/provider-plugins/{_q(plugin)}/oauth/finish", ModelGatewayAccount, body=body
+        )
+
+    async def get_model_gateway_provider_plugin(self, plugin: str) -> ModelGatewayProviderPlugin:
+        """getModelGatewayProviderPlugin (GET /model-gateway/provider-plugins/{plugin})."""
+        return await self._c._call("GET", f"/model-gateway/provider-plugins/{_q(plugin)}", ModelGatewayProviderPlugin)
+
+    async def install_model_gateway_provider_plugin(
+        self, *, body: InstallModelGatewayProviderPluginRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelGatewayProviderPlugin:
+        """installModelGatewayProviderPlugin (POST /model-gateway/provider-plugins)."""
+        return await self._c._call(
+            "POST",
+            "/model-gateway/provider-plugins",
+            ModelGatewayProviderPlugin,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def list(self) -> ModelGatewayTenantPluginList:
         """listModelGatewayPlugins (GET /model-gateway/plugins)."""
         return await self._c._call("GET", "/model-gateway/plugins", ModelGatewayTenantPluginList)
+
+    async def list_model_gateway_provider_plugin_catalog(
+        self, *, q: Unset | str = UNSET
+    ) -> ModelGatewayProviderPluginCatalog:
+        """listModelGatewayProviderPluginCatalog (GET /model-gateway/provider-plugins/catalog)."""
+        return await self._c._call(
+            "GET", "/model-gateway/provider-plugins/catalog", ModelGatewayProviderPluginCatalog, params={"q": q}
+        )
+
+    async def list_model_gateway_provider_plugins(self) -> ModelGatewayProviderPluginList:
+        """listModelGatewayProviderPlugins (GET /model-gateway/provider-plugins)."""
+        return await self._c._call("GET", "/model-gateway/provider-plugins", ModelGatewayProviderPluginList)
 
     async def list_platform(self) -> ModelGatewayPlatformPluginList:
         """listPlatformModelGatewayPlugins (GET /platform/model-gateway/plugins)."""
@@ -6650,6 +7220,41 @@ class AsyncModelGatewayPluginsResource:
             "POST",
             f"/platform/model-gateway/plugins/{_q(plugin)}:set-tenant-default",
             ModelGatewayPlatformPlugin,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def start_model_gateway_provider_plugin_o_auth(
+        self, plugin: str, *, body: StartProviderPluginOAuthRequest, idempotency_key: Unset | str = UNSET
+    ) -> StartProviderPluginOAuthResponse:
+        """startModelGatewayProviderPluginOAuth (POST /model-gateway/provider-plugins/{plugin}/oauth/start)."""
+        return await self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}/oauth/start",
+            StartProviderPluginOAuthResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def sync_model_gateway_provider_plugin(
+        self, plugin: str, *, idempotency_key: Unset | str = UNSET
+    ) -> ModelGatewayProviderPlugin:
+        """syncModelGatewayProviderPlugin (POST /model-gateway/provider-plugins/{plugin}:sync)."""
+        return await self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}:sync",
+            ModelGatewayProviderPlugin,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
+    async def update_model_gateway_provider_plugin(
+        self, plugin: str, *, body: UpdateModelGatewayProviderPluginRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelGatewayProviderPlugin:
+        """updateModelGatewayProviderPlugin (PATCH /model-gateway/provider-plugins/{plugin})."""
+        return await self._c._call(
+            "PATCH",
+            f"/model-gateway/provider-plugins/{_q(plugin)}",
+            ModelGatewayProviderPlugin,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
         )
@@ -6968,6 +7573,30 @@ class AsyncModelVirtualKeysResource:
             f"/me/model-keys/{_q(key)}:rotate",
             CreatedModelVirtualKey,
             body=RotateModelVirtualKeyRequest() if isinstance(body, Unset) else body,
+        )
+
+    async def update(
+        self, key: str, *, body: UpdateModelVirtualKeyRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelVirtualKey:
+        """updateModelVirtualKey (PATCH /model-gateway/virtual-keys/{key})."""
+        return await self._c._call(
+            "PATCH",
+            f"/model-gateway/virtual-keys/{_q(key)}",
+            ModelVirtualKey,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def update_my_model_key(
+        self, key: str, *, body: UpdateModelVirtualKeyRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelVirtualKey:
+        """updateMyModelKey (PATCH /me/model-keys/{key})."""
+        return await self._c._call(
+            "PATCH",
+            f"/me/model-keys/{_q(key)}",
+            ModelVirtualKey,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
 
@@ -8018,6 +8647,41 @@ class AsyncSnapshotsResource:
         )
 
 
+class AsyncSubagentsResource:
+    """subagents namespace."""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def create(self, *, body: CreateSubagentRequest, idempotency_key: Unset | str = UNSET) -> Subagent:
+        """createSubagent (POST /subagents)."""
+        return await self._c._call(
+            "POST", "/subagents", Subagent, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def delete(self, subagent: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteSubagent (DELETE /subagents/{subagent})."""
+        return await self._c._call(
+            "DELETE", f"/subagents/{_q(subagent)}", None, headers={"Idempotency-Key": idempotency_key}
+        )
+
+    async def get(self, subagent: str) -> Subagent:
+        """getSubagent (GET /subagents/{subagent})."""
+        return await self._c._call("GET", f"/subagents/{_q(subagent)}", Subagent)
+
+    async def list(self, *, project_id: Unset | str = UNSET) -> SubagentList:
+        """listSubagents (GET /subagents)."""
+        return await self._c._call("GET", "/subagents", SubagentList, params={"project_id": project_id})
+
+    async def update(
+        self, subagent: str, *, body: UpdateSubagentRequest, idempotency_key: Unset | str = UNSET
+    ) -> Subagent:
+        """updateSubagent (PATCH /subagents/{subagent})."""
+        return await self._c._call(
+            "PATCH", f"/subagents/{_q(subagent)}", Subagent, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+
 class AsyncSystemResource:
     """system namespace."""
 
@@ -8237,19 +8901,59 @@ class AsyncTenantsResource:
         """createTenant (POST /tenants)."""
         return await self._c._call("POST", "/tenants", CreateTenantResponse, body=body)
 
+    async def create_alert_channel(
+        self, *, body: CreateAlertChannelRequest, idempotency_key: Unset | str = UNSET
+    ) -> AlertChannel:
+        """createAlertChannel (POST /alert-channels)."""
+        return await self._c._call(
+            "POST", "/alert-channels", AlertChannel, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def create_otlp_exporter(
+        self, *, body: CreateTenantOtlpExporterRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantOtlpExporter:
+        """createTenantOtlpExporter (POST /telemetry/otlp-exporters)."""
+        return await self._c._call(
+            "POST",
+            "/telemetry/otlp-exporters",
+            TenantOtlpExporter,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def delete(self, tenant: str, *, body: DeleteTenantRequest, idempotency_key: Unset | str = UNSET) -> Tenant:
         """deleteTenant (POST /tenants/{tenant}:delete)."""
         return await self._c._call(
             "POST", f"/tenants/{_q(tenant)}:delete", Tenant, headers={"Idempotency-Key": idempotency_key}, body=body
         )
 
+    async def delete_alert_channel(self, channel: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteAlertChannel (DELETE /alert-channels/{channel})."""
+        return await self._c._call(
+            "DELETE", f"/alert-channels/{_q(channel)}", None, headers={"Idempotency-Key": idempotency_key}
+        )
+
+    async def delete_otlp_exporter(self, exporter: str, *, idempotency_key: Unset | str = UNSET) -> None:
+        """deleteTenantOtlpExporter (DELETE /telemetry/otlp-exporters/{exporter})."""
+        return await self._c._call(
+            "DELETE", f"/telemetry/otlp-exporters/{_q(exporter)}", None, headers={"Idempotency-Key": idempotency_key}
+        )
+
     async def get(self, tenant: str) -> Tenant:
         """getTenant (GET /tenants/{tenant})."""
         return await self._c._call("GET", f"/tenants/{_q(tenant)}", Tenant)
 
+    async def get_alert_channel(self, channel: str) -> AlertChannel:
+        """getAlertChannel (GET /alert-channels/{channel})."""
+        return await self._c._call("GET", f"/alert-channels/{_q(channel)}", AlertChannel)
+
     async def get_image_policy(self, tenant: str) -> TenantImagePolicyView:
         """getTenantImagePolicy (GET /tenants/{tenant}/image-policy)."""
         return await self._c._call("GET", f"/tenants/{_q(tenant)}/image-policy", TenantImagePolicyView)
+
+    async def get_otlp_exporter(self, exporter: str) -> TenantOtlpExporter:
+        """getTenantOtlpExporter (GET /telemetry/otlp-exporters/{exporter})."""
+        return await self._c._call("GET", f"/telemetry/otlp-exporters/{_q(exporter)}", TenantOtlpExporter)
 
     async def get_sso(self, tenant: str) -> SSOConfig:
         """getTenantSSO (GET /tenants/{tenant}/sso)."""
@@ -8280,9 +8984,25 @@ class AsyncTenantsResource:
             },
         )
 
+    async def list_alert_channels(self) -> AlertChannelList:
+        """listAlertChannels (GET /alert-channels)."""
+        return await self._c._call("GET", "/alert-channels", AlertChannelList)
+
+    async def list_alert_deliveries(
+        self, *, channel_id: Unset | str = UNSET, limit: Unset | int = 50
+    ) -> AlertDeliveryList:
+        """listAlertDeliveries (GET /alert-deliveries)."""
+        return await self._c._call(
+            "GET", "/alert-deliveries", AlertDeliveryList, params={"channel_id": channel_id, "limit": limit}
+        )
+
     async def list_available_plans(self, tenant: str) -> ListAvailablePlansResponse200:
         """listAvailablePlans (GET /tenants/{tenant}/available-plans)."""
         return await self._c._call("GET", f"/tenants/{_q(tenant)}/available-plans", ListAvailablePlansResponse200)
+
+    async def list_otlp_exporters(self) -> TenantOtlpExporterList:
+        """listTenantOtlpExporters (GET /telemetry/otlp-exporters)."""
+        return await self._c._call("GET", "/telemetry/otlp-exporters", TenantOtlpExporterList)
 
     async def put_sso(self, tenant: str, *, body: SSOConfigInput, idempotency_key: Unset | str = UNSET) -> SSOConfig:
         """putTenantSSO (PUT /tenants/{tenant}/sso)."""
@@ -8352,6 +9072,26 @@ class AsyncTenantsResource:
             body=TenantStatusChange() if isinstance(body, Unset) else body,
         )
 
+    async def test_alert_channel(self, channel: str, *, idempotency_key: Unset | str = UNSET) -> AlertChannelTestResult:
+        """testAlertChannel (POST /alert-channels/{channel}:test)."""
+        return await self._c._call(
+            "POST",
+            f"/alert-channels/{_q(channel)}:test",
+            AlertChannelTestResult,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
+    async def test_otlp_exporter(
+        self, exporter: str, *, idempotency_key: Unset | str = UNSET
+    ) -> TenantOtlpExporterTestResult:
+        """testTenantOtlpExporter (POST /telemetry/otlp-exporters/{exporter}:test)."""
+        return await self._c._call(
+            "POST",
+            f"/telemetry/otlp-exporters/{_q(exporter)}:test",
+            TenantOtlpExporterTestResult,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     async def test_sso(self, tenant: str, *, idempotency_key: Unset | str = UNSET) -> SSOTestResult:
         """testTenantSSO (POST /tenants/{tenant}/sso:test)."""
         return await self._c._call(
@@ -8362,6 +9102,30 @@ class AsyncTenantsResource:
         """updateTenant (PATCH /tenants/{tenant})."""
         return await self._c._call(
             "PATCH", f"/tenants/{_q(tenant)}", Tenant, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def update_alert_channel(
+        self, channel: str, *, body: UpdateAlertChannelRequest, idempotency_key: Unset | str = UNSET
+    ) -> AlertChannel:
+        """updateAlertChannel (PATCH /alert-channels/{channel})."""
+        return await self._c._call(
+            "PATCH",
+            f"/alert-channels/{_q(channel)}",
+            AlertChannel,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def update_otlp_exporter(
+        self, exporter: str, *, body: UpdateTenantOtlpExporterRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantOtlpExporter:
+        """updateTenantOtlpExporter (PATCH /telemetry/otlp-exporters/{exporter})."""
+        return await self._c._call(
+            "PATCH",
+            f"/telemetry/otlp-exporters/{_q(exporter)}",
+            TenantOtlpExporter,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     async def update_plan(self, plan: str, *, body: PlanUpdate, idempotency_key: Unset | str = UNSET) -> Plan:
@@ -8443,6 +9207,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listMyModelKeyModels": ("GET", "/me/model-keys/models"),
     "getMyProviderConfigs": ("GET", "/me/provider-configs"),
     "rotateMyModelKey": ("POST", "/me/model-keys/{key}:rotate"),
+    "updateMyModelKey": ("PATCH", "/me/model-keys/{key}"),
     "revokeMyModelKey": ("POST", "/me/model-keys/{key}:revoke"),
     "listServiceAccounts": ("GET", "/service-accounts"),
     "createServiceAccount": ("POST", "/service-accounts"),
@@ -8671,6 +9436,17 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listModelGatewayPlugins": ("GET", "/model-gateway/plugins"),
     "enableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:enable"),
     "disableModelGatewayPlugin": ("POST", "/model-gateway/plugins/{plugin}:disable"),
+    "listModelGatewayProviderPluginCatalog": ("GET", "/model-gateway/provider-plugins/catalog"),
+    "listModelGatewayProviderPlugins": ("GET", "/model-gateway/provider-plugins"),
+    "installModelGatewayProviderPlugin": ("POST", "/model-gateway/provider-plugins"),
+    "getModelGatewayProviderPlugin": ("GET", "/model-gateway/provider-plugins/{plugin}"),
+    "updateModelGatewayProviderPlugin": ("PATCH", "/model-gateway/provider-plugins/{plugin}"),
+    "deleteModelGatewayProviderPlugin": ("DELETE", "/model-gateway/provider-plugins/{plugin}"),
+    "syncModelGatewayProviderPlugin": ("POST", "/model-gateway/provider-plugins/{plugin}:sync"),
+    "createProviderFromMagpiePlugin": ("POST", "/model-gateway/provider-plugins/{plugin}:create-provider"),
+    "startModelGatewayProviderPluginOAuth": ("POST", "/model-gateway/provider-plugins/{plugin}/oauth/start"),
+    "finishModelGatewayProviderPluginOAuth": ("POST", "/model-gateway/provider-plugins/{plugin}/oauth/finish"),
+    "addModelGatewayProviderPluginAPIKey": ("POST", "/model-gateway/provider-plugins/{plugin}/accounts/api-key"),
     "listModelGatewayPolicies": ("GET", "/model-gateway/policies"),
     "createModelGatewayPolicy": ("POST", "/model-gateway/policies"),
     "getModelGatewayPolicy": ("GET", "/model-gateway/policies/{policy}"),
@@ -8680,6 +9456,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "simulateModelGatewayRouting": ("POST", "/model-gateway/routing:simulate"),
     "evaluateModelGatewayPolicies": ("POST", "/model-gateway/policies:evaluate"),
     "listModelVirtualKeys": ("GET", "/model-gateway/virtual-keys"),
+    "updateModelVirtualKey": ("PATCH", "/model-gateway/virtual-keys/{key}"),
     "revokeModelVirtualKey": ("POST", "/model-gateway/virtual-keys/{key}:revoke"),
     "listPlatformModelGatewayPlugins": ("GET", "/platform/model-gateway/plugins"),
     "allowModelGatewayPlugin": ("POST", "/platform/model-gateway/plugins/{plugin}:allow"),
@@ -8738,6 +9515,21 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "approveAgentPluginVersion": ("POST", "/agent-plugins/{plugin}/versions/{version}:approve"),
     "getMcpServerEgress": ("GET", "/mcp-servers/{mcp_server}/egress"),
     "allowMcpServerEgress": ("POST", "/mcp-servers/{mcp_server}/egress:allow"),
+    "discoverMcpServerOAuth": ("POST", "/mcp-servers/{mcp_server}/oauth:discover"),
+    "authorizeMcpServerOAuth": ("POST", "/mcp-servers/{mcp_server}/oauth:authorize"),
+    "getMcpServerOAuthStatus": ("GET", "/mcp-servers/{mcp_server}/oauth/token"),
+    "revokeMcpServerOAuthToken": ("DELETE", "/mcp-servers/{mcp_server}/oauth/token"),
+    "completeMcpOAuthCallback": ("GET", "/mcp-oauth/callback"),
+    "listInstructions": ("GET", "/instructions"),
+    "createInstruction": ("POST", "/instructions"),
+    "getInstruction": ("GET", "/instructions/{instruction}"),
+    "updateInstruction": ("PATCH", "/instructions/{instruction}"),
+    "deleteInstruction": ("DELETE", "/instructions/{instruction}"),
+    "listSubagents": ("GET", "/subagents"),
+    "createSubagent": ("POST", "/subagents"),
+    "getSubagent": ("GET", "/subagents/{subagent}"),
+    "updateSubagent": ("PATCH", "/subagents/{subagent}"),
+    "deleteSubagent": ("DELETE", "/subagents/{subagent}"),
     "testMcpServer": ("POST", "/mcp-servers/{mcp_server}:test"),
     "listMcpServerRequests": ("GET", "/mcp-servers/{mcp_server}/requests"),
     "createGatewayMcpServer": ("POST", "/mcp-proxy/servers"),
@@ -8763,6 +9555,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getLlmUsageReport": ("GET", "/usage/llm/report"),
     "exportLlmUsageReport": ("GET", "/usage/llm/report/export"),
     "listLlmUsageBackendCosts": ("GET", "/usage/llm/backend-costs"),
+    "getLlmUsageRequestPayload": ("GET", "/usage/llm/requests/{request_id}/payload"),
     "listLlmUsageRequestAttempts": ("GET", "/usage/llm/requests/{request_id}/attempts"),
     "listLlmUsageRequests": ("GET", "/usage/llm/requests"),
     "getDailyUsage": ("GET", "/usage/daily"),
@@ -8844,4 +9637,17 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "waiveCustomImageBuildScan": ("POST", "/custom-image-builds/{build}:waive-scan"),
     "rescanCustomImageBuild": ("POST", "/custom-image-builds/{build}:rescan"),
     "getCustomImageBuildLogs": ("GET", "/custom-image-builds/{build}/logs"),
+    "listAlertChannels": ("GET", "/alert-channels"),
+    "createAlertChannel": ("POST", "/alert-channels"),
+    "getAlertChannel": ("GET", "/alert-channels/{channel}"),
+    "updateAlertChannel": ("PATCH", "/alert-channels/{channel}"),
+    "deleteAlertChannel": ("DELETE", "/alert-channels/{channel}"),
+    "testAlertChannel": ("POST", "/alert-channels/{channel}:test"),
+    "listAlertDeliveries": ("GET", "/alert-deliveries"),
+    "listTenantOtlpExporters": ("GET", "/telemetry/otlp-exporters"),
+    "createTenantOtlpExporter": ("POST", "/telemetry/otlp-exporters"),
+    "getTenantOtlpExporter": ("GET", "/telemetry/otlp-exporters/{exporter}"),
+    "updateTenantOtlpExporter": ("PATCH", "/telemetry/otlp-exporters/{exporter}"),
+    "deleteTenantOtlpExporter": ("DELETE", "/telemetry/otlp-exporters/{exporter}"),
+    "testTenantOtlpExporter": ("POST", "/telemetry/otlp-exporters/{exporter}:test"),
 }

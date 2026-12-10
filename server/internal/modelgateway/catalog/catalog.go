@@ -109,6 +109,8 @@ type Options struct {
 	Client *http.Client
 	// 0 表示锁定至重启，且不计入 manifest 摘要。
 	ManagementLockoutCooldown time.Duration
+	// 可选：Magpie / OpenCode v1 供应商插件运行时，注入到 native 插件。
+	MagpieHost native.MagpiePluginRunner
 }
 
 func plugins(opt Options) []modelgateway.Plugin {
@@ -124,7 +126,7 @@ func plugins(opt Options) []modelgateway.Plugin {
 		cliproxyapi.New(conn(cliproxyapi.PluginKey)),
 		litellm.New(conn(litellm.PluginKey)),
 		newapi.New(conn(newapi.PluginKey)),
-		native.New(native.Options{Client: opt.Client, Clock: opt.Clock, Logger: log(native.PluginKey)}),
+		native.New(native.Options{Client: opt.Client, Clock: opt.Clock, Logger: log(native.PluginKey), MagpieHost: opt.MagpieHost}),
 		sub2api.New(conn(sub2api.PluginKey)),
 	}
 }

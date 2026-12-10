@@ -135,6 +135,10 @@ func ValidateLLMUsage(status string, tokens ...int64) error {
 	return nil
 }
 
+func ValidLLMErrorClass(s string) bool {
+	return slices.Contains(llmErrorClasses, s)
+}
+
 func ValidateLLMRequest(status, errorClass, method, protocolPath, targetScope string, statusCode int32) error {
 	switch {
 	case !slices.Contains(llmStatuses, status), !slices.Contains(llmErrorClasses, errorClass),

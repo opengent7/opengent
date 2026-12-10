@@ -45,6 +45,7 @@ type ModelKeysTableProps = {
   onRetry: () => void;
   pagination: CursorPagination;
   showMember?: boolean;
+  onEdit?: (key: ModelVirtualKey) => void;
   onRotate?: (key: ModelVirtualKey) => void;
   onRevoke: (key: ModelVirtualKey) => void;
   empty: { title: string; description: string; action?: ReactNode };
@@ -58,6 +59,7 @@ export function ModelKeysTable({
   onRetry,
   pagination,
   showMember = false,
+  onEdit,
   onRotate,
   onRevoke,
   empty,
@@ -104,12 +106,40 @@ export function ModelKeysTable({
       id: "restrictions",
       header: t("modelKeys:fields.modelPatterns"),
       meta: { label: t("modelKeys:fields.modelPatterns") },
-      cell: ({ row }) =>
-        row.original.model_patterns.length > 0 ? (
-          <span className="font-mono text-xs">{row.original.model_patterns.join(", ")}</span>
-        ) : (
-          <span className="text-muted-foreground">{t("modelKeys:allModels")}</span>
-        ),
+      cell: ({ row }) => {
+        const k = row.original;
+        const hasPatterns = k.model_patterns.length > 0;
+        const hasGroups = k.route_group_ids.length > 0;
+        const hasInstance = Boolean(k.instance_id);
+        if (!hasPatterns && !hasGroups && !hasInstance) {
+          return <span className="text-muted-foreground">{t("modelKeys:allModels")}</span>;
+        }
+        return (
+          <div className="flex flex-col gap-1">
+            {hasPatterns ? (
+              <span className="font-mono text-xs">{k.model_patterns.join(", ")}</span>
+            ) : (
+              <span className="text-xs text-muted-foreground">{t("modelKeys:allModels")}</span>
+            )}
+            <div className="flex flex-wrap gap-1">
+              {hasGroups ? (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] tabular-nums"
+                  title={k.route_group_ids.join(", ")}
+                >
+                  {t("modelKeys:routeGroupCount", { count: k.route_group_ids.length })}
+                </Badge>
+              ) : null}
+              {hasInstance ? (
+                <Badge variant="secondary" className="font-mono text-[10px]" title={k.instance_id}>
+                  {t("modelKeys:boundInstance", { id: k.instance_id!.slice(-6) })}
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+        );
+      },
     },
     {
       id: "budget",
@@ -206,6 +236,11 @@ export function ModelKeysTable({
       cell: ({ row }) =>
         row.original.status === "revoked" ? null : (
           <div className="flex justify-end gap-1">
+            {onEdit ? (
+              <Button variant="ghost" size="sm" onClick={() => onEdit(row.original)}>
+                {t("common:actions.edit")}
+              </Button>
+            ) : null}
             {onRotate && row.original.status === "active" ? (
               <Button variant="ghost" size="sm" onClick={() => onRotate(row.original)}>
                 {t("modelKeys:rotate.action")}

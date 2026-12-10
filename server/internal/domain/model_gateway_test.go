@@ -160,7 +160,7 @@ func TestCatalogEntrySpecNormalize(t *testing.T) {
 		{"bad slug", GatewayKindNative, "model_slug", with(func(s *CatalogEntrySpec) { s.ModelSlug = "-x" })},
 		{"bad backend model", GatewayKindNative, "backend_model", with(func(s *CatalogEntrySpec) { s.BackendModel = "a b" })},
 		{"no protocols", GatewayKindNative, "protocols", with(func(s *CatalogEntrySpec) { s.Protocols = nil })},
-		{"unknown protocol", GatewayKindNative, "protocols", with(func(s *CatalogEntrySpec) { s.Protocols = []string{"gemini"} })},
+		{"unknown protocol", GatewayKindNative, "protocols", with(func(s *CatalogEntrySpec) { s.Protocols = []string{"unknown_proto"} })},
 		{"negative context", GatewayKindNative, "context_tokens", with(func(s *CatalogEntrySpec) { s.ContextTokens = -1 })},
 	}
 	for _, c := range cases {
@@ -194,7 +194,7 @@ func TestNormalizeRouteMembers(t *testing.T) {
 		"duplicate":      {[]RouteMember{m("mgw_a", "m1", "chat", 1), m("mgw_a", "m1", "chat", 2)}, "members[1]"},
 		"no provider":    {[]RouteMember{m("", "m1", "chat", 1)}, "members[0].provider_id"},
 		"bad model":      {[]RouteMember{m("mgw_a", "", "chat", 1)}, "members[0].backend_model"},
-		"bad protocol":   {[]RouteMember{m("mgw_a", "m1", "gemini", 1)}, "members[0].protocol"},
+		"bad protocol":   {[]RouteMember{m("mgw_a", "m1", "unknown_proto", 1)}, "members[0].protocol"},
 		"weight too big": {[]RouteMember{m("mgw_a", "m1", "chat", MaxRouteWeight+1)}, "members[0].weight"},
 		"weight < 0":     {[]RouteMember{m("mgw_a", "m1", "chat", -1)}, "members[0].weight"},
 	}

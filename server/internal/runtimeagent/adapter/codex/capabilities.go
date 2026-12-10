@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -15,9 +16,11 @@ const Agent = "codex"
 const (
 	SkillsDir = ".codex/skills"
 	// SharedSkillsDir is the additional user skill root recognized by Codex.
-	SharedSkillsDir = ".agents/skills"
-	MarketplaceDir  = ".opengent/marketplaces/codex"
-	ProviderName    = "opengent"
+	SharedSkillsDir  = ".agents/skills"
+	InstructionsFile = ".codex/AGENTS.md"
+	SubagentsDir     = ".codex/agents"
+	MarketplaceDir   = ".opengent/marketplaces/codex"
+	ProviderName     = "opengent"
 )
 
 var marketplace = capsync.Marketplace{
@@ -79,8 +82,15 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 			m.Origins["mcp_servers"][s.Name] = s.Origin()
 		}
 	}
+	var errs []error
 	if err := capsync.MergeConfig(e, ConfigPath, "toml", "codex-config.json", m); err != nil {
-		return fmt.Errorf("codex config: %w", err)
+		errs = append(errs, fmt.Errorf("codex config: %w", err))
+	}
+	if err := capsync.SyncInstructions(e, InstructionsFile, capsync.For(p.Instructions, Agent)); err != nil {
+		errs = append(errs, fmt.Errorf("codex instructions: %w", err))
+	}
+	if err := capsync.SyncSubagents(e, SubagentsDir, Agent, capsync.For(p.Subagents, Agent), p.ManagedOnly); err != nil {
+		errs = append(errs, fmt.Errorf("codex subagents: %w", err))
 	}
 	var plugins []capsync.Plugin
 	for _, pl := range p.Plugins {
@@ -88,7 +98,10 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 			plugins = append(plugins, pl)
 		}
 	}
-	return syncPlugins(ctx, e, plugins)
+	if err := syncPlugins(ctx, e, plugins); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // 密钥经 env_vars/env_http_headers 引用进程环境；Codex 远程 MCP 仅支持 Streamable HTTP（跳过 SSE）。
@@ -112,6 +125,9 @@ func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 				}
 			}
 		}
+		if len(m.DisabledTools) > 0 {
+			s["disabled_tools"] = m.DisabledTools
+		}
 		return s, true
 	case "remote":
 		if m.Transport == "sse" {
@@ -125,6 +141,9 @@ func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 		}
 		if len(fromEnv) > 0 {
 			s["env_http_headers"] = fromEnv
+		}
+		if len(m.DisabledTools) > 0 {
+			s["disabled_tools"] = m.DisabledTools
 		}
 		return s, true
 	}

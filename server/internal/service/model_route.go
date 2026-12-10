@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
@@ -144,6 +145,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	out.PIIConfig = policy.ModelGatewayPIIConfig
 	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
 	out.ContentRouting = strategy.ContentRouting
+	out.D129 = domain.ComputeEffectiveModelGatewayD129(settings, policy.ModelGatewayD129Switches)
 	policyRows, err := q.ListEnabledModelGatewayPolicies(ctx, tid)
 	if err != nil {
 		return out, err
@@ -161,10 +163,34 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: reason}
 			continue
 		}
+		var pluginOverride *sqlc.ModelGatewayProviderPlugin
+		if domain.IsMagpiePluginProvider(p.UpstreamProvider) {
+			if !out.D129.ProviderPlugins {
+				skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: "provider_plugins_disabled"}
+				continue
+			}
+			cfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+			effSpec := cfg.PluginSpec
+			if cfg.PluginID != "" {
+				pp, perr := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: cfg.PluginID})
+				if perr != nil || pp.Status == domain.ProviderPluginStatusDisabled {
+					skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: "provider_plugin_disabled"}
+					continue
+				}
+				pluginOverride = &pp
+				if pp.Spec != "" {
+					effSpec = pp.Spec
+				}
+			}
+			if !domain.MagpiePluginSpecAllowed(effSpec, settings.ProviderPluginAllowedSpecs) {
+				skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: "provider_plugin_not_allowed"}
+				continue
+			}
+		}
 		usable[p.ID] = p
 		byProto := map[wire.Protocol]gateway.ResolvedUpstreamURL{}
-		for _, wp := range []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic} {
-			if u, ok := gatewayProtocolURL(p, string(wp)); ok {
+		for _, wp := range wire.Protocols() {
+			if u, ok := gatewayProtocolURLWithPlugin(p, string(wp), pluginOverride); ok {
 				byProto[wp] = u
 			}
 		}
@@ -173,7 +199,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		}
 		// 仅在未配置独立按协议地址（外部连接或旧版单地址供应商）时填充通用 BaseURLs，避免协议表缺失时回退到其他协议的端点。
 		hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
-			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "")
+			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "" || strings.TrimSpace(p.GeminiBaseUrl) != "")
 		if !hasPerProto {
 			if base, ok := gatewayBaseURL(p); ok {
 				out.BaseURLs[p.ID] = base
@@ -345,6 +371,46 @@ func blendedPricePerMillion(s *gateway.ModelPriceSnapshot) (float64, float64, bo
 }
 
 func gatewayProtocolURL(p sqlc.ListModelRouteProvidersRow, proto string) (gateway.ResolvedUpstreamURL, bool) {
+	return gatewayProtocolURLWithPlugin(p, proto, nil)
+}
+
+func mergeMagpiePluginConfig(cfg domain.UpstreamCloudConfig, pp *sqlc.ModelGatewayProviderPlugin) domain.UpstreamCloudConfig {
+	if pp == nil {
+		return cfg
+	}
+	if pp.Spec != "" {
+		cfg.PluginSpec = pp.Spec
+	}
+	if pp.ProviderID != "" {
+		cfg.PluginProviderID = pp.ProviderID
+	}
+	if pp.DefaultNpm != "" && cfg.PluginNPM == "" {
+		cfg.PluginNPM = pp.DefaultNpm
+	}
+	if pp.ResolvedVersion != "" {
+		cfg.PluginVersion = pp.ResolvedVersion
+	}
+	if pp.PackageDigest != "" {
+		cfg.PluginDigest = pp.PackageDigest
+	}
+	var baseOpts map[string]bool
+	if len(pp.PluginOptions) > 0 {
+		_ = json.Unmarshal(pp.PluginOptions, &baseOpts)
+	}
+	if len(baseOpts) > 0 || len(cfg.PluginOptions) > 0 {
+		merged := make(map[string]bool, len(baseOpts)+len(cfg.PluginOptions))
+		for k, v := range baseOpts {
+			merged[k] = v
+		}
+		for k, v := range cfg.PluginOptions {
+			merged[k] = v
+		}
+		cfg.PluginOptions = merged
+	}
+	return cfg
+}
+
+func gatewayProtocolURLWithPlugin(p sqlc.ListModelRouteProvidersRow, proto string, pp *sqlc.ModelGatewayProviderPlugin) (gateway.ResolvedUpstreamURL, bool) {
 	if p.ProviderKind == domain.GatewayKindExternal {
 		u, err := url.Parse(p.InferenceBaseUrl)
 		if p.InferenceBaseUrl == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -355,17 +421,27 @@ func gatewayProtocolURL(p sqlc.ListModelRouteProvidersRow, proto string) (gatewa
 	if p.PluginKey != domain.GatewayPluginOpenGent {
 		return gateway.ResolvedUpstreamURL{}, false
 	}
-	resolved, ok := domain.ResolveNativeProviderURL(
-		p.UpstreamProvider, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, proto,
+	cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+	if domain.IsMagpiePluginProvider(p.UpstreamProvider) {
+		cloudCfg = mergeMagpiePluginConfig(cloudCfg, pp)
+	}
+	resolved, ok := domain.ResolveNativeProviderURLWithGemini(
+		p.UpstreamProvider, cloudCfg, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, p.GeminiBaseUrl, proto,
 	)
 	if !ok {
 		return gateway.ResolvedUpstreamURL{}, false
+	}
+	if domain.IsMagpiePluginProvider(p.UpstreamProvider) && resolved.Raw == domain.MagpiePluginSentinelBaseURL && pp != nil && strings.TrimSpace(pp.DefaultApiUrl) != "" {
+		resolved.Raw = strings.TrimSpace(pp.DefaultApiUrl)
 	}
 	u, err := url.Parse(resolved.Raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return gateway.ResolvedUpstreamURL{}, false
 	}
-	return gateway.ResolvedUpstreamURL{URL: u, PathStyle: resolved.PathStyle, AuthHeader: p.AuthHeader}, true
+	return gateway.ResolvedUpstreamURL{
+		URL: u, PathStyle: resolved.PathStyle, AuthHeader: p.AuthHeader,
+		UpstreamProvider: p.UpstreamProvider, CloudConfig: cloudCfg,
+	}, true
 }
 
 // External connections always use inference address, never management address.
@@ -377,7 +453,7 @@ func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
 		}
 		return u, true
 	}
-	for _, proto := range []string{string(probeProtocol(p)), domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic} {
+	for _, proto := range []string{string(probeProtocol(p)), domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic, domain.GatewayProtocolGemini} {
 		if proto == "" {
 			continue
 		}
@@ -451,18 +527,43 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 			return err
 		}
 		proto := probeProtocol(p)
+		cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+		active := p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == ""
+		var pluginOverride *sqlc.ModelGatewayProviderPlugin
+		if domain.IsMagpiePluginProvider(p.UpstreamProvider) {
+			plat, _ := modelGatewaySettings(ctx, q)
+			secPol, _ := loadSecurityPolicy(ctx, q, tenantID)
+			d129 := domain.ComputeEffectiveModelGatewayD129(plat, secPol.ModelGatewayD129Switches)
+			if !d129.ProviderPlugins {
+				active = false
+			}
+			if cloudCfg.PluginID != "" {
+				pp, perr := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: cloudCfg.PluginID})
+				if perr != nil || pp.Status == domain.ProviderPluginStatusDisabled {
+					active = false
+				} else {
+					pluginOverride = &pp
+					cloudCfg = mergeMagpiePluginConfig(cloudCfg, &pp)
+				}
+			}
+			if !domain.MagpiePluginSpecAllowed(cloudCfg.PluginSpec, plat.ProviderPluginAllowedSpecs) {
+				active = false
+			}
+		}
 		out = gateway.ModelConnectionProbe{
 			PluginKey: p.PluginKey, External: p.ProviderKind == domain.GatewayKindExternal,
-			Active:              p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == "",
+			Active:              active,
 			ProviderUpdatedAt:   p.UpdatedAt.Time,
 			Protocol:            proto,
 			AuthHeader:          p.AuthHeader,
 			ModelsURL:           p.ModelsUrl,
 			BaseAPI:             p.BaseApi,
 			UpstreamProvider:    p.UpstreamProvider,
+			CloudConfig:         cloudCfg,
 			ChatBaseURL:         p.ChatBaseUrl,
 			ResponsesBaseURL:    p.ResponsesBaseUrl,
 			AnthropicBaseURL:    p.AnthropicBaseUrl,
+			GeminiBaseURL:       p.GeminiBaseUrl,
 			FetchModelsDisabled: !p.FetchModels,
 			ManagementScope: domain.ManagementScopeState{
 				Scope: p.ManagementScope, Result: p.ManagementResult, DedicatedAllowed: p.DedicatedAllowed, Attested: p.DedicatedAttested,
@@ -472,8 +573,8 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 			out.RequestedManagementScope = p.ManagementScope
 		}
 		hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
-			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "")
-		if res, ok := gatewayProtocolURL(p, string(proto)); ok {
+			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "" || strings.TrimSpace(p.GeminiBaseUrl) != "")
+		if res, ok := gatewayProtocolURLWithPlugin(p, string(proto), pluginOverride); ok {
 			out.BaseURL, out.PathStyle = res.URL, res.PathStyle
 		} else if !hasPerProto {
 			if base, ok := gatewayBaseURL(p); ok {
@@ -502,7 +603,83 @@ func probeProtocol(p sqlc.ListModelRouteProvidersRow) wire.Protocol {
 	if p.ProviderKind == domain.GatewayKindExternal {
 		return ""
 	}
-	return wire.Protocol(domain.DefaultCatalogProtocol(p.BaseApi, p.UpstreamProvider, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl))
+	return wire.Protocol(domain.DefaultCatalogProtocolWithGemini(p.BaseApi, p.UpstreamProvider, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, p.GeminiBaseUrl))
+}
+
+var _ gateway.ModelCredentialUpdater = (*CredentialService)(nil)
+
+func validatePluginAuthJSON(raw []byte) error {
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed) == 0 {
+		return errors.New("refreshed plugin credential must be a JSON object")
+	}
+	typ, _ := parsed["type"].(string)
+	switch typ {
+	case "oauth":
+		access, _ := parsed["access"].(string)
+		if strings.TrimSpace(access) == "" {
+			return errors.New("refreshed oauth credential missing access token")
+		}
+	case "api":
+		key, _ := parsed["key"].(string)
+		if strings.TrimSpace(key) == "" {
+			return errors.New("refreshed api credential missing key")
+		}
+	default:
+		return errors.New("refreshed plugin credential has unsupported type")
+	}
+	return nil
+}
+
+// UpdateModelAccountCredential 在 Magpie 插件刷新 OAuth 令牌后校验格式、按账户互斥串行化信封加密回写并记审计（避免轮换令牌并发写丢更新，严禁日志输出明文）。
+func (s *CredentialService) UpdateModelAccountCredential(ctx context.Context, tenantID, providerID, accountID string, updatedJSON []byte) error {
+	if tenantID == "" || providerID == "" || accountID == "" || len(updatedJSON) == 0 {
+		return nil
+	}
+	if err := validatePluginAuthJSON(updatedJSON); err != nil {
+		return err
+	}
+	payload := append([]byte(nil), updatedJSON...)
+	defer clear(payload)
+	key := tenantID + "|" + providerID + "|" + accountID
+	unlock := s.lockAccountCred(key)
+	defer unlock()
+
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return s.store.WithScopeTx(rctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		row, err := q.GetModelGatewayAccountCredential(rctx, sqlc.GetModelGatewayAccountCredentialParams{
+			TenantID: tenantID, ProviderID: providerID, AccountID: accountID,
+		})
+		if err != nil {
+			return err
+		}
+		sealed, err := s.box.Seal(payload, secretPurpose(tenantID, row.SecretID))
+		if err != nil {
+			return err
+		}
+		l4 := extractAuthLast4(payload)
+		if _, err = q.UpdateSecret(rctx, sqlc.UpdateSecretParams{
+			TenantID: tenantID,
+			ID:       row.SecretID,
+			ValueEnc: sealed,
+			Last4:    pgtype.Text{String: l4, Valid: l4 != ""},
+		}); err != nil {
+			return err
+		}
+		if s.audit == nil {
+			return nil
+		}
+		return s.audit.Record(rctx, q, audit.Entry{
+			TenantID:     tenantID,
+			ActorType:    audit.ActorSystem,
+			ActorID:      "model-gateway",
+			Action:       "refreshModelAccountCredential",
+			ResourceType: "model_gateway_account",
+			ResourceID:   accountID,
+			Params:       map[string]any{"provider_id": providerID, "last4": l4},
+		})
+	})
 }
 
 var _ gateway.ModelManagementResolver = (*CredentialService)(nil)

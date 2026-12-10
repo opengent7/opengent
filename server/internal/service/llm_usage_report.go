@@ -27,6 +27,13 @@ const (
 	LLMGroupModel      = "model"
 	LLMGroupRouteGroup = "route_group"
 	LLMGroupDay        = "day"
+	LLMGroupHour       = "hour"
+)
+
+const (
+	LLMGranularityDay  = "day"
+	LLMGranularityHour = "hour"
+	maxHourlySpanDays  = 14
 )
 
 var llmUsageGroups = []string{LLMGroupMember, LLMGroupProject, LLMGroupProvider, LLMGroupModel, LLMGroupRouteGroup, LLMGroupDay}
@@ -37,6 +44,7 @@ type LLMUsageMetrics struct {
 	UsageReportedCount                                   int64
 	InputTokens, OutputTokens                            int64
 	CacheReadTokens, CacheWriteTokens                    int64
+	CacheWrite1hTokens, ReasoningTokens                  int64
 	WebSearchRequests                                    int64
 	LatencyMS                                            int64
 }
@@ -52,6 +60,8 @@ func (m *LLMUsageMetrics) add(r sqlc.LLMUsageReportRow) {
 	m.OutputTokens += r.OutputTokens
 	m.CacheReadTokens += r.CacheReadTokens
 	m.CacheWriteTokens += r.CacheWriteTokens
+	m.CacheWrite1hTokens += r.CacheWrite1hTokens
+	m.ReasoningTokens += r.ReasoningTokens
 	m.WebSearchRequests += r.WebSearchRequests
 	m.LatencyMS += r.LatencyMs
 }
@@ -122,24 +132,32 @@ type LLMUsageReportRow struct {
 	Cost                        *LLMCosts
 }
 
+type LLMUsageHourRow struct {
+	Hour    time.Time
+	Metrics LLMUsageMetrics
+	Cost    *LLMCosts
+}
+
 type LLMUsageReport struct {
 	GroupBy       string
 	From, To      time.Time
 	TZ            string
 	CostVisible   bool
 	Items         []LLMUsageReportRow
+	Hourly        []LLMUsageHourRow
 	Totals        LLMUsageMetrics
 	TotalCost     *LLMCosts
 	NextPageToken string
 }
 
 type LLMUsageReportInput struct {
-	GroupBy   string
-	From, To  time.Time
-	TZ        string
-	ProjectID string
-	PageSize  int
-	PageToken string
+	GroupBy     string
+	Granularity string
+	From, To    time.Time
+	TZ          string
+	ProjectID   string
+	PageSize    int
+	PageToken   string
 }
 
 func (s *LLMUsageService) SetAudit(a *audit.Recorder) { s.audit = a }
@@ -215,9 +233,18 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 	if !slices.Contains(llmUsageGroups, in.GroupBy) {
 		return nil, invalidArgument("group_by", errors.New("group_by must be member, project, provider, model, route_group or day"))
 	}
+	if in.Granularity != "" && in.Granularity != LLMGranularityDay && in.Granularity != LLMGranularityHour {
+		return nil, invalidArgument("granularity", errors.New("granularity must be day or hour"))
+	}
 	win, err := newReportWindow(in.From, in.To, in.TZ, now)
 	if err != nil {
 		return nil, err
+	}
+	if in.Granularity == LLMGranularityHour {
+		days := int(win.To.Sub(win.From)/(24*time.Hour)) + 1
+		if days > maxHourlySpanDays {
+			return nil, invalidArgument("granularity", fmt.Errorf("hourly granularity supports at most %d days", maxHourlySpanDays))
+		}
 	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -290,6 +317,55 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 		if v.cost {
 			out.TotalCost = total.costs()
 		}
+		if in.Granularity == LLMGranularityHour {
+			hrows, err := q.LLMUsageReport(ctx, sqlc.LLMUsageReportParams{
+				GroupBy: LLMGroupHour, Tz: win.Loc.String(), TenantID: sc.TenantID, Since: ts(win.Since), Until: ts(win.Until),
+				ProjectID: optText(in.ProjectID), ProjectIds: v.projects, UserID: optText(v.userID),
+			})
+			if err != nil {
+				return err
+			}
+			hByKey := map[string]*LLMUsageHourRow{}
+			hCosts := map[string]*costAcc{}
+			for _, r := range hrows {
+				t, err := time.Parse(time.RFC3339, r.Key)
+				if err != nil {
+					continue
+				}
+				row, ok := hByKey[r.Key]
+				if !ok {
+					row = &LLMUsageHourRow{Hour: t.UTC()}
+					hByKey[r.Key], hCosts[r.Key] = row, &costAcc{}
+				}
+				row.Metrics.add(r)
+				if err := hCosts[r.Key].add(r); err != nil {
+					return err
+				}
+			}
+			sinceH := win.Since.UTC().Truncate(time.Hour)
+			untilH := win.Until.UTC().Truncate(time.Hour)
+			capH := now.UTC().Truncate(time.Hour).Add(time.Hour)
+			if untilH.After(capH) {
+				untilH = capH
+			}
+			hourly := make([]LLMUsageHourRow, 0, max(int(untilH.Sub(sinceH)/time.Hour), 0))
+			for h := sinceH; h.Before(untilH); h = h.Add(time.Hour) {
+				k := h.Format(time.RFC3339)
+				if row, ok := hByKey[k]; ok {
+					if v.cost {
+						row.Cost = hCosts[k].costs()
+					}
+					hourly = append(hourly, *row)
+				} else {
+					empty := LLMUsageHourRow{Hour: h}
+					if v.cost {
+						empty.Cost = (&costAcc{}).costs()
+					}
+					hourly = append(hourly, empty)
+				}
+			}
+			out.Hourly = hourly
+		}
 		return nil
 	})
 	if err != nil {
@@ -350,7 +426,7 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 	n := func(v int64) string { return strconv.FormatInt(v, 10) }
 	header := []string{
 		r.GroupBy, "label", "request_count", "failed_count", "denied_count", "aborted_count", "usage_reported_count",
-		"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "avg_latency_ms", "attempt_count",
+		"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_write_1h_tokens", "reasoning_tokens", "avg_latency_ms", "attempt_count",
 	}
 	if r.GroupBy == LLMGroupModel {
 		header = append([]string{r.GroupBy, "label", "requested_model", "served_model"}, header[2:]...)
@@ -368,7 +444,7 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 		m := row.Metrics
 		line := []string{
 			csvSafe(row.Key), csvSafe(row.Label), n(m.RequestCount), n(m.FailedCount), n(m.DeniedCount), n(m.AbortedCount),
-			n(m.UsageReportedCount), n(m.InputTokens), n(m.OutputTokens), n(m.CacheReadTokens), n(m.CacheWriteTokens),
+			n(m.UsageReportedCount), n(m.InputTokens), n(m.OutputTokens), n(m.CacheReadTokens), n(m.CacheWriteTokens), n(m.CacheWrite1hTokens), n(m.ReasoningTokens),
 			strconv.FormatFloat(m.AvgLatencyMS(), 'f', 1, 64), n(m.AttemptCount),
 		}
 		if r.GroupBy == LLMGroupModel {

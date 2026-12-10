@@ -23,8 +23,17 @@ export type AgentKind = (typeof AGENT_KINDS)[number];
 
 type TenantProvider = components["schemas"]["TenantProvider"];
 
-/** 实例侧支持自动同步 MCP Server 的 Agent；Skill 已覆盖全部 AGENT_KINDS。 */
-const MCP_SYNCED_AGENTS: ReadonlySet<AgentKind> = new Set(["claude-code", "codex"]);
+/** 实例侧支持自动同步 MCP Server 的 Agent；已覆盖全部 AGENT_KINDS。 */
+const MCP_SYNCED_AGENTS: ReadonlySet<AgentKind> = new Set(AGENT_KINDS);
+/** 实例侧支持自动同步托管子代理文件的 Agent（见 server/internal/runtimeagent/capsync/instructions_subagents.go）。 */
+const SUBAGENT_SYNCED_AGENTS: ReadonlySet<AgentKind> = new Set([
+  "claude-code",
+  "codex",
+  "cursor",
+  "opencode",
+  "antigravity",
+  "qwen-code",
+]);
 const AGENT_KIND_SET: ReadonlySet<string> = new Set(AGENT_KINDS);
 
 function providerToAgentKind(p: TenantProvider): AgentKind | null {
@@ -46,7 +55,7 @@ type AgentOption = {
 
 type AgentPickerProps = {
   tenant?: string;
-  capability?: "skill" | "mcp";
+  capability?: "skill" | "mcp" | "instruction" | "subagent";
   value: AgentKind[];
   onChange: (value: AgentKind[]) => void;
   idPrefix: string;
@@ -70,7 +79,11 @@ export function AgentPicker({
   });
   const providerItems = providersQuery.data?.items as TenantProvider[] | undefined;
 
-  const isSynced = (kind: AgentKind) => capability !== "mcp" || MCP_SYNCED_AGENTS.has(kind);
+  const isSynced = (kind: AgentKind) => {
+    if (capability === "mcp") return MCP_SYNCED_AGENTS.has(kind);
+    if (capability === "subagent") return SUBAGENT_SYNCED_AGENTS.has(kind);
+    return true;
+  };
 
   const toggle = (kind: AgentKind, checked: boolean) => {
     if (checked) {
@@ -149,14 +162,18 @@ export function AgentPicker({
           variant="secondary"
           className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
         >
-          {t("agentPicker.mcpPendingBadge")}
+          {t(
+            capability === "subagent"
+              ? "agentPicker.subagentPendingBadge"
+              : "agentPicker.mcpPendingBadge",
+          )}
         </Badge>
       ) : null}
     </Field>
   );
 
   const hasUnsyncedVisible =
-    capability === "mcp" &&
+    (capability === "mcp" || capability === "subagent") &&
     (primaryOptions.some((o) => !o.synced) ||
       ((showDisabled || primaryOptions.length === 0) && disabledOptions.some((o) => !o.synced)));
 
@@ -200,7 +217,9 @@ export function AgentPicker({
       <FieldDescription>
         {t("agentsHelp")}
         {syncedWithPolicy ? ` ${t("agentPicker.syncedWithPolicy")}` : ""}
-        {hasUnsyncedVisible ? ` ${t("agentPicker.mcpSyncNote")}` : ""}
+        {hasUnsyncedVisible
+          ? ` ${t(capability === "subagent" ? "agentPicker.subagentSyncNote" : "agentPicker.mcpSyncNote")}`
+          : ""}
         {unsupportedEnabledNames.length > 0
           ? ` ${t("agentPicker.unsupportedEnabled", { agents: unsupportedEnabledNames.join("、") })}`
           : ""}

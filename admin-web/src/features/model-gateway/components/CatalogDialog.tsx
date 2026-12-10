@@ -9,6 +9,7 @@ import { z } from "zod";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
@@ -43,6 +44,7 @@ import {
 import { UpstreamModelPicker } from "~/features/model-gateway/components/UpstreamModelPicker";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { formatNumber } from "~/lib/format";
 
 type ModelPrice = components["schemas"]["ModelPrice"];
 
@@ -59,11 +61,14 @@ function defaultProtocols(p: GatewayProvider): Protocol[] {
   if (p.chat_base_url) configured.push("chat");
   if (p.responses_base_url) configured.push("responses");
   if (p.anthropic_base_url) configured.push("anthropic");
+  if (p.gemini_base_url) configured.push("gemini");
   if (configured.length > 0) return configured;
   if (p.base_api === "anthropic") return ["anthropic"];
   if (p.base_api === "responses") return ["responses"];
+  if (p.base_api === "gemini") return ["gemini"];
   if (p.base_api === "chat") return ["chat"];
   if (p.upstream_provider === "anthropic") return ["anthropic"];
+  if (p.upstream_provider === "gemini") return ["gemini", "chat"];
   if (p.upstream_provider === "openai") return ["responses", "chat"];
   return ["chat"];
 }
@@ -79,10 +84,17 @@ const PRICE_LABEL = {
 } as const;
 
 export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: CatalogDialogProps) {
-  const { t } = useTranslation(["modelGateway", "common"]);
+  const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);
   const [lookupBusy, setLookupBusy] = useState(false);
   const [lookupNote, setLookupNote] = useState<string | null>(null);
+  const [lookupCaps, setLookupCaps] = useState<{
+    outputTokens?: number;
+    reasoning?: boolean;
+    toolCall?: boolean;
+    vision?: boolean;
+    family?: string;
+  } | null>(null);
   const external = provider.provider_kind === "external_connector";
   const schema = z
     .object({
@@ -160,14 +172,22 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
     if (!model) return;
     setLookupBusy(true);
     setLookupNote(null);
+    setLookupCaps(null);
     try {
+      const providerHint =
+        provider.upstream_provider && provider.upstream_provider !== "openai_compatible"
+          ? provider.upstream_provider
+          : provider.chat_base_url ||
+            provider.responses_base_url ||
+            provider.anthropic_base_url ||
+            provider.gemini_base_url ||
+            provider.upstream_base_url ||
+            provider.inference_base_url ||
+            undefined;
       const res = await api.modelGateway.lookupCatalogMetadata({
         query: {
           backend_model: model,
-          provider_hint:
-            provider.upstream_provider !== "openai_compatible"
-              ? provider.upstream_provider
-              : undefined,
+          provider_hint: providerHint,
         },
       });
       if (!res.found) {
@@ -187,6 +207,13 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
         form.setValue("cache_read", res.price.cache_read_per_mtok ?? "");
         form.setValue("cache_write", res.price.cache_write_per_mtok ?? "");
       }
+      setLookupCaps({
+        outputTokens: res.output_tokens,
+        reasoning: res.reasoning,
+        toolCall: res.tool_call,
+        vision: res.vision,
+        family: res.family,
+      });
       setLookupNote(t("modelGateway:models.lookupApplied"));
     } catch (err) {
       setLookupNote(gatewayErrorMessage(err, "modelSave"));
@@ -403,6 +430,40 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                   </Button>
                 </div>
                 {lookupNote ? <p className="text-xs text-muted-foreground">{lookupNote}</p> : null}
+                {lookupCaps ? (
+                  <div
+                    className="flex flex-wrap items-center gap-1.5"
+                    data-testid="catalog-lookup-caps"
+                  >
+                    {lookupCaps.outputTokens ? (
+                      <Badge variant="outline" className="text-[11px] font-normal tabular-nums">
+                        {t("modelGateway:models.caps.maxOutput", {
+                          tokens: formatNumber(lookupCaps.outputTokens, i18n.language),
+                        })}
+                      </Badge>
+                    ) : null}
+                    {lookupCaps.reasoning ? (
+                      <Badge variant="secondary" className="text-[11px] font-normal">
+                        {t("modelGateway:models.caps.reasoning")}
+                      </Badge>
+                    ) : null}
+                    {lookupCaps.toolCall ? (
+                      <Badge variant="secondary" className="text-[11px] font-normal">
+                        {t("modelGateway:models.caps.toolCall")}
+                      </Badge>
+                    ) : null}
+                    {lookupCaps.vision ? (
+                      <Badge variant="secondary" className="text-[11px] font-normal">
+                        {t("modelGateway:models.caps.vision")}
+                      </Badge>
+                    ) : null}
+                    {lookupCaps.family ? (
+                      <Badge variant="outline" className="font-mono text-[11px] font-normal">
+                        {lookupCaps.family}
+                      </Badge>
+                    ) : null}
+                  </div>
+                ) : null}
                 <Field orientation="horizontal">
                   <Controller
                     control={form.control}

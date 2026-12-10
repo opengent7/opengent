@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,7 +37,7 @@ type ModelKeyEntry struct {
 }
 
 var modelKeyStripHeaders = []string{
-	"Authorization", "X-Api-Key", "Api-Key", "Proxy-Authorization", "Cookie",
+	"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Api-Key", "Proxy-Authorization", "Cookie",
 	"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip",
 }
 
@@ -74,9 +75,10 @@ func (e *ModelKeyEntry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	token := virtualKeyFrom(r.Header)
-	// 剥离全部平台身份头、Cookie 与客户端凭据，仅凭虚拟 Key 鉴权且不转发给上游。
+	token := virtualKeyFrom(r)
+	// 剥离全部平台身份头、Cookie、?key= 与客户端凭据，仅凭虚拟 Key 鉴权且不转发给上游。
 	stripModelKeyHeaders(r.Header)
+	stripModelKeyQuery(r)
 	caller, err := e.Keys.AuthenticateVirtualKey(r.Context(), token)
 	if err != nil {
 		if !errors.Is(err, ErrVirtualKeyDenied) {
@@ -151,11 +153,47 @@ func clientIP(r *http.Request, trusted []*net.IPNet) string {
 	return host
 }
 
-func virtualKeyFrom(h http.Header) string {
+func virtualKeyFrom(r *http.Request) string {
+	h := r.Header
 	if scheme, token, ok := strings.Cut(h.Get("Authorization"), " "); ok && strings.EqualFold(scheme, "Bearer") {
 		return strings.TrimSpace(token)
 	}
-	return strings.TrimSpace(h.Get("X-Api-Key"))
+	if k := strings.TrimSpace(h.Get("X-Api-Key")); k != "" {
+		return k
+	}
+	if k := strings.TrimSpace(h.Get("X-Goog-Api-Key")); k != "" {
+		return k
+	}
+	if r.URL != nil && r.URL.RawQuery != "" {
+		return strings.TrimSpace(r.URL.Query().Get("key"))
+	}
+	return ""
+}
+
+func stripModelKeyQuery(r *http.Request) {
+	if r.URL == nil || r.URL.RawQuery == "" {
+		return
+	}
+	parts := strings.FieldsFunc(r.URL.RawQuery, func(c rune) bool { return c == '&' || c == ';' })
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		rawKey, _, _ := strings.Cut(part, "=")
+		lowerRaw := strings.ToLower(strings.TrimSpace(rawKey))
+		if lowerRaw == "key" || lowerRaw == "api_key" {
+			continue
+		}
+		if unescaped, err := url.QueryUnescape(rawKey); err == nil {
+			lowerUnescaped := strings.ToLower(strings.TrimSpace(unescaped))
+			if lowerUnescaped == "key" || lowerUnescaped == "api_key" {
+				continue
+			}
+		}
+		kept = append(kept, part)
+	}
+	r.URL.RawQuery = strings.Join(kept, "&")
 }
 
 func stripModelKeyHeaders(h http.Header) {
@@ -163,7 +201,7 @@ func stripModelKeyHeaders(h http.Header) {
 		h.Del(k)
 	}
 	for k := range h {
-		if strings.HasPrefix(k, "X-Opengent-") {
+		if strings.HasPrefix(strings.ToLower(k), "x-opengent-") {
 			delete(h, k)
 		}
 	}

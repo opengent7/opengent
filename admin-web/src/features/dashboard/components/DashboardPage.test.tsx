@@ -106,6 +106,8 @@ function setupMocks() {
     ],
   } as never);
   vi.spyOn(api.agentPlugins, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.instructions, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.subagents, "list").mockResolvedValue({ items: [] } as never);
   vi.spyOn(api.members, "listTenant").mockResolvedValue({
     items: [{ user_id: "usr_1", name: "Alice", email: "alice@example.com" }],
   } as never);
@@ -329,4 +331,41 @@ it("surfaces partial pending-queue errors even when another queue has pending it
 
   expect(await screen.findByRole("link", { name: /Provider 接入申请/ })).toBeVisible();
   expect(await screen.findByRole("alert")).toBeVisible();
+});
+
+it("displays the model gateway usage summary card on the dashboard", async () => {
+  setupMocks();
+  vi.spyOn(api.llmUsage, "getOverview").mockResolvedValue({
+    from: "2026-12-01",
+    to: "2026-12-07",
+    tz: "Asia/Shanghai",
+    cost_visible: true,
+    totals: {
+      request_count: 120,
+      failed_count: 6,
+      denied_count: 0,
+      aborted_count: 0,
+      usage_reported_count: 120,
+      input_tokens: 10_000,
+      output_tokens: 5_000,
+      cache_read_tokens: 30_000,
+      cache_write_tokens: 0,
+      avg_latency_ms: 1400,
+    },
+    total_cost: {
+      estimated: [{ currency: "USD", amount: "4.5", request_count: 120 }],
+      unpriced_request_count: 0,
+    },
+    daily: [],
+  } as never);
+  renderDashboard();
+
+  expect(await screen.findByText("近 7 天模型网关用量")).toBeVisible();
+  expect(await screen.findByText("120")).toBeVisible();
+  expect(screen.getByText("45,000")).toBeVisible();
+  expect(screen.getByText("US$4.50")).toBeVisible();
+  expect(screen.getByRole("link", { name: /查看用量详情/ })).toHaveAttribute(
+    "href",
+    expect.stringContaining("/t/acme/usage?view=llm"),
+  );
 });

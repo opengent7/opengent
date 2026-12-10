@@ -5,6 +5,7 @@ import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type GatewayProvider = components["schemas"]["ModelGatewayProvider"];
+export type UpstreamCloudConfig = components["schemas"]["ModelGatewayUpstreamConfig"];
 export type GatewayPreset = components["schemas"]["ModelGatewayPreset"];
 export type GatewayPresetRegion = components["schemas"]["ModelGatewayPresetRegion"];
 export type GatewayAccount = components["schemas"]["ModelGatewayAccount"];
@@ -39,6 +40,14 @@ export type ProviderAuthHeader = NonNullable<GatewayProvider["auth_header"]>;
 export type PluginKey = GatewayProvider["plugin_key"];
 export type TenantPlugin = components["schemas"]["ModelGatewayTenantPlugin"];
 export type PlatformPlugin = components["schemas"]["ModelGatewayPlatformPlugin"];
+export type ProviderPlugin = components["schemas"]["ModelGatewayProviderPlugin"];
+export type ProviderPluginList = components["schemas"]["ModelGatewayProviderPluginList"];
+export type ProviderPluginCatalog = components["schemas"]["ModelGatewayProviderPluginCatalog"];
+export type ProviderPluginCatalogEntry =
+  components["schemas"]["ModelGatewayProviderPluginCatalogEntry"];
+export type ProviderPluginAuthMethod =
+  components["schemas"]["ModelGatewayProviderPluginAuthMethod"];
+export type ProviderPluginOAuthStart = components["schemas"]["StartProviderPluginOAuthResponse"];
 export type PluginManifest = components["schemas"]["ModelGatewayPluginManifest"];
 export type PluginCompatibility = components["schemas"]["ModelGatewayPluginCompatibility"];
 export type PluginCapability = components["schemas"]["ModelGatewayPluginCapability"];
@@ -95,8 +104,17 @@ export const POLICY_CALLER_KINDS = [
   "instance",
   "virtual_key",
 ] as const satisfies readonly GatewayPolicyCallerKind[];
-export const UPSTREAM_PROVIDERS = ["anthropic", "openai", "gemini", "openai_compatible"] as const;
-export const PROTOCOLS = ["chat", "responses", "anthropic"] as const;
+export const UPSTREAM_PROVIDERS = [
+  "anthropic",
+  "openai",
+  "gemini",
+  "openai_compatible",
+  "bedrock",
+  "vertex",
+  "azure",
+  "magpie_plugin",
+] as const;
+export const PROTOCOLS = ["chat", "responses", "anthropic", "gemini"] as const;
 export const CORE_ROUTE_STRATEGIES = [
   "order",
   "weighted",
@@ -127,7 +145,14 @@ export const AFFINITY_MODES = [
   "strict",
 ] as const satisfies readonly RouteAffinityMode[];
 export const SINK_MODES = ["sink", "keep"] as const satisfies readonly RouteSinkMode[];
-export const AUTH_HEADERS = ["", "x-api-key", "bearer", "both"] as const;
+export const AUTH_HEADERS = [
+  "",
+  "x-api-key",
+  "x-goog-api-key",
+  "bearer",
+  "api-key",
+  "both",
+] as const;
 export const REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const FIRST_TOKEN_PRESETS = [0, 30, 60, 120] as const;
 export const PATIENCE_PRESETS = [0, 60, 120, 240] as const;
@@ -196,6 +221,10 @@ export const modelGatewayKeys = {
   operation: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "operation", id] as const,
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
+  providerPlugins: (tenant: string) =>
+    [...modelGatewayKeys.all(tenant), "provider-plugins"] as const,
+  providerPluginCatalog: (tenant: string, q?: string) =>
+    [...modelGatewayKeys.all(tenant), "provider-plugins", "catalog", q ?? ""] as const,
   policies: (tenant: string) => [...modelGatewayKeys.all(tenant), "policies"] as const,
 };
 
@@ -211,6 +240,22 @@ export const gatewayPluginsQuery = (tenant: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.plugins(tenant),
     queryFn: () => api.modelGatewayPlugins.list(),
+  });
+
+export const providerPluginsQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.providerPlugins(tenant),
+    queryFn: () => api.modelGatewayPlugins.listModelGatewayProviderPlugins(),
+  });
+
+export const providerPluginCatalogQuery = (tenant: string, q?: string) =>
+  queryOptions({
+    queryKey: modelGatewayKeys.providerPluginCatalog(tenant, q),
+    queryFn: () =>
+      api.modelGatewayPlugins.listModelGatewayProviderPluginCatalog({
+        query: q?.trim() ? { q: q.trim() } : undefined,
+      }),
+    staleTime: 60_000,
   });
 
 export const gatewayProvidersPageQuery = (tenant: string, cursor?: string) =>

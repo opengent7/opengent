@@ -107,3 +107,19 @@ func TestBudgetGuardConcurrencyAndSpend(t *testing.T) {
 		t.Fatalf("queries after UTC rollover = (proj=%d, vk=%d), want (2, 2)", st.projQueries.Load(), st.vkQueries.Load())
 	}
 }
+
+func TestBudgetGuardThresholdWarning(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)}
+	st := &fakeBudgetStore{
+		projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
+		projUsage: BudgetWindowUsage{USDDaily: 8.5},
+	}
+	guard := NewBudgetGuard(st, clk)
+	d, err := guard.CheckAndAcquire(t.Context(), ModelCaller{
+		Upstream:   Upstream{TenantID: "tnt_1", ProjectID: "prj_1"},
+		InstanceID: "ins_1",
+	})
+	if err != nil || !d.Allowed || !d.ThresholdWarning || d.ThresholdScope != "project" {
+		t.Fatalf("expected allowed with project threshold warning, got %+v err=%v", d, err)
+	}
+}

@@ -19,10 +19,12 @@ type GatewayProvider struct {
 	Conversion                string
 	UpstreamProvider          string
 	UpstreamBaseURL           string
+	UpstreamConfig            domain.UpstreamCloudConfig
 	BaseAPI                   string
 	ChatBaseURL               string
 	ResponsesBaseURL          string
 	AnthropicBaseURL          string
+	GeminiBaseURL             string
 	ModelsURL                 string
 	AuthHeader                string
 	FetchModels               bool
@@ -58,11 +60,12 @@ type GatewayProvider struct {
 }
 
 func newGatewayProvider(p sqlc.ModelGatewayProvider, inferenceLast4, managementLast4 string) *GatewayProvider {
+	cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
 	return &GatewayProvider{
 		ID: p.ID, PluginKey: p.PluginKey, PluginVersion: p.PluginVersion, ProviderKind: p.ProviderKind, Name: p.Name,
-		Conversion: p.Conversion, UpstreamProvider: p.UpstreamProvider, UpstreamBaseURL: p.UpstreamBaseUrl,
+		Conversion: p.Conversion, UpstreamProvider: p.UpstreamProvider, UpstreamBaseURL: p.UpstreamBaseUrl, UpstreamConfig: cloudCfg,
 		BaseAPI: p.BaseApi, ChatBaseURL: p.ChatBaseUrl, ResponsesBaseURL: p.ResponsesBaseUrl,
-		AnthropicBaseURL: p.AnthropicBaseUrl, ModelsURL: p.ModelsUrl, AuthHeader: p.AuthHeader, FetchModels: p.FetchModels,
+		AnthropicBaseURL: p.AnthropicBaseUrl, GeminiBaseURL: p.GeminiBaseUrl, ModelsURL: p.ModelsUrl, AuthHeader: p.AuthHeader, FetchModels: p.FetchModels,
 		BackendVersion: p.BackendVersion, InferenceBaseURL: p.InferenceBaseUrl, ManagementBaseURL: p.ManagementBaseUrl,
 		ExternalScopeRef: p.ExternalScopeRef, Status: p.Status, AllowedProjectIDs: p.AllowedProjectIds,
 		ModelSync: p.ModelSync, AutoDisableMissing: p.AutoDisableMissing, DisableOnEmptyList: p.DisableOnEmptyList,

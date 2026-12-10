@@ -161,7 +161,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     expect(screen.getByText("未启用")).toBeVisible();
   });
 
-  it("marks non-MCP-synced agents in mcp mode", async () => {
+  it("marks all supported agents as synced in mcp mode", async () => {
     vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: TENANT_PROVIDERS });
 
     renderWithQueryClient(
@@ -177,9 +177,33 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     await waitFor(() => {
       expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
     });
-    // Pi / Qwen Code / Antigravity 三个已启用但未实现 MCP 自动同步的 Agent 显示徽章。
-    expect(screen.getAllByText("暂未同步")).toHaveLength(3);
-    expect(screen.getByText(/MCP 自动同步目前仅对 Claude Code、Codex 生效/)).toBeVisible();
+    expect(screen.queryByText("暂未同步")).not.toBeInTheDocument();
+  });
+
+  it("badges unsupported agents (Codex, Pi) and displays subagent sync note in subagent mode", async () => {
+    vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: TENANT_PROVIDERS });
+
+    renderWithQueryClient(
+      <AgentPicker
+        tenant="acme"
+        capability="subagent"
+        idPrefix="subagent-agent"
+        value={[]}
+        onChange={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
+    });
+
+    // TENANT_PROVIDERS has Codex (.toml subagent sync supported) and Pi (not supported).
+    expect(screen.getAllByText("暂不支持子代理")).toHaveLength(1);
+    expect(
+      screen.getByText(
+        /托管子代理文件自动同步支持 Claude Code、Codex（\.toml）、Cursor、OpenCode、Antigravity 与 Qwen Code/,
+      ),
+    ).toBeVisible();
   });
 
   it("falls back to full AGENT_KINDS without calling tenantProviders when user lacks agents.view", () => {

@@ -229,6 +229,12 @@ other = "最近的构建被漏洞扫描策略阻断，请豁免或重新扫描"
 other = "该修订需要租户管理员批准后才能发布"
 [error.INSTANCE_UNAVAILABLE]
 other = "实例当前不可访问"
+[error.SKILL_SCAN_BLOCKED]
+other = "Skill 安全扫描检出高危风险，当前租户策略已阻断发布"
+[error.MCP_SCAN_BLOCKED]
+other = "stdio MCP 安全扫描检出高危风险，当前租户策略已阻断创建或更新"
+[error.PROVIDER_PLUGIN_NOT_ALLOWED]
+other = "该供应商插件未在平台审批白名单中，或平台/租户未开启插件接入开关"
 
 [mail.sso_verification.subject]
 other = "验证 OpenGent 单点登录身份"

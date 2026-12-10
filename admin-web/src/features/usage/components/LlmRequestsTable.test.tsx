@@ -238,3 +238,57 @@ it("does not offer a member filter to project admins", async () => {
   expect(screen.queryByRole("combobox", { name: /^成员筛选/ })).toBeNull();
   expect(listMembers).not.toHaveBeenCalled();
 });
+
+it("passes error_class and retried_only filters and renders rich inline metadata", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.projects, "list").mockResolvedValue({
+    items: [{ id: "prj_1", name: "Alpha" }],
+  } as never);
+  vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] } as never);
+  const listRequests = vi.spyOn(api.llmUsage, "listRequests").mockResolvedValue({
+    from: "2026-10-22",
+    to: "2026-10-23",
+    tz: "Asia/Shanghai",
+    items: [
+      {
+        ...CLAUDE,
+        reasoning_tokens: 450,
+        cache_write_tokens: 2000,
+        provider_label: "Anthropic Primary",
+        route_group_label: "Claude Sonnet",
+        web_search_requests: 2,
+      },
+    ],
+  } as never);
+  const onSearch = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <UsagePage
+        access={ADMIN}
+        search={{ ...SEARCH, llm_error_class: "upstream_http", llm_retried: true }}
+        onSearch={onSearch}
+      />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() =>
+    expect(listRequests).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({
+          error_class: "upstream_http",
+          retried_only: true,
+        }),
+      }),
+    ),
+  );
+  expect(await screen.findByText("Anthropic Primary · Claude Sonnet")).toBeVisible();
+  expect(screen.getByText("推理 450")).toBeVisible();
+  expect(screen.getByText("写入 2,000")).toBeVisible();
+  expect(screen.getByText("搜索 2 次")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "仅看重试" }));
+  expect(onSearch).toHaveBeenLastCalledWith(expect.objectContaining({ llm_retried: undefined }));
+});

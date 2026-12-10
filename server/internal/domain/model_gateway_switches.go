@@ -23,8 +23,18 @@ const (
 const MaxVirtualKeyMemberLimit = 1000
 
 var (
-	ErrInvalidModelKeySwitch      = errors.New("invalid model API key setting")
-	ErrInvalidModelGatewaySetting = errors.New("invalid model gateway setting")
+	ErrInvalidModelKeySwitch       = errors.New("invalid model API key setting")
+	ErrInvalidModelGatewaySetting  = errors.New("invalid model gateway setting")
+	ErrModelGatewayD129PlatformOff = errors.New("model gateway D-129 capability is disabled at platform level")
+)
+
+const (
+	MinBodyCaptureMaxBytes      = 1024
+	DefaultBodyCaptureMaxBytes  = 16384
+	MaxBodyCaptureMaxBytes      = 65536
+	MinBodyCaptureRetentionDays = 1
+	DefaultBodyCaptureRetention = 7
+	MaxBodyCaptureRetentionDays = 30
 )
 
 type ModelKeySwitches struct {
@@ -149,10 +159,27 @@ type ModelGatewaySettings struct {
 	// 虚拟 Key 鉴权成功时记审计，严禁含令牌、哈希或正文。
 	AuditVirtualKeyRequests bool   `json:"audit_virtual_key_requests"`
 	EffortRounding          string `json:"effort_rounding"`
+
+	// D-129 / D-134 平台级总闸门（全部默认 false，保守基线）。
+	AllowBodyCapture           bool     `json:"allow_body_capture"`
+	AllowOTLPBodyExport        bool     `json:"allow_otlp_body_export"`
+	AllowPIIAuditRecords       bool     `json:"allow_pii_audit_records"`
+	AllowUpstreamErrorEcho     bool     `json:"allow_upstream_error_echo"`
+	AllowPolicySystemPrompt    bool     `json:"allow_policy_system_prompt"`
+	AllowPolicyRegex           bool     `json:"allow_policy_regex"`
+	AllowProviderPlugins       bool     `json:"allow_provider_plugins"`
+	ProviderPluginAllowedSpecs []string `json:"provider_plugin_allowed_specs,omitempty"`
+	BodyCaptureMaxBytes        int      `json:"body_capture_max_bytes"`
+	BodyCaptureRetentionDays   int      `json:"body_capture_retention_days"`
 }
 
 func DefaultModelGatewaySettings() ModelGatewaySettings {
-	return ModelGatewaySettings{EffortRounding: EffortRoundUp}
+	return ModelGatewaySettings{
+		EffortRounding:             EffortRoundUp,
+		ProviderPluginAllowedSpecs: []string{},
+		BodyCaptureMaxBytes:        DefaultBodyCaptureMaxBytes,
+		BodyCaptureRetentionDays:   DefaultBodyCaptureRetention,
+	}
 }
 
 func ParseModelGatewaySettings(raw []byte) (ModelGatewaySettings, error) {
@@ -166,14 +193,106 @@ func ParseModelGatewaySettings(raw []byte) (ModelGatewaySettings, error) {
 	if s.EffortRounding != EffortRoundUp && s.EffortRounding != EffortRoundDown {
 		s.EffortRounding = EffortRoundUp
 	}
+	if s.BodyCaptureMaxBytes < MinBodyCaptureMaxBytes || s.BodyCaptureMaxBytes > MaxBodyCaptureMaxBytes {
+		s.BodyCaptureMaxBytes = DefaultBodyCaptureMaxBytes
+	}
+	if s.BodyCaptureRetentionDays < MinBodyCaptureRetentionDays || s.BodyCaptureRetentionDays > MaxBodyCaptureRetentionDays {
+		s.BodyCaptureRetentionDays = DefaultBodyCaptureRetention
+	}
+	if norm, err := NormalizeProviderPluginAllowedSpecs(s.ProviderPluginAllowedSpecs); err == nil {
+		s.ProviderPluginAllowedSpecs = norm
+	} else {
+		s.ProviderPluginAllowedSpecs = []string{}
+	}
 	return s, nil
+}
+
+func (s ModelGatewaySettings) EffectiveBodyCaptureMaxBytes() int {
+	if s.BodyCaptureMaxBytes < MinBodyCaptureMaxBytes || s.BodyCaptureMaxBytes > MaxBodyCaptureMaxBytes {
+		return DefaultBodyCaptureMaxBytes
+	}
+	return s.BodyCaptureMaxBytes
+}
+
+func (s ModelGatewaySettings) EffectiveBodyCaptureRetentionDays() int {
+	if s.BodyCaptureRetentionDays < MinBodyCaptureRetentionDays || s.BodyCaptureRetentionDays > MaxBodyCaptureRetentionDays {
+		return DefaultBodyCaptureRetention
+	}
+	return s.BodyCaptureRetentionDays
 }
 
 func (s ModelGatewaySettings) Validate() error {
 	if s.EffortRounding != EffortRoundUp && s.EffortRounding != EffortRoundDown {
 		return fmt.Errorf("%w: effort_rounding must be up or down", ErrInvalidModelGatewaySetting)
 	}
+	if s.BodyCaptureMaxBytes != 0 && (s.BodyCaptureMaxBytes < MinBodyCaptureMaxBytes || s.BodyCaptureMaxBytes > MaxBodyCaptureMaxBytes) {
+		return fmt.Errorf("%w: body_capture_max_bytes must be between %d and %d", ErrInvalidModelGatewaySetting, MinBodyCaptureMaxBytes, MaxBodyCaptureMaxBytes)
+	}
+	if s.BodyCaptureRetentionDays != 0 && (s.BodyCaptureRetentionDays < MinBodyCaptureRetentionDays || s.BodyCaptureRetentionDays > MaxBodyCaptureRetentionDays) {
+		return fmt.Errorf("%w: body_capture_retention_days must be between %d and %d", ErrInvalidModelGatewaySetting, MinBodyCaptureRetentionDays, MaxBodyCaptureRetentionDays)
+	}
+	if _, err := NormalizeProviderPluginAllowedSpecs(s.ProviderPluginAllowedSpecs); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidModelGatewaySetting, err)
+	}
 	return nil
+}
+
+// ModelGatewayD129Switches 租户级 D-129 模型网关治理开关（默认全 false，必须与平台总闸门双层开启才生效）。
+type ModelGatewayD129Switches struct {
+	ModelGatewayBodyCapture        bool `json:"model_gateway_body_capture"`
+	ModelGatewayPIIAuditRecords    bool `json:"model_gateway_pii_audit_records"`
+	ModelGatewayUpstreamErrorEcho  bool `json:"model_gateway_upstream_error_echo"`
+	ModelGatewayPolicySystemPrompt bool `json:"model_gateway_policy_system_prompt"`
+	ModelGatewayPolicyRegex        bool `json:"model_gateway_policy_regex"`
+	ModelGatewayProviderPlugins    bool `json:"model_gateway_provider_plugins"`
+}
+
+// EffectiveModelGatewayD129 运行时双层合取结果（platform && tenant）。
+type EffectiveModelGatewayD129 struct {
+	BodyCapture              bool
+	PIIAuditRecords          bool
+	UpstreamErrorEcho        bool
+	PolicySystemPrompt       bool
+	PolicyRegex              bool
+	ProviderPlugins          bool
+	BodyCaptureMaxBytes      int
+	BodyCaptureRetentionDays int
+}
+
+func ComputeEffectiveModelGatewayD129(platform ModelGatewaySettings, tenant ModelGatewayD129Switches) EffectiveModelGatewayD129 {
+	return EffectiveModelGatewayD129{
+		BodyCapture:              platform.AllowBodyCapture && tenant.ModelGatewayBodyCapture,
+		PIIAuditRecords:          platform.AllowPIIAuditRecords && tenant.ModelGatewayPIIAuditRecords,
+		UpstreamErrorEcho:        platform.AllowUpstreamErrorEcho && tenant.ModelGatewayUpstreamErrorEcho,
+		PolicySystemPrompt:       platform.AllowPolicySystemPrompt && tenant.ModelGatewayPolicySystemPrompt,
+		PolicyRegex:              platform.AllowPolicyRegex && tenant.ModelGatewayPolicyRegex,
+		ProviderPlugins:          platform.AllowProviderPlugins && tenant.ModelGatewayProviderPlugins,
+		BodyCaptureMaxBytes:      platform.EffectiveBodyCaptureMaxBytes(),
+		BodyCaptureRetentionDays: platform.EffectiveBodyCaptureRetentionDays(),
+	}
+}
+
+// ValidateTenantModelGatewayD129AgainstPlatform 校验租户拟启用的 D-129 开关是否已获平台总闸门放开。
+func ValidateTenantModelGatewayD129AgainstPlatform(platform ModelGatewaySettings, prev, next ModelGatewayD129Switches) (string, error) {
+	checks := []struct {
+		field    string
+		platform bool
+		prevVal  bool
+		nextVal  bool
+	}{
+		{"model_gateway_body_capture", platform.AllowBodyCapture, prev.ModelGatewayBodyCapture, next.ModelGatewayBodyCapture},
+		{"model_gateway_pii_audit_records", platform.AllowPIIAuditRecords, prev.ModelGatewayPIIAuditRecords, next.ModelGatewayPIIAuditRecords},
+		{"model_gateway_upstream_error_echo", platform.AllowUpstreamErrorEcho, prev.ModelGatewayUpstreamErrorEcho, next.ModelGatewayUpstreamErrorEcho},
+		{"model_gateway_policy_system_prompt", platform.AllowPolicySystemPrompt, prev.ModelGatewayPolicySystemPrompt, next.ModelGatewayPolicySystemPrompt},
+		{"model_gateway_policy_regex", platform.AllowPolicyRegex, prev.ModelGatewayPolicyRegex, next.ModelGatewayPolicyRegex},
+		{"model_gateway_provider_plugins", platform.AllowProviderPlugins, prev.ModelGatewayProviderPlugins, next.ModelGatewayProviderPlugins},
+	}
+	for _, c := range checks {
+		if c.nextVal && !c.platform && !c.prevVal {
+			return c.field, fmt.Errorf("%w: %s requires platform switch enabled", ErrModelGatewayD129PlatformOff, c.field)
+		}
+	}
+	return "", nil
 }
 
 func (s ModelGatewaySettings) JSON() []byte {

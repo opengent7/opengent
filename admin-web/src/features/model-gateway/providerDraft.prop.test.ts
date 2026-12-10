@@ -21,7 +21,7 @@ import {
 } from "~/features/model-gateway/providerDraft";
 import { arb, type Command, forAll, runCommands } from "~/test/proptest";
 
-const PROTOCOLS: readonly Protocol[] = ["chat", "responses", "anthropic"];
+const PROTOCOLS: readonly Protocol[] = ["chat", "responses", "anthropic", "gemini"];
 const OFFICIAL_UPSTREAMS: readonly NonNullable<GatewayPreset["upstream_provider"]>[] = [
   "openai",
   "anthropic",
@@ -96,7 +96,7 @@ const SAMPLE_PRESETS: readonly GatewayPreset[] = [
   },
 ];
 
-const EMPTY_URLS: DraftUrls = { chat: "", responses: "", anthropic: "", models: "" };
+const EMPTY_URLS: DraftUrls = { chat: "", responses: "", anthropic: "", gemini: "", models: "" };
 
 function makeDraftState(over: Partial<ProviderDraftState> = {}): ProviderDraftState {
   return {
@@ -506,5 +506,37 @@ describe("providerDraft property tests (F10)", () => {
         },
       }),
     });
+  });
+
+  it("preserves enterprise cloud upstreamProvider (azure/bedrock/vertex) when editing placeholder or custom Base URL", () => {
+    for (const cloudUp of ["azure", "bedrock", "vertex"] as const) {
+      const preset: GatewayPreset = {
+        id: `${cloudUp}-preset`,
+        name: cloudUp,
+        category: "vendor",
+        upstream_provider: cloudUp,
+        base_api: "chat",
+        chat_base_url: "https://my-resource.openai.azure.com",
+        fetch_models: false,
+      };
+      const selected = transitionSelectPreset(makeDraftState(), preset, null);
+      expect(selected.state.upstreamProvider).toBe(cloudUp);
+
+      const edited = transitionProtocolUrl(
+        selected.state,
+        "chat",
+        "https://prod-team.openai.azure.com",
+      );
+      expect(edited.state.upstreamProvider).toBe(cloudUp);
+
+      const modelsEdited = transitionModelsUrl(
+        edited.state,
+        "https://prod-team.openai.azure.com/openai/models",
+      );
+      expect(modelsEdited.state.upstreamProvider).toBe(cloudUp);
+
+      const cleared = transitionClearPreset(modelsEdited.state);
+      expect(cleared.state.upstreamProvider).toBeUndefined();
+    }
   });
 });

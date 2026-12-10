@@ -63,7 +63,28 @@
       "INTERNAL": "服务器内部错误，请稍后重试；问题持续时请把请求 ID 提供给管理员。",
       "PAYLOAD_TOO_LARGE": "请求内容过大，请减小后重试。",
       "SSO_REQUIRED": "请使用所属租户的单点登录。",
-      "TENANT_SUSPENDED": "该租户已停用。"
+      "TENANT_SUSPENDED": "该租户已停用。",
+      "SKILL_SCAN_BLOCKED": "Skill 静态安全扫描检出高危风险，当前租户策略已阻断发布与下发。",
+      "MCP_SCAN_BLOCKED": "stdio MCP 静态安全扫描检出高危风险，当前租户策略已阻断保存与下发。",
+      "PROVIDER_PLUGIN_NOT_ALLOWED": "该 Magpie 供应商插件未在平台审批白名单中，或平台/租户未开启插件接入开关。"
+    },
+    "details": {
+      "skillScanBlocked": "Skill 安全扫描检出 {count} 项风险（风险分 {score}/100），已触发租户「阻断发布与下发」策略。请移除高危片段或在 Skill 页签调整处置策略。",
+      "mcpScanBlocked": "stdio MCP 安全扫描检出 {count} 项风险（风险分 {score}/100），已触发租户「阻断保存与下发」策略。请移除高危命令/明文密钥或在 MCP 页签调整处置策略。",
+      "originChangeHeaders": "修改目标地址域名（Origin）时，为防止已有加密自定义请求头泄露到新域名，请重新填写或清空自定义请求头。",
+      "originChangeSecret": "修改目标地址域名（Origin）时，为防止已有签名密钥泄露到新域名，请重新填写或清除签名密钥。",
+      "pluginInUse": "仍有 {count} 个模型网关供应商正在引用该插件，请先删除对应供应商后再卸载。",
+      "providerPlugin": {
+        "allowlist": "该插件包不在平台审批通过的 Magpie 供应商插件白名单中，请联系超级管理员在「平台设置 → 模型网关」中添加后重试。",
+        "platform_disabled": "平台总闸门 allow_provider_plugins（D-129）未开启，请联系超级管理员在「平台设置 → 模型网关」中放开。",
+        "tenant_disabled": "本租户未开启 Magpie 供应商插件开关，请先在「模型网关 → 设置」中启用。"
+      },
+      "invalidState": {
+        "plugin_disabled": "该供应商插件当前已停用，请先启用后再操作。",
+        "plugin_install_failed": "插件安装或元数据校验失败，请检查包名、版本号及网络连通性后重试。",
+        "plugin_oauth_failed": "插件 OAuth 授权失败，请重新发起授权并核对授权码。",
+        "plugin_apikey_failed": "插件 API Key 校验失败，请检查凭据与选项后重试。"
+      }
     },
     "unexpected": "页面出错了",
     "network": "无法连接到服务器，请检查网络后重试。"

@@ -30,6 +30,30 @@ func TestBodyLimits(t *testing.T) {
 	}
 }
 
+func TestAuditResourceType(t *testing.T) {
+	if got := auditResourceType("break-glass", "ApproveBreakGlassGrant"); got != "break_glass" {
+		t.Fatalf("break-glass resource type = %q, want break_glass", got)
+	}
+	if got := auditResourceType("instance-classes", "CreateInstanceClass"); got != "instance_class" {
+		t.Fatalf("instance-classes resource type = %q, want instance_class", got)
+	}
+	ops, err := loadOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, op := range ops {
+		if !op.write {
+			continue
+		}
+		if op.resourceType == "" {
+			t.Errorf("write operation %s has empty audit resourceType", name)
+		}
+		if op.resourceType == "break_glas" || op.resourceType == "instance_classe" {
+			t.Errorf("write operation %s has truncated audit resourceType %q", name, op.resourceType)
+		}
+	}
+}
+
 func TestAuthenticatedWritesDeclareIdempotency(t *testing.T) {
 	spec, err := gen.GetSpec()
 	if err != nil {

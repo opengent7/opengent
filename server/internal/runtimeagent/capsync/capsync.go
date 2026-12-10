@@ -20,13 +20,35 @@ import (
 )
 
 type Plan struct {
-	ManagedOnly bool     `json:"managed_only,omitempty"`
-	Revision    int64    `json:"revision,omitempty"`
-	Skills      []Skill  `json:"skills"`
-	MCP         []MCP    `json:"mcp"`
-	Plugins     []Plugin `json:"plugins"`
+	ManagedOnly  bool          `json:"managed_only,omitempty"`
+	Revision     int64         `json:"revision,omitempty"`
+	Skills       []Skill       `json:"skills"`
+	MCP          []MCP         `json:"mcp"`
+	Plugins      []Plugin      `json:"plugins"`
+	Instructions []Instruction `json:"instructions,omitempty"`
+	Subagents    []Subagent    `json:"subagents,omitempty"`
 	// nil 表示从 config.toml 移除平台供应商键。
 	CodexProvider *CodexProvider `json:"codex_provider,omitempty"`
+}
+
+type Instruction struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Agents  []string `json:"agents,omitempty"`
+	Content string   `json:"content"`
+	Version int32    `json:"version,omitempty"`
+}
+
+type Subagent struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	Effort      string   `json:"effort,omitempty"`
+	Tools       []string `json:"tools,omitempty"`
+	Prompt      string   `json:"prompt"`
+	Agents      []string `json:"agents,omitempty"`
+	Version     int32    `json:"version,omitempty"`
 }
 
 type Skill struct {
@@ -43,19 +65,35 @@ type Value struct {
 }
 
 type MCP struct {
-	ID        string           `json:"id"`
-	TenantID  string           `json:"tenant_id,omitempty"`
-	ProjectID string           `json:"project_id,omitempty"`
-	Name      string           `json:"name"`
-	Agents    []string         `json:"agents,omitempty"`
-	Kind      string           `json:"kind"`
-	Command   string           `json:"command,omitempty"`
-	Args      []string         `json:"args,omitempty"`
-	Env       map[string]Value `json:"env,omitempty"`
-	URL       string           `json:"url,omitempty"`
-	Transport string           `json:"transport,omitempty"`
-	Headers   map[string]Value `json:"headers,omitempty"`
-	Version   int32            `json:"version,omitempty"`
+	ID            string           `json:"id"`
+	TenantID      string           `json:"tenant_id,omitempty"`
+	ProjectID     string           `json:"project_id,omitempty"`
+	Name          string           `json:"name"`
+	Agents        []string         `json:"agents,omitempty"`
+	Kind          string           `json:"kind"`
+	Command       string           `json:"command,omitempty"`
+	Args          []string         `json:"args,omitempty"`
+	Env           map[string]Value `json:"env,omitempty"`
+	URL           string           `json:"url,omitempty"`
+	Transport     string           `json:"transport,omitempty"`
+	Headers       map[string]Value `json:"headers,omitempty"`
+	DisabledTools []string         `json:"disabled_tools,omitempty"`
+	Version       int32            `json:"version,omitempty"`
+}
+
+// NormalizeMCPToolToken matches Magpie/Claude/OpenCode sanitization for MCP server and tool names.
+func NormalizeMCPToolToken(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }
 
 type Plugin struct {
@@ -82,8 +120,10 @@ func For[T interface{ agents() []string }](items []T, agent string) []T {
 	return out
 }
 
-func (s Skill) agents() []string { return s.Agents }
-func (m MCP) agents() []string   { return m.Agents }
+func (s Skill) agents() []string       { return s.Agents }
+func (m MCP) agents() []string         { return m.Agents }
+func (i Instruction) agents() []string { return i.Agents }
+func (a Subagent) agents() []string    { return a.Agents }
 
 // 不含密钥；Warnings 可降级，Failures 表示未完整应用须重试。
 type Report struct {

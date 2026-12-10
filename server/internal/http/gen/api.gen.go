@@ -311,6 +311,84 @@ func (e AgentVersionStatus) Valid() bool {
 	}
 }
 
+// Defines values for AlertChannelType.
+const (
+	AlertChannelTypeDingtalk AlertChannelType = "dingtalk"
+	AlertChannelTypeEmail    AlertChannelType = "email"
+	AlertChannelTypeFeishu   AlertChannelType = "feishu"
+	AlertChannelTypeSlack    AlertChannelType = "slack"
+	AlertChannelTypeWebhook  AlertChannelType = "webhook"
+)
+
+// Valid indicates whether the value is a known member of the AlertChannelType enum.
+func (e AlertChannelType) Valid() bool {
+	switch e {
+	case AlertChannelTypeDingtalk:
+		return true
+	case AlertChannelTypeEmail:
+		return true
+	case AlertChannelTypeFeishu:
+		return true
+	case AlertChannelTypeSlack:
+		return true
+	case AlertChannelTypeWebhook:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AlertDeliveryStatus.
+const (
+	AlertDeliveryStatusDelivered AlertDeliveryStatus = "delivered"
+	AlertDeliveryStatusFailed    AlertDeliveryStatus = "failed"
+	AlertDeliveryStatusPending   AlertDeliveryStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the AlertDeliveryStatus enum.
+func (e AlertDeliveryStatus) Valid() bool {
+	switch e {
+	case AlertDeliveryStatusDelivered:
+		return true
+	case AlertDeliveryStatusFailed:
+		return true
+	case AlertDeliveryStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AlertEventType.
+const (
+	BudgetExceeded    AlertEventType = "budget_exceeded"
+	BudgetThreshold   AlertEventType = "budget_threshold"
+	FailoverExhausted AlertEventType = "failover_exhausted"
+	KeyRotationFailed AlertEventType = "key_rotation_failed"
+	ModelSyncDisabled AlertEventType = "model_sync_disabled"
+	ProviderCooldown  AlertEventType = "provider_cooldown"
+)
+
+// Valid indicates whether the value is a known member of the AlertEventType enum.
+func (e AlertEventType) Valid() bool {
+	switch e {
+	case BudgetExceeded:
+		return true
+	case BudgetThreshold:
+		return true
+	case FailoverExhausted:
+		return true
+	case KeyRotationFailed:
+		return true
+	case ModelSyncDisabled:
+		return true
+	case ProviderCooldown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApiTokenScopes.
 const (
 	ApiTokenScopesRead  ApiTokenScopes = "read"
@@ -646,19 +724,25 @@ func (e CapabilityMode) Valid() bool {
 
 // Defines values for CapabilityType.
 const (
-	CapabilityTypeMcp    CapabilityType = "mcp"
-	CapabilityTypePlugin CapabilityType = "plugin"
-	CapabilityTypeSkill  CapabilityType = "skill"
+	CapabilityTypeInstruction CapabilityType = "instruction"
+	CapabilityTypeMcp         CapabilityType = "mcp"
+	CapabilityTypePlugin      CapabilityType = "plugin"
+	CapabilityTypeSkill       CapabilityType = "skill"
+	CapabilityTypeSubagent    CapabilityType = "subagent"
 )
 
 // Valid indicates whether the value is a known member of the CapabilityType enum.
 func (e CapabilityType) Valid() bool {
 	switch e {
+	case CapabilityTypeInstruction:
+		return true
 	case CapabilityTypeMcp:
 		return true
 	case CapabilityTypePlugin:
 		return true
 	case CapabilityTypeSkill:
+		return true
+	case CapabilityTypeSubagent:
 		return true
 	default:
 		return false
@@ -734,6 +818,42 @@ func (e CreateGatewayMcpServerRequestScope) Valid() bool {
 	case CreateGatewayMcpServerRequestScopeProject:
 		return true
 	case CreateGatewayMcpServerRequestScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateInstructionRequestMode.
+const (
+	CreateInstructionRequestModeDefault  CreateInstructionRequestMode = "default"
+	CreateInstructionRequestModeOptional CreateInstructionRequestMode = "optional"
+)
+
+// Valid indicates whether the value is a known member of the CreateInstructionRequestMode enum.
+func (e CreateInstructionRequestMode) Valid() bool {
+	switch e {
+	case CreateInstructionRequestModeDefault:
+		return true
+	case CreateInstructionRequestModeOptional:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateInstructionRequestScope.
+const (
+	CreateInstructionRequestScopeProject CreateInstructionRequestScope = "project"
+	CreateInstructionRequestScopeTenant  CreateInstructionRequestScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the CreateInstructionRequestScope enum.
+func (e CreateInstructionRequestScope) Valid() bool {
+	switch e {
+	case CreateInstructionRequestScopeProject:
+		return true
+	case CreateInstructionRequestScopeTenant:
 		return true
 	default:
 		return false
@@ -822,6 +942,7 @@ func (e CreateMcpServerRequestScope) Valid() bool {
 const (
 	CreateModelCatalogEntryRequestProtocolsAnthropic CreateModelCatalogEntryRequestProtocols = "anthropic"
 	CreateModelCatalogEntryRequestProtocolsChat      CreateModelCatalogEntryRequestProtocols = "chat"
+	CreateModelCatalogEntryRequestProtocolsGemini    CreateModelCatalogEntryRequestProtocols = "gemini"
 	CreateModelCatalogEntryRequestProtocolsResponses CreateModelCatalogEntryRequestProtocols = "responses"
 )
 
@@ -832,6 +953,8 @@ func (e CreateModelCatalogEntryRequestProtocols) Valid() bool {
 		return true
 	case CreateModelCatalogEntryRequestProtocolsChat:
 		return true
+	case CreateModelCatalogEntryRequestProtocolsGemini:
+		return true
 	case CreateModelCatalogEntryRequestProtocolsResponses:
 		return true
 	default:
@@ -841,13 +964,16 @@ func (e CreateModelCatalogEntryRequestProtocols) Valid() bool {
 
 // Defines values for CreateModelGatewayAccountRequestAuthKind.
 const (
-	CreateModelGatewayAccountRequestAuthKindApiKey CreateModelGatewayAccountRequestAuthKind = "api_key"
+	CreateModelGatewayAccountRequestAuthKindApiKey       CreateModelGatewayAccountRequestAuthKind = "api_key"
+	CreateModelGatewayAccountRequestAuthKindServiceToken CreateModelGatewayAccountRequestAuthKind = "service_token"
 )
 
 // Valid indicates whether the value is a known member of the CreateModelGatewayAccountRequestAuthKind enum.
 func (e CreateModelGatewayAccountRequestAuthKind) Valid() bool {
 	switch e {
 	case CreateModelGatewayAccountRequestAuthKindApiKey:
+		return true
+	case CreateModelGatewayAccountRequestAuthKindServiceToken:
 		return true
 	default:
 		return false
@@ -874,15 +1000,19 @@ func (e CreateModelGatewayAccountRequestStatus) Valid() bool {
 
 // Defines values for CreateModelGatewayProviderRequestAuthHeader.
 const (
-	CreateModelGatewayProviderRequestAuthHeaderBearer  CreateModelGatewayProviderRequestAuthHeader = "bearer"
-	CreateModelGatewayProviderRequestAuthHeaderBoth    CreateModelGatewayProviderRequestAuthHeader = "both"
-	CreateModelGatewayProviderRequestAuthHeaderEmpty   CreateModelGatewayProviderRequestAuthHeader = ""
-	CreateModelGatewayProviderRequestAuthHeaderXApiKey CreateModelGatewayProviderRequestAuthHeader = "x-api-key"
+	CreateModelGatewayProviderRequestAuthHeaderApiKey      CreateModelGatewayProviderRequestAuthHeader = "api-key"
+	CreateModelGatewayProviderRequestAuthHeaderBearer      CreateModelGatewayProviderRequestAuthHeader = "bearer"
+	CreateModelGatewayProviderRequestAuthHeaderBoth        CreateModelGatewayProviderRequestAuthHeader = "both"
+	CreateModelGatewayProviderRequestAuthHeaderEmpty       CreateModelGatewayProviderRequestAuthHeader = ""
+	CreateModelGatewayProviderRequestAuthHeaderXApiKey     CreateModelGatewayProviderRequestAuthHeader = "x-api-key"
+	CreateModelGatewayProviderRequestAuthHeaderXGoogApiKey CreateModelGatewayProviderRequestAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestAuthHeader enum.
 func (e CreateModelGatewayProviderRequestAuthHeader) Valid() bool {
 	switch e {
+	case CreateModelGatewayProviderRequestAuthHeaderApiKey:
+		return true
 	case CreateModelGatewayProviderRequestAuthHeaderBearer:
 		return true
 	case CreateModelGatewayProviderRequestAuthHeaderBoth:
@@ -890,6 +1020,8 @@ func (e CreateModelGatewayProviderRequestAuthHeader) Valid() bool {
 	case CreateModelGatewayProviderRequestAuthHeaderEmpty:
 		return true
 	case CreateModelGatewayProviderRequestAuthHeaderXApiKey:
+		return true
+	case CreateModelGatewayProviderRequestAuthHeaderXGoogApiKey:
 		return true
 	default:
 		return false
@@ -901,6 +1033,7 @@ const (
 	CreateModelGatewayProviderRequestBaseApiAnthropic CreateModelGatewayProviderRequestBaseApi = "anthropic"
 	CreateModelGatewayProviderRequestBaseApiChat      CreateModelGatewayProviderRequestBaseApi = "chat"
 	CreateModelGatewayProviderRequestBaseApiEmpty     CreateModelGatewayProviderRequestBaseApi = ""
+	CreateModelGatewayProviderRequestBaseApiGemini    CreateModelGatewayProviderRequestBaseApi = "gemini"
 	CreateModelGatewayProviderRequestBaseApiResponses CreateModelGatewayProviderRequestBaseApi = "responses"
 )
 
@@ -912,6 +1045,8 @@ func (e CreateModelGatewayProviderRequestBaseApi) Valid() bool {
 	case CreateModelGatewayProviderRequestBaseApiChat:
 		return true
 	case CreateModelGatewayProviderRequestBaseApiEmpty:
+		return true
+	case CreateModelGatewayProviderRequestBaseApiGemini:
 		return true
 	case CreateModelGatewayProviderRequestBaseApiResponses:
 		return true
@@ -1064,9 +1199,13 @@ func (e CreateModelGatewayProviderRequestStatus) Valid() bool {
 // Defines values for CreateModelGatewayProviderRequestUpstreamProvider.
 const (
 	CreateModelGatewayProviderRequestUpstreamProviderAnthropic        CreateModelGatewayProviderRequestUpstreamProvider = "anthropic"
+	CreateModelGatewayProviderRequestUpstreamProviderAzure            CreateModelGatewayProviderRequestUpstreamProvider = "azure"
+	CreateModelGatewayProviderRequestUpstreamProviderBedrock          CreateModelGatewayProviderRequestUpstreamProvider = "bedrock"
 	CreateModelGatewayProviderRequestUpstreamProviderGemini           CreateModelGatewayProviderRequestUpstreamProvider = "gemini"
+	CreateModelGatewayProviderRequestUpstreamProviderMagpiePlugin     CreateModelGatewayProviderRequestUpstreamProvider = "magpie_plugin"
 	CreateModelGatewayProviderRequestUpstreamProviderOpenai           CreateModelGatewayProviderRequestUpstreamProvider = "openai"
 	CreateModelGatewayProviderRequestUpstreamProviderOpenaiCompatible CreateModelGatewayProviderRequestUpstreamProvider = "openai_compatible"
+	CreateModelGatewayProviderRequestUpstreamProviderVertex           CreateModelGatewayProviderRequestUpstreamProvider = "vertex"
 )
 
 // Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestUpstreamProvider enum.
@@ -1074,11 +1213,19 @@ func (e CreateModelGatewayProviderRequestUpstreamProvider) Valid() bool {
 	switch e {
 	case CreateModelGatewayProviderRequestUpstreamProviderAnthropic:
 		return true
+	case CreateModelGatewayProviderRequestUpstreamProviderAzure:
+		return true
+	case CreateModelGatewayProviderRequestUpstreamProviderBedrock:
+		return true
 	case CreateModelGatewayProviderRequestUpstreamProviderGemini:
+		return true
+	case CreateModelGatewayProviderRequestUpstreamProviderMagpiePlugin:
 		return true
 	case CreateModelGatewayProviderRequestUpstreamProviderOpenai:
 		return true
 	case CreateModelGatewayProviderRequestUpstreamProviderOpenaiCompatible:
+		return true
+	case CreateModelGatewayProviderRequestUpstreamProviderVertex:
 		return true
 	default:
 		return false
@@ -1286,6 +1433,72 @@ func (e CreateSkillRequestScope) Valid() bool {
 	case CreateSkillRequestScopeProject:
 		return true
 	case CreateSkillRequestScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateSubagentRequestEffort.
+const (
+	CreateSubagentRequestEffortEmpty  CreateSubagentRequestEffort = ""
+	CreateSubagentRequestEffortHigh   CreateSubagentRequestEffort = "high"
+	CreateSubagentRequestEffortLow    CreateSubagentRequestEffort = "low"
+	CreateSubagentRequestEffortMax    CreateSubagentRequestEffort = "max"
+	CreateSubagentRequestEffortMedium CreateSubagentRequestEffort = "medium"
+	CreateSubagentRequestEffortXhigh  CreateSubagentRequestEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the CreateSubagentRequestEffort enum.
+func (e CreateSubagentRequestEffort) Valid() bool {
+	switch e {
+	case CreateSubagentRequestEffortEmpty:
+		return true
+	case CreateSubagentRequestEffortHigh:
+		return true
+	case CreateSubagentRequestEffortLow:
+		return true
+	case CreateSubagentRequestEffortMax:
+		return true
+	case CreateSubagentRequestEffortMedium:
+		return true
+	case CreateSubagentRequestEffortXhigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateSubagentRequestMode.
+const (
+	CreateSubagentRequestModeDefault  CreateSubagentRequestMode = "default"
+	CreateSubagentRequestModeOptional CreateSubagentRequestMode = "optional"
+)
+
+// Valid indicates whether the value is a known member of the CreateSubagentRequestMode enum.
+func (e CreateSubagentRequestMode) Valid() bool {
+	switch e {
+	case CreateSubagentRequestModeDefault:
+		return true
+	case CreateSubagentRequestModeOptional:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateSubagentRequestScope.
+const (
+	CreateSubagentRequestScopeProject CreateSubagentRequestScope = "project"
+	CreateSubagentRequestScopeTenant  CreateSubagentRequestScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the CreateSubagentRequestScope enum.
+func (e CreateSubagentRequestScope) Valid() bool {
+	switch e {
+	case CreateSubagentRequestScopeProject:
+		return true
+	case CreateSubagentRequestScopeTenant:
 		return true
 	default:
 		return false
@@ -1762,15 +1975,19 @@ func (e DesktopReleasePlatform) Valid() bool {
 
 // Defines values for DetectModelGatewayProtocolsRequestAuthHeader.
 const (
-	DetectModelGatewayProtocolsRequestAuthHeaderBearer  DetectModelGatewayProtocolsRequestAuthHeader = "bearer"
-	DetectModelGatewayProtocolsRequestAuthHeaderBoth    DetectModelGatewayProtocolsRequestAuthHeader = "both"
-	DetectModelGatewayProtocolsRequestAuthHeaderEmpty   DetectModelGatewayProtocolsRequestAuthHeader = ""
-	DetectModelGatewayProtocolsRequestAuthHeaderXApiKey DetectModelGatewayProtocolsRequestAuthHeader = "x-api-key"
+	DetectModelGatewayProtocolsRequestAuthHeaderApiKey      DetectModelGatewayProtocolsRequestAuthHeader = "api-key"
+	DetectModelGatewayProtocolsRequestAuthHeaderBearer      DetectModelGatewayProtocolsRequestAuthHeader = "bearer"
+	DetectModelGatewayProtocolsRequestAuthHeaderBoth        DetectModelGatewayProtocolsRequestAuthHeader = "both"
+	DetectModelGatewayProtocolsRequestAuthHeaderEmpty       DetectModelGatewayProtocolsRequestAuthHeader = ""
+	DetectModelGatewayProtocolsRequestAuthHeaderXApiKey     DetectModelGatewayProtocolsRequestAuthHeader = "x-api-key"
+	DetectModelGatewayProtocolsRequestAuthHeaderXGoogApiKey DetectModelGatewayProtocolsRequestAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the DetectModelGatewayProtocolsRequestAuthHeader enum.
 func (e DetectModelGatewayProtocolsRequestAuthHeader) Valid() bool {
 	switch e {
+	case DetectModelGatewayProtocolsRequestAuthHeaderApiKey:
+		return true
 	case DetectModelGatewayProtocolsRequestAuthHeaderBearer:
 		return true
 	case DetectModelGatewayProtocolsRequestAuthHeaderBoth:
@@ -1778,6 +1995,8 @@ func (e DetectModelGatewayProtocolsRequestAuthHeader) Valid() bool {
 	case DetectModelGatewayProtocolsRequestAuthHeaderEmpty:
 		return true
 	case DetectModelGatewayProtocolsRequestAuthHeaderXApiKey:
+		return true
+	case DetectModelGatewayProtocolsRequestAuthHeaderXGoogApiKey:
 		return true
 	default:
 		return false
@@ -1789,6 +2008,7 @@ const (
 	DetectModelGatewayProtocolsRequestBaseApiAnthropic DetectModelGatewayProtocolsRequestBaseApi = "anthropic"
 	DetectModelGatewayProtocolsRequestBaseApiChat      DetectModelGatewayProtocolsRequestBaseApi = "chat"
 	DetectModelGatewayProtocolsRequestBaseApiEmpty     DetectModelGatewayProtocolsRequestBaseApi = ""
+	DetectModelGatewayProtocolsRequestBaseApiGemini    DetectModelGatewayProtocolsRequestBaseApi = "gemini"
 	DetectModelGatewayProtocolsRequestBaseApiResponses DetectModelGatewayProtocolsRequestBaseApi = "responses"
 )
 
@@ -1801,7 +2021,48 @@ func (e DetectModelGatewayProtocolsRequestBaseApi) Valid() bool {
 		return true
 	case DetectModelGatewayProtocolsRequestBaseApiEmpty:
 		return true
+	case DetectModelGatewayProtocolsRequestBaseApiGemini:
+		return true
 	case DetectModelGatewayProtocolsRequestBaseApiResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DetectModelGatewayProtocolsRequestUpstreamProvider.
+const (
+	DetectModelGatewayProtocolsRequestUpstreamProviderAnthropic        DetectModelGatewayProtocolsRequestUpstreamProvider = "anthropic"
+	DetectModelGatewayProtocolsRequestUpstreamProviderAzure            DetectModelGatewayProtocolsRequestUpstreamProvider = "azure"
+	DetectModelGatewayProtocolsRequestUpstreamProviderBedrock          DetectModelGatewayProtocolsRequestUpstreamProvider = "bedrock"
+	DetectModelGatewayProtocolsRequestUpstreamProviderEmpty            DetectModelGatewayProtocolsRequestUpstreamProvider = ""
+	DetectModelGatewayProtocolsRequestUpstreamProviderGemini           DetectModelGatewayProtocolsRequestUpstreamProvider = "gemini"
+	DetectModelGatewayProtocolsRequestUpstreamProviderMagpiePlugin     DetectModelGatewayProtocolsRequestUpstreamProvider = "magpie_plugin"
+	DetectModelGatewayProtocolsRequestUpstreamProviderOpenai           DetectModelGatewayProtocolsRequestUpstreamProvider = "openai"
+	DetectModelGatewayProtocolsRequestUpstreamProviderOpenaiCompatible DetectModelGatewayProtocolsRequestUpstreamProvider = "openai_compatible"
+	DetectModelGatewayProtocolsRequestUpstreamProviderVertex           DetectModelGatewayProtocolsRequestUpstreamProvider = "vertex"
+)
+
+// Valid indicates whether the value is a known member of the DetectModelGatewayProtocolsRequestUpstreamProvider enum.
+func (e DetectModelGatewayProtocolsRequestUpstreamProvider) Valid() bool {
+	switch e {
+	case DetectModelGatewayProtocolsRequestUpstreamProviderAnthropic:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderAzure:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderBedrock:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderEmpty:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderGemini:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderMagpiePlugin:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderOpenai:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderOpenaiCompatible:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderVertex:
 		return true
 	default:
 		return false
@@ -2032,15 +2293,19 @@ func (e FetchAgentArtifactsRequestPlatforms) Valid() bool {
 
 // Defines values for FetchModelGatewayUpstreamModelsRequestAuthHeader.
 const (
-	FetchModelGatewayUpstreamModelsRequestAuthHeaderBearer  FetchModelGatewayUpstreamModelsRequestAuthHeader = "bearer"
-	FetchModelGatewayUpstreamModelsRequestAuthHeaderBoth    FetchModelGatewayUpstreamModelsRequestAuthHeader = "both"
-	FetchModelGatewayUpstreamModelsRequestAuthHeaderEmpty   FetchModelGatewayUpstreamModelsRequestAuthHeader = ""
-	FetchModelGatewayUpstreamModelsRequestAuthHeaderXApiKey FetchModelGatewayUpstreamModelsRequestAuthHeader = "x-api-key"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderApiKey      FetchModelGatewayUpstreamModelsRequestAuthHeader = "api-key"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderBearer      FetchModelGatewayUpstreamModelsRequestAuthHeader = "bearer"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderBoth        FetchModelGatewayUpstreamModelsRequestAuthHeader = "both"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderEmpty       FetchModelGatewayUpstreamModelsRequestAuthHeader = ""
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderXApiKey     FetchModelGatewayUpstreamModelsRequestAuthHeader = "x-api-key"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderXGoogApiKey FetchModelGatewayUpstreamModelsRequestAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the FetchModelGatewayUpstreamModelsRequestAuthHeader enum.
 func (e FetchModelGatewayUpstreamModelsRequestAuthHeader) Valid() bool {
 	switch e {
+	case FetchModelGatewayUpstreamModelsRequestAuthHeaderApiKey:
+		return true
 	case FetchModelGatewayUpstreamModelsRequestAuthHeaderBearer:
 		return true
 	case FetchModelGatewayUpstreamModelsRequestAuthHeaderBoth:
@@ -2048,6 +2313,8 @@ func (e FetchModelGatewayUpstreamModelsRequestAuthHeader) Valid() bool {
 	case FetchModelGatewayUpstreamModelsRequestAuthHeaderEmpty:
 		return true
 	case FetchModelGatewayUpstreamModelsRequestAuthHeaderXApiKey:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestAuthHeaderXGoogApiKey:
 		return true
 	default:
 		return false
@@ -2059,6 +2326,7 @@ const (
 	FetchModelGatewayUpstreamModelsRequestBaseApiAnthropic FetchModelGatewayUpstreamModelsRequestBaseApi = "anthropic"
 	FetchModelGatewayUpstreamModelsRequestBaseApiChat      FetchModelGatewayUpstreamModelsRequestBaseApi = "chat"
 	FetchModelGatewayUpstreamModelsRequestBaseApiEmpty     FetchModelGatewayUpstreamModelsRequestBaseApi = ""
+	FetchModelGatewayUpstreamModelsRequestBaseApiGemini    FetchModelGatewayUpstreamModelsRequestBaseApi = "gemini"
 	FetchModelGatewayUpstreamModelsRequestBaseApiResponses FetchModelGatewayUpstreamModelsRequestBaseApi = "responses"
 )
 
@@ -2071,7 +2339,48 @@ func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
 		return true
 	case FetchModelGatewayUpstreamModelsRequestBaseApiEmpty:
 		return true
+	case FetchModelGatewayUpstreamModelsRequestBaseApiGemini:
+		return true
 	case FetchModelGatewayUpstreamModelsRequestBaseApiResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FetchModelGatewayUpstreamModelsRequestUpstreamProvider.
+const (
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderAnthropic        FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "anthropic"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderAzure            FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "azure"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderBedrock          FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "bedrock"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderEmpty            FetchModelGatewayUpstreamModelsRequestUpstreamProvider = ""
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderGemini           FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "gemini"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderMagpiePlugin     FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "magpie_plugin"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderOpenai           FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "openai"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderOpenaiCompatible FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "openai_compatible"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderVertex           FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "vertex"
+)
+
+// Valid indicates whether the value is a known member of the FetchModelGatewayUpstreamModelsRequestUpstreamProvider enum.
+func (e FetchModelGatewayUpstreamModelsRequestUpstreamProvider) Valid() bool {
+	switch e {
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderAnthropic:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderAzure:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderBedrock:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderEmpty:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderGemini:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderMagpiePlugin:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderOpenai:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderOpenaiCompatible:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderVertex:
 		return true
 	default:
 		return false
@@ -2082,6 +2391,7 @@ func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
 const (
 	GatewayProtocolAnthropic GatewayProtocol = "anthropic"
 	GatewayProtocolChat      GatewayProtocol = "chat"
+	GatewayProtocolGemini    GatewayProtocol = "gemini"
 	GatewayProtocolResponses GatewayProtocol = "responses"
 )
 
@@ -2091,6 +2401,8 @@ func (e GatewayProtocol) Valid() bool {
 	case GatewayProtocolAnthropic:
 		return true
 	case GatewayProtocolChat:
+		return true
+	case GatewayProtocolGemini:
 		return true
 	case GatewayProtocolResponses:
 		return true
@@ -2771,6 +3083,63 @@ func (e InstanceSessionRevocationStatus) Valid() bool {
 	}
 }
 
+// Defines values for InstructionMode.
+const (
+	InstructionModeDefault  InstructionMode = "default"
+	InstructionModeDisabled InstructionMode = "disabled"
+	InstructionModeOptional InstructionMode = "optional"
+)
+
+// Valid indicates whether the value is a known member of the InstructionMode enum.
+func (e InstructionMode) Valid() bool {
+	switch e {
+	case InstructionModeDefault:
+		return true
+	case InstructionModeDisabled:
+		return true
+	case InstructionModeOptional:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstructionScope.
+const (
+	InstructionScopeProject InstructionScope = "project"
+	InstructionScopeTenant  InstructionScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the InstructionScope enum.
+func (e InstructionScope) Valid() bool {
+	switch e {
+	case InstructionScopeProject:
+		return true
+	case InstructionScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstructionStatus.
+const (
+	InstructionStatusActive   InstructionStatus = "active"
+	InstructionStatusDisabled InstructionStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the InstructionStatus enum.
+func (e InstructionStatus) Valid() bool {
+	switch e {
+	case InstructionStatusActive:
+		return true
+	case InstructionStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InvitationRole.
 const (
 	InvitationRoleAuditor     InvitationRole = "auditor"
@@ -2966,6 +3335,36 @@ func (e LlmCostTotalCurrency) Valid() bool {
 	}
 }
 
+// Defines values for LlmRequestAttemptContentRouteConfidence.
+const (
+	LlmRequestAttemptContentRouteConfidenceEmpty     LlmRequestAttemptContentRouteConfidence = ""
+	LlmRequestAttemptContentRouteConfidenceExactRule LlmRequestAttemptContentRouteConfidence = "exact_rule"
+	LlmRequestAttemptContentRouteConfidenceFallback  LlmRequestAttemptContentRouteConfidence = "fallback"
+	LlmRequestAttemptContentRouteConfidenceHigh      LlmRequestAttemptContentRouteConfidence = "high"
+	LlmRequestAttemptContentRouteConfidenceLow       LlmRequestAttemptContentRouteConfidence = "low"
+	LlmRequestAttemptContentRouteConfidenceMedium    LlmRequestAttemptContentRouteConfidence = "medium"
+)
+
+// Valid indicates whether the value is a known member of the LlmRequestAttemptContentRouteConfidence enum.
+func (e LlmRequestAttemptContentRouteConfidence) Valid() bool {
+	switch e {
+	case LlmRequestAttemptContentRouteConfidenceEmpty:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceExactRule:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceFallback:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceHigh:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceLow:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceMedium:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LlmRequestAttemptContentRouteSource.
 const (
 	LlmRequestAttemptContentRouteSourceDecisionModel LlmRequestAttemptContentRouteSource = "decision_model"
@@ -3042,6 +3441,7 @@ func (e LlmUsageRequestApp) Valid() bool {
 const (
 	LlmUsageRequestClientProtocolAnthropic LlmUsageRequestClientProtocol = "anthropic"
 	LlmUsageRequestClientProtocolChat      LlmUsageRequestClientProtocol = "chat"
+	LlmUsageRequestClientProtocolGemini    LlmUsageRequestClientProtocol = "gemini"
 	LlmUsageRequestClientProtocolResponses LlmUsageRequestClientProtocol = "responses"
 )
 
@@ -3051,6 +3451,8 @@ func (e LlmUsageRequestClientProtocol) Valid() bool {
 	case LlmUsageRequestClientProtocolAnthropic:
 		return true
 	case LlmUsageRequestClientProtocolChat:
+		return true
+	case LlmUsageRequestClientProtocolGemini:
 		return true
 	case LlmUsageRequestClientProtocolResponses:
 		return true
@@ -3197,6 +3599,48 @@ func (e LoginRequestRefreshTokenDelivery) Valid() bool {
 	}
 }
 
+// Defines values for McpBuiltinWebSearchProvider.
+const (
+	Brave   McpBuiltinWebSearchProvider = "brave"
+	Exa     McpBuiltinWebSearchProvider = "exa"
+	Searxng McpBuiltinWebSearchProvider = "searxng"
+	Tavily  McpBuiltinWebSearchProvider = "tavily"
+)
+
+// Valid indicates whether the value is a known member of the McpBuiltinWebSearchProvider enum.
+func (e McpBuiltinWebSearchProvider) Valid() bool {
+	switch e {
+	case Brave:
+		return true
+	case Exa:
+		return true
+	case Searxng:
+		return true
+	case Tavily:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpOAuthTokenStatusTokenScope.
+const (
+	McpOAuthTokenStatusTokenScopePerUser McpOAuthTokenStatusTokenScope = "per_user"
+	McpOAuthTokenStatusTokenScopeShared  McpOAuthTokenStatusTokenScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the McpOAuthTokenStatusTokenScope enum.
+func (e McpOAuthTokenStatusTokenScope) Valid() bool {
+	switch e {
+	case McpOAuthTokenStatusTokenScopePerUser:
+		return true
+	case McpOAuthTokenStatusTokenScopeShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for McpProxyRequestMethod.
 const (
 	DELETE McpProxyRequestMethod = "DELETE"
@@ -3281,6 +3725,24 @@ func (e McpRemoteTransport) Valid() bool {
 	case McpRemoteTransportSse:
 		return true
 	case McpRemoteTransportStreamableHttp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpRemoteOAuthTokenScope.
+const (
+	McpRemoteOAuthTokenScopePerUser McpRemoteOAuthTokenScope = "per_user"
+	McpRemoteOAuthTokenScopeShared  McpRemoteOAuthTokenScope = "shared"
+)
+
+// Valid indicates whether the value is a known member of the McpRemoteOAuthTokenScope enum.
+func (e McpRemoteOAuthTokenScope) Valid() bool {
+	switch e {
+	case McpRemoteOAuthTokenScopePerUser:
+		return true
+	case McpRemoteOAuthTokenScopeShared:
 		return true
 	default:
 		return false
@@ -3492,6 +3954,7 @@ func (e ModelCatalogEntryPriceSource) Valid() bool {
 const (
 	ModelCatalogEntryProtocolsAnthropic ModelCatalogEntryProtocols = "anthropic"
 	ModelCatalogEntryProtocolsChat      ModelCatalogEntryProtocols = "chat"
+	ModelCatalogEntryProtocolsGemini    ModelCatalogEntryProtocols = "gemini"
 	ModelCatalogEntryProtocolsResponses ModelCatalogEntryProtocols = "responses"
 )
 
@@ -3501,6 +3964,8 @@ func (e ModelCatalogEntryProtocols) Valid() bool {
 	case ModelCatalogEntryProtocolsAnthropic:
 		return true
 	case ModelCatalogEntryProtocolsChat:
+		return true
+	case ModelCatalogEntryProtocolsGemini:
 		return true
 	case ModelCatalogEntryProtocolsResponses:
 		return true
@@ -4470,6 +4935,7 @@ func (e ModelGatewayPluginManifestPluginKind) Valid() bool {
 const (
 	ModelGatewayPluginManifestSupportedProtocolsAnthropic ModelGatewayPluginManifestSupportedProtocols = "anthropic"
 	ModelGatewayPluginManifestSupportedProtocolsChat      ModelGatewayPluginManifestSupportedProtocols = "chat"
+	ModelGatewayPluginManifestSupportedProtocolsGemini    ModelGatewayPluginManifestSupportedProtocols = "gemini"
 	ModelGatewayPluginManifestSupportedProtocolsResponses ModelGatewayPluginManifestSupportedProtocols = "responses"
 )
 
@@ -4479,6 +4945,8 @@ func (e ModelGatewayPluginManifestSupportedProtocols) Valid() bool {
 	case ModelGatewayPluginManifestSupportedProtocolsAnthropic:
 		return true
 	case ModelGatewayPluginManifestSupportedProtocolsChat:
+		return true
+	case ModelGatewayPluginManifestSupportedProtocolsGemini:
 		return true
 	case ModelGatewayPluginManifestSupportedProtocolsResponses:
 		return true
@@ -4575,6 +5043,7 @@ func (e ModelGatewayPolicyMode) Valid() bool {
 const (
 	ModelGatewayPolicyProtocolAnthropic ModelGatewayPolicyProtocol = "anthropic"
 	ModelGatewayPolicyProtocolChat      ModelGatewayPolicyProtocol = "chat"
+	ModelGatewayPolicyProtocolGemini    ModelGatewayPolicyProtocol = "gemini"
 	ModelGatewayPolicyProtocolResponses ModelGatewayPolicyProtocol = "responses"
 )
 
@@ -4585,7 +5054,30 @@ func (e ModelGatewayPolicyProtocol) Valid() bool {
 		return true
 	case ModelGatewayPolicyProtocolChat:
 		return true
+	case ModelGatewayPolicyProtocolGemini:
+		return true
 	case ModelGatewayPolicyProtocolResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayPolicySystemPromptMode.
+const (
+	Append  ModelGatewayPolicySystemPromptMode = "append"
+	Prepend ModelGatewayPolicySystemPromptMode = "prepend"
+	Replace ModelGatewayPolicySystemPromptMode = "replace"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayPolicySystemPromptMode enum.
+func (e ModelGatewayPolicySystemPromptMode) Valid() bool {
+	switch e {
+	case Append:
+		return true
+	case Prepend:
+		return true
+	case Replace:
 		return true
 	default:
 		return false
@@ -4594,15 +5086,19 @@ func (e ModelGatewayPolicyProtocol) Valid() bool {
 
 // Defines values for ModelGatewayPresetAuthHeader.
 const (
-	ModelGatewayPresetAuthHeaderBearer  ModelGatewayPresetAuthHeader = "bearer"
-	ModelGatewayPresetAuthHeaderBoth    ModelGatewayPresetAuthHeader = "both"
-	ModelGatewayPresetAuthHeaderEmpty   ModelGatewayPresetAuthHeader = ""
-	ModelGatewayPresetAuthHeaderXApiKey ModelGatewayPresetAuthHeader = "x-api-key"
+	ModelGatewayPresetAuthHeaderApiKey      ModelGatewayPresetAuthHeader = "api-key"
+	ModelGatewayPresetAuthHeaderBearer      ModelGatewayPresetAuthHeader = "bearer"
+	ModelGatewayPresetAuthHeaderBoth        ModelGatewayPresetAuthHeader = "both"
+	ModelGatewayPresetAuthHeaderEmpty       ModelGatewayPresetAuthHeader = ""
+	ModelGatewayPresetAuthHeaderXApiKey     ModelGatewayPresetAuthHeader = "x-api-key"
+	ModelGatewayPresetAuthHeaderXGoogApiKey ModelGatewayPresetAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayPresetAuthHeader enum.
 func (e ModelGatewayPresetAuthHeader) Valid() bool {
 	switch e {
+	case ModelGatewayPresetAuthHeaderApiKey:
+		return true
 	case ModelGatewayPresetAuthHeaderBearer:
 		return true
 	case ModelGatewayPresetAuthHeaderBoth:
@@ -4610,6 +5106,8 @@ func (e ModelGatewayPresetAuthHeader) Valid() bool {
 	case ModelGatewayPresetAuthHeaderEmpty:
 		return true
 	case ModelGatewayPresetAuthHeaderXApiKey:
+		return true
+	case ModelGatewayPresetAuthHeaderXGoogApiKey:
 		return true
 	default:
 		return false
@@ -4620,6 +5118,7 @@ func (e ModelGatewayPresetAuthHeader) Valid() bool {
 const (
 	ModelGatewayPresetBaseApiAnthropic ModelGatewayPresetBaseApi = "anthropic"
 	ModelGatewayPresetBaseApiChat      ModelGatewayPresetBaseApi = "chat"
+	ModelGatewayPresetBaseApiGemini    ModelGatewayPresetBaseApi = "gemini"
 	ModelGatewayPresetBaseApiResponses ModelGatewayPresetBaseApi = "responses"
 )
 
@@ -4629,6 +5128,8 @@ func (e ModelGatewayPresetBaseApi) Valid() bool {
 	case ModelGatewayPresetBaseApiAnthropic:
 		return true
 	case ModelGatewayPresetBaseApiChat:
+		return true
+	case ModelGatewayPresetBaseApiGemini:
 		return true
 	case ModelGatewayPresetBaseApiResponses:
 		return true
@@ -4676,9 +5177,13 @@ func (e ModelGatewayPresetRegionLabel) Valid() bool {
 // Defines values for ModelGatewayPresetUpstreamProvider.
 const (
 	ModelGatewayPresetUpstreamProviderAnthropic        ModelGatewayPresetUpstreamProvider = "anthropic"
+	ModelGatewayPresetUpstreamProviderAzure            ModelGatewayPresetUpstreamProvider = "azure"
+	ModelGatewayPresetUpstreamProviderBedrock          ModelGatewayPresetUpstreamProvider = "bedrock"
 	ModelGatewayPresetUpstreamProviderGemini           ModelGatewayPresetUpstreamProvider = "gemini"
+	ModelGatewayPresetUpstreamProviderMagpiePlugin     ModelGatewayPresetUpstreamProvider = "magpie_plugin"
 	ModelGatewayPresetUpstreamProviderOpenai           ModelGatewayPresetUpstreamProvider = "openai"
 	ModelGatewayPresetUpstreamProviderOpenaiCompatible ModelGatewayPresetUpstreamProvider = "openai_compatible"
+	ModelGatewayPresetUpstreamProviderVertex           ModelGatewayPresetUpstreamProvider = "vertex"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayPresetUpstreamProvider enum.
@@ -4686,11 +5191,19 @@ func (e ModelGatewayPresetUpstreamProvider) Valid() bool {
 	switch e {
 	case ModelGatewayPresetUpstreamProviderAnthropic:
 		return true
+	case ModelGatewayPresetUpstreamProviderAzure:
+		return true
+	case ModelGatewayPresetUpstreamProviderBedrock:
+		return true
 	case ModelGatewayPresetUpstreamProviderGemini:
+		return true
+	case ModelGatewayPresetUpstreamProviderMagpiePlugin:
 		return true
 	case ModelGatewayPresetUpstreamProviderOpenai:
 		return true
 	case ModelGatewayPresetUpstreamProviderOpenaiCompatible:
+		return true
+	case ModelGatewayPresetUpstreamProviderVertex:
 		return true
 	default:
 		return false
@@ -4699,15 +5212,19 @@ func (e ModelGatewayPresetUpstreamProvider) Valid() bool {
 
 // Defines values for ModelGatewayPresetRegionAuthHeader.
 const (
-	ModelGatewayPresetRegionAuthHeaderBearer  ModelGatewayPresetRegionAuthHeader = "bearer"
-	ModelGatewayPresetRegionAuthHeaderBoth    ModelGatewayPresetRegionAuthHeader = "both"
-	ModelGatewayPresetRegionAuthHeaderEmpty   ModelGatewayPresetRegionAuthHeader = ""
-	ModelGatewayPresetRegionAuthHeaderXApiKey ModelGatewayPresetRegionAuthHeader = "x-api-key"
+	ModelGatewayPresetRegionAuthHeaderApiKey      ModelGatewayPresetRegionAuthHeader = "api-key"
+	ModelGatewayPresetRegionAuthHeaderBearer      ModelGatewayPresetRegionAuthHeader = "bearer"
+	ModelGatewayPresetRegionAuthHeaderBoth        ModelGatewayPresetRegionAuthHeader = "both"
+	ModelGatewayPresetRegionAuthHeaderEmpty       ModelGatewayPresetRegionAuthHeader = ""
+	ModelGatewayPresetRegionAuthHeaderXApiKey     ModelGatewayPresetRegionAuthHeader = "x-api-key"
+	ModelGatewayPresetRegionAuthHeaderXGoogApiKey ModelGatewayPresetRegionAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayPresetRegionAuthHeader enum.
 func (e ModelGatewayPresetRegionAuthHeader) Valid() bool {
 	switch e {
+	case ModelGatewayPresetRegionAuthHeaderApiKey:
+		return true
 	case ModelGatewayPresetRegionAuthHeaderBearer:
 		return true
 	case ModelGatewayPresetRegionAuthHeaderBoth:
@@ -4716,6 +5233,8 @@ func (e ModelGatewayPresetRegionAuthHeader) Valid() bool {
 		return true
 	case ModelGatewayPresetRegionAuthHeaderXApiKey:
 		return true
+	case ModelGatewayPresetRegionAuthHeaderXGoogApiKey:
+		return true
 	default:
 		return false
 	}
@@ -4723,15 +5242,19 @@ func (e ModelGatewayPresetRegionAuthHeader) Valid() bool {
 
 // Defines values for ModelGatewayProviderAuthHeader.
 const (
-	ModelGatewayProviderAuthHeaderBearer  ModelGatewayProviderAuthHeader = "bearer"
-	ModelGatewayProviderAuthHeaderBoth    ModelGatewayProviderAuthHeader = "both"
-	ModelGatewayProviderAuthHeaderEmpty   ModelGatewayProviderAuthHeader = ""
-	ModelGatewayProviderAuthHeaderXApiKey ModelGatewayProviderAuthHeader = "x-api-key"
+	ModelGatewayProviderAuthHeaderApiKey      ModelGatewayProviderAuthHeader = "api-key"
+	ModelGatewayProviderAuthHeaderBearer      ModelGatewayProviderAuthHeader = "bearer"
+	ModelGatewayProviderAuthHeaderBoth        ModelGatewayProviderAuthHeader = "both"
+	ModelGatewayProviderAuthHeaderEmpty       ModelGatewayProviderAuthHeader = ""
+	ModelGatewayProviderAuthHeaderXApiKey     ModelGatewayProviderAuthHeader = "x-api-key"
+	ModelGatewayProviderAuthHeaderXGoogApiKey ModelGatewayProviderAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayProviderAuthHeader enum.
 func (e ModelGatewayProviderAuthHeader) Valid() bool {
 	switch e {
+	case ModelGatewayProviderAuthHeaderApiKey:
+		return true
 	case ModelGatewayProviderAuthHeaderBearer:
 		return true
 	case ModelGatewayProviderAuthHeaderBoth:
@@ -4739,6 +5262,8 @@ func (e ModelGatewayProviderAuthHeader) Valid() bool {
 	case ModelGatewayProviderAuthHeaderEmpty:
 		return true
 	case ModelGatewayProviderAuthHeaderXApiKey:
+		return true
+	case ModelGatewayProviderAuthHeaderXGoogApiKey:
 		return true
 	default:
 		return false
@@ -4750,6 +5275,7 @@ const (
 	ModelGatewayProviderBaseApiAnthropic ModelGatewayProviderBaseApi = "anthropic"
 	ModelGatewayProviderBaseApiChat      ModelGatewayProviderBaseApi = "chat"
 	ModelGatewayProviderBaseApiEmpty     ModelGatewayProviderBaseApi = ""
+	ModelGatewayProviderBaseApiGemini    ModelGatewayProviderBaseApi = "gemini"
 	ModelGatewayProviderBaseApiResponses ModelGatewayProviderBaseApi = "responses"
 )
 
@@ -4761,6 +5287,8 @@ func (e ModelGatewayProviderBaseApi) Valid() bool {
 	case ModelGatewayProviderBaseApiChat:
 		return true
 	case ModelGatewayProviderBaseApiEmpty:
+		return true
+	case ModelGatewayProviderBaseApiGemini:
 		return true
 	case ModelGatewayProviderBaseApiResponses:
 		return true
@@ -4910,10 +5438,14 @@ func (e ModelGatewayProviderStatus) Valid() bool {
 // Defines values for ModelGatewayProviderUpstreamProvider.
 const (
 	ModelGatewayProviderUpstreamProviderAnthropic        ModelGatewayProviderUpstreamProvider = "anthropic"
+	ModelGatewayProviderUpstreamProviderAzure            ModelGatewayProviderUpstreamProvider = "azure"
+	ModelGatewayProviderUpstreamProviderBedrock          ModelGatewayProviderUpstreamProvider = "bedrock"
 	ModelGatewayProviderUpstreamProviderEmpty            ModelGatewayProviderUpstreamProvider = ""
 	ModelGatewayProviderUpstreamProviderGemini           ModelGatewayProviderUpstreamProvider = "gemini"
+	ModelGatewayProviderUpstreamProviderMagpiePlugin     ModelGatewayProviderUpstreamProvider = "magpie_plugin"
 	ModelGatewayProviderUpstreamProviderOpenai           ModelGatewayProviderUpstreamProvider = "openai"
 	ModelGatewayProviderUpstreamProviderOpenaiCompatible ModelGatewayProviderUpstreamProvider = "openai_compatible"
+	ModelGatewayProviderUpstreamProviderVertex           ModelGatewayProviderUpstreamProvider = "vertex"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayProviderUpstreamProvider enum.
@@ -4921,13 +5453,21 @@ func (e ModelGatewayProviderUpstreamProvider) Valid() bool {
 	switch e {
 	case ModelGatewayProviderUpstreamProviderAnthropic:
 		return true
+	case ModelGatewayProviderUpstreamProviderAzure:
+		return true
+	case ModelGatewayProviderUpstreamProviderBedrock:
+		return true
 	case ModelGatewayProviderUpstreamProviderEmpty:
 		return true
 	case ModelGatewayProviderUpstreamProviderGemini:
 		return true
+	case ModelGatewayProviderUpstreamProviderMagpiePlugin:
+		return true
 	case ModelGatewayProviderUpstreamProviderOpenai:
 		return true
 	case ModelGatewayProviderUpstreamProviderOpenaiCompatible:
+		return true
+	case ModelGatewayProviderUpstreamProviderVertex:
 		return true
 	default:
 		return false
@@ -5009,6 +5549,48 @@ func (e ModelGatewayProviderCapabilityStatus) Valid() bool {
 	case ModelGatewayProviderCapabilityStatusSupported:
 		return true
 	case ModelGatewayProviderCapabilityStatusUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderPluginStatus.
+const (
+	ModelGatewayProviderPluginStatusDisabled  ModelGatewayProviderPluginStatus = "disabled"
+	ModelGatewayProviderPluginStatusError     ModelGatewayProviderPluginStatus = "error"
+	ModelGatewayProviderPluginStatusInstalled ModelGatewayProviderPluginStatus = "installed"
+	ModelGatewayProviderPluginStatusReady     ModelGatewayProviderPluginStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderPluginStatus enum.
+func (e ModelGatewayProviderPluginStatus) Valid() bool {
+	switch e {
+	case ModelGatewayProviderPluginStatusDisabled:
+		return true
+	case ModelGatewayProviderPluginStatusError:
+		return true
+	case ModelGatewayProviderPluginStatusInstalled:
+		return true
+	case ModelGatewayProviderPluginStatusReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayProviderPluginAuthMethodType.
+const (
+	ModelGatewayProviderPluginAuthMethodTypeApi   ModelGatewayProviderPluginAuthMethodType = "api"
+	ModelGatewayProviderPluginAuthMethodTypeOauth ModelGatewayProviderPluginAuthMethodType = "oauth"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayProviderPluginAuthMethodType enum.
+func (e ModelGatewayProviderPluginAuthMethodType) Valid() bool {
+	switch e {
+	case ModelGatewayProviderPluginAuthMethodTypeApi:
+		return true
+	case ModelGatewayProviderPluginAuthMethodTypeOauth:
 		return true
 	default:
 		return false
@@ -5384,6 +5966,96 @@ func (e ModelGatewayTenantPluginUnavailableReason) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayUpstreamConfigAwsApiMode.
+const (
+	ModelGatewayUpstreamConfigAwsApiModeConverse    ModelGatewayUpstreamConfigAwsApiMode = "converse"
+	ModelGatewayUpstreamConfigAwsApiModeEmpty       ModelGatewayUpstreamConfigAwsApiMode = ""
+	ModelGatewayUpstreamConfigAwsApiModeInvokeModel ModelGatewayUpstreamConfigAwsApiMode = "invoke_model"
+	ModelGatewayUpstreamConfigAwsApiModeMantle      ModelGatewayUpstreamConfigAwsApiMode = "mantle"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayUpstreamConfigAwsApiMode enum.
+func (e ModelGatewayUpstreamConfigAwsApiMode) Valid() bool {
+	switch e {
+	case ModelGatewayUpstreamConfigAwsApiModeConverse:
+		return true
+	case ModelGatewayUpstreamConfigAwsApiModeEmpty:
+		return true
+	case ModelGatewayUpstreamConfigAwsApiModeInvokeModel:
+		return true
+	case ModelGatewayUpstreamConfigAwsApiModeMantle:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayUpstreamConfigAwsAuthMode.
+const (
+	ModelGatewayUpstreamConfigAwsAuthModeBearer ModelGatewayUpstreamConfigAwsAuthMode = "bearer"
+	ModelGatewayUpstreamConfigAwsAuthModeEmpty  ModelGatewayUpstreamConfigAwsAuthMode = ""
+	ModelGatewayUpstreamConfigAwsAuthModeSigv4  ModelGatewayUpstreamConfigAwsAuthMode = "sigv4"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayUpstreamConfigAwsAuthMode enum.
+func (e ModelGatewayUpstreamConfigAwsAuthMode) Valid() bool {
+	switch e {
+	case ModelGatewayUpstreamConfigAwsAuthModeBearer:
+		return true
+	case ModelGatewayUpstreamConfigAwsAuthModeEmpty:
+		return true
+	case ModelGatewayUpstreamConfigAwsAuthModeSigv4:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayUpstreamConfigGcpAuthMode.
+const (
+	ModelGatewayUpstreamConfigGcpAuthModeApiKey         ModelGatewayUpstreamConfigGcpAuthMode = "api_key"
+	ModelGatewayUpstreamConfigGcpAuthModeEmpty          ModelGatewayUpstreamConfigGcpAuthMode = ""
+	ModelGatewayUpstreamConfigGcpAuthModeServiceAccount ModelGatewayUpstreamConfigGcpAuthMode = "service_account"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayUpstreamConfigGcpAuthMode enum.
+func (e ModelGatewayUpstreamConfigGcpAuthMode) Valid() bool {
+	switch e {
+	case ModelGatewayUpstreamConfigGcpAuthModeApiKey:
+		return true
+	case ModelGatewayUpstreamConfigGcpAuthModeEmpty:
+		return true
+	case ModelGatewayUpstreamConfigGcpAuthModeServiceAccount:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayUpstreamConfigGcpPublisher.
+const (
+	ModelGatewayUpstreamConfigGcpPublisherAnthropic ModelGatewayUpstreamConfigGcpPublisher = "anthropic"
+	ModelGatewayUpstreamConfigGcpPublisherEmpty     ModelGatewayUpstreamConfigGcpPublisher = ""
+	ModelGatewayUpstreamConfigGcpPublisherGoogle    ModelGatewayUpstreamConfigGcpPublisher = "google"
+	ModelGatewayUpstreamConfigGcpPublisherOpenai    ModelGatewayUpstreamConfigGcpPublisher = "openai"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayUpstreamConfigGcpPublisher enum.
+func (e ModelGatewayUpstreamConfigGcpPublisher) Valid() bool {
+	switch e {
+	case ModelGatewayUpstreamConfigGcpPublisherAnthropic:
+		return true
+	case ModelGatewayUpstreamConfigGcpPublisherEmpty:
+		return true
+	case ModelGatewayUpstreamConfigGcpPublisherGoogle:
+		return true
+	case ModelGatewayUpstreamConfigGcpPublisherOpenai:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayUpstreamModelListErrorClass.
 const (
 	ModelGatewayUpstreamModelListErrorClassAuth                ModelGatewayUpstreamModelListErrorClass = "auth"
@@ -5463,6 +6135,7 @@ func (e ModelGatewayUsageTotalPeriod) Valid() bool {
 const (
 	ModelKeyModelProtocolAnthropic ModelKeyModelProtocol = "anthropic"
 	ModelKeyModelProtocolChat      ModelKeyModelProtocol = "chat"
+	ModelKeyModelProtocolGemini    ModelKeyModelProtocol = "gemini"
 	ModelKeyModelProtocolResponses ModelKeyModelProtocol = "responses"
 )
 
@@ -5472,6 +6145,8 @@ func (e ModelKeyModelProtocol) Valid() bool {
 	case ModelKeyModelProtocolAnthropic:
 		return true
 	case ModelKeyModelProtocolChat:
+		return true
+	case ModelKeyModelProtocolGemini:
 		return true
 	case ModelKeyModelProtocolResponses:
 		return true
@@ -5679,6 +6354,7 @@ func (e ModelRouteCooldownBy) Valid() bool {
 const (
 	ModelRouteCooldownProtocolAnthropic ModelRouteCooldownProtocol = "anthropic"
 	ModelRouteCooldownProtocolChat      ModelRouteCooldownProtocol = "chat"
+	ModelRouteCooldownProtocolGemini    ModelRouteCooldownProtocol = "gemini"
 	ModelRouteCooldownProtocolResponses ModelRouteCooldownProtocol = "responses"
 )
 
@@ -5688,6 +6364,8 @@ func (e ModelRouteCooldownProtocol) Valid() bool {
 	case ModelRouteCooldownProtocolAnthropic:
 		return true
 	case ModelRouteCooldownProtocolChat:
+		return true
+	case ModelRouteCooldownProtocolGemini:
 		return true
 	case ModelRouteCooldownProtocolResponses:
 		return true
@@ -5745,6 +6423,7 @@ func (e ModelRouteCooldownScope) Valid() bool {
 const (
 	ModelRouteDecisionModelProtocolAnthropic ModelRouteDecisionModelProtocol = "anthropic"
 	ModelRouteDecisionModelProtocolChat      ModelRouteDecisionModelProtocol = "chat"
+	ModelRouteDecisionModelProtocolGemini    ModelRouteDecisionModelProtocol = "gemini"
 	ModelRouteDecisionModelProtocolResponses ModelRouteDecisionModelProtocol = "responses"
 )
 
@@ -5754,6 +6433,8 @@ func (e ModelRouteDecisionModelProtocol) Valid() bool {
 	case ModelRouteDecisionModelProtocolAnthropic:
 		return true
 	case ModelRouteDecisionModelProtocolChat:
+		return true
+	case ModelRouteDecisionModelProtocolGemini:
 		return true
 	case ModelRouteDecisionModelProtocolResponses:
 		return true
@@ -5886,6 +6567,7 @@ func (e ModelRouteGroupHealthRouteGroupStatus) Valid() bool {
 const (
 	ModelRouteMemberProtocolAnthropic ModelRouteMemberProtocol = "anthropic"
 	ModelRouteMemberProtocolChat      ModelRouteMemberProtocol = "chat"
+	ModelRouteMemberProtocolGemini    ModelRouteMemberProtocol = "gemini"
 	ModelRouteMemberProtocolResponses ModelRouteMemberProtocol = "responses"
 )
 
@@ -5895,6 +6577,8 @@ func (e ModelRouteMemberProtocol) Valid() bool {
 	case ModelRouteMemberProtocolAnthropic:
 		return true
 	case ModelRouteMemberProtocolChat:
+		return true
+	case ModelRouteMemberProtocolGemini:
 		return true
 	case ModelRouteMemberProtocolResponses:
 		return true
@@ -5970,6 +6654,7 @@ func (e ModelRouteMemberHealthDisabledReason) Valid() bool {
 const (
 	ModelRouteMemberHealthProtocolAnthropic ModelRouteMemberHealthProtocol = "anthropic"
 	ModelRouteMemberHealthProtocolChat      ModelRouteMemberHealthProtocol = "chat"
+	ModelRouteMemberHealthProtocolGemini    ModelRouteMemberHealthProtocol = "gemini"
 	ModelRouteMemberHealthProtocolResponses ModelRouteMemberHealthProtocol = "responses"
 )
 
@@ -5979,6 +6664,8 @@ func (e ModelRouteMemberHealthProtocol) Valid() bool {
 	case ModelRouteMemberHealthProtocolAnthropic:
 		return true
 	case ModelRouteMemberHealthProtocolChat:
+		return true
+	case ModelRouteMemberHealthProtocolGemini:
 		return true
 	case ModelRouteMemberHealthProtocolResponses:
 		return true
@@ -6060,6 +6747,7 @@ func (e ModelRouteMemberHealthStatus) Valid() bool {
 const (
 	ModelRouteMemberInputProtocolAnthropic ModelRouteMemberInputProtocol = "anthropic"
 	ModelRouteMemberInputProtocolChat      ModelRouteMemberInputProtocol = "chat"
+	ModelRouteMemberInputProtocolGemini    ModelRouteMemberInputProtocol = "gemini"
 	ModelRouteMemberInputProtocolResponses ModelRouteMemberInputProtocol = "responses"
 )
 
@@ -6069,6 +6757,8 @@ func (e ModelRouteMemberInputProtocol) Valid() bool {
 	case ModelRouteMemberInputProtocolAnthropic:
 		return true
 	case ModelRouteMemberInputProtocolChat:
+		return true
+	case ModelRouteMemberInputProtocolGemini:
 		return true
 	case ModelRouteMemberInputProtocolResponses:
 		return true
@@ -6846,6 +7536,7 @@ func (e ProjectUpdateModelKeyIssuers) Valid() bool {
 const (
 	ProtocolProbeResultProtocolAnthropic ProtocolProbeResultProtocol = "anthropic"
 	ProtocolProbeResultProtocolChat      ProtocolProbeResultProtocol = "chat"
+	ProtocolProbeResultProtocolGemini    ProtocolProbeResultProtocol = "gemini"
 	ProtocolProbeResultProtocolResponses ProtocolProbeResultProtocol = "responses"
 )
 
@@ -6855,6 +7546,8 @@ func (e ProtocolProbeResultProtocol) Valid() bool {
 	case ProtocolProbeResultProtocolAnthropic:
 		return true
 	case ProtocolProbeResultProtocolChat:
+		return true
+	case ProtocolProbeResultProtocolGemini:
 		return true
 	case ProtocolProbeResultProtocolResponses:
 		return true
@@ -7110,6 +7803,7 @@ func (e RelaySettingsPlatformEntryChooser) Valid() bool {
 const (
 	ResetModelRouteGroupCooldownRequestProtocolAnthropic ResetModelRouteGroupCooldownRequestProtocol = "anthropic"
 	ResetModelRouteGroupCooldownRequestProtocolChat      ResetModelRouteGroupCooldownRequestProtocol = "chat"
+	ResetModelRouteGroupCooldownRequestProtocolGemini    ResetModelRouteGroupCooldownRequestProtocol = "gemini"
 	ResetModelRouteGroupCooldownRequestProtocolResponses ResetModelRouteGroupCooldownRequestProtocol = "responses"
 )
 
@@ -7119,6 +7813,8 @@ func (e ResetModelRouteGroupCooldownRequestProtocol) Valid() bool {
 	case ResetModelRouteGroupCooldownRequestProtocolAnthropic:
 		return true
 	case ResetModelRouteGroupCooldownRequestProtocolChat:
+		return true
+	case ResetModelRouteGroupCooldownRequestProtocolGemini:
 		return true
 	case ResetModelRouteGroupCooldownRequestProtocolResponses:
 		return true
@@ -7462,22 +8158,22 @@ func (e SSOConfigInputDefaultRole) Valid() bool {
 
 // Defines values for SSOProtocol.
 const (
-	Dingtalk SSOProtocol = "dingtalk"
-	Feishu   SSOProtocol = "feishu"
-	Oidc     SSOProtocol = "oidc"
-	Wecom    SSOProtocol = "wecom"
+	SSOProtocolDingtalk SSOProtocol = "dingtalk"
+	SSOProtocolFeishu   SSOProtocol = "feishu"
+	SSOProtocolOidc     SSOProtocol = "oidc"
+	SSOProtocolWecom    SSOProtocol = "wecom"
 )
 
 // Valid indicates whether the value is a known member of the SSOProtocol enum.
 func (e SSOProtocol) Valid() bool {
 	switch e {
-	case Dingtalk:
+	case SSOProtocolDingtalk:
 		return true
-	case Feishu:
+	case SSOProtocolFeishu:
 		return true
-	case Oidc:
+	case SSOProtocolOidc:
 		return true
-	case Wecom:
+	case SSOProtocolWecom:
 		return true
 	default:
 		return false
@@ -8234,6 +8930,78 @@ func (e SkillStatus) Valid() bool {
 	}
 }
 
+// Defines values for SkillScanFindingCategory.
+const (
+	SkillScanFindingCategoryBinary          SkillScanFindingCategory = "binary"
+	SkillScanFindingCategoryExecution       SkillScanFindingCategory = "execution"
+	SkillScanFindingCategoryPromptInjection SkillScanFindingCategory = "prompt_injection"
+	SkillScanFindingCategorySecret          SkillScanFindingCategory = "secret"
+)
+
+// Valid indicates whether the value is a known member of the SkillScanFindingCategory enum.
+func (e SkillScanFindingCategory) Valid() bool {
+	switch e {
+	case SkillScanFindingCategoryBinary:
+		return true
+	case SkillScanFindingCategoryExecution:
+		return true
+	case SkillScanFindingCategoryPromptInjection:
+		return true
+	case SkillScanFindingCategorySecret:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SkillScanFindingSeverity.
+const (
+	SkillScanFindingSeverityCritical SkillScanFindingSeverity = "critical"
+	SkillScanFindingSeverityHigh     SkillScanFindingSeverity = "high"
+	SkillScanFindingSeverityLow      SkillScanFindingSeverity = "low"
+	SkillScanFindingSeverityMedium   SkillScanFindingSeverity = "medium"
+)
+
+// Valid indicates whether the value is a known member of the SkillScanFindingSeverity enum.
+func (e SkillScanFindingSeverity) Valid() bool {
+	switch e {
+	case SkillScanFindingSeverityCritical:
+		return true
+	case SkillScanFindingSeverityHigh:
+		return true
+	case SkillScanFindingSeverityLow:
+		return true
+	case SkillScanFindingSeverityMedium:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SkillScanStatus.
+const (
+	SkillScanStatusClean   SkillScanStatus = "clean"
+	SkillScanStatusHigh    SkillScanStatus = "high"
+	SkillScanStatusPending SkillScanStatus = "pending"
+	SkillScanStatusWarn    SkillScanStatus = "warn"
+)
+
+// Valid indicates whether the value is a known member of the SkillScanStatus enum.
+func (e SkillScanStatus) Valid() bool {
+	switch e {
+	case SkillScanStatusClean:
+		return true
+	case SkillScanStatusHigh:
+		return true
+	case SkillScanStatusPending:
+		return true
+	case SkillScanStatusWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SnapshotFormatVersion.
 const (
 	SnapshotFormatVersionN1 SnapshotFormatVersion = 1
@@ -8297,6 +9065,111 @@ func (e SnapshotType) Valid() bool {
 	case SnapshotTypeReclaim:
 		return true
 	case SnapshotTypeScheduled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StartProviderPluginOAuthResponseMethod.
+const (
+	StartProviderPluginOAuthResponseMethodAuto StartProviderPluginOAuthResponseMethod = "auto"
+	StartProviderPluginOAuthResponseMethodCode StartProviderPluginOAuthResponseMethod = "code"
+)
+
+// Valid indicates whether the value is a known member of the StartProviderPluginOAuthResponseMethod enum.
+func (e StartProviderPluginOAuthResponseMethod) Valid() bool {
+	switch e {
+	case StartProviderPluginOAuthResponseMethodAuto:
+		return true
+	case StartProviderPluginOAuthResponseMethodCode:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SubagentEffort.
+const (
+	SubagentEffortEmpty  SubagentEffort = ""
+	SubagentEffortHigh   SubagentEffort = "high"
+	SubagentEffortLow    SubagentEffort = "low"
+	SubagentEffortMax    SubagentEffort = "max"
+	SubagentEffortMedium SubagentEffort = "medium"
+	SubagentEffortXhigh  SubagentEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the SubagentEffort enum.
+func (e SubagentEffort) Valid() bool {
+	switch e {
+	case SubagentEffortEmpty:
+		return true
+	case SubagentEffortHigh:
+		return true
+	case SubagentEffortLow:
+		return true
+	case SubagentEffortMax:
+		return true
+	case SubagentEffortMedium:
+		return true
+	case SubagentEffortXhigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SubagentMode.
+const (
+	SubagentModeDefault  SubagentMode = "default"
+	SubagentModeDisabled SubagentMode = "disabled"
+	SubagentModeOptional SubagentMode = "optional"
+)
+
+// Valid indicates whether the value is a known member of the SubagentMode enum.
+func (e SubagentMode) Valid() bool {
+	switch e {
+	case SubagentModeDefault:
+		return true
+	case SubagentModeDisabled:
+		return true
+	case SubagentModeOptional:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SubagentScope.
+const (
+	SubagentScopeProject SubagentScope = "project"
+	SubagentScopeTenant  SubagentScope = "tenant"
+)
+
+// Valid indicates whether the value is a known member of the SubagentScope enum.
+func (e SubagentScope) Valid() bool {
+	switch e {
+	case SubagentScopeProject:
+		return true
+	case SubagentScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SubagentStatus.
+const (
+	SubagentStatusActive   SubagentStatus = "active"
+	SubagentStatusDisabled SubagentStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the SubagentStatus enum.
+func (e SubagentStatus) Valid() bool {
+	switch e {
+	case SubagentStatusActive:
+		return true
+	case SubagentStatusDisabled:
 		return true
 	default:
 		return false
@@ -9020,6 +9893,21 @@ func (e TenantMembershipStatus) Valid() bool {
 	}
 }
 
+// Defines values for TenantOtlpExporterProtocol.
+const (
+	Httpjson TenantOtlpExporterProtocol = "http/json"
+)
+
+// Valid indicates whether the value is a known member of the TenantOtlpExporterProtocol enum.
+func (e TenantOtlpExporterProtocol) Valid() bool {
+	switch e {
+	case Httpjson:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantSecurityPolicyBreakGlassApproval.
 const (
 	TenantSecurityPolicyBreakGlassApprovalNotify        TenantSecurityPolicyBreakGlassApproval = "notify"
@@ -9089,6 +9977,24 @@ func (e TenantSecurityPolicyIdeTerminalEnv) Valid() bool {
 	case InheritT3:
 		return true
 	case ProxyOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantSecurityPolicyMcpStdioScanHighAction.
+const (
+	TenantSecurityPolicyMcpStdioScanHighActionBlock TenantSecurityPolicyMcpStdioScanHighAction = "block"
+	TenantSecurityPolicyMcpStdioScanHighActionWarn  TenantSecurityPolicyMcpStdioScanHighAction = "warn"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyMcpStdioScanHighAction enum.
+func (e TenantSecurityPolicyMcpStdioScanHighAction) Valid() bool {
+	switch e {
+	case TenantSecurityPolicyMcpStdioScanHighActionBlock:
+		return true
+	case TenantSecurityPolicyMcpStdioScanHighActionWarn:
 		return true
 	default:
 		return false
@@ -9209,6 +10115,24 @@ func (e TenantSecurityPolicySandboxUpgradeApply) Valid() bool {
 	}
 }
 
+// Defines values for TenantSecurityPolicySkillScanHighAction.
+const (
+	TenantSecurityPolicySkillScanHighActionBlock TenantSecurityPolicySkillScanHighAction = "block"
+	TenantSecurityPolicySkillScanHighActionWarn  TenantSecurityPolicySkillScanHighAction = "warn"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicySkillScanHighAction enum.
+func (e TenantSecurityPolicySkillScanHighAction) Valid() bool {
+	switch e {
+	case TenantSecurityPolicySkillScanHighActionBlock:
+		return true
+	case TenantSecurityPolicySkillScanHighActionWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantUpdateDefaultLocale.
 const (
 	TenantUpdateDefaultLocaleEnUS TenantUpdateDefaultLocale = "en-US"
@@ -9278,6 +10202,24 @@ func (e UpdateGatewayMcpServerRequestStatus) Valid() bool {
 	case UpdateGatewayMcpServerRequestStatusBlocked:
 		return true
 	case UpdateGatewayMcpServerRequestStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateInstructionRequestStatus.
+const (
+	UpdateInstructionRequestStatusActive   UpdateInstructionRequestStatus = "active"
+	UpdateInstructionRequestStatusDisabled UpdateInstructionRequestStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the UpdateInstructionRequestStatus enum.
+func (e UpdateInstructionRequestStatus) Valid() bool {
+	switch e {
+	case UpdateInstructionRequestStatusActive:
+		return true
+	case UpdateInstructionRequestStatusDisabled:
 		return true
 	default:
 		return false
@@ -9420,6 +10362,7 @@ func (e UpdateMemberRequestStatus) Valid() bool {
 const (
 	UpdateModelCatalogEntryRequestProtocolsAnthropic UpdateModelCatalogEntryRequestProtocols = "anthropic"
 	UpdateModelCatalogEntryRequestProtocolsChat      UpdateModelCatalogEntryRequestProtocols = "chat"
+	UpdateModelCatalogEntryRequestProtocolsGemini    UpdateModelCatalogEntryRequestProtocols = "gemini"
 	UpdateModelCatalogEntryRequestProtocolsResponses UpdateModelCatalogEntryRequestProtocols = "responses"
 )
 
@@ -9429,6 +10372,8 @@ func (e UpdateModelCatalogEntryRequestProtocols) Valid() bool {
 	case UpdateModelCatalogEntryRequestProtocolsAnthropic:
 		return true
 	case UpdateModelCatalogEntryRequestProtocolsChat:
+		return true
+	case UpdateModelCatalogEntryRequestProtocolsGemini:
 		return true
 	case UpdateModelCatalogEntryRequestProtocolsResponses:
 		return true
@@ -9457,15 +10402,19 @@ func (e UpdateModelGatewayAccountRequestStatus) Valid() bool {
 
 // Defines values for UpdateModelGatewayProviderRequestAuthHeader.
 const (
-	UpdateModelGatewayProviderRequestAuthHeaderBearer  UpdateModelGatewayProviderRequestAuthHeader = "bearer"
-	UpdateModelGatewayProviderRequestAuthHeaderBoth    UpdateModelGatewayProviderRequestAuthHeader = "both"
-	UpdateModelGatewayProviderRequestAuthHeaderEmpty   UpdateModelGatewayProviderRequestAuthHeader = ""
-	UpdateModelGatewayProviderRequestAuthHeaderXApiKey UpdateModelGatewayProviderRequestAuthHeader = "x-api-key"
+	UpdateModelGatewayProviderRequestAuthHeaderApiKey      UpdateModelGatewayProviderRequestAuthHeader = "api-key"
+	UpdateModelGatewayProviderRequestAuthHeaderBearer      UpdateModelGatewayProviderRequestAuthHeader = "bearer"
+	UpdateModelGatewayProviderRequestAuthHeaderBoth        UpdateModelGatewayProviderRequestAuthHeader = "both"
+	UpdateModelGatewayProviderRequestAuthHeaderEmpty       UpdateModelGatewayProviderRequestAuthHeader = ""
+	UpdateModelGatewayProviderRequestAuthHeaderXApiKey     UpdateModelGatewayProviderRequestAuthHeader = "x-api-key"
+	UpdateModelGatewayProviderRequestAuthHeaderXGoogApiKey UpdateModelGatewayProviderRequestAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestAuthHeader enum.
 func (e UpdateModelGatewayProviderRequestAuthHeader) Valid() bool {
 	switch e {
+	case UpdateModelGatewayProviderRequestAuthHeaderApiKey:
+		return true
 	case UpdateModelGatewayProviderRequestAuthHeaderBearer:
 		return true
 	case UpdateModelGatewayProviderRequestAuthHeaderBoth:
@@ -9473,6 +10422,8 @@ func (e UpdateModelGatewayProviderRequestAuthHeader) Valid() bool {
 	case UpdateModelGatewayProviderRequestAuthHeaderEmpty:
 		return true
 	case UpdateModelGatewayProviderRequestAuthHeaderXApiKey:
+		return true
+	case UpdateModelGatewayProviderRequestAuthHeaderXGoogApiKey:
 		return true
 	default:
 		return false
@@ -9484,6 +10435,7 @@ const (
 	UpdateModelGatewayProviderRequestBaseApiAnthropic UpdateModelGatewayProviderRequestBaseApi = "anthropic"
 	UpdateModelGatewayProviderRequestBaseApiChat      UpdateModelGatewayProviderRequestBaseApi = "chat"
 	UpdateModelGatewayProviderRequestBaseApiEmpty     UpdateModelGatewayProviderRequestBaseApi = ""
+	UpdateModelGatewayProviderRequestBaseApiGemini    UpdateModelGatewayProviderRequestBaseApi = "gemini"
 	UpdateModelGatewayProviderRequestBaseApiResponses UpdateModelGatewayProviderRequestBaseApi = "responses"
 )
 
@@ -9495,6 +10447,8 @@ func (e UpdateModelGatewayProviderRequestBaseApi) Valid() bool {
 	case UpdateModelGatewayProviderRequestBaseApiChat:
 		return true
 	case UpdateModelGatewayProviderRequestBaseApiEmpty:
+		return true
+	case UpdateModelGatewayProviderRequestBaseApiGemini:
 		return true
 	case UpdateModelGatewayProviderRequestBaseApiResponses:
 		return true
@@ -9875,6 +10829,54 @@ func (e UpdateSkillRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateSubagentRequestEffort.
+const (
+	UpdateSubagentRequestEffortEmpty  UpdateSubagentRequestEffort = ""
+	UpdateSubagentRequestEffortHigh   UpdateSubagentRequestEffort = "high"
+	UpdateSubagentRequestEffortLow    UpdateSubagentRequestEffort = "low"
+	UpdateSubagentRequestEffortMax    UpdateSubagentRequestEffort = "max"
+	UpdateSubagentRequestEffortMedium UpdateSubagentRequestEffort = "medium"
+	UpdateSubagentRequestEffortXhigh  UpdateSubagentRequestEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the UpdateSubagentRequestEffort enum.
+func (e UpdateSubagentRequestEffort) Valid() bool {
+	switch e {
+	case UpdateSubagentRequestEffortEmpty:
+		return true
+	case UpdateSubagentRequestEffortHigh:
+		return true
+	case UpdateSubagentRequestEffortLow:
+		return true
+	case UpdateSubagentRequestEffortMax:
+		return true
+	case UpdateSubagentRequestEffortMedium:
+		return true
+	case UpdateSubagentRequestEffortXhigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateSubagentRequestStatus.
+const (
+	UpdateSubagentRequestStatusActive   UpdateSubagentRequestStatus = "active"
+	UpdateSubagentRequestStatusDisabled UpdateSubagentRequestStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the UpdateSubagentRequestStatus enum.
+func (e UpdateSubagentRequestStatus) Valid() bool {
+	switch e {
+	case UpdateSubagentRequestStatusActive:
+		return true
+	case UpdateSubagentRequestStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateTargetRequestMinSandboxLevel.
 const (
 	UpdateTargetRequestMinSandboxLevelGvisor   UpdateTargetRequestMinSandboxLevel = "gvisor"
@@ -9979,6 +10981,7 @@ const (
 	UpdateTenantProviderRequestRouteProtocolOverrideAnthropic UpdateTenantProviderRequestRouteProtocolOverride = "anthropic"
 	UpdateTenantProviderRequestRouteProtocolOverrideChat      UpdateTenantProviderRequestRouteProtocolOverride = "chat"
 	UpdateTenantProviderRequestRouteProtocolOverrideEmpty     UpdateTenantProviderRequestRouteProtocolOverride = ""
+	UpdateTenantProviderRequestRouteProtocolOverrideGemini    UpdateTenantProviderRequestRouteProtocolOverride = "gemini"
 	UpdateTenantProviderRequestRouteProtocolOverrideResponses UpdateTenantProviderRequestRouteProtocolOverride = "responses"
 )
 
@@ -9990,6 +10993,8 @@ func (e UpdateTenantProviderRequestRouteProtocolOverride) Valid() bool {
 	case UpdateTenantProviderRequestRouteProtocolOverrideChat:
 		return true
 	case UpdateTenantProviderRequestRouteProtocolOverrideEmpty:
+		return true
+	case UpdateTenantProviderRequestRouteProtocolOverrideGemini:
 		return true
 	case UpdateTenantProviderRequestRouteProtocolOverrideResponses:
 		return true
@@ -10094,6 +11099,66 @@ func (e AuditResult) Valid() bool {
 	case AuditResultFailure:
 		return true
 	case AuditResultSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmUsageErrorClass.
+const (
+	LlmUsageErrorClassBadRequest          LlmUsageErrorClass = "bad_request"
+	LlmUsageErrorClassClientAborted       LlmUsageErrorClass = "client_aborted"
+	LlmUsageErrorClassDenied              LlmUsageErrorClass = "denied"
+	LlmUsageErrorClassInternal            LlmUsageErrorClass = "internal"
+	LlmUsageErrorClassLoopDetected        LlmUsageErrorClass = "loop_detected"
+	LlmUsageErrorClassNone                LlmUsageErrorClass = "none"
+	LlmUsageErrorClassPluginDisabled      LlmUsageErrorClass = "plugin_disabled"
+	LlmUsageErrorClassUpstreamHttp        LlmUsageErrorClass = "upstream_http"
+	LlmUsageErrorClassUpstreamStream      LlmUsageErrorClass = "upstream_stream"
+	LlmUsageErrorClassUpstreamUnreachable LlmUsageErrorClass = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the LlmUsageErrorClass enum.
+func (e LlmUsageErrorClass) Valid() bool {
+	switch e {
+	case LlmUsageErrorClassBadRequest:
+		return true
+	case LlmUsageErrorClassClientAborted:
+		return true
+	case LlmUsageErrorClassDenied:
+		return true
+	case LlmUsageErrorClassInternal:
+		return true
+	case LlmUsageErrorClassLoopDetected:
+		return true
+	case LlmUsageErrorClassNone:
+		return true
+	case LlmUsageErrorClassPluginDisabled:
+		return true
+	case LlmUsageErrorClassUpstreamHttp:
+		return true
+	case LlmUsageErrorClassUpstreamStream:
+		return true
+	case LlmUsageErrorClassUpstreamUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LlmUsageGranularity.
+const (
+	LlmUsageGranularityDay  LlmUsageGranularity = "day"
+	LlmUsageGranularityHour LlmUsageGranularity = "hour"
+)
+
+// Valid indicates whether the value is a known member of the LlmUsageGranularity enum.
+func (e LlmUsageGranularity) Valid() bool {
+	switch e {
+	case LlmUsageGranularityDay:
+		return true
+	case LlmUsageGranularityHour:
 		return true
 	default:
 		return false
@@ -10532,6 +11597,24 @@ func (e ListMcpServerRequestsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for GetMyLlmUsageParamsGranularity.
+const (
+	GetMyLlmUsageParamsGranularityDay  GetMyLlmUsageParamsGranularity = "day"
+	GetMyLlmUsageParamsGranularityHour GetMyLlmUsageParamsGranularity = "hour"
+)
+
+// Valid indicates whether the value is a known member of the GetMyLlmUsageParamsGranularity enum.
+func (e GetMyLlmUsageParamsGranularity) Valid() bool {
+	switch e {
+	case GetMyLlmUsageParamsGranularityDay:
+		return true
+	case GetMyLlmUsageParamsGranularityHour:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListMyLlmUsageRequestsParamsStatus.
 const (
 	ListMyLlmUsageRequestsParamsStatusAborted   ListMyLlmUsageRequestsParamsStatus = "aborted"
@@ -10550,6 +11633,48 @@ func (e ListMyLlmUsageRequestsParamsStatus) Valid() bool {
 	case ListMyLlmUsageRequestsParamsStatusFailed:
 		return true
 	case ListMyLlmUsageRequestsParamsStatusSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListMyLlmUsageRequestsParamsErrorClass.
+const (
+	ListMyLlmUsageRequestsParamsErrorClassBadRequest          ListMyLlmUsageRequestsParamsErrorClass = "bad_request"
+	ListMyLlmUsageRequestsParamsErrorClassClientAborted       ListMyLlmUsageRequestsParamsErrorClass = "client_aborted"
+	ListMyLlmUsageRequestsParamsErrorClassDenied              ListMyLlmUsageRequestsParamsErrorClass = "denied"
+	ListMyLlmUsageRequestsParamsErrorClassInternal            ListMyLlmUsageRequestsParamsErrorClass = "internal"
+	ListMyLlmUsageRequestsParamsErrorClassLoopDetected        ListMyLlmUsageRequestsParamsErrorClass = "loop_detected"
+	ListMyLlmUsageRequestsParamsErrorClassNone                ListMyLlmUsageRequestsParamsErrorClass = "none"
+	ListMyLlmUsageRequestsParamsErrorClassPluginDisabled      ListMyLlmUsageRequestsParamsErrorClass = "plugin_disabled"
+	ListMyLlmUsageRequestsParamsErrorClassUpstreamHttp        ListMyLlmUsageRequestsParamsErrorClass = "upstream_http"
+	ListMyLlmUsageRequestsParamsErrorClassUpstreamStream      ListMyLlmUsageRequestsParamsErrorClass = "upstream_stream"
+	ListMyLlmUsageRequestsParamsErrorClassUpstreamUnreachable ListMyLlmUsageRequestsParamsErrorClass = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ListMyLlmUsageRequestsParamsErrorClass enum.
+func (e ListMyLlmUsageRequestsParamsErrorClass) Valid() bool {
+	switch e {
+	case ListMyLlmUsageRequestsParamsErrorClassBadRequest:
+		return true
+	case ListMyLlmUsageRequestsParamsErrorClassClientAborted:
+		return true
+	case ListMyLlmUsageRequestsParamsErrorClassDenied:
+		return true
+	case ListMyLlmUsageRequestsParamsErrorClassInternal:
+		return true
+	case ListMyLlmUsageRequestsParamsErrorClassLoopDetected:
+		return true
+	case ListMyLlmUsageRequestsParamsErrorClassNone:
+		return true
+	case ListMyLlmUsageRequestsParamsErrorClassPluginDisabled:
+		return true
+	case ListMyLlmUsageRequestsParamsErrorClassUpstreamHttp:
+		return true
+	case ListMyLlmUsageRequestsParamsErrorClassUpstreamStream:
+		return true
+	case ListMyLlmUsageRequestsParamsErrorClassUpstreamUnreachable:
 		return true
 	default:
 		return false
@@ -10751,6 +11876,24 @@ func (e ListTenantsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for GetLlmUsageOverviewParamsGranularity.
+const (
+	GetLlmUsageOverviewParamsGranularityDay  GetLlmUsageOverviewParamsGranularity = "day"
+	GetLlmUsageOverviewParamsGranularityHour GetLlmUsageOverviewParamsGranularity = "hour"
+)
+
+// Valid indicates whether the value is a known member of the GetLlmUsageOverviewParamsGranularity enum.
+func (e GetLlmUsageOverviewParamsGranularity) Valid() bool {
+	switch e {
+	case GetLlmUsageOverviewParamsGranularityDay:
+		return true
+	case GetLlmUsageOverviewParamsGranularityHour:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetLlmUsageReportParamsGroupBy.
 const (
 	GetLlmUsageReportParamsGroupByDay        GetLlmUsageReportParamsGroupBy = "day"
@@ -10829,6 +11972,48 @@ func (e ListLlmUsageRequestsParamsStatus) Valid() bool {
 	case ListLlmUsageRequestsParamsStatusFailed:
 		return true
 	case ListLlmUsageRequestsParamsStatusSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListLlmUsageRequestsParamsErrorClass.
+const (
+	ListLlmUsageRequestsParamsErrorClassBadRequest          ListLlmUsageRequestsParamsErrorClass = "bad_request"
+	ListLlmUsageRequestsParamsErrorClassClientAborted       ListLlmUsageRequestsParamsErrorClass = "client_aborted"
+	ListLlmUsageRequestsParamsErrorClassDenied              ListLlmUsageRequestsParamsErrorClass = "denied"
+	ListLlmUsageRequestsParamsErrorClassInternal            ListLlmUsageRequestsParamsErrorClass = "internal"
+	ListLlmUsageRequestsParamsErrorClassLoopDetected        ListLlmUsageRequestsParamsErrorClass = "loop_detected"
+	ListLlmUsageRequestsParamsErrorClassNone                ListLlmUsageRequestsParamsErrorClass = "none"
+	ListLlmUsageRequestsParamsErrorClassPluginDisabled      ListLlmUsageRequestsParamsErrorClass = "plugin_disabled"
+	ListLlmUsageRequestsParamsErrorClassUpstreamHttp        ListLlmUsageRequestsParamsErrorClass = "upstream_http"
+	ListLlmUsageRequestsParamsErrorClassUpstreamStream      ListLlmUsageRequestsParamsErrorClass = "upstream_stream"
+	ListLlmUsageRequestsParamsErrorClassUpstreamUnreachable ListLlmUsageRequestsParamsErrorClass = "upstream_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ListLlmUsageRequestsParamsErrorClass enum.
+func (e ListLlmUsageRequestsParamsErrorClass) Valid() bool {
+	switch e {
+	case ListLlmUsageRequestsParamsErrorClassBadRequest:
+		return true
+	case ListLlmUsageRequestsParamsErrorClassClientAborted:
+		return true
+	case ListLlmUsageRequestsParamsErrorClassDenied:
+		return true
+	case ListLlmUsageRequestsParamsErrorClassInternal:
+		return true
+	case ListLlmUsageRequestsParamsErrorClassLoopDetected:
+		return true
+	case ListLlmUsageRequestsParamsErrorClassNone:
+		return true
+	case ListLlmUsageRequestsParamsErrorClassPluginDisabled:
+		return true
+	case ListLlmUsageRequestsParamsErrorClassUpstreamHttp:
+		return true
+	case ListLlmUsageRequestsParamsErrorClassUpstreamStream:
+		return true
+	case ListLlmUsageRequestsParamsErrorClassUpstreamUnreachable:
 		return true
 	default:
 		return false
@@ -10924,6 +12109,15 @@ type AddProjectMemberRequest struct {
 
 // AddProjectMemberRequestRole defines model for AddProjectMemberRequest.Role.
 type AddProjectMemberRequestRole string
+
+// AddProviderPluginAPIKeyRequest defines model for AddProviderPluginAPIKeyRequest.
+type AddProviderPluginAPIKeyRequest struct {
+	AccountLabel *string            `json:"account_label,omitempty"`
+	ApiKey       *string            `json:"api_key,omitempty"`
+	Inputs       *map[string]string `json:"inputs,omitempty"`
+	MethodIndex  *int               `json:"method_index,omitempty"`
+	ProviderId   string             `json:"provider_id"`
+}
 
 // AgentACPSpec ACP 条目的启动与认证约定（只读，由平台预置）。只在 `kind=acp` 时出现。
 type AgentACPSpec struct {
@@ -11165,6 +12359,72 @@ type AgentVersionChannel string
 
 // AgentVersionStatus defines model for AgentVersion.Status.
 type AgentVersionStatus string
+
+// AlertChannel defines model for AlertChannel.
+type AlertChannel struct {
+	ChannelType AlertChannelType `json:"channel_type"`
+	CreatedAt   time.Time        `json:"created_at"`
+	CreatedBy   string           `json:"created_by"`
+	Enabled     bool             `json:"enabled"`
+	Events      []AlertEventType `json:"events"`
+	HasSecret   bool             `json:"has_secret"`
+	HeaderNames []string         `json:"header_names"`
+	Id          string           `json:"id"`
+	Name        string           `json:"name"`
+	Recipients  []string         `json:"recipients"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+	UrlHost     *string          `json:"url_host,omitempty"`
+}
+
+// AlertChannelConfigInput 告警通道连接配置（写入后信封加密保存，读接口不回显明文 URL 路径、密钥或自定义请求头值）
+type AlertChannelConfigInput struct {
+	// ClearSecret 显式清除已配置的签名密钥（仅更新时生效）
+	ClearSecret *bool              `json:"clear_secret,omitempty"`
+	Headers     *map[string]string `json:"headers,omitempty"`
+	Recipients  *[]string          `json:"recipients,omitempty"`
+	Secret      *string            `json:"secret,omitempty"`
+	Url         *string            `json:"url,omitempty"`
+}
+
+// AlertChannelList defines model for AlertChannelList.
+type AlertChannelList struct {
+	Items []AlertChannel `json:"items"`
+}
+
+// AlertChannelTestResult defines model for AlertChannelTestResult.
+type AlertChannelTestResult struct {
+	ErrorClass *string `json:"error_class,omitempty"`
+	LatencyMs  int64   `json:"latency_ms"`
+	Ok         bool    `json:"ok"`
+	StatusCode *int    `json:"status_code,omitempty"`
+}
+
+// AlertChannelType defines model for AlertChannelType.
+type AlertChannelType string
+
+// AlertDelivery defines model for AlertDelivery.
+type AlertDelivery struct {
+	AttemptCount int                 `json:"attempt_count"`
+	ChannelId    string              `json:"channel_id"`
+	CreatedAt    time.Time           `json:"created_at"`
+	DeliveredAt  *time.Time          `json:"delivered_at,omitempty"`
+	ErrorClass   *string             `json:"error_class,omitempty"`
+	EventType    string              `json:"event_type"`
+	Id           string              `json:"id"`
+	Status       AlertDeliveryStatus `json:"status"`
+	StatusCode   int                 `json:"status_code"`
+}
+
+// AlertDeliveryStatus defines model for AlertDelivery.Status.
+type AlertDeliveryStatus string
+
+// AlertDeliveryList defines model for AlertDeliveryList.
+type AlertDeliveryList struct {
+	Items []AlertDelivery `json:"items"`
+}
+
+// AlertEventType defines model for AlertEventType.
+type AlertEventType string
 
 // AllowCapabilityEgressRequest defines model for AllowCapabilityEgressRequest.
 type AllowCapabilityEgressRequest struct {
@@ -11626,6 +12886,17 @@ type CreateAgentVersionRequest struct {
 	Version  string         `json:"version"`
 }
 
+// CreateAlertChannelRequest defines model for CreateAlertChannelRequest.
+type CreateAlertChannelRequest struct {
+	ChannelType AlertChannelType `json:"channel_type"`
+
+	// Config 告警通道连接配置（写入后信封加密保存，读接口不回显明文 URL 路径、密钥或自定义请求头值）
+	Config  AlertChannelConfigInput `json:"config"`
+	Enabled *bool                   `json:"enabled,omitempty"`
+	Events  *[]AlertEventType       `json:"events,omitempty"`
+	Name    string                  `json:"name"`
+}
+
 // CreateApiTokenRequest defines model for CreateApiTokenRequest.
 type CreateApiTokenRequest struct {
 	ExpiresInDays int                           `json:"expires_in_days"`
@@ -11695,6 +12966,7 @@ type CreateDesktopReleaseRequestPlatform string
 type CreateGatewayMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 	Description      *string      `json:"description,omitempty"`
+	DisabledTools    *[]string    `json:"disabled_tools,omitempty"`
 
 	// Mode 下发方式：default 默认启用；optional 可选
 	Mode      *CapabilityMode                    `json:"mode,omitempty"`
@@ -11747,6 +13019,23 @@ type CreateInstanceShareRequest struct {
 	Note              *string `json:"note,omitempty"`
 }
 
+// CreateInstructionRequest defines model for CreateInstructionRequest.
+type CreateInstructionRequest struct {
+	ApplicableAgents *[]AgentKind                  `json:"applicable_agents,omitempty"`
+	Content          string                        `json:"content"`
+	Description      *string                       `json:"description,omitempty"`
+	Mode             *CreateInstructionRequestMode `json:"mode,omitempty"`
+	Name             string                        `json:"name"`
+	ProjectId        *string                       `json:"project_id,omitempty"`
+	Scope            CreateInstructionRequestScope `json:"scope"`
+}
+
+// CreateInstructionRequestMode defines model for CreateInstructionRequest.Mode.
+type CreateInstructionRequestMode string
+
+// CreateInstructionRequestScope defines model for CreateInstructionRequest.Scope.
+type CreateInstructionRequestScope string
+
 // CreateMcpConnectionRequest defines model for CreateMcpConnectionRequest.
 type CreateMcpConnectionRequest struct {
 	// Access MCP 客户端会话的权限（与 T3 的 MCP 授权页相同），默认 `approval-required`
@@ -11764,9 +13053,10 @@ type CreateMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 
 	// DeliveryMode 仅支持省略或显式传 `direct`（直连远程 MCP）；创建经 Gateway 代理的远程 MCP Server 请使用专用端点 `POST /mcp-proxy/servers`（D-126）。
-	DeliveryMode *CreateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
-	Description  *string                             `json:"description,omitempty"`
-	Kind         CreateMcpServerRequestKind          `json:"kind"`
+	DeliveryMode  *CreateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Description   *string                             `json:"description,omitempty"`
+	DisabledTools *[]string                           `json:"disabled_tools,omitempty"`
+	Kind          CreateMcpServerRequestKind          `json:"kind"`
 
 	// Mode 下发方式：default 默认启用；optional 可选
 	Mode      *CapabilityMode             `json:"mode,omitempty"`
@@ -11808,10 +13098,10 @@ type CreateModelCatalogEntryRequestProtocols string
 type CreateModelGatewayAccountRequest struct {
 	AccountLabel string `json:"account_label"`
 
-	// ApiKey 上游 API Key；只写不读
+	// ApiKey 上游凭据（API Key 或云厂商 JSON 凭据）；只写不读
 	ApiKey string `json:"api_key"`
 
-	// AuthKind 本阶段只支持 `api_key`
+	// AuthKind 凭据类型：`api_key`（API Key / Bedrock Bearer Key / Azure Key）或 `service_token`（AWS SigV4 JSON / GCP Vertex Service Account JSON）
 	AuthKind CreateModelGatewayAccountRequestAuthKind `json:"auth_kind"`
 
 	// Limits 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
@@ -11820,7 +13110,7 @@ type CreateModelGatewayAccountRequest struct {
 	Status *CreateModelGatewayAccountRequestStatus `json:"status,omitempty"`
 }
 
-// CreateModelGatewayAccountRequestAuthKind 本阶段只支持 `api_key`
+// CreateModelGatewayAccountRequestAuthKind 凭据类型：`api_key`（API Key / Bedrock Bearer Key / Azure Key）或 `service_token`（AWS SigV4 JSON / GCP Vertex Service Account JSON）
 type CreateModelGatewayAccountRequestAuthKind string
 
 // CreateModelGatewayAccountRequestStatus defines model for CreateModelGatewayAccountRequest.Status.
@@ -11884,6 +13174,9 @@ type CreateModelGatewayProviderRequest struct {
 	// FetchModels 是否允许拉取上游模型列表（默认 true，D-124）
 	FetchModels *bool `json:"fetch_models,omitempty"`
 
+	// GeminiBaseUrl 自有类型的 Google Gemini 独立基址
+	GeminiBaseUrl *string `json:"gemini_base_url,omitempty"`
+
 	// InferenceApiKey 外部连接必填；只写不读
 	InferenceApiKey *string `json:"inference_api_key,omitempty"`
 
@@ -11938,6 +13231,9 @@ type CreateModelGatewayProviderRequest struct {
 	SingleUpstreamAccount *bool                                    `json:"single_upstream_account,omitempty"`
 	Status                *CreateModelGatewayProviderRequestStatus `json:"status,omitempty"`
 	UpstreamBaseUrl       *string                                  `json:"upstream_base_url,omitempty"`
+
+	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+	UpstreamConfig *ModelGatewayUpstreamConfig `json:"upstream_config,omitempty"`
 
 	// UpstreamProvider 自有类型上游分类；提供按协议独立基址（`chat_base_url` / `responses_base_url` / `anthropic_base_url`）时可省略，由服务端自动推断
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
@@ -12093,6 +13389,12 @@ type CreateProviderEnableRequest struct {
 	RequestedMode ProviderRequestMode `json:"requested_mode"`
 }
 
+// CreateProviderFromMagpiePluginRequest defines model for CreateProviderFromMagpiePluginRequest.
+type CreateProviderFromMagpiePluginRequest struct {
+	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	Name              *string   `json:"name,omitempty"`
+}
+
 // CreateRuntimeCliOverrideRequest defines model for CreateRuntimeCliOverrideRequest.
 type CreateRuntimeCliOverrideRequest struct {
 	Driver CreateRuntimeCliOverrideRequestDriver `json:"driver"`
@@ -12208,6 +13510,29 @@ type CreateSkillRequest struct {
 // CreateSkillRequestScope defines model for CreateSkillRequest.Scope.
 type CreateSkillRequestScope string
 
+// CreateSubagentRequest defines model for CreateSubagentRequest.
+type CreateSubagentRequest struct {
+	ApplicableAgents *[]AgentKind                 `json:"applicable_agents,omitempty"`
+	Description      *string                      `json:"description,omitempty"`
+	Effort           *CreateSubagentRequestEffort `json:"effort,omitempty"`
+	Mode             *CreateSubagentRequestMode   `json:"mode,omitempty"`
+	Model            *string                      `json:"model,omitempty"`
+	Name             string                       `json:"name"`
+	ProjectId        *string                      `json:"project_id,omitempty"`
+	Prompt           string                       `json:"prompt"`
+	Scope            CreateSubagentRequestScope   `json:"scope"`
+	Tools            *[]string                    `json:"tools,omitempty"`
+}
+
+// CreateSubagentRequestEffort defines model for CreateSubagentRequest.Effort.
+type CreateSubagentRequestEffort string
+
+// CreateSubagentRequestMode defines model for CreateSubagentRequest.Mode.
+type CreateSubagentRequestMode string
+
+// CreateSubagentRequestScope defines model for CreateSubagentRequest.Scope.
+type CreateSubagentRequestScope string
+
 // CreateTargetRequest defines model for CreateTargetRequest.
 type CreateTargetRequest struct {
 	// AccessMode 省略时为 `agent`。`api`（K8s API 直连）只适用于 `kubernetes`；创建后不能修改，同一个集群只能选择一种方式
@@ -12242,6 +13567,17 @@ type CreateTargetRequestMinSandboxLevel string
 
 // CreateTargetRequestType defines model for CreateTargetRequest.Type.
 type CreateTargetRequestType string
+
+// CreateTenantOtlpExporterRequest defines model for CreateTenantOtlpExporterRequest.
+type CreateTenantOtlpExporterRequest struct {
+	Enabled       *bool              `json:"enabled,omitempty"`
+	Endpoint      string             `json:"endpoint"`
+	ExportMetrics *bool              `json:"export_metrics,omitempty"`
+	ExportTraces  *bool              `json:"export_traces,omitempty"`
+	Headers       *map[string]string `json:"headers,omitempty"`
+	IncludeBodies *bool              `json:"include_bodies,omitempty"`
+	Name          string             `json:"name"`
+}
 
 // CreateTenantRequest defines model for CreateTenantRequest.
 type CreateTenantRequest struct {
@@ -12775,7 +14111,8 @@ type DetectModelGatewayProtocolsRequest struct {
 	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
 	// FetchModels 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125）
-	FetchModels *bool `json:"fetch_models,omitempty"`
+	FetchModels   *bool   `json:"fetch_models,omitempty"`
+	GeminiBaseUrl *string `json:"gemini_base_url,omitempty"`
 
 	// Model 可选：用于探测的模型 ID；留空时优先从 `models` 或上游模型列表中挑选
 	Model *string `json:"model,omitempty"`
@@ -12790,6 +14127,10 @@ type DetectModelGatewayProtocolsRequest struct {
 	// ProviderId 可选：已保存的自有供应商 ID；省略 `api_key` 或对应地址时复用已保存配置
 	ProviderId       *string `json:"provider_id,omitempty"`
 	ResponsesBaseUrl *string `json:"responses_base_url,omitempty"`
+
+	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+	UpstreamConfig   *ModelGatewayUpstreamConfig                         `json:"upstream_config,omitempty"`
+	UpstreamProvider *DetectModelGatewayProtocolsRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
 
 // DetectModelGatewayProtocolsRequestAuthHeader defines model for DetectModelGatewayProtocolsRequest.AuthHeader.
@@ -12797,6 +14138,9 @@ type DetectModelGatewayProtocolsRequestAuthHeader string
 
 // DetectModelGatewayProtocolsRequestBaseApi defines model for DetectModelGatewayProtocolsRequest.BaseApi.
 type DetectModelGatewayProtocolsRequestBaseApi string
+
+// DetectModelGatewayProtocolsRequestUpstreamProvider defines model for DetectModelGatewayProtocolsRequest.UpstreamProvider.
+type DetectModelGatewayProtocolsRequestUpstreamProvider string
 
 // DetectModelGatewayProtocolsResponse defines model for DetectModelGatewayProtocolsResponse.
 type DetectModelGatewayProtocolsResponse struct {
@@ -13068,12 +14412,15 @@ type EvaluateModelGatewayPoliciesRequest struct {
 	CallerKind *ModelGatewayPolicyCallerKind `json:"caller_kind,omitempty"`
 
 	// EvaluatedAt 模拟评估使用的 UTC 时间；省略时取服务端当前 UTC 时间
-	EvaluatedAt  *time.Time                  `json:"evaluated_at,omitempty"`
-	HasImages    *bool                       `json:"has_images,omitempty"`
-	HasTools     *bool                       `json:"has_tools,omitempty"`
-	MessageChars *int                        `json:"message_chars,omitempty"`
-	ModelSlug    *string                     `json:"model_slug,omitempty"`
-	ProjectId    *string                     `json:"project_id,omitempty"`
+	EvaluatedAt  *time.Time `json:"evaluated_at,omitempty"`
+	HasImages    *bool      `json:"has_images,omitempty"`
+	HasTools     *bool      `json:"has_tools,omitempty"`
+	MessageChars *int       `json:"message_chars,omitempty"`
+	ModelSlug    *string    `json:"model_slug,omitempty"`
+	ProjectId    *string    `json:"project_id,omitempty"`
+
+	// PromptText 可选：仅在纯内存中用于干跑测试 D-129 `prompt_regexes` 正则策略的样例提示词（不记录日志、不落库）
+	PromptText   *string                     `json:"prompt_text,omitempty"`
 	Protocol     *ModelGatewayPolicyProtocol `json:"protocol,omitempty"`
 	RequestBytes *int64                      `json:"request_bytes,omitempty"`
 	RouteGroupId *string                     `json:"route_group_id,omitempty"`
@@ -13085,14 +14432,17 @@ type EvaluateModelGatewayPoliciesResponse struct {
 	CapMaxTokens *int `json:"cap_max_tokens,omitempty"`
 
 	// ContentInspectionEnabled 本租户当前是否已开启 `model_gateway_content_routing`（决定结构特征条件是否参与匹配）
-	ContentInspectionEnabled bool                      `json:"content_inspection_enabled"`
-	Denied                   bool                      `json:"denied"`
-	DeniedByPolicyId         *string                   `json:"denied_by_policy_id,omitempty"`
-	DeniedByPolicyName       *string                   `json:"denied_by_policy_name,omitempty"`
-	Matched                  []ModelGatewayPolicyMatch `json:"matched"`
-	PreferProviderIds        *[]string                 `json:"prefer_provider_ids,omitempty"`
-	RequirePiiRedaction      bool                      `json:"require_pii_redaction"`
-	SetReasoningEffort       *ModelGatewayPolicyEffort `json:"set_reasoning_effort,omitempty"`
+	ContentInspectionEnabled bool    `json:"content_inspection_enabled"`
+	Denied                   bool    `json:"denied"`
+	DeniedByPolicyId         *string `json:"denied_by_policy_id,omitempty"`
+	DeniedByPolicyName       *string `json:"denied_by_policy_name,omitempty"`
+
+	// InjectSystemPrompt D-129 策略系统提示词注入动作配置；仅在平台与租户双层开启 `policy_system_prompt` 时允许保存并生效
+	InjectSystemPrompt  *ModelGatewayPolicySystemPrompt `json:"inject_system_prompt,omitempty"`
+	Matched             []ModelGatewayPolicyMatch       `json:"matched"`
+	PreferProviderIds   *[]string                       `json:"prefer_provider_ids,omitempty"`
+	RequirePiiRedaction bool                            `json:"require_pii_redaction"`
+	SetReasoningEffort  *ModelGatewayPolicyEffort       `json:"set_reasoning_effort,omitempty"`
 
 	// SkippedContentPolicies 因租户未开启 `model_gateway_content_routing` 而跳过的结构特征策略条数
 	SkippedContentPolicies int `json:"skipped_content_policies"`
@@ -13118,9 +14468,14 @@ type FetchModelGatewayUpstreamModelsRequest struct {
 	BaseApi          *FetchModelGatewayUpstreamModelsRequestBaseApi    `json:"base_api,omitempty"`
 	BaseUrl          *string                                           `json:"base_url,omitempty"`
 	ChatBaseUrl      *string                                           `json:"chat_base_url,omitempty"`
+	GeminiBaseUrl    *string                                           `json:"gemini_base_url,omitempty"`
 	ModelsUrl        *string                                           `json:"models_url,omitempty"`
 	ProviderId       *string                                           `json:"provider_id,omitempty"`
 	ResponsesBaseUrl *string                                           `json:"responses_base_url,omitempty"`
+
+	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+	UpstreamConfig   *ModelGatewayUpstreamConfig                             `json:"upstream_config,omitempty"`
+	UpstreamProvider *FetchModelGatewayUpstreamModelsRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
 
 // FetchModelGatewayUpstreamModelsRequestAuthHeader defines model for FetchModelGatewayUpstreamModelsRequest.AuthHeader.
@@ -13128,6 +14483,17 @@ type FetchModelGatewayUpstreamModelsRequestAuthHeader string
 
 // FetchModelGatewayUpstreamModelsRequestBaseApi defines model for FetchModelGatewayUpstreamModelsRequest.BaseApi.
 type FetchModelGatewayUpstreamModelsRequestBaseApi string
+
+// FetchModelGatewayUpstreamModelsRequestUpstreamProvider defines model for FetchModelGatewayUpstreamModelsRequest.UpstreamProvider.
+type FetchModelGatewayUpstreamModelsRequestUpstreamProvider string
+
+// FinishProviderPluginOAuthRequest defines model for FinishProviderPluginOAuthRequest.
+type FinishProviderPluginOAuthRequest struct {
+	AccountLabel *string `json:"account_label,omitempty"`
+	Code         *string `json:"code,omitempty"`
+	ProviderId   string  `json:"provider_id"`
+	SessionId    string  `json:"session_id"`
+}
 
 // GatewayProtocol defines model for GatewayProtocol.
 type GatewayProtocol string
@@ -13331,6 +14697,14 @@ type InstallCapabilityMarketplaceResponse struct {
 // InstallCapabilityMarketplaceResponseStatus defines model for InstallCapabilityMarketplaceResponse.Status.
 type InstallCapabilityMarketplaceResponseStatus string
 
+// InstallModelGatewayProviderPluginRequest defines model for InstallModelGatewayProviderPluginRequest.
+type InstallModelGatewayProviderPluginRequest struct {
+	PluginOptions *map[string]bool `json:"plugin_options,omitempty"`
+
+	// Spec npm 包名（如 `@magpie-community/opencode-copilot-auth`）或 `github:owner/repo[#ref]`
+	Spec string `json:"spec"`
+}
+
 // Instance defines model for Instance.
 type Instance struct {
 	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
@@ -13341,7 +14715,10 @@ type Instance struct {
 
 	// CapabilityRestartRequiredAt 运行中实例存在需要重启才能生效或清理旧明文凭据的能力/MCP 变更时的标记时间（重启完成后清除，D-126）
 	CapabilityRestartRequiredAt *time.Time `json:"capability_restart_required_at,omitempty"`
-	CreatedAt                   time.Time  `json:"created_at"`
+
+	// CapabilitySyncRevision 最近一次成功确认的能力同步版本号（单调递增，D-126）
+	CapabilitySyncRevision *int64    `json:"capability_sync_revision,omitempty"`
+	CreatedAt              time.Time `json:"created_at"`
 
 	// CustomImageBuildId 实例使用的自定义镜像构建（按 digest 固定的产物）；使用平台标准镜像时省略
 	CustomImageBuildId *string `json:"custom_image_build_id,omitempty"`
@@ -13394,9 +14771,12 @@ type Instance struct {
 
 	// LastActiveAt 最近一次经 Gateway 访问或被判定为活跃的时间（空闲判定的起点）；从未访问时缺省
 	LastActiveAt *time.Time `json:"last_active_at,omitempty"`
-	Name         string     `json:"name"`
-	NodeId       *string    `json:"node_id,omitempty"`
-	OwnerId      string     `json:"owner_id"`
+
+	// McpGatewayUnsupportedServers 运行在旧版 Runtime 上而被跳过的 Gateway 代理型远程 MCP 名称列表（D-126）；为空时省略
+	McpGatewayUnsupportedServers *[]string `json:"mcp_gateway_unsupported_servers,omitempty"`
+	Name                         string    `json:"name"`
+	NodeId                       *string   `json:"node_id,omitempty"`
+	OwnerId                      string    `json:"owner_id"`
 
 	// PendingImage 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
 	// 自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。
@@ -13813,6 +15193,37 @@ type InstanceStats struct {
 	Total int `json:"total"`
 }
 
+// Instruction defines model for Instruction.
+type Instruction struct {
+	ApplicableAgents []AgentKind       `json:"applicable_agents"`
+	Content          string            `json:"content"`
+	CreatedAt        time.Time         `json:"created_at"`
+	CreatedBy        string            `json:"created_by"`
+	Description      string            `json:"description"`
+	Id               string            `json:"id"`
+	Mode             InstructionMode   `json:"mode"`
+	Name             string            `json:"name"`
+	ProjectId        *string           `json:"project_id,omitempty"`
+	Scope            InstructionScope  `json:"scope"`
+	Status           InstructionStatus `json:"status"`
+	UpdatedAt        time.Time         `json:"updated_at"`
+	Version          int               `json:"version"`
+}
+
+// InstructionMode defines model for Instruction.Mode.
+type InstructionMode string
+
+// InstructionScope defines model for Instruction.Scope.
+type InstructionScope string
+
+// InstructionStatus defines model for Instruction.Status.
+type InstructionStatus string
+
+// InstructionList defines model for InstructionList.
+type InstructionList struct {
+	Items []Instruction `json:"items"`
+}
+
 // Invitation defines model for Invitation.
 type Invitation struct {
 	CreatedAt  time.Time      `json:"created_at"`
@@ -14107,14 +15518,20 @@ type LlmCostTotalCurrency string
 // LlmFailoverUsage 失败切换中被替换的上游尝试（不是最后一次）的用量合计；请求行上的 Token 与费用只是最后一次尝试的。没有被替换的尝试时省略。
 type LlmFailoverUsage struct {
 	// AttemptCount 被替换的尝试数
-	AttemptCount     int64  `json:"attempt_count"`
-	CacheReadTokens  *int64 `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
+	AttemptCount    int64  `json:"attempt_count"`
+	CacheReadTokens *int64 `json:"cache_read_tokens,omitempty"`
+
+	// CacheWrite1hTokens 1 小时 TTL 缓存写入 Token（为 `cache_write_tokens` 的子集，D-133）；为 0 时省略
+	CacheWrite1hTokens *int64 `json:"cache_write_1h_tokens,omitempty"`
+	CacheWriteTokens   *int64 `json:"cache_write_tokens,omitempty"`
 
 	// CostUsd 有估算费用的被替换尝试的内部估算费用合计（USD）；没有时省略
 	CostUsd      *string `json:"cost_usd,omitempty"`
 	InputTokens  *int64  `json:"input_tokens,omitempty"`
 	OutputTokens *int64  `json:"output_tokens,omitempty"`
+
+	// ReasoningTokens 推理 / 思考 Token 合计（D-133）；为 0 时省略
+	ReasoningTokens *int64 `json:"reasoning_tokens,omitempty"`
 
 	// UsageReportedCount 其中报告了用量的尝试数；为 0 时 Token 省略（未知，不是 0）
 	UsageReportedCount int64 `json:"usage_reported_count"`
@@ -14125,29 +15542,52 @@ type LlmFailoverUsage struct {
 
 // LlmRequestAttempt defines model for LlmRequestAttempt.
 type LlmRequestAttempt struct {
-	AccountId          *string                              `json:"account_id,omitempty"`
-	AccountLabel       *string                              `json:"account_label,omitempty"`
-	AttemptId          string                               `json:"attempt_id"`
-	AttemptNo          int32                                `json:"attempt_no"`
-	BackendTraceId     *string                              `json:"backend_trace_id,omitempty"`
+	AccountId          *string `json:"account_id,omitempty"`
+	AccountLabel       *string `json:"account_label,omitempty"`
+	AttemptId          string  `json:"attempt_id"`
+	AttemptNo          int32   `json:"attempt_no"`
+	BackendTraceId     *string `json:"backend_trace_id,omitempty"`
+	CacheReadTokens    *int64  `json:"cache_read_tokens,omitempty"`
+	CacheWrite1hTokens *int64  `json:"cache_write_1h_tokens,omitempty"`
+	CacheWriteTokens   *int64  `json:"cache_write_tokens,omitempty"`
+
+	// ContentRouteConfidence 内容/意图路由的置信度固定枚举（D-133）：规则命中为 `exact_rule`，决策模型为 `high`/`medium`/`low`，决策降级为 `fallback`
+	ContentRouteConfidence *LlmRequestAttemptContentRouteConfidence `json:"content_route_confidence,omitempty"`
+
+	// ContentRouteRuleId 规则意图路由命中的稳定规则 ID（`crr_...` 或配置 ID，D-133）；未命中规则时省略，不含自由文本名称或正文
+	ContentRouteRuleId *string                              `json:"content_route_rule_id,omitempty"`
 	ContentRouteSource *LlmRequestAttemptContentRouteSource `json:"content_route_source,omitempty"`
 	Continuation       bool                                 `json:"continuation"`
-	ErrorClass         *string                              `json:"error_class,omitempty"`
-	FinishedAt         *time.Time                           `json:"finished_at,omitempty"`
-	FirstByteMs        *int64                               `json:"first_byte_ms,omitempty"`
-	LatencyMs          *int64                               `json:"latency_ms,omitempty"`
-	MatchedPolicyIds   []string                             `json:"matched_policy_ids"`
-	ProviderId         string                               `json:"provider_id"`
-	ProviderName       *string                              `json:"provider_name,omitempty"`
-	RequestedModel     string                               `json:"requested_model"`
-	RevisionId         string                               `json:"revision_id"`
-	RouteGroupId       string                               `json:"route_group_id"`
-	RouteGroupName     *string                              `json:"route_group_name,omitempty"`
-	StartedAt          time.Time                            `json:"started_at"`
-	Status             string                               `json:"status"`
-	StatusCode         *int32                               `json:"status_code,omitempty"`
-	Wrote              bool                                 `json:"wrote"`
+
+	// CostUsd 该次尝试的内部估算费用（USD）
+	CostUsd     *string    `json:"cost_usd,omitempty"`
+	ErrorClass  *string    `json:"error_class,omitempty"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	FirstByteMs *int64     `json:"first_byte_ms,omitempty"`
+
+	// InputTokens 该次尝试的输入 Token（仅当记录了用量时返回）
+	InputTokens      *int64   `json:"input_tokens,omitempty"`
+	LatencyMs        *int64   `json:"latency_ms,omitempty"`
+	MatchedPolicyIds []string `json:"matched_policy_ids"`
+
+	// OutputTokens 该次尝试的输出 Token
+	OutputTokens      *int64    `json:"output_tokens,omitempty"`
+	ProviderId        string    `json:"provider_id"`
+	ProviderName      *string   `json:"provider_name,omitempty"`
+	ReasoningTokens   *int64    `json:"reasoning_tokens,omitempty"`
+	RequestedModel    string    `json:"requested_model"`
+	RevisionId        string    `json:"revision_id"`
+	RouteGroupId      string    `json:"route_group_id"`
+	RouteGroupName    *string   `json:"route_group_name,omitempty"`
+	StartedAt         time.Time `json:"started_at"`
+	Status            string    `json:"status"`
+	StatusCode        *int32    `json:"status_code,omitempty"`
+	WebSearchRequests *int64    `json:"web_search_requests,omitempty"`
+	Wrote             bool      `json:"wrote"`
 }
+
+// LlmRequestAttemptContentRouteConfidence 内容/意图路由的置信度固定枚举（D-133）：规则命中为 `exact_rule`，决策模型为 `high`/`medium`/`low`，决策降级为 `fallback`
+type LlmRequestAttemptContentRouteConfidence string
 
 // LlmRequestAttemptContentRouteSource defines model for LlmRequestAttempt.ContentRouteSource.
 type LlmRequestAttemptContentRouteSource string
@@ -14156,6 +15596,27 @@ type LlmRequestAttemptContentRouteSource string
 type LlmRequestAttemptsResponse struct {
 	Items     []LlmRequestAttempt `json:"items"`
 	RequestId string              `json:"request_id"`
+}
+
+// LlmRequestPayload D-129 留存的经密钥清洗并截断的 LLM 请求诊断正文与 PII 脱敏记录。
+type LlmRequestPayload struct {
+	CreatedAt           time.Time             `json:"created_at"`
+	ExpiresAt           time.Time             `json:"expires_at"`
+	PiiRecords          []LlmRequestPiiRecord `json:"pii_records"`
+	RequestBodyPreview  *string               `json:"request_body_preview,omitempty"`
+	RequestId           string                `json:"request_id"`
+	RequestTruncated    bool                  `json:"request_truncated"`
+	ResponseBodyPreview *string               `json:"response_body_preview,omitempty"`
+	ResponseTruncated   bool                  `json:"response_truncated"`
+	UpstreamErrorDetail *string               `json:"upstream_error_detail,omitempty"`
+}
+
+// LlmRequestPiiRecord 单条 PII 脱敏对照元数据（不含 SECRET 类条目，仅返回掩码预览）。
+type LlmRequestPiiRecord struct {
+	Category       string `json:"category"`
+	Count          int    `json:"count"`
+	MaskedOriginal string `json:"masked_original"`
+	Placeholder    string `json:"placeholder"`
 }
 
 // LlmUsageCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
@@ -14177,6 +15638,19 @@ type LlmUsageDay struct {
 	Metrics LlmUsageMetrics `json:"metrics"`
 }
 
+// LlmUsageHour defines model for LlmUsageHour.
+type LlmUsageHour struct {
+	// Cost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
+	Cost *LlmUsageCost `json:"cost,omitempty"`
+
+	// Hour 小时分桶起始时刻（UTC RFC3339）
+	Hour time.Time `json:"hour"`
+
+	// Metrics 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
+	// （归属该尝试的连接），其余的 Token 未知（不是 0）。
+	Metrics LlmUsageMetrics `json:"metrics"`
+}
+
 // LlmUsageMetrics 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
 // （归属该尝试的连接），其余的 Token 未知（不是 0）。
 type LlmUsageMetrics struct {
@@ -14184,14 +15658,20 @@ type LlmUsageMetrics struct {
 
 	// AttemptCount 上游尝试数（模型网关路径，失败切换的每次尝试都计；代换路径不计）。按连接分组时，被替换的尝试计入它所在的连接，
 	// 该连接的请求数不增加。
-	AttemptCount     int64   `json:"attempt_count"`
-	AvgLatencyMs     float64 `json:"avg_latency_ms"`
-	CacheReadTokens  int64   `json:"cache_read_tokens"`
-	CacheWriteTokens int64   `json:"cache_write_tokens"`
-	DeniedCount      int64   `json:"denied_count"`
-	FailedCount      int64   `json:"failed_count"`
-	InputTokens      int64   `json:"input_tokens"`
-	OutputTokens     int64   `json:"output_tokens"`
+	AttemptCount    int64   `json:"attempt_count"`
+	AvgLatencyMs    float64 `json:"avg_latency_ms"`
+	CacheReadTokens int64   `json:"cache_read_tokens"`
+
+	// CacheWrite1hTokens 1 小时 TTL 缓存写入 Token（为 `cache_write_tokens` 的子集，D-133）；为 0 时省略
+	CacheWrite1hTokens *int64 `json:"cache_write_1h_tokens,omitempty"`
+	CacheWriteTokens   int64  `json:"cache_write_tokens"`
+	DeniedCount        int64  `json:"denied_count"`
+	FailedCount        int64  `json:"failed_count"`
+	InputTokens        int64  `json:"input_tokens"`
+	OutputTokens       int64  `json:"output_tokens"`
+
+	// ReasoningTokens 推理 / 思考 Token 合计（D-133）；为 0 时省略
+	ReasoningTokens *int64 `json:"reasoning_tokens,omitempty"`
 
 	// RequestCount 业务请求数（按请求终态计，失败切换不重复计数）
 	RequestCount       int64 `json:"request_count"`
@@ -14206,7 +15686,10 @@ type LlmUsageOverview struct {
 	CostVisible bool               `json:"cost_visible"`
 	Daily       []LlmUsageDay      `json:"daily"`
 	From        openapi_types.Date `json:"from"`
-	To          openapi_types.Date `json:"to"`
+
+	// Hourly 仅在 `granularity=hour` 时返回按小时汇总的时间序列
+	Hourly *[]LlmUsageHour    `json:"hourly,omitempty"`
+	To     openapi_types.Date `json:"to"`
 
 	// TotalCost 内部估算费用（对所有可见范围角色返回，不用于结算）：统一为美元（USD）。
 	TotalCost *LlmUsageCost `json:"total_cost,omitempty"`
@@ -14269,8 +15752,20 @@ type LlmUsageRequest struct {
 	// AttemptCount 上游尝试数（模型网关路径）；代换路径与没有调用上游的请求省略
 	AttemptCount *int64 `json:"attempt_count,omitempty"`
 
+	// BytesIn 请求入站字节数
+	BytesIn *int64 `json:"bytes_in,omitempty"`
+
+	// BytesOut 响应出站字节数
+	BytesOut *int64 `json:"bytes_out,omitempty"`
+
 	// CacheReadTokens 缓存命中（读取）Token
 	CacheReadTokens *int64 `json:"cache_read_tokens,omitempty"`
+
+	// CacheWrite1hTokens 1 小时 TTL 缓存写入 Token（为 `cache_write_tokens` 的子集，D-133）；为 0 或未知时省略
+	CacheWrite1hTokens *int64 `json:"cache_write_1h_tokens,omitempty"`
+
+	// CacheWriteTokens 缓存写入 Token；没有报告用量时省略
+	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
 
 	// ClientProtocol 客户端协议；无法判断时省略
 	ClientProtocol *LlmUsageRequestClientProtocol `json:"client_protocol,omitempty"`
@@ -14294,6 +15789,9 @@ type LlmUsageRequest struct {
 	// MemberLabel 成员（名字 <邮箱>）；成员已移除时为 ID
 	MemberLabel string `json:"member_label"`
 
+	// MessagesBytes 模型网关 `/m/` 请求中对话消息段（`messages` / `input` / `contents`）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+	MessagesBytes *int64 `json:"messages_bytes,omitempty"`
+
 	// OccurredAt 请求结束的时间
 	OccurredAt   time.Time `json:"occurred_at"`
 	OutputTokens *int64    `json:"output_tokens,omitempty"`
@@ -14305,23 +15803,56 @@ type LlmUsageRequest struct {
 	// ProtocolPath 账本的协议路径类别；`model_gateway` 为模型网关路径（`/m/`），其余为代换路径（`/p/`）
 	ProtocolPath LlmUsageRequestProtocolPath `json:"protocol_path"`
 
+	// ProviderId 最终服务的供应商 ID（无路由或未命中时省略）
+	ProviderId *string `json:"provider_id,omitempty"`
+
+	// ProviderLabel 最终服务的供应商名称
+	ProviderLabel *string `json:"provider_label,omitempty"`
+
+	// ReasoningTokens 推理 / 思考 Token（D-133）；为 0 或未知时省略
+	ReasoningTokens *int64 `json:"reasoning_tokens,omitempty"`
+
 	// RequestId 平台为请求分配的 ID
 	RequestId string `json:"request_id"`
 
 	// RequestedModel 请求方选择的模型名（模型网关路径）
 	RequestedModel *string `json:"requested_model,omitempty"`
 
+	// RouteGroupId 路由组 ID（非模型网关路径省略）
+	RouteGroupId *string `json:"route_group_id,omitempty"`
+
+	// RouteGroupLabel 路由组名称
+	RouteGroupLabel *string `json:"route_group_label,omitempty"`
+
 	// ServedModel 上游响应报告的实际模型名
-	ServedModel *string               `json:"served_model,omitempty"`
+	ServedModel *string `json:"served_model,omitempty"`
+
+	// SessionHash 以租户月度派生密钥 HMAC 后的不可逆会话指纹（`sesh_...`，D-133）；无会话头或非模型网关路径时省略，不含明文会话 ID
+	SessionHash *string               `json:"session_hash,omitempty"`
 	Status      LlmUsageRequestStatus `json:"status"`
 
 	// StatusCode 写给实例的 HTTP 状态码
 	StatusCode int32 `json:"status_code"`
 
+	// StopReason 上游终止原因枚举（D-133）；未知时省略
+	StopReason *string `json:"stop_reason,omitempty"`
+
+	// Stream 客户端是否请求流式输出（D-133）；未知时省略
+	Stream *bool `json:"stream,omitempty"`
+
+	// SystemBytes 模型网关 `/m/` 请求中系统提示词（`system` / `instructions` / `systemInstruction` / system 角色消息）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+	SystemBytes *int64 `json:"system_bytes,omitempty"`
+
 	// TokensPerSecond 输出速度 = output_tokens ÷ (latency_ms − first_byte_ms) 秒；没有输出 Token 或首字节耗时时省略
-	TokensPerSecond *float64                   `json:"tokens_per_second,omitempty"`
-	UsageStatus     LlmUsageRequestUsageStatus `json:"usage_status"`
-	UserId          string                     `json:"user_id"`
+	TokensPerSecond *float64 `json:"tokens_per_second,omitempty"`
+
+	// ToolsBytes 模型网关 `/m/` 请求中工具定义（`tools` / `functions`）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+	ToolsBytes  *int64                     `json:"tools_bytes,omitempty"`
+	UsageStatus LlmUsageRequestUsageStatus `json:"usage_status"`
+	UserId      string                     `json:"user_id"`
+
+	// VirtualKeyId 虚拟 Key ID（非虚拟 Key 调用省略）
+	VirtualKeyId *string `json:"virtual_key_id,omitempty"`
 
 	// WebSearchRequests 上游原生服务端网页搜索请求次数（D-076 / D-122）；没有报告或为 0 时省略
 	WebSearchRequests *int64 `json:"web_search_requests,omitempty"`
@@ -14379,6 +15910,24 @@ type MaintenanceWindow struct {
 	Start           string `json:"start"`
 }
 
+// McpBuiltinWebSearch Gateway 内置托管的联网搜索 MCP 配置（仅 `delivery_mode=gateway` 且 `transport=streamable_http` 可用；凭据仅在 Gateway 内存解密）。
+type McpBuiltinWebSearch struct {
+	// BaseUrl 可选自定义搜索基址（`searxng` 必填，须为合法公网 HTTPS 地址）
+	BaseUrl *string `json:"base_url,omitempty"`
+
+	// MaxResults 单次搜索返回的最大结果条数（1–20，默认 5）
+	MaxResults *int `json:"max_results,omitempty"`
+
+	// Provider 搜索后端：`tavily`、`brave`、`exa` 或自建 `searxng`
+	Provider McpBuiltinWebSearchProvider `json:"provider"`
+
+	// SecretId 引用保存搜索 API Key 的密钥 ID（`tavily`、`brave`、`exa` 必填；`searxng` 可选）
+	SecretId *string `json:"secret_id,omitempty"`
+}
+
+// McpBuiltinWebSearchProvider 搜索后端：`tavily`、`brave`、`exa` 或自建 `searxng`
+type McpBuiltinWebSearchProvider string
+
 // McpConnection defines model for McpConnection.
 type McpConnection struct {
 	Access string `json:"access"`
@@ -14392,6 +15941,33 @@ type McpConnection struct {
 	Label       string    `json:"label"`
 	McpUrl      string    `json:"mcp_url"`
 }
+
+// McpOAuthAuthorizeResponse defines model for McpOAuthAuthorizeResponse.
+type McpOAuthAuthorizeResponse struct {
+	AuthorizationUrl string    `json:"authorization_url"`
+	ExpiresAt        time.Time `json:"expires_at"`
+}
+
+// McpOAuthDiscoveryResult defines model for McpOAuthDiscoveryResult.
+type McpOAuthDiscoveryResult struct {
+	AuthorizationUrl *string   `json:"authorization_url,omitempty"`
+	IssuerUrl        *string   `json:"issuer_url,omitempty"`
+	Scopes           *[]string `json:"scopes,omitempty"`
+	TokenUrl         *string   `json:"token_url,omitempty"`
+}
+
+// McpOAuthTokenStatus defines model for McpOAuthTokenStatus.
+type McpOAuthTokenStatus struct {
+	Connected       bool                          `json:"connected"`
+	ExpiresAt       *time.Time                    `json:"expires_at,omitempty"`
+	HasRefreshToken bool                          `json:"has_refresh_token"`
+	Scope           *string                       `json:"scope,omitempty"`
+	TokenScope      McpOAuthTokenStatusTokenScope `json:"token_scope"`
+	UpdatedAt       *time.Time                    `json:"updated_at,omitempty"`
+}
+
+// McpOAuthTokenStatusTokenScope defines model for McpOAuthTokenStatus.TokenScope.
+type McpOAuthTokenStatusTokenScope string
 
 // McpProxyRequest 远程 MCP Gateway 代理请求的单条元数据审计记录（不含任何请求/响应正文、工具参数、提示词、URL 或请求头值）。
 type McpProxyRequest struct {
@@ -14429,13 +16005,36 @@ type McpProxyRequestList struct {
 
 // McpRemote defines model for McpRemote.
 type McpRemote struct {
-	Headers   *[]SecretValueRef  `json:"headers,omitempty"`
+	// BuiltinWebSearch Gateway 内置托管的联网搜索 MCP 配置（仅 `delivery_mode=gateway` 且 `transport=streamable_http` 可用；凭据仅在 Gateway 内存解密）。
+	BuiltinWebSearch *McpBuiltinWebSearch `json:"builtin_web_search,omitempty"`
+	Headers          *[]SecretValueRef    `json:"headers,omitempty"`
+
+	// Oauth Gateway 托管的远程 MCP OAuth 2.0 PKCE 配置（仅 `delivery_mode=gateway` 可用；访问/刷新令牌仅驻留 Gateway 与加密表）。
+	Oauth     *McpRemoteOAuth    `json:"oauth,omitempty"`
 	Transport McpRemoteTransport `json:"transport"`
 	Url       string             `json:"url"`
 }
 
 // McpRemoteTransport defines model for McpRemote.Transport.
 type McpRemoteTransport string
+
+// McpRemoteOAuth Gateway 托管的远程 MCP OAuth 2.0 PKCE 配置（仅 `delivery_mode=gateway` 可用；访问/刷新令牌仅驻留 Gateway 与加密表）。
+type McpRemoteOAuth struct {
+	AuthorizationUrl string `json:"authorization_url"`
+	ClientId         string `json:"client_id"`
+
+	// ClientSecretId 可选：机密客户端的 `client_secret` 密钥 ID（PKCE 公共客户端可留空）
+	ClientSecretId *string   `json:"client_secret_id,omitempty"`
+	IssuerUrl      *string   `json:"issuer_url,omitempty"`
+	Scopes         *[]string `json:"scopes,omitempty"`
+
+	// TokenScope 令牌隔离范围：`shared`（全租户/项目共享管理员授权的令牌）或 `per_user`（按实例所有者隔离）
+	TokenScope *McpRemoteOAuthTokenScope `json:"token_scope,omitempty"`
+	TokenUrl   string                    `json:"token_url"`
+}
+
+// McpRemoteOAuthTokenScope 令牌隔离范围：`shared`（全租户/项目共享管理员授权的令牌）或 `per_user`（按实例所有者隔离）
+type McpRemoteOAuthTokenScope string
 
 // McpServer defines model for McpServer.
 type McpServer struct {
@@ -14448,15 +16047,24 @@ type McpServer struct {
 	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
 	DeliveryMode *McpServerDeliveryMode `json:"delivery_mode,omitempty"`
 	Description  string                 `json:"description"`
-	Id           string                 `json:"id"`
-	Kind         McpServerKind          `json:"kind"`
-	Mode         McpServerMode          `json:"mode"`
-	Name         string                 `json:"name"`
-	ProjectId    *string                `json:"project_id,omitempty"`
-	Remote       *McpRemote             `json:"remote,omitempty"`
-	Scope        McpServerScope         `json:"scope"`
-	Status       McpServerStatus        `json:"status"`
-	Stdio        *McpStdio              `json:"stdio,omitempty"`
+
+	// DisabledTools 按工具名禁用的 MCP 工具列表（D-133）；Gateway 代理层与支持的 Agent 配置文件均会屏蔽这些工具
+	DisabledTools *[]string     `json:"disabled_tools,omitempty"`
+	Id            string        `json:"id"`
+	Kind          McpServerKind `json:"kind"`
+	Mode          McpServerMode `json:"mode"`
+	Name          string        `json:"name"`
+	ProjectId     *string       `json:"project_id,omitempty"`
+	Remote        *McpRemote    `json:"remote,omitempty"`
+
+	// ScanReport `stdio` MCP Server 静态安全扫描报告（仅含规则 ID、风险等级、位置与静态说明，严禁回显参数或环境变量明文）
+	ScanReport *SkillScanReport `json:"scan_report,omitempty"`
+
+	// ScanStatus `stdio` MCP Server 静态安全扫描状态（`pending` / `clean` / `warn` / `high`）；远程 MCP 默认 `clean`
+	ScanStatus *SkillScanStatus `json:"scan_status,omitempty"`
+	Scope      McpServerScope   `json:"scope"`
+	Status     McpServerStatus  `json:"status"`
+	Stdio      *McpStdio        `json:"stdio,omitempty"`
 
 	// UncoveredDomains 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`）
 	UncoveredDomains *[]string `json:"uncovered_domains,omitempty"`
@@ -14484,7 +16092,7 @@ type McpServerList struct {
 	Items []McpServer `json:"items"`
 }
 
-// McpServerTestResult 远程 MCP Server 连通性测试结果（仅包含结果分类、HTTP 状态码与耗时，不含上游正文、地址或凭据）。
+// McpServerTestResult 远程 MCP Server 连通性测试结果（含结果分类、HTTP 状态码、耗时及可选只读 `tools/list` 元数据，不含上游原始错误正文、地址或凭据）。
 type McpServerTestResult struct {
 	CheckedAt time.Time `json:"checked_at"`
 
@@ -14498,8 +16106,14 @@ type McpServerTestResult struct {
 	Ok        bool  `json:"ok"`
 
 	// StatusCode 上游返回的 HTTP 状态码（未收到上游响应时省略）
-	StatusCode *int                         `json:"status_code,omitempty"`
-	Transport  McpServerTestResultTransport `json:"transport"`
+	StatusCode *int `json:"status_code,omitempty"`
+
+	// Tools 可选：连通性测试成功后通过只读 `tools/list` 发现的工具列表（最多 256 项，D-133）
+	Tools *[]McpServerTool `json:"tools,omitempty"`
+
+	// ToolsTruncated 为 true 时表示上游返回的工具数超过 256 上限已截断
+	ToolsTruncated *bool                        `json:"tools_truncated,omitempty"`
+	Transport      McpServerTestResultTransport `json:"transport"`
 }
 
 // McpServerTestResultErrorClass 失败分类，`ok` 为 `true` 时省略：`auth` 凭据被拒绝（401 / 403）、`rate_limited` 限流（429）、`timeout` 超时、
@@ -14509,6 +16123,12 @@ type McpServerTestResultErrorClass string
 
 // McpServerTestResultTransport defines model for McpServerTestResult.Transport.
 type McpServerTestResultTransport string
+
+// McpServerTool 远程 MCP Server 经只读 `tools/list` 发现的单个工具元数据（D-133，仅工具名与截断后的描述，不含敏感参数或正文）。
+type McpServerTool struct {
+	Description *string `json:"description,omitempty"`
+	Name        string  `json:"name"`
+}
 
 // McpStdio defines model for McpStdio.
 type McpStdio struct {
@@ -14900,13 +16520,28 @@ type ModelGatewayBackendUsageWarnings string
 type ModelGatewayCatalogMetadataResponse struct {
 	ContextTokens *int64  `json:"context_tokens,omitempty"`
 	DisplayName   *string `json:"display_name,omitempty"`
-	Found         bool    `json:"found"`
-	ModelId       *string `json:"model_id,omitempty"`
+
+	// Family 模型家族标识
+	Family  *string `json:"family,omitempty"`
+	Found   bool    `json:"found"`
+	ModelId *string `json:"model_id,omitempty"`
+
+	// OutputTokens 最大输出 Token（来自 models.dev 离线元数据）
+	OutputTokens *int64 `json:"output_tokens,omitempty"`
 
 	// Price 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
 	// 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
 	Price      *ModelPrice `json:"price,omitempty"`
 	ProviderId *string     `json:"provider_id,omitempty"`
+
+	// Reasoning 是否支持深度推理
+	Reasoning *bool `json:"reasoning,omitempty"`
+
+	// ToolCall 是否支持工具调用
+	ToolCall *bool `json:"tool_call,omitempty"`
+
+	// Vision 是否支持图像输入
+	Vision *bool `json:"vision,omitempty"`
 }
 
 // ModelGatewayConnectionTestResult 连接测试结果（只有分类与耗时，不含上游正文、地址与凭据）。
@@ -14929,6 +16564,20 @@ type ModelGatewayConnectionTestResult struct {
 // 未通过、`disabled` 连接已停用、`no_credential` 没有可用凭据（自有供应商没有启用的账户）、`no_address` 没有可用的上游地址、
 // `plugin_unavailable` Gateway 没有注册该插件、`internal` Gateway 内部错误。
 type ModelGatewayConnectionTestResultErrorClass string
+
+// ModelGatewayD129Gates 平台级 D-129 模型网关总闸门只读快照（用于租户管理界面展示当前平台允许项）。
+type ModelGatewayD129Gates struct {
+	AllowBodyCapture           bool      `json:"allow_body_capture"`
+	AllowOtlpBodyExport        *bool     `json:"allow_otlp_body_export,omitempty"`
+	AllowPiiAuditRecords       bool      `json:"allow_pii_audit_records"`
+	AllowPolicyRegex           bool      `json:"allow_policy_regex"`
+	AllowPolicySystemPrompt    bool      `json:"allow_policy_system_prompt"`
+	AllowProviderPlugins       bool      `json:"allow_provider_plugins"`
+	AllowUpstreamErrorEcho     bool      `json:"allow_upstream_error_echo"`
+	BodyCaptureMaxBytes        int       `json:"body_capture_max_bytes"`
+	BodyCaptureRetentionDays   int       `json:"body_capture_retention_days"`
+	ProviderPluginAllowedSpecs *[]string `json:"provider_plugin_allowed_specs,omitempty"`
+}
 
 // ModelGatewayDefaultModels 按 Agent 协议指定的默认模型名（model_slug），实例模型列表会将命中的模型置顶为默认模型；空串表示清除覆盖
 type ModelGatewayDefaultModels struct {
@@ -15084,6 +16733,9 @@ type ModelGatewayModelSync struct {
 	// ModelsCheckedAt 最近一次成功读取上游模型列表的时间（`addable` 依据的列表）；从未成功时省略
 	ModelsCheckedAt *time.Time `json:"models_checked_at,omitempty"`
 	NotifyEmail     bool       `json:"notify_email"`
+
+	// ReappearedEntries 此前因上游缺失被自动停用、但现已重新出现在上游模型列表中的目录条目
+	ReappearedEntries *[]ModelGatewaySyncDisabledEntry `json:"reappeared_entries,omitempty"`
 
 	// Result 一次模型同步的结果：`ok` 成功；`gateway_unavailable` Gateway 不可达；其余为读取上游模型列表失败的分类，取值与含义同
 	// `ModelGatewayConnectionTestResult.error_class`。只有类别，不含上游正文。
@@ -15355,6 +17007,9 @@ type ModelGatewayPolicyActions struct {
 	// Deny 派发前以 HTTP 403 `POLICY_DENIED` 拒绝请求，不调用上游
 	Deny *bool `json:"deny,omitempty"`
 
+	// InjectSystemPrompt D-129 策略系统提示词注入动作配置；仅在平台与租户双层开启 `policy_system_prompt` 时允许保存并生效
+	InjectSystemPrompt *ModelGatewayPolicySystemPrompt `json:"inject_system_prompt,omitempty"`
+
 	// PreferProviderIds 优先尝试的连接 ID 列表（严格保留 `RoomySplit` 上下文窗口分区）
 	PreferProviderIds *[]string `json:"prefer_provider_ids,omitempty"`
 
@@ -15383,8 +17038,11 @@ type ModelGatewayPolicyConditions struct {
 	MinMessageChars *int `json:"min_message_chars,omitempty"`
 
 	// ModelSlugs 精确模型名或带单个尾部 `*` 的前缀模式（如 `claude-*`）
-	ModelSlugs     *[]string                     `json:"model_slugs,omitempty"`
-	ProjectIds     *[]string                     `json:"project_ids,omitempty"`
+	ModelSlugs *[]string `json:"model_slugs,omitempty"`
+	ProjectIds *[]string `json:"project_ids,omitempty"`
+
+	// PromptRegexes 受限 Go RE2 正则列表（单条最长 256 字符，对内存请求正文做线性时间匹配）；仅在平台与租户双层开启 D-129 `policy_regex` 时允许保存并生效
+	PromptRegexes  *[]string                     `json:"prompt_regexes,omitempty"`
 	Protocols      *[]ModelGatewayPolicyProtocol `json:"protocols,omitempty"`
 	RequestBytesGt *int64                        `json:"request_bytes_gt,omitempty"`
 	RouteGroupIds  *[]string                     `json:"route_group_ids,omitempty"`
@@ -15421,6 +17079,18 @@ type ModelGatewayPolicyMode string
 // ModelGatewayPolicyProtocol defines model for ModelGatewayPolicyProtocol.
 type ModelGatewayPolicyProtocol string
 
+// ModelGatewayPolicySystemPrompt D-129 策略系统提示词注入动作配置；仅在平台与租户双层开启 `policy_system_prompt` 时允许保存并生效
+type ModelGatewayPolicySystemPrompt struct {
+	// Content 注入的系统提示词文本
+	Content string `json:"content"`
+
+	// Mode 注入模式：`prepend`（前置到现有系统提示词之前）、`append`（追加到末尾）或 `replace`（替换）
+	Mode ModelGatewayPolicySystemPromptMode `json:"mode"`
+}
+
+// ModelGatewayPolicySystemPromptMode 注入模式：`prepend`（前置到现有系统提示词之前）、`append`（追加到末尾）或 `replace`（替换）
+type ModelGatewayPolicySystemPromptMode string
+
 // ModelGatewayPolicyTimeWindowUTC 按 UTC 整点小时表示的时间窗 `[start_hour, end_hour)`；`start_hour > end_hour` 表示跨零点区间
 type ModelGatewayPolicyTimeWindowUTC struct {
 	EndHour   int `json:"end_hour"`
@@ -15429,24 +17099,28 @@ type ModelGatewayPolicyTimeWindowUTC struct {
 
 // ModelGatewayPreset 内置自有供应商或聚合中转站预设模板（D-125）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。
 type ModelGatewayPreset struct {
-	AnthropicBaseUrl  *string                            `json:"anthropic_base_url,omitempty"`
-	AuthHeader        *ModelGatewayPresetAuthHeader      `json:"auth_header,omitempty"`
-	BaseApi           ModelGatewayPresetBaseApi          `json:"base_api"`
-	Category          ModelGatewayPresetCategory         `json:"category"`
-	ChatBaseUrl       *string                            `json:"chat_base_url,omitempty"`
-	FetchModels       bool                               `json:"fetch_models"`
-	Id                string                             `json:"id"`
-	KeysUrl           *string                            `json:"keys_url,omitempty"`
-	ModelsUrl         *string                            `json:"models_url,omitempty"`
-	Name              string                             `json:"name"`
-	Note              *string                            `json:"note,omitempty"`
-	RecommendedModels *[]string                          `json:"recommended_models,omitempty"`
-	RegionLabel       *ModelGatewayPresetRegionLabel     `json:"region_label,omitempty"`
-	Regions           *[]ModelGatewayPresetRegion        `json:"regions,omitempty"`
-	ResponsesBaseUrl  *string                            `json:"responses_base_url,omitempty"`
-	ShortName         *string                            `json:"short_name,omitempty"`
-	UpstreamProvider  ModelGatewayPresetUpstreamProvider `json:"upstream_provider"`
-	WebsiteUrl        *string                            `json:"website_url,omitempty"`
+	AnthropicBaseUrl  *string                        `json:"anthropic_base_url,omitempty"`
+	AuthHeader        *ModelGatewayPresetAuthHeader  `json:"auth_header,omitempty"`
+	BaseApi           ModelGatewayPresetBaseApi      `json:"base_api"`
+	Category          ModelGatewayPresetCategory     `json:"category"`
+	ChatBaseUrl       *string                        `json:"chat_base_url,omitempty"`
+	FetchModels       bool                           `json:"fetch_models"`
+	GeminiBaseUrl     *string                        `json:"gemini_base_url,omitempty"`
+	Id                string                         `json:"id"`
+	KeysUrl           *string                        `json:"keys_url,omitempty"`
+	ModelsUrl         *string                        `json:"models_url,omitempty"`
+	Name              string                         `json:"name"`
+	Note              *string                        `json:"note,omitempty"`
+	RecommendedModels *[]string                      `json:"recommended_models,omitempty"`
+	RegionLabel       *ModelGatewayPresetRegionLabel `json:"region_label,omitempty"`
+	Regions           *[]ModelGatewayPresetRegion    `json:"regions,omitempty"`
+	ResponsesBaseUrl  *string                        `json:"responses_base_url,omitempty"`
+	ShortName         *string                        `json:"short_name,omitempty"`
+
+	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+	UpstreamConfig   *ModelGatewayUpstreamConfig        `json:"upstream_config,omitempty"`
+	UpstreamProvider ModelGatewayPresetUpstreamProvider `json:"upstream_provider"`
+	WebsiteUrl       *string                            `json:"website_url,omitempty"`
 }
 
 // ModelGatewayPresetAuthHeader defines model for ModelGatewayPreset.AuthHeader.
@@ -15475,6 +17149,7 @@ type ModelGatewayPresetRegion struct {
 	AuthHeader        *ModelGatewayPresetRegionAuthHeader `json:"auth_header,omitempty"`
 	ChatBaseUrl       *string                             `json:"chat_base_url,omitempty"`
 	FetchModels       bool                                `json:"fetch_models"`
+	GeminiBaseUrl     *string                             `json:"gemini_base_url,omitempty"`
 	Id                string                              `json:"id"`
 	KeysUrl           *string                             `json:"keys_url,omitempty"`
 	ModelsUrl         *string                             `json:"models_url,omitempty"`
@@ -15495,7 +17170,7 @@ type ModelGatewayProvider struct {
 	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124）
 	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
 
-	// AuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+	// AuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
 	AuthHeader *ModelGatewayProviderAuthHeader `json:"auth_header,omitempty"`
 
 	// AutoDisableMissing 同步时把上游已没有的模型对应的目录条目自动停用（上游重新出现时不自动启用）
@@ -15535,8 +17210,11 @@ type ModelGatewayProvider struct {
 	ExternalScopeRef string `json:"external_scope_ref"`
 
 	// FetchModels 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步）
-	FetchModels *bool  `json:"fetch_models,omitempty"`
-	Id          string `json:"id"`
+	FetchModels *bool `json:"fetch_models,omitempty"`
+
+	// GeminiBaseUrl 自有类型的 Google Gemini 独立基址（版本化路径，如 `https://generativelanguage.googleapis.com/v1beta`）
+	GeminiBaseUrl *string `json:"gemini_base_url,omitempty"`
+	Id            string  `json:"id"`
 
 	// InferenceBaseUrl 外部连接的推理地址
 	InferenceBaseUrl string `json:"inference_base_url"`
@@ -15623,11 +17301,14 @@ type ModelGatewayProvider struct {
 	// UpstreamBaseUrl 自有类型的上游地址；为空表示官方地址
 	UpstreamBaseUrl string `json:"upstream_base_url"`
 
+	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+	UpstreamConfig *ModelGatewayUpstreamConfig `json:"upstream_config,omitempty"`
+
 	// UpstreamProvider 自有类型的上游供应商；外部连接为空
 	UpstreamProvider ModelGatewayProviderUpstreamProvider `json:"upstream_provider"`
 }
 
-// ModelGatewayProviderAuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+// ModelGatewayProviderAuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
 type ModelGatewayProviderAuthHeader string
 
 // ModelGatewayProviderBaseApi 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
@@ -15713,6 +17394,134 @@ type ModelGatewayProviderDeletion struct {
 type ModelGatewayProviderList struct {
 	Items         []ModelGatewayProvider `json:"items"`
 	NextPageToken *string                `json:"next_page_token,omitempty"`
+}
+
+// ModelGatewayProviderPlugin defines model for ModelGatewayProviderPlugin.
+type ModelGatewayProviderPlugin struct {
+	AuthMethods         []ModelGatewayProviderPluginAuthMethod   `json:"auth_methods"`
+	Capabilities        ModelGatewayProviderPluginCapabilities   `json:"capabilities"`
+	DefaultApiUrl       string                                   `json:"default_api_url"`
+	DefaultNpm          string                                   `json:"default_npm"`
+	DiscoveredModels    []ModelGatewayProviderPluginModel        `json:"discovered_models"`
+	DisplayName         string                                   `json:"display_name"`
+	Id                  string                                   `json:"id"`
+	InstalledAt         time.Time                                `json:"installed_at"`
+	LastError           string                                   `json:"last_error"`
+	PackageDigest       string                                   `json:"package_digest"`
+	PackageName         string                                   `json:"package_name"`
+	PluginOptions       map[string]bool                          `json:"plugin_options"`
+	PluginOptionsSchema []ModelGatewayProviderPluginOptionSchema `json:"plugin_options_schema"`
+	ProviderId          string                                   `json:"provider_id"`
+	ResolvedVersion     string                                   `json:"resolved_version"`
+	Spec                string                                   `json:"spec"`
+	Status              ModelGatewayProviderPluginStatus         `json:"status"`
+	SyncedAt            *time.Time                               `json:"synced_at,omitempty"`
+	TenantId            string                                   `json:"tenant_id"`
+	UpdatedAt           time.Time                                `json:"updated_at"`
+	Website             string                                   `json:"website"`
+}
+
+// ModelGatewayProviderPluginStatus defines model for ModelGatewayProviderPlugin.Status.
+type ModelGatewayProviderPluginStatus string
+
+// ModelGatewayProviderPluginAuthMethod defines model for ModelGatewayProviderPluginAuthMethod.
+type ModelGatewayProviderPluginAuthMethod struct {
+	KeyAsked    *bool                                    `json:"key_asked,omitempty"`
+	Keyless     *bool                                    `json:"keyless,omitempty"`
+	Label       string                                   `json:"label"`
+	Labels      *map[string]string                       `json:"labels,omitempty"`
+	Placeholder *string                                  `json:"placeholder,omitempty"`
+	Prompts     *[]ModelGatewayProviderPluginAuthPrompt  `json:"prompts,omitempty"`
+	Type        ModelGatewayProviderPluginAuthMethodType `json:"type"`
+}
+
+// ModelGatewayProviderPluginAuthMethodType defines model for ModelGatewayProviderPluginAuthMethod.Type.
+type ModelGatewayProviderPluginAuthMethodType string
+
+// ModelGatewayProviderPluginAuthPrompt defines model for ModelGatewayProviderPluginAuthPrompt.
+type ModelGatewayProviderPluginAuthPrompt struct {
+	Key         string    `json:"key"`
+	Message     string    `json:"message"`
+	Options     *[]string `json:"options,omitempty"`
+	Placeholder *string   `json:"placeholder,omitempty"`
+	Type        string    `json:"type"`
+}
+
+// ModelGatewayProviderPluginCapabilities defines model for ModelGatewayProviderPluginCapabilities.
+type ModelGatewayProviderPluginCapabilities struct {
+	Checkin        *bool `json:"checkin,omitempty"`
+	MaxAccounts    *int  `json:"max_accounts,omitempty"`
+	MaxConcurrency *int  `json:"max_concurrency,omitempty"`
+	Passthrough    *bool `json:"passthrough,omitempty"`
+	Renews         *bool `json:"renews,omitempty"`
+	Rotating       *bool `json:"rotating,omitempty"`
+	Searches       *bool `json:"searches,omitempty"`
+	Usage          *bool `json:"usage,omitempty"`
+}
+
+// ModelGatewayProviderPluginCatalog defines model for ModelGatewayProviderPluginCatalog.
+type ModelGatewayProviderPluginCatalog struct {
+	D129Effective       bool                                     `json:"d129_effective"`
+	D129PlatformEnabled bool                                     `json:"d129_platform_enabled"`
+	D129TenantEnabled   bool                                     `json:"d129_tenant_enabled"`
+	Items               []ModelGatewayProviderPluginCatalogEntry `json:"items"`
+	RemoteLoaded        bool                                     `json:"remote_loaded"`
+}
+
+// ModelGatewayProviderPluginCatalogEntry defines model for ModelGatewayProviderPluginCatalogEntry.
+type ModelGatewayProviderPluginCatalogEntry struct {
+	// Allowed 当前平台 Magpie 供应商插件白名单是否放行该插件包
+	Allowed     bool    `json:"allowed"`
+	Description string  `json:"description"`
+	Installed   bool    `json:"installed"`
+	Name        string  `json:"name"`
+	Package     string  `json:"package"`
+	PluginId    *string `json:"plugin_id,omitempty"`
+	ProviderId  *string `json:"provider_id,omitempty"`
+	Repo        string  `json:"repo"`
+	Spec        string  `json:"spec"`
+	Stars       *int    `json:"stars,omitempty"`
+	Version     *string `json:"version,omitempty"`
+	Website     *string `json:"website,omitempty"`
+}
+
+// ModelGatewayProviderPluginList defines model for ModelGatewayProviderPluginList.
+type ModelGatewayProviderPluginList struct {
+	D129Effective       bool                         `json:"d129_effective"`
+	D129PlatformEnabled bool                         `json:"d129_platform_enabled"`
+	D129TenantEnabled   bool                         `json:"d129_tenant_enabled"`
+	Items               []ModelGatewayProviderPlugin `json:"items"`
+}
+
+// ModelGatewayProviderPluginModel defines model for ModelGatewayProviderPluginModel.
+type ModelGatewayProviderPluginModel struct {
+	ApiId     *string   `json:"api_id,omitempty"`
+	Context   *int64    `json:"context,omitempty"`
+	Free      *bool     `json:"free,omitempty"`
+	Id        string    `json:"id"`
+	Image     *bool     `json:"image,omitempty"`
+	Input     *int64    `json:"input,omitempty"`
+	Name      *string   `json:"name,omitempty"`
+	Npm       *string   `json:"npm,omitempty"`
+	Output    *int64    `json:"output,omitempty"`
+	Protocols *[]string `json:"protocols,omitempty"`
+	Reasoning *bool     `json:"reasoning,omitempty"`
+	Url       *string   `json:"url,omitempty"`
+	Variants  *[]string `json:"variants,omitempty"`
+}
+
+// ModelGatewayProviderPluginOptionSchema defines model for ModelGatewayProviderPluginOptionSchema.
+type ModelGatewayProviderPluginOptionSchema struct {
+	Confirm       *string            `json:"confirm,omitempty"`
+	Confirms      *map[string]string `json:"confirms,omitempty"`
+	Default       *bool              `json:"default,omitempty"`
+	Description   *string            `json:"description,omitempty"`
+	Descriptions  *map[string]string `json:"descriptions,omitempty"`
+	FiltersModels *bool              `json:"filters_models,omitempty"`
+	Key           string             `json:"key"`
+	Label         string             `json:"label"`
+	Labels        *map[string]string `json:"labels,omitempty"`
+	Placement     *string            `json:"placement,omitempty"`
 }
 
 // ModelGatewayQuotaSignal 一个额度水位（上游响应头名的小写与短值，如 `x-codex-primary-used-percent` = `45`）；只返回格式固定的已知头族
@@ -15889,11 +17698,38 @@ type ModelGatewayRouteGroup struct {
 	Status *string `json:"status,omitempty"`
 }
 
-// ModelGatewaySettings 模型网关的平台设置（D-084）。
+// ModelGatewaySettings 模型网关的平台设置（D-084 / D-129）。
 type ModelGatewaySettings struct {
+	// AllowBodyCapture 平台级 D-129 总闸门：是否允许租户开启请求/响应正文留存预览（默认 false）。
+	AllowBodyCapture *bool `json:"allow_body_capture,omitempty"`
+
+	// AllowOtlpBodyExport 平台级 D-134 独立总闸门：是否允许租户 OTLP 导出器向外附带已脱敏正文预览（默认 false；且须同时开启 allow_body_capture 与租户正文留存）。
+	AllowOtlpBodyExport *bool `json:"allow_otlp_body_export,omitempty"`
+
+	// AllowPiiAuditRecords 平台级 D-129 总闸门：是否允许租户开启 PII 脱敏前后对照记录（默认 false；永不含 SECRET 类）。
+	AllowPiiAuditRecords *bool `json:"allow_pii_audit_records,omitempty"`
+
+	// AllowPolicyRegex 平台级 D-129 总闸门：是否允许租户在策略规则中使用受限 Go RE2 正则条件（默认 false）。
+	AllowPolicyRegex *bool `json:"allow_policy_regex,omitempty"`
+
+	// AllowPolicySystemPrompt 平台级 D-129 总闸门：是否允许租户在策略规则中注入系统提示词（默认 false）。
+	AllowPolicySystemPrompt *bool `json:"allow_policy_system_prompt,omitempty"`
+
+	// AllowProviderPlugins 平台级 D-129 总闸门：是否允许租户安装与执行 Magpie / OpenCode v1 供应商插件（默认 false）。
+	AllowProviderPlugins *bool `json:"allow_provider_plugins,omitempty"`
+
+	// AllowUpstreamErrorEcho 平台级 D-129 总闸门：是否允许租户开启脱敏上游错误详情回显与留存（默认 false）。
+	AllowUpstreamErrorEcho *bool `json:"allow_upstream_error_echo,omitempty"`
+
 	// AuditVirtualKeyRequests 为每个经虚拟 Key 认证成功的推理请求写一条审计 `modelVirtualKeyRequest`（第 152 项，默认 false：成功请求只记账本）。参数只有
 	// 项目与绑定实例，不含令牌、哈希、提示词与正文；开启时审计写不进去的请求以 `503` 结束。审计表会随请求量增长。
 	AuditVirtualKeyRequests bool `json:"audit_virtual_key_requests"`
+
+	// BodyCaptureMaxBytes 平台级单侧（请求/响应各自）正文留存截断上限（字节，1024–65536，默认 16384）。
+	BodyCaptureMaxBytes *int `json:"body_capture_max_bytes,omitempty"`
+
+	// BodyCaptureRetentionDays 平台级请求正文留存保留天数（1–30 天，默认 7 天）。
+	BodyCaptureRetentionDays *int `json:"body_capture_retention_days,omitempty"`
 
 	// EffortRounding 推理强度的默认取舍方向（第 155 项）：上游模型家族不接受客户端的取值、两个最近的取值距离相同时，`up`（默认）取较高的，`down`
 	// 取较低的。连接可以用 `effort_rounding` 覆盖。
@@ -15905,6 +17741,9 @@ type ModelGatewaySettings struct {
 	// PersonalTokensManageModelKeys 个人 API Token 能否签发、轮换与吊销模型 API Key（第 150 项，默认 false：只能以登录会话或服务账号 Key 操作，避免长期的个人
 	// Token 派生模型凭据）。
 	PersonalTokensManageModelKeys bool `json:"personal_tokens_manage_model_keys"`
+
+	// ProviderPluginAllowedSpecs 平台级允许安装的 Magpie 供应商插件 spec 白名单（D-134，默认空列表即拒绝全部；支持精确包名/版本、@scope/*、github:owner/* 或显式 "*"）。
+	ProviderPluginAllowedSpecs *[]string `json:"provider_plugin_allowed_specs,omitempty"`
 }
 
 // ModelGatewaySettingsEffortRounding 推理强度的默认取舍方向（第 155 项）：上游模型家族不接受客户端的取值、两个最近的取值距离相同时，`up`（默认）取较高的，`down`
@@ -15913,10 +17752,20 @@ type ModelGatewaySettingsEffortRounding string
 
 // ModelGatewaySettingsUpdate defines model for ModelGatewaySettingsUpdate.
 type ModelGatewaySettingsUpdate struct {
+	AllowBodyCapture               *bool                                     `json:"allow_body_capture,omitempty"`
+	AllowOtlpBodyExport            *bool                                     `json:"allow_otlp_body_export,omitempty"`
+	AllowPiiAuditRecords           *bool                                     `json:"allow_pii_audit_records,omitempty"`
+	AllowPolicyRegex               *bool                                     `json:"allow_policy_regex,omitempty"`
+	AllowPolicySystemPrompt        *bool                                     `json:"allow_policy_system_prompt,omitempty"`
+	AllowProviderPlugins           *bool                                     `json:"allow_provider_plugins,omitempty"`
+	AllowUpstreamErrorEcho         *bool                                     `json:"allow_upstream_error_echo,omitempty"`
 	AuditVirtualKeyRequests        *bool                                     `json:"audit_virtual_key_requests,omitempty"`
+	BodyCaptureMaxBytes            *int                                      `json:"body_capture_max_bytes,omitempty"`
+	BodyCaptureRetentionDays       *int                                      `json:"body_capture_retention_days,omitempty"`
 	EffortRounding                 *ModelGatewaySettingsUpdateEffortRounding `json:"effort_rounding,omitempty"`
 	NewTenantAllowModelVirtualKeys *bool                                     `json:"new_tenant_allow_model_virtual_keys,omitempty"`
 	PersonalTokensManageModelKeys  *bool                                     `json:"personal_tokens_manage_model_keys,omitempty"`
+	ProviderPluginAllowedSpecs     *[]string                                 `json:"provider_plugin_allowed_specs,omitempty"`
 }
 
 // ModelGatewaySettingsUpdateEffortRounding defines model for ModelGatewaySettingsUpdate.EffortRounding.
@@ -15998,6 +17847,63 @@ type ModelGatewayTenantPluginUnavailableReason string
 type ModelGatewayTenantPluginList struct {
 	Items []ModelGatewayTenantPlugin `json:"items"`
 }
+
+// ModelGatewayUpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+type ModelGatewayUpstreamConfig struct {
+	// AwsApiMode AWS Bedrock 调用模式：默认自动按协议分派（Anthropic 走 InvokeModel，Chat 走 Converse）；`invoke_model` 强制原生模型调用，`converse` 走 Bedrock Converse/ConverseStream，`mantle` 走 Bedrock Mantle OpenAI/Anthropic 端点
+	AwsApiMode *ModelGatewayUpstreamConfigAwsApiMode `json:"aws_api_mode,omitempty"`
+
+	// AwsAuthMode AWS Bedrock 认证方式：`sigv4`（默认，凭据为 JSON `{access_key_id, secret_access_key, session_token?}`）或 `bearer`（Bedrock API Key）
+	AwsAuthMode *ModelGatewayUpstreamConfigAwsAuthMode `json:"aws_auth_mode,omitempty"`
+
+	// AwsRegion AWS Bedrock 区域，如 `us-east-1`、`us-west-2`
+	AwsRegion *string `json:"aws_region,omitempty"`
+
+	// AzureApiVersion Azure OpenAI API 版本，如 `2025-04-01-preview`
+	AzureApiVersion *string `json:"azure_api_version,omitempty"`
+
+	// AzureDeployment 可选：Azure OpenAI 默认部署名；留空时使用目录条目的 `backend_model`
+	AzureDeployment *string `json:"azure_deployment,omitempty"`
+
+	// GcpAuthMode GCP Vertex AI 认证方式：`service_account`（默认，Service Account JSON 换 OAuth Token）或 `api_key`（Vertex Express Mode / `x-goog-api-key`）
+	GcpAuthMode *ModelGatewayUpstreamConfigGcpAuthMode `json:"gcp_auth_mode,omitempty"`
+
+	// GcpLocation GCP Vertex AI 区域，如 `us-central1`、`us-east5`、`us`、`eu`、`global`
+	GcpLocation *string `json:"gcp_location,omitempty"`
+
+	// GcpProjectId GCP Vertex AI 项目 ID（Express Mode 仅用 API Key 调用 Google Gemini 时可留空）
+	GcpProjectId *string `json:"gcp_project_id,omitempty"`
+
+	// GcpPublisher GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google`（原生 Gemini generateContent）或 `openai`（OpenAI 兼容端点）
+	GcpPublisher *ModelGatewayUpstreamConfigGcpPublisher `json:"gcp_publisher,omitempty"`
+
+	// PluginId Magpie 插件供应商绑定的已安装插件 ID（`mpp_…`），仅 `upstream_provider=magpie_plugin` 时使用
+	PluginId *string `json:"plugin_id,omitempty"`
+
+	// PluginNpm OpenCode 插件声明的 AI SDK 协议提示（如 `@ai-sdk/openai-compatible`、`@ai-sdk/anthropic`）
+	PluginNpm *string `json:"plugin_npm,omitempty"`
+
+	// PluginOptions 可选：按供应商覆盖插件声明的布尔选项开关
+	PluginOptions *map[string]bool `json:"plugin_options,omitempty"`
+
+	// PluginProviderId OpenCode 插件声明的 provider ID（如 `github-copilot`、`cursor`）
+	PluginProviderId *string `json:"plugin_provider_id,omitempty"`
+
+	// PluginSpec Magpie 插件安装标识快照（npm 包或 `github:owner/repo`）
+	PluginSpec *string `json:"plugin_spec,omitempty"`
+}
+
+// ModelGatewayUpstreamConfigAwsApiMode AWS Bedrock 调用模式：默认自动按协议分派（Anthropic 走 InvokeModel，Chat 走 Converse）；`invoke_model` 强制原生模型调用，`converse` 走 Bedrock Converse/ConverseStream，`mantle` 走 Bedrock Mantle OpenAI/Anthropic 端点
+type ModelGatewayUpstreamConfigAwsApiMode string
+
+// ModelGatewayUpstreamConfigAwsAuthMode AWS Bedrock 认证方式：`sigv4`（默认，凭据为 JSON `{access_key_id, secret_access_key, session_token?}`）或 `bearer`（Bedrock API Key）
+type ModelGatewayUpstreamConfigAwsAuthMode string
+
+// ModelGatewayUpstreamConfigGcpAuthMode GCP Vertex AI 认证方式：`service_account`（默认，Service Account JSON 换 OAuth Token）或 `api_key`（Vertex Express Mode / `x-goog-api-key`）
+type ModelGatewayUpstreamConfigGcpAuthMode string
+
+// ModelGatewayUpstreamConfigGcpPublisher GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google`（原生 Gemini generateContent）或 `openai`（OpenAI 兼容端点）
+type ModelGatewayUpstreamConfigGcpPublisher string
 
 // ModelGatewayUpstreamModel defines model for ModelGatewayUpstreamModel.
 type ModelGatewayUpstreamModel struct {
@@ -16124,6 +18030,9 @@ type ModelKeyModel struct {
 	Name     *string               `json:"name,omitempty"`
 	Protocol ModelKeyModelProtocol `json:"protocol"`
 
+	// RouteGroupId 对应的路由组 ID（用于创建虚拟 Key 时按路由组限定范围）
+	RouteGroupId *string `json:"route_group_id,omitempty"`
+
 	// Slug 请求中使用的模型名（路由组的对外模型名）
 	Slug string `json:"slug"`
 }
@@ -16139,8 +18048,11 @@ type ModelKeyModelList struct {
 // ModelPrice 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
 // 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
 type ModelPrice struct {
-	CacheReadPerMtok  *string `json:"cache_read_per_mtok,omitempty"`
-	CacheWritePerMtok *string `json:"cache_write_per_mtok,omitempty"`
+	CacheReadPerMtok *string `json:"cache_read_per_mtok,omitempty"`
+
+	// CacheWrite1hPerMtok 可选：Anthropic 1 小时持久缓存写入单价；省略时 1h 写入量回退按 `cache_write_per_mtok` 计费
+	CacheWrite1hPerMtok *string `json:"cache_write_1h_per_mtok,omitempty"`
+	CacheWritePerMtok   *string `json:"cache_write_per_mtok,omitempty"`
 
 	// Currency 估算费用统一使用美元；省略时为 `USD`
 	Currency      *ModelPriceCurrency `json:"currency,omitempty"`
@@ -16280,8 +18192,11 @@ type ModelRouteContentRouting struct {
 
 // ModelRouteContentRule 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
 type ModelRouteContentRule struct {
-	HasImages         *bool                                 `json:"has_images,omitempty"`
-	HasTools          *bool                                 `json:"has_tools,omitempty"`
+	HasImages *bool `json:"has_images,omitempty"`
+	HasTools  *bool `json:"has_tools,omitempty"`
+
+	// Id 可选的稳定规则 ID；省略时在规范化保存时自动生成确定性短 ID（`crr_...`）用于 D-133 尝试账本元数据引用
+	Id                *string                               `json:"id,omitempty"`
 	Keywords          *[]string                             `json:"keywords,omitempty"`
 	MaxMessageChars   *int                                  `json:"max_message_chars,omitempty"`
 	MinMessageChars   *int                                  `json:"min_message_chars,omitempty"`
@@ -17298,13 +19213,17 @@ type PoolGrantList struct {
 
 // ProbeSkillCandidate defines model for ProbeSkillCandidate.
 type ProbeSkillCandidate struct {
-	Conflict         *bool   `json:"conflict,omitempty"`
-	Description      string  `json:"description"`
-	FrontmatterError *string `json:"frontmatter_error,omitempty"`
-	InstalledId      *string `json:"installed_id,omitempty"`
-	Name             string  `json:"name"`
-	Path             string  `json:"path"`
-	SuggestedName    string  `json:"suggested_name"`
+	Conflict         *bool            `json:"conflict,omitempty"`
+	Description      string           `json:"description"`
+	FrontmatterError *string          `json:"frontmatter_error,omitempty"`
+	InstalledId      *string          `json:"installed_id,omitempty"`
+	Name             string           `json:"name"`
+	Path             string           `json:"path"`
+	ScanReport       *SkillScanReport `json:"scan_report,omitempty"`
+
+	// ScanStatus Skill 包静态安全扫描结论（pending 未扫描、clean 无风险、warn 中低风险、high 高危/致命风险）
+	ScanStatus    *SkillScanStatus `json:"scan_status,omitempty"`
+	SuggestedName string           `json:"suggested_name"`
 }
 
 // ProbeSkillSourceMeta defines model for ProbeSkillSourceMeta.
@@ -18897,11 +20816,14 @@ type SimulateEffectiveOutcome struct {
 	Allowed                  bool    `json:"allowed"`
 	CapMaxTokens             *int    `json:"cap_max_tokens,omitempty"`
 	EffectiveReasoningEffort *string `json:"effective_reasoning_effort,omitempty"`
-	PiiMaskingEffective      bool    `json:"pii_masking_effective"`
-	SelectedBackendModel     *string `json:"selected_backend_model,omitempty"`
-	SelectedProtocol         *string `json:"selected_protocol,omitempty"`
-	SelectedProviderId       *string `json:"selected_provider_id,omitempty"`
-	SelectedProviderName     *string `json:"selected_provider_name,omitempty"`
+
+	// InjectSystemPrompt D-129 策略系统提示词注入动作配置；仅在平台与租户双层开启 `policy_system_prompt` 时允许保存并生效
+	InjectSystemPrompt   *ModelGatewayPolicySystemPrompt `json:"inject_system_prompt,omitempty"`
+	PiiMaskingEffective  bool                            `json:"pii_masking_effective"`
+	SelectedBackendModel *string                         `json:"selected_backend_model,omitempty"`
+	SelectedProtocol     *string                         `json:"selected_protocol,omitempty"`
+	SelectedProviderId   *string                         `json:"selected_provider_id,omitempty"`
+	SelectedProviderName *string                         `json:"selected_provider_name,omitempty"`
 }
 
 // SimulateModelGatewayRoutingRequest defines model for SimulateModelGatewayRoutingRequest.
@@ -18912,14 +20834,17 @@ type SimulateModelGatewayRoutingRequest struct {
 	HasTools    *bool                         `json:"has_tools,omitempty"`
 
 	// MatchedKeywords 仅用于模拟内容意图规则关键词命中的合成标签列表（不接受真实提示词正文）
-	MatchedKeywords *[]string                  `json:"matched_keywords,omitempty"`
-	MessageChars    *int                       `json:"message_chars,omitempty"`
-	ModelSlug       string                     `json:"model_slug"`
-	ProjectId       *string                    `json:"project_id,omitempty"`
-	Protocol        ModelGatewayPolicyProtocol `json:"protocol"`
-	RequestBytes    *int64                     `json:"request_bytes,omitempty"`
-	RouteGroupId    *string                    `json:"route_group_id,omitempty"`
-	Stream          *bool                      `json:"stream,omitempty"`
+	MatchedKeywords *[]string `json:"matched_keywords,omitempty"`
+	MessageChars    *int      `json:"message_chars,omitempty"`
+	ModelSlug       string    `json:"model_slug"`
+	ProjectId       *string   `json:"project_id,omitempty"`
+
+	// PromptText 可选：仅在纯内存中用于干跑测试 D-129 `prompt_regexes` 正则策略的样例提示词（不记录日志、不落库）
+	PromptText   *string                    `json:"prompt_text,omitempty"`
+	Protocol     ModelGatewayPolicyProtocol `json:"protocol"`
+	RequestBytes *int64                     `json:"request_bytes,omitempty"`
+	RouteGroupId *string                    `json:"route_group_id,omitempty"`
+	Stream       *bool                      `json:"stream,omitempty"`
 }
 
 // SimulateModelGatewayRoutingResponse defines model for SimulateModelGatewayRoutingResponse.
@@ -18964,12 +20889,18 @@ type Skill struct {
 	Id             string `json:"id"`
 
 	// Mode 本层（或查询的项目中）生效的下发方式
-	Mode      SkillMode   `json:"mode"`
-	Name      string      `json:"name"`
-	ProjectId *string     `json:"project_id,omitempty"`
-	Scope     SkillScope  `json:"scope"`
-	Status    SkillStatus `json:"status"`
-	UpdatedAt time.Time   `json:"updated_at"`
+	Mode      SkillMode `json:"mode"`
+	Name      string    `json:"name"`
+	ProjectId *string   `json:"project_id,omitempty"`
+
+	// ScanFindingsCount 当前版本静态安全扫描发现的问题数
+	ScanFindingsCount *int `json:"scan_findings_count,omitempty"`
+
+	// ScanStatus Skill 包静态安全扫描结论（pending 未扫描、clean 无风险、warn 中低风险、high 高危/致命风险）
+	ScanStatus *SkillScanStatus `json:"scan_status,omitempty"`
+	Scope      SkillScope       `json:"scope"`
+	Status     SkillStatus      `json:"status"`
+	UpdatedAt  time.Time        `json:"updated_at"`
 }
 
 // SkillMode 本层（或查询的项目中）生效的下发方式
@@ -18986,16 +20917,48 @@ type SkillList struct {
 	Items []Skill `json:"items"`
 }
 
+// SkillScanFinding 单条静态扫描风险发现（仅含规则、路径、行号与固定说明，绝不回显密钥明文）
+type SkillScanFinding struct {
+	Category SkillScanFindingCategory `json:"category"`
+	Line     *int                     `json:"line,omitempty"`
+	Message  string                   `json:"message"`
+	Path     string                   `json:"path"`
+	RuleId   string                   `json:"rule_id"`
+	Severity SkillScanFindingSeverity `json:"severity"`
+}
+
+// SkillScanFindingCategory defines model for SkillScanFinding.Category.
+type SkillScanFindingCategory string
+
+// SkillScanFindingSeverity defines model for SkillScanFinding.Severity.
+type SkillScanFindingSeverity string
+
+// SkillScanReport defines model for SkillScanReport.
+type SkillScanReport struct {
+	Findings []SkillScanFinding `json:"findings"`
+	Score    int                `json:"score"`
+
+	// Status Skill 包静态安全扫描结论（pending 未扫描、clean 无风险、warn 中低风险、high 高危/致命风险）
+	Status SkillScanStatus `json:"status"`
+}
+
+// SkillScanStatus Skill 包静态安全扫描结论（pending 未扫描、clean 无风险、warn 中低风险、high 高危/致命风险）
+type SkillScanStatus string
+
 // SkillVersion defines model for SkillVersion.
 type SkillVersion struct {
-	CreatedAt time.Time     `json:"created_at"`
-	CreatedBy string        `json:"created_by"`
-	GitCommit string        `json:"git_commit"`
-	Id        string        `json:"id"`
-	Sha256    string        `json:"sha256"`
-	SizeBytes int64         `json:"size_bytes"`
-	Source    PackageSource `json:"source"`
-	Version   int           `json:"version"`
+	CreatedAt  time.Time        `json:"created_at"`
+	CreatedBy  string           `json:"created_by"`
+	GitCommit  string           `json:"git_commit"`
+	Id         string           `json:"id"`
+	ScanReport *SkillScanReport `json:"scan_report,omitempty"`
+
+	// ScanStatus Skill 包静态安全扫描结论（pending 未扫描、clean 无风险、warn 中低风险、high 高危/致命风险）
+	ScanStatus *SkillScanStatus `json:"scan_status,omitempty"`
+	Sha256     string           `json:"sha256"`
+	SizeBytes  int64            `json:"size_bytes"`
+	Source     PackageSource    `json:"source"`
+	Version    int              `json:"version"`
 }
 
 // SkillVersionList defines model for SkillVersionList.
@@ -19052,6 +21015,63 @@ type SnapshotType string
 type SnapshotList struct {
 	Items         []Snapshot `json:"items"`
 	NextPageToken *string    `json:"next_page_token,omitempty"`
+}
+
+// StartProviderPluginOAuthRequest defines model for StartProviderPluginOAuthRequest.
+type StartProviderPluginOAuthRequest struct {
+	Inputs      *map[string]string `json:"inputs,omitempty"`
+	MethodIndex *int               `json:"method_index,omitempty"`
+}
+
+// StartProviderPluginOAuthResponse defines model for StartProviderPluginOAuthResponse.
+type StartProviderPluginOAuthResponse struct {
+	DeviceCode   *string                                `json:"device_code,omitempty"`
+	Instructions string                                 `json:"instructions"`
+	Method       StartProviderPluginOAuthResponseMethod `json:"method"`
+	SessionId    string                                 `json:"session_id"`
+	Url          string                                 `json:"url"`
+}
+
+// StartProviderPluginOAuthResponseMethod defines model for StartProviderPluginOAuthResponse.Method.
+type StartProviderPluginOAuthResponseMethod string
+
+// Subagent defines model for Subagent.
+type Subagent struct {
+	ApplicableAgents []AgentKind `json:"applicable_agents"`
+	CreatedAt        time.Time   `json:"created_at"`
+	CreatedBy        string      `json:"created_by"`
+	Description      string      `json:"description"`
+
+	// Effort 可选推理强度（写入 Claude Code `effort` 与 Codex `model_reasoning_effort`）
+	Effort    *SubagentEffort `json:"effort,omitempty"`
+	Id        string          `json:"id"`
+	Mode      SubagentMode    `json:"mode"`
+	Model     string          `json:"model"`
+	Name      string          `json:"name"`
+	ProjectId *string         `json:"project_id,omitempty"`
+	Prompt    string          `json:"prompt"`
+	Scope     SubagentScope   `json:"scope"`
+	Status    SubagentStatus  `json:"status"`
+	Tools     []string        `json:"tools"`
+	UpdatedAt time.Time       `json:"updated_at"`
+	Version   int             `json:"version"`
+}
+
+// SubagentEffort 可选推理强度（写入 Claude Code `effort` 与 Codex `model_reasoning_effort`）
+type SubagentEffort string
+
+// SubagentMode defines model for Subagent.Mode.
+type SubagentMode string
+
+// SubagentScope defines model for Subagent.Scope.
+type SubagentScope string
+
+// SubagentStatus defines model for Subagent.Status.
+type SubagentStatus string
+
+// SubagentList defines model for SubagentList.
+type SubagentList struct {
+	Items []Subagent `json:"items"`
 }
 
 // SyncBackendCostsRequest defines model for SyncBackendCostsRequest.
@@ -19482,6 +21502,40 @@ type TenantMembershipRole string
 // TenantMembershipStatus 租户状态
 type TenantMembershipStatus string
 
+// TenantOtlpExporter defines model for TenantOtlpExporter.
+type TenantOtlpExporter struct {
+	CreatedAt     time.Time `json:"created_at"`
+	CreatedBy     string    `json:"created_by"`
+	Enabled       bool      `json:"enabled"`
+	Endpoint      string    `json:"endpoint"`
+	ExportMetrics bool      `json:"export_metrics"`
+	ExportTraces  bool      `json:"export_traces"`
+	HeaderNames   []string  `json:"header_names"`
+	Id            string    `json:"id"`
+
+	// IncludeBodies 仅在平台与租户 D-129 BodyCapture 均开启时才附带已脱敏正文预览；默认关闭
+	IncludeBodies bool                       `json:"include_bodies"`
+	Name          string                     `json:"name"`
+	Protocol      TenantOtlpExporterProtocol `json:"protocol"`
+	UpdatedAt     time.Time                  `json:"updated_at"`
+}
+
+// TenantOtlpExporterProtocol defines model for TenantOtlpExporter.Protocol.
+type TenantOtlpExporterProtocol string
+
+// TenantOtlpExporterList defines model for TenantOtlpExporterList.
+type TenantOtlpExporterList struct {
+	Items []TenantOtlpExporter `json:"items"`
+}
+
+// TenantOtlpExporterTestResult defines model for TenantOtlpExporterTestResult.
+type TenantOtlpExporterTestResult struct {
+	ErrorClass *string `json:"error_class,omitempty"`
+	LatencyMs  int64   `json:"latency_ms"`
+	Ok         bool    `json:"ok"`
+	StatusCode *int    `json:"status_code,omitempty"`
+}
+
 // TenantProvider defines model for TenantProvider.
 type TenantProvider struct {
 	// AcpKey 仅当 driver=acpRegistry 时非空（如 qwen-code）
@@ -19586,8 +21640,12 @@ type TenantSecurityPolicy struct {
 	// 列表为这些路由组的模型名，实例内只有占位凭据），没有可用路由组时不下发模型并写 `instance.warning`（`code=no_model_route`）。
 	// 部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到单连接模型供应商，也不会解密其 Key。显式设为 false 时退回
 	// 单连接模型供应商（兼容模式）。运行中的实例重启后生效。
-	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
-	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
+	InstanceModelGateway *bool `json:"instance_model_gateway,omitempty"`
+
+	// McpStdioScanHighAction `stdio` MCP Server 静态安全扫描检出 high 风险时的独立租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
+	// `block` 阻断高危 `stdio` MCP 的创建与配置更新，并在实例能力同步时自动跳过已有高危 `stdio` MCP。省略时保持当前值。
+	McpStdioScanHighAction *TenantSecurityPolicyMcpStdioScanHighAction `json:"mcp_stdio_scan_high_action,omitempty"`
+	MinSandboxLevel        TenantSecurityPolicyMinSandboxLevel         `json:"min_sandbox_level"`
 
 	// ModelGatewayAutoGroupMinProviders 自动编组所需的最少供应商数（1–20，默认 2；设为 1 时单供应商模型也可自动建组发布）。省略时保持当前值。
 	ModelGatewayAutoGroupMinProviders *int `json:"model_gateway_auto_group_min_providers,omitempty"`
@@ -19609,6 +21667,10 @@ type TenantSecurityPolicy struct {
 	// ModelGatewayAutoGroups 是否启用自动路由组（对齐 Magpie Auto-Groups，默认 false）。开启后在保存策略及后续供应商/模型目录变更时按同名模型跨供应商自动编组并发布，手工创建的路由组永远优先且不被覆盖；关闭仅暂停后续自动调和（且 `:reconcile-auto` 返回 `INVALID_STATE`），不会停用已发布路由组。省略时保持当前值。
 	ModelGatewayAutoGroups *bool `json:"model_gateway_auto_groups,omitempty"`
 
+	// ModelGatewayBodyCapture 租户级 D-129 请求/响应正文留存开关（默认 false）。仅当平台总闸门 `allow_body_capture` 同时开启时可启用或生效；
+	// 开启后模型网关在严格清洗凭据并按上限截断后异步写入 `llm_request_payloads` 表，供管理员在请求详情页审计查看。省略时保持当前值。
+	ModelGatewayBodyCapture *bool `json:"model_gateway_body_capture,omitempty"`
+
 	// ModelGatewayContentRouting 模型网关内容路由与决策模型开关（D-122，默认 false）。开启后，已发布路由组中配置的规则意图路由（按工具/图片/消息长度/关键词选择成员与推理强度）
 	// 与可选的自有连接决策模型（仅允许本租户已授权给该项目的原生连接，排除第三方外部服务，决策调用独立记账，不持久化回合判定）生效。
 	// 启用按回合内容路由的路由组与 D-085 有状态 continuation 互斥。省略时保持当前值；下一个请求即生效。
@@ -19622,6 +21684,10 @@ type TenantSecurityPolicy struct {
 	// 请求错误分类记为 `loop_detected`。检测只保留滑动窗口内的哈希计数，不保存、不回显、不记录任何回复正文。省略时保持当前值；下一个请求即生效。
 	ModelGatewayLoopGuard *bool `json:"model_gateway_loop_guard,omitempty"`
 
+	// ModelGatewayPiiAuditRecords 租户级 D-129 PII 脱敏对照记录开关（默认 false）。仅当平台总闸门 `allow_pii_audit_records` 同时开启时可启用或生效；
+	// 开启且请求触发 PII 脱敏时，记录脱敏类别、占位符与脱敏后掩码预览（永不记录 SECRET 类条目或明文凭据）。省略时保持当前值。
+	ModelGatewayPiiAuditRecords *bool `json:"model_gateway_pii_audit_records,omitempty"`
+
 	// ModelGatewayPiiConfig 租户级纯内存 PII 脱敏细粒度配置（零正则；自定义词与白名单词均为字面精确匹配）
 	ModelGatewayPiiConfig *ModelGatewayPiiConfig `json:"model_gateway_pii_config,omitempty"`
 
@@ -19630,6 +21696,18 @@ type TenantSecurityPolicy struct {
 	// 生成稳定占位符（保持缓存前缀、跳过历史 thinking/reasoning 块），并在流式与非流式回复返回客户端时无损回填；
 	// 原文与脱敏计数均不落盘、不进日志与账本。与 D-085 有状态 continuation（`previous_response_id`）互斥。省略时保持当前值；下一个请求即生效。
 	ModelGatewayPiiMasking *bool `json:"model_gateway_pii_masking,omitempty"`
+
+	// ModelGatewayPolicyRegex 租户级 D-129 策略正则条件开关（默认 false）。仅当平台总闸门 `allow_policy_regex` 同时开启时可启用或生效；
+	// 允许模型网关策略规则使用受限 Go RE2 `prompt_regexes` 条件。省略时保持当前值。
+	ModelGatewayPolicyRegex *bool `json:"model_gateway_policy_regex,omitempty"`
+
+	// ModelGatewayPolicySystemPrompt 租户级 D-129 策略系统提示词注入开关（默认 false）。仅当平台总闸门 `allow_policy_system_prompt` 同时开启时可启用或生效；
+	// 允许模型网关策略规则配置 `inject_system_prompt` 动作。省略时保持当前值。
+	ModelGatewayPolicySystemPrompt *bool `json:"model_gateway_policy_system_prompt,omitempty"`
+
+	// ModelGatewayProviderPlugins 租户级 D-129 Magpie / OpenCode v1 供应商插件开关（默认 false）。仅当平台总闸门 `allow_provider_plugins` 同时开启时可启用或生效；
+	// 开启后允许租户安装与执行社区供应商插件接入模型供应商（凭据经信封加密存库，严禁明文落盘）。省略时保持当前值。
+	ModelGatewayProviderPlugins *bool `json:"model_gateway_provider_plugins,omitempty"`
 
 	// ModelGatewayRestartChanges 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
 	// Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
@@ -19652,6 +21730,10 @@ type TenantSecurityPolicy struct {
 	// 出站规则。省略时保持当前值；实例重启后生效。
 	ModelGatewayUnroutedKeys *TenantSecurityPolicyModelGatewayUnroutedKeys `json:"model_gateway_unrouted_keys,omitempty"`
 
+	// ModelGatewayUpstreamErrorEcho 租户级 D-129 上游错误详情回显与留存开关（默认 false）。仅当平台总闸门 `allow_upstream_error_echo` 同时开启时可启用或生效；
+	// 开启后模型网关返回并留存经密钥清洗的截断上游错误摘要，便于排查 4xx/5xx 问题。省略时保持当前值。
+	ModelGatewayUpstreamErrorEcho *bool `json:"model_gateway_upstream_error_echo,omitempty"`
+
 	// ModelVirtualKeyIssuers 谁能签发与轮换模型 API Key（虚拟 Key）：`all_members`（默认）项目的任何成员都能在该项目中签发；`project_admins` 只有项目管理员
 	// 与租户管理员可以（服务账号不受限制）。项目可以用 `model_key_issuers` 覆盖。已签发的 Key 不受影响；吊销不受限制。省略时保持当前值。
 	ModelVirtualKeyIssuers *TenantSecurityPolicyModelVirtualKeyIssuers `json:"model_virtual_key_issuers,omitempty"`
@@ -19670,6 +21752,9 @@ type TenantSecurityPolicy struct {
 	// PersonalLoginDrivers 本租户允许在沙箱内执行个人订阅登录的驱动白名单（默认空数组），须为平台允许列表的子集且不含 `acpRegistry`。
 	// 仅命中的驱动会联动放行凭据清理、CLI 包装脚本登录命令、T3 登录引导与官方出站预设；其余驱动保持 R8 基线。省略时保持当前值。
 	PersonalLoginDrivers *[]ProviderDriverKind `json:"personal_login_drivers,omitempty"`
+
+	// PlatformModelGatewayD129 只读：当前平台总闸门的 D-129 放开状态与上限，供租户管理界面提示可用性。写入时忽略。
+	PlatformModelGatewayD129 *ModelGatewayD129Gates `json:"platform_model_gateway_d129,omitempty"`
 
 	// RebuildSnapshotFallback 原为 `failed` 的 OpenSandbox 沙箱重建、重建前快照做不出来时（待确认第 30 项，D-079）：`auto_restore_latest`（默认）自动
 	// 从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（`rebuild_from_earlier_snapshot`）；`require_confirmation` 时操作
@@ -19694,6 +21779,10 @@ type TenantSecurityPolicy struct {
 	// 不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。
 	// 节点型目标（Docker / K8s / SSH）不受影响（启动时就换镜像）。省略时保持当前值。
 	SandboxUpgradeApply *TenantSecurityPolicySandboxUpgradeApply `json:"sandbox_upgrade_apply,omitempty"`
+
+	// SkillScanHighAction Skill 安全扫描发现 high 风险时的租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
+	// `block` 严格阻断高危 Skill 的创建/导入/新版本上传，并在实例能力同步时自动跳过已有高危 Skill。省略时保持当前值。
+	SkillScanHighAction *TenantSecurityPolicySkillScanHighAction `json:"skill_scan_high_action,omitempty"`
 
 	// TargetsRequireProjectMembership 只对至少属于一个项目的成员显示机器与节点（第 198 项），默认 false：可见范围为"全租户"的机器对租户内所有成员可见，
 	// 包括还没加入任何项目的成员。开启后不属于任何项目的成员 `listTargets` 返回空列表，`getTarget` 与 `listTargetNodes`
@@ -19722,6 +21811,10 @@ type TenantSecurityPolicyIdeExtensionMarketplace string
 // 终端里能直接使用平台模型，但这些变量多一个进程可见）。省略时保持当前值。在下一次打开 IDE 时生效（设置变化时正在运行的
 // code-server 会重启）；Runtime 不支持时打开 IDE 返回 `INVALID_STATE`（`details.reason=runtime_upgrade_required`）。
 type TenantSecurityPolicyIdeTerminalEnv string
+
+// TenantSecurityPolicyMcpStdioScanHighAction `stdio` MCP Server 静态安全扫描检出 high 风险时的独立租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
+// `block` 阻断高危 `stdio` MCP 的创建与配置更新，并在实例能力同步时自动跳过已有高危 `stdio` MCP。省略时保持当前值。
+type TenantSecurityPolicyMcpStdioScanHighAction string
 
 // TenantSecurityPolicyMinSandboxLevel defines model for TenantSecurityPolicy.MinSandboxLevel.
 type TenantSecurityPolicyMinSandboxLevel string
@@ -19761,6 +21854,10 @@ type TenantSecurityPolicyRebuildSnapshotFallback string
 // 不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。
 // 节点型目标（Docker / K8s / SSH）不受影响（启动时就换镜像）。省略时保持当前值。
 type TenantSecurityPolicySandboxUpgradeApply string
+
+// TenantSecurityPolicySkillScanHighAction Skill 安全扫描发现 high 风险时的租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
+// `block` 严格阻断高危 Skill 的创建/导入/新版本上传，并在实例能力同步时自动跳过已有高危 Skill。省略时保持当前值。
+type TenantSecurityPolicySkillScanHighAction string
 
 // TenantStatusChange defines model for TenantStatusChange.
 type TenantStatusChange struct {
@@ -19841,6 +21938,15 @@ type UpdateAgentRequest struct {
 	EnabledByDefault *bool `json:"enabled_by_default,omitempty"`
 }
 
+// UpdateAlertChannelRequest defines model for UpdateAlertChannelRequest.
+type UpdateAlertChannelRequest struct {
+	// Config 告警通道连接配置（写入后信封加密保存，读接口不回显明文 URL 路径、密钥或自定义请求头值）
+	Config  *AlertChannelConfigInput `json:"config,omitempty"`
+	Enabled *bool                    `json:"enabled,omitempty"`
+	Events  *[]AlertEventType        `json:"events,omitempty"`
+	Name    *string                  `json:"name,omitempty"`
+}
+
 // UpdateCustomImageRequest defines model for UpdateCustomImageRequest.
 type UpdateCustomImageRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
@@ -19857,6 +21963,7 @@ type UpdateCustomImageRequest struct {
 type UpdateGatewayMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 	Description      *string      `json:"description,omitempty"`
+	DisabledTools    *[]string    `json:"disabled_tools,omitempty"`
 
 	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
 	ExpectedConfigVersion *int32                               `json:"expected_config_version,omitempty"`
@@ -19872,13 +21979,26 @@ type UpdateInstanceRequest struct {
 	Name string `json:"name"`
 }
 
+// UpdateInstructionRequest defines model for UpdateInstructionRequest.
+type UpdateInstructionRequest struct {
+	ApplicableAgents *[]AgentKind                    `json:"applicable_agents,omitempty"`
+	Content          *string                         `json:"content,omitempty"`
+	Description      *string                         `json:"description,omitempty"`
+	Name             *string                         `json:"name,omitempty"`
+	Status           *UpdateInstructionRequestStatus `json:"status,omitempty"`
+}
+
+// UpdateInstructionRequestStatus defines model for UpdateInstructionRequest.Status.
+type UpdateInstructionRequestStatus string
+
 // UpdateMcpServerConfigRequest defines model for UpdateMcpServerConfigRequest.
 type UpdateMcpServerConfigRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 
 	// DeliveryMode 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。升级为 `gateway` 请使用 `PATCH /mcp-proxy/servers/{mcp_server}`（D-126）。
-	DeliveryMode *UpdateMcpServerConfigRequestDeliveryMode `json:"delivery_mode,omitempty"`
-	Description  *string                                   `json:"description,omitempty"`
+	DeliveryMode  *UpdateMcpServerConfigRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Description   *string                                   `json:"description,omitempty"`
+	DisabledTools *[]string                                 `json:"disabled_tools,omitempty"`
 
 	// ExpectedConfigVersion 必填乐观锁版本号：必须在事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。
 	ExpectedConfigVersion int32                               `json:"expected_config_version"`
@@ -19898,8 +22018,9 @@ type UpdateMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 
 	// DeliveryMode 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。创建或升级为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
-	DeliveryMode *UpdateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
-	Description  *string                             `json:"description,omitempty"`
+	DeliveryMode  *UpdateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Description   *string                             `json:"description,omitempty"`
+	DisabledTools *[]string                           `json:"disabled_tools,omitempty"`
 
 	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
 	ExpectedConfigVersion *int32                        `json:"expected_config_version,omitempty"`
@@ -19959,7 +22080,7 @@ type UpdateModelCatalogEntryRequestProtocols string
 type UpdateModelGatewayAccountRequest struct {
 	AccountLabel *string `json:"account_label,omitempty"`
 
-	// ApiKey 轮换上游 API Key
+	// ApiKey 轮换上游凭据（API Key 或云厂商 JSON 凭据）
 	ApiKey *string `json:"api_key,omitempty"`
 
 	// Limits 提供时整体替换调度限制；其中省略的字段恢复为平台默认值（`{}` 表示全部使用默认值）
@@ -19984,6 +22105,12 @@ type UpdateModelGatewayPolicyRequest struct {
 	Mode     *ModelGatewayPolicyMode `json:"mode,omitempty"`
 	Name     *string                 `json:"name,omitempty"`
 	Priority *int                    `json:"priority,omitempty"`
+}
+
+// UpdateModelGatewayProviderPluginRequest defines model for UpdateModelGatewayProviderPluginRequest.
+type UpdateModelGatewayProviderPluginRequest struct {
+	Enabled       *bool            `json:"enabled,omitempty"`
+	PluginOptions *map[string]bool `json:"plugin_options,omitempty"`
 }
 
 // UpdateModelGatewayProviderRequest defines model for UpdateModelGatewayProviderRequest.
@@ -20024,7 +22151,10 @@ type UpdateModelGatewayProviderRequest struct {
 	ExternalScopeRef *string                                          `json:"external_scope_ref,omitempty"`
 
 	// FetchModels 是否允许拉取与同步上游模型列表（D-124）
-	FetchModels      *bool   `json:"fetch_models,omitempty"`
+	FetchModels *bool `json:"fetch_models,omitempty"`
+
+	// GeminiBaseUrl 自有类型的 Google Gemini 独立基址（设为空串清除）
+	GeminiBaseUrl    *string `json:"gemini_base_url,omitempty"`
 	InferenceApiKey  *string `json:"inference_api_key,omitempty"`
 	InferenceBaseUrl *string `json:"inference_base_url,omitempty"`
 	ManagementApiKey *string `json:"management_api_key,omitempty"`
@@ -20072,6 +22202,9 @@ type UpdateModelGatewayProviderRequest struct {
 	SingleUpstreamAccount *bool                                    `json:"single_upstream_account,omitempty"`
 	Status                *UpdateModelGatewayProviderRequestStatus `json:"status,omitempty"`
 	UpstreamBaseUrl       *string                                  `json:"upstream_base_url,omitempty"`
+
+	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+	UpstreamConfig *ModelGatewayUpstreamConfig `json:"upstream_config,omitempty"`
 }
 
 // UpdateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124）
@@ -20175,6 +22308,25 @@ type UpdateModelRouteGroupRequestPiiMaskingOverride string
 
 // UpdateModelRouteGroupRequestStatus defines model for UpdateModelRouteGroupRequest.Status.
 type UpdateModelRouteGroupRequestStatus string
+
+// UpdateModelVirtualKeyRequest 省略字段保持不变；`instance_id` 传空串、`route_group_ids`/`model_patterns` 传空数组、预算或并发传 0 表示清除限制。
+type UpdateModelVirtualKeyRequest struct {
+	// BudgetTokensDaily 每日 Token 上限；0 表示清除上限
+	BudgetTokensDaily *int64 `json:"budget_tokens_daily,omitempty"`
+
+	// BudgetUsdDaily 每日 USD 预算上限；0 表示清除上限
+	BudgetUsdDaily *float64 `json:"budget_usd_daily,omitempty"`
+
+	// BudgetUsdMonthly 每月 USD 预算上限；0 表示清除上限
+	BudgetUsdMonthly *float64 `json:"budget_usd_monthly,omitempty"`
+	InstanceId       *string  `json:"instance_id,omitempty"`
+
+	// MaxConcurrency 单 Gateway 副本最大在途并发数；0 表示清除上限
+	MaxConcurrency *int32    `json:"max_concurrency,omitempty"`
+	ModelPatterns  *[]string `json:"model_patterns,omitempty"`
+	Name           *string   `json:"name,omitempty"`
+	RouteGroupIds  *[]string `json:"route_group_ids,omitempty"`
+}
 
 // UpdatePlatformProviderPolicyRequest 支持局部更新；省略的字段保持当前值。
 type UpdatePlatformProviderPolicyRequest struct {
@@ -20301,6 +22453,24 @@ type UpdateSkillRequest struct {
 // UpdateSkillRequestStatus defines model for UpdateSkillRequest.Status.
 type UpdateSkillRequestStatus string
 
+// UpdateSubagentRequest defines model for UpdateSubagentRequest.
+type UpdateSubagentRequest struct {
+	ApplicableAgents *[]AgentKind                 `json:"applicable_agents,omitempty"`
+	Description      *string                      `json:"description,omitempty"`
+	Effort           *UpdateSubagentRequestEffort `json:"effort,omitempty"`
+	Model            *string                      `json:"model,omitempty"`
+	Name             *string                      `json:"name,omitempty"`
+	Prompt           *string                      `json:"prompt,omitempty"`
+	Status           *UpdateSubagentRequestStatus `json:"status,omitempty"`
+	Tools            *[]string                    `json:"tools,omitempty"`
+}
+
+// UpdateSubagentRequestEffort defines model for UpdateSubagentRequest.Effort.
+type UpdateSubagentRequestEffort string
+
+// UpdateSubagentRequestStatus defines model for UpdateSubagentRequest.Status.
+type UpdateSubagentRequestStatus string
+
 // UpdateTargetRequest defines model for UpdateTargetRequest.
 type UpdateTargetRequest struct {
 	// AcknowledgeEgressLosses 改为 `egress_mode=platform` 时必须为 true：租户管理员确认翻译损失（`getTargetEgressTranslation`），以及该目标上不再有拦截记录与
@@ -20379,6 +22549,17 @@ type UpdateTenantAgentRequest struct {
 
 // UpdateTenantAgentRequestChannel 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
 type UpdateTenantAgentRequestChannel string
+
+// UpdateTenantOtlpExporterRequest defines model for UpdateTenantOtlpExporterRequest.
+type UpdateTenantOtlpExporterRequest struct {
+	Enabled       *bool              `json:"enabled,omitempty"`
+	Endpoint      *string            `json:"endpoint,omitempty"`
+	ExportMetrics *bool              `json:"export_metrics,omitempty"`
+	ExportTraces  *bool              `json:"export_traces,omitempty"`
+	Headers       *map[string]string `json:"headers,omitempty"`
+	IncludeBodies *bool              `json:"include_bodies,omitempty"`
+	Name          *string            `json:"name,omitempty"`
+}
 
 // UpdateTenantProviderRequest 省略的字段不修改；空字符串可清除 route_protocol_override 或 default_model。
 type UpdateTenantProviderRequest struct {
@@ -20521,8 +22702,14 @@ type IdempotencyKey = string
 // InstancePath defines model for InstancePath.
 type InstancePath = string
 
+// LlmUsageErrorClass defines model for LlmUsageErrorClass.
+type LlmUsageErrorClass string
+
 // LlmUsageFrom defines model for LlmUsageFrom.
 type LlmUsageFrom = openapi_types.Date
+
+// LlmUsageGranularity defines model for LlmUsageGranularity.
+type LlmUsageGranularity string
 
 // LlmUsageGroupBy `provider` 为模型网关连接或单连接模型供应商；`model` 为请求的模型名；`day` 按 `tz` 划分日期
 type LlmUsageGroupBy string
@@ -20536,14 +22723,29 @@ type LlmUsageModel = string
 // LlmUsageProject defines model for LlmUsageProject.
 type LlmUsageProject = string
 
+// LlmUsageProvider defines model for LlmUsageProvider.
+type LlmUsageProvider = string
+
+// LlmUsageRetriedOnly defines model for LlmUsageRetriedOnly.
+type LlmUsageRetriedOnly = bool
+
+// LlmUsageRouteGroup defines model for LlmUsageRouteGroup.
+type LlmUsageRouteGroup = string
+
 // LlmUsageStatus defines model for LlmUsageStatus.
 type LlmUsageStatus string
+
+// LlmUsageStatusCode defines model for LlmUsageStatusCode.
+type LlmUsageStatusCode = int32
 
 // LlmUsageTo defines model for LlmUsageTo.
 type LlmUsageTo = openapi_types.Date
 
 // LlmUsageTz defines model for LlmUsageTz.
 type LlmUsageTz = string
+
+// LlmUsageVirtualKey defines model for LlmUsageVirtualKey.
+type LlmUsageVirtualKey = string
 
 // ModelGatewayPluginPath defines model for ModelGatewayPluginPath.
 type ModelGatewayPluginPath = string
@@ -20728,6 +22930,63 @@ type VerifyAgentVersionParams struct {
 type UploadAgentArtifactParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ListAlertChannelsParams defines parameters for ListAlertChannels.
+type ListAlertChannelsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateAlertChannelParams defines parameters for CreateAlertChannel.
+type CreateAlertChannelParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteAlertChannelParams defines parameters for DeleteAlertChannel.
+type DeleteAlertChannelParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetAlertChannelParams defines parameters for GetAlertChannel.
+type GetAlertChannelParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateAlertChannelParams defines parameters for UpdateAlertChannel.
+type UpdateAlertChannelParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// TestAlertChannelParams defines parameters for TestAlertChannel.
+type TestAlertChannelParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListAlertDeliveriesParams defines parameters for ListAlertDeliveries.
+type ListAlertDeliveriesParams struct {
+	ChannelId *string `form:"channel_id,omitempty" json:"channel_id,omitempty"`
+	Limit     *int    `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListAuditLogsParams defines parameters for ListAuditLogs.
@@ -21669,6 +23928,47 @@ type GetInstanceSnapshotParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListInstructionsParams defines parameters for ListInstructions.
+type ListInstructionsParams struct {
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateInstructionParams defines parameters for CreateInstruction.
+type CreateInstructionParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteInstructionParams defines parameters for DeleteInstruction.
+type DeleteInstructionParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetInstructionParams defines parameters for GetInstruction.
+type GetInstructionParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateInstructionParams defines parameters for UpdateInstruction.
+type UpdateInstructionParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // CheckK8sCredentialParams defines parameters for CheckK8sCredential.
 type CheckK8sCredentialParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
@@ -21727,6 +24027,16 @@ type SetLifecyclePolicyParams struct {
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CompleteMcpOAuthCallbackParams defines parameters for CompleteMcpOAuthCallback.
+type CompleteMcpOAuthCallbackParams struct {
+	Code  *string `form:"code,omitempty" json:"code,omitempty"`
+	State *string `form:"state,omitempty" json:"state,omitempty"`
+	Error *string `form:"error,omitempty" json:"error,omitempty"`
+
+	// UnderscoreUnderscoreHostOgMcpOauth 发起授权时下发的浏览器绑定随机 nonce Cookie
+	UnderscoreUnderscoreHostOgMcpOauth *string `form:"__Host-og_mcp_oauth,omitempty" json:"__Host-og_mcp_oauth,omitempty"`
 }
 
 // ListMcpProxyRequestsParams defines parameters for ListMcpProxyRequests.
@@ -21838,6 +24148,39 @@ type AllowMcpServerEgressParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// AuthorizeMcpServerOAuthParams defines parameters for AuthorizeMcpServerOAuth.
+type AuthorizeMcpServerOAuthParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DiscoverMcpServerOAuthParams defines parameters for DiscoverMcpServerOAuth.
+type DiscoverMcpServerOAuthParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RevokeMcpServerOAuthTokenParams defines parameters for RevokeMcpServerOAuthToken.
+type RevokeMcpServerOAuthTokenParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetMcpServerOAuthStatusParams defines parameters for GetMcpServerOAuthStatus.
+type GetMcpServerOAuthStatusParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListMcpServerRequestsParams defines parameters for ListMcpServerRequests.
 type ListMcpServerRequestsParams struct {
 	Status   *ListMcpServerRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
@@ -21877,9 +24220,15 @@ type GetMyLlmUsageParams struct {
 	Tz        *LlmUsageTz      `form:"tz,omitempty" json:"tz,omitempty"`
 	ProjectId *LlmUsageProject `form:"project_id,omitempty" json:"project_id,omitempty"`
 
+	// Granularity 趋势分桶粒度：`day`（默认，只返回 `daily`）或 `hour`（额外返回 `hourly` 按小时分桶，仅当时间范围不超过 14 天时生效）
+	Granularity *GetMyLlmUsageParamsGranularity `form:"granularity,omitempty" json:"granularity,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
+
+// GetMyLlmUsageParamsGranularity defines parameters for GetMyLlmUsage.
+type GetMyLlmUsageParamsGranularity string
 
 // ListMyLlmUsageRequestsParams defines parameters for ListMyLlmUsageRequests.
 type ListMyLlmUsageRequestsParams struct {
@@ -21893,10 +24242,28 @@ type ListMyLlmUsageRequestsParams struct {
 	Tz        *LlmUsageTz      `form:"tz,omitempty" json:"tz,omitempty"`
 	ProjectId *LlmUsageProject `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// Model 模型名，同时匹配请求模型与服务模型（精确匹配）
-	Model    *LlmUsageModel                      `form:"model,omitempty" json:"model,omitempty"`
-	Status   *ListMyLlmUsageRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
-	PageSize *PageSize                           `form:"page_size,omitempty" json:"page_size,omitempty"`
+	// Model 模型名关键字（不区分大小写子串匹配请求模型或服务模型）
+	Model  *LlmUsageModel                      `form:"model,omitempty" json:"model,omitempty"`
+	Status *ListMyLlmUsageRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// ProviderId 按供应商 ID 筛选
+	ProviderId *LlmUsageProvider `form:"provider_id,omitempty" json:"provider_id,omitempty"`
+
+	// RouteGroupId 按路由组 ID 筛选
+	RouteGroupId *LlmUsageRouteGroup `form:"route_group_id,omitempty" json:"route_group_id,omitempty"`
+
+	// VirtualKeyId 按虚拟 Key ID 筛选
+	VirtualKeyId *LlmUsageVirtualKey `form:"virtual_key_id,omitempty" json:"virtual_key_id,omitempty"`
+
+	// ErrorClass 按错误分类筛选
+	ErrorClass *ListMyLlmUsageRequestsParamsErrorClass `form:"error_class,omitempty" json:"error_class,omitempty"`
+
+	// StatusCode 按 HTTP 状态码筛选
+	StatusCode *LlmUsageStatusCode `form:"status_code,omitempty" json:"status_code,omitempty"`
+
+	// RetriedOnly 为 true 时仅返回发生过重试或故障切换（尝试数 > 1）的请求
+	RetriedOnly *LlmUsageRetriedOnly `form:"retried_only,omitempty" json:"retried_only,omitempty"`
+	PageSize    *PageSize            `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
@@ -21907,6 +24274,9 @@ type ListMyLlmUsageRequestsParams struct {
 
 // ListMyLlmUsageRequestsParamsStatus defines parameters for ListMyLlmUsageRequests.
 type ListMyLlmUsageRequestsParamsStatus string
+
+// ListMyLlmUsageRequestsParamsErrorClass defines parameters for ListMyLlmUsageRequests.
+type ListMyLlmUsageRequestsParamsErrorClass string
 
 // ListMyModelKeysParams defines parameters for ListMyModelKeys.
 type ListMyModelKeysParams struct {
@@ -21928,6 +24298,15 @@ type CreateMyModelKeyParams struct {
 // ListMyModelKeyModelsParams defines parameters for ListMyModelKeyModels.
 type ListMyModelKeyModelsParams struct {
 	ProjectId string `form:"project_id" json:"project_id"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateMyModelKeyParams defines parameters for UpdateMyModelKey.
+type UpdateMyModelKeyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
@@ -22092,6 +24471,93 @@ type UpdateModelGatewayPolicyParams struct {
 
 // ListModelGatewayPresetsParams defines parameters for ListModelGatewayPresets.
 type ListModelGatewayPresetsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListModelGatewayProviderPluginsParams defines parameters for ListModelGatewayProviderPlugins.
+type ListModelGatewayProviderPluginsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// InstallModelGatewayProviderPluginParams defines parameters for InstallModelGatewayProviderPlugin.
+type InstallModelGatewayProviderPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListModelGatewayProviderPluginCatalogParams defines parameters for ListModelGatewayProviderPluginCatalog.
+type ListModelGatewayProviderPluginCatalogParams struct {
+	// Q 按插件名称、包名、仓库或供应商 ID 过滤
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteModelGatewayProviderPluginParams defines parameters for DeleteModelGatewayProviderPlugin.
+type DeleteModelGatewayProviderPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelGatewayProviderPluginParams defines parameters for GetModelGatewayProviderPlugin.
+type GetModelGatewayProviderPluginParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateModelGatewayProviderPluginParams defines parameters for UpdateModelGatewayProviderPlugin.
+type UpdateModelGatewayProviderPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateProviderFromMagpiePluginParams defines parameters for CreateProviderFromMagpiePlugin.
+type CreateProviderFromMagpiePluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// SyncModelGatewayProviderPluginParams defines parameters for SyncModelGatewayProviderPlugin.
+type SyncModelGatewayProviderPluginParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// AddModelGatewayProviderPluginAPIKeyParams defines parameters for AddModelGatewayProviderPluginAPIKey.
+type AddModelGatewayProviderPluginAPIKeyParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// FinishModelGatewayProviderPluginOAuthParams defines parameters for FinishModelGatewayProviderPluginOAuth.
+type FinishModelGatewayProviderPluginOAuthParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// StartModelGatewayProviderPluginOAuthParams defines parameters for StartModelGatewayProviderPluginOAuth.
+type StartModelGatewayProviderPluginOAuthParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -22388,6 +24854,15 @@ type ListModelVirtualKeysParams struct {
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 	ProjectId *string    `form:"project_id,omitempty" json:"project_id,omitempty"`
 	UserId    *string    `form:"user_id,omitempty" json:"user_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateModelVirtualKeyParams defines parameters for UpdateModelVirtualKey.
+type UpdateModelVirtualKeyParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
@@ -23378,6 +25853,47 @@ type CreateSkillVersionParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListSubagentsParams defines parameters for ListSubagents.
+type ListSubagentsParams struct {
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateSubagentParams defines parameters for CreateSubagent.
+type CreateSubagentParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteSubagentParams defines parameters for DeleteSubagent.
+type DeleteSubagentParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetSubagentParams defines parameters for GetSubagent.
+type GetSubagentParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateSubagentParams defines parameters for UpdateSubagent.
+type UpdateSubagentParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // GetSystemStatusParams defines parameters for GetSystemStatus.
 type GetSystemStatusParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
@@ -23562,6 +26078,54 @@ type GetSSHInstallParams struct {
 
 // SetTargetVisibilityParams defines parameters for SetTargetVisibility.
 type SetTargetVisibilityParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListTenantOtlpExportersParams defines parameters for ListTenantOtlpExporters.
+type ListTenantOtlpExportersParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateTenantOtlpExporterParams defines parameters for CreateTenantOtlpExporter.
+type CreateTenantOtlpExporterParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DeleteTenantOtlpExporterParams defines parameters for DeleteTenantOtlpExporter.
+type DeleteTenantOtlpExporterParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetTenantOtlpExporterParams defines parameters for GetTenantOtlpExporter.
+type GetTenantOtlpExporterParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateTenantOtlpExporterParams defines parameters for UpdateTenantOtlpExporter.
+type UpdateTenantOtlpExporterParams struct {
+	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// TestTenantOtlpExporterParams defines parameters for TestTenantOtlpExporter.
+type TestTenantOtlpExporterParams struct {
 	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -23839,9 +26403,15 @@ type GetLlmUsageOverviewParams struct {
 	Tz        *LlmUsageTz      `form:"tz,omitempty" json:"tz,omitempty"`
 	ProjectId *LlmUsageProject `form:"project_id,omitempty" json:"project_id,omitempty"`
 
+	// Granularity 趋势分桶粒度：`day`（默认，只返回 `daily`）或 `hour`（额外返回 `hourly` 按小时分桶，仅当时间范围不超过 14 天时生效）
+	Granularity *GetLlmUsageOverviewParamsGranularity `form:"granularity,omitempty" json:"granularity,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
+
+// GetLlmUsageOverviewParamsGranularity defines parameters for GetLlmUsageOverview.
+type GetLlmUsageOverviewParamsGranularity string
 
 // ListLlmUsageBackendCostsParams defines parameters for ListLlmUsageBackendCosts.
 type ListLlmUsageBackendCostsParams struct {
@@ -23923,10 +26493,28 @@ type ListLlmUsageRequestsParams struct {
 	// UserId 只看该成员的请求
 	UserId *LlmUsageMember `form:"user_id,omitempty" json:"user_id,omitempty"`
 
-	// Model 模型名，同时匹配请求模型与服务模型（精确匹配）
-	Model    *LlmUsageModel                    `form:"model,omitempty" json:"model,omitempty"`
-	Status   *ListLlmUsageRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
-	PageSize *PageSize                         `form:"page_size,omitempty" json:"page_size,omitempty"`
+	// Model 模型名关键字（不区分大小写子串匹配请求模型或服务模型）
+	Model  *LlmUsageModel                    `form:"model,omitempty" json:"model,omitempty"`
+	Status *ListLlmUsageRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// ProviderId 按供应商 ID 筛选
+	ProviderId *LlmUsageProvider `form:"provider_id,omitempty" json:"provider_id,omitempty"`
+
+	// RouteGroupId 按路由组 ID 筛选
+	RouteGroupId *LlmUsageRouteGroup `form:"route_group_id,omitempty" json:"route_group_id,omitempty"`
+
+	// VirtualKeyId 按虚拟 Key ID 筛选
+	VirtualKeyId *LlmUsageVirtualKey `form:"virtual_key_id,omitempty" json:"virtual_key_id,omitempty"`
+
+	// ErrorClass 按错误分类筛选
+	ErrorClass *ListLlmUsageRequestsParamsErrorClass `form:"error_class,omitempty" json:"error_class,omitempty"`
+
+	// StatusCode 按 HTTP 状态码筛选
+	StatusCode *LlmUsageStatusCode `form:"status_code,omitempty" json:"status_code,omitempty"`
+
+	// RetriedOnly 为 true 时仅返回发生过重试或故障切换（尝试数 > 1）的请求
+	RetriedOnly *LlmUsageRetriedOnly `form:"retried_only,omitempty" json:"retried_only,omitempty"`
+	PageSize    *PageSize            `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
@@ -23938,8 +26526,17 @@ type ListLlmUsageRequestsParams struct {
 // ListLlmUsageRequestsParamsStatus defines parameters for ListLlmUsageRequests.
 type ListLlmUsageRequestsParamsStatus string
 
+// ListLlmUsageRequestsParamsErrorClass defines parameters for ListLlmUsageRequests.
+type ListLlmUsageRequestsParamsErrorClass string
+
 // ListLlmUsageRequestAttemptsParams defines parameters for ListLlmUsageRequestAttempts.
 type ListLlmUsageRequestAttemptsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetLlmUsageRequestPayloadParams defines parameters for GetLlmUsageRequestPayload.
+type GetLlmUsageRequestPayloadParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -24026,6 +26623,12 @@ type FetchAgentArtifactsJSONRequestBody = FetchAgentArtifactsRequest
 
 // PublishAgentVersionJSONRequestBody defines body for PublishAgentVersion for application/json ContentType.
 type PublishAgentVersionJSONRequestBody = PublishAgentVersionRequest
+
+// CreateAlertChannelJSONRequestBody defines body for CreateAlertChannel for application/json ContentType.
+type CreateAlertChannelJSONRequestBody = CreateAlertChannelRequest
+
+// UpdateAlertChannelJSONRequestBody defines body for UpdateAlertChannel for application/json ContentType.
+type UpdateAlertChannelJSONRequestBody = UpdateAlertChannelRequest
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
@@ -24158,6 +26761,12 @@ type SetInstanceSecretBindingsJSONRequestBody = SetSecretBindingsRequest
 // CreateInstanceShareJSONRequestBody defines body for CreateInstanceShare for application/json ContentType.
 type CreateInstanceShareJSONRequestBody = CreateInstanceShareRequest
 
+// CreateInstructionJSONRequestBody defines body for CreateInstruction for application/json ContentType.
+type CreateInstructionJSONRequestBody = CreateInstructionRequest
+
+// UpdateInstructionJSONRequestBody defines body for UpdateInstruction for application/json ContentType.
+type UpdateInstructionJSONRequestBody = UpdateInstructionRequest
+
 // AcceptInvitationJSONRequestBody defines body for AcceptInvitation for application/json ContentType.
 type AcceptInvitationJSONRequestBody = AcceptInvitationRequest
 
@@ -24197,6 +26806,9 @@ type CreateMyAPITokenJSONRequestBody = CreateApiTokenRequest
 // CreateMyModelKeyJSONRequestBody defines body for CreateMyModelKey for application/json ContentType.
 type CreateMyModelKeyJSONRequestBody = CreateModelVirtualKeyRequest
 
+// UpdateMyModelKeyJSONRequestBody defines body for UpdateMyModelKey for application/json ContentType.
+type UpdateMyModelKeyJSONRequestBody = UpdateModelVirtualKeyRequest
+
 // RotateMyModelKeyJSONRequestBody defines body for RotateMyModelKey for application/json ContentType.
 type RotateMyModelKeyJSONRequestBody = RotateModelVirtualKeyRequest
 
@@ -24214,6 +26826,24 @@ type EvaluateModelGatewayPoliciesJSONRequestBody = EvaluateModelGatewayPoliciesR
 
 // UpdateModelGatewayPolicyJSONRequestBody defines body for UpdateModelGatewayPolicy for application/json ContentType.
 type UpdateModelGatewayPolicyJSONRequestBody = UpdateModelGatewayPolicyRequest
+
+// InstallModelGatewayProviderPluginJSONRequestBody defines body for InstallModelGatewayProviderPlugin for application/json ContentType.
+type InstallModelGatewayProviderPluginJSONRequestBody = InstallModelGatewayProviderPluginRequest
+
+// UpdateModelGatewayProviderPluginJSONRequestBody defines body for UpdateModelGatewayProviderPlugin for application/json ContentType.
+type UpdateModelGatewayProviderPluginJSONRequestBody = UpdateModelGatewayProviderPluginRequest
+
+// CreateProviderFromMagpiePluginJSONRequestBody defines body for CreateProviderFromMagpiePlugin for application/json ContentType.
+type CreateProviderFromMagpiePluginJSONRequestBody = CreateProviderFromMagpiePluginRequest
+
+// AddModelGatewayProviderPluginAPIKeyJSONRequestBody defines body for AddModelGatewayProviderPluginAPIKey for application/json ContentType.
+type AddModelGatewayProviderPluginAPIKeyJSONRequestBody = AddProviderPluginAPIKeyRequest
+
+// FinishModelGatewayProviderPluginOAuthJSONRequestBody defines body for FinishModelGatewayProviderPluginOAuth for application/json ContentType.
+type FinishModelGatewayProviderPluginOAuthJSONRequestBody = FinishProviderPluginOAuthRequest
+
+// StartModelGatewayProviderPluginOAuthJSONRequestBody defines body for StartModelGatewayProviderPluginOAuth for application/json ContentType.
+type StartModelGatewayProviderPluginOAuthJSONRequestBody = StartProviderPluginOAuthRequest
 
 // CreateModelGatewayProviderJSONRequestBody defines body for CreateModelGatewayProvider for application/json ContentType.
 type CreateModelGatewayProviderJSONRequestBody = CreateModelGatewayProviderRequest
@@ -24244,6 +26874,9 @@ type UpdateModelCatalogEntryJSONRequestBody = UpdateModelCatalogEntryRequest
 
 // SimulateModelGatewayRoutingJSONRequestBody defines body for SimulateModelGatewayRouting for application/json ContentType.
 type SimulateModelGatewayRoutingJSONRequestBody = SimulateModelGatewayRoutingRequest
+
+// UpdateModelVirtualKeyJSONRequestBody defines body for UpdateModelVirtualKey for application/json ContentType.
+type UpdateModelVirtualKeyJSONRequestBody = UpdateModelVirtualKeyRequest
 
 // UpdateModelProviderSettingsJSONRequestBody defines body for UpdateModelProviderSettings for application/json ContentType.
 type UpdateModelProviderSettingsJSONRequestBody = ModelProviderSettingsUpdate
@@ -24409,6 +27042,12 @@ type UpdateSkillJSONRequestBody = UpdateSkillRequest
 // CreateSkillVersionJSONRequestBody defines body for CreateSkillVersion for application/json ContentType.
 type CreateSkillVersionJSONRequestBody = GitPackageSource
 
+// CreateSubagentJSONRequestBody defines body for CreateSubagent for application/json ContentType.
+type CreateSubagentJSONRequestBody = CreateSubagentRequest
+
+// UpdateSubagentJSONRequestBody defines body for UpdateSubagent for application/json ContentType.
+type UpdateSubagentJSONRequestBody = UpdateSubagentRequest
+
 // CreateTargetJSONRequestBody defines body for CreateTarget for application/json ContentType.
 type CreateTargetJSONRequestBody = CreateTargetRequest
 
@@ -24426,6 +27065,12 @@ type CreateSSHInstallJSONRequestBody = SSHInstallRequest
 
 // SetTargetVisibilityJSONRequestBody defines body for SetTargetVisibility for application/json ContentType.
 type SetTargetVisibilityJSONRequestBody = SetTargetVisibilityRequest
+
+// CreateTenantOtlpExporterJSONRequestBody defines body for CreateTenantOtlpExporter for application/json ContentType.
+type CreateTenantOtlpExporterJSONRequestBody = CreateTenantOtlpExporterRequest
+
+// UpdateTenantOtlpExporterJSONRequestBody defines body for UpdateTenantOtlpExporter for application/json ContentType.
+type UpdateTenantOtlpExporterJSONRequestBody = UpdateTenantOtlpExporterRequest
 
 // UpdateTenantAgentJSONRequestBody defines body for UpdateTenantAgent for application/json ContentType.
 type UpdateTenantAgentJSONRequestBody = UpdateTenantAgentRequest
@@ -24563,6 +27208,27 @@ type ServerInterface interface {
 	//
 	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UploadAgentArtifact(c *gin.Context, agent string, version string, platform string, params UploadAgentArtifactParams)
+	// ListAlertChannels 列出当前租户配置的多渠道告警通道
+	// (GET /alert-channels)
+	ListAlertChannels(c *gin.Context, params ListAlertChannelsParams)
+	// CreateAlertChannel 创建多渠道告警通道（Webhook / Slack / 飞书 / 钉钉 / 邮件）
+	// (POST /alert-channels)
+	CreateAlertChannel(c *gin.Context, params CreateAlertChannelParams)
+	// DeleteAlertChannel 删除告警通道
+	// (DELETE /alert-channels/{channel})
+	DeleteAlertChannel(c *gin.Context, channel string, params DeleteAlertChannelParams)
+	// GetAlertChannel 获取单个告警通道摘要
+	// (GET /alert-channels/{channel})
+	GetAlertChannel(c *gin.Context, channel string, params GetAlertChannelParams)
+	// UpdateAlertChannel 更新告警通道配置或启用状态
+	// (PATCH /alert-channels/{channel})
+	UpdateAlertChannel(c *gin.Context, channel string, params UpdateAlertChannelParams)
+	// TestAlertChannel 发送测试告警以验证通道连通性与签名配置
+	// (POST /alert-channels/{channel}/_actions/test)
+	TestAlertChannel(c *gin.Context, channel string, params TestAlertChannelParams)
+	// ListAlertDeliveries 列出近期告警投递历史记录
+	// (GET /alert-deliveries)
+	ListAlertDeliveries(c *gin.Context, params ListAlertDeliveriesParams)
 	// ListAuditLogs 审计日志
 	// (GET /audit-logs)
 	ListAuditLogs(c *gin.Context, params ListAuditLogsParams)
@@ -24894,6 +27560,21 @@ type ServerInterface interface {
 	// GetInstanceSnapshot 快照详情
 	// (GET /instances/{instance}/snapshots/{snapshot})
 	GetInstanceSnapshot(c *gin.Context, instance InstancePath, snapshot string, params GetInstanceSnapshotParams)
+	// ListInstructions 列出租户与项目级 Instructions 规则
+	// (GET /instructions)
+	ListInstructions(c *gin.Context, params ListInstructionsParams)
+	// CreateInstruction 创建 Instruction 规则
+	// (POST /instructions)
+	CreateInstruction(c *gin.Context, params CreateInstructionParams)
+	// DeleteInstruction 删除 Instruction 规则
+	// (DELETE /instructions/{instruction})
+	DeleteInstruction(c *gin.Context, instruction string, params DeleteInstructionParams)
+	// GetInstruction 查看单个 Instruction 详情
+	// (GET /instructions/{instruction})
+	GetInstruction(c *gin.Context, instruction string, params GetInstructionParams)
+	// UpdateInstruction 更新 Instruction 规则
+	// (PATCH /instructions/{instruction})
+	UpdateInstruction(c *gin.Context, instruction string, params UpdateInstructionParams)
 	// AcceptInvitation 接受邀请
 	// (POST /invitations/_actions/accept)
 	AcceptInvitation(c *gin.Context)
@@ -24921,6 +27602,9 @@ type ServerInterface interface {
 	// SetLifecyclePolicy 设置某一层的策略
 	// (PUT /lifecycle-policies/{level}/{scope_id})
 	SetLifecyclePolicy(c *gin.Context, level LifecyclePolicyLevel, scopeId string, params SetLifecyclePolicyParams)
+	// CompleteMcpOAuthCallback 远程 MCP OAuth 授权回调
+	// (GET /mcp-oauth/callback)
+	CompleteMcpOAuthCallback(c *gin.Context, params CompleteMcpOAuthCallbackParams)
 	// ListMcpProxyRequests 租户范围的远程 MCP Gateway 代理请求审计列表
 	// (GET /mcp-proxy/requests)
 	ListMcpProxyRequests(c *gin.Context, params ListMcpProxyRequestsParams)
@@ -24957,6 +27641,18 @@ type ServerInterface interface {
 	// AllowMcpServerEgress 确认并放行MCP Server需要的域名
 	// (POST /mcp-servers/{mcp_server}/egress/_actions/allow)
 	AllowMcpServerEgress(c *gin.Context, mcpServer string, params AllowMcpServerEgressParams)
+	// AuthorizeMcpServerOAuth 发起 Gateway 托管的远程 MCP OAuth PKCE 授权
+	// (POST /mcp-servers/{mcp_server}/oauth/_actions/authorize)
+	AuthorizeMcpServerOAuth(c *gin.Context, mcpServer string, params AuthorizeMcpServerOAuthParams)
+	// DiscoverMcpServerOAuth 自动发现远程 MCP Server 的 OAuth 2.0 授权端点（RFC 9728 / RFC 8414）
+	// (POST /mcp-servers/{mcp_server}/oauth/_actions/discover)
+	DiscoverMcpServerOAuth(c *gin.Context, mcpServer string, params DiscoverMcpServerOAuthParams)
+	// RevokeMcpServerOAuthToken 撤销并删除已保存的远程 MCP OAuth 令牌
+	// (DELETE /mcp-servers/{mcp_server}/oauth/token)
+	RevokeMcpServerOAuthToken(c *gin.Context, mcpServer string, params RevokeMcpServerOAuthTokenParams)
+	// GetMcpServerOAuthStatus 查看远程 MCP Server 的 OAuth 令牌绑定状态
+	// (GET /mcp-servers/{mcp_server}/oauth/token)
+	GetMcpServerOAuthStatus(c *gin.Context, mcpServer string, params GetMcpServerOAuthStatusParams)
 	// ListMcpServerRequests 远程 MCP Server 的 Gateway 代理请求审计列表
 	// (GET /mcp-servers/{mcp_server}/requests)
 	ListMcpServerRequests(c *gin.Context, mcpServer string, params ListMcpServerRequestsParams)
@@ -24990,6 +27686,9 @@ type ServerInterface interface {
 	// ListMyModelKeyModels 模型 API Key 可用的模型
 	// (GET /me/model-keys/models)
 	ListMyModelKeyModels(c *gin.Context, params ListMyModelKeyModelsParams)
+	// UpdateMyModelKey 编辑模型 API Key
+	// (PATCH /me/model-keys/{key})
+	UpdateMyModelKey(c *gin.Context, key ModelVirtualKeyPath, params UpdateMyModelKeyParams)
 	// RevokeMyModelKey 吊销模型 API Key
 	// (POST /me/model-keys/{key}/_actions/revoke)
 	RevokeMyModelKey(c *gin.Context, key ModelVirtualKeyPath, params RevokeMyModelKeyParams)
@@ -25056,6 +27755,39 @@ type ServerInterface interface {
 	// ListModelGatewayPresets 内置模型供应商与中转站预设模板列表
 	// (GET /model-gateway/presets)
 	ListModelGatewayPresets(c *gin.Context, params ListModelGatewayPresetsParams)
+	// ListModelGatewayProviderPlugins 列出本租户已安装的 Magpie / OpenCode v1 供应商插件
+	// (GET /model-gateway/provider-plugins)
+	ListModelGatewayProviderPlugins(c *gin.Context, params ListModelGatewayProviderPluginsParams)
+	// InstallModelGatewayProviderPlugin 安装 Magpie / OpenCode v1 供应商插件
+	// (POST /model-gateway/provider-plugins)
+	InstallModelGatewayProviderPlugin(c *gin.Context, params InstallModelGatewayProviderPluginParams)
+	// ListModelGatewayProviderPluginCatalog 浏览 Magpie / OpenCode v1 社区供应商插件目录
+	// (GET /model-gateway/provider-plugins/catalog)
+	ListModelGatewayProviderPluginCatalog(c *gin.Context, params ListModelGatewayProviderPluginCatalogParams)
+	// DeleteModelGatewayProviderPlugin 卸载 Magpie 供应商插件
+	// (DELETE /model-gateway/provider-plugins/{plugin})
+	DeleteModelGatewayProviderPlugin(c *gin.Context, plugin string, params DeleteModelGatewayProviderPluginParams)
+	// GetModelGatewayProviderPlugin 获取单个已安装的 Magpie 供应商插件详情
+	// (GET /model-gateway/provider-plugins/{plugin})
+	GetModelGatewayProviderPlugin(c *gin.Context, plugin string, params GetModelGatewayProviderPluginParams)
+	// UpdateModelGatewayProviderPlugin 更新 Magpie 供应商插件启停状态或开关选项
+	// (PATCH /model-gateway/provider-plugins/{plugin})
+	UpdateModelGatewayProviderPlugin(c *gin.Context, plugin string, params UpdateModelGatewayProviderPluginParams)
+	// CreateProviderFromMagpiePlugin 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
+	// (POST /model-gateway/provider-plugins/{plugin}/_actions/create-provider)
+	CreateProviderFromMagpiePlugin(c *gin.Context, plugin string, params CreateProviderFromMagpiePluginParams)
+	// SyncModelGatewayProviderPlugin 重新探测 Magpie 供应商插件元数据与模型清单
+	// (POST /model-gateway/provider-plugins/{plugin}/_actions/sync)
+	SyncModelGatewayProviderPlugin(c *gin.Context, plugin string, params SyncModelGatewayProviderPluginParams)
+	// AddModelGatewayProviderPluginAPIKey 通过 Magpie 供应商插件的 API Key 方式添加加密账户
+	// (POST /model-gateway/provider-plugins/{plugin}/accounts/api-key)
+	AddModelGatewayProviderPluginAPIKey(c *gin.Context, plugin string, params AddModelGatewayProviderPluginAPIKeyParams)
+	// FinishModelGatewayProviderPluginOAuth 完成 Magpie 供应商插件 OAuth 登录并信封加密保存为供应商账户
+	// (POST /model-gateway/provider-plugins/{plugin}/oauth/finish)
+	FinishModelGatewayProviderPluginOAuth(c *gin.Context, plugin string, params FinishModelGatewayProviderPluginOAuthParams)
+	// StartModelGatewayProviderPluginOAuth 启动 Magpie 供应商插件的 OAuth / Device-Code 授权登录
+	// (POST /model-gateway/provider-plugins/{plugin}/oauth/start)
+	StartModelGatewayProviderPluginOAuth(c *gin.Context, plugin string, params StartModelGatewayProviderPluginOAuthParams)
 	// ListModelGatewayProviders 模型网关供应商配置与外部连接列表
 	// (GET /model-gateway/providers)
 	ListModelGatewayProviders(c *gin.Context, params ListModelGatewayProvidersParams)
@@ -25158,6 +27890,9 @@ type ServerInterface interface {
 	// ListModelVirtualKeys 本租户的模型 API Key（虚拟 Key）
 	// (GET /model-gateway/virtual-keys)
 	ListModelVirtualKeys(c *gin.Context, params ListModelVirtualKeysParams)
+	// UpdateModelVirtualKey 编辑成员的模型 API Key
+	// (PATCH /model-gateway/virtual-keys/{key})
+	UpdateModelVirtualKey(c *gin.Context, key ModelVirtualKeyPath, params UpdateModelVirtualKeyParams)
 	// RevokeModelVirtualKey 吊销成员的模型 API Key
 	// (POST /model-gateway/virtual-keys/{key}/_actions/revoke)
 	RevokeModelVirtualKey(c *gin.Context, key ModelVirtualKeyPath, params RevokeModelVirtualKeyParams)
@@ -25567,6 +28302,21 @@ type ServerInterface interface {
 	// CreateSkillVersion 新增Skill 版本
 	// (POST /skills/{skill}/versions)
 	CreateSkillVersion(c *gin.Context, skill string, params CreateSkillVersionParams)
+	// ListSubagents 列出租户与项目级 Subagent 定义
+	// (GET /subagents)
+	ListSubagents(c *gin.Context, params ListSubagentsParams)
+	// CreateSubagent 创建 Subagent 定义
+	// (POST /subagents)
+	CreateSubagent(c *gin.Context, params CreateSubagentParams)
+	// DeleteSubagent 删除 Subagent 定义
+	// (DELETE /subagents/{subagent})
+	DeleteSubagent(c *gin.Context, subagent string, params DeleteSubagentParams)
+	// GetSubagent 查看单个 Subagent 详情
+	// (GET /subagents/{subagent})
+	GetSubagent(c *gin.Context, subagent string, params GetSubagentParams)
+	// UpdateSubagent 更新 Subagent 定义
+	// (PATCH /subagents/{subagent})
+	UpdateSubagent(c *gin.Context, subagent string, params UpdateSubagentParams)
 	// GetSystemStatus 租户概览的系统状态
 	// (GET /system-status)
 	GetSystemStatus(c *gin.Context, params GetSystemStatusParams)
@@ -25639,6 +28389,24 @@ type ServerInterface interface {
 	// SetTargetVisibility 设置可见范围
 	// (PUT /targets/{target}/visibility)
 	SetTargetVisibility(c *gin.Context, target string, params SetTargetVisibilityParams)
+	// ListTenantOtlpExporters 列出当前租户配置的元数据级 OTLP 导出器
+	// (GET /telemetry/otlp-exporters)
+	ListTenantOtlpExporters(c *gin.Context, params ListTenantOtlpExportersParams)
+	// CreateTenantOtlpExporter 创建租户级 OTLP/HTTP JSON 导出器（默认仅导出元数据）
+	// (POST /telemetry/otlp-exporters)
+	CreateTenantOtlpExporter(c *gin.Context, params CreateTenantOtlpExporterParams)
+	// DeleteTenantOtlpExporter 删除 OTLP 导出器
+	// (DELETE /telemetry/otlp-exporters/{exporter})
+	DeleteTenantOtlpExporter(c *gin.Context, exporter string, params DeleteTenantOtlpExporterParams)
+	// GetTenantOtlpExporter 获取单个 OTLP 导出器配置
+	// (GET /telemetry/otlp-exporters/{exporter})
+	GetTenantOtlpExporter(c *gin.Context, exporter string, params GetTenantOtlpExporterParams)
+	// UpdateTenantOtlpExporter 更新 OTLP 导出器配置
+	// (PATCH /telemetry/otlp-exporters/{exporter})
+	UpdateTenantOtlpExporter(c *gin.Context, exporter string, params UpdateTenantOtlpExporterParams)
+	// TestTenantOtlpExporter 探测 OTLP 接收器连通性与鉴权
+	// (POST /telemetry/otlp-exporters/{exporter}/_actions/test)
+	TestTenantOtlpExporter(c *gin.Context, exporter string, params TestTenantOtlpExporterParams)
 	// ListTenantAgents 租户的 Agent 启用与固定版本
 	// (GET /tenant-agents)
 	ListTenantAgents(c *gin.Context, params ListTenantAgentsParams)
@@ -25774,6 +28542,9 @@ type ServerInterface interface {
 	// ListLlmUsageRequestAttempts 查看单次 LLM 请求的上游尝试与故障切换时间线
 	// (GET /usage/llm/requests/{request_id}/attempts)
 	ListLlmUsageRequestAttempts(c *gin.Context, requestId string, params ListLlmUsageRequestAttemptsParams)
+	// GetLlmUsageRequestPayload 查看单次 LLM 请求的 D-129 留存正文、PII 脱敏记录与上游错误详情
+	// (GET /usage/llm/requests/{request_id}/payload)
+	GetLlmUsageRequestPayload(c *gin.Context, requestId string, params GetLlmUsageRequestPayloadParams)
 	// GetUsageReport 用量报表
 	// (GET /usage/report)
 	GetUsageReport(c *gin.Context, params GetUsageReportParams)
@@ -27053,6 +29824,435 @@ func (siw *ServerInterfaceWrapper) UploadAgentArtifact(c *gin.Context) {
 	}
 
 	siw.Handler.UploadAgentArtifact(c, agent, version, platform, params)
+}
+
+// ListAlertChannels operation middleware
+func (siw *ServerInterfaceWrapper) ListAlertChannels(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAlertChannelsParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListAlertChannels(c, params)
+}
+
+// CreateAlertChannel operation middleware
+func (siw *ServerInterfaceWrapper) CreateAlertChannel(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateAlertChannelParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateAlertChannel(c, params)
+}
+
+// DeleteAlertChannel operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAlertChannel(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", c.Param("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter channel: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAlertChannelParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteAlertChannel(c, channel, params)
+}
+
+// GetAlertChannel operation middleware
+func (siw *ServerInterfaceWrapper) GetAlertChannel(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", c.Param("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter channel: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAlertChannelParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetAlertChannel(c, channel, params)
+}
+
+// UpdateAlertChannel operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAlertChannel(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", c.Param("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter channel: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateAlertChannelParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateAlertChannel(c, channel, params)
+}
+
+// TestAlertChannel operation middleware
+func (siw *ServerInterfaceWrapper) TestAlertChannel(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", c.Param("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter channel: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params TestAlertChannelParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.TestAlertChannel(c, channel, params)
+}
+
+// ListAlertDeliveries operation middleware
+func (siw *ServerInterfaceWrapper) ListAlertDeliveries(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAlertDeliveriesParams
+
+	// ------------- Optional query parameter "channel_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "channel_id", c.Request.URL.Query(), &params.ChannelId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter channel_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListAlertDeliveries(c, params)
 }
 
 // ListAuditLogs operation middleware
@@ -33571,6 +36771,313 @@ func (siw *ServerInterfaceWrapper) GetInstanceSnapshot(c *gin.Context) {
 	siw.Handler.GetInstanceSnapshot(c, instance, snapshot, params)
 }
 
+// ListInstructions operation middleware
+func (siw *ServerInterfaceWrapper) ListInstructions(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListInstructionsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project_id", c.Request.URL.Query(), &params.ProjectId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListInstructions(c, params)
+}
+
+// CreateInstruction operation middleware
+func (siw *ServerInterfaceWrapper) CreateInstruction(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateInstructionParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateInstruction(c, params)
+}
+
+// DeleteInstruction operation middleware
+func (siw *ServerInterfaceWrapper) DeleteInstruction(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "instruction" -------------
+	var instruction string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "instruction", c.Param("instruction"), &instruction, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter instruction: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteInstructionParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteInstruction(c, instruction, params)
+}
+
+// GetInstruction operation middleware
+func (siw *ServerInterfaceWrapper) GetInstruction(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "instruction" -------------
+	var instruction string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "instruction", c.Param("instruction"), &instruction, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter instruction: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetInstructionParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetInstruction(c, instruction, params)
+}
+
+// UpdateInstruction operation middleware
+func (siw *ServerInterfaceWrapper) UpdateInstruction(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "instruction" -------------
+	var instruction string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "instruction", c.Param("instruction"), &instruction, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter instruction: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateInstructionParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateInstruction(c, instruction, params)
+}
+
 // AcceptInvitation operation middleware
 func (siw *ServerInterfaceWrapper) AcceptInvitation(c *gin.Context) {
 
@@ -34047,6 +37554,64 @@ func (siw *ServerInterfaceWrapper) SetLifecyclePolicy(c *gin.Context) {
 	}
 
 	siw.Handler.SetLifecyclePolicy(c, level, scopeId, params)
+}
+
+// CompleteMcpOAuthCallback operation middleware
+func (siw *ServerInterfaceWrapper) CompleteMcpOAuthCallback(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompleteMcpOAuthCallbackParams
+
+	// ------------- Optional query parameter "code" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "code", c.Request.URL.Query(), &params.Code, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter code: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", c.Request.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter state: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "error" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "error", c.Request.URL.Query(), &params.Error, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter error: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	{
+		var cookie string
+
+		if cookie, err = c.Cookie("__Host-og_mcp_oauth"); err == nil {
+			var value string
+			err = runtime.BindStyledParameterWithOptions("simple", "__Host-og_mcp_oauth", cookie, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter __Host-og_mcp_oauth: %w", err), http.StatusBadRequest)
+				return
+			}
+			params.UnderscoreUnderscoreHostOgMcpOauth = &value
+
+		}
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CompleteMcpOAuthCallback(c, params)
 }
 
 // ListMcpProxyRequests operation middleware
@@ -34837,6 +38402,271 @@ func (siw *ServerInterfaceWrapper) AllowMcpServerEgress(c *gin.Context) {
 	siw.Handler.AllowMcpServerEgress(c, mcpServer, params)
 }
 
+// AuthorizeMcpServerOAuth operation middleware
+func (siw *ServerInterfaceWrapper) AuthorizeMcpServerOAuth(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "mcp_server" -------------
+	var mcpServer string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "mcp_server", c.Param("mcp_server"), &mcpServer, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter mcp_server: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AuthorizeMcpServerOAuthParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.AuthorizeMcpServerOAuth(c, mcpServer, params)
+}
+
+// DiscoverMcpServerOAuth operation middleware
+func (siw *ServerInterfaceWrapper) DiscoverMcpServerOAuth(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "mcp_server" -------------
+	var mcpServer string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "mcp_server", c.Param("mcp_server"), &mcpServer, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter mcp_server: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DiscoverMcpServerOAuthParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DiscoverMcpServerOAuth(c, mcpServer, params)
+}
+
+// RevokeMcpServerOAuthToken operation middleware
+func (siw *ServerInterfaceWrapper) RevokeMcpServerOAuthToken(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "mcp_server" -------------
+	var mcpServer string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "mcp_server", c.Param("mcp_server"), &mcpServer, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter mcp_server: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeMcpServerOAuthTokenParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RevokeMcpServerOAuthToken(c, mcpServer, params)
+}
+
+// GetMcpServerOAuthStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetMcpServerOAuthStatus(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "mcp_server" -------------
+	var mcpServer string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "mcp_server", c.Param("mcp_server"), &mcpServer, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter mcp_server: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetMcpServerOAuthStatusParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetMcpServerOAuthStatus(c, mcpServer, params)
+}
+
 // ListMcpServerRequests operation middleware
 func (siw *ServerInterfaceWrapper) ListMcpServerRequests(c *gin.Context) {
 
@@ -35082,6 +38912,14 @@ func (siw *ServerInterfaceWrapper) GetMyLlmUsage(c *gin.Context) {
 		return
 	}
 
+	// ------------- Optional query parameter "granularity" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "granularity", c.Request.URL.Query(), &params.Granularity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter granularity: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	headers := c.Request.Header
 
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
@@ -35170,6 +39008,54 @@ func (siw *ServerInterfaceWrapper) ListMyLlmUsageRequests(c *gin.Context) {
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", c.Request.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "provider_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provider_id", c.Request.URL.Query(), &params.ProviderId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter provider_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "route_group_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "route_group_id", c.Request.URL.Query(), &params.RouteGroupId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter route_group_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "virtual_key_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "virtual_key_id", c.Request.URL.Query(), &params.VirtualKeyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter virtual_key_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "error_class" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "error_class", c.Request.URL.Query(), &params.ErrorClass, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter error_class: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "status_code" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status_code", c.Request.URL.Query(), &params.StatusCode, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status_code: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "retried_only" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "retried_only", c.Request.URL.Query(), &params.RetriedOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter retried_only: %w", err), http.StatusBadRequest)
 		return
 	}
 
@@ -35374,6 +39260,77 @@ func (siw *ServerInterfaceWrapper) ListMyModelKeyModels(c *gin.Context) {
 	}
 
 	siw.Handler.ListMyModelKeyModels(c, params)
+}
+
+// UpdateMyModelKey operation middleware
+func (siw *ServerInterfaceWrapper) UpdateMyModelKey(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key" -------------
+	var key ModelVirtualKeyPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", c.Param("key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter key: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateMyModelKeyParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateMyModelKey(c, key, params)
 }
 
 // RevokeMyModelKey operation middleware
@@ -36541,6 +40498,673 @@ func (siw *ServerInterfaceWrapper) ListModelGatewayPresets(c *gin.Context) {
 	}
 
 	siw.Handler.ListModelGatewayPresets(c, params)
+}
+
+// ListModelGatewayProviderPlugins operation middleware
+func (siw *ServerInterfaceWrapper) ListModelGatewayProviderPlugins(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListModelGatewayProviderPluginsParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListModelGatewayProviderPlugins(c, params)
+}
+
+// InstallModelGatewayProviderPlugin operation middleware
+func (siw *ServerInterfaceWrapper) InstallModelGatewayProviderPlugin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params InstallModelGatewayProviderPluginParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.InstallModelGatewayProviderPlugin(c, params)
+}
+
+// ListModelGatewayProviderPluginCatalog operation middleware
+func (siw *ServerInterfaceWrapper) ListModelGatewayProviderPluginCatalog(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListModelGatewayProviderPluginCatalogParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", c.Request.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter q: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListModelGatewayProviderPluginCatalog(c, params)
+}
+
+// DeleteModelGatewayProviderPlugin operation middleware
+func (siw *ServerInterfaceWrapper) DeleteModelGatewayProviderPlugin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteModelGatewayProviderPluginParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteModelGatewayProviderPlugin(c, plugin, params)
+}
+
+// GetModelGatewayProviderPlugin operation middleware
+func (siw *ServerInterfaceWrapper) GetModelGatewayProviderPlugin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetModelGatewayProviderPluginParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetModelGatewayProviderPlugin(c, plugin, params)
+}
+
+// UpdateModelGatewayProviderPlugin operation middleware
+func (siw *ServerInterfaceWrapper) UpdateModelGatewayProviderPlugin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateModelGatewayProviderPluginParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateModelGatewayProviderPlugin(c, plugin, params)
+}
+
+// CreateProviderFromMagpiePlugin operation middleware
+func (siw *ServerInterfaceWrapper) CreateProviderFromMagpiePlugin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateProviderFromMagpiePluginParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateProviderFromMagpiePlugin(c, plugin, params)
+}
+
+// SyncModelGatewayProviderPlugin operation middleware
+func (siw *ServerInterfaceWrapper) SyncModelGatewayProviderPlugin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SyncModelGatewayProviderPluginParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SyncModelGatewayProviderPlugin(c, plugin, params)
+}
+
+// AddModelGatewayProviderPluginAPIKey operation middleware
+func (siw *ServerInterfaceWrapper) AddModelGatewayProviderPluginAPIKey(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AddModelGatewayProviderPluginAPIKeyParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.AddModelGatewayProviderPluginAPIKey(c, plugin, params)
+}
+
+// FinishModelGatewayProviderPluginOAuth operation middleware
+func (siw *ServerInterfaceWrapper) FinishModelGatewayProviderPluginOAuth(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishModelGatewayProviderPluginOAuthParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.FinishModelGatewayProviderPluginOAuth(c, plugin, params)
+}
+
+// StartModelGatewayProviderPluginOAuth operation middleware
+func (siw *ServerInterfaceWrapper) StartModelGatewayProviderPluginOAuth(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartModelGatewayProviderPluginOAuthParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.StartModelGatewayProviderPluginOAuth(c, plugin, params)
 }
 
 // ListModelGatewayProviders operation middleware
@@ -38746,6 +43370,77 @@ func (siw *ServerInterfaceWrapper) ListModelVirtualKeys(c *gin.Context) {
 	}
 
 	siw.Handler.ListModelVirtualKeys(c, params)
+}
+
+// UpdateModelVirtualKey operation middleware
+func (siw *ServerInterfaceWrapper) UpdateModelVirtualKey(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key" -------------
+	var key ModelVirtualKeyPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", c.Param("key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter key: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateModelVirtualKeyParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateModelVirtualKey(c, key, params)
 }
 
 // RevokeModelVirtualKey operation middleware
@@ -45619,6 +50314,313 @@ func (siw *ServerInterfaceWrapper) CreateSkillVersion(c *gin.Context) {
 	siw.Handler.CreateSkillVersion(c, skill, params)
 }
 
+// ListSubagents operation middleware
+func (siw *ServerInterfaceWrapper) ListSubagents(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSubagentsParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project_id", c.Request.URL.Query(), &params.ProjectId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListSubagents(c, params)
+}
+
+// CreateSubagent operation middleware
+func (siw *ServerInterfaceWrapper) CreateSubagent(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateSubagentParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateSubagent(c, params)
+}
+
+// DeleteSubagent operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSubagent(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subagent" -------------
+	var subagent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subagent", c.Param("subagent"), &subagent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter subagent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteSubagentParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteSubagent(c, subagent, params)
+}
+
+// GetSubagent operation middleware
+func (siw *ServerInterfaceWrapper) GetSubagent(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subagent" -------------
+	var subagent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subagent", c.Param("subagent"), &subagent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter subagent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetSubagentParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetSubagent(c, subagent, params)
+}
+
+// UpdateSubagent operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSubagent(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subagent" -------------
+	var subagent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subagent", c.Param("subagent"), &subagent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter subagent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateSubagentParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateSubagent(c, subagent, params)
+}
+
 // GetSystemStatus operation middleware
 func (siw *ServerInterfaceWrapper) GetSystemStatus(c *gin.Context) {
 
@@ -47165,6 +52167,376 @@ func (siw *ServerInterfaceWrapper) SetTargetVisibility(c *gin.Context) {
 	}
 
 	siw.Handler.SetTargetVisibility(c, target, params)
+}
+
+// ListTenantOtlpExporters operation middleware
+func (siw *ServerInterfaceWrapper) ListTenantOtlpExporters(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTenantOtlpExportersParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListTenantOtlpExporters(c, params)
+}
+
+// CreateTenantOtlpExporter operation middleware
+func (siw *ServerInterfaceWrapper) CreateTenantOtlpExporter(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateTenantOtlpExporterParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateTenantOtlpExporter(c, params)
+}
+
+// DeleteTenantOtlpExporter operation middleware
+func (siw *ServerInterfaceWrapper) DeleteTenantOtlpExporter(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "exporter" -------------
+	var exporter string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "exporter", c.Param("exporter"), &exporter, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter exporter: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteTenantOtlpExporterParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DeleteTenantOtlpExporter(c, exporter, params)
+}
+
+// GetTenantOtlpExporter operation middleware
+func (siw *ServerInterfaceWrapper) GetTenantOtlpExporter(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "exporter" -------------
+	var exporter string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "exporter", c.Param("exporter"), &exporter, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter exporter: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTenantOtlpExporterParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetTenantOtlpExporter(c, exporter, params)
+}
+
+// UpdateTenantOtlpExporter operation middleware
+func (siw *ServerInterfaceWrapper) UpdateTenantOtlpExporter(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "exporter" -------------
+	var exporter string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "exporter", c.Param("exporter"), &exporter, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter exporter: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateTenantOtlpExporterParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateTenantOtlpExporter(c, exporter, params)
+}
+
+// TestTenantOtlpExporter operation middleware
+func (siw *ServerInterfaceWrapper) TestTenantOtlpExporter(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "exporter" -------------
+	var exporter string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "exporter", c.Param("exporter"), &exporter, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter exporter: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params TestTenantOtlpExporterParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.TestTenantOtlpExporter(c, exporter, params)
 }
 
 // ListTenantAgents operation middleware
@@ -49147,6 +54519,14 @@ func (siw *ServerInterfaceWrapper) GetLlmUsageOverview(c *gin.Context) {
 		return
 	}
 
+	// ------------- Optional query parameter "granularity" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "granularity", c.Request.URL.Query(), &params.Granularity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter granularity: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	headers := c.Request.Header
 
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
@@ -49511,6 +54891,54 @@ func (siw *ServerInterfaceWrapper) ListLlmUsageRequests(c *gin.Context) {
 		return
 	}
 
+	// ------------- Optional query parameter "provider_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "provider_id", c.Request.URL.Query(), &params.ProviderId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter provider_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "route_group_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "route_group_id", c.Request.URL.Query(), &params.RouteGroupId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter route_group_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "virtual_key_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "virtual_key_id", c.Request.URL.Query(), &params.VirtualKeyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter virtual_key_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "error_class" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "error_class", c.Request.URL.Query(), &params.ErrorClass, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter error_class: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "status_code" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status_code", c.Request.URL.Query(), &params.StatusCode, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status_code: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "retried_only" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "retried_only", c.Request.URL.Query(), &params.RetriedOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter retried_only: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	// ------------- Optional query parameter "page_size" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", c.Request.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
@@ -49611,6 +55039,58 @@ func (siw *ServerInterfaceWrapper) ListLlmUsageRequestAttempts(c *gin.Context) {
 	}
 
 	siw.Handler.ListLlmUsageRequestAttempts(c, requestId, params)
+}
+
+// GetLlmUsageRequestPayload operation middleware
+func (siw *ServerInterfaceWrapper) GetLlmUsageRequestPayload(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "request_id" -------------
+	var requestId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "request_id", c.Param("request_id"), &requestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter request_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetLlmUsageRequestPayloadParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetLlmUsageRequestPayload(c, requestId, params)
 }
 
 // GetUsageReport operation middleware
@@ -49850,6 +55330,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/me/model-keys/models", wrapper.ListMyModelKeyModels)
 	router.GET(options.BaseURL+"/me/provider-configs", wrapper.GetMyProviderConfigs)
 	router.POST(options.BaseURL+"/me/model-keys/:key/_actions/rotate", wrapper.RotateMyModelKey)
+	router.PATCH(options.BaseURL+"/me/model-keys/:key", wrapper.UpdateMyModelKey)
 	router.POST(options.BaseURL+"/me/model-keys/:key/_actions/revoke", wrapper.RevokeMyModelKey)
 	router.GET(options.BaseURL+"/service-accounts", wrapper.ListServiceAccounts)
 	router.POST(options.BaseURL+"/service-accounts", wrapper.CreateServiceAccount)
@@ -50078,6 +55559,17 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/model-gateway/plugins", wrapper.ListModelGatewayPlugins)
 	router.POST(options.BaseURL+"/model-gateway/plugins/:plugin/_actions/enable", wrapper.EnableModelGatewayPlugin)
 	router.POST(options.BaseURL+"/model-gateway/plugins/:plugin/_actions/disable", wrapper.DisableModelGatewayPlugin)
+	router.GET(options.BaseURL+"/model-gateway/provider-plugins/catalog", wrapper.ListModelGatewayProviderPluginCatalog)
+	router.GET(options.BaseURL+"/model-gateway/provider-plugins", wrapper.ListModelGatewayProviderPlugins)
+	router.POST(options.BaseURL+"/model-gateway/provider-plugins", wrapper.InstallModelGatewayProviderPlugin)
+	router.DELETE(options.BaseURL+"/model-gateway/provider-plugins/:plugin", wrapper.DeleteModelGatewayProviderPlugin)
+	router.GET(options.BaseURL+"/model-gateway/provider-plugins/:plugin", wrapper.GetModelGatewayProviderPlugin)
+	router.PATCH(options.BaseURL+"/model-gateway/provider-plugins/:plugin", wrapper.UpdateModelGatewayProviderPlugin)
+	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/_actions/sync", wrapper.SyncModelGatewayProviderPlugin)
+	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/_actions/create-provider", wrapper.CreateProviderFromMagpiePlugin)
+	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/oauth/start", wrapper.StartModelGatewayProviderPluginOAuth)
+	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/oauth/finish", wrapper.FinishModelGatewayProviderPluginOAuth)
+	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/accounts/api-key", wrapper.AddModelGatewayProviderPluginAPIKey)
 	router.GET(options.BaseURL+"/model-gateway/policies", wrapper.ListModelGatewayPolicies)
 	router.POST(options.BaseURL+"/model-gateway/policies", wrapper.CreateModelGatewayPolicy)
 	router.DELETE(options.BaseURL+"/model-gateway/policies/:policy", wrapper.DeleteModelGatewayPolicy)
@@ -50087,6 +55579,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/model-gateway/routing/_actions/simulate", wrapper.SimulateModelGatewayRouting)
 	router.POST(options.BaseURL+"/model-gateway/policies/_actions/evaluate", wrapper.EvaluateModelGatewayPolicies)
 	router.GET(options.BaseURL+"/model-gateway/virtual-keys", wrapper.ListModelVirtualKeys)
+	router.PATCH(options.BaseURL+"/model-gateway/virtual-keys/:key", wrapper.UpdateModelVirtualKey)
 	router.POST(options.BaseURL+"/model-gateway/virtual-keys/:key/_actions/revoke", wrapper.RevokeModelVirtualKey)
 	router.GET(options.BaseURL+"/platform/model-gateway/plugins", wrapper.ListPlatformModelGatewayPlugins)
 	router.POST(options.BaseURL+"/platform/model-gateway/plugins/:plugin/_actions/allow", wrapper.AllowModelGatewayPlugin)
@@ -50142,6 +55635,21 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/agent-plugins/:plugin/versions/:version/_actions/approve", wrapper.ApproveAgentPluginVersion)
 	router.GET(options.BaseURL+"/mcp-servers/:mcp_server/egress", wrapper.GetMcpServerEgress)
 	router.POST(options.BaseURL+"/mcp-servers/:mcp_server/egress/_actions/allow", wrapper.AllowMcpServerEgress)
+	router.POST(options.BaseURL+"/mcp-servers/:mcp_server/oauth/_actions/discover", wrapper.DiscoverMcpServerOAuth)
+	router.POST(options.BaseURL+"/mcp-servers/:mcp_server/oauth/_actions/authorize", wrapper.AuthorizeMcpServerOAuth)
+	router.DELETE(options.BaseURL+"/mcp-servers/:mcp_server/oauth/token", wrapper.RevokeMcpServerOAuthToken)
+	router.GET(options.BaseURL+"/mcp-servers/:mcp_server/oauth/token", wrapper.GetMcpServerOAuthStatus)
+	router.GET(options.BaseURL+"/mcp-oauth/callback", wrapper.CompleteMcpOAuthCallback)
+	router.GET(options.BaseURL+"/instructions", wrapper.ListInstructions)
+	router.POST(options.BaseURL+"/instructions", wrapper.CreateInstruction)
+	router.DELETE(options.BaseURL+"/instructions/:instruction", wrapper.DeleteInstruction)
+	router.GET(options.BaseURL+"/instructions/:instruction", wrapper.GetInstruction)
+	router.PATCH(options.BaseURL+"/instructions/:instruction", wrapper.UpdateInstruction)
+	router.GET(options.BaseURL+"/subagents", wrapper.ListSubagents)
+	router.POST(options.BaseURL+"/subagents", wrapper.CreateSubagent)
+	router.DELETE(options.BaseURL+"/subagents/:subagent", wrapper.DeleteSubagent)
+	router.GET(options.BaseURL+"/subagents/:subagent", wrapper.GetSubagent)
+	router.PATCH(options.BaseURL+"/subagents/:subagent", wrapper.UpdateSubagent)
 	router.POST(options.BaseURL+"/mcp-servers/:mcp_server/_actions/test", wrapper.TestMcpServer)
 	router.GET(options.BaseURL+"/mcp-servers/:mcp_server/requests", wrapper.ListMcpServerRequests)
 	router.POST(options.BaseURL+"/mcp-proxy/servers", wrapper.CreateGatewayMcpServer)
@@ -50167,6 +55675,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/usage/llm/report", wrapper.GetLlmUsageReport)
 	router.GET(options.BaseURL+"/usage/llm/report/export", wrapper.ExportLlmUsageReport)
 	router.GET(options.BaseURL+"/usage/llm/backend-costs", wrapper.ListLlmUsageBackendCosts)
+	router.GET(options.BaseURL+"/usage/llm/requests/:request_id/payload", wrapper.GetLlmUsageRequestPayload)
 	router.GET(options.BaseURL+"/usage/llm/requests/:request_id/attempts", wrapper.ListLlmUsageRequestAttempts)
 	router.GET(options.BaseURL+"/usage/llm/requests", wrapper.ListLlmUsageRequests)
 	router.GET(options.BaseURL+"/usage/daily", wrapper.GetDailyUsage)
@@ -50248,6 +55757,19 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/custom-image-builds/:build/_actions/waive-scan", wrapper.WaiveCustomImageBuildScan)
 	router.POST(options.BaseURL+"/custom-image-builds/:build/_actions/rescan", wrapper.RescanCustomImageBuild)
 	router.GET(options.BaseURL+"/custom-image-builds/:build/logs", wrapper.GetCustomImageBuildLogs)
+	router.GET(options.BaseURL+"/alert-channels", wrapper.ListAlertChannels)
+	router.POST(options.BaseURL+"/alert-channels", wrapper.CreateAlertChannel)
+	router.DELETE(options.BaseURL+"/alert-channels/:channel", wrapper.DeleteAlertChannel)
+	router.GET(options.BaseURL+"/alert-channels/:channel", wrapper.GetAlertChannel)
+	router.PATCH(options.BaseURL+"/alert-channels/:channel", wrapper.UpdateAlertChannel)
+	router.POST(options.BaseURL+"/alert-channels/:channel/_actions/test", wrapper.TestAlertChannel)
+	router.GET(options.BaseURL+"/alert-deliveries", wrapper.ListAlertDeliveries)
+	router.GET(options.BaseURL+"/telemetry/otlp-exporters", wrapper.ListTenantOtlpExporters)
+	router.POST(options.BaseURL+"/telemetry/otlp-exporters", wrapper.CreateTenantOtlpExporter)
+	router.DELETE(options.BaseURL+"/telemetry/otlp-exporters/:exporter", wrapper.DeleteTenantOtlpExporter)
+	router.GET(options.BaseURL+"/telemetry/otlp-exporters/:exporter", wrapper.GetTenantOtlpExporter)
+	router.PATCH(options.BaseURL+"/telemetry/otlp-exporters/:exporter", wrapper.UpdateTenantOtlpExporter)
+	router.POST(options.BaseURL+"/telemetry/otlp-exporters/:exporter/_actions/test", wrapper.TestTenantOtlpExporter)
 }
 
 type InstanceOperationJSONResponse InstanceOperation
@@ -50781,6 +56303,160 @@ type UploadAgentArtifactResponseObject interface {
 type UploadAgentArtifact200JSONResponse AgentArtifact
 
 func (response UploadAgentArtifact200JSONResponse) VisitUploadAgentArtifactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlertChannelsRequestObject struct {
+	Params ListAlertChannelsParams
+}
+
+type ListAlertChannelsResponseObject interface {
+	VisitListAlertChannelsResponse(w http.ResponseWriter) error
+}
+
+type ListAlertChannels200JSONResponse AlertChannelList
+
+func (response ListAlertChannels200JSONResponse) VisitListAlertChannelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAlertChannelRequestObject struct {
+	Params CreateAlertChannelParams
+	Body   *CreateAlertChannelJSONRequestBody
+}
+
+type CreateAlertChannelResponseObject interface {
+	VisitCreateAlertChannelResponse(w http.ResponseWriter) error
+}
+
+type CreateAlertChannel201JSONResponse AlertChannel
+
+func (response CreateAlertChannel201JSONResponse) VisitCreateAlertChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAlertChannelRequestObject struct {
+	Channel string `json:"channel"`
+	Params  DeleteAlertChannelParams
+}
+
+type DeleteAlertChannelResponseObject interface {
+	VisitDeleteAlertChannelResponse(w http.ResponseWriter) error
+}
+
+type DeleteAlertChannel204Response struct {
+}
+
+func (response DeleteAlertChannel204Response) VisitDeleteAlertChannelResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetAlertChannelRequestObject struct {
+	Channel string `json:"channel"`
+	Params  GetAlertChannelParams
+}
+
+type GetAlertChannelResponseObject interface {
+	VisitGetAlertChannelResponse(w http.ResponseWriter) error
+}
+
+type GetAlertChannel200JSONResponse AlertChannel
+
+func (response GetAlertChannel200JSONResponse) VisitGetAlertChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAlertChannelRequestObject struct {
+	Channel string `json:"channel"`
+	Params  UpdateAlertChannelParams
+	Body    *UpdateAlertChannelJSONRequestBody
+}
+
+type UpdateAlertChannelResponseObject interface {
+	VisitUpdateAlertChannelResponse(w http.ResponseWriter) error
+}
+
+type UpdateAlertChannel200JSONResponse AlertChannel
+
+func (response UpdateAlertChannel200JSONResponse) VisitUpdateAlertChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestAlertChannelRequestObject struct {
+	Channel string `json:"channel"`
+	Params  TestAlertChannelParams
+}
+
+type TestAlertChannelResponseObject interface {
+	VisitTestAlertChannelResponse(w http.ResponseWriter) error
+}
+
+type TestAlertChannel200JSONResponse AlertChannelTestResult
+
+func (response TestAlertChannel200JSONResponse) VisitTestAlertChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlertDeliveriesRequestObject struct {
+	Params ListAlertDeliveriesParams
+}
+
+type ListAlertDeliveriesResponseObject interface {
+	VisitListAlertDeliveriesResponse(w http.ResponseWriter) error
+}
+
+type ListAlertDeliveries200JSONResponse AlertDeliveryList
+
+func (response ListAlertDeliveries200JSONResponse) VisitListAlertDeliveriesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -53470,6 +59146,115 @@ func (response GetInstanceSnapshot200JSONResponse) VisitGetInstanceSnapshotRespo
 	return err
 }
 
+type ListInstructionsRequestObject struct {
+	Params ListInstructionsParams
+}
+
+type ListInstructionsResponseObject interface {
+	VisitListInstructionsResponse(w http.ResponseWriter) error
+}
+
+type ListInstructions200JSONResponse InstructionList
+
+func (response ListInstructions200JSONResponse) VisitListInstructionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateInstructionRequestObject struct {
+	Params CreateInstructionParams
+	Body   *CreateInstructionJSONRequestBody
+}
+
+type CreateInstructionResponseObject interface {
+	VisitCreateInstructionResponse(w http.ResponseWriter) error
+}
+
+type CreateInstruction201JSONResponse Instruction
+
+func (response CreateInstruction201JSONResponse) VisitCreateInstructionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteInstructionRequestObject struct {
+	Instruction string `json:"instruction"`
+	Params      DeleteInstructionParams
+}
+
+type DeleteInstructionResponseObject interface {
+	VisitDeleteInstructionResponse(w http.ResponseWriter) error
+}
+
+type DeleteInstruction204Response struct {
+}
+
+func (response DeleteInstruction204Response) VisitDeleteInstructionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetInstructionRequestObject struct {
+	Instruction string `json:"instruction"`
+	Params      GetInstructionParams
+}
+
+type GetInstructionResponseObject interface {
+	VisitGetInstructionResponse(w http.ResponseWriter) error
+}
+
+type GetInstruction200JSONResponse Instruction
+
+func (response GetInstruction200JSONResponse) VisitGetInstructionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateInstructionRequestObject struct {
+	Instruction string `json:"instruction"`
+	Params      UpdateInstructionParams
+	Body        *UpdateInstructionJSONRequestBody
+}
+
+type UpdateInstructionResponseObject interface {
+	VisitUpdateInstructionResponse(w http.ResponseWriter) error
+}
+
+type UpdateInstruction200JSONResponse Instruction
+
+func (response UpdateInstruction200JSONResponse) VisitUpdateInstructionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type AcceptInvitationRequestObject struct {
 	Body *AcceptInvitationJSONRequestBody
 }
@@ -53670,6 +59455,32 @@ func (response SetLifecyclePolicy200JSONResponse) VisitSetLifecyclePolicyRespons
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
+}
+
+type CompleteMcpOAuthCallbackRequestObject struct {
+	Params CompleteMcpOAuthCallbackParams
+}
+
+type CompleteMcpOAuthCallbackResponseObject interface {
+	VisitCompleteMcpOAuthCallbackResponse(w http.ResponseWriter) error
+}
+
+type CompleteMcpOAuthCallback302ResponseHeaders struct {
+	Location  string
+	SetCookie *string
+}
+
+type CompleteMcpOAuthCallback302Response struct {
+	Headers CompleteMcpOAuthCallback302ResponseHeaders
+}
+
+func (response CompleteMcpOAuthCallback302Response) VisitCompleteMcpOAuthCallbackResponse(w http.ResponseWriter) error {
+	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(302)
+	return nil
 }
 
 type ListMcpProxyRequestsRequestObject struct {
@@ -53944,6 +59755,102 @@ func (response AllowMcpServerEgress200JSONResponse) VisitAllowMcpServerEgressRes
 	return err
 }
 
+type AuthorizeMcpServerOAuthRequestObject struct {
+	McpServer string `json:"mcp_server"`
+	Params    AuthorizeMcpServerOAuthParams
+}
+
+type AuthorizeMcpServerOAuthResponseObject interface {
+	VisitAuthorizeMcpServerOAuthResponse(w http.ResponseWriter) error
+}
+
+type AuthorizeMcpServerOAuth200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type AuthorizeMcpServerOAuth200JSONResponse struct {
+	Body    McpOAuthAuthorizeResponse
+	Headers AuthorizeMcpServerOAuth200ResponseHeaders
+}
+
+func (response AuthorizeMcpServerOAuth200JSONResponse) VisitAuthorizeMcpServerOAuthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DiscoverMcpServerOAuthRequestObject struct {
+	McpServer string `json:"mcp_server"`
+	Params    DiscoverMcpServerOAuthParams
+}
+
+type DiscoverMcpServerOAuthResponseObject interface {
+	VisitDiscoverMcpServerOAuthResponse(w http.ResponseWriter) error
+}
+
+type DiscoverMcpServerOAuth200JSONResponse McpOAuthDiscoveryResult
+
+func (response DiscoverMcpServerOAuth200JSONResponse) VisitDiscoverMcpServerOAuthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeMcpServerOAuthTokenRequestObject struct {
+	McpServer string `json:"mcp_server"`
+	Params    RevokeMcpServerOAuthTokenParams
+}
+
+type RevokeMcpServerOAuthTokenResponseObject interface {
+	VisitRevokeMcpServerOAuthTokenResponse(w http.ResponseWriter) error
+}
+
+type RevokeMcpServerOAuthToken204Response struct {
+}
+
+func (response RevokeMcpServerOAuthToken204Response) VisitRevokeMcpServerOAuthTokenResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetMcpServerOAuthStatusRequestObject struct {
+	McpServer string `json:"mcp_server"`
+	Params    GetMcpServerOAuthStatusParams
+}
+
+type GetMcpServerOAuthStatusResponseObject interface {
+	VisitGetMcpServerOAuthStatusResponse(w http.ResponseWriter) error
+}
+
+type GetMcpServerOAuthStatus200JSONResponse McpOAuthTokenStatus
+
+func (response GetMcpServerOAuthStatus200JSONResponse) VisitGetMcpServerOAuthStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMcpServerRequestsRequestObject struct {
 	McpServer string `json:"mcp_server"`
 	Params    ListMcpServerRequestsParams
@@ -54173,6 +60080,30 @@ type ListMyModelKeyModelsResponseObject interface {
 type ListMyModelKeyModels200JSONResponse ModelKeyModelList
 
 func (response ListMyModelKeyModels200JSONResponse) VisitListMyModelKeyModelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateMyModelKeyRequestObject struct {
+	Key    ModelVirtualKeyPath `json:"key"`
+	Params UpdateMyModelKeyParams
+	Body   *UpdateMyModelKeyJSONRequestBody
+}
+
+type UpdateMyModelKeyResponseObject interface {
+	VisitUpdateMyModelKeyResponse(w http.ResponseWriter) error
+}
+
+type UpdateMyModelKey200JSONResponse ModelVirtualKey
+
+func (response UpdateMyModelKey200JSONResponse) VisitUpdateMyModelKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -54644,6 +60575,256 @@ type ListModelGatewayPresetsResponseObject interface {
 type ListModelGatewayPresets200JSONResponse ModelGatewayPresetList
 
 func (response ListModelGatewayPresets200JSONResponse) VisitListModelGatewayPresetsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModelGatewayProviderPluginsRequestObject struct {
+	Params ListModelGatewayProviderPluginsParams
+}
+
+type ListModelGatewayProviderPluginsResponseObject interface {
+	VisitListModelGatewayProviderPluginsResponse(w http.ResponseWriter) error
+}
+
+type ListModelGatewayProviderPlugins200JSONResponse ModelGatewayProviderPluginList
+
+func (response ListModelGatewayProviderPlugins200JSONResponse) VisitListModelGatewayProviderPluginsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InstallModelGatewayProviderPluginRequestObject struct {
+	Params InstallModelGatewayProviderPluginParams
+	Body   *InstallModelGatewayProviderPluginJSONRequestBody
+}
+
+type InstallModelGatewayProviderPluginResponseObject interface {
+	VisitInstallModelGatewayProviderPluginResponse(w http.ResponseWriter) error
+}
+
+type InstallModelGatewayProviderPlugin201JSONResponse ModelGatewayProviderPlugin
+
+func (response InstallModelGatewayProviderPlugin201JSONResponse) VisitInstallModelGatewayProviderPluginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModelGatewayProviderPluginCatalogRequestObject struct {
+	Params ListModelGatewayProviderPluginCatalogParams
+}
+
+type ListModelGatewayProviderPluginCatalogResponseObject interface {
+	VisitListModelGatewayProviderPluginCatalogResponse(w http.ResponseWriter) error
+}
+
+type ListModelGatewayProviderPluginCatalog200JSONResponse ModelGatewayProviderPluginCatalog
+
+func (response ListModelGatewayProviderPluginCatalog200JSONResponse) VisitListModelGatewayProviderPluginCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteModelGatewayProviderPluginRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params DeleteModelGatewayProviderPluginParams
+}
+
+type DeleteModelGatewayProviderPluginResponseObject interface {
+	VisitDeleteModelGatewayProviderPluginResponse(w http.ResponseWriter) error
+}
+
+type DeleteModelGatewayProviderPlugin204Response struct {
+}
+
+func (response DeleteModelGatewayProviderPlugin204Response) VisitDeleteModelGatewayProviderPluginResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetModelGatewayProviderPluginRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params GetModelGatewayProviderPluginParams
+}
+
+type GetModelGatewayProviderPluginResponseObject interface {
+	VisitGetModelGatewayProviderPluginResponse(w http.ResponseWriter) error
+}
+
+type GetModelGatewayProviderPlugin200JSONResponse ModelGatewayProviderPlugin
+
+func (response GetModelGatewayProviderPlugin200JSONResponse) VisitGetModelGatewayProviderPluginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateModelGatewayProviderPluginRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params UpdateModelGatewayProviderPluginParams
+	Body   *UpdateModelGatewayProviderPluginJSONRequestBody
+}
+
+type UpdateModelGatewayProviderPluginResponseObject interface {
+	VisitUpdateModelGatewayProviderPluginResponse(w http.ResponseWriter) error
+}
+
+type UpdateModelGatewayProviderPlugin200JSONResponse ModelGatewayProviderPlugin
+
+func (response UpdateModelGatewayProviderPlugin200JSONResponse) VisitUpdateModelGatewayProviderPluginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateProviderFromMagpiePluginRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params CreateProviderFromMagpiePluginParams
+	Body   *CreateProviderFromMagpiePluginJSONRequestBody
+}
+
+type CreateProviderFromMagpiePluginResponseObject interface {
+	VisitCreateProviderFromMagpiePluginResponse(w http.ResponseWriter) error
+}
+
+type CreateProviderFromMagpiePlugin201JSONResponse ModelGatewayProvider
+
+func (response CreateProviderFromMagpiePlugin201JSONResponse) VisitCreateProviderFromMagpiePluginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SyncModelGatewayProviderPluginRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params SyncModelGatewayProviderPluginParams
+}
+
+type SyncModelGatewayProviderPluginResponseObject interface {
+	VisitSyncModelGatewayProviderPluginResponse(w http.ResponseWriter) error
+}
+
+type SyncModelGatewayProviderPlugin200JSONResponse ModelGatewayProviderPlugin
+
+func (response SyncModelGatewayProviderPlugin200JSONResponse) VisitSyncModelGatewayProviderPluginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddModelGatewayProviderPluginAPIKeyRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params AddModelGatewayProviderPluginAPIKeyParams
+	Body   *AddModelGatewayProviderPluginAPIKeyJSONRequestBody
+}
+
+type AddModelGatewayProviderPluginAPIKeyResponseObject interface {
+	VisitAddModelGatewayProviderPluginAPIKeyResponse(w http.ResponseWriter) error
+}
+
+type AddModelGatewayProviderPluginAPIKey201JSONResponse ModelGatewayAccount
+
+func (response AddModelGatewayProviderPluginAPIKey201JSONResponse) VisitAddModelGatewayProviderPluginAPIKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishModelGatewayProviderPluginOAuthRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params FinishModelGatewayProviderPluginOAuthParams
+	Body   *FinishModelGatewayProviderPluginOAuthJSONRequestBody
+}
+
+type FinishModelGatewayProviderPluginOAuthResponseObject interface {
+	VisitFinishModelGatewayProviderPluginOAuthResponse(w http.ResponseWriter) error
+}
+
+type FinishModelGatewayProviderPluginOAuth201JSONResponse ModelGatewayAccount
+
+func (response FinishModelGatewayProviderPluginOAuth201JSONResponse) VisitFinishModelGatewayProviderPluginOAuthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartModelGatewayProviderPluginOAuthRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params StartModelGatewayProviderPluginOAuthParams
+	Body   *StartModelGatewayProviderPluginOAuthJSONRequestBody
+}
+
+type StartModelGatewayProviderPluginOAuthResponseObject interface {
+	VisitStartModelGatewayProviderPluginOAuthResponse(w http.ResponseWriter) error
+}
+
+type StartModelGatewayProviderPluginOAuth200JSONResponse StartProviderPluginOAuthResponse
+
+func (response StartModelGatewayProviderPluginOAuth200JSONResponse) VisitStartModelGatewayProviderPluginOAuthResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -55432,6 +61613,30 @@ type ListModelVirtualKeysResponseObject interface {
 type ListModelVirtualKeys200JSONResponse ModelVirtualKeyList
 
 func (response ListModelVirtualKeys200JSONResponse) VisitListModelVirtualKeysResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateModelVirtualKeyRequestObject struct {
+	Key    ModelVirtualKeyPath `json:"key"`
+	Params UpdateModelVirtualKeyParams
+	Body   *UpdateModelVirtualKeyJSONRequestBody
+}
+
+type UpdateModelVirtualKeyResponseObject interface {
+	VisitUpdateModelVirtualKeyResponse(w http.ResponseWriter) error
+}
+
+type UpdateModelVirtualKey200JSONResponse ModelVirtualKey
+
+func (response UpdateModelVirtualKey200JSONResponse) VisitUpdateModelVirtualKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -58486,6 +64691,115 @@ func (response CreateSkillVersion201JSONResponse) VisitCreateSkillVersionRespons
 	return err
 }
 
+type ListSubagentsRequestObject struct {
+	Params ListSubagentsParams
+}
+
+type ListSubagentsResponseObject interface {
+	VisitListSubagentsResponse(w http.ResponseWriter) error
+}
+
+type ListSubagents200JSONResponse SubagentList
+
+func (response ListSubagents200JSONResponse) VisitListSubagentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateSubagentRequestObject struct {
+	Params CreateSubagentParams
+	Body   *CreateSubagentJSONRequestBody
+}
+
+type CreateSubagentResponseObject interface {
+	VisitCreateSubagentResponse(w http.ResponseWriter) error
+}
+
+type CreateSubagent201JSONResponse Subagent
+
+func (response CreateSubagent201JSONResponse) VisitCreateSubagentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteSubagentRequestObject struct {
+	Subagent string `json:"subagent"`
+	Params   DeleteSubagentParams
+}
+
+type DeleteSubagentResponseObject interface {
+	VisitDeleteSubagentResponse(w http.ResponseWriter) error
+}
+
+type DeleteSubagent204Response struct {
+}
+
+func (response DeleteSubagent204Response) VisitDeleteSubagentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetSubagentRequestObject struct {
+	Subagent string `json:"subagent"`
+	Params   GetSubagentParams
+}
+
+type GetSubagentResponseObject interface {
+	VisitGetSubagentResponse(w http.ResponseWriter) error
+}
+
+type GetSubagent200JSONResponse Subagent
+
+func (response GetSubagent200JSONResponse) VisitGetSubagentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSubagentRequestObject struct {
+	Subagent string `json:"subagent"`
+	Params   UpdateSubagentParams
+	Body     *UpdateSubagentJSONRequestBody
+}
+
+type UpdateSubagentResponseObject interface {
+	VisitUpdateSubagentResponse(w http.ResponseWriter) error
+}
+
+type UpdateSubagent200JSONResponse Subagent
+
+func (response UpdateSubagent200JSONResponse) VisitUpdateSubagentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetSystemStatusRequestObject struct {
 	Params GetSystemStatusParams
 }
@@ -59029,6 +65343,138 @@ type SetTargetVisibilityResponseObject interface {
 type SetTargetVisibility200JSONResponse Target
 
 func (response SetTargetVisibility200JSONResponse) VisitSetTargetVisibilityResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTenantOtlpExportersRequestObject struct {
+	Params ListTenantOtlpExportersParams
+}
+
+type ListTenantOtlpExportersResponseObject interface {
+	VisitListTenantOtlpExportersResponse(w http.ResponseWriter) error
+}
+
+type ListTenantOtlpExporters200JSONResponse TenantOtlpExporterList
+
+func (response ListTenantOtlpExporters200JSONResponse) VisitListTenantOtlpExportersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTenantOtlpExporterRequestObject struct {
+	Params CreateTenantOtlpExporterParams
+	Body   *CreateTenantOtlpExporterJSONRequestBody
+}
+
+type CreateTenantOtlpExporterResponseObject interface {
+	VisitCreateTenantOtlpExporterResponse(w http.ResponseWriter) error
+}
+
+type CreateTenantOtlpExporter201JSONResponse TenantOtlpExporter
+
+func (response CreateTenantOtlpExporter201JSONResponse) VisitCreateTenantOtlpExporterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteTenantOtlpExporterRequestObject struct {
+	Exporter string `json:"exporter"`
+	Params   DeleteTenantOtlpExporterParams
+}
+
+type DeleteTenantOtlpExporterResponseObject interface {
+	VisitDeleteTenantOtlpExporterResponse(w http.ResponseWriter) error
+}
+
+type DeleteTenantOtlpExporter204Response struct {
+}
+
+func (response DeleteTenantOtlpExporter204Response) VisitDeleteTenantOtlpExporterResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetTenantOtlpExporterRequestObject struct {
+	Exporter string `json:"exporter"`
+	Params   GetTenantOtlpExporterParams
+}
+
+type GetTenantOtlpExporterResponseObject interface {
+	VisitGetTenantOtlpExporterResponse(w http.ResponseWriter) error
+}
+
+type GetTenantOtlpExporter200JSONResponse TenantOtlpExporter
+
+func (response GetTenantOtlpExporter200JSONResponse) VisitGetTenantOtlpExporterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantOtlpExporterRequestObject struct {
+	Exporter string `json:"exporter"`
+	Params   UpdateTenantOtlpExporterParams
+	Body     *UpdateTenantOtlpExporterJSONRequestBody
+}
+
+type UpdateTenantOtlpExporterResponseObject interface {
+	VisitUpdateTenantOtlpExporterResponse(w http.ResponseWriter) error
+}
+
+type UpdateTenantOtlpExporter200JSONResponse TenantOtlpExporter
+
+func (response UpdateTenantOtlpExporter200JSONResponse) VisitUpdateTenantOtlpExporterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestTenantOtlpExporterRequestObject struct {
+	Exporter string `json:"exporter"`
+	Params   TestTenantOtlpExporterParams
+}
+
+type TestTenantOtlpExporterResponseObject interface {
+	VisitTestTenantOtlpExporterResponse(w http.ResponseWriter) error
+}
+
+type TestTenantOtlpExporter200JSONResponse TenantOtlpExporterTestResult
+
+func (response TestTenantOtlpExporter200JSONResponse) VisitTestTenantOtlpExporterResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -60101,6 +66547,29 @@ func (response ListLlmUsageRequestAttempts200JSONResponse) VisitListLlmUsageRequ
 	return err
 }
 
+type GetLlmUsageRequestPayloadRequestObject struct {
+	RequestId string `json:"request_id"`
+	Params    GetLlmUsageRequestPayloadParams
+}
+
+type GetLlmUsageRequestPayloadResponseObject interface {
+	VisitGetLlmUsageRequestPayloadResponse(w http.ResponseWriter) error
+}
+
+type GetLlmUsageRequestPayload200JSONResponse LlmRequestPayload
+
+func (response GetLlmUsageRequestPayload200JSONResponse) VisitGetLlmUsageRequestPayloadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetUsageReportRequestObject struct {
 	Params GetUsageReportParams
 }
@@ -60238,6 +66707,27 @@ type StrictServerInterface interface {
 	//
 	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UploadAgentArtifact(ctx context.Context, request UploadAgentArtifactRequestObject) (UploadAgentArtifactResponseObject, error)
+	// ListAlertChannels 列出当前租户配置的多渠道告警通道
+	// (GET /alert-channels)
+	ListAlertChannels(ctx context.Context, request ListAlertChannelsRequestObject) (ListAlertChannelsResponseObject, error)
+	// CreateAlertChannel 创建多渠道告警通道（Webhook / Slack / 飞书 / 钉钉 / 邮件）
+	// (POST /alert-channels)
+	CreateAlertChannel(ctx context.Context, request CreateAlertChannelRequestObject) (CreateAlertChannelResponseObject, error)
+	// DeleteAlertChannel 删除告警通道
+	// (DELETE /alert-channels/{channel})
+	DeleteAlertChannel(ctx context.Context, request DeleteAlertChannelRequestObject) (DeleteAlertChannelResponseObject, error)
+	// GetAlertChannel 获取单个告警通道摘要
+	// (GET /alert-channels/{channel})
+	GetAlertChannel(ctx context.Context, request GetAlertChannelRequestObject) (GetAlertChannelResponseObject, error)
+	// UpdateAlertChannel 更新告警通道配置或启用状态
+	// (PATCH /alert-channels/{channel})
+	UpdateAlertChannel(ctx context.Context, request UpdateAlertChannelRequestObject) (UpdateAlertChannelResponseObject, error)
+	// TestAlertChannel 发送测试告警以验证通道连通性与签名配置
+	// (POST /alert-channels/{channel}/_actions/test)
+	TestAlertChannel(ctx context.Context, request TestAlertChannelRequestObject) (TestAlertChannelResponseObject, error)
+	// ListAlertDeliveries 列出近期告警投递历史记录
+	// (GET /alert-deliveries)
+	ListAlertDeliveries(ctx context.Context, request ListAlertDeliveriesRequestObject) (ListAlertDeliveriesResponseObject, error)
 	// ListAuditLogs 审计日志
 	// (GET /audit-logs)
 	ListAuditLogs(ctx context.Context, request ListAuditLogsRequestObject) (ListAuditLogsResponseObject, error)
@@ -60569,6 +67059,21 @@ type StrictServerInterface interface {
 	// GetInstanceSnapshot 快照详情
 	// (GET /instances/{instance}/snapshots/{snapshot})
 	GetInstanceSnapshot(ctx context.Context, request GetInstanceSnapshotRequestObject) (GetInstanceSnapshotResponseObject, error)
+	// ListInstructions 列出租户与项目级 Instructions 规则
+	// (GET /instructions)
+	ListInstructions(ctx context.Context, request ListInstructionsRequestObject) (ListInstructionsResponseObject, error)
+	// CreateInstruction 创建 Instruction 规则
+	// (POST /instructions)
+	CreateInstruction(ctx context.Context, request CreateInstructionRequestObject) (CreateInstructionResponseObject, error)
+	// DeleteInstruction 删除 Instruction 规则
+	// (DELETE /instructions/{instruction})
+	DeleteInstruction(ctx context.Context, request DeleteInstructionRequestObject) (DeleteInstructionResponseObject, error)
+	// GetInstruction 查看单个 Instruction 详情
+	// (GET /instructions/{instruction})
+	GetInstruction(ctx context.Context, request GetInstructionRequestObject) (GetInstructionResponseObject, error)
+	// UpdateInstruction 更新 Instruction 规则
+	// (PATCH /instructions/{instruction})
+	UpdateInstruction(ctx context.Context, request UpdateInstructionRequestObject) (UpdateInstructionResponseObject, error)
 	// AcceptInvitation 接受邀请
 	// (POST /invitations/_actions/accept)
 	AcceptInvitation(ctx context.Context, request AcceptInvitationRequestObject) (AcceptInvitationResponseObject, error)
@@ -60596,6 +67101,9 @@ type StrictServerInterface interface {
 	// SetLifecyclePolicy 设置某一层的策略
 	// (PUT /lifecycle-policies/{level}/{scope_id})
 	SetLifecyclePolicy(ctx context.Context, request SetLifecyclePolicyRequestObject) (SetLifecyclePolicyResponseObject, error)
+	// CompleteMcpOAuthCallback 远程 MCP OAuth 授权回调
+	// (GET /mcp-oauth/callback)
+	CompleteMcpOAuthCallback(ctx context.Context, request CompleteMcpOAuthCallbackRequestObject) (CompleteMcpOAuthCallbackResponseObject, error)
 	// ListMcpProxyRequests 租户范围的远程 MCP Gateway 代理请求审计列表
 	// (GET /mcp-proxy/requests)
 	ListMcpProxyRequests(ctx context.Context, request ListMcpProxyRequestsRequestObject) (ListMcpProxyRequestsResponseObject, error)
@@ -60632,6 +67140,18 @@ type StrictServerInterface interface {
 	// AllowMcpServerEgress 确认并放行MCP Server需要的域名
 	// (POST /mcp-servers/{mcp_server}/egress/_actions/allow)
 	AllowMcpServerEgress(ctx context.Context, request AllowMcpServerEgressRequestObject) (AllowMcpServerEgressResponseObject, error)
+	// AuthorizeMcpServerOAuth 发起 Gateway 托管的远程 MCP OAuth PKCE 授权
+	// (POST /mcp-servers/{mcp_server}/oauth/_actions/authorize)
+	AuthorizeMcpServerOAuth(ctx context.Context, request AuthorizeMcpServerOAuthRequestObject) (AuthorizeMcpServerOAuthResponseObject, error)
+	// DiscoverMcpServerOAuth 自动发现远程 MCP Server 的 OAuth 2.0 授权端点（RFC 9728 / RFC 8414）
+	// (POST /mcp-servers/{mcp_server}/oauth/_actions/discover)
+	DiscoverMcpServerOAuth(ctx context.Context, request DiscoverMcpServerOAuthRequestObject) (DiscoverMcpServerOAuthResponseObject, error)
+	// RevokeMcpServerOAuthToken 撤销并删除已保存的远程 MCP OAuth 令牌
+	// (DELETE /mcp-servers/{mcp_server}/oauth/token)
+	RevokeMcpServerOAuthToken(ctx context.Context, request RevokeMcpServerOAuthTokenRequestObject) (RevokeMcpServerOAuthTokenResponseObject, error)
+	// GetMcpServerOAuthStatus 查看远程 MCP Server 的 OAuth 令牌绑定状态
+	// (GET /mcp-servers/{mcp_server}/oauth/token)
+	GetMcpServerOAuthStatus(ctx context.Context, request GetMcpServerOAuthStatusRequestObject) (GetMcpServerOAuthStatusResponseObject, error)
 	// ListMcpServerRequests 远程 MCP Server 的 Gateway 代理请求审计列表
 	// (GET /mcp-servers/{mcp_server}/requests)
 	ListMcpServerRequests(ctx context.Context, request ListMcpServerRequestsRequestObject) (ListMcpServerRequestsResponseObject, error)
@@ -60665,6 +67185,9 @@ type StrictServerInterface interface {
 	// ListMyModelKeyModels 模型 API Key 可用的模型
 	// (GET /me/model-keys/models)
 	ListMyModelKeyModels(ctx context.Context, request ListMyModelKeyModelsRequestObject) (ListMyModelKeyModelsResponseObject, error)
+	// UpdateMyModelKey 编辑模型 API Key
+	// (PATCH /me/model-keys/{key})
+	UpdateMyModelKey(ctx context.Context, request UpdateMyModelKeyRequestObject) (UpdateMyModelKeyResponseObject, error)
 	// RevokeMyModelKey 吊销模型 API Key
 	// (POST /me/model-keys/{key}/_actions/revoke)
 	RevokeMyModelKey(ctx context.Context, request RevokeMyModelKeyRequestObject) (RevokeMyModelKeyResponseObject, error)
@@ -60731,6 +67254,39 @@ type StrictServerInterface interface {
 	// ListModelGatewayPresets 内置模型供应商与中转站预设模板列表
 	// (GET /model-gateway/presets)
 	ListModelGatewayPresets(ctx context.Context, request ListModelGatewayPresetsRequestObject) (ListModelGatewayPresetsResponseObject, error)
+	// ListModelGatewayProviderPlugins 列出本租户已安装的 Magpie / OpenCode v1 供应商插件
+	// (GET /model-gateway/provider-plugins)
+	ListModelGatewayProviderPlugins(ctx context.Context, request ListModelGatewayProviderPluginsRequestObject) (ListModelGatewayProviderPluginsResponseObject, error)
+	// InstallModelGatewayProviderPlugin 安装 Magpie / OpenCode v1 供应商插件
+	// (POST /model-gateway/provider-plugins)
+	InstallModelGatewayProviderPlugin(ctx context.Context, request InstallModelGatewayProviderPluginRequestObject) (InstallModelGatewayProviderPluginResponseObject, error)
+	// ListModelGatewayProviderPluginCatalog 浏览 Magpie / OpenCode v1 社区供应商插件目录
+	// (GET /model-gateway/provider-plugins/catalog)
+	ListModelGatewayProviderPluginCatalog(ctx context.Context, request ListModelGatewayProviderPluginCatalogRequestObject) (ListModelGatewayProviderPluginCatalogResponseObject, error)
+	// DeleteModelGatewayProviderPlugin 卸载 Magpie 供应商插件
+	// (DELETE /model-gateway/provider-plugins/{plugin})
+	DeleteModelGatewayProviderPlugin(ctx context.Context, request DeleteModelGatewayProviderPluginRequestObject) (DeleteModelGatewayProviderPluginResponseObject, error)
+	// GetModelGatewayProviderPlugin 获取单个已安装的 Magpie 供应商插件详情
+	// (GET /model-gateway/provider-plugins/{plugin})
+	GetModelGatewayProviderPlugin(ctx context.Context, request GetModelGatewayProviderPluginRequestObject) (GetModelGatewayProviderPluginResponseObject, error)
+	// UpdateModelGatewayProviderPlugin 更新 Magpie 供应商插件启停状态或开关选项
+	// (PATCH /model-gateway/provider-plugins/{plugin})
+	UpdateModelGatewayProviderPlugin(ctx context.Context, request UpdateModelGatewayProviderPluginRequestObject) (UpdateModelGatewayProviderPluginResponseObject, error)
+	// CreateProviderFromMagpiePlugin 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
+	// (POST /model-gateway/provider-plugins/{plugin}/_actions/create-provider)
+	CreateProviderFromMagpiePlugin(ctx context.Context, request CreateProviderFromMagpiePluginRequestObject) (CreateProviderFromMagpiePluginResponseObject, error)
+	// SyncModelGatewayProviderPlugin 重新探测 Magpie 供应商插件元数据与模型清单
+	// (POST /model-gateway/provider-plugins/{plugin}/_actions/sync)
+	SyncModelGatewayProviderPlugin(ctx context.Context, request SyncModelGatewayProviderPluginRequestObject) (SyncModelGatewayProviderPluginResponseObject, error)
+	// AddModelGatewayProviderPluginAPIKey 通过 Magpie 供应商插件的 API Key 方式添加加密账户
+	// (POST /model-gateway/provider-plugins/{plugin}/accounts/api-key)
+	AddModelGatewayProviderPluginAPIKey(ctx context.Context, request AddModelGatewayProviderPluginAPIKeyRequestObject) (AddModelGatewayProviderPluginAPIKeyResponseObject, error)
+	// FinishModelGatewayProviderPluginOAuth 完成 Magpie 供应商插件 OAuth 登录并信封加密保存为供应商账户
+	// (POST /model-gateway/provider-plugins/{plugin}/oauth/finish)
+	FinishModelGatewayProviderPluginOAuth(ctx context.Context, request FinishModelGatewayProviderPluginOAuthRequestObject) (FinishModelGatewayProviderPluginOAuthResponseObject, error)
+	// StartModelGatewayProviderPluginOAuth 启动 Magpie 供应商插件的 OAuth / Device-Code 授权登录
+	// (POST /model-gateway/provider-plugins/{plugin}/oauth/start)
+	StartModelGatewayProviderPluginOAuth(ctx context.Context, request StartModelGatewayProviderPluginOAuthRequestObject) (StartModelGatewayProviderPluginOAuthResponseObject, error)
 	// ListModelGatewayProviders 模型网关供应商配置与外部连接列表
 	// (GET /model-gateway/providers)
 	ListModelGatewayProviders(ctx context.Context, request ListModelGatewayProvidersRequestObject) (ListModelGatewayProvidersResponseObject, error)
@@ -60833,6 +67389,9 @@ type StrictServerInterface interface {
 	// ListModelVirtualKeys 本租户的模型 API Key（虚拟 Key）
 	// (GET /model-gateway/virtual-keys)
 	ListModelVirtualKeys(ctx context.Context, request ListModelVirtualKeysRequestObject) (ListModelVirtualKeysResponseObject, error)
+	// UpdateModelVirtualKey 编辑成员的模型 API Key
+	// (PATCH /model-gateway/virtual-keys/{key})
+	UpdateModelVirtualKey(ctx context.Context, request UpdateModelVirtualKeyRequestObject) (UpdateModelVirtualKeyResponseObject, error)
 	// RevokeModelVirtualKey 吊销成员的模型 API Key
 	// (POST /model-gateway/virtual-keys/{key}/_actions/revoke)
 	RevokeModelVirtualKey(ctx context.Context, request RevokeModelVirtualKeyRequestObject) (RevokeModelVirtualKeyResponseObject, error)
@@ -61242,6 +67801,21 @@ type StrictServerInterface interface {
 	// CreateSkillVersion 新增Skill 版本
 	// (POST /skills/{skill}/versions)
 	CreateSkillVersion(ctx context.Context, request CreateSkillVersionRequestObject) (CreateSkillVersionResponseObject, error)
+	// ListSubagents 列出租户与项目级 Subagent 定义
+	// (GET /subagents)
+	ListSubagents(ctx context.Context, request ListSubagentsRequestObject) (ListSubagentsResponseObject, error)
+	// CreateSubagent 创建 Subagent 定义
+	// (POST /subagents)
+	CreateSubagent(ctx context.Context, request CreateSubagentRequestObject) (CreateSubagentResponseObject, error)
+	// DeleteSubagent 删除 Subagent 定义
+	// (DELETE /subagents/{subagent})
+	DeleteSubagent(ctx context.Context, request DeleteSubagentRequestObject) (DeleteSubagentResponseObject, error)
+	// GetSubagent 查看单个 Subagent 详情
+	// (GET /subagents/{subagent})
+	GetSubagent(ctx context.Context, request GetSubagentRequestObject) (GetSubagentResponseObject, error)
+	// UpdateSubagent 更新 Subagent 定义
+	// (PATCH /subagents/{subagent})
+	UpdateSubagent(ctx context.Context, request UpdateSubagentRequestObject) (UpdateSubagentResponseObject, error)
 	// GetSystemStatus 租户概览的系统状态
 	// (GET /system-status)
 	GetSystemStatus(ctx context.Context, request GetSystemStatusRequestObject) (GetSystemStatusResponseObject, error)
@@ -61314,6 +67888,24 @@ type StrictServerInterface interface {
 	// SetTargetVisibility 设置可见范围
 	// (PUT /targets/{target}/visibility)
 	SetTargetVisibility(ctx context.Context, request SetTargetVisibilityRequestObject) (SetTargetVisibilityResponseObject, error)
+	// ListTenantOtlpExporters 列出当前租户配置的元数据级 OTLP 导出器
+	// (GET /telemetry/otlp-exporters)
+	ListTenantOtlpExporters(ctx context.Context, request ListTenantOtlpExportersRequestObject) (ListTenantOtlpExportersResponseObject, error)
+	// CreateTenantOtlpExporter 创建租户级 OTLP/HTTP JSON 导出器（默认仅导出元数据）
+	// (POST /telemetry/otlp-exporters)
+	CreateTenantOtlpExporter(ctx context.Context, request CreateTenantOtlpExporterRequestObject) (CreateTenantOtlpExporterResponseObject, error)
+	// DeleteTenantOtlpExporter 删除 OTLP 导出器
+	// (DELETE /telemetry/otlp-exporters/{exporter})
+	DeleteTenantOtlpExporter(ctx context.Context, request DeleteTenantOtlpExporterRequestObject) (DeleteTenantOtlpExporterResponseObject, error)
+	// GetTenantOtlpExporter 获取单个 OTLP 导出器配置
+	// (GET /telemetry/otlp-exporters/{exporter})
+	GetTenantOtlpExporter(ctx context.Context, request GetTenantOtlpExporterRequestObject) (GetTenantOtlpExporterResponseObject, error)
+	// UpdateTenantOtlpExporter 更新 OTLP 导出器配置
+	// (PATCH /telemetry/otlp-exporters/{exporter})
+	UpdateTenantOtlpExporter(ctx context.Context, request UpdateTenantOtlpExporterRequestObject) (UpdateTenantOtlpExporterResponseObject, error)
+	// TestTenantOtlpExporter 探测 OTLP 接收器连通性与鉴权
+	// (POST /telemetry/otlp-exporters/{exporter}/_actions/test)
+	TestTenantOtlpExporter(ctx context.Context, request TestTenantOtlpExporterRequestObject) (TestTenantOtlpExporterResponseObject, error)
 	// ListTenantAgents 租户的 Agent 启用与固定版本
 	// (GET /tenant-agents)
 	ListTenantAgents(ctx context.Context, request ListTenantAgentsRequestObject) (ListTenantAgentsResponseObject, error)
@@ -61449,6 +68041,9 @@ type StrictServerInterface interface {
 	// ListLlmUsageRequestAttempts 查看单次 LLM 请求的上游尝试与故障切换时间线
 	// (GET /usage/llm/requests/{request_id}/attempts)
 	ListLlmUsageRequestAttempts(ctx context.Context, request ListLlmUsageRequestAttemptsRequestObject) (ListLlmUsageRequestAttemptsResponseObject, error)
+	// GetLlmUsageRequestPayload 查看单次 LLM 请求的 D-129 留存正文、PII 脱敏记录与上游错误详情
+	// (GET /usage/llm/requests/{request_id}/payload)
+	GetLlmUsageRequestPayload(ctx context.Context, request GetLlmUsageRequestPayloadRequestObject) (GetLlmUsageRequestPayloadResponseObject, error)
 	// GetUsageReport 用量报表
 	// (GET /usage/report)
 	GetUsageReport(ctx context.Context, request GetUsageReportRequestObject) (GetUsageReportResponseObject, error)
@@ -62218,6 +68813,206 @@ func (sh *strictHandler) UploadAgentArtifact(ctx *gin.Context, agent string, ver
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(UploadAgentArtifactResponseObject); ok {
 		if err := validResponse.VisitUploadAgentArtifactResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAlertChannels operation middleware
+func (sh *strictHandler) ListAlertChannels(ctx *gin.Context, params ListAlertChannelsParams) {
+	var request ListAlertChannelsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAlertChannels(ctx, request.(ListAlertChannelsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAlertChannels")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListAlertChannelsResponseObject); ok {
+		if err := validResponse.VisitListAlertChannelsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateAlertChannel operation middleware
+func (sh *strictHandler) CreateAlertChannel(ctx *gin.Context, params CreateAlertChannelParams) {
+	var request CreateAlertChannelRequestObject
+
+	request.Params = params
+
+	var body CreateAlertChannelJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateAlertChannel(ctx, request.(CreateAlertChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateAlertChannel")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateAlertChannelResponseObject); ok {
+		if err := validResponse.VisitCreateAlertChannelResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteAlertChannel operation middleware
+func (sh *strictHandler) DeleteAlertChannel(ctx *gin.Context, channel string, params DeleteAlertChannelParams) {
+	var request DeleteAlertChannelRequestObject
+
+	request.Channel = channel
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteAlertChannel(ctx, request.(DeleteAlertChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteAlertChannel")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteAlertChannelResponseObject); ok {
+		if err := validResponse.VisitDeleteAlertChannelResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAlertChannel operation middleware
+func (sh *strictHandler) GetAlertChannel(ctx *gin.Context, channel string, params GetAlertChannelParams) {
+	var request GetAlertChannelRequestObject
+
+	request.Channel = channel
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAlertChannel(ctx, request.(GetAlertChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAlertChannel")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetAlertChannelResponseObject); ok {
+		if err := validResponse.VisitGetAlertChannelResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAlertChannel operation middleware
+func (sh *strictHandler) UpdateAlertChannel(ctx *gin.Context, channel string, params UpdateAlertChannelParams) {
+	var request UpdateAlertChannelRequestObject
+
+	request.Channel = channel
+	request.Params = params
+
+	var body UpdateAlertChannelJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateAlertChannel(ctx, request.(UpdateAlertChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAlertChannel")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateAlertChannelResponseObject); ok {
+		if err := validResponse.VisitUpdateAlertChannelResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestAlertChannel operation middleware
+func (sh *strictHandler) TestAlertChannel(ctx *gin.Context, channel string, params TestAlertChannelParams) {
+	var request TestAlertChannelRequestObject
+
+	request.Channel = channel
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.TestAlertChannel(ctx, request.(TestAlertChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestAlertChannel")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(TestAlertChannelResponseObject); ok {
+		if err := validResponse.VisitTestAlertChannelResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAlertDeliveries operation middleware
+func (sh *strictHandler) ListAlertDeliveries(ctx *gin.Context, params ListAlertDeliveriesParams) {
+	var request ListAlertDeliveriesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAlertDeliveries(ctx, request.(ListAlertDeliveriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAlertDeliveries")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListAlertDeliveriesResponseObject); ok {
+		if err := validResponse.VisitListAlertDeliveriesResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -65438,6 +72233,153 @@ func (sh *strictHandler) GetInstanceSnapshot(ctx *gin.Context, instance Instance
 	}
 }
 
+// ListInstructions operation middleware
+func (sh *strictHandler) ListInstructions(ctx *gin.Context, params ListInstructionsParams) {
+	var request ListInstructionsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListInstructions(ctx, request.(ListInstructionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListInstructions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListInstructionsResponseObject); ok {
+		if err := validResponse.VisitListInstructionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateInstruction operation middleware
+func (sh *strictHandler) CreateInstruction(ctx *gin.Context, params CreateInstructionParams) {
+	var request CreateInstructionRequestObject
+
+	request.Params = params
+
+	var body CreateInstructionJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateInstruction(ctx, request.(CreateInstructionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateInstruction")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateInstructionResponseObject); ok {
+		if err := validResponse.VisitCreateInstructionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteInstruction operation middleware
+func (sh *strictHandler) DeleteInstruction(ctx *gin.Context, instruction string, params DeleteInstructionParams) {
+	var request DeleteInstructionRequestObject
+
+	request.Instruction = instruction
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteInstruction(ctx, request.(DeleteInstructionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteInstruction")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteInstructionResponseObject); ok {
+		if err := validResponse.VisitDeleteInstructionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetInstruction operation middleware
+func (sh *strictHandler) GetInstruction(ctx *gin.Context, instruction string, params GetInstructionParams) {
+	var request GetInstructionRequestObject
+
+	request.Instruction = instruction
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetInstruction(ctx, request.(GetInstructionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetInstruction")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetInstructionResponseObject); ok {
+		if err := validResponse.VisitGetInstructionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateInstruction operation middleware
+func (sh *strictHandler) UpdateInstruction(ctx *gin.Context, instruction string, params UpdateInstructionParams) {
+	var request UpdateInstructionRequestObject
+
+	request.Instruction = instruction
+	request.Params = params
+
+	var body UpdateInstructionJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateInstruction(ctx, request.(UpdateInstructionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateInstruction")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateInstructionResponseObject); ok {
+		if err := validResponse.VisitUpdateInstructionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // AcceptInvitation operation middleware
 func (sh *strictHandler) AcceptInvitation(ctx *gin.Context) {
 	var request AcceptInvitationRequestObject
@@ -65695,6 +72637,32 @@ func (sh *strictHandler) SetLifecyclePolicy(ctx *gin.Context, level LifecyclePol
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(SetLifecyclePolicyResponseObject); ok {
 		if err := validResponse.VisitSetLifecyclePolicyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CompleteMcpOAuthCallback operation middleware
+func (sh *strictHandler) CompleteMcpOAuthCallback(ctx *gin.Context, params CompleteMcpOAuthCallbackParams) {
+	var request CompleteMcpOAuthCallbackRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CompleteMcpOAuthCallback(ctx, request.(CompleteMcpOAuthCallbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CompleteMcpOAuthCallback")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CompleteMcpOAuthCallbackResponseObject); ok {
+		if err := validResponse.VisitCompleteMcpOAuthCallbackResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -66064,6 +73032,114 @@ func (sh *strictHandler) AllowMcpServerEgress(ctx *gin.Context, mcpServer string
 	}
 }
 
+// AuthorizeMcpServerOAuth operation middleware
+func (sh *strictHandler) AuthorizeMcpServerOAuth(ctx *gin.Context, mcpServer string, params AuthorizeMcpServerOAuthParams) {
+	var request AuthorizeMcpServerOAuthRequestObject
+
+	request.McpServer = mcpServer
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.AuthorizeMcpServerOAuth(ctx, request.(AuthorizeMcpServerOAuthRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AuthorizeMcpServerOAuth")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(AuthorizeMcpServerOAuthResponseObject); ok {
+		if err := validResponse.VisitAuthorizeMcpServerOAuthResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DiscoverMcpServerOAuth operation middleware
+func (sh *strictHandler) DiscoverMcpServerOAuth(ctx *gin.Context, mcpServer string, params DiscoverMcpServerOAuthParams) {
+	var request DiscoverMcpServerOAuthRequestObject
+
+	request.McpServer = mcpServer
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DiscoverMcpServerOAuth(ctx, request.(DiscoverMcpServerOAuthRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DiscoverMcpServerOAuth")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DiscoverMcpServerOAuthResponseObject); ok {
+		if err := validResponse.VisitDiscoverMcpServerOAuthResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeMcpServerOAuthToken operation middleware
+func (sh *strictHandler) RevokeMcpServerOAuthToken(ctx *gin.Context, mcpServer string, params RevokeMcpServerOAuthTokenParams) {
+	var request RevokeMcpServerOAuthTokenRequestObject
+
+	request.McpServer = mcpServer
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeMcpServerOAuthToken(ctx, request.(RevokeMcpServerOAuthTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeMcpServerOAuthToken")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RevokeMcpServerOAuthTokenResponseObject); ok {
+		if err := validResponse.VisitRevokeMcpServerOAuthTokenResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMcpServerOAuthStatus operation middleware
+func (sh *strictHandler) GetMcpServerOAuthStatus(ctx *gin.Context, mcpServer string, params GetMcpServerOAuthStatusParams) {
+	var request GetMcpServerOAuthStatusRequestObject
+
+	request.McpServer = mcpServer
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMcpServerOAuthStatus(ctx, request.(GetMcpServerOAuthStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMcpServerOAuthStatus")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetMcpServerOAuthStatusResponseObject); ok {
+		if err := validResponse.VisitGetMcpServerOAuthStatusResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMcpServerRequests operation middleware
 func (sh *strictHandler) ListMcpServerRequests(ctx *gin.Context, mcpServer string, params ListMcpServerRequestsParams) {
 	var request ListMcpServerRequestsRequestObject
@@ -66360,6 +73436,40 @@ func (sh *strictHandler) ListMyModelKeyModels(ctx *gin.Context, params ListMyMod
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(ListMyModelKeyModelsResponseObject); ok {
 		if err := validResponse.VisitListMyModelKeyModelsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateMyModelKey operation middleware
+func (sh *strictHandler) UpdateMyModelKey(ctx *gin.Context, key ModelVirtualKeyPath, params UpdateMyModelKeyParams) {
+	var request UpdateMyModelKeyRequestObject
+
+	request.Key = key
+	request.Params = params
+
+	var body UpdateMyModelKeyJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateMyModelKey(ctx, request.(UpdateMyModelKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateMyModelKey")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateMyModelKeyResponseObject); ok {
+		if err := validResponse.VisitUpdateMyModelKeyResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -66985,6 +74095,345 @@ func (sh *strictHandler) ListModelGatewayPresets(ctx *gin.Context, params ListMo
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(ListModelGatewayPresetsResponseObject); ok {
 		if err := validResponse.VisitListModelGatewayPresetsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListModelGatewayProviderPlugins operation middleware
+func (sh *strictHandler) ListModelGatewayProviderPlugins(ctx *gin.Context, params ListModelGatewayProviderPluginsParams) {
+	var request ListModelGatewayProviderPluginsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListModelGatewayProviderPlugins(ctx, request.(ListModelGatewayProviderPluginsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListModelGatewayProviderPlugins")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListModelGatewayProviderPluginsResponseObject); ok {
+		if err := validResponse.VisitListModelGatewayProviderPluginsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InstallModelGatewayProviderPlugin operation middleware
+func (sh *strictHandler) InstallModelGatewayProviderPlugin(ctx *gin.Context, params InstallModelGatewayProviderPluginParams) {
+	var request InstallModelGatewayProviderPluginRequestObject
+
+	request.Params = params
+
+	var body InstallModelGatewayProviderPluginJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.InstallModelGatewayProviderPlugin(ctx, request.(InstallModelGatewayProviderPluginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InstallModelGatewayProviderPlugin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(InstallModelGatewayProviderPluginResponseObject); ok {
+		if err := validResponse.VisitInstallModelGatewayProviderPluginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListModelGatewayProviderPluginCatalog operation middleware
+func (sh *strictHandler) ListModelGatewayProviderPluginCatalog(ctx *gin.Context, params ListModelGatewayProviderPluginCatalogParams) {
+	var request ListModelGatewayProviderPluginCatalogRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListModelGatewayProviderPluginCatalog(ctx, request.(ListModelGatewayProviderPluginCatalogRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListModelGatewayProviderPluginCatalog")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListModelGatewayProviderPluginCatalogResponseObject); ok {
+		if err := validResponse.VisitListModelGatewayProviderPluginCatalogResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteModelGatewayProviderPlugin operation middleware
+func (sh *strictHandler) DeleteModelGatewayProviderPlugin(ctx *gin.Context, plugin string, params DeleteModelGatewayProviderPluginParams) {
+	var request DeleteModelGatewayProviderPluginRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteModelGatewayProviderPlugin(ctx, request.(DeleteModelGatewayProviderPluginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteModelGatewayProviderPlugin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteModelGatewayProviderPluginResponseObject); ok {
+		if err := validResponse.VisitDeleteModelGatewayProviderPluginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetModelGatewayProviderPlugin operation middleware
+func (sh *strictHandler) GetModelGatewayProviderPlugin(ctx *gin.Context, plugin string, params GetModelGatewayProviderPluginParams) {
+	var request GetModelGatewayProviderPluginRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetModelGatewayProviderPlugin(ctx, request.(GetModelGatewayProviderPluginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetModelGatewayProviderPlugin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetModelGatewayProviderPluginResponseObject); ok {
+		if err := validResponse.VisitGetModelGatewayProviderPluginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateModelGatewayProviderPlugin operation middleware
+func (sh *strictHandler) UpdateModelGatewayProviderPlugin(ctx *gin.Context, plugin string, params UpdateModelGatewayProviderPluginParams) {
+	var request UpdateModelGatewayProviderPluginRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	var body UpdateModelGatewayProviderPluginJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateModelGatewayProviderPlugin(ctx, request.(UpdateModelGatewayProviderPluginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateModelGatewayProviderPlugin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateModelGatewayProviderPluginResponseObject); ok {
+		if err := validResponse.VisitUpdateModelGatewayProviderPluginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateProviderFromMagpiePlugin operation middleware
+func (sh *strictHandler) CreateProviderFromMagpiePlugin(ctx *gin.Context, plugin string, params CreateProviderFromMagpiePluginParams) {
+	var request CreateProviderFromMagpiePluginRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	var body CreateProviderFromMagpiePluginJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateProviderFromMagpiePlugin(ctx, request.(CreateProviderFromMagpiePluginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateProviderFromMagpiePlugin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateProviderFromMagpiePluginResponseObject); ok {
+		if err := validResponse.VisitCreateProviderFromMagpiePluginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SyncModelGatewayProviderPlugin operation middleware
+func (sh *strictHandler) SyncModelGatewayProviderPlugin(ctx *gin.Context, plugin string, params SyncModelGatewayProviderPluginParams) {
+	var request SyncModelGatewayProviderPluginRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.SyncModelGatewayProviderPlugin(ctx, request.(SyncModelGatewayProviderPluginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SyncModelGatewayProviderPlugin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(SyncModelGatewayProviderPluginResponseObject); ok {
+		if err := validResponse.VisitSyncModelGatewayProviderPluginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddModelGatewayProviderPluginAPIKey operation middleware
+func (sh *strictHandler) AddModelGatewayProviderPluginAPIKey(ctx *gin.Context, plugin string, params AddModelGatewayProviderPluginAPIKeyParams) {
+	var request AddModelGatewayProviderPluginAPIKeyRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	var body AddModelGatewayProviderPluginAPIKeyJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.AddModelGatewayProviderPluginAPIKey(ctx, request.(AddModelGatewayProviderPluginAPIKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddModelGatewayProviderPluginAPIKey")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(AddModelGatewayProviderPluginAPIKeyResponseObject); ok {
+		if err := validResponse.VisitAddModelGatewayProviderPluginAPIKeyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishModelGatewayProviderPluginOAuth operation middleware
+func (sh *strictHandler) FinishModelGatewayProviderPluginOAuth(ctx *gin.Context, plugin string, params FinishModelGatewayProviderPluginOAuthParams) {
+	var request FinishModelGatewayProviderPluginOAuthRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	var body FinishModelGatewayProviderPluginOAuthJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.FinishModelGatewayProviderPluginOAuth(ctx, request.(FinishModelGatewayProviderPluginOAuthRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishModelGatewayProviderPluginOAuth")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(FinishModelGatewayProviderPluginOAuthResponseObject); ok {
+		if err := validResponse.VisitFinishModelGatewayProviderPluginOAuthResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartModelGatewayProviderPluginOAuth operation middleware
+func (sh *strictHandler) StartModelGatewayProviderPluginOAuth(ctx *gin.Context, plugin string, params StartModelGatewayProviderPluginOAuthParams) {
+	var request StartModelGatewayProviderPluginOAuthRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	var body StartModelGatewayProviderPluginOAuthJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.StartModelGatewayProviderPluginOAuth(ctx, request.(StartModelGatewayProviderPluginOAuthRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartModelGatewayProviderPluginOAuth")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(StartModelGatewayProviderPluginOAuthResponseObject); ok {
+		if err := validResponse.VisitStartModelGatewayProviderPluginOAuthResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -67976,6 +75425,40 @@ func (sh *strictHandler) ListModelVirtualKeys(ctx *gin.Context, params ListModel
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(ListModelVirtualKeysResponseObject); ok {
 		if err := validResponse.VisitListModelVirtualKeysResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateModelVirtualKey operation middleware
+func (sh *strictHandler) UpdateModelVirtualKey(ctx *gin.Context, key ModelVirtualKeyPath, params UpdateModelVirtualKeyParams) {
+	var request UpdateModelVirtualKeyRequestObject
+
+	request.Key = key
+	request.Params = params
+
+	var body UpdateModelVirtualKeyJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateModelVirtualKey(ctx, request.(UpdateModelVirtualKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateModelVirtualKey")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateModelVirtualKeyResponseObject); ok {
+		if err := validResponse.VisitUpdateModelVirtualKeyResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -71937,6 +79420,153 @@ func (sh *strictHandler) CreateSkillVersion(ctx *gin.Context, skill string, para
 	}
 }
 
+// ListSubagents operation middleware
+func (sh *strictHandler) ListSubagents(ctx *gin.Context, params ListSubagentsParams) {
+	var request ListSubagentsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListSubagents(ctx, request.(ListSubagentsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSubagents")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListSubagentsResponseObject); ok {
+		if err := validResponse.VisitListSubagentsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateSubagent operation middleware
+func (sh *strictHandler) CreateSubagent(ctx *gin.Context, params CreateSubagentParams) {
+	var request CreateSubagentRequestObject
+
+	request.Params = params
+
+	var body CreateSubagentJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateSubagent(ctx, request.(CreateSubagentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateSubagent")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateSubagentResponseObject); ok {
+		if err := validResponse.VisitCreateSubagentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteSubagent operation middleware
+func (sh *strictHandler) DeleteSubagent(ctx *gin.Context, subagent string, params DeleteSubagentParams) {
+	var request DeleteSubagentRequestObject
+
+	request.Subagent = subagent
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteSubagent(ctx, request.(DeleteSubagentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteSubagent")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteSubagentResponseObject); ok {
+		if err := validResponse.VisitDeleteSubagentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSubagent operation middleware
+func (sh *strictHandler) GetSubagent(ctx *gin.Context, subagent string, params GetSubagentParams) {
+	var request GetSubagentRequestObject
+
+	request.Subagent = subagent
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetSubagent(ctx, request.(GetSubagentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSubagent")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetSubagentResponseObject); ok {
+		if err := validResponse.VisitGetSubagentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSubagent operation middleware
+func (sh *strictHandler) UpdateSubagent(ctx *gin.Context, subagent string, params UpdateSubagentParams) {
+	var request UpdateSubagentRequestObject
+
+	request.Subagent = subagent
+	request.Params = params
+
+	var body UpdateSubagentJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateSubagent(ctx, request.(UpdateSubagentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSubagent")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateSubagentResponseObject); ok {
+		if err := validResponse.VisitUpdateSubagentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetSystemStatus operation middleware
 func (sh *strictHandler) GetSystemStatus(ctx *gin.Context, params GetSystemStatusParams) {
 	var request GetSystemStatusRequestObject
@@ -72622,6 +80252,180 @@ func (sh *strictHandler) SetTargetVisibility(ctx *gin.Context, target string, pa
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(SetTargetVisibilityResponseObject); ok {
 		if err := validResponse.VisitSetTargetVisibilityResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTenantOtlpExporters operation middleware
+func (sh *strictHandler) ListTenantOtlpExporters(ctx *gin.Context, params ListTenantOtlpExportersParams) {
+	var request ListTenantOtlpExportersRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTenantOtlpExporters(ctx, request.(ListTenantOtlpExportersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTenantOtlpExporters")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListTenantOtlpExportersResponseObject); ok {
+		if err := validResponse.VisitListTenantOtlpExportersResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateTenantOtlpExporter operation middleware
+func (sh *strictHandler) CreateTenantOtlpExporter(ctx *gin.Context, params CreateTenantOtlpExporterParams) {
+	var request CreateTenantOtlpExporterRequestObject
+
+	request.Params = params
+
+	var body CreateTenantOtlpExporterJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateTenantOtlpExporter(ctx, request.(CreateTenantOtlpExporterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateTenantOtlpExporter")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateTenantOtlpExporterResponseObject); ok {
+		if err := validResponse.VisitCreateTenantOtlpExporterResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteTenantOtlpExporter operation middleware
+func (sh *strictHandler) DeleteTenantOtlpExporter(ctx *gin.Context, exporter string, params DeleteTenantOtlpExporterParams) {
+	var request DeleteTenantOtlpExporterRequestObject
+
+	request.Exporter = exporter
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteTenantOtlpExporter(ctx, request.(DeleteTenantOtlpExporterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteTenantOtlpExporter")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DeleteTenantOtlpExporterResponseObject); ok {
+		if err := validResponse.VisitDeleteTenantOtlpExporterResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTenantOtlpExporter operation middleware
+func (sh *strictHandler) GetTenantOtlpExporter(ctx *gin.Context, exporter string, params GetTenantOtlpExporterParams) {
+	var request GetTenantOtlpExporterRequestObject
+
+	request.Exporter = exporter
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTenantOtlpExporter(ctx, request.(GetTenantOtlpExporterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTenantOtlpExporter")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetTenantOtlpExporterResponseObject); ok {
+		if err := validResponse.VisitGetTenantOtlpExporterResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateTenantOtlpExporter operation middleware
+func (sh *strictHandler) UpdateTenantOtlpExporter(ctx *gin.Context, exporter string, params UpdateTenantOtlpExporterParams) {
+	var request UpdateTenantOtlpExporterRequestObject
+
+	request.Exporter = exporter
+	request.Params = params
+
+	var body UpdateTenantOtlpExporterJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateTenantOtlpExporter(ctx, request.(UpdateTenantOtlpExporterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateTenantOtlpExporter")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateTenantOtlpExporterResponseObject); ok {
+		if err := validResponse.VisitUpdateTenantOtlpExporterResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestTenantOtlpExporter operation middleware
+func (sh *strictHandler) TestTenantOtlpExporter(ctx *gin.Context, exporter string, params TestTenantOtlpExporterParams) {
+	var request TestTenantOtlpExporterRequestObject
+
+	request.Exporter = exporter
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.TestTenantOtlpExporter(ctx, request.(TestTenantOtlpExporterRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestTenantOtlpExporter")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(TestTenantOtlpExporterResponseObject); ok {
+		if err := validResponse.VisitTestTenantOtlpExporterResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -73961,6 +81765,33 @@ func (sh *strictHandler) ListLlmUsageRequestAttempts(ctx *gin.Context, requestId
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(ListLlmUsageRequestAttemptsResponseObject); ok {
 		if err := validResponse.VisitListLlmUsageRequestAttemptsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetLlmUsageRequestPayload operation middleware
+func (sh *strictHandler) GetLlmUsageRequestPayload(ctx *gin.Context, requestId string, params GetLlmUsageRequestPayloadParams) {
+	var request GetLlmUsageRequestPayloadRequestObject
+
+	request.RequestId = requestId
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetLlmUsageRequestPayload(ctx, request.(GetLlmUsageRequestPayloadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetLlmUsageRequestPayload")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetLlmUsageRequestPayloadResponseObject); ok {
+		if err := validResponse.VisitGetLlmUsageRequestPayloadResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

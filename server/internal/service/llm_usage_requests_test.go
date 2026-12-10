@@ -57,4 +57,29 @@ func TestLLMUsageRequestRow(t *testing.T) {
 	if r, err := numericRat(pgtype.Numeric{Int: big.NewInt(3), Exp: 2, Valid: true}); err != nil || r.Cmp(big.NewRat(300, 1)) != 0 {
 		t.Fatalf("numericRat: %v %v", r, err)
 	}
+
+	// D-133 expanded metadata fields.
+	rich := base
+	rich.CacheWriteTokens = pgtype.Int8{Int64: 3200, Valid: true}
+	rich.CacheWrite1hTokens = pgtype.Int8{Int64: 1600, Valid: true}
+	rich.ReasoningTokens = pgtype.Int8{Int64: 450, Valid: true}
+	rich.StopReason = text("end_turn")
+	rich.Stream = pgtype.Bool{Bool: true, Valid: true}
+	rich.ProviderID = text("mgw_1")
+	rich.RouteGroupID = text("mrg_1")
+	rich.VirtualKeyID = text("mvk_1")
+	rich.BytesIn = 2048
+	rich.BytesOut = 4096
+	gotRich, err := llmUsageRequest(rich)
+	if err != nil {
+		t.Fatalf("rich row: %v", err)
+	}
+	if gotRich.CacheWriteTokens == nil || *gotRich.CacheWriteTokens != 3200 ||
+		gotRich.CacheWrite1hTokens == nil || *gotRich.CacheWrite1hTokens != 1600 ||
+		gotRich.ReasoningTokens == nil || *gotRich.ReasoningTokens != 450 ||
+		gotRich.StopReason != "end_turn" || gotRich.Stream == nil || !*gotRich.Stream ||
+		gotRich.ProviderID != "mgw_1" || gotRich.RouteGroupID != "mrg_1" ||
+		gotRich.VirtualKeyID != "mvk_1" || gotRich.BytesIn != 2048 || gotRich.BytesOut != 4096 {
+		t.Fatalf("unexpected D-133 fields on rich row: %+v", gotRich)
+	}
 }

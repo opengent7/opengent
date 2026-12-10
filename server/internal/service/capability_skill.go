@@ -13,6 +13,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/capability"
+	"github.com/opengent7/opengent/server/internal/capability/skillscan"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -28,13 +29,27 @@ func skillViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string
 	if err != nil {
 		return nil, err
 	}
-	versions, err := versionMap(q.SkillVersionNumbers(ctx, tenantID))
+	verRows, err := q.SkillVersionNumbers(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
+	type verMeta struct {
+		version  int32
+		status   string
+		findings int
+	}
+	versions := make(map[string]verMeta, len(verRows))
+	for _, vr := range verRows {
+		count := 0
+		if rep := parseSkillScanReport(vr.ScanReport); rep != nil {
+			count = len(rep.Findings)
+		}
+		versions[vr.ID] = verMeta{version: vr.Version, status: vr.ScanStatus, findings: count}
+	}
 	out := make([]SkillView, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, newSkillView(r, ownMode(skillEntry(r), projectID, modes[capKey(domain.CapabilitySkill, r.ID)]), versions[r.ID]))
+		vm := versions[r.ID]
+		out = append(out, newSkillView(r, ownMode(skillEntry(r), projectID, modes[capKey(domain.CapabilitySkill, r.ID)]), vm.version, vm.status, vm.findings))
 	}
 	return out, nil
 }
@@ -111,6 +126,26 @@ func (s *CapabilityService) CreateSkill(ctx context.Context, in SkillInput) (Ski
 	return out, nil
 }
 
+func enforceSkillScanHighPolicy(ctx context.Context, q *sqlc.Queries, tenantID string, rep skillscan.Report) error {
+	if rep.Status != skillscan.StatusHigh {
+		return nil
+	}
+	pol, err := loadSecurityPolicy(ctx, q, tenantID)
+	if err != nil {
+		return err
+	}
+	if !pol.BlocksHighRiskSkills() {
+		return nil
+	}
+	return errs.New(errs.CodeSkillScanBlocked, "skill security scan detected high-risk findings and tenant policy blocks publishing high-risk skills").
+		WithDetails(map[string]any{
+			"field":          "package",
+			"scan_status":    rep.Status,
+			"score":          rep.Score,
+			"findings_count": len(rep.Findings),
+		})
+}
+
 // createSkillWithPackage validates & zips files outside the transaction (applying src.NameOverride
 // to SKILL.md frontmatter before hashing), then atomically inserts the Skill, v1, mode assignment,
 // and audit entry in a single transaction so failures never leave empty shells or orphan deletes.
@@ -144,6 +179,8 @@ func (s *CapabilityService) createSkillWithPackage(
 		f.Data = rewritten
 		files["SKILL.md"] = f
 	}
+	scanRep := skillscan.Scan(files)
+	scanJSON, _ := json.Marshal(scanRep)
 	content, sum, err := files.Zip()
 	if err != nil {
 		return SkillView{}, SkillVersionView{}, packageErr(err)
@@ -159,6 +196,9 @@ func (s *CapabilityService) createSkillWithPackage(
 		if err := newEntryChecks(ctx, q, a, in.Scope, in.ProjectID, in.Name, deref(in.Description)); err != nil {
 			return err
 		}
+		if err := enforceSkillScanHighPolicy(ctx, q, a.tenantID, scanRep); err != nil {
+			return err
+		}
 		r, err := q.CreateSkill(ctx, sqlc.CreateSkillParams{
 			ID: ids.New(ids.Skill), TenantID: a.tenantID, Scope: in.Scope, ProjectID: in.ProjectID, Name: in.Name,
 			Description: deref(in.Description), ApplicableAgents: agents, CreatedBy: text(a.p.UserID),
@@ -171,7 +211,8 @@ func (s *CapabilityService) createSkillWithPackage(
 		}
 		verRow, err = q.CreateSkillVersion(ctx, sqlc.CreateSkillVersionParams{
 			ID: ids.New(ids.SkillVersion), TenantID: a.tenantID, SkillID: r.ID, Version: 1, Sha256: sum,
-			SizeBytes: int64(len(content)), Source: srcJSON, GitCommit: commit, Content: content, CreatedBy: text(a.p.UserID),
+			SizeBytes: int64(len(content)), Source: srcJSON, GitCommit: commit, Content: content,
+			ScanStatus: scanRep.Status, ScanReport: scanJSON, CreatedBy: text(a.p.UserID),
 		})
 		if err != nil {
 			return err
@@ -188,6 +229,7 @@ func (s *CapabilityService) createSkillWithPackage(
 		params := map[string]any{
 			"scope": r.Scope, "project_id": r.ProjectID, "name": r.Name, "mode": skillOut.Mode,
 			"version": int32(1), "version_id": verRow.ID, "sha256": sum, "source": src, "git_commit": commit,
+			"scan_status": scanRep.Status, "scan_findings_count": len(scanRep.Findings),
 		}
 		for k, v := range extraAudit {
 			params[k] = v
@@ -415,6 +457,8 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 		f.Data = rewritten
 		files["SKILL.md"] = f
 	}
+	scanRep := skillscan.Scan(files)
+	scanJSON, _ := json.Marshal(scanRep)
 	content, sum, err := files.Zip()
 	if err != nil {
 		return SkillVersionView{}, packageErr(err)
@@ -425,13 +469,17 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 		if _, err := loadSkill(ctx, q, a, id, true); err != nil {
 			return err
 		}
+		if err := enforceSkillScanHighPolicy(ctx, q, a.tenantID, scanRep); err != nil {
+			return err
+		}
 		next, err := q.NextSkillVersion(ctx, sqlc.NextSkillVersionParams{TenantID: a.tenantID, SkillID: id})
 		if err != nil {
 			return err
 		}
 		out, err = q.CreateSkillVersion(ctx, sqlc.CreateSkillVersionParams{
 			ID: ids.New(ids.SkillVersion), TenantID: a.tenantID, SkillID: id, Version: next, Sha256: sum,
-			SizeBytes: int64(len(content)), Source: srcJSON, GitCommit: commit, Content: content, CreatedBy: text(a.p.UserID),
+			SizeBytes: int64(len(content)), Source: srcJSON, GitCommit: commit, Content: content,
+			ScanStatus: scanRep.Status, ScanReport: scanJSON, CreatedBy: text(a.p.UserID),
 		})
 		if err != nil {
 			return err
@@ -439,7 +487,10 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 		if _, err := q.UpdateSkill(ctx, sqlc.UpdateSkillParams{TenantID: a.tenantID, ID: id, CurrentVersionID: text(out.ID)}); err != nil {
 			return err
 		}
-		params := map[string]any{"version": next, "sha256": sum, "source": src, "git_commit": commit}
+		params := map[string]any{
+			"version": next, "sha256": sum, "source": src, "git_commit": commit,
+			"scan_status": scanRep.Status, "scan_findings_count": len(scanRep.Findings),
+		}
 		if in.Git != nil && in.Git.SecretID != "" {
 			params["secret_id"] = in.Git.SecretID
 		}
@@ -476,6 +527,8 @@ type ProbeSkillCandidateView struct {
 	FrontmatterError string
 	InstalledID      string
 	Conflict         bool
+	ScanStatus       string
+	ScanReport       *skillscan.Report
 }
 
 type ProbeSkillResult struct {
@@ -549,6 +602,7 @@ func (s *CapabilityService) ProbeSkillSource(ctx context.Context, in ProbeSkillI
 	var meta ProbeSkillSourceMeta
 	var candidates []capability.SkillCandidate
 	var truncated bool
+	var zipFiles capability.Files
 
 	if in.Zip != nil {
 		sum := sha256.Sum256(in.Zip)
@@ -556,6 +610,7 @@ func (s *CapabilityService) ProbeSkillSource(ctx context.Context, in ProbeSkillI
 		if ferr != nil {
 			return ProbeSkillResult{}, packageErr(ferr)
 		}
+		zipFiles = files
 		candidates, truncated, err = capability.DiscoverSkillsInFiles(files, "")
 		if err != nil {
 			return ProbeSkillResult{}, packageErr(err)
@@ -588,7 +643,7 @@ func (s *CapabilityService) ProbeSkillSource(ctx context.Context, in ProbeSkillI
 	views := make([]ProbeSkillCandidateView, 0, len(candidates))
 	for _, c := range candidates {
 		instID := existingByName[c.SuggestedName]
-		views = append(views, ProbeSkillCandidateView{
+		view := ProbeSkillCandidateView{
 			Path:             c.Path,
 			Name:             c.Name,
 			SuggestedName:    c.SuggestedName,
@@ -596,7 +651,19 @@ func (s *CapabilityService) ProbeSkillSource(ctx context.Context, in ProbeSkillI
 			FrontmatterError: c.FrontmatterError,
 			InstalledID:      instID,
 			Conflict:         instID != "",
-		})
+		}
+		if zipFiles != nil {
+			sub := zipFiles
+			if c.Path != "" {
+				if extracted, serr := zipFiles.Sub(c.Path); serr == nil {
+					sub = extracted
+				}
+			}
+			rep := skillscan.Scan(sub)
+			view.ScanStatus = rep.Status
+			view.ScanReport = &rep
+		}
+		views = append(views, view)
 	}
 	if s.audit != nil {
 		params := map[string]any{

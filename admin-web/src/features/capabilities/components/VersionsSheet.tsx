@@ -19,6 +19,8 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
 
 type Source = components["schemas"]["PackageSource"];
+type ScanStatus = components["schemas"]["SkillScanStatus"];
+type ScanReport = components["schemas"]["SkillScanReport"];
 type Version = {
   id: string;
   version: number;
@@ -28,6 +30,15 @@ type Version = {
   git_commit: string;
   created_at: string;
   approved?: boolean;
+  scan_status?: ScanStatus;
+  scan_report?: ScanReport;
+};
+
+const SCAN_BADGE_VARIANT: Record<ScanStatus, "secondary" | "outline" | "destructive"> = {
+  pending: "outline",
+  clean: "secondary",
+  warn: "outline",
+  high: "destructive",
 };
 type VersionsSheetProps = {
   tenant: string;
@@ -83,9 +94,17 @@ export function VersionsSheet({
           ) : (
             (query.data.items as Version[]).map((v) => (
               <div key={v.id} className="flex flex-col gap-1 border-b pb-3 text-xs last:border-b-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">v{v.version}</span>
                   {v.version === current ? <Badge>{t("versions.current")}</Badge> : null}
+                  {kind === "skill" && v.scan_status ? (
+                    <Badge variant={SCAN_BADGE_VARIANT[v.scan_status]}>
+                      {t(`scan.status.${v.scan_status}`)}
+                      {v.scan_report && v.scan_report.findings.length > 0
+                        ? ` (${v.scan_report.findings.length})`
+                        : ""}
+                    </Badge>
+                  ) : null}
                   {kind === "plugin" && !v.approved ? (
                     <button
                       type="button"
@@ -103,6 +122,45 @@ export function VersionsSheet({
                     : t("versions.uploaded")}{" "}
                   · {formatBytes(v.size_bytes)} · {formatDateTime(v.created_at)}
                 </span>
+                {kind === "skill" && v.scan_report && v.scan_report.findings.length > 0 ? (
+                  <div className="mt-1.5 flex flex-col gap-1 rounded-md border bg-muted/30 p-2">
+                    <span className="font-medium text-[11px]">
+                      {t("scan.findingsHeading", {
+                        count: v.scan_report.findings.length,
+                        score: v.scan_report.score,
+                      })}
+                    </span>
+                    <ul className="flex flex-col gap-1">
+                      {v.scan_report.findings.map((f) => (
+                        <li
+                          key={`${f.rule_id}:${f.path}:${f.line ?? 0}:${f.message}`}
+                          className="flex flex-col gap-0.5 text-[11px]"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge
+                              variant={
+                                f.severity === "critical" || f.severity === "high"
+                                  ? "destructive"
+                                  : "outline"
+                              }
+                              className="px-1 py-0 text-[10px]"
+                            >
+                              {t(`scan.severity.${f.severity}`)}
+                            </Badge>
+                            <span className="font-mono text-muted-foreground">
+                              {f.path}
+                              {f.line ? `:${f.line}` : ""}
+                            </span>
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              {f.rule_id}
+                            </span>
+                          </div>
+                          <span>{f.message}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
               </div>
             ))
           )}

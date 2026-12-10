@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -35,10 +37,32 @@ const (
 	UpstreamOpenAI           = "openai"
 	UpstreamGemini           = "gemini"
 	UpstreamOpenAICompatible = "openai_compatible"
+	UpstreamBedrock          = "bedrock"
+	UpstreamVertex           = "vertex"
+	UpstreamAzure            = "azure"
+	UpstreamMagpiePlugin     = "magpie_plugin"
 
-	GatewayAuthHeaderDefault = ""
-	GatewayAuthHeaderXAPIKey = "x-api-key"
-	GatewayAuthHeaderBearer  = "bearer"
+	AWSAuthModeSigV4  = "sigv4"
+	AWSAuthModeBearer = "bearer"
+
+	AWSAPIModeInvokeModel = "invoke_model"
+	AWSAPIModeConverse    = "converse"
+	AWSAPIModeMantle      = "mantle"
+
+	GCPPublisherAnthropic = "anthropic"
+	GCPPublisherGoogle    = "google"
+	GCPPublisherOpenAI    = "openai"
+
+	GCPAuthModeServiceAccount = "service_account"
+	GCPAuthModeAPIKey         = "api_key"
+
+	DefaultAzureAPIVersion = "2025-04-01-preview"
+
+	GatewayAuthHeaderDefault     = ""
+	GatewayAuthHeaderXAPIKey     = "x-api-key"
+	GatewayAuthHeaderXGoogAPIKey = "x-goog-api-key" //nolint:gosec // G101: HTTP header name, not a credential
+	GatewayAuthHeaderBearer      = "bearer"
+	GatewayAuthHeaderAPIKey      = "api-key"
 	// 仅限非官方 Anthropic 兼容端点同时发 x-api-key 与 Bearer。
 	GatewayAuthHeaderBoth = "both"
 
@@ -62,6 +86,7 @@ const (
 	GatewayProtocolAnthropic = "anthropic"
 	GatewayProtocolChat      = "chat"
 	GatewayProtocolResponses = "responses"
+	GatewayProtocolGemini    = "gemini"
 )
 
 const (
@@ -162,13 +187,209 @@ func GatewayPluginKind(pluginKey string) (string, error) {
 	return "", gatewayErr("plugin_key", "must be opengent, cliproxyapi, new-api, sub2api or litellm")
 }
 
+var (
+	awsRegionRE       = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)+-\d+$`)
+	gcpProjectIDRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	gcpLocationRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	azureAPIVersionRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	azureDeploymentRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+)
+
+// UpstreamCloudConfig 保存 AWS Bedrock / GCP Vertex AI / Azure OpenAI 及 Magpie 插件供应商的非敏感上游配置。
+type UpstreamCloudConfig struct {
+	AWSRegion        string          `json:"aws_region,omitempty"`
+	AWSAuthMode      string          `json:"aws_auth_mode,omitempty"`
+	AWSAPIMode       string          `json:"aws_api_mode,omitempty"`
+	GCPProjectID     string          `json:"gcp_project_id,omitempty"`
+	GCPLocation      string          `json:"gcp_location,omitempty"`
+	GCPPublisher     string          `json:"gcp_publisher,omitempty"`
+	GCPAuthMode      string          `json:"gcp_auth_mode,omitempty"`
+	AzureAPIVersion  string          `json:"azure_api_version,omitempty"`
+	AzureDeployment  string          `json:"azure_deployment,omitempty"`
+	PluginID         string          `json:"plugin_id,omitempty"`
+	PluginSpec       string          `json:"plugin_spec,omitempty"`
+	PluginProviderID string          `json:"plugin_provider_id,omitempty"`
+	PluginNPM        string          `json:"plugin_npm,omitempty"`
+	PluginOptions    map[string]bool `json:"plugin_options,omitempty"`
+	PluginVersion    string          `json:"plugin_version,omitempty"`
+	PluginDigest     string          `json:"plugin_digest,omitempty"`
+}
+
+func (c UpstreamCloudConfig) IsEmpty() bool {
+	return c.AWSRegion == "" && c.AWSAuthMode == "" && c.AWSAPIMode == "" &&
+		c.GCPProjectID == "" && c.GCPLocation == "" && c.GCPPublisher == "" && c.GCPAuthMode == "" &&
+		c.AzureAPIVersion == "" && c.AzureDeployment == "" &&
+		c.PluginID == "" && c.PluginSpec == "" && c.PluginProviderID == "" &&
+		c.PluginNPM == "" && len(c.PluginOptions) == 0 &&
+		c.PluginVersion == "" && c.PluginDigest == ""
+}
+
+func ParseUpstreamCloudConfig(raw []byte) (UpstreamCloudConfig, error) {
+	var cfg UpstreamCloudConfig
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return cfg, nil
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return UpstreamCloudConfig{}, fmt.Errorf("parse upstream_config: %w", err)
+	}
+	return cfg, nil
+}
+
+func (c UpstreamCloudConfig) JSON() []byte {
+	if c.IsEmpty() {
+		return []byte("{}")
+	}
+	raw, _ := json.Marshal(c)
+	return raw
+}
+
+func (c UpstreamCloudConfig) Normalize(upstreamProvider string) (UpstreamCloudConfig, error) {
+	c.AWSRegion = strings.ToLower(strings.TrimSpace(c.AWSRegion))
+	c.AWSAuthMode = strings.ToLower(strings.TrimSpace(c.AWSAuthMode))
+	c.AWSAPIMode = strings.ToLower(strings.TrimSpace(c.AWSAPIMode))
+	c.GCPProjectID = strings.TrimSpace(c.GCPProjectID)
+	c.GCPLocation = strings.ToLower(strings.TrimSpace(c.GCPLocation))
+	c.GCPPublisher = strings.ToLower(strings.TrimSpace(c.GCPPublisher))
+	c.GCPAuthMode = strings.ToLower(strings.TrimSpace(c.GCPAuthMode))
+	c.AzureAPIVersion = strings.TrimSpace(c.AzureAPIVersion)
+	c.AzureDeployment = strings.TrimSpace(c.AzureDeployment)
+	c.PluginID = strings.TrimSpace(c.PluginID)
+	c.PluginSpec = strings.TrimSpace(c.PluginSpec)
+	c.PluginProviderID = strings.TrimSpace(c.PluginProviderID)
+	c.PluginNPM = strings.TrimSpace(c.PluginNPM)
+
+	hasPluginFields := c.PluginID != "" || c.PluginSpec != "" || c.PluginProviderID != "" || c.PluginNPM != "" || len(c.PluginOptions) > 0
+
+	switch upstreamProvider {
+	case UpstreamBedrock:
+		if c.GCPProjectID != "" || c.GCPLocation != "" || c.GCPPublisher != "" || c.GCPAuthMode != "" || c.AzureAPIVersion != "" || c.AzureDeployment != "" || hasPluginFields {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "contains non-Bedrock fields")
+		}
+		if c.AWSRegion == "" || !awsRegionRE.MatchString(c.AWSRegion) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.aws_region", "must be a valid AWS region such as us-east-1")
+		}
+		if c.AWSAuthMode == "" {
+			c.AWSAuthMode = AWSAuthModeSigV4
+		}
+		if c.AWSAuthMode != AWSAuthModeSigV4 && c.AWSAuthMode != AWSAuthModeBearer {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.aws_auth_mode", "must be sigv4 or bearer")
+		}
+		if c.AWSAPIMode == "" {
+			c.AWSAPIMode = AWSAPIModeInvokeModel
+		}
+		switch c.AWSAPIMode {
+		case AWSAPIModeInvokeModel, AWSAPIModeConverse, AWSAPIModeMantle:
+		default:
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.aws_api_mode", "must be invoke_model, converse or mantle")
+		}
+		return c, nil
+	case UpstreamVertex:
+		if c.AWSRegion != "" || c.AWSAuthMode != "" || c.AWSAPIMode != "" || c.AzureAPIVersion != "" || c.AzureDeployment != "" || hasPluginFields {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "contains non-Vertex fields")
+		}
+		if c.GCPAuthMode == "" {
+			c.GCPAuthMode = GCPAuthModeServiceAccount
+		}
+		if c.GCPAuthMode != GCPAuthModeServiceAccount && c.GCPAuthMode != GCPAuthModeAPIKey {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_auth_mode", "must be service_account or api_key")
+		}
+		if c.GCPAuthMode == GCPAuthModeAPIKey {
+			// Vertex Express Mode allows omitting gcp_project_id (global publishers/google).
+			if c.GCPProjectID != "" && !gcpProjectIDRE.MatchString(c.GCPProjectID) {
+				return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_project_id", "must be a valid GCP project id")
+			}
+			if c.GCPLocation == "" {
+				c.GCPLocation = "global"
+			}
+		} else if !gcpProjectIDRE.MatchString(c.GCPProjectID) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_project_id", "is required for vertex upstreams")
+		}
+		if !gcpLocationRE.MatchString(c.GCPLocation) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_location", "is required for vertex upstreams (e.g. global, us, eu or us-east5)")
+		}
+		if c.GCPPublisher == "" {
+			if c.GCPAuthMode == GCPAuthModeAPIKey {
+				c.GCPPublisher = GCPPublisherGoogle
+			} else {
+				c.GCPPublisher = GCPPublisherAnthropic
+			}
+		}
+		switch c.GCPPublisher {
+		case GCPPublisherAnthropic, GCPPublisherGoogle, GCPPublisherOpenAI:
+		default:
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_publisher", "must be anthropic, google or openai")
+		}
+		return c, nil
+	case UpstreamAzure:
+		if c.AWSRegion != "" || c.AWSAuthMode != "" || c.AWSAPIMode != "" || c.GCPProjectID != "" || c.GCPLocation != "" || c.GCPPublisher != "" || c.GCPAuthMode != "" || hasPluginFields {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "contains non-Azure fields")
+		}
+		if c.AzureAPIVersion == "" {
+			c.AzureAPIVersion = DefaultAzureAPIVersion
+		}
+		if !azureAPIVersionRE.MatchString(c.AzureAPIVersion) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.azure_api_version", "must be a valid Azure OpenAI API version")
+		}
+		if c.AzureDeployment != "" && !azureDeploymentRE.MatchString(c.AzureDeployment) {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.azure_deployment", "must be 1-128 letters, digits, ., _ or -")
+		}
+		return c, nil
+	case UpstreamMagpiePlugin:
+		if c.AWSRegion != "" || c.AWSAuthMode != "" || c.AWSAPIMode != "" || c.GCPProjectID != "" || c.GCPLocation != "" || c.GCPPublisher != "" || c.GCPAuthMode != "" || c.AzureAPIVersion != "" || c.AzureDeployment != "" {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "contains non-plugin fields")
+		}
+		if c.PluginID == "" {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.plugin_id", "is required for magpie_plugin upstreams")
+		}
+		if len(c.PluginID) > 64 {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.plugin_id", "must be at most 64 characters")
+		}
+		if c.PluginSpec != "" {
+			spec, err := ValidateMagpiePluginSpec(c.PluginSpec)
+			if err != nil {
+				return UpstreamCloudConfig{}, gatewayCause("upstream_config.plugin_spec", err)
+			}
+			c.PluginSpec = spec
+		}
+		if len(c.PluginProviderID) > 128 {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.plugin_provider_id", "must be at most 128 characters")
+		}
+		if len(c.PluginNPM) > 128 {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config.plugin_npm", "must be at most 128 characters")
+		}
+		if len(c.PluginOptions) > 0 {
+			opts, err := ValidateMagpiePluginOptions(c.PluginOptions)
+			if err != nil {
+				return UpstreamCloudConfig{}, gatewayCause("upstream_config.plugin_options", err)
+			}
+			c.PluginOptions = opts
+		}
+		return c, nil
+	default:
+		if !c.IsEmpty() {
+			return UpstreamCloudConfig{}, gatewayErr("upstream_config", "is only allowed for bedrock, vertex, azure or magpie_plugin upstreams")
+		}
+		return UpstreamCloudConfig{}, nil
+	}
+}
+
+func IsCloudUpstreamProvider(upstreamProvider string) bool {
+	return upstreamProvider == UpstreamBedrock || upstreamProvider == UpstreamVertex || upstreamProvider == UpstreamAzure
+}
+
+func IsMagpiePluginProvider(upstreamProvider string) bool {
+	return upstreamProvider == UpstreamMagpiePlugin
+}
+
 type GatewayProviderSpec struct {
 	PluginKey, Name, Conversion         string
 	UpstreamProvider, UpstreamBaseURL   string
+	UpstreamConfig                      UpstreamCloudConfig
 	BaseAPI                             string
 	ChatBaseURL                         string
 	ResponsesBaseURL                    string
 	AnthropicBaseURL                    string
+	GeminiBaseURL                       string
 	ModelsURL                           string
 	AuthHeader                          string
 	BackendVersion, ExternalScopeRef    string
@@ -177,17 +398,19 @@ type GatewayProviderSpec struct {
 }
 
 func (s GatewayProviderSpec) HasProtocolBaseURLs() bool {
-	return s.ChatBaseURL != "" || s.ResponsesBaseURL != "" || s.AnthropicBaseURL != ""
+	return s.ChatBaseURL != "" || s.ResponsesBaseURL != "" || s.AnthropicBaseURL != "" || s.GeminiBaseURL != ""
 }
 
 // 滚动升级回写用：仅挑选根路径或 /v1 结尾的地址以兼容旧版 joinUnder。
 func (s GatewayProviderSpec) PrimaryLegacyURL() string {
-	order := []string{s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL}
+	order := []string{s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL}
 	switch s.BaseAPI {
 	case GatewayProtocolResponses:
-		order = []string{s.ResponsesBaseURL, s.ChatBaseURL, s.AnthropicBaseURL}
+		order = []string{s.ResponsesBaseURL, s.ChatBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL}
 	case GatewayProtocolAnthropic:
-		order = []string{s.AnthropicBaseURL, s.ChatBaseURL, s.ResponsesBaseURL}
+		order = []string{s.AnthropicBaseURL, s.ChatBaseURL, s.ResponsesBaseURL, s.GeminiBaseURL}
+	case GatewayProtocolGemini:
+		order = []string{s.GeminiBaseURL, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL}
 	}
 	for _, raw := range order {
 		if raw == "" {
@@ -210,6 +433,20 @@ type ResolvedProviderURL struct {
 	PathStyle string
 }
 
+// VertexHost returns Google Vertex AI's hostname for a location:
+// global -> aiplatform.googleapis.com, us/eu -> aiplatform.<loc>.rep.googleapis.com, regional -> <loc>-aiplatform.googleapis.com.
+func VertexHost(location string) string {
+	loc := strings.ToLower(strings.TrimSpace(location))
+	switch loc {
+	case "", "global":
+		return "aiplatform.googleapis.com"
+	case "us", "eu":
+		return "aiplatform." + loc + ".rep.googleapis.com"
+	default:
+		return loc + "-aiplatform.googleapis.com"
+	}
+}
+
 func OfficialProviderURL(upstreamProvider, protocol string) (ResolvedProviderURL, bool) {
 	switch upstreamProvider {
 	case UpstreamAnthropic:
@@ -220,6 +457,9 @@ func OfficialProviderURL(upstreamProvider, protocol string) (ResolvedProviderURL
 	case UpstreamOpenAI:
 		return ResolvedProviderURL{Raw: "https://api.openai.com/v1", PathStyle: GatewayPathStyleVersioned}, true
 	case UpstreamGemini:
+		if protocol == GatewayProtocolGemini {
+			return ResolvedProviderURL{Raw: "https://generativelanguage.googleapis.com", PathStyle: GatewayPathStyleVersioned}, true
+		}
 		if protocol == GatewayProtocolChat {
 			return ResolvedProviderURL{Raw: "https://generativelanguage.googleapis.com/v1beta/openai", PathStyle: GatewayPathStyleVersioned}, true
 		}
@@ -227,9 +467,72 @@ func OfficialProviderURL(upstreamProvider, protocol string) (ResolvedProviderURL
 	return ResolvedProviderURL{}, false
 }
 
+func OfficialCloudProviderURL(upstreamProvider string, cfg UpstreamCloudConfig) (ResolvedProviderURL, bool) {
+	switch upstreamProvider {
+	case UpstreamBedrock:
+		if cfg.AWSRegion != "" {
+			if cfg.AWSAPIMode == AWSAPIModeMantle {
+				return ResolvedProviderURL{
+					Raw:       "https://bedrock-mantle." + cfg.AWSRegion + ".api.aws",
+					PathStyle: GatewayPathStyleVersioned,
+				}, true
+			}
+			return ResolvedProviderURL{
+				Raw:       "https://bedrock-runtime." + cfg.AWSRegion + ".amazonaws.com",
+				PathStyle: GatewayPathStyleVersioned,
+			}, true
+		}
+	case UpstreamVertex:
+		if cfg.GCPLocation != "" || cfg.GCPAuthMode == GCPAuthModeAPIKey {
+			return ResolvedProviderURL{
+				Raw:       "https://" + VertexHost(cfg.GCPLocation),
+				PathStyle: GatewayPathStyleVersioned,
+			}, true
+		}
+	}
+	return ResolvedProviderURL{}, false
+}
+
+// IsOfficialCloudHost reports whether rawURL's HTTPS host belongs to the official cloud domain for upstreamProvider.
+// Used to prevent saved cloud credentials from being redirected to arbitrary hosts during transient probes.
+func IsOfficialCloudHost(upstreamProvider, rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" {
+		return false
+	}
+	switch upstreamProvider {
+	case UpstreamBedrock:
+		return (strings.HasPrefix(host, "bedrock-runtime.") && strings.HasSuffix(host, ".amazonaws.com")) ||
+			(strings.HasPrefix(host, "bedrock.") && strings.HasSuffix(host, ".amazonaws.com")) ||
+			(strings.HasPrefix(host, "bedrock-mantle.") && strings.HasSuffix(host, ".api.aws"))
+	case UpstreamVertex:
+		return host == "aiplatform.googleapis.com" ||
+			strings.HasSuffix(host, "-aiplatform.googleapis.com") ||
+			(strings.HasPrefix(host, "aiplatform.") && strings.HasSuffix(host, ".rep.googleapis.com"))
+	case UpstreamAzure:
+		return strings.HasSuffix(host, ".openai.azure.com") ||
+			strings.HasSuffix(host, ".cognitiveservices.azure.com") ||
+			strings.HasSuffix(host, ".services.ai.azure.com")
+	default:
+		return false
+	}
+}
+
 // 一旦配置任一协议独立基址即严禁回退 legacy 或官方地址，防止将未配协议的密钥发往第三方或官方域名。
 func ResolveNativeProviderURL(upstreamProvider, legacyBase, chatBase, responsesBase, anthropicBase, protocol string) (ResolvedProviderURL, bool) {
-	if chatBase != "" || responsesBase != "" || anthropicBase != "" {
+	return ResolveNativeProviderURLWithGemini(upstreamProvider, UpstreamCloudConfig{}, legacyBase, chatBase, responsesBase, anthropicBase, "", protocol)
+}
+
+func ResolveNativeProviderURLWithConfig(upstreamProvider string, cfg UpstreamCloudConfig, legacyBase, chatBase, responsesBase, anthropicBase, protocol string) (ResolvedProviderURL, bool) {
+	return ResolveNativeProviderURLWithGemini(upstreamProvider, cfg, legacyBase, chatBase, responsesBase, anthropicBase, "", protocol)
+}
+
+func ResolveNativeProviderURLWithGemini(upstreamProvider string, cfg UpstreamCloudConfig, legacyBase, chatBase, responsesBase, anthropicBase, geminiBase, protocol string) (ResolvedProviderURL, bool) {
+	if chatBase != "" || responsesBase != "" || anthropicBase != "" || geminiBase != "" {
 		switch protocol {
 		case GatewayProtocolChat:
 			if chatBase != "" {
@@ -243,11 +546,21 @@ func ResolveNativeProviderURL(upstreamProvider, legacyBase, chatBase, responsesB
 			if anthropicBase != "" {
 				return ResolvedProviderURL{Raw: anthropicBase, PathStyle: GatewayPathStyleVersioned}, true
 			}
+		case GatewayProtocolGemini:
+			if geminiBase != "" {
+				return ResolvedProviderURL{Raw: geminiBase, PathStyle: GatewayPathStyleVersioned}, true
+			}
 		}
 		return ResolvedProviderURL{}, false
 	}
 	if legacyBase != "" {
 		return ResolvedProviderURL{Raw: legacyBase, PathStyle: GatewayPathStyleLegacy}, true
+	}
+	if u, ok := OfficialCloudProviderURL(upstreamProvider, cfg); ok {
+		return u, true
+	}
+	if upstreamProvider == UpstreamMagpiePlugin {
+		return ResolvedProviderURL{Raw: MagpiePluginSentinelBaseURL, PathStyle: GatewayPathStyleVersioned}, true
 	}
 	return OfficialProviderURL(upstreamProvider, protocol)
 }
@@ -310,12 +623,13 @@ type SavedProviderURLSet struct {
 	ChatBaseURL      string
 	ResponsesBaseURL string
 	AnthropicBaseURL string
+	GeminiBaseURL    string
 	ModelsURL        string
 }
 
 func (s SavedProviderURLSet) PrimaryConfiguredURL() (string, bool) {
 	var first string
-	for _, raw := range []string{s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.UpstreamBaseURL} {
+	for _, raw := range []string{s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL, s.UpstreamBaseURL} {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
@@ -329,7 +643,7 @@ func (s SavedProviderURLSet) PrimaryConfiguredURL() (string, bool) {
 		}
 	}
 	if first == "" {
-		for _, proto := range []string{GatewayProtocolChat, GatewayProtocolResponses, GatewayProtocolAnthropic} {
+		for _, proto := range []string{GatewayProtocolChat, GatewayProtocolResponses, GatewayProtocolAnthropic, GatewayProtocolGemini} {
 			if off, ok := OfficialProviderURL(s.UpstreamProvider, proto); ok {
 				if first == "" {
 					first = off.Raw
@@ -344,11 +658,17 @@ func (s SavedProviderURLSet) PrimaryConfiguredURL() (string, bool) {
 
 // 无显式 models_url 时的默认探测协议，须与 service.probeProtocol 保持一致。
 func DefaultCatalogProtocol(baseAPI, upstreamProvider, chatBase, responsesBase, anthropicBase string) string {
+	return DefaultCatalogProtocolWithGemini(baseAPI, upstreamProvider, chatBase, responsesBase, anthropicBase, "")
+}
+
+func DefaultCatalogProtocolWithGemini(baseAPI, upstreamProvider, chatBase, responsesBase, anthropicBase, geminiBase string) string {
 	switch {
 	case baseAPI == GatewayProtocolAnthropic:
 		return GatewayProtocolAnthropic
 	case baseAPI == GatewayProtocolResponses:
 		return GatewayProtocolResponses
+	case baseAPI == GatewayProtocolGemini:
+		return GatewayProtocolGemini
 	case baseAPI == GatewayProtocolChat:
 		return GatewayProtocolChat
 	case strings.TrimSpace(chatBase) != "":
@@ -357,8 +677,12 @@ func DefaultCatalogProtocol(baseAPI, upstreamProvider, chatBase, responsesBase, 
 		return GatewayProtocolResponses
 	case strings.TrimSpace(anthropicBase) != "":
 		return GatewayProtocolAnthropic
+	case strings.TrimSpace(geminiBase) != "":
+		return GatewayProtocolGemini
 	case upstreamProvider == UpstreamAnthropic:
 		return GatewayProtocolAnthropic
+	case upstreamProvider == UpstreamGemini:
+		return GatewayProtocolGemini
 	default:
 		return GatewayProtocolChat
 	}
@@ -374,6 +698,8 @@ func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey
 		rest = "v1/responses"
 	case GatewayProtocolAnthropic:
 		rest = "v1/messages"
+	case GatewayProtocolGemini:
+		rest = "v1beta/models"
 	default:
 		return "", "", "", false
 	}
@@ -391,11 +717,14 @@ func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey
 		return "", "", "", false
 	}
 	prefix := strings.TrimRight(wirePath, "/")
-	if pathStyle == GatewayPathStyleVersioned && (proto == GatewayProtocolChat || proto == GatewayProtocolResponses) {
+	switch {
+	case proto == GatewayProtocolGemini:
+		prefix = strings.TrimSuffix(prefix, "/v1beta")
+	case pathStyle == GatewayPathStyleVersioned && (proto == GatewayProtocolChat || proto == GatewayProtocolResponses):
 		if prefix != "" {
 			rest = strings.TrimPrefix(rest, "v1/")
 		}
-	} else if strings.HasSuffix(prefix, "/v1") {
+	case strings.HasSuffix(prefix, "/v1"):
 		prefix = strings.TrimSuffix(prefix, "/v1")
 	}
 	return strings.ToLower(u.Scheme), hk, prefix + "/" + rest, true
@@ -417,13 +746,20 @@ func EffectiveCatalogURL(baseRaw, proto, pathStyle string) (scheme, hostKey, cat
 		return "", "", "", false
 	}
 	prefix := strings.TrimRight(wirePath, "/")
-	if pathStyle == GatewayPathStyleVersioned && (proto == GatewayProtocolChat || proto == GatewayProtocolResponses) {
+	switch {
+	case proto == GatewayProtocolGemini:
+		if strings.HasSuffix(prefix, "/v1beta") {
+			catalogPath = prefix + "/models"
+		} else {
+			catalogPath = prefix + "/v1beta/models"
+		}
+	case pathStyle == GatewayPathStyleVersioned && (proto == GatewayProtocolChat || proto == GatewayProtocolResponses):
 		if prefix != "" {
 			catalogPath = prefix + "/models"
 		} else {
 			catalogPath = "/v1/models"
 		}
-	} else {
+	default:
 		if strings.HasSuffix(prefix, "/v1") {
 			catalogPath = prefix + "/models"
 		} else {
@@ -451,8 +787,8 @@ func EffectiveProviderCatalogURL(s SavedProviderURLSet, baseAPI string) (scheme,
 		}
 		return strings.ToLower(mu.Scheme), hk, mp, true
 	}
-	proto := DefaultCatalogProtocol(baseAPI, s.UpstreamProvider, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL)
-	eff, ok := ResolveNativeProviderURL(s.UpstreamProvider, s.UpstreamBaseURL, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, proto)
+	proto := DefaultCatalogProtocolWithGemini(baseAPI, s.UpstreamProvider, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL)
+	eff, ok := ResolveNativeProviderURLWithGemini(s.UpstreamProvider, UpstreamCloudConfig{}, s.UpstreamBaseURL, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL, proto)
 	if !ok || eff.Raw == "" {
 		return "", "", "", false
 	}
@@ -475,8 +811,8 @@ func (s SavedProviderURLSet) MatchesEffectiveCatalogURL(modelsURL string) bool {
 	if mHost == "" || mPath == "" {
 		return false
 	}
-	for _, proto := range []string{GatewayProtocolChat, GatewayProtocolResponses, GatewayProtocolAnthropic} {
-		eff, ok := ResolveNativeProviderURL(s.UpstreamProvider, s.UpstreamBaseURL, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, proto)
+	for _, proto := range []string{GatewayProtocolChat, GatewayProtocolResponses, GatewayProtocolAnthropic, GatewayProtocolGemini} {
+		eff, ok := ResolveNativeProviderURLWithGemini(s.UpstreamProvider, UpstreamCloudConfig{}, s.UpstreamBaseURL, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL, proto)
 		if !ok || eff.Raw == "" {
 			continue
 		}
@@ -492,6 +828,10 @@ func (s SavedProviderURLSet) MatchesEffectiveCatalogURL(modelsURL string) bool {
 // 解析出完全相同推理端点与目录端点的等价写法，如旧版单 base_url 迁移到分协议 /v1 地址）；
 // 空槽位仅在已存端点同源同前缀唯一时放行同源同前缀覆盖。
 func ValidateSavedProbeOverrides(saved SavedProviderURLSet, baseURL, chatURL, responsesURL, anthropicURL, modelsURL string) (string, error) {
+	return ValidateSavedProbeOverridesWithGemini(saved, baseURL, chatURL, responsesURL, anthropicURL, "", modelsURL)
+}
+
+func ValidateSavedProbeOverridesWithGemini(saved SavedProviderURLSet, baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL string) (string, error) {
 	primary, hasSinglePrimary := saved.PrimaryConfiguredURL()
 	sameEffectiveSlot := func(proto, reqVal string, savedEff ResolvedProviderURL) bool {
 		savedVal := strings.TrimSpace(savedEff.Raw)
@@ -536,9 +876,10 @@ func ValidateSavedProbeOverrides(saved SavedProviderURLSet, baseURL, chatURL, re
 			}
 		}
 	}
-	chatEff, _ := ResolveNativeProviderURL(saved.UpstreamProvider, saved.UpstreamBaseURL, saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, GatewayProtocolChat)
-	respEff, _ := ResolveNativeProviderURL(saved.UpstreamProvider, saved.UpstreamBaseURL, saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, GatewayProtocolResponses)
-	anthEff, _ := ResolveNativeProviderURL(saved.UpstreamProvider, saved.UpstreamBaseURL, saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, GatewayProtocolAnthropic)
+	chatEff, _ := ResolveNativeProviderURLWithGemini(saved.UpstreamProvider, UpstreamCloudConfig{}, saved.UpstreamBaseURL, saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, saved.GeminiBaseURL, GatewayProtocolChat)
+	respEff, _ := ResolveNativeProviderURLWithGemini(saved.UpstreamProvider, UpstreamCloudConfig{}, saved.UpstreamBaseURL, saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, saved.GeminiBaseURL, GatewayProtocolResponses)
+	anthEff, _ := ResolveNativeProviderURLWithGemini(saved.UpstreamProvider, UpstreamCloudConfig{}, saved.UpstreamBaseURL, saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, saved.GeminiBaseURL, GatewayProtocolAnthropic)
+	gemEff, _ := ResolveNativeProviderURLWithGemini(saved.UpstreamProvider, UpstreamCloudConfig{}, saved.UpstreamBaseURL, saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, saved.GeminiBaseURL, GatewayProtocolGemini)
 	for _, slot := range []struct {
 		field, proto, reqVal string
 		savedEff             ResolvedProviderURL
@@ -546,6 +887,7 @@ func ValidateSavedProbeOverrides(saved SavedProviderURLSet, baseURL, chatURL, re
 		{"chat_base_url", GatewayProtocolChat, chatURL, chatEff},
 		{"responses_base_url", GatewayProtocolResponses, responsesURL, respEff},
 		{"anthropic_base_url", GatewayProtocolAnthropic, anthropicURL, anthEff},
+		{"gemini_base_url", GatewayProtocolGemini, geminiURL, gemEff},
 	} {
 		if f, err := checkSlot(slot.field, slot.proto, slot.reqVal, slot.savedEff); err != nil {
 			return f, err
@@ -555,7 +897,8 @@ func ValidateSavedProbeOverrides(saved SavedProviderURLSet, baseURL, chatURL, re
 		matchesExisting := baseURL == saved.UpstreamBaseURL ||
 			(strings.TrimSpace(chatEff.Raw) != "" && sameEffectiveSlot(GatewayProtocolChat, baseURL, chatEff)) ||
 			(strings.TrimSpace(respEff.Raw) != "" && sameEffectiveSlot(GatewayProtocolResponses, baseURL, respEff)) ||
-			(strings.TrimSpace(anthEff.Raw) != "" && sameEffectiveSlot(GatewayProtocolAnthropic, baseURL, anthEff))
+			(strings.TrimSpace(anthEff.Raw) != "" && sameEffectiveSlot(GatewayProtocolAnthropic, baseURL, anthEff)) ||
+			(strings.TrimSpace(gemEff.Raw) != "" && sameEffectiveSlot(GatewayProtocolGemini, baseURL, gemEff))
 		if !matchesExisting && (!hasSinglePrimary || !SameOriginAndPrefix(baseURL, primary)) {
 			return "base_url", gatewayErr("base_url", "base_url does not match the saved provider destination; provide a transient api_key")
 		}
@@ -589,6 +932,9 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 	if s.AnthropicBaseURL, err = NormalizeGatewayURL(s.AnthropicBaseURL); err != nil {
 		return s, "", gatewayCause("anthropic_base_url", err)
 	}
+	if s.GeminiBaseURL, err = NormalizeGatewayURL(s.GeminiBaseURL); err != nil {
+		return s, "", gatewayCause("gemini_base_url", err)
+	}
 	if s.ModelsURL, err = NormalizeGatewayURL(s.ModelsURL); err != nil {
 		return s, "", gatewayCause("models_url", err)
 	}
@@ -606,13 +952,13 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 	}
 	s.BaseAPI = strings.ToLower(strings.TrimSpace(s.BaseAPI))
 	if s.BaseAPI != "" && !ValidGatewayProtocol(s.BaseAPI) {
-		return s, "", gatewayErr("base_api", "must be chat, responses or anthropic")
+		return s, "", gatewayErr("base_api", "must be chat, responses, anthropic or gemini")
 	}
 	s.AuthHeader = strings.ToLower(strings.TrimSpace(s.AuthHeader))
 	switch s.AuthHeader {
-	case GatewayAuthHeaderDefault, GatewayAuthHeaderXAPIKey, GatewayAuthHeaderBearer, GatewayAuthHeaderBoth:
+	case GatewayAuthHeaderDefault, GatewayAuthHeaderXAPIKey, GatewayAuthHeaderXGoogAPIKey, GatewayAuthHeaderBearer, GatewayAuthHeaderAPIKey, GatewayAuthHeaderBoth:
 	default:
-		return s, "", gatewayErr("auth_header", "must be empty, x-api-key, bearer or both")
+		return s, "", gatewayErr("auth_header", "must be empty, x-api-key, x-goog-api-key, bearer, api-key or both")
 	}
 	if kind == GatewayKindNative {
 		if s.Conversion != GatewayConversionOpenGent {
@@ -623,12 +969,17 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 			s.UpstreamProvider = UpstreamOpenAICompatible
 		}
 		switch s.UpstreamProvider {
-		case UpstreamAnthropic, UpstreamOpenAI, UpstreamGemini, UpstreamOpenAICompatible:
+		case UpstreamAnthropic, UpstreamOpenAI, UpstreamGemini, UpstreamOpenAICompatible, UpstreamBedrock, UpstreamVertex, UpstreamAzure, UpstreamMagpiePlugin:
 		default:
-			return s, "", gatewayErr("upstream_provider", "must be anthropic, openai, gemini or openai_compatible")
+			return s, "", gatewayErr("upstream_provider", "must be anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure or magpie_plugin")
 		}
-		if s.UpstreamProvider == UpstreamOpenAICompatible && s.UpstreamBaseURL == "" && !s.HasProtocolBaseURLs() {
-			return s, "", gatewayErr("upstream_base_url", "is required for openai_compatible upstreams")
+		cfg, cfgErr := s.UpstreamConfig.Normalize(s.UpstreamProvider)
+		if cfgErr != nil {
+			return s, "", cfgErr
+		}
+		s.UpstreamConfig = cfg
+		if (s.UpstreamProvider == UpstreamOpenAICompatible || s.UpstreamProvider == UpstreamAzure) && s.UpstreamBaseURL == "" && !s.HasProtocolBaseURLs() {
+			return s, "", gatewayErr("upstream_base_url", "is required for "+s.UpstreamProvider+" upstreams")
 		}
 		// 滚动升级兼容：按协议基址兼容旧 joinUnder 时同步回写 upstream_base_url。
 		if s.UpstreamBaseURL == "" && s.HasProtocolBaseURLs() {
@@ -650,10 +1001,13 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 		}
 		return s, kind, nil
 	}
+	if !s.UpstreamConfig.IsEmpty() {
+		return s, "", gatewayErr("upstream_config", "is only for opengent providers")
+	}
 	for field, v := range map[string]string{
 		"upstream_provider": s.UpstreamProvider, "upstream_base_url": s.UpstreamBaseURL,
 		"base_api": s.BaseAPI, "chat_base_url": s.ChatBaseURL, "responses_base_url": s.ResponsesBaseURL,
-		"anthropic_base_url": s.AnthropicBaseURL, "models_url": s.ModelsURL, "auth_header": s.AuthHeader,
+		"anthropic_base_url": s.AnthropicBaseURL, "gemini_base_url": s.GeminiBaseURL, "models_url": s.ModelsURL, "auth_header": s.AuthHeader,
 	} {
 		if v != "" {
 			return s, "", gatewayErr(field, "is only for opengent providers")
@@ -717,10 +1071,85 @@ func ValidateNewAccount(providerKind, authKind string) error {
 	if providerKind != GatewayKindNative {
 		return gatewayErr("provider_id", "accounts of external connections are synchronized from the backend")
 	}
-	if authKind != AccountAuthAPIKey {
-		return gatewayErr("auth_kind", "only api_key accounts are supported for now")
+	if authKind != AccountAuthAPIKey && authKind != AccountAuthServiceToken {
+		return gatewayErr("auth_kind", "only api_key and service_token accounts are supported for now")
 	}
 	return nil
+}
+
+const MaxServiceTokenBytes = 16384
+
+// ValidateGatewayCredential 校验自有模型网关账户凭据，返回归一化后的凭据与脱敏末 4 位标识（永不回显私密内容）。
+func ValidateGatewayCredential(upstreamProvider, authKind, raw string) (credential, last4 string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", gatewayErr("api_key", "is required")
+	}
+	isJSONCred := authKind == AccountAuthServiceToken ||
+		((upstreamProvider == UpstreamBedrock || upstreamProvider == UpstreamVertex || upstreamProvider == UpstreamMagpiePlugin) && strings.HasPrefix(trimmed, "{"))
+	if !isJSONCred {
+		if err := ValidateAPIKey(trimmed); err != nil {
+			return "", "", gatewayCause("api_key", err)
+		}
+		return trimmed, safeLast4(trimmed), nil
+	}
+	if len(trimmed) > MaxServiceTokenBytes {
+		return "", "", gatewayErr("api_key", fmt.Sprintf("must be at most %d bytes", MaxServiceTokenBytes))
+	}
+	switch upstreamProvider {
+	case UpstreamBedrock:
+		var awsCred struct {
+			AccessKeyID     string `json:"access_key_id"`
+			SecretAccessKey string `json:"secret_access_key"`
+			SessionToken    string `json:"session_token"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &awsCred); err != nil {
+			return "", "", gatewayErr("api_key", "must be valid JSON with access_key_id and secret_access_key")
+		}
+		if strings.TrimSpace(awsCred.AccessKeyID) == "" || strings.TrimSpace(awsCred.SecretAccessKey) == "" {
+			return "", "", gatewayErr("api_key", "must include non-empty access_key_id and secret_access_key")
+		}
+		return trimmed, safeLast4(strings.TrimSpace(awsCred.AccessKeyID)), nil
+	case UpstreamVertex:
+		var sa struct {
+			ClientEmail  string `json:"client_email"`
+			PrivateKey   string `json:"private_key"`
+			PrivateKeyID string `json:"private_key_id"`
+			TokenURI     string `json:"token_uri"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &sa); err != nil {
+			return "", "", gatewayErr("api_key", "must be valid GCP service account JSON")
+		}
+		if strings.TrimSpace(sa.ClientEmail) == "" || !strings.Contains(sa.PrivateKey, "PRIVATE KEY") {
+			return "", "", gatewayErr("api_key", "must include client_email and PEM private_key")
+		}
+		label := strings.TrimSpace(sa.PrivateKeyID)
+		if label == "" {
+			label = strings.TrimSpace(sa.ClientEmail)
+		}
+		return trimmed, safeLast4(label), nil
+	case UpstreamMagpiePlugin:
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &obj); err != nil || len(obj) == 0 {
+			return "", "", gatewayErr("api_key", "must be a valid Magpie/OpenCode auth JSON object")
+		}
+		for _, k := range []string{"key", "access", "refresh", "accountId"} {
+			if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
+				return trimmed, safeLast4(strings.TrimSpace(v)), nil
+			}
+		}
+		return trimmed, "json", nil
+	default:
+		return "", "", gatewayErr("auth_kind", "service_token JSON credentials are only supported for bedrock, vertex and magpie_plugin upstreams")
+	}
+}
+
+func safeLast4(s string) string {
+	r := []rune(s)
+	if len(r) <= 4 {
+		return s
+	}
+	return string(r[len(r)-4:])
 }
 
 func ValidateAccountStatus(status string) error {
@@ -759,7 +1188,7 @@ func NormalizeBackendModel(model string) (string, error) {
 }
 
 func ValidGatewayProtocol(p string) bool {
-	return p == GatewayProtocolAnthropic || p == GatewayProtocolChat || p == GatewayProtocolResponses
+	return p == GatewayProtocolAnthropic || p == GatewayProtocolChat || p == GatewayProtocolResponses || p == GatewayProtocolGemini
 }
 
 func NormalizeGatewayProtocols(protocols []string) ([]string, error) {
@@ -771,7 +1200,7 @@ func NormalizeGatewayProtocols(protocols []string) ([]string, error) {
 	}
 	for _, p := range out {
 		if !ValidGatewayProtocol(p) {
-			return nil, gatewayErr("protocols", "must be anthropic, chat or responses")
+			return nil, gatewayErr("protocols", "must be anthropic, chat, responses or gemini")
 		}
 	}
 	return out, nil
@@ -897,7 +1326,7 @@ func NormalizeRouteMembers(members []RouteMember) ([]RouteMember, error) {
 			return nil, gatewayErr(field+".backend_route_ref", err.Error())
 		}
 		if !ValidGatewayProtocol(m.Protocol) {
-			return nil, gatewayErr(field+".protocol", "must be anthropic, chat or responses")
+			return nil, gatewayErr(field+".protocol", "must be anthropic, chat, responses or gemini")
 		}
 		weight := m.Weight
 		if weight == 0 {

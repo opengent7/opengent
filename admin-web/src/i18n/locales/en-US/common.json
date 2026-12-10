@@ -63,7 +63,28 @@
       "INTERNAL": "Internal server error. Try again later; if it persists, give the request ID to your administrator.",
       "PAYLOAD_TOO_LARGE": "The request is too large. Reduce its size and try again.",
       "SSO_REQUIRED": "Sign in with your tenant’s single sign-on provider.",
-      "TENANT_SUSPENDED": "This tenant is suspended."
+      "TENANT_SUSPENDED": "This tenant is suspended.",
+      "SKILL_SCAN_BLOCKED": "Skill security scan detected high-risk findings and tenant policy blocks publishing.",
+      "MCP_SCAN_BLOCKED": "stdio MCP security scan detected high-risk findings and tenant policy blocks saving.",
+      "PROVIDER_PLUGIN_NOT_ALLOWED": "This Magpie provider plugin is not in the platform allowlist or provider plugins are disabled."
+    },
+    "details": {
+      "skillScanBlocked": "Skill security scan found {count} risk finding(s) (score {score}/100) and was blocked by tenant policy. Remove high-risk patterns or switch the Skill scan policy to Warn.",
+      "mcpScanBlocked": "stdio MCP security scan found {count} risk finding(s) (score {score}/100) and was blocked by tenant policy. Remove high-risk commands/secrets or switch the stdio MCP scan policy to Warn.",
+      "originChangeHeaders": "Changing the target URL origin requires re-entering or clearing encrypted custom headers so existing credentials are not sent to a different host.",
+      "originChangeSecret": "Changing the target URL origin requires rotating or clearing the signing secret so existing credentials are not sent to a different host.",
+      "pluginInUse": "{count} model gateway provider(s) still reference this plugin. Delete those providers first before uninstalling.",
+      "providerPlugin": {
+        "allowlist": "This plugin spec is not in the platform-approved Magpie provider plugin allowlist. Ask a super admin to allowlist it in Platform Settings → Model Gateway.",
+        "platform_disabled": "Platform gate allow_provider_plugins (D-129) is off. Ask a super admin to enable it in Platform Settings → Model Gateway.",
+        "tenant_disabled": "Magpie provider plugins are disabled for this tenant. Enable them in Model Gateway Settings first."
+      },
+      "invalidState": {
+        "plugin_disabled": "This provider plugin is disabled. Enable it before proceeding.",
+        "plugin_install_failed": "Plugin installation or metadata inspection failed. Check the package spec, version pin, and gateway connectivity.",
+        "plugin_oauth_failed": "Plugin OAuth sign-in failed. Restart sign-in and verify the authorization code.",
+        "plugin_apikey_failed": "Plugin API key validation failed. Check the credential and options."
+      }
     },
     "unexpected": "Something went wrong",
     "network": "Can't reach the server. Check your connection and try again."

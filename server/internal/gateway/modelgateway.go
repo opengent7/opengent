@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/contentroute"
+	"github.com/opengent7/opengent/server/internal/modelgateway/magpieplugin"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
@@ -23,6 +25,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
@@ -58,9 +61,11 @@ type ModelAttempt struct {
 	RequestedModel string
 	StartedAt      time.Time
 	// true 时 RevisionID 为绑定快照版本而非当前发布版本。
-	Continuation       bool
-	MatchedPolicyIDs   []string
-	ContentRouteSource string
+	Continuation           bool
+	MatchedPolicyIDs       []string
+	ContentRouteSource     string
+	ContentRouteRuleID     string
+	ContentRouteConfidence string
 }
 
 type ModelAttemptResult struct {
@@ -85,8 +90,15 @@ type ModelAttemptUsage struct {
 	UsageStatus                       string
 	InputTokens, OutputTokens         int64
 	CacheReadTokens, CacheWriteTokens int64
+	CacheWrite1hTokens                int64
+	ReasoningTokens                   int64
 	WebSearchRequests                 int64
+	StopReason                        string
 	Price                             *ModelPriceSnapshot
+}
+
+type ModelAlertEmitter interface {
+	EmitAlert(ctx context.Context, tenantID string, payload notify.AlertPayload)
 }
 
 type ModelGateway struct {
@@ -110,6 +122,10 @@ type ModelGateway struct {
 	ContinuationTTL        time.Duration
 	PIIRegistry            *pii.Registry
 	Budget                 BudgetChecker
+	Alerts                 ModelAlertEmitter
+	MagpiePlugins          *magpieplugin.Manager
+	CredentialUpdater      ModelCredentialUpdater
+	SessionHMACKey         []byte
 	ProbeClient            *http.Client
 	SavedNativeProbeClient *http.Client
 	// 仅供测试放行 httptest 回环地址，生产永不启用。
@@ -139,9 +155,11 @@ func (g *ModelGateway) instanceID() string {
 }
 
 type ResolvedUpstreamURL struct {
-	URL        *url.URL
-	PathStyle  string
-	AuthHeader string
+	URL              *url.URL
+	PathStyle        string
+	AuthHeader       string
+	UpstreamProvider string
+	CloudConfig      domain.UpstreamCloudConfig
 }
 
 type ModelRouteResolver interface {
@@ -176,6 +194,7 @@ type ModelRoute struct {
 	ContentRouting        *domain.ContentRoutingPolicy
 	DecisionTarget        *DecisionTarget
 	Policies              []domain.ModelGatewayPolicy
+	D129                  domain.EffectiveModelGatewayD129
 }
 
 type SkippedMember struct {
@@ -253,6 +272,8 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	if !p.allow(w, instanceID, proto) {
 		return
 	}
+	stripModelKeyHeaders(r.Header)
+	stripModelKeyQuery(r)
 	start := time.Now()
 	caller, err := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
 	p.dispatchModel(w, r, proto, path, ModelCaller{Upstream: caller, InstanceID: instanceID}, err, start)
@@ -397,12 +418,25 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	meta, err := meter.ReadRequestMeta(body)
-	if err != nil || meta.Model == "" {
+	if proto == wire.Gemini {
+		pathModel, pathAction, ok := wire.ParseGeminiAction(path)
+		if err != nil || !ok || pathModel == "" {
+			fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
+				"the request must be a JSON object naming a model")
+			return
+		}
+		meta.Model = pathModel
+		meta.Stream = pathAction == "streamGenerateContent"
+	} else if err != nil || meta.Model == "" {
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
 			"the request must be a JSON object naming a model")
 		return
 	}
 	rec.gateway.RequestedModel = meta.Model
+	streamVal := meta.Stream
+	rec.gateway.Stream = &streamVal
+	rec.gateway.SessionHash = computeSessionHash(g.SessionHMACKey, caller.TenantID, mc.stickyScope(), r.Header, p.now())
+	rec.gateway.SystemBytes, rec.gateway.ToolsBytes, rec.gateway.MessagesBytes = measureContextSegments(proto, body)
 	var rs meter.ResponsesState
 	if proto == wire.Responses {
 		if rs, err = meter.ReadResponsesState(body); err != nil {
@@ -464,8 +498,28 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		if !dec.Allowed {
 			p.Logger.InfoContext(r.Context(), "model gateway request rejected by budget guard", "tenant_id", caller.TenantID, "project_id", caller.ProjectID, "virtual_key_id", mc.VirtualKeyID, "reason", dec.Reason)
+			if g.Alerts != nil && (dec.Reason == "virtual_key_budget_exceeded" || dec.Reason == "project_budget_exceeded") {
+				g.Alerts.EmitAlert(r.Context(), caller.TenantID, notify.AlertPayload{
+					EventType:  domain.AlertEventBudgetExceeded,
+					Severity:   "critical",
+					Title:      "LLM budget limit exceeded",
+					Summary:    fmt.Sprintf("Model request %s for model %s was rejected (%s).", rec.gateway.RequestID, meta.Model, dec.Reason),
+					Metadata:   map[string]any{"request_id": rec.gateway.RequestID, "project_id": caller.ProjectID, "virtual_key_id": mc.VirtualKeyID, "model": meta.Model, "reason": dec.Reason},
+					OccurredAt: p.now().UTC(),
+				})
+			}
 			fail(dec.HTTPStatus, domain.LLMStatusDenied, domain.LLMErrorDenied, dec.ErrCode, dec.Message)
 			return
+		}
+		if dec.ThresholdWarning && g.Alerts != nil {
+			g.Alerts.EmitAlert(r.Context(), caller.TenantID, notify.AlertPayload{
+				EventType:  domain.AlertEventBudgetThreshold,
+				Severity:   "warning",
+				Title:      "LLM budget threshold reached",
+				Summary:    fmt.Sprintf("LLM spend for %s reached 80%% of configured budget (model %s).", dec.ThresholdScope, meta.Model),
+				Metadata:   map[string]any{"scope": dec.ThresholdScope, "project_id": caller.ProjectID, "virtual_key_id": mc.VirtualKeyID, "model": meta.Model},
+				OccurredAt: p.now().UTC(),
+			})
 		}
 		if dec.Release != nil {
 			defer dec.Release()
@@ -517,21 +571,29 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeContinuationRevoked, continuationRevokedMessage)
 		return
 	}
-	isInferencePath := strings.Trim(path, "/") == translate.Path(proto)
+	isInferencePath := translate.IsInferencePath(proto, path)
 	policyModelSlug := rt.ModelSlug
 	if policyModelSlug == "" {
 		policyModelSlug = meta.Model
 	}
 	contentRoutingActive := rt.ContentRoutingEnabled && rt.ContentRouting.Active()
-	enforcedContentPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyEnforcedNeedsContentFor(
+	structuredPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyNeedsStructuredContentFor(
 		rt.Policies, mc.callerKind(), caller.ProjectID, rt.RouteGroupID, policyModelSlug, string(proto),
 	)
-	contentPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyNeedsContentFor(
+	enforcedStructuredPolicyActive := rt.ContentRoutingEnabled && mgpolicy.AnyEnforcedNeedsStructuredContentFor(
 		rt.Policies, mc.callerKind(), caller.ProjectID, rt.RouteGroupID, policyModelSlug, string(proto),
 	)
+	regexPolicyActive := rt.D129.PolicyRegex && mgpolicy.AnyNeedsRegexFor(
+		rt.Policies, mc.callerKind(), caller.ProjectID, rt.RouteGroupID, policyModelSlug, string(proto),
+	)
+	enforcedRegexPolicyActive := rt.D129.PolicyRegex && mgpolicy.AnyEnforcedNeedsRegexFor(
+		rt.Policies, mc.callerKind(), caller.ProjectID, rt.RouteGroupID, policyModelSlug, string(proto),
+	)
+	// Enforce-mode structured content policies AND D-129 prompt_regexes guardrails are mutually exclusive with stateful continuation.
+	enforcedContentPolicyActive := enforcedStructuredPolicyActive || enforcedRegexPolicyActive
 	routePIIMasking := domain.EffectiveRoutePIIMasking(rt.PIIMasking, rt.PIIMaskingOverride, false)
 	if continuation && (routePIIMasking || contentRoutingActive || enforcedContentPolicyActive) {
-		// PII 脱敏、内容路由及内容检测策略与有状态 continuation 互斥。
+		// PII 脱敏、内容路由及内容/正则检测策略与有状态 continuation 互斥。
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationPhase3ConflictMessage)
 		return
 	}
@@ -549,16 +611,18 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	var policyRes mgpolicy.Result
 	if len(rt.Policies) > 0 {
 		pin := mgpolicy.Input{
-			CallerKind:   mc.callerKind(),
-			ProjectID:    caller.ProjectID,
-			RouteGroupID: rt.RouteGroupID,
-			ModelSlug:    policyModelSlug,
-			Protocol:     string(proto),
-			Stream:       meta.Stream,
-			RequestBytes: bytesIn,
-			NowUTC:       p.now().UTC(),
+			CallerKind:        mc.callerKind(),
+			ProjectID:         caller.ProjectID,
+			RouteGroupID:      rt.RouteGroupID,
+			ModelSlug:         policyModelSlug,
+			Protocol:          string(proto),
+			Stream:            meta.Stream,
+			RequestBytes:      bytesIn,
+			NowUTC:            p.now().UTC(),
+			AllowRegex:        !continuation && rt.D129.PolicyRegex,
+			AllowSystemPrompt: rt.D129.PolicySystemPrompt,
 		}
-		if !continuation && contentPolicyActive {
+		if !continuation && structuredPolicyActive {
 			f, ok := mgpolicy.ExtractFeatures(proto, body)
 			if !ok {
 				fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
@@ -569,6 +633,9 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			pin.HasTools = f.HasTools
 			pin.HasImages = f.HasImages
 			pin.MessageChars = f.MessageChars
+		}
+		if !continuation && regexPolicyActive {
+			pin.PromptText = mgpolicy.ExtractPromptText(proto, body, 64<<10)
 		}
 		policyRes = mgpolicy.Evaluate(rt.Policies, pin)
 		for _, m := range policyRes.Matched {
@@ -644,6 +711,12 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			defer clear(capped)
 		}
 	}
+	if isInferencePath && rt.D129.PolicySystemPrompt && policyRes.InjectSystemPrompt != nil {
+		if injected, changed := mgpolicy.ApplySystemPrompt(proto, reqBody, policyRes.InjectSystemPrompt); changed {
+			reqBody = injected
+			defer clear(injected)
+		}
+	}
 
 	state := p.routeState(caller.TenantID)
 	routePolicy := route.Policy{
@@ -658,14 +731,14 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	ordered := state.OrderWithPolicy(rt.RevisionID, cands, sticky, routePolicy)
 	budget := g.attempts()
 	contentAppliedEffort := false
-	contentRouteSource := ""
+	var contentRouteRes contentRouteOutcome
 	if continuation {
 		// 有状态 continuation 禁止重试或故障切换，仅尝试绑定候选一次。
 		ordered, budget = cands[:1], 1
 	} else {
 		if isInferencePath && contentRoutingActive {
 			var routedBody []byte
-			ordered, routedBody, contentRouteSource, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
+			ordered, routedBody, contentRouteRes, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
 			if len(routedBody) > 0 && (len(reqBody) == 0 || &routedBody[0] != &reqBody[0]) {
 				reqBody = routedBody
 				defer clear(routedBody)
@@ -696,6 +769,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		called       int
 		lastCalled   route.Candidate
 		notPersisted bool
+		failedCands  []route.Candidate
 	)
 	dispatchOpts := route.DispatchOptions{
 		Budget:            budget,
@@ -708,6 +782,12 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	if continuation {
 		dispatchOpts.FirstTokenTimeout = 0
 		dispatchOpts.Patience = 0
+	}
+	var respCapture *boundedBodyCapture
+	if rt.D129.BodyCapture {
+		// Reserve a 4096-byte lookahead beyond BodyCaptureMaxBytes so ScrubPreview can redact secrets straddling the truncation boundary.
+		respCapture = &boundedBodyCapture{limit: rt.D129.BodyCaptureMaxBytes + 4096}
+		defer func() { clear(respCapture.buf) }()
 	}
 	out := state.DispatchWithOptions(r.Context(), ordered, dispatchOpts, func(ctx context.Context, c route.Candidate, firstTokenTimeout time.Duration) (bool, error) {
 		cred, err := g.Routes.ModelCredential(ctx, caller.TenantID, c.ProviderID, c.AccountID)
@@ -740,7 +820,10 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, InstanceID: instanceID,
 			CallerKind: mc.callerKind(), VirtualKeyID: mc.VirtualKeyID, TargetScope: targetScope(caller), RouteGroupID: rt.RouteGroupID, RevisionID: rt.RevisionID,
 			ProviderID: c.ProviderID, AccountID: c.AccountID, RequestedModel: meta.Model, StartedAt: p.now().UTC(),
-			Continuation: continuation, MatchedPolicyIDs: matchedPolicyIDs, ContentRouteSource: contentRouteSource,
+			Continuation: continuation, MatchedPolicyIDs: matchedPolicyIDs,
+			ContentRouteSource:     contentRouteRes.Source,
+			ContentRouteRuleID:     contentRouteRes.RuleID,
+			ContentRouteConfidence: contentRouteRes.Confidence,
 		}
 		if err := g.startAttempt(ctx, p, attempt); err != nil {
 			last = modelgateway.CallResult{}
@@ -776,7 +859,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		var dst http.ResponseWriter = cw
 		var bw *continuationWriter
 		if bindable && upstreamProtocol == wire.Responses && keepsContinuations(plugin, c.SingleUpstreamAccount) {
-			bw = &continuationWriter{ResponseWriter: cw, onEnd: func(id string) { g.recordContinuation(ctx, p, bindCaller, rt, c, id) }}
+			bw = &continuationWriter{ResponseWriter: dst, onEnd: func(id string) { g.recordContinuation(ctx, p, bindCaller, rt, c, id) }}
 			dst = bw
 		}
 		var piiRW *pii.ResponseWriter
@@ -784,14 +867,35 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			piiRW = pii.NewResponseWriter(dst, proto, piiSess)
 			dst = piiRW
 		}
+		// Place captureResponseWriter ABOVE piiRW so D-129 body capture records the PII-masked upstream output, never restored raw PII.
+		if respCapture != nil {
+			respCapture.reset()
+			dst = &captureResponseWriter{ResponseWriter: dst, cap: respCapture}
+		}
+		var onCredRefresh func(context.Context, []byte)
+		if domain.IsMagpiePluginProvider(resolved.UpstreamProvider) && g.CredentialUpdater != nil && c.AccountID != "" {
+			tid, pid, aid := caller.TenantID, c.ProviderID, c.AccountID
+			updater := g.CredentialUpdater
+			onCredRefresh = func(rctx context.Context, updated []byte) {
+				defer clear(updated)
+				if uerr := updater.UpdateModelAccountCredential(rctx, tid, pid, aid, updated); uerr != nil {
+					p.Logger.WarnContext(rctx, "persist refreshed magpie plugin credential failed",
+						"tenant_id", tid, "provider_id", pid, "account_id", aid, "error", uerr)
+				}
+			}
+		}
 		res, err := plugin.Call(ctx, modelgateway.CallRequest{
 			Upstream: modelgateway.Upstream{
+				TenantID: caller.TenantID, AccountID: c.AccountID,
 				BaseURL: resolved.URL, PathStyle: resolved.PathStyle, Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred,
-				EffortRoundDown: c.EffortRoundDown,
+				UpstreamProvider: resolved.UpstreamProvider, CloudConfig: resolved.CloudConfig,
+				EffortRoundDown:     c.EffortRoundDown,
+				OnCredentialRefresh: onCredRefresh,
 			},
 			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: callBody, Meta: meta,
 			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID, LoopGuard: rt.LoopGuard,
 			StreamContinuation: rt.StreamContinuation, FirstTokenTimeout: firstTokenTimeout,
+			EchoUpstreamError: rt.D129.UpstreamErrorEcho,
 		}, dst)
 		if piiRW != nil && res.Wrote {
 			if ferr := piiRW.Finish(); ferr != nil && err == nil {
@@ -809,8 +913,35 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				lastUsage.Price = rt.Prices[c.Member]
 			}
 		}
+		if err != nil && !res.Wrote && modelgateway.Classify(err).Retryable() {
+			failedCands = append(failedCands, c)
+		}
 		return res.Wrote, err
 	})
+	if g.Alerts != nil {
+		for _, fc := range failedCands {
+			if _, resting := state.RestOf(fc); resting {
+				g.Alerts.EmitAlert(r.Context(), caller.TenantID, notify.AlertPayload{
+					EventType:  domain.AlertEventProviderCooldown,
+					Severity:   "warning",
+					Title:      "Model provider entered cooldown",
+					Summary:    fmt.Sprintf("Upstream provider %s entered cooldown while serving model %s.", fc.ProviderID, meta.Model),
+					Metadata:   map[string]any{"provider_id": fc.ProviderID, "account_id": fc.AccountID, "route_group_id": rt.RouteGroupID, "model": meta.Model},
+					OccurredAt: p.now().UTC(),
+				})
+			}
+		}
+		if out.Err != nil && !out.Wrote && !continuation && len(ordered) > 0 && modelgateway.Classify(out.Err).Retryable() {
+			g.Alerts.EmitAlert(r.Context(), caller.TenantID, notify.AlertPayload{
+				EventType:  domain.AlertEventFailoverExhausted,
+				Severity:   "critical",
+				Title:      "Model Gateway failover exhausted",
+				Summary:    fmt.Sprintf("Model request %s for model %s failed after exhausting healthy route candidates.", rec.gateway.RequestID, meta.Model),
+				Metadata:   map[string]any{"request_id": rec.gateway.RequestID, "route_group_id": rt.RouteGroupID, "model": meta.Model, "tried": out.Tried},
+				OccurredAt: p.now().UTC(),
+			})
+		}
+	}
 	attempts, wrote = called, out.Wrote
 	switch {
 	case called > 0:
@@ -836,6 +967,35 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		native.WriteError(cw, proto, out.Err)
 		status = cw.status
 	}
+	var upstreamErrDetail string
+	if rt.D129.UpstreamErrorEcho && out.Err != nil {
+		var mge *modelgateway.Error
+		if errors.As(out.Err, &mge) && mge.Detail != "" {
+			upstreamErrDetail = mge.Detail
+		}
+	}
+	var piiRecords []pii.AuditRecord
+	if rt.D129.PIIAuditRecords && piiSess != nil && piiSess.HasReplacements() {
+		piiRecords = piiSess.AuditRecords()
+	}
+	if rt.D129.BodyCapture || len(piiRecords) > 0 || upstreamErrDetail != "" {
+		pl := &ModelRequestPayload{
+			PIIRecords:          piiRecords,
+			UpstreamErrorDetail: upstreamErrDetail,
+			ExpiresAt:           p.now().UTC().AddDate(0, 0, max(rt.D129.BodyCaptureRetentionDays, 1)),
+		}
+		if rt.D129.BodyCapture {
+			// Capture reqBody (post-PII masking when enabled) instead of unmasked raw body.
+			pl.RequestBodyPreview, pl.RequestTruncated = native.ScrubPreview(reqBody, rt.D129.BodyCaptureMaxBytes)
+			if respCapture != nil {
+				pl.ResponseBodyPreview, pl.ResponseTruncated = native.ScrubPreview(respCapture.buf, rt.D129.BodyCaptureMaxBytes)
+				if respCapture.truncated {
+					pl.ResponseTruncated = true
+				}
+			}
+		}
+		rec.gateway.Payload = pl
+	}
 	if out.Err == nil {
 		if totalTokens := int64(last.Usage.Input + last.Usage.Output + last.Usage.CacheRead + last.Usage.CacheWrite); totalTokens > 0 {
 			state.RecordUsage(out.Last, totalTokens)
@@ -855,10 +1015,11 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		var spentUSD float64
 		if rec.gateway.Price != nil {
 			if c, cerr := domain.EstimateLLMCost(&rec.gateway.Price.Price, rec.gateway.UsageStatus, domain.LLMTokens{
-				Input:      rec.gateway.InputTokens,
-				Output:     rec.gateway.OutputTokens,
-				CacheRead:  rec.gateway.CacheReadTokens,
-				CacheWrite: rec.gateway.CacheWriteTokens,
+				Input:        rec.gateway.InputTokens,
+				Output:       rec.gateway.OutputTokens,
+				CacheRead:    rec.gateway.CacheReadTokens,
+				CacheWrite:   rec.gateway.CacheWriteTokens,
+				CacheWrite1h: rec.gateway.CacheWrite1hTokens,
 			}); cerr == nil && c.Status == domain.LLMCostEstimated && c.Currency == domain.DefaultCostCurrency {
 				if v, perr := strconv.ParseFloat(c.Amount, 64); perr == nil && v > 0 {
 					spentUSD = v
@@ -946,13 +1107,33 @@ func usageOf(e *ModelRequestEvent, res modelgateway.CallResult) {
 	e.UsageStatus = u.UsageStatus
 	e.InputTokens, e.OutputTokens = u.InputTokens, u.OutputTokens
 	e.CacheReadTokens, e.CacheWriteTokens = u.CacheReadTokens, u.CacheWriteTokens
+	e.CacheWrite1hTokens, e.ReasoningTokens = u.CacheWrite1hTokens, u.ReasoningTokens
 	e.WebSearchRequests = u.WebSearchRequests
+	e.StopReason = u.StopReason
+}
+
+func cleanStopReason(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 64 {
+		s = s[:64]
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 || c >= 0x7f {
+			return ""
+		}
+	}
+	return s
 }
 
 func attemptUsage(res modelgateway.CallResult) *ModelAttemptUsage {
 	u := res.Usage
-	out := &ModelAttemptUsage{ServedModel: u.Served, UsageStatus: domain.LLMUsageUnknown}
-	if u.Input+u.Output+u.CacheRead+u.CacheWrite+u.WebSearchRequests == 0 {
+	out := &ModelAttemptUsage{
+		ServedModel: u.Served,
+		UsageStatus: domain.LLMUsageUnknown,
+		StopReason:  cleanStopReason(u.Stop),
+	}
+	if u.Input+u.Output+u.CacheRead+u.CacheWrite+u.CacheWrite1h+u.Reasoning+u.WebSearchRequests == 0 {
 		return out
 	}
 	out.UsageStatus = domain.LLMUsagePartial
@@ -961,6 +1142,7 @@ func attemptUsage(res modelgateway.CallResult) *ModelAttemptUsage {
 	}
 	out.InputTokens, out.OutputTokens = int64(u.Input), int64(u.Output)
 	out.CacheReadTokens, out.CacheWriteTokens = int64(u.CacheRead), int64(u.CacheWrite)
+	out.CacheWrite1hTokens, out.ReasoningTokens = int64(u.CacheWrite1h), int64(u.Reasoning)
 	out.WebSearchRequests = int64(u.WebSearchRequests)
 	return out
 }
@@ -983,4 +1165,55 @@ func llmOutcome(err error) (outcome, errorClass string) {
 		return domain.LLMStatusFailed, domain.LLMErrorLoopDetected
 	}
 	return domain.LLMStatusFailed, domain.LLMErrorInternal
+}
+
+type boundedBodyCapture struct {
+	limit     int
+	buf       []byte
+	truncated bool
+}
+
+func (c *boundedBodyCapture) reset() {
+	clear(c.buf)
+	c.buf = c.buf[:0]
+	c.truncated = false
+}
+
+func (c *boundedBodyCapture) write(p []byte) {
+	if c.limit <= 0 {
+		c.limit = domain.DefaultBodyCaptureMaxBytes
+	}
+	rem := c.limit - len(c.buf)
+	if rem <= 0 {
+		if len(p) > 0 {
+			c.truncated = true
+		}
+		return
+	}
+	if len(p) > rem {
+		c.buf = append(c.buf, p[:rem]...)
+		c.truncated = true
+		return
+	}
+	c.buf = append(c.buf, p...)
+}
+
+type captureResponseWriter struct {
+	http.ResponseWriter
+	cap *boundedBodyCapture
+}
+
+func (w *captureResponseWriter) Write(p []byte) (int, error) {
+	w.cap.write(p)
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *captureResponseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *captureResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }

@@ -163,4 +163,34 @@ describe("AppSidebar pending badges", () => {
     expect(providers).not.toHaveBeenCalled();
     expect(images).not.toHaveBeenCalled();
   });
+
+  it("shows API Token, Model API Key, My LLM Usage, and Change Password links in AccountNav", async () => {
+    accessRef.current = null;
+    vi.spyOn(api.branding, "getPublic").mockResolvedValue({ branding: {} } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRootRoute();
+    const page = createRoute({
+      getParentRoute: () => root,
+      path: "/account/llm-usage",
+      component: () => (
+        <SidebarProvider>
+          <AppSidebar />
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([page]),
+      history: createMemoryHistory({ initialEntries: ["/account/llm-usage"] }),
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("link", { name: "API Token" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "模型 API Key" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "我的模型用量" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "修改密码" })).toBeVisible();
+  });
 });

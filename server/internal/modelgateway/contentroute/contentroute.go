@@ -30,6 +30,8 @@ type Features struct {
 type Decision struct {
 	MemberIndex     int
 	ReasoningEffort string
+	RuleID          string
+	Confidence      string
 }
 
 func ExtractFeatures(proto wire.Protocol, body []byte) Features {
@@ -108,7 +110,16 @@ func MatchRuleWithIndex(rules []domain.ContentRoutingRule, f Features) (Decision
 				continue
 			}
 		}
-		return Decision{MemberIndex: r.TargetMemberIndex, ReasoningEffort: r.ReasoningEffort}, i, true
+		ruleID := strings.TrimSpace(r.ID)
+		if ruleID == "" {
+			ruleID = domain.ContentRoutingRuleID(i, r.Name)
+		}
+		return Decision{
+			MemberIndex:     r.TargetMemberIndex,
+			ReasoningEffort: r.ReasoningEffort,
+			RuleID:          ruleID,
+			Confidence:      domain.ContentRouteConfidenceExactRule,
+		}, i, true
 	}
 	return Decision{}, -1, false
 }
@@ -140,8 +151,8 @@ func PromoteMember(cands []route.Candidate, memberIndexes []int, targetSnapshotI
 
 func BuildDecisionRequest(proto wire.Protocol, model string, f Features, memberCount int, hints []string) []byte {
 	var prompt strings.Builder
-	fmt.Fprintf(&prompt, "Choose the best route member index (0 to %d) and optional reasoning_effort (none, low, medium, high, xhigh, max) for this request.\n", memberCount-1)
-	fmt.Fprintf(&prompt, "Reply ONLY with JSON: {\"member_index\": 0, \"reasoning_effort\": \"medium\"}\n")
+	fmt.Fprintf(&prompt, "Choose the best route member index (0 to %d), optional reasoning_effort (none, low, medium, high, xhigh, max), and confidence (high, medium, low) for this request.\n", memberCount-1)
+	fmt.Fprintf(&prompt, "Reply ONLY with JSON: {\"member_index\": 0, \"reasoning_effort\": \"medium\", \"confidence\": \"high\"}\n")
 	if len(hints) > 0 {
 		prompt.WriteString("Members:\n")
 		for i, h := range hints {
@@ -176,6 +187,13 @@ func BuildDecisionRequest(proto wire.Protocol, model string, f Features, memberC
 			"store":             false,
 			"input":             text,
 		}
+	case wire.Gemini:
+		payload = map[string]any{
+			"contents": []map[string]any{
+				{"role": "user", "parts": []map[string]any{{"text": text}}},
+			},
+			"generationConfig": map[string]any{"maxOutputTokens": decisionMaxTokens},
+		}
 	default:
 		payload = map[string]any{
 			"model":      model,
@@ -203,6 +221,7 @@ func ParseDecisionReply(proto wire.Protocol, body []byte, memberCount int) (Deci
 	var parsed struct {
 		MemberIndex     *int   `json:"member_index"`
 		ReasoningEffort string `json:"reasoning_effort"`
+		Confidence      string `json:"confidence"`
 	}
 	if json.Unmarshal([]byte(text[start:end+1]), &parsed) != nil || parsed.MemberIndex == nil {
 		return Decision{}, false
@@ -217,7 +236,13 @@ func ParseDecisionReply(proto wire.Protocol, body []byte, memberCount int) (Deci
 	default:
 		effort = ""
 	}
-	return Decision{MemberIndex: idx, ReasoningEffort: effort}, true
+	conf := strings.ToLower(strings.TrimSpace(parsed.Confidence))
+	switch conf {
+	case domain.ContentRouteConfidenceHigh, domain.ContentRouteConfidenceMedium, domain.ContentRouteConfidenceLow:
+	default:
+		conf = domain.ContentRouteConfidenceMedium
+	}
+	return Decision{MemberIndex: idx, ReasoningEffort: effort, Confidence: conf}, true
 }
 
 func extractReplyText(proto wire.Protocol, body []byte) string {
@@ -258,6 +283,29 @@ func extractReplyText(proto wire.Protocol, body []byte) string {
 		for _, item := range v.Output {
 			for _, c := range item.Content {
 				sb.WriteString(c.Text)
+			}
+		}
+		return sb.String()
+	case wire.Gemini:
+		var v struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text    string `json:"text"`
+						Thought bool   `json:"thought"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if json.Unmarshal(body, &v) != nil {
+			return ""
+		}
+		var sb strings.Builder
+		for _, cand := range v.Candidates {
+			for _, pt := range cand.Content.Parts {
+				if !pt.Thought && pt.Text != "" {
+					sb.WriteString(pt.Text)
+				}
 			}
 		}
 		return sb.String()
@@ -401,6 +449,8 @@ func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byt
 			rRaw = append(rRaw, '}')
 		}
 		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "reasoning", RawValue: rRaw})
+	case wire.Gemini:
+		return applyGeminiReasoningEffort(body, effort)
 	default:
 		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "reasoning_effort", RawValue: effortRaw})
 	}
@@ -425,4 +475,47 @@ func marshalNoEscape(v any) []byte {
 		return nil
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+func applyGeminiReasoningEffort(body []byte, effort string) []byte {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var root map[string]any
+	if err := dec.Decode(&root); err != nil || root == nil {
+		return body
+	}
+	var gc map[string]any
+	for k, v := range root {
+		if strings.EqualFold(k, "generationConfig") || strings.EqualFold(k, "generation_config") {
+			if m, ok := v.(map[string]any); ok {
+				gc = m
+			}
+			delete(root, k)
+		}
+	}
+	if gc == nil {
+		gc = map[string]any{}
+	}
+	for k := range gc {
+		if strings.EqualFold(k, "thinkingConfig") || strings.EqualFold(k, "thinking_config") {
+			delete(gc, k)
+		}
+	}
+	if effort == "none" {
+		gc["thinkingConfig"] = map[string]any{"thinkingBudget": 0}
+	} else {
+		level := effort
+		if level == "max" {
+			level = "xhigh"
+		}
+		gc["thinkingConfig"] = map[string]any{
+			"includeThoughts": true,
+			"thinkingLevel":   level,
+		}
+	}
+	root["generationConfig"] = gc
+	if out := marshalNoEscape(root); len(out) > 0 {
+		return out
+	}
+	return body
 }

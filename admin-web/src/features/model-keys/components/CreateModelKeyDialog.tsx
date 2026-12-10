@@ -1,12 +1,14 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -19,7 +21,11 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import type { CreatedModelVirtualKey } from "~/features/model-keys/api";
+import {
+  type CreatedModelVirtualKey,
+  myModelKeyModelsQuery,
+  myProjectInstancesQuery,
+} from "~/features/model-keys/api";
 import { ModelKeyOnceDialog } from "~/features/model-keys/components/ModelKeyOnceDialog";
 import { parseModelPatterns } from "~/features/model-keys/patterns";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -29,6 +35,8 @@ export type CreateModelKeyInput = {
   name: string;
   ttl_days: number;
   model_patterns: string[];
+  route_group_ids?: string[];
+  instance_id?: string;
   budget_usd_daily?: number;
   budget_usd_monthly?: number;
   budget_tokens_daily?: number;
@@ -41,6 +49,10 @@ export function buildCreateModelKeyBody(input: CreateModelKeyInput) {
     name: input.name || undefined,
     ttl_days: input.ttl_days,
     model_patterns: input.model_patterns.length > 0 ? input.model_patterns : undefined,
+    ...(input.route_group_ids && input.route_group_ids.length > 0
+      ? { route_group_ids: input.route_group_ids }
+      : {}),
+    ...(input.instance_id ? { instance_id: input.instance_id } : {}),
     ...(input.budget_usd_daily !== undefined ? { budget_usd_daily: input.budget_usd_daily } : {}),
     ...(input.budget_usd_monthly !== undefined
       ? { budget_usd_monthly: input.budget_usd_monthly }
@@ -65,11 +77,15 @@ type FormValues = {
   name: string;
   ttl_days: number;
   model_patterns: string;
+  route_group_ids: string[];
+  instance_id: string;
   budget_usd_daily: string;
   budget_usd_monthly: string;
   budget_tokens_daily: string;
   max_concurrency: string;
 };
+
+const INACTIVE_INSTANCE_STATES = new Set(["archived", "purged", "delete_pending", "deleting"]);
 
 function parseOptionalPositiveFloat(raw: string): number | undefined | null {
   const s = raw.trim();
@@ -112,6 +128,8 @@ export function CreateModelKeyDialog({
     model_patterns: z
       .string()
       .refine((v) => parseModelPatterns(v) !== null, t("modelKeys:validation.patterns")),
+    route_group_ids: z.array(z.string()),
+    instance_id: z.string(),
     budget_usd_daily: z
       .string()
       .refine((v) => parseOptionalPositiveFloat(v) !== null, t("modelKeys:validation.budget")),
@@ -138,11 +156,24 @@ export function CreateModelKeyDialog({
       name: "",
       ttl_days: defaultTTLDays,
       model_patterns: "",
+      route_group_ids: [],
+      instance_id: "",
       budget_usd_daily: "",
       budget_usd_monthly: "",
       budget_tokens_daily: "",
       max_concurrency: "",
     },
+  });
+  const selectedProjectId = useWatch({ control: form.control, name: "project_id" });
+  const currentPatternsRaw = useWatch({ control: form.control, name: "model_patterns" });
+  const selectedRouteGroupIds = useWatch({ control: form.control, name: "route_group_ids" });
+  const modelsQuery = useQuery({
+    ...myModelKeyModelsQuery(tenant, selectedProjectId),
+    enabled: selectedProjectId !== "",
+  });
+  const instancesQuery = useQuery({
+    ...myProjectInstancesQuery(tenant, selectedProjectId),
+    enabled: selectedProjectId !== "",
   });
   const { errors, isSubmitting } = form.formState;
   const close = () => {
@@ -154,10 +185,49 @@ export function CreateModelKeyDialog({
   if (issued !== null)
     return <ModelKeyOnceDialog token={issued.token} endpoints={issued.endpoints} onClose={close} />;
   const active = (projects.data ?? []).filter((p) => p.status === "active");
+  const uniqueModels = new Map<string, { slug: string; name?: string; protocols: string[] }>();
+  const uniqueRouteGroups = new Map<string, { id: string; slug: string; name?: string }>();
+  for (const item of modelsQuery.data?.items ?? []) {
+    const existing = uniqueModels.get(item.slug);
+    if (existing) {
+      if (!existing.protocols.includes(item.protocol)) existing.protocols.push(item.protocol);
+    } else {
+      uniqueModels.set(item.slug, {
+        slug: item.slug,
+        name: item.name,
+        protocols: [item.protocol],
+      });
+    }
+    if (item.route_group_id && !uniqueRouteGroups.has(item.route_group_id)) {
+      uniqueRouteGroups.set(item.route_group_id, {
+        id: item.route_group_id,
+        slug: item.slug,
+        name: item.name,
+      });
+    }
+  }
+  const availableModels = [...uniqueModels.values()];
+  const availableRouteGroups = [...uniqueRouteGroups.values()];
+  const parsedCurrentPatterns = parseModelPatterns(currentPatternsRaw) ?? [];
+  const toggleModelSlug = (slug: string) => {
+    const next = parsedCurrentPatterns.includes(slug)
+      ? parsedCurrentPatterns.filter((p) => p !== slug)
+      : [...parsedCurrentPatterns, slug];
+    form.setValue("model_patterns", next.join(", "), { shouldValidate: true });
+  };
+  const toggleRouteGroup = (groupId: string) => {
+    const next = selectedRouteGroupIds.includes(groupId)
+      ? selectedRouteGroupIds.filter((g) => g !== groupId)
+      : [...selectedRouteGroupIds, groupId];
+    form.setValue("route_group_ids", next, { shouldValidate: true });
+  };
+  const bindableInstances = (instancesQuery.data?.items ?? []).filter(
+    (inst) => !INACTIVE_INSTANCE_STATES.has(inst.state),
+  );
 
   return (
     <Dialog open onOpenChange={(open) => !open && !isSubmitting && close()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("modelKeys:create")}</DialogTitle>
           <DialogDescription>{t("modelKeys:createDescription")}</DialogDescription>
@@ -173,6 +243,9 @@ export function CreateModelKeyDialog({
                   name: values.name.trim(),
                   ttl_days: values.ttl_days,
                   model_patterns: parseModelPatterns(values.model_patterns) ?? [],
+                  route_group_ids:
+                    values.route_group_ids.length > 0 ? values.route_group_ids : undefined,
+                  instance_id: values.instance_id || undefined,
                   budget_usd_daily:
                     parseOptionalPositiveFloat(values.budget_usd_daily) ?? undefined,
                   budget_usd_monthly:
@@ -209,7 +282,11 @@ export function CreateModelKeyDialog({
                     }
                     disabled={isSubmitting || active.length === 0}
                     options={active.map((p) => ({ value: p.id, label: p.name }))}
-                    onChange={field.onChange}
+                    onChange={(v) => {
+                      field.onChange(v);
+                      form.setValue("route_group_ids", []);
+                      form.setValue("instance_id", "");
+                    }}
                   />
                   <FieldDescription>{t("modelKeys:projectHelp")}</FieldDescription>
                   <FieldError errors={[errors.project_id]} />
@@ -256,9 +333,95 @@ export function CreateModelKeyDialog({
                 disabled={isSubmitting}
                 {...form.register("model_patterns")}
               />
+              {selectedProjectId ? (
+                modelsQuery.isPending ? (
+                  <p className="text-xs text-muted-foreground">{t("modelKeys:modelsLoading")}</p>
+                ) : availableModels.length > 0 ? (
+                  <div className="flex flex-col gap-1.5 pt-1">
+                    <span className="text-xs text-muted-foreground">
+                      {t("modelKeys:quickPickModels")}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableModels.map((m) => {
+                        const picked = parsedCurrentPatterns.includes(m.slug);
+                        return (
+                          <Button
+                            key={m.slug}
+                            type="button"
+                            variant={picked ? "default" : "outline"}
+                            size="xs"
+                            className="h-6 font-mono text-[11px]"
+                            disabled={isSubmitting}
+                            onClick={() => toggleModelSlug(m.slug)}
+                          >
+                            {m.slug}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null
+              ) : null}
               <FieldDescription>{t("modelKeys:patternsHelp")}</FieldDescription>
               <FieldError errors={[errors.model_patterns]} />
             </Field>
+            {selectedProjectId && availableRouteGroups.length > 0 ? (
+              <Field>
+                <FieldLabel>{t("modelKeys:fields.routeGroups")}</FieldLabel>
+                <div className="flex max-h-32 flex-col gap-1.5 overflow-y-auto rounded-md border p-2">
+                  {availableRouteGroups.map((g) => {
+                    const checked = selectedRouteGroupIds.includes(g.id);
+                    return (
+                      <label
+                        key={g.id}
+                        className="flex cursor-pointer items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Checkbox
+                            checked={checked}
+                            disabled={isSubmitting}
+                            onCheckedChange={() => toggleRouteGroup(g.id)}
+                          />
+                          <span className="font-mono">{g.slug}</span>
+                          {g.name && g.name !== g.slug ? (
+                            <span className="text-muted-foreground">{g.name}</span>
+                          ) : null}
+                        </span>
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          {g.id}
+                        </Badge>
+                      </label>
+                    );
+                  })}
+                </div>
+                <FieldDescription>{t("modelKeys:routeGroupsHelp")}</FieldDescription>
+              </Field>
+            ) : null}
+            {selectedProjectId ? (
+              <Controller
+                control={form.control}
+                name="instance_id"
+                render={({ field }) => (
+                  <Field>
+                    <FieldLabel>{t("modelKeys:fields.instance")}</FieldLabel>
+                    <OptionSelect
+                      label={t("modelKeys:fields.instance")}
+                      value={field.value || "__none__"}
+                      disabled={isSubmitting || instancesQuery.isPending}
+                      options={[
+                        { value: "__none__", label: t("modelKeys:noInstanceBinding") },
+                        ...bindableInstances.map((inst) => ({
+                          value: inst.id,
+                          label: `${inst.name} (${inst.id.slice(-6)})`,
+                        })),
+                      ]}
+                      onChange={(v) => field.onChange(v === "__none__" ? "" : v)}
+                    />
+                    <FieldDescription>{t("modelKeys:instanceHelp")}</FieldDescription>
+                  </Field>
+                )}
+              />
+            ) : null}
             <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3">
               <p className="text-xs font-medium text-muted-foreground">
                 {t("modelKeys:budgetSection")}

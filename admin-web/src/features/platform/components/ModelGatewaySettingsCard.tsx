@@ -5,14 +5,17 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { HelpTip } from "~/components/HelpTip";
-import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
+import { Textarea } from "~/components/ui/textarea";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { platformKeys } from "~/features/platform/api";
 import {
   QuerySettingsCard,
   SettingsCardForm,
 } from "~/features/platform/components/SettingsCardForm";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Settings = components["schemas"]["ModelGatewaySettings"];
@@ -20,6 +23,14 @@ type BoolKey =
   | "new_tenant_allow_model_virtual_keys"
   | "personal_tokens_manage_model_keys"
   | "audit_virtual_key_requests";
+type D129BoolKey =
+  | "allow_body_capture"
+  | "allow_otlp_body_export"
+  | "allow_pii_audit_records"
+  | "allow_upstream_error_echo"
+  | "allow_policy_system_prompt"
+  | "allow_policy_regex"
+  | "allow_provider_plugins";
 
 const modelGatewaySettingsKey = () => [...platformKeys.all, "model-gateway-settings"] as const;
 
@@ -34,6 +45,23 @@ const SWITCHES = [
   { key: "personal_tokens_manage_model_keys", label: "personalTokens" },
   { key: "audit_virtual_key_requests", label: "auditRequests" },
 ] as const satisfies readonly { key: BoolKey; label: string }[];
+
+const D129_SWITCHES = [
+  { key: "allow_body_capture", label: "allowBodyCapture" },
+  { key: "allow_otlp_body_export", label: "allowOtlpBodyExport" },
+  { key: "allow_pii_audit_records", label: "allowPiiAuditRecords" },
+  { key: "allow_upstream_error_echo", label: "allowUpstreamErrorEcho" },
+  { key: "allow_policy_system_prompt", label: "allowPolicySystemPrompt" },
+  { key: "allow_policy_regex", label: "allowPolicyRegex" },
+  { key: "allow_provider_plugins", label: "allowProviderPlugins" },
+] as const satisfies readonly { key: D129BoolKey; label: string }[];
+
+function parseAllowedSpecs(raw: string): string[] {
+  return raw
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 export function ModelGatewaySettingsCard() {
   const { t } = useTranslation("gatewaySwitches");
@@ -54,10 +82,17 @@ export function ModelGatewaySettingsCard() {
 function SettingsForm({ settings }: { settings: Settings }) {
   const { t } = useTranslation(["gatewaySwitches", "settings"]);
   const [value, setValue] = useState<Settings>(settings);
-  const dirty = JSON.stringify(value) !== JSON.stringify(settings);
+  const initialSpecs = settings.provider_plugin_allowed_specs ?? [];
+  const [allowedSpecsText, setAllowedSpecsText] = useState(initialSpecs.join("\n"));
+  const parsedSpecs = parseAllowedSpecs(allowedSpecsText);
+  const specsChanged = JSON.stringify(parsedSpecs) !== JSON.stringify(initialSpecs);
+  const nextPayload: Settings = specsChanged
+    ? { ...value, provider_plugin_allowed_specs: parsedSpecs }
+    : value;
+  const dirty = specsChanged || JSON.stringify(value) !== JSON.stringify(settings);
   const save = useApiMutation({
-    mutationFn: () => api.platform.updateModelGatewaySettings({ body: value }),
-    invalidate: [modelGatewaySettingsKey()],
+    mutationFn: () => api.platform.updateModelGatewaySettings({ body: nextPayload }),
+    invalidate: [modelGatewaySettingsKey(), tenantKeys.root],
     success: t("settings:saved"),
   });
   return (
@@ -98,6 +133,101 @@ function SettingsForm({ settings }: { settings: Settings }) {
             }}
           />
         </Field>
+        <div className="mt-2 flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+              {t("gatewaySwitches:platformSettings.d129Heading")}
+            </span>
+            <p className="text-xs text-muted-foreground">
+              {t("gatewaySwitches:platformSettings.d129Hint")}
+            </p>
+          </div>
+          {D129_SWITCHES.map((s) => {
+            const id = `mgw-d129-${s.key}`;
+            return (
+              <Field key={s.key} orientation="horizontal">
+                <Switch
+                  id={id}
+                  checked={Boolean(value[s.key])}
+                  onCheckedChange={(c) => setValue({ ...value, [s.key]: c })}
+                />
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor={id}>
+                    {t(`gatewaySwitches:platformSettings.${s.label}`)}
+                  </FieldLabel>
+                  <HelpTip content={t(`gatewaySwitches:platformSettings.${s.label}Help`)} />
+                </div>
+              </Field>
+            );
+          })}
+          <div className="grid gap-3 pt-1 sm:grid-cols-2">
+            <Field>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="mgw-d129-max-bytes">
+                  {t("gatewaySwitches:platformSettings.bodyCaptureMaxBytes")}
+                </FieldLabel>
+                <HelpTip content={t("gatewaySwitches:platformSettings.bodyCaptureMaxBytesHelp")} />
+              </div>
+              <Input
+                id="mgw-d129-max-bytes"
+                type="number"
+                min={1024}
+                max={65536}
+                className="tabular-nums"
+                value={String(value.body_capture_max_bytes ?? 16384)}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (Number.isInteger(n)) setValue({ ...value, body_capture_max_bytes: n });
+                }}
+              />
+            </Field>
+            <Field>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="mgw-d129-retention-days">
+                  {t("gatewaySwitches:platformSettings.bodyCaptureRetentionDays")}
+                </FieldLabel>
+                <HelpTip
+                  content={t("gatewaySwitches:platformSettings.bodyCaptureRetentionDaysHelp")}
+                />
+              </div>
+              <Input
+                id="mgw-d129-retention-days"
+                type="number"
+                min={1}
+                max={30}
+                className="tabular-nums"
+                value={String(value.body_capture_retention_days ?? 7)}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (Number.isInteger(n)) setValue({ ...value, body_capture_retention_days: n });
+                }}
+              />
+            </Field>
+          </div>
+          <Field className="pt-1">
+            <div className="flex items-center gap-1.5">
+              <FieldLabel htmlFor="mgw-d129-plugin-allowlist">
+                {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecs")}
+              </FieldLabel>
+              <HelpTip
+                content={t("gatewaySwitches:platformSettings.providerPluginAllowedSpecsHelp")}
+              />
+            </div>
+            <Textarea
+              id="mgw-d129-plugin-allowlist"
+              rows={3}
+              className="font-mono text-xs"
+              placeholder={t(
+                "gatewaySwitches:platformSettings.providerPluginAllowedSpecsPlaceholder",
+              )}
+              value={allowedSpecsText}
+              onChange={(e) => setAllowedSpecsText(e.target.value)}
+            />
+            <FieldDescription>
+              {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecsHint")}
+            </FieldDescription>
+          </Field>
+        </div>
       </FieldGroup>
     </SettingsCardForm>
   );

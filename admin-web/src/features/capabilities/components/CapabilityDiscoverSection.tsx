@@ -53,6 +53,7 @@ import { filterMcpSecrets } from "~/features/capabilities/secretFilter";
 import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { safeHttpsUrl } from "~/lib/safeUrl";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
 export type MarketplaceItem = components["schemas"]["CapabilityMarketplaceItem"];
@@ -303,15 +304,22 @@ export function CapabilityDiscoverSection({
                     </div>
                   </CardContent>
                   <CardFooter className="justify-between gap-2 border-t pt-3">
-                    <a
-                      href={`https://github.com/${entry.repo}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      <ExternalLinkIcon className="size-3" />
-                      {t("capabilities:marketplace.repoLink")}
-                    </a>
+                    {(() => {
+                      const repoHref = safeHttpsUrl(`https://github.com/${entry.repo}`);
+                      return repoHref ? (
+                        <a
+                          href={repoHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          <ExternalLinkIcon className="size-3" />
+                          {t("capabilities:marketplace.repoLink")}
+                        </a>
+                      ) : (
+                        <span />
+                      );
+                    })()}
                     {canInstall ? (
                       <Button
                         type="button"
@@ -386,19 +394,24 @@ export function CapabilityDiscoverSection({
                     </div>
                   </CardContent>
                   <CardFooter className="justify-between gap-2 border-t pt-3">
-                    {entry.item.repository_url || entry.item.homepage_url ? (
-                      <a
-                        href={entry.item.repository_url || entry.item.homepage_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        <ExternalLinkIcon className="size-3" />
-                        {t("capabilities:marketplace.repoLink")}
-                      </a>
-                    ) : (
-                      <span />
-                    )}
+                    {(() => {
+                      const repoHref = safeHttpsUrl(
+                        entry.item.repository_url || entry.item.homepage_url,
+                      );
+                      return repoHref ? (
+                        <a
+                          href={repoHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          <ExternalLinkIcon className="size-3" />
+                          {t("capabilities:marketplace.repoLink")}
+                        </a>
+                      ) : (
+                        <span />
+                      );
+                    })()}
                     {canInstall ? (
                       <Button
                         type="button"

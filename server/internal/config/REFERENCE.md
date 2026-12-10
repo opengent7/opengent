@@ -107,6 +107,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_MODEL_GATEWAY__PUBLIC_URL` | `model_gateway.public_url` | 字符串 | `` | PublicURL 是 Gateway 上实例外调用方的推理入口（虚拟 Key，P1；与 Gateway 读取同一个变量 OPENGENT_MODEL_GATEWAY__PUBLIC_URL）。 |
 | `OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH` | `model_gateway.plugin_digest_mismatch` | 字符串 | `fail` | PluginDigestMismatch 是插件 manifest 摘要不一致时的处理（与 Gateway 读取同一个变量 OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH，D-084 第 92 项）：fail（默认）拒绝启动；disable_plugin 照常启动，该插件在目录中标为 digest_mismatch、对所有租户停用。 |
 | `OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS` | `model_gateway.bundled_sub2api_urls` | 列表 | — | BundledSub2APIURLs 是平台自带的 Sub2API（Compose profile sub2api、Helm sub2api.enabled）在集群 / Compose 网络中的地址，逗号分隔（OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS，Compose 与 Helm 在启用时设置）。 |
+| `OPENGENT_MODEL_GATEWAY__PLUGIN_CATALOG_URL` | `model_gateway.plugin_catalog_url` | 字符串 | — | PluginCatalogURL 是 Magpie 社区供应商插件目录地址（OpenCode v1 插件市场 tagged.json）；为空时使用默认社区地址，设为 "off" 可在离线环境禁用远端拉取。 |
 | `OPENGENT_IMAGE_BUILD__ENABLED` | `image_build.enabled` | 布尔 | `false` | Enabled（OPENGENT_IMAGE_BUILD__ENABLED）默认关闭：构建机与平台仓库属于部署，没有部署时 :build 返回 503 BUILD_SERVICE_UNAVAILABLE；镜像与修订的维护不受影响。 |
 | `OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS` | `image_build.require_sandboxed_builders` | 布尔 | `true` | RequireSandboxedBuilders（默认 true）：构建容器只在上报了 gVisor（runsc）或 Kata 运行时的构建机上运行（D-081，多租户部署的要求）。 |
 | `OPENGENT_IMAGE_BUILD__ALLOW_TENANT_BUILDERS` | `image_build.allow_tenant_builders` | 布尔 | `false` | AllowTenantBuilders（默认 false）：允许超级管理员标记 build_enabled 的租户机器构建本租户的镜像（单租户部署，同一主机不能运行两套 Node Agent）。 |
@@ -139,6 +140,14 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_RUNTIME__INSECURE_REGISTRIES` | `runtime.insecure_registries` | 列表 | — | InsecureRegistries（OPENGENT_RUNTIME__INSECURE_REGISTRIES）允许以明文 HTTP（含内网地址）读取 OCI Labels 的仓库 host[:port] 列表（如本地 Compose 仓库）。 |
 | `OPENGENT_RUNTIME__PRIVATE_REGISTRIES` | `runtime.private_registries` | 列表 | — | PrivateRegistries（OPENGENT_RUNTIME__PRIVATE_REGISTRIES）允许访问内网/私网地址（HTTPS）读取 OCI Labels 的私有仓库 host[:port] 列表；未配置时私网地址默认拒绝。 |
 | `OPENGENT_CAPABILITIES__ONLINE_MARKETPLACE` | `capabilities.online_marketplace` | 布尔 | `true` | OnlineMarketplace（OPENGENT_CAPABILITIES__ONLINE_MARKETPLACE，默认开启）允许控制面在浏览和安装能力市场时向固定白名单上游（skills.sh 与 registry.modelcontextprotocol.io）实时检索并回源安装，上游不可达时自动降级到内置快照；离线环境可显式设为 false 关闭出网查询。 |
+| `OPENGENT_TELEMETRY__OTLP__ENABLED` | `telemetry.otlp.enabled` | 布尔 | `false` | Enabled 开启平台级 OTLP 导出（OPENGENT_TELEMETRY__OTLP__ENABLED），默认关闭。 |
+| `OPENGENT_TELEMETRY__OTLP__ENDPOINT` | `telemetry.otlp.endpoint` | 字符串 | — | Endpoint 是 OTLP/HTTP 接收器基址（例如 http://otel-collector:4318 或 https://otlp.example.com）；导出器会自动拼接 /v1/traces 与 /v1/metrics。 |
+| `OPENGENT_TELEMETRY__OTLP__SERVICE_NAME` | `telemetry.otlp.service_name` | 字符串 | `opengent-gateway` | ServiceName 写入 OTLP resource 的 service.name 属性，默认 opengent-gateway。 |
+| `OPENGENT_TELEMETRY__OTLP__HEADERS` | `telemetry.otlp.headers` | map[string]string | — | Headers 是随 OTLP HTTP 请求发送的可选附加请求头（如鉴权令牌，不落日志）。 |
+| `OPENGENT_TELEMETRY__OTLP__EXPORT_TRACES` | `telemetry.otlp.export_traces` | 布尔 | `true` | ExportTraces 控制是否导出 GenAI Semantic Conventions Span 至 /v1/traces，默认开启。 |
+| `OPENGENT_TELEMETRY__OTLP__EXPORT_METRICS` | `telemetry.otlp.export_metrics` | 布尔 | `true` | ExportMetrics 控制是否导出 Token/延迟/请求计数指标至 /v1/metrics，默认开启。 |
+| `OPENGENT_TELEMETRY__OTLP__BATCH_SIZE` | `telemetry.otlp.batch_size` | 数字 | `64` | BatchSize 是单批导出的最大记录条数，默认 64。 |
+| `OPENGENT_TELEMETRY__OTLP__FLUSH_INTERVAL` | `telemetry.otlp.flush_interval` | 时长 | `5s` | FlushInterval 是后台异步刷盘周期，默认 5s。 |
 
 ## Gateway
 
@@ -214,6 +223,10 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_MODEL_GATEWAY__METRICS_LISTEN_ADDR` | `model_gateway.metrics_listen_addr` | 字符串 | `` | MetricsListenAddr 非空时在该地址（host:port）提供模型网关的 /metrics（Prometheus，例如允许列表之外被拒的端点计数）。 |
 | `OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH` | `model_gateway.plugin_digest_mismatch` | 字符串 | `fail` | PluginDigestMismatch 是插件 manifest 摘要不一致时的处理（与控制面读取同一个变量，见 ServerModelGateway）：fail（默认）拒绝启动；disable_plugin 照常启动，不注册该插件，路由时把它的成员按插件不可用跳过（digest_mismatch），并计入 opengent_model_gateway_plugin_digest_mismatch。 |
 | `OPENGENT_MODEL_GATEWAY__MANAGEMENT_LOCKOUT_RECOVERY` | `model_gateway.management_lockout_recovery` | 字符串 | `restart` | ManagementLockoutRecovery 是外部后端管理请求连续被拒后的地址级暂停如何解除（第 172 项）：restart（默认）直到 Gateway 重启；cooldown 距最后一次被拒满 30 分钟后自动解除。 |
+| `OPENGENT_MODEL_GATEWAY__PLUGIN_RUNTIME` | `model_gateway.plugin_runtime` | 字符串 | — | PluginRuntime 是执行 Magpie / OpenCode v1 供应商插件的 JS 运行时路径（bun 或 node）；为空时自动在 PATH 中依次探测 bun、node。 |
+| `OPENGENT_MODEL_GATEWAY__PLUGIN_STORAGE_DIR` | `model_gateway.plugin_storage_dir` | 字符串 | — | PluginStorageDir 是 Gateway 存放已安装 Magpie / OpenCode v1 供应商插件包的隔离目录；为空时使用系统临时目录子路径。 |
+| `OPENGENT_MODEL_GATEWAY__PLUGIN_CATALOG_URL` | `model_gateway.plugin_catalog_url` | 字符串 | — | PluginCatalogURL 是 Magpie 社区供应商插件目录地址（与 ServerModelGateway 同名变量）；设为 "off" 禁用远端目录。 |
+| `OPENGENT_MODEL_GATEWAY__PLUGIN_SANDBOX_MODE` | `model_gateway.plugin_sandbox_mode` | 字符串 | `auto` | PluginSandboxMode 控制 Magpie / OpenCode v1 供应商插件子进程的 OS 级沙箱隔离（D-134）：auto（默认，Linux 下启用 --unshare-all 空网络命名空间与受控 Unix Socket 出站代理，生产模式缺失可用 bwrap 时默认拒绝启动，仅非生产环境告警降级）、bwrap（强制模式，任意环境下必须存在可用 bwrap，否则拒绝启动）、off（显式关闭 OS 沙箱）。 |
 | `OPENGENT_RELAY__PEERS` | `relay.peers` | []config.RelayPeer | — | Peers 是要连接的中继。 |
 | `OPENGENT_RELAY__CONNECTIONS_PER_PEER` | `relay.connections_per_peer` | 数字 | `2` | ConnectionsPerPeer 是每个副本到每个中继的连接数，默认 2。 |
 | `OPENGENT_RELAY__MAX_STREAMS` | `relay.max_streams` | 数字 | `2048` | MaxStreams 是每条连接同时承载的数据流上限，默认 2048；超出时拒绝新的沙箱连接。 |
@@ -221,6 +234,14 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_RELAY__CERT_TTL` | `relay.cert_ttl` | 时长 | `2160h` | CertTTL 是续期时签发的中继证书有效期，默认 90 天。 |
 | `OPENGENT_RELAY__REPLICA` | `relay.replica` | 字符串 | — | Replica 是本副本在中继日志与指标中的名称，为空时取主机名（Pod 名）。 |
 | `OPENGENT_RELAY__METRICS_LISTEN_ADDR` | `relay.metrics_listen_addr` | 字符串 | — | MetricsListenAddr 非空时在该地址提供连接器的 /metrics（Prometheus），不要对外开放。 |
+| `OPENGENT_TELEMETRY__OTLP__ENABLED` | `telemetry.otlp.enabled` | 布尔 | `false` | Enabled 开启平台级 OTLP 导出（OPENGENT_TELEMETRY__OTLP__ENABLED），默认关闭。 |
+| `OPENGENT_TELEMETRY__OTLP__ENDPOINT` | `telemetry.otlp.endpoint` | 字符串 | — | Endpoint 是 OTLP/HTTP 接收器基址（例如 http://otel-collector:4318 或 https://otlp.example.com）；导出器会自动拼接 /v1/traces 与 /v1/metrics。 |
+| `OPENGENT_TELEMETRY__OTLP__SERVICE_NAME` | `telemetry.otlp.service_name` | 字符串 | `opengent-gateway` | ServiceName 写入 OTLP resource 的 service.name 属性，默认 opengent-gateway。 |
+| `OPENGENT_TELEMETRY__OTLP__HEADERS` | `telemetry.otlp.headers` | map[string]string | — | Headers 是随 OTLP HTTP 请求发送的可选附加请求头（如鉴权令牌，不落日志）。 |
+| `OPENGENT_TELEMETRY__OTLP__EXPORT_TRACES` | `telemetry.otlp.export_traces` | 布尔 | `true` | ExportTraces 控制是否导出 GenAI Semantic Conventions Span 至 /v1/traces，默认开启。 |
+| `OPENGENT_TELEMETRY__OTLP__EXPORT_METRICS` | `telemetry.otlp.export_metrics` | 布尔 | `true` | ExportMetrics 控制是否导出 Token/延迟/请求计数指标至 /v1/metrics，默认开启。 |
+| `OPENGENT_TELEMETRY__OTLP__BATCH_SIZE` | `telemetry.otlp.batch_size` | 数字 | `64` | BatchSize 是单批导出的最大记录条数，默认 64。 |
+| `OPENGENT_TELEMETRY__OTLP__FLUSH_INTERVAL` | `telemetry.otlp.flush_interval` | 时长 | `5s` | FlushInterval 是后台异步刷盘周期，默认 5s。 |
 
 ## 公网中继（relay）
 

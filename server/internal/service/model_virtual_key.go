@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -146,9 +147,10 @@ func (s *ModelVirtualKeyService) ListMine(ctx context.Context, pageSize int, pag
 }
 
 type ModelKeyModel struct {
-	Protocol string
-	Slug     string
-	Name     string
+	Protocol     string
+	Slug         string
+	Name         string
+	RouteGroupID string
 }
 
 func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID string) ([]ModelKeyModel, error) {
@@ -168,13 +170,16 @@ func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID s
 		if role == "" {
 			return errs.NotFound("project")
 		}
-		routes, err := listProjectGatewayRoutes(ctx, q, tenantID, projectID)
+		routes, err := listProjectGatewayRoutesForProtocols(ctx, q, tenantID, projectID, virtualKeyGatewayProtocols)
 		if err != nil {
 			return err
 		}
-		for _, proto := range instanceGatewayProtocols {
+		for _, proto := range virtualKeyGatewayProtocols {
 			for _, m := range routes.Models[proto] {
-				out = append(out, ModelKeyModel{Protocol: proto, Slug: m.Slug, Name: m.Name})
+				out = append(out, ModelKeyModel{
+					Protocol: proto, Slug: m.Slug, Name: m.Name,
+					RouteGroupID: routes.RouteGroupBySlug[m.Slug],
+				})
 			}
 		}
 		return nil
@@ -534,6 +539,211 @@ func (s *ModelVirtualKeyService) RotateMine(ctx context.Context, keyID string, t
 	})
 	if err != nil {
 		return nil, fmt.Errorf("rotate model virtual key %s: %w", keyID, err)
+	}
+	return out, nil
+}
+
+type UpdateModelVirtualKeyInput struct {
+	Name              *string
+	InstanceID        *string
+	RouteGroupIDs     *[]string
+	ModelPatterns     *[]string
+	BudgetUSDDaily    *float64
+	BudgetUSDMonthly  *float64
+	BudgetTokensDaily *int64
+	MaxConcurrency    *int32
+}
+
+func (s *ModelVirtualKeyService) UpdateMine(ctx context.Context, keyID string, in UpdateModelVirtualKeyInput) (ModelVirtualKeyView, error) {
+	tenantID, userID, err := s.caller(ctx, true)
+	if err != nil {
+		return ModelVirtualKeyView{}, err
+	}
+	return s.update(ctx, tenantID, userID, keyID, true, "updateMyModelKey", in)
+}
+
+func (s *ModelVirtualKeyService) UpdateTenant(ctx context.Context, keyID string, in UpdateModelVirtualKeyInput) (ModelVirtualKeyView, error) {
+	sc, p, err := tenantAuth(ctx, authz.ModelVirtualKeyManage)
+	if err != nil {
+		return ModelVirtualKeyView{}, err
+	}
+	return s.update(ctx, sc.TenantID, p.UserID, keyID, false, "updateModelVirtualKey", in)
+}
+
+func (s *ModelVirtualKeyService) update(ctx context.Context, tenantID, actorID, keyID string, own bool, action string, in UpdateModelVirtualKeyInput) (ModelVirtualKeyView, error) {
+	if !ids.Valid(ids.ModelVirtualKey, keyID) {
+		return ModelVirtualKeyView{}, errs.NotFound("model virtual key")
+	}
+	var newName *string
+	if in.Name != nil {
+		n, err := domain.NormalizeVirtualKeyName(*in.Name)
+		if err != nil {
+			return ModelVirtualKeyView{}, invalidArgument("name", err)
+		}
+		newName = &n
+	}
+	var newPatterns *[]string
+	if in.ModelPatterns != nil {
+		p, err := domain.NormalizeModelPatterns(*in.ModelPatterns)
+		if err != nil {
+			return ModelVirtualKeyView{}, invalidArgument("model_patterns", err)
+		}
+		newPatterns = &p
+	}
+	var newGroups *[]string
+	if in.RouteGroupIDs != nil {
+		g, err := domain.NormalizeRouteGroupIDs(*in.RouteGroupIDs)
+		if err != nil {
+			return ModelVirtualKeyView{}, invalidArgument("route_group_ids", err)
+		}
+		newGroups = &g
+	}
+	if in.BudgetUSDDaily != nil && *in.BudgetUSDDaily != 0 {
+		if err := validateBudgetUSDBounded("budget_usd_daily", in.BudgetUSDDaily, maxBudgetUSDDaily); err != nil {
+			return ModelVirtualKeyView{}, err
+		}
+	}
+	if in.BudgetUSDMonthly != nil && *in.BudgetUSDMonthly != 0 {
+		if err := validateBudgetUSDBounded("budget_usd_monthly", in.BudgetUSDMonthly, maxBudgetUSDMonthly); err != nil {
+			return ModelVirtualKeyView{}, err
+		}
+	}
+	if in.BudgetTokensDaily != nil && *in.BudgetTokensDaily != 0 {
+		if err := validateBudgetTokens("budget_tokens_daily", in.BudgetTokensDaily); err != nil {
+			return ModelVirtualKeyView{}, err
+		}
+	}
+	if in.MaxConcurrency != nil && *in.MaxConcurrency != 0 {
+		if err := validateMaxConcurrency("max_concurrency", in.MaxConcurrency); err != nil {
+			return ModelVirtualKeyView{}, err
+		}
+	}
+
+	now := s.clock.Now()
+	var out ModelVirtualKeyView
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, UserID: actorID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		k, err := q.GetModelVirtualKeyForUpdate(ctx, sqlc.GetModelVirtualKeyForUpdateParams{TenantID: tenantID, ID: keyID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && own && k.UserID != actorID) {
+			return errs.NotFound("model virtual key")
+		}
+		if err != nil {
+			return err
+		}
+		if k.RevokedAt.Valid {
+			return errs.New(errs.CodeInvalidState, "revoked model virtual key cannot be updated")
+		}
+		if own {
+			policy, err := loadSecurityPolicy(ctx, q, tenantID)
+			if err != nil {
+				return err
+			}
+			if err := s.requireIssuable(policy); err != nil {
+				return err
+			}
+			if err := lockIssuer(ctx, q, tenantID, k.ProjectID, actorID, policy.ModelVirtualKeyIssuers); err != nil {
+				return err
+			}
+		}
+		nameVal := k.Name
+		if newName != nil {
+			nameVal = *newName
+		}
+		instanceVal := k.InstanceID
+		if in.InstanceID != nil {
+			instID := strings.TrimSpace(*in.InstanceID)
+			if instID == "" {
+				instanceVal = pgtype.Text{}
+			} else {
+				inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instID})
+				if errors.Is(err, pgx.ErrNoRows) || (err == nil && (inst.OwnerID != k.UserID || inst.ProjectID != k.ProjectID)) {
+					return errs.NotFound("instance")
+				}
+				if err != nil {
+					return err
+				}
+				instanceVal = optText(instID)
+			}
+		}
+		groupsVal := k.RouteGroupIds
+		if newGroups != nil {
+			if len(*newGroups) > 0 {
+				n, err := q.CountTenantRouteGroups(ctx, sqlc.CountTenantRouteGroupsParams{TenantID: tenantID, Ids: *newGroups})
+				if err != nil {
+					return err
+				}
+				if int(n) != len(*newGroups) {
+					return invalidArgument("route_group_ids", errors.New("unknown route group"))
+				}
+			}
+			groupsVal = *newGroups
+		}
+		patternsVal := k.ModelPatterns
+		if newPatterns != nil {
+			patternsVal = *newPatterns
+		}
+		budgetDailyVal := k.BudgetUsdDaily
+		if in.BudgetUSDDaily != nil {
+			if *in.BudgetUSDDaily == 0 {
+				budgetDailyVal = pgtype.Numeric{}
+			} else {
+				budgetDailyVal, err = float64OptNumeric(in.BudgetUSDDaily)
+				if err != nil {
+					return invalidArgument("budget_usd_daily", err)
+				}
+			}
+		}
+		budgetMonthlyVal := k.BudgetUsdMonthly
+		if in.BudgetUSDMonthly != nil {
+			if *in.BudgetUSDMonthly == 0 {
+				budgetMonthlyVal = pgtype.Numeric{}
+			} else {
+				budgetMonthlyVal, err = float64OptNumeric(in.BudgetUSDMonthly)
+				if err != nil {
+					return invalidArgument("budget_usd_monthly", err)
+				}
+			}
+		}
+		budgetTokensVal := k.BudgetTokensDaily
+		if in.BudgetTokensDaily != nil {
+			if *in.BudgetTokensDaily == 0 {
+				budgetTokensVal = pgtype.Int8{}
+			} else {
+				budgetTokensVal = optInt8Positive(in.BudgetTokensDaily)
+			}
+		}
+		maxConcVal := k.MaxConcurrency
+		if in.MaxConcurrency != nil {
+			if *in.MaxConcurrency == 0 {
+				maxConcVal = pgtype.Int4{}
+			} else {
+				maxConcVal = optInt4Positive(in.MaxConcurrency)
+			}
+		}
+		if _, err := q.UpdateModelVirtualKey(ctx, sqlc.UpdateModelVirtualKeyParams{
+			TenantID: tenantID, ID: keyID, Name: nameVal, InstanceID: instanceVal,
+			RouteGroupIds: groupsVal, ModelPatterns: patternsVal,
+			BudgetUsdDaily: budgetDailyVal, BudgetUsdMonthly: budgetMonthlyVal,
+			BudgetTokensDaily: budgetTokensVal, MaxConcurrency: maxConcVal, Now: ts(now),
+		}); err != nil {
+			return err
+		}
+		if err := s.event(ctx, q, tenantID, keyID, "update", actorID, ""); err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: action, ResourceType: "model_virtual_key", ResourceID: keyID,
+			Params: map[string]any{
+				"user_id": k.UserID, "project_id": k.ProjectID,
+				"name": nameVal, "route_group_ids": groupsVal, "model_patterns": patternsVal,
+			},
+		}); err != nil {
+			return err
+		}
+		out, err = getKeyView(ctx, q, tenantID, keyID, now)
+		return err
+	})
+	if err != nil {
+		return ModelVirtualKeyView{}, fmt.Errorf("update model virtual key %s: %w", keyID, err)
 	}
 	return out, nil
 }

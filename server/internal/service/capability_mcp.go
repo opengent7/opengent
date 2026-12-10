@@ -18,6 +18,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/capability/skillscan"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -76,6 +77,38 @@ type mcpGatewaySecretInfo struct {
 	origins   map[string]bool
 }
 
+// mcpSecretOrigins maps each referenced secret ID to the exact remote origin(s) it will be transmitted to:
+// header & web-search secrets go to Remote.URL, while OAuth ClientSecretID goes to OAuth.TokenURL.
+func mcpSecretOrigins(cfg domain.MCPConfig) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	if cfg.Remote == nil {
+		return out
+	}
+	add := func(sid, rawURL string) {
+		if sid == "" {
+			return
+		}
+		origin, ok := remoteOrigin(rawURL)
+		if !ok || origin == "" {
+			return
+		}
+		if out[sid] == nil {
+			out[sid] = map[string]bool{}
+		}
+		out[sid][origin] = true
+	}
+	for _, h := range cfg.Remote.Headers {
+		add(h.SecretID, cfg.Remote.URL)
+	}
+	if cfg.Remote.BuiltinWebSearch != nil {
+		add(cfg.Remote.BuiltinWebSearch.SecretID, cfg.Remote.URL)
+	}
+	if cfg.Remote.OAuth != nil {
+		add(cfg.Remote.OAuth.ClientSecretID, cfg.Remote.OAuth.TokenURL)
+	}
+	return out
+}
+
 func loadMCPSecretUsage(ctx context.Context, q *sqlc.Queries, tenantID, excludeMCPID string) (gateway map[string]mcpGatewaySecretInfo, direct map[string]bool, err error) {
 	rows, err := q.ListMcpServers(ctx, tenantID)
 	if err != nil {
@@ -92,18 +125,25 @@ func loadMCPSecretUsage(ctx context.Context, q *sqlc.Queries, tenantID, excludeM
 			return nil, nil, fmt.Errorf("decode mcp %s: %w", r.ID, err)
 		}
 		if r.Kind == "remote" && cfg.Remote != nil && cfg.Remote.IsGatewayProxied() {
-			origin, _ := remoteOrigin(cfg.Remote.URL)
+			bySecret := mcpSecretOrigins(cfg)
+			fallbackOrigin, _ := remoteOrigin(cfg.Remote.URL)
 			for _, sid := range r.SecretIds {
 				info := gateway[sid]
 				info.count++
 				if r.Scope == "tenant" {
 					info.hasTenant = true
 				}
-				if origin != "" {
+				origins := bySecret[sid]
+				if len(origins) == 0 && fallbackOrigin != "" {
+					origins = map[string]bool{fallbackOrigin: true}
+				}
+				if len(origins) > 0 {
 					if info.origins == nil {
 						info.origins = map[string]bool{}
 					}
-					info.origins[origin] = true
+					for o := range origins {
+						info.origins[o] = true
+					}
 				}
 				gateway[sid] = info
 			}
@@ -152,10 +192,7 @@ func checkMCPSecrets(ctx context.Context, q *sqlc.Queries, tenantID, scope, proj
 		return nil, err
 	}
 	isGateway := cfg.Remote != nil && cfg.Remote.IsGatewayProxied()
-	origin := ""
-	if cfg.Remote != nil {
-		origin, _ = remoteOrigin(cfg.Remote.URL)
-	}
+	targetOriginsBySecret := mcpSecretOrigins(cfg)
 	for _, id := range secretIDs {
 		if isGateway {
 			bound, err := q.SecretHasBindings(ctx, sqlc.SecretHasBindingsParams{TenantID: tenantID, SecretID: id})
@@ -175,12 +212,20 @@ func checkMCPSecrets(ctx context.Context, q *sqlc.Queries, tenantID, scope, proj
 			if directUsage[id] {
 				return nil, errs.New(errs.CodeConflict, fmt.Sprintf("secret %s is used by a direct MCP server and cannot be shared with a gateway-proxied MCP server", id))
 			}
+			targetOrigins := targetOriginsBySecret[id]
+			if len(targetOrigins) > 1 {
+				return nil, errs.New(errs.CodeConflict, fmt.Sprintf("secret %s cannot be sent to multiple distinct origins within one MCP server configuration", id))
+			}
 			if info := gwUsage[id]; info.count > 0 {
 				if scope == "project" && info.hasTenant {
 					return nil, errs.New(errs.CodeConflict, fmt.Sprintf("secret %s is reserved for a tenant gateway-proxied MCP server", id))
 				}
-				if origin != "" && len(info.origins) > 0 && !info.origins[origin] {
-					return nil, errs.New(errs.CodeConflict, fmt.Sprintf("secret %s is already bound to a gateway-proxied MCP server with a different origin", id))
+				if len(info.origins) > 0 {
+					for o := range targetOrigins {
+						if !info.origins[o] {
+							return nil, errs.New(errs.CodeConflict, fmt.Sprintf("secret %s is already bound to a gateway-proxied MCP server with a different origin", id))
+						}
+					}
 				}
 			}
 			continue
@@ -190,6 +235,26 @@ func checkMCPSecrets(ctx context.Context, q *sqlc.Queries, tenantID, scope, proj
 		}
 	}
 	return secretIDs, nil
+}
+
+func checkGatewayMCPRemoteEgress(ctx context.Context, q *sqlc.Queries, a capAccess, projectID string, remote *domain.MCPRemote) error {
+	if remote == nil {
+		return nil
+	}
+	if err := checkGatewayMCPEgress(ctx, q, a, projectID, remote.URL); err != nil {
+		return err
+	}
+	if remote.OAuth != nil {
+		if err := checkGatewayMCPEgress(ctx, q, a, projectID, remote.OAuth.TokenURL); err != nil {
+			return err
+		}
+		if remote.OAuth.IssuerURL != "" {
+			if err := checkGatewayMCPEgress(ctx, q, a, projectID, remote.OAuth.IssuerURL); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // 非租户出网管理员（如项目管理员）配置 Gateway 代理型 MCP 时，目标域名/IP 须已被租户出网策略放行，防止借 Gateway 绕过出网审批。
@@ -280,6 +345,7 @@ type McpInput struct {
 	Status                             *string
 	Stdio                              *domain.MCPStdio
 	Remote                             *domain.MCPRemote
+	DisabledTools                      *[]string
 	ExpectedConfigVersion              *int32
 	DeliveryMode                       *string
 }
@@ -358,6 +424,62 @@ func (s *CapabilityService) createGatewayMcpServerWithAudit(ctx context.Context,
 	return s.createMcpServer(ctx, in, auditAction, extraAudit)
 }
 
+func normalizeBuiltinWebSearchRemote(rm *domain.MCPRemote) {
+	if rm == nil || rm.BuiltinWebSearch == nil {
+		return
+	}
+	if strings.TrimSpace(rm.Transport) == "" {
+		rm.Transport = "streamable_http"
+	}
+	if strings.TrimSpace(rm.URL) == "" {
+		rm.URL = domain.BuiltinWebSearchCanonicalURL(rm.BuiltinWebSearch.Provider, rm.BuiltinWebSearch.BaseURL)
+	}
+}
+
+func scanMcpStdioConfig(st *domain.MCPStdio) skillscan.Report {
+	if st == nil {
+		return skillscan.Report{Status: skillscan.StatusClean, Findings: []skillscan.Finding{}}
+	}
+	envs := make([]skillscan.MCPStdioEnv, 0, len(st.Env))
+	for _, e := range st.Env {
+		envs = append(envs, skillscan.MCPStdioEnv{Name: e.Name, Value: e.Value, SecretID: e.SecretID})
+	}
+	return skillscan.ScanMCPStdio(st.Command, st.Args, envs)
+}
+
+func scanMcpConfig(kind string, cfg domain.MCPConfig) (string, []byte, skillscan.Report) {
+	if kind != "stdio" || cfg.Stdio == nil {
+		rep := skillscan.Report{Status: skillscan.StatusClean, Findings: []skillscan.Finding{}}
+		return skillscan.StatusClean, []byte("{}"), rep
+	}
+	rep := scanMcpStdioConfig(cfg.Stdio)
+	raw, err := json.Marshal(rep)
+	if err != nil {
+		raw = []byte("{}")
+	}
+	return rep.Status, raw, rep
+}
+
+func checkMcpScanBlock(ctx context.Context, q *sqlc.Queries, tenantID string, rep skillscan.Report) error {
+	if rep.Status != skillscan.StatusHigh {
+		return nil
+	}
+	pol, err := loadSecurityPolicy(ctx, q, tenantID)
+	if err != nil {
+		return err
+	}
+	if !pol.BlocksHighRiskStdioMCP() {
+		return nil
+	}
+	return errs.New(errs.CodeMCPScanBlocked, "stdio MCP security scan detected high-risk findings and tenant policy blocks saving high-risk stdio MCP servers").
+		WithDetails(map[string]any{
+			"field":          "stdio",
+			"scan_status":    rep.Status,
+			"score":          rep.Score,
+			"findings_count": len(rep.Findings),
+		})
+}
+
 func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, auditAction string, extraAudit map[string]any) (McpView, error) {
 	mode, err := validMode(in.Mode)
 	if err != nil {
@@ -367,7 +489,15 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 	if err != nil {
 		return McpView{}, err
 	}
-	cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: in.Remote}
+	normalizeBuiltinWebSearchRemote(in.Remote)
+	var disabledTools []string
+	if in.DisabledTools != nil {
+		disabledTools, err = domain.NormalizeMCPDisabledTools(*in.DisabledTools)
+		if err != nil {
+			return McpView{}, mcpFieldErr(err)
+		}
+	}
+	cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: in.Remote, DisabledTools: disabledTools}
 	if err := cfg.Validate(in.Kind); err != nil {
 		return McpView{}, mcpFieldErr(err)
 	}
@@ -378,13 +508,17 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 	if err != nil {
 		return McpView{}, err
 	}
+	scanStatus, scanReportJSON, scanRep := scanMcpConfig(in.Kind, cfg)
 	var out McpView
 	err = s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		if err := newEntryChecks(ctx, q, a, in.Scope, in.ProjectID, in.Name, deref(in.Description)); err != nil {
 			return err
 		}
+		if err := checkMcpScanBlock(ctx, q, a.tenantID, scanRep); err != nil {
+			return err
+		}
 		if in.Kind == "remote" && cfg.Remote != nil && cfg.Remote.IsGatewayProxied() {
-			if err := checkGatewayMCPEgress(ctx, q, a, in.ProjectID, cfg.Remote.URL); err != nil {
+			if err := checkGatewayMCPRemoteEgress(ctx, q, a, in.ProjectID, cfg.Remote); err != nil {
 				return err
 			}
 		}
@@ -395,7 +529,7 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 		r, err := q.CreateMcpServer(ctx, sqlc.CreateMcpServerParams{
 			ID: ids.New(ids.MCPServer), TenantID: a.tenantID, Scope: in.Scope, ProjectID: in.ProjectID, Name: in.Name,
 			Description: deref(in.Description), Kind: in.Kind, Config: raw, SecretIds: secretIDs, ApplicableAgents: agents,
-			CreatedBy: text(a.p.UserID),
+			ScanStatus: scanStatus, ScanReport: scanReportJSON, CreatedBy: text(a.p.UserID),
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "an MCP server with this name already exists").WithDetails(map[string]any{"field": "name"})
@@ -415,6 +549,9 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 		}
 		out = views[0]
 		params := map[string]any{"scope": r.Scope, "project_id": r.ProjectID, "name": r.Name, "kind": r.Kind, "secret_ids": secretIDs, "mode": out.Mode}
+		if r.Kind == "stdio" {
+			params["scan_status"] = scanStatus
+		}
 		for k, v := range extraAudit {
 			params[k] = v
 		}
@@ -557,13 +694,18 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 		if requestedMode != "" && cur.Kind != "remote" {
 			return invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
 		}
-		if in.Stdio != nil || in.Remote != nil || requestedMode != "" {
-			remoteIn := in.Remote
+		if in.Stdio != nil || in.Remote != nil || requestedMode != "" || in.DisabledTools != nil {
 			var curCfg domain.MCPConfig
+			if err := json.Unmarshal(cur.Config, &curCfg); err != nil {
+				return fmt.Errorf("decode existing mcp %s: %w", cur.ID, err)
+			}
+			stdioIn := in.Stdio
+			remoteIn := in.Remote
+			if stdioIn == nil && remoteIn == nil && requestedMode == "" {
+				stdioIn = curCfg.Stdio
+				remoteIn = curCfg.Remote
+			}
 			if cur.Kind == "remote" && (remoteIn != nil || requestedMode != "") {
-				if err := json.Unmarshal(cur.Config, &curCfg); err != nil {
-					return fmt.Errorf("decode existing mcp %s: %w", cur.ID, err)
-				}
 				if remoteIn == nil && curCfg.Remote != nil {
 					rm := *curCfg.Remote
 					remoteIn = &rm
@@ -580,10 +722,19 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 					case rm.DeliveryMode == domain.MCPDeliveryDirect && curCfg.Remote.IsGatewayProxied():
 						explicitGatewayDowngrade = true
 					}
+					normalizeBuiltinWebSearchRemote(&rm)
 					remoteIn = &rm
 				}
 			}
-			cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: remoteIn}
+			disabledTools := curCfg.DisabledTools
+			if in.DisabledTools != nil {
+				disabledTools, err = domain.NormalizeMCPDisabledTools(*in.DisabledTools)
+				if err != nil {
+					return mcpFieldErr(err)
+				}
+				changed["disabled_tools"] = disabledTools
+			}
+			cfg := domain.MCPConfig{Stdio: stdioIn, Remote: remoteIn, DisabledTools: disabledTools}
 			if err := cfg.Validate(cur.Kind); err != nil {
 				return mcpFieldErr(err)
 			}
@@ -599,22 +750,90 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 						return err
 					}
 				}
+				if cfg.Remote.OAuth != nil {
+					oldTokenURL, oldIssuerURL := "", ""
+					if curCfg.Remote != nil && curCfg.Remote.OAuth != nil {
+						oldTokenURL, oldIssuerURL = curCfg.Remote.OAuth.TokenURL, curCfg.Remote.OAuth.IssuerURL
+					}
+					if !wasGateway || oldTokenURL != cfg.Remote.OAuth.TokenURL {
+						if err := checkGatewayMCPEgress(ctx, q, a, cur.ProjectID, cfg.Remote.OAuth.TokenURL); err != nil {
+							return err
+						}
+					}
+					if cfg.Remote.OAuth.IssuerURL != "" && (!wasGateway || oldIssuerURL != cfg.Remote.OAuth.IssuerURL) {
+						if err := checkGatewayMCPEgress(ctx, q, a, cur.ProjectID, cfg.Remote.OAuth.IssuerURL); err != nil {
+							return err
+						}
+					}
+				}
 			}
 			secretIDs, err := checkMCPSecrets(ctx, q, a.tenantID, cur.Scope, cur.ProjectID, cur.ID, cfg)
 			if err != nil {
 				return err
 			}
-			if cur.Kind == "remote" && curCfg.Remote != nil && cfg.Remote != nil && !sameRemoteOrigin(curCfg.Remote.URL, cfg.Remote.URL) {
+			// Reject reusing any previously-referenced secret at a new sending origin (covers changing Remote.URL,
+			// changing OAuth.TokenURL, OR adding OAuth pointing a previously header-bound secret to a different token_url).
+			if cur.Kind == "remote" && curCfg.Remote != nil && cfg.Remote != nil {
+				oldOrigins := mcpSecretOrigins(curCfg)
+				newOrigins := mcpSecretOrigins(cfg)
 				for _, sid := range secretIDs {
-					if slices.Contains(cur.SecretIds, sid) {
-						return errs.New(errs.CodeConflict, "changing the remote MCP server origin requires rotating or replacing referenced secrets")
+					if !slices.Contains(cur.SecretIds, sid) {
+						continue
 					}
+					for o := range newOrigins[sid] {
+						if !oldOrigins[sid][o] {
+							return errs.New(errs.CodeConflict, "changing the remote MCP or OAuth token_url origin requires rotating or replacing referenced secrets")
+						}
+					}
+				}
+			}
+			// Revoke all stored OAuth tokens whenever the remote origin or OAuth configuration changes (prevents cross-user token exfiltration).
+			if cur.Kind == "remote" && curCfg.Remote != nil && curCfg.Remote.OAuth != nil {
+				oldFP := domain.MCPOAuthConfigFingerprint(curCfg.Remote.URL, curCfg.Remote.OAuth)
+				newFP := ""
+				if cfg.Remote != nil && cfg.Remote.OAuth != nil {
+					newFP = domain.MCPOAuthConfigFingerprint(cfg.Remote.URL, cfg.Remote.OAuth)
+				}
+				if oldFP != newFP {
+					if err := q.DeleteAllMCPOAuthTokensForServer(ctx, sqlc.DeleteAllMCPOAuthTokensForServerParams{
+						TenantID:    a.tenantID,
+						McpServerID: cur.ID,
+					}); err != nil {
+						return err
+					}
+					changed["oauth_tokens_revoked"] = true
 				}
 			}
 			if arg.Config, err = json.Marshal(cfg); err != nil {
 				return err
 			}
+			scanStatus, scanReportJSON, scanRep := scanMcpConfig(cur.Kind, cfg)
+			targetStatus := cur.Status
+			if in.Status != nil {
+				targetStatus = *in.Status
+			}
+			if cur.Kind == "stdio" && targetStatus == "active" {
+				if err := checkMcpScanBlock(ctx, q, a.tenantID, scanRep); err != nil {
+					return err
+				}
+			}
+			arg.ScanStatus, arg.ScanReport = text(scanStatus), scanReportJSON
 			arg.SecretIds, changed["config"], changed["secret_ids"] = secretIDs, true, secretIDs
+			if cur.Kind == "stdio" {
+				changed["scan_status"] = scanStatus
+			}
+		} else if cur.Kind == "stdio" && in.Status != nil && *in.Status == "active" && cur.Status != "active" {
+			var curCfg domain.MCPConfig
+			if err := json.Unmarshal(cur.Config, &curCfg); err != nil {
+				return fmt.Errorf("decode existing mcp %s: %w", cur.ID, err)
+			}
+			scanStatus, scanReportJSON, scanRep := scanMcpConfig(cur.Kind, curCfg)
+			if err := checkMcpScanBlock(ctx, q, a.tenantID, scanRep); err != nil {
+				return err
+			}
+			if cur.ScanStatus == "" || cur.ScanStatus == skillscan.StatusPending {
+				arg.ScanStatus, arg.ScanReport = text(scanStatus), scanReportJSON
+			}
 		}
 		if explicitGatewayDowngrade {
 			// 显式降级为 direct 时在事务内放行数据库触发器（该触发器用于防止旧版副本误覆写 gateway_v1）。

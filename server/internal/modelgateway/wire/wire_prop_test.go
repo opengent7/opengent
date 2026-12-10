@@ -532,6 +532,21 @@ func genCanonicalRequestFields(g *proptest.Gen, proto Protocol) []propRawField {
 				valRaw: `[{"type":"message","role":"user","content":[{"type":"input_text","text":` + jsonQuote(g.UTF8(1, 8)) + `}],"input":` + genOpaqueUserObject(g) + `},{"type":"tool_search_output","tools":[{"type":"function","name":"exec"}]}]`,
 			},
 		)
+	case Gemini:
+		fields = append(fields,
+			propRawField{
+				keyRaw: `"systemInstruction"`,
+				valRaw: `{"parts":[{"text":` + jsonQuote("sys "+g.AlphaNum(1, 8)) + `}]}`,
+			},
+			propRawField{
+				keyRaw: `"generationConfig"`,
+				valRaw: `{"maxOutputTokens":` + strconv.Itoa(g.Int(64, 4096)) + `}`,
+			},
+			propRawField{
+				keyRaw: `"contents"`,
+				valRaw: `[{"role":"user","parts":[{"text":` + jsonQuote(g.UTF8(1, 8)) + `}]}]`,
+			},
+		)
 	}
 	return proptest.Shuffle(g, fields)
 }
@@ -692,6 +707,10 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 					containerKey = `"tools"`
 					containerVal = `[{"type":"namespace","tools":[{` + k + `:"x"}]}]`
 				}
+			case Gemini:
+				k := mutateKeyFolded(g, proptest.OneOf(g, "role", "text", "data", "name"), preferUnicode)
+				containerKey = `"contents"`
+				containerVal = `[{` + k + `:"x"}]`
 			}
 			var f2 []propRawField
 			for _, f := range baseFields {
@@ -750,8 +769,11 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 				nested = strings.Repeat(`[`, depth) + `"leaf"` + strings.Repeat(`]`, depth)
 			}
 			containerKey := `"messages"`
-			if proto == Responses {
+			switch proto {
+			case Responses:
 				containerKey = `"input"`
+			case Gemini:
+				containerKey = `"contents"`
 			}
 			var f2 []propRawField
 			for _, f := range baseFields {
@@ -771,12 +793,19 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 			} else {
 				// Build an object with random protocol + custom keys; ensure no differential if accepted.
 				k1 := proptest.OneOf(g, "model", "stream", "max_tokens", "x_alpha", "X_Beta")
+				val1 := `"v"`
+				switch k1 {
+				case "stream":
+					val1 = `true`
+				case "max_tokens":
+					val1 = `128`
+				}
 				if g.Bool() && (k1 == "model" || k1 == "stream" || k1 == "max_tokens") {
 					k1 = mutateKeyFolded(g, k1, g.Bool())
 				} else {
 					k1 = jsonQuote(k1)
 				}
-				probe := []byte(`{` + k1 + `:"v","x_ok":1}`)
+				probe := []byte(`{` + k1 + `:` + val1 + `,"x_ok":1}`)
 				if err := RejectAmbiguousRequestKeys(proto, probe); err == nil {
 					assertZeroParserDifferential(t, proto, probe)
 				}

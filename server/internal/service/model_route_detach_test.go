@@ -395,6 +395,12 @@ func (d *fakeDetachDB) QueryRow(_ context.Context, sql string, args ...any) pgx.
 			*dest[51].(*bool) = p.FetchModels
 			*dest[52].(*pgtype.Numeric) = p.PriceRate
 			*dest[53].(*bool) = p.CountFree
+			if len(dest) > 54 {
+				*dest[54].(*[]byte) = p.UpstreamConfig
+			}
+			if len(dest) > 55 {
+				*dest[55].(*string) = p.GeminiBaseUrl
+			}
 			return nil
 		}}
 	case strings.Contains(sql, "FROM model_catalog_entries"):

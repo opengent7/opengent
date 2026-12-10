@@ -25,6 +25,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
+	"github.com/opengent7/opengent/server/internal/modelgateway/magpieplugin"
 	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -35,6 +36,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/telemetry"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
@@ -104,6 +106,11 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		proxy, err := NewCredentialProxy(cfg, db, ca, clk, logger.With("component", "credential-proxy"))
 		if err != nil {
 			return err
+		}
+		stopTelemetry := attachGatewayTelemetryAndAlerts(cfg, db, queue, proxy, logger)
+		defer stopTelemetry()
+		if proxy.ModelGateway != nil && proxy.ModelGateway.MagpiePlugins != nil {
+			defer func() { _ = proxy.ModelGateway.MagpiePlugins.Close() }()
 		}
 		stopCred, errc, err := serveCredentialProxy(proxy, cfg, ca, logger.With("component", "credential-proxy"), extra(relayLn.credential)...)
 		if err != nil {
@@ -425,6 +432,7 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		return nil, errors.New("the credential proxy requires secrets.master_key")
 	}
 	creds := service.NewCredentialService(db, box)
+	creds.SetAuditRecorder(audit.NewRecorder(clk))
 	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
 	mcpSSEKey, err := box.DeriveKey(gateway.MCPSSESecretLabel())
 	if err != nil {
@@ -448,16 +456,26 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 	}
 	if cfg.ModelGateway.Enabled {
 		mg := cfg.ModelGateway
+		magpieMgr := magpieplugin.NewManager(magpieplugin.Options{
+			RuntimePath: mg.PluginRuntime,
+			StorageDir:  mg.PluginStorageDir,
+			SandboxMode: mg.PluginSandboxMode,
+			Production:  cfg.Mode == config.ModeProduction,
+			Logger:      logger.With("component", "magpie-provider-plugins"),
+		})
 		plugins, err := catalog.New(catalog.Options{
 			Clock: clk, Logger: logger, DigestMismatch: mg.PluginDigestMismatch,
 			ManagementLockoutCooldown: mg.ManagementLockoutCooldownDuration(),
 			Client:                    egress.NewDNSNoLoopbackGuardedClient(nil),
+			MagpieHost:                magpieMgr,
 		})
 		if err != nil {
+			_ = magpieMgr.Close()
 			return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 		}
 		entries, err := catalog.LoadWithPolicy(mg.PluginDigestMismatch)
 		if err != nil {
+			_ = magpieMgr.Close()
 			return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 		}
 		failed := catalog.IntegrityFailures(entries)
@@ -465,17 +483,25 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		creds.SetPluginIntegrityFailures(failed)
 		metrics := gateway.NewModelGatewayMetrics(clk)
 		metrics.PluginDigestMismatch(failed)
+		sessionHMACKey, err := box.DeriveKey(gateway.LLMSessionHMACSecretLabel())
+		if err != nil {
+			_ = magpieMgr.Close()
+			return nil, fmt.Errorf("derive llm session hmac key: %w", err)
+		}
 		proxy.ModelGateway = &gateway.ModelGateway{
-			Limits:        wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
-			Routes:        creds,
-			Plugins:       plugins,
-			Registry:      route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
-			PIIRegistry:   pii.NewRegistry(0),
-			Budget:        gateway.NewBudgetGuard(creds, clk),
-			MaxAttempts:   mg.MaxAttempts,
-			AccountLimits: route.Limits{MaxConcurrency: mg.AccountMaxConcurrency, MaxRPM: mg.AccountMaxRPM},
-			Attempts:      llmUsage,
-			Connections:   creds, TestTimeout: gateway.DefaultConnectionTestTimeout,
+			Limits:            wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
+			Routes:            creds,
+			Plugins:           plugins,
+			Registry:          route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
+			SessionHMACKey:    sessionHMACKey,
+			PIIRegistry:       pii.NewRegistry(0),
+			Budget:            gateway.NewBudgetGuard(creds, clk),
+			MagpiePlugins:     magpieMgr,
+			CredentialUpdater: creds,
+			MaxAttempts:       mg.MaxAttempts,
+			AccountLimits:     route.Limits{MaxConcurrency: mg.AccountMaxConcurrency, MaxRPM: mg.AccountMaxRPM},
+			Attempts:          llmUsage,
+			Connections:       creds, TestTimeout: gateway.DefaultConnectionTestTimeout,
 			// 管理凭据仅通过 Management 通道解密，推理路径 /m/ 的 Routes 不暴露该能力。
 			Management: creds, ManagementTimeout: gateway.DefaultManagementTimeout,
 			KeyRotations:  creds,
@@ -486,6 +512,60 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		logger.Info("model gateway enabled on the credential proxy")
 	}
 	return proxy, nil
+}
+
+func attachGatewayTelemetryAndAlerts(
+	cfg *config.Gateway,
+	db *store.Store,
+	queue *lifecycle.Queue,
+	proxy *gateway.CredentialProxy,
+	logger *slog.Logger,
+) func() {
+	llmUsage, ok := proxy.Usage.(*service.LLMUsageService)
+	if !ok || llmUsage == nil {
+		return func() {}
+	}
+	masterKey, err := secret.ParseMasterKey(cfg.Secrets.MasterKey)
+	if err != nil {
+		return func() {}
+	}
+	box, err := secret.New(masterKey)
+	if err != nil || !box.Configured() {
+		return func() {}
+	}
+	if queue != nil {
+		alertSvc := service.NewAlertService(db, nil, box, nil, queue, logger.With("component", "alerts"))
+		if proxy.ModelGateway != nil {
+			proxy.ModelGateway.Alerts = alertSvc
+		}
+	}
+	var platformTarget *telemetry.Target
+	if cfg.Telemetry.OTLP.Enabled {
+		platformTarget = &telemetry.Target{
+			Endpoint:      cfg.Telemetry.OTLP.Endpoint,
+			ServiceName:   cfg.Telemetry.OTLP.ServiceName,
+			Headers:       cfg.Telemetry.OTLP.Headers,
+			ExportTraces:  cfg.Telemetry.OTLP.ExportTraces,
+			ExportMetrics: cfg.Telemetry.OTLP.ExportMetrics,
+			IncludeBodies: false,
+			PublicOnly:    false,
+		}
+	}
+	otlpLoader := service.NewOTLPExporterService(db, nil, box, logger.With("component", "otlp"))
+	otlpExp := telemetry.NewExporter(telemetry.ExporterOptions{
+		PlatformTarget: platformTarget,
+		TenantLoader:   otlpLoader,
+		BatchSize:      cfg.Telemetry.OTLP.BatchSize,
+		FlushInterval:  cfg.Telemetry.OTLP.FlushInterval,
+		Logger:         logger.With("component", "otlp"),
+	})
+	otlpLoader.SetInvalidateHook(otlpExp.InvalidateTenant)
+	llmUsage.SetOTLPExporter(otlpExp)
+	return func() {
+		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = otlpExp.Close(drainCtx)
+	}
 }
 
 func logPluginIntegrityFailures(logger *slog.Logger, entries []catalog.Entry) {

@@ -398,6 +398,9 @@ function ConditionPills({ policy }: { policy: GatewayPolicy }) {
   if (c.max_message_chars !== undefined) {
     pills.push(t("policies.summary.maxChars", { count: c.max_message_chars }));
   }
+  if (c.prompt_regexes?.length) {
+    pills.push(t("policies.summary.promptRegexes", { count: c.prompt_regexes.length }));
+  }
 
   if (pills.length === 0) {
     return <span className="text-xs text-muted-foreground">{t("policies.table.allTraffic")}</span>;
@@ -443,6 +446,13 @@ function ActionPills({ policy }: { policy: GatewayPolicy }) {
       {a.require_pii_redaction ? (
         <Badge variant="secondary" className="text-xs font-normal">
           {t("policies.summary.requirePii")}
+        </Badge>
+      ) : null}
+      {a.inject_system_prompt ? (
+        <Badge variant="secondary" className="text-xs font-normal">
+          {t("policies.summary.injectSystemPrompt", {
+            mode: t(`policies.summary.injectModes.${a.inject_system_prompt.mode}`),
+          })}
         </Badge>
       ) : null}
     </div>

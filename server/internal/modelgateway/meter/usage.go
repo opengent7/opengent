@@ -216,9 +216,67 @@ func (u rUsage) usage() Usage {
 	return out
 }
 
-// Intentionally ignores Responses status/incomplete_details (outside metadata allow-list).
+type gUsage struct {
+	PromptTokenCount        int `json:"promptTokenCount"`
+	CandidatesTokenCount    int `json:"candidatesTokenCount"`
+	CachedContentTokenCount int `json:"cachedContentTokenCount"`
+	ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
+	TotalTokenCount         int `json:"totalTokenCount"`
+}
+
+func (u gUsage) usage() Usage {
+	return Usage{
+		Input:     max(u.PromptTokenCount-u.CachedContentTokenCount, 0),
+		Output:    u.CandidatesTokenCount + u.ThoughtsTokenCount,
+		CacheRead: u.CachedContentTokenCount,
+		Reasoning: u.ThoughtsTokenCount,
+	}
+}
+
+func (u gUsage) streamed(p *promptCount) Usage {
+	return p.fit(Usage{
+		Output:    u.CandidatesTokenCount + u.ThoughtsTokenCount,
+		CacheRead: u.CachedContentTokenCount,
+		Reasoning: u.ThoughtsTokenCount,
+	}, u.PromptTokenCount)
+}
+
+type responsesOutputType struct {
+	Type string `json:"type"`
+}
+
+type responsesIncompleteDetails struct {
+	Reason string `json:"reason"`
+}
+
+// responsesStopReason maps OpenAI Responses terminal status/incomplete_details strictly through a 4-constant
+// static allow-list so zero free-text upstream content can ever enter ledger stop_reason (D-076).
+func responsesStopReason(status string, inc *responsesIncompleteDetails, output []responsesOutputType) string {
+	switch status {
+	case "completed":
+		for _, item := range output {
+			if item.Type == "function_call" {
+				return "tool_calls"
+			}
+		}
+		return "end_turn"
+	case "incomplete":
+		if inc == nil {
+			return ""
+		}
+		switch inc.Reason {
+		case "max_output_tokens":
+			return "max_output_tokens"
+		case "content_filter":
+			return "content_filter"
+		}
+	}
+	return ""
+}
+
+// upstreamStop extracts stop_reason / finish_reason / finishReason for Anthropic, Chat, and Gemini payloads.
 func upstreamStop(b []byte) string {
-	if !bytes.Contains(b, []byte(`stop_reason"`)) && !bytes.Contains(b, []byte(`finish_reason"`)) {
+	if !bytes.Contains(b, []byte(`stop_reason"`)) && !bytes.Contains(b, []byte(`finish_reason"`)) && !bytes.Contains(b, []byte(`finishReason"`)) {
 		return ""
 	}
 	var v struct {
@@ -229,6 +287,9 @@ func upstreamStop(b []byte) string {
 		Choices []struct {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
+		Candidates []struct {
+			FinishReason string `json:"finishReason"`
+		} `json:"candidates"`
 	}
 	if json.Unmarshal(b, &v) != nil {
 		return ""
@@ -240,6 +301,11 @@ func upstreamStop(b []byte) string {
 		return v.StopReason
 	}
 	for _, c := range v.Choices {
+		if c.FinishReason != "" {
+			return c.FinishReason
+		}
+	}
+	for _, c := range v.Candidates {
 		if c.FinishReason != "" {
 			return c.FinishReason
 		}

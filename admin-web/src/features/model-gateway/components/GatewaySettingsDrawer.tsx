@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { isApiError } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
@@ -45,7 +46,7 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Policy = components["schemas"]["TenantSecurityPolicy"];
 
-export type GatewaySettingsSection = "runtime" | "protection" | "keys" | "compat";
+export type GatewaySettingsSection = "runtime" | "protection" | "d129" | "keys" | "compat";
 
 type GatewaySettingsDrawerProps = {
   tenant: string;
@@ -149,6 +150,15 @@ export function GatewaySettingsDrawer({
   );
 }
 
+const D129_FIELD_LABEL_KEYS: Record<string, string> = {
+  model_gateway_body_capture: "gatewaySwitches:d129.bodyCapture",
+  model_gateway_pii_audit_records: "gatewaySwitches:d129.piiAuditRecords",
+  model_gateway_upstream_error_echo: "gatewaySwitches:d129.upstreamErrorEcho",
+  model_gateway_policy_system_prompt: "gatewaySwitches:d129.policySystemPrompt",
+  model_gateway_policy_regex: "gatewaySwitches:d129.policyRegex",
+  model_gateway_provider_plugins: "gatewaySwitches:d129.providerPlugins",
+};
+
 export function GatewaySettingsForm({
   tenant,
   policy,
@@ -178,7 +188,14 @@ export function GatewaySettingsForm({
     model_gateway_loop_guard: policy.model_gateway_loop_guard ?? false,
     model_gateway_stream_continuation: policy.model_gateway_stream_continuation ?? false,
     model_gateway_content_routing: policy.model_gateway_content_routing ?? false,
+    model_gateway_body_capture: policy.model_gateway_body_capture ?? false,
+    model_gateway_pii_audit_records: policy.model_gateway_pii_audit_records ?? false,
+    model_gateway_upstream_error_echo: policy.model_gateway_upstream_error_echo ?? false,
+    model_gateway_policy_system_prompt: policy.model_gateway_policy_system_prompt ?? false,
+    model_gateway_policy_regex: policy.model_gateway_policy_regex ?? false,
+    model_gateway_provider_plugins: policy.model_gateway_provider_plugins ?? false,
   });
+  const platD129 = policy.platform_model_gateway_d129;
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const [keySwitches, setKeySwitches] = useState(modelKeySwitchesFrom(policy));
   const [error, setError] = useState<unknown>(null);
@@ -198,6 +215,12 @@ export function GatewaySettingsForm({
     p.model_gateway_loop_guard !== (policy.model_gateway_loop_guard ?? false) ||
     p.model_gateway_stream_continuation !== (policy.model_gateway_stream_continuation ?? false) ||
     p.model_gateway_content_routing !== (policy.model_gateway_content_routing ?? false) ||
+    p.model_gateway_body_capture !== (policy.model_gateway_body_capture ?? false) ||
+    p.model_gateway_pii_audit_records !== (policy.model_gateway_pii_audit_records ?? false) ||
+    p.model_gateway_upstream_error_echo !== (policy.model_gateway_upstream_error_echo ?? false) ||
+    p.model_gateway_policy_system_prompt !== (policy.model_gateway_policy_system_prompt ?? false) ||
+    p.model_gateway_policy_regex !== (policy.model_gateway_policy_regex ?? false) ||
+    p.model_gateway_provider_plugins !== (policy.model_gateway_provider_plugins ?? false) ||
     p.model_gateway_unrouted_keys !== baseDefaults.model_gateway_unrouted_keys;
 
   const save = useApiMutation({
@@ -214,6 +237,12 @@ export function GatewaySettingsForm({
         model_gateway_loop_guard: p.model_gateway_loop_guard,
         model_gateway_stream_continuation: p.model_gateway_stream_continuation,
         model_gateway_content_routing: p.model_gateway_content_routing,
+        model_gateway_body_capture: p.model_gateway_body_capture,
+        model_gateway_pii_audit_records: p.model_gateway_pii_audit_records,
+        model_gateway_upstream_error_echo: p.model_gateway_upstream_error_echo,
+        model_gateway_policy_system_prompt: p.model_gateway_policy_system_prompt,
+        model_gateway_policy_regex: p.model_gateway_policy_regex,
+        model_gateway_provider_plugins: p.model_gateway_provider_plugins,
         ...(p.model_gateway_unrouted_keys !== baseDefaults.model_gateway_unrouted_keys
           ? { model_gateway_unrouted_keys: p.model_gateway_unrouted_keys }
           : {}),
@@ -231,6 +260,16 @@ export function GatewaySettingsForm({
       ? "rounded-lg border border-primary/50 bg-primary/5 p-3.5"
       : "rounded-lg border p-3.5";
 
+  const errorOverride = (() => {
+    if (!isApiError(error, "INVALID_STATE")) return undefined;
+    const field = typeof error.details.field === "string" ? error.details.field : undefined;
+    const labelKey = field ? D129_FIELD_LABEL_KEYS[field] : undefined;
+    if (!labelKey) return undefined;
+    return t("gatewaySwitches:d129.platformLockedFieldError", {
+      field: t(labelKey as never),
+    });
+  })();
+
   return (
     <>
       <SheetHeader className="border-b">
@@ -239,7 +278,7 @@ export function GatewaySettingsForm({
       </SheetHeader>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-6">
-        {error ? <ErrorAlert error={error} /> : null}
+        {error ? <ErrorAlert error={error} message={errorOverride} /> : null}
 
         <section className={highlight("protection")}>
           <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
@@ -313,6 +352,85 @@ export function GatewaySettingsForm({
                 <HelpTip content={t("gatewaySwitches:streamContinuation.help")} />
               </div>
             </Field>
+          </FieldGroup>
+        </section>
+
+        <section className={highlight("d129")}>
+          <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            {t("modelGateway:gatewaySettings.sections.d129")}
+          </h3>
+          <FieldGroup>
+            {(
+              [
+                {
+                  id: "gw-set-d129-body",
+                  field: "model_gateway_body_capture",
+                  allowed: platD129?.allow_body_capture ?? false,
+                  label: t("gatewaySwitches:d129.bodyCapture"),
+                  help: t("gatewaySwitches:d129.bodyCaptureHelp", {
+                    days: platD129?.body_capture_retention_days ?? 7,
+                    bytes: platD129?.body_capture_max_bytes ?? 16384,
+                  }),
+                },
+                {
+                  id: "gw-set-d129-pii-audit",
+                  field: "model_gateway_pii_audit_records",
+                  allowed: platD129?.allow_pii_audit_records ?? false,
+                  label: t("gatewaySwitches:d129.piiAuditRecords"),
+                  help: t("gatewaySwitches:d129.piiAuditRecordsHelp"),
+                },
+                {
+                  id: "gw-set-d129-error-echo",
+                  field: "model_gateway_upstream_error_echo",
+                  allowed: platD129?.allow_upstream_error_echo ?? false,
+                  label: t("gatewaySwitches:d129.upstreamErrorEcho"),
+                  help: t("gatewaySwitches:d129.upstreamErrorEchoHelp"),
+                },
+                {
+                  id: "gw-set-d129-sys-prompt",
+                  field: "model_gateway_policy_system_prompt",
+                  allowed: platD129?.allow_policy_system_prompt ?? false,
+                  label: t("gatewaySwitches:d129.policySystemPrompt"),
+                  help: t("gatewaySwitches:d129.policySystemPromptHelp"),
+                },
+                {
+                  id: "gw-set-d129-regex",
+                  field: "model_gateway_policy_regex",
+                  allowed: platD129?.allow_policy_regex ?? false,
+                  label: t("gatewaySwitches:d129.policyRegex"),
+                  help: t("gatewaySwitches:d129.policyRegexHelp"),
+                },
+                {
+                  id: "gw-set-d129-provider-plugins",
+                  field: "model_gateway_provider_plugins",
+                  allowed: platD129?.allow_provider_plugins ?? false,
+                  label: t("gatewaySwitches:d129.providerPlugins"),
+                  help: t("gatewaySwitches:d129.providerPluginsHelp"),
+                },
+              ] as const
+            ).map((item) => {
+              const checked = Boolean(p[item.field]);
+              const locked = !item.allowed && !checked;
+              return (
+                <Field key={item.field} orientation="horizontal">
+                  <Switch
+                    id={item.id}
+                    checked={checked}
+                    disabled={locked}
+                    onCheckedChange={(c) => setP({ ...p, [item.field]: c })}
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <FieldLabel htmlFor={item.id}>{item.label}</FieldLabel>
+                    {!item.allowed ? (
+                      <Badge variant="outline" className="text-[10px] font-normal">
+                        {t("gatewaySwitches:d129.platformLocked")}
+                      </Badge>
+                    ) : null}
+                    <HelpTip content={item.help} />
+                  </div>
+                </Field>
+              );
+            })}
           </FieldGroup>
         </section>
 

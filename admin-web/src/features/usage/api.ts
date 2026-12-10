@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api, ApiError } from "~/api/client";
+import { meKeys } from "~/features/auth/api";
 import { tenantKeys } from "~/features/tenants/api";
 import { downloadFilename, saveDownload } from "~/features/usage/download";
 import type {
@@ -39,8 +40,14 @@ export const llmUsageKeys = {
     [...llmUsageKeys.all(tenantId), "requests", filters, cursor] as const,
   requestAttempts: (tenantId: string, requestId: string) =>
     [...llmUsageKeys.all(tenantId), "request-attempts", requestId] as const,
+  requestPayload: (tenantId: string, requestId: string) =>
+    [...llmUsageKeys.all(tenantId), "request-payload", requestId] as const,
   backendCosts: (tenantId: string, filters: BackendCostFilters, cursor?: string) =>
     [...llmUsageKeys.all(tenantId), "backend-costs", filters, cursor] as const,
+  myOverview: (userId: string, tenant: string, filters: LlmUsageFilters) =>
+    [...meKeys.all, userId, "llm-usage", tenant, "overview", filters] as const,
+  myRequests: (userId: string, tenant: string, filters: LlmRequestFilters, cursor?: string) =>
+    [...meKeys.all, userId, "llm-usage", tenant, "requests", filters, cursor] as const,
 };
 
 export type BackendCostFilters = { from: string; to: string; provider_id?: string };
@@ -76,13 +83,47 @@ export const llmUsageReportQuery = (
   filters: LlmUsageFilters,
   groupBy: LlmUsageGroupBy,
   cursor?: string,
-) =>
-  queryOptions({
-    queryKey: llmUsageKeys.report(tenantId, filters, groupBy, cursor),
+) => {
+  const { granularity: _g, ...reportFilters } = filters;
+  return queryOptions({
+    queryKey: llmUsageKeys.report(tenantId, reportFilters, groupBy, cursor),
     queryFn: ({ signal }) =>
       api.llmUsage.getReport({
-        query: { ...filters, group_by: groupBy, page_size: USAGE_PAGE_SIZE, page_token: cursor },
+        query: {
+          ...reportFilters,
+          group_by: groupBy,
+          page_size: USAGE_PAGE_SIZE,
+          page_token: cursor,
+        },
         headers: { "X-OpenGent-Tenant": tenantId },
+        signal,
+      }),
+  });
+};
+
+export const myLlmUsageOverviewQuery = (userId: string, tenant: string, filters: LlmUsageFilters) =>
+  queryOptions({
+    queryKey: llmUsageKeys.myOverview(userId, tenant, filters),
+    queryFn: ({ signal }) =>
+      api.llmUsage.getMy({
+        query: filters,
+        headers: { "X-OpenGent-Tenant": tenant },
+        signal,
+      }),
+  });
+
+export const myLlmUsageRequestsQuery = (
+  userId: string,
+  tenant: string,
+  filters: LlmRequestFilters,
+  cursor?: string,
+) =>
+  queryOptions({
+    queryKey: llmUsageKeys.myRequests(userId, tenant, filters, cursor),
+    queryFn: ({ signal }) =>
+      api.llmUsage.listMyRequests({
+        query: { ...filters, page_size: USAGE_PAGE_SIZE, page_token: cursor },
+        headers: { "X-OpenGent-Tenant": tenant },
         signal,
       }),
   });
@@ -115,14 +156,31 @@ export const llmRequestAttemptsQuery = (tenantId: string, requestId: string) =>
     retry: false,
   });
 
+export const llmRequestPayloadQuery = (tenantId: string, requestId: string) =>
+  queryOptions({
+    queryKey: llmUsageKeys.requestPayload(tenantId, requestId),
+    queryFn: ({ signal }) =>
+      api.llmUsage.getRequestPayload({
+        path: { request_id: requestId },
+        headers: { "X-OpenGent-Tenant": tenantId },
+        signal,
+      }),
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
 /** raw 保留 SDK 的认证、租户、Cookie、401 刷新和错误映射，按 Blob 读取 LLM CSV。 */
 export async function exportLlmUsageReport(
   tenantId: string,
   filters: LlmUsageFilters,
   groupBy: LlmUsageGroupBy,
 ): Promise<void> {
+  const { granularity: _g, ...reportFilters } = filters;
   const { data, error, response } = await api.raw.GET("/usage/llm/report/export", {
-    params: { query: { ...filters, group_by: groupBy }, header: { "X-OpenGent-Tenant": tenantId } },
+    params: {
+      query: { ...reportFilters, group_by: groupBy },
+      header: { "X-OpenGent-Tenant": tenantId },
+    },
     parseAs: "blob",
   });
   if (!response.ok || error !== undefined) throw await ApiError.fromResponse(response, error);

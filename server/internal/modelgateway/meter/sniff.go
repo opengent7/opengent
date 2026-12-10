@@ -331,6 +331,10 @@ func hasASCIIUpper(b []byte) bool {
 // parseJSON validates b as a single JSON object and extracts D-076 metadata in one pass,
 // avoiding reflection-based json.Unmarshal and heap allocations on hot SSE token-delta chunks.
 func (s *Sniffer) parseJSON(b []byte) bool {
+	if s.proto == wire.Gemini {
+		s.parseSlowJSON(b)
+		return true
+	}
 	var fieldBuf [16]wire.TopLevelField
 	fn, overflow, ok := wire.ScanTopLevelFields(b, fieldBuf[:])
 	if !ok {
@@ -349,6 +353,7 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		rawType, rawError, rawID, rawModel, rawStopReason []byte
 		rawDelta, rawChoices, rawUsage                    []byte
 		rawContentBlock, rawMessage, rawResponse          []byte
+		rawStatus, rawIncompleteDetails, rawOutput        []byte
 	)
 	for i := range fields {
 		f := &fields[i]
@@ -381,6 +386,12 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			rawMessage = val
 		case "response":
 			rawResponse = val
+		case "status":
+			rawStatus = val
+		case "incomplete_details":
+			rawIncompleteDetails = val
+		case "output":
+			rawOutput = val
 		default:
 			if hasASCIIUpper(k) {
 				s.parseSlowJSON(b)
@@ -425,7 +436,7 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		stopBadType     bool
 	)
 	wantChatContent := s.proto == wire.Chat && s.sse && s.firstContent.IsZero()
-	wantAntDeltaContent := s.proto != wire.Chat && s.proto != wire.Responses && s.sse && s.firstContent.IsZero() && evType.equals("content_block_delta")
+	wantAntDeltaContent := s.proto == wire.Anthropic && s.sse && s.firstContent.IsZero() && evType.equals("content_block_delta")
 
 	if len(rawDelta) > 0 && rawDelta[0] == '{' {
 		var dBuf [8]wire.TopLevelField
@@ -627,18 +638,39 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		if !idOK || !modelOK {
 			return true
 		}
-		var respID, respModel string
+		var respID, respModel, respStop string
 		var respUsage *rUsage
 		if len(rawResponse) > 0 && !bytes.Equal(rawResponse, nullLiteral) {
 			var resp struct {
-				ID    string  `json:"id"`
-				Model string  `json:"model"`
-				Usage *rUsage `json:"usage"`
+				ID                string                      `json:"id"`
+				Model             string                      `json:"model"`
+				Status            string                      `json:"status"`
+				IncompleteDetails *responsesIncompleteDetails `json:"incomplete_details"`
+				Output            []responsesOutputType       `json:"output"`
+				Usage             *rUsage                     `json:"usage"`
 			}
 			if json.Unmarshal(rawResponse, &resp) != nil {
 				return true
 			}
 			respID, respModel, respUsage = resp.ID, resp.Model, resp.Usage
+			respStop = responsesStopReason(resp.Status, resp.IncompleteDetails, resp.Output)
+		} else if len(rawStatus) > 0 && !bytes.Equal(rawStatus, nullLiteral) {
+			if stVal, ok := decodeRawStr(rawStatus); ok && !stVal.empty() {
+				var inc *responsesIncompleteDetails
+				if len(rawIncompleteDetails) > 0 && !bytes.Equal(rawIncompleteDetails, nullLiteral) {
+					var parsed responsesIncompleteDetails
+					if json.Unmarshal(rawIncompleteDetails, &parsed) == nil {
+						inc = &parsed
+					}
+				}
+				var out []responsesOutputType
+				if len(rawOutput) > 0 && !bytes.Equal(rawOutput, nullLiteral) {
+					_ = json.Unmarshal(rawOutput, &out)
+				}
+				var stStr string
+				stVal.assignTo(&stStr)
+				respStop = responsesStopReason(stStr, inc, out)
+			}
 		}
 		var ru *rUsage
 		if len(rawUsage) > 0 && !bytes.Equal(rawUsage, nullLiteral) {
@@ -655,6 +687,9 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			idVal.assignTo(&s.u.ResponseID)
 		} else if evType.hasPrefix("response.") && respID != "" {
 			s.u.ResponseID = respID
+		}
+		if respStop != "" {
+			s.u.Stop = respStop
 		}
 		s.saw(respModel)
 		modelVal.assignTo(&s.served)
@@ -793,14 +828,20 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 		}
 	case wire.Responses:
 		var v struct {
-			ID       string  `json:"id"`
-			Type     string  `json:"type"`
-			Model    string  `json:"model"`
-			Usage    *rUsage `json:"usage"`
-			Response struct {
-				ID    string  `json:"id"`
-				Model string  `json:"model"`
-				Usage *rUsage `json:"usage"`
+			ID                string                      `json:"id"`
+			Type              string                      `json:"type"`
+			Model             string                      `json:"model"`
+			Status            string                      `json:"status"`
+			IncompleteDetails *responsesIncompleteDetails `json:"incomplete_details"`
+			Output            []responsesOutputType       `json:"output"`
+			Usage             *rUsage                     `json:"usage"`
+			Response          struct {
+				ID                string                      `json:"id"`
+				Model             string                      `json:"model"`
+				Status            string                      `json:"status"`
+				IncompleteDetails *responsesIncompleteDetails `json:"incomplete_details"`
+				Output            []responsesOutputType       `json:"output"`
+				Usage             *rUsage                     `json:"usage"`
 			} `json:"response"`
 		}
 		if json.Unmarshal(b, &v) == nil {
@@ -812,12 +853,77 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 			} else if strings.HasPrefix(v.Type, "response.") {
 				s.u.add(Usage{ResponseID: v.Response.ID})
 			}
+			if st := responsesStopReason(v.Response.Status, v.Response.IncompleteDetails, v.Response.Output); st != "" {
+				s.u.Stop = st
+			} else if st := responsesStopReason(v.Status, v.IncompleteDetails, v.Output); st != "" {
+				s.u.Stop = st
+			}
 			s.saw(v.Response.Model)
 			s.saw(v.Model)
 			if v.Response.Usage != nil {
 				s.u.add(v.Response.Usage.usage())
 			} else if v.Usage != nil {
 				s.u.add(v.Usage.usage())
+			}
+		}
+	case wire.Gemini:
+		type gChunk struct {
+			ResponseID    string  `json:"responseId"`
+			ModelVersion  string  `json:"modelVersion"`
+			UsageMetadata *gUsage `json:"usageMetadata"`
+			Candidates    []struct {
+				FinishReason string `json:"finishReason"`
+				Content      struct {
+					Parts []struct {
+						Text         string          `json:"text"`
+						FunctionCall json.RawMessage `json:"functionCall"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		var v struct {
+			Error    json.RawMessage `json:"error"`
+			Response *gChunk         `json:"response"`
+			gChunk
+		}
+		if json.Unmarshal(b, &v) == nil {
+			if present(v.Error) {
+				s.failed = true
+				s.ended = true
+				return
+			}
+			c := v.gChunk
+			if v.Response != nil {
+				c = *v.Response
+			}
+			s.saw(c.ModelVersion)
+			if c.ResponseID != "" {
+				s.u.add(Usage{ResponseID: c.ResponseID})
+			}
+			for _, cand := range c.Candidates {
+				if s.sse && s.firstContent.IsZero() {
+					for _, pt := range cand.Content.Parts {
+						if pt.Text != "" || present(pt.FunctionCall) {
+							s.firstContent = time.Now()
+							break
+						}
+					}
+				}
+				if cand.FinishReason != "" {
+					s.u.Stop = cand.FinishReason
+					if s.sse {
+						s.ended = true
+						s.final = true
+					}
+				}
+			}
+			if c.UsageMetadata != nil {
+				if s.sse {
+					s.u.add(c.UsageMetadata.streamed(&s.prompt))
+				} else {
+					s.u.add(c.UsageMetadata.usage())
+				}
+				s.metered = true
 			}
 		}
 	default:

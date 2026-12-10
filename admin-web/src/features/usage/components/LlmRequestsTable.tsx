@@ -1,26 +1,31 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ListIcon, SearchIcon, StethoscopeIcon } from "lucide-react";
+import { ListIcon, RefreshCwIcon, SearchIcon, StethoscopeIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { allGatewayProvidersQuery, allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { llmUsageRequestsQuery } from "~/features/usage/api";
 import { RequestDiagnosticsDrawer } from "~/features/usage/components/RequestDiagnosticsDrawer";
 import {
+  cacheHitRate,
   formatCurrency,
   formatDuration,
+  formatPercent,
   formatRequestTime,
   formatSpeed,
 } from "~/features/usage/format";
 import {
+  LLM_ERROR_CLASSES,
   LLM_REQUEST_STATUSES,
   type LlmRequestFilters,
   type LlmUsageFilters,
@@ -59,11 +64,17 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
   const locale = i18n.language;
   const canDiagnose = can(access, "model_gateway.manage");
   const [inspecting, setInspecting] = useState<LlmRequest | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(false);
   const requestFilters: LlmRequestFilters = {
     ...filters,
     ...(search.llm_user ? { user_id: search.llm_user } : {}),
     ...(search.llm_model ? { model: search.llm_model } : {}),
     ...(search.llm_status ? { status: search.llm_status } : {}),
+    ...(search.llm_provider ? { provider_id: search.llm_provider } : {}),
+    ...(search.llm_route_group ? { route_group_id: search.llm_route_group } : {}),
+    ...(search.llm_virtual_key ? { virtual_key_id: search.llm_virtual_key } : {}),
+    ...(search.llm_error_class ? { error_class: search.llm_error_class } : {}),
+    ...(search.llm_retried ? { retried_only: true } : {}),
   };
   const set = (patch: Partial<UsageSearch>) =>
     onSearch({
@@ -75,9 +86,20 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       ...patch,
     });
   const memberFilter = isTenantAdmin(access) || access.tenantRole === "auditor";
-  const requests = useQuery(
-    llmUsageRequestsQuery(access.tenant.id, requestFilters, search.req_cursor),
-  );
+  const providersQuery = useQuery({
+    ...allGatewayProvidersQuery(access.tenant.slug),
+    enabled: canDiagnose,
+    retry: false,
+  });
+  const routeGroupsQuery = useQuery({
+    ...allRouteGroupsQuery(access.tenant.slug),
+    enabled: canDiagnose,
+    retry: false,
+  });
+  const requests = useQuery({
+    ...llmUsageRequestsQuery(access.tenant.id, requestFilters, search.req_cursor),
+    refetchInterval: autoRefresh ? 10_000 : false,
+  });
   const pagination = useCursorPage(
     search.req_cursor,
     (cursor) =>
@@ -129,7 +151,18 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       id: "app",
       header: t("requests.columns.app"),
       meta: { label: t("requests.columns.app") },
-      cell: ({ row }) => app(row.original),
+      cell: ({ row: { original: r } }) => (
+        <div className="flex flex-col items-start gap-0.5">
+          <span>{app(r)}</span>
+          {(r.web_search_requests ?? 0) > 0 ? (
+            <Badge variant="outline" className="text-[10px] font-normal tabular-nums">
+              {t("metrics.webSearchSub", {
+                count: formatNumber(r.web_search_requests ?? 0, locale),
+              })}
+            </Badge>
+          ) : null}
+        </div>
+      ),
     },
     {
       id: "model",
@@ -137,12 +170,21 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       meta: { label: t("requests.columns.model") },
       cell: ({ row: { original: r } }) => {
         const model = r.requested_model ?? r.served_model;
+        const routingLine = [r.provider_label, r.route_group_label].filter(Boolean).join(" · ");
         return (
           <div className="flex flex-col gap-0.5">
             <span className="font-mono text-xs">{model ?? dash}</span>
             {r.requested_model && r.served_model && r.served_model !== r.requested_model ? (
               <span className="font-mono text-xs text-muted-foreground">
                 {t("requests.servedBy", { model: r.served_model })}
+              </span>
+            ) : null}
+            {routingLine ? (
+              <span
+                className="max-w-44 truncate text-[11px] text-muted-foreground"
+                title={routingLine}
+              >
+                {routingLine}
               </span>
             ) : null}
           </div>
@@ -159,13 +201,43 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       id: "output",
       header: t("requests.columns.output"),
       meta: right(t("requests.columns.output")),
-      cell: ({ row }) => num(row.original.output_tokens),
+      cell: ({ row: { original: r } }) => (
+        <div className="flex flex-col items-end">
+          <span>{num(r.output_tokens)}</span>
+          {(r.reasoning_tokens ?? 0) > 0 ? (
+            <span className="text-[11px] text-muted-foreground">
+              {t("metrics.reasoningSub", {
+                tokens: formatNumber(r.reasoning_tokens ?? 0, locale),
+              })}
+            </span>
+          ) : null}
+        </div>
+      ),
     },
     {
       id: "cache_read",
       header: t("requests.columns.cacheRead"),
       meta: right(t("requests.columns.cacheRead")),
-      cell: ({ row }) => num(row.original.cache_read_tokens),
+      cell: ({ row: { original: r } }) => {
+        const rate = cacheHitRate(r.input_tokens, r.cache_read_tokens, r.cache_write_tokens);
+        return (
+          <div className="flex flex-col items-end">
+            <span>{num(r.cache_read_tokens)}</span>
+            {rate !== null && (r.cache_read_tokens ?? 0) > 0 ? (
+              <span className="text-[11px] text-muted-foreground">
+                {formatPercent(rate, locale)}
+              </span>
+            ) : null}
+            {(r.cache_write_tokens ?? 0) > 0 ? (
+              <span className="text-[11px] text-muted-foreground">
+                {t("metrics.cacheWriteSub", {
+                  tokens: formatNumber(r.cache_write_tokens ?? 0, locale),
+                })}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "cost",
@@ -284,6 +356,66 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
           set({ llm_status: status });
         }}
       />
+      <OptionSelect
+        className="w-40"
+        label={t("requests.filters.errorClass")}
+        value={search.llm_error_class ?? ALL}
+        options={[
+          { value: ALL, label: t("requests.filters.allErrorClasses") },
+          ...LLM_ERROR_CLASSES.map((value) => ({
+            value,
+            label: t(`requests.errorClasses.${value}`),
+          })),
+        ]}
+        onChange={(value) => {
+          const errorClass = LLM_ERROR_CLASSES.find((e) => e === value);
+          set({ llm_error_class: errorClass });
+        }}
+      />
+      {canDiagnose && (providersQuery.data?.length ?? 0) > 0 ? (
+        <OptionSelect
+          className="w-44"
+          label={t("requests.filters.provider")}
+          value={search.llm_provider ?? ALL}
+          options={[
+            { value: ALL, label: t("requests.filters.allProviders") },
+            ...(providersQuery.data ?? []).map((p) => ({ value: p.id, label: p.name })),
+          ]}
+          onChange={(value) => set({ llm_provider: value === ALL ? undefined : value })}
+        />
+      ) : null}
+      {canDiagnose && (routeGroupsQuery.data?.length ?? 0) > 0 ? (
+        <OptionSelect
+          className="w-44"
+          label={t("requests.filters.routeGroup")}
+          value={search.llm_route_group ?? ALL}
+          options={[
+            { value: ALL, label: t("requests.filters.allRouteGroups") },
+            ...(routeGroupsQuery.data ?? []).map((g) => ({ value: g.id, label: g.name })),
+          ]}
+          onChange={(value) => set({ llm_route_group: value === ALL ? undefined : value })}
+        />
+      ) : null}
+      <Button
+        type="button"
+        variant={search.llm_retried ? "secondary" : "outline"}
+        size="sm"
+        onClick={() => set({ llm_retried: search.llm_retried ? undefined : true })}
+      >
+        {t("requests.filters.retriedOnly")}
+      </Button>
+      <Button
+        type="button"
+        variant={autoRefresh ? "secondary" : "outline"}
+        size="sm"
+        onClick={() => setAutoRefresh((v) => !v)}
+      >
+        <RefreshCwIcon
+          data-icon="inline-start"
+          className={autoRefresh ? "animate-spin" : undefined}
+        />
+        {t("requests.filters.autoRefresh")}
+      </Button>
     </div>
   );
 

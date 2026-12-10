@@ -390,6 +390,7 @@
     "description": "Audit logs across the platform, including records outside any tenant such as failed sign-ins. Each query is itself audited",
     "tenant": "Tenant",
     "noTenant": "Platform",
+    "platformPool": "Platform pool",
     "actorPlaceholder": "Actor ID"
   },
   "system": {

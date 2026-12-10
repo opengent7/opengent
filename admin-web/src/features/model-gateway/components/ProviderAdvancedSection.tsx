@@ -17,6 +17,7 @@ export type ProviderEndpointsProps = {
   chatBaseUrl: string;
   responsesBaseUrl: string;
   anthropicBaseUrl: string;
+  geminiBaseUrl: string;
   onProtocolUrlChange: (proto: Protocol, val: string) => void;
   modelsUrl: string;
   onModelsUrlChange: (val: string) => void;
@@ -65,6 +66,7 @@ export function ProviderAdvancedSection({
     chatBaseUrl,
     responsesBaseUrl,
     anthropicBaseUrl,
+    geminiBaseUrl,
     onProtocolUrlChange,
     modelsUrl,
     onModelsUrlChange,
@@ -228,13 +230,17 @@ export function ProviderAdvancedSection({
                   ? "chatUrlLabel"
                   : proto === "responses"
                     ? "responsesUrlLabel"
-                    : "anthropicUrlLabel";
+                    : proto === "gemini"
+                      ? "geminiUrlLabel"
+                      : "anthropicUrlLabel";
               const val =
                 proto === "chat"
                   ? chatBaseUrl
                   : proto === "responses"
                     ? responsesBaseUrl
-                    : anthropicBaseUrl;
+                    : proto === "gemini"
+                      ? geminiBaseUrl
+                      : anthropicBaseUrl;
               const inputId = `mgw-ed-url-${proto}`;
               return (
                 <div

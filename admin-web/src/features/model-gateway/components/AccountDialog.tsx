@@ -18,6 +18,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
+import { Textarea } from "~/components/ui/textarea";
 import {
   API_KEY_RE,
   type GatewayAccount,
@@ -27,6 +28,7 @@ import {
   modelGatewayKeys,
 } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { parseBulkApiKeys } from "~/features/model-gateway/modelFamilies";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type AccountDialogProps = {
@@ -49,6 +51,8 @@ const limitValue = (v: string) => (v.trim() === "" ? undefined : Number(v.trim()
 export function AccountDialog({ tenant, providerId, mode, account, onClose }: AccountDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [serviceTokenMode, setServiceTokenMode] = useState(account?.auth_kind === "service_token");
   const needsKey = mode !== "edit";
   const needsLabel = mode !== "rotate";
   const schema = z.object({
@@ -60,11 +64,36 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
           .max(100, t("modelGateway:validation.accountLabel"))
       : z.string(),
     api_key: needsKey
-      ? z
-          .string()
-          .trim()
-          .min(1, t("modelGateway:validation.apiKey"))
-          .regex(API_KEY_RE, t("modelGateway:validation.apiKeyFormat"))
+      ? serviceTokenMode
+        ? z
+            .string()
+            .trim()
+            .min(2, t("modelGateway:validation.apiKey"))
+            .max(16384, t("modelGateway:validation.apiKeyFormat"))
+            .refine((v) => {
+              try {
+                const parsed = JSON.parse(v);
+                return typeof parsed === "object" && parsed !== null;
+              } catch {
+                return false;
+              }
+            }, t("modelGateway:validation.apiKeyFormat"))
+        : mode === "create"
+          ? z
+              .string()
+              .trim()
+              .min(1, t("modelGateway:validation.apiKey"))
+              .refine((v) => {
+                const keys = parseBulkApiKeys(v);
+                return (
+                  keys.length > 0 && keys.length <= 50 && keys.every((k) => API_KEY_RE.test(k))
+                );
+              }, t("modelGateway:validation.apiKeyFormat"))
+          : z
+              .string()
+              .trim()
+              .min(1, t("modelGateway:validation.apiKey"))
+              .regex(API_KEY_RE, t("modelGateway:validation.apiKeyFormat"))
       : z.string(),
     active: z.boolean(),
     max_concurrency: limitField(
@@ -94,31 +123,70 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
       if (conc !== undefined) limits.max_concurrency = conc;
       if (rpm !== undefined) limits.max_rpm = rpm;
       if (mode === "create") {
-        return api.modelGateway.createAccount({
-          path: { provider: providerId },
-          body: {
-            account_label: v.account_label,
-            auth_kind: "api_key",
-            api_key: v.api_key,
-            status,
-            limits,
-          },
-        });
+        if (serviceTokenMode) {
+          return api.modelGateway
+            .createAccount({
+              path: { provider: providerId },
+              body: {
+                account_label: v.account_label,
+                auth_kind: "service_token",
+                api_key: v.api_key.trim(),
+                status,
+                limits,
+              },
+            })
+            .then((created) => ({ account: created, count: 1 }));
+        }
+        const keys = parseBulkApiKeys(v.api_key);
+        if (keys.length > 1) {
+          return (async () => {
+            let last: GatewayAccount | null = null;
+            for (let i = 0; i < keys.length; i++) {
+              last = await api.modelGateway.createAccount({
+                path: { provider: providerId },
+                body: {
+                  account_label: `${v.account_label} #${i + 1}`.slice(0, 100),
+                  auth_kind: "api_key",
+                  api_key: keys[i]!,
+                  status,
+                  limits,
+                },
+              });
+            }
+            return { account: last!, count: keys.length };
+          })();
+        }
+        return api.modelGateway
+          .createAccount({
+            path: { provider: providerId },
+            body: {
+              account_label: v.account_label,
+              auth_kind: "api_key",
+              api_key: keys[0] ?? v.api_key,
+              status,
+              limits,
+            },
+          })
+          .then((created) => ({ account: created, count: 1 }));
       }
       const path = { provider: providerId, account: account!.id };
-      return api.modelGateway.updateAccount({
-        path,
-        body:
-          mode === "rotate"
-            ? { api_key: v.api_key }
-            : { account_label: v.account_label, status, limits },
-      });
+      return api.modelGateway
+        .updateAccount({
+          path,
+          body:
+            mode === "rotate"
+              ? { api_key: v.api_key }
+              : { account_label: v.account_label, status, limits },
+        })
+        .then((updated) => ({ account: updated, count: 1 }));
     },
     invalidate: [modelGatewayKeys.accounts(tenant, providerId)],
     success: (result) =>
       mode === "edit"
         ? t("modelGateway:accounts.updated")
-        : t("modelGateway:accounts.keySaved", { last4: result.credential_last4 }),
+        : result.count > 1
+          ? t("modelGateway:providerEditor.bulkKeysAdded", { count: result.count })
+          : t("modelGateway:accounts.keySaved", { last4: result.account.credential_last4 }),
     error: (err) => gatewayErrorMessage(err, "accountSave"),
     onSuccess: () => {
       // 不在内存中保留明文：清空表单再关闭。
@@ -172,23 +240,95 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
             ) : null}
             {needsKey ? (
               <Field data-invalid={Boolean(errors.api_key)}>
-                <FieldLabel htmlFor="mga-key">
-                  {t("modelGateway:accounts.fields.apiKey")}
-                </FieldLabel>
-                <Input
-                  id="mga-key"
-                  type="password"
-                  autoComplete="off"
-                  autoFocus={!needsLabel}
-                  placeholder={
-                    account?.credential_last4
-                      ? t("modelGateway:currentKey", { last4: account.credential_last4 })
-                      : undefined
-                  }
-                  aria-invalid={Boolean(errors.api_key)}
-                  {...form.register("api_key")}
-                />
-                <FieldDescription>{t("modelGateway:writeOnlyHelp")}</FieldDescription>
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel htmlFor="mga-key">
+                    {t("modelGateway:accounts.fields.apiKey")}
+                  </FieldLabel>
+                  {mode === "create" ? (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        type="button"
+                        variant={serviceTokenMode ? "secondary" : "ghost"}
+                        size="xs"
+                        onClick={() => {
+                          setServiceTokenMode((s) => !s);
+                          setBulkMode(false);
+                        }}
+                      >
+                        {t("modelGateway:accounts.serviceTokenMode")}
+                      </Button>
+                      {!serviceTokenMode ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setBulkMode((b) => !b)}
+                        >
+                          {bulkMode
+                            ? t("modelGateway:accounts.singleMode")
+                            : t("modelGateway:accounts.bulkMode")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+                {serviceTokenMode ? (
+                  <>
+                    <Textarea
+                      id="mga-key"
+                      rows={5}
+                      autoComplete="off"
+                      className="font-mono text-xs"
+                      placeholder={t("modelGateway:accounts.serviceTokenPlaceholder")}
+                      aria-invalid={Boolean(errors.api_key)}
+                      {...form.register("api_key")}
+                    />
+                    <FieldDescription>
+                      {t("modelGateway:accounts.serviceTokenHint")}
+                    </FieldDescription>
+                  </>
+                ) : mode === "create" && bulkMode ? (
+                  <Textarea
+                    id="mga-key"
+                    rows={3}
+                    autoComplete="off"
+                    className="font-mono text-xs"
+                    placeholder={t("modelGateway:providerEditor.keyInputPlaceholder")}
+                    aria-invalid={Boolean(errors.api_key)}
+                    {...form.register("api_key")}
+                  />
+                ) : (
+                  <Input
+                    id="mga-key"
+                    type="password"
+                    autoComplete="off"
+                    autoFocus={!needsLabel}
+                    placeholder={
+                      account?.credential_last4
+                        ? t("modelGateway:currentKey", { last4: account.credential_last4 })
+                        : undefined
+                    }
+                    aria-invalid={Boolean(errors.api_key)}
+                    {...form.register("api_key")}
+                    onPaste={
+                      mode === "create"
+                        ? (e) => {
+                            const text = e.clipboardData.getData("text");
+                            if (/[\r\n]/.test(text) && parseBulkApiKeys(text).length > 1) {
+                              e.preventDefault();
+                              setBulkMode(true);
+                              form.setValue("api_key", text, { shouldValidate: true });
+                            }
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+                <FieldDescription>
+                  {mode === "create" && bulkMode
+                    ? t("modelGateway:accounts.bulkHelp")
+                    : t("modelGateway:writeOnlyHelp")}
+                </FieldDescription>
                 <FieldError errors={[errors.api_key]} />
               </Field>
             ) : null}

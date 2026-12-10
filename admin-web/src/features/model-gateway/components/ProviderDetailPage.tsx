@@ -248,7 +248,20 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
                 ],
               ] satisfies [string, ReactNode][])
             : []),
-          ...(!p.chat_base_url && !p.responses_base_url && !p.anthropic_base_url
+          ...(p.gemini_base_url
+            ? ([
+                [
+                  t("modelGateway:providerEditor.geminiUrlLabel"),
+                  <span key="gemini" className="font-mono">
+                    {p.gemini_base_url}
+                  </span>,
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
+          ...(!p.chat_base_url &&
+          !p.responses_base_url &&
+          !p.anthropic_base_url &&
+          !p.gemini_base_url
             ? ([
                 [
                   t("modelGateway:providers.fields.upstreamUrl"),
@@ -268,6 +281,20 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
                 ],
               ] satisfies [string, ReactNode][])
             : []),
+          ...(p.base_api
+            ? ([
+                [
+                  t("modelGateway:providers.fields.baseApi"),
+                  t(`modelGateway:protocols.${p.base_api}` as never),
+                ],
+              ] satisfies [string, ReactNode][])
+            : []),
+          [
+            t("modelGateway:providerEditor.fetchModelsToggle"),
+            p.fetch_models
+              ? t("modelGateway:providers.enabledYes")
+              : t("modelGateway:providers.enabledNo"),
+          ],
           ...(p.auth_header
             ? ([
                 [
@@ -321,6 +348,14 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
               ] satisfies [string, ReactNode][])
             : []),
         ];
+  rows.push([
+    t("gatewaySwitches:connection.effortRounding"),
+    t(`gatewaySwitches:connection.${p.effort_rounding ?? "inherit"}` as never),
+  ]);
+  rows.push([
+    t("modelGateway:providerEditor.priceRateLabel"),
+    p.count_free ? t("modelGateway:providers.countFreeActive") : `${p.price_rate ?? 1}×`,
+  ]);
   rows.push([t("modelGateway:providers.fields.projects"), projectNames]);
   return (
     <Card>

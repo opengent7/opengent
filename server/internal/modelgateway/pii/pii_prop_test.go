@@ -279,6 +279,15 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 				`{"type":"custom_tool_call","call_id":"ct1","name":"apply_patch","input":` + customInput + `}` +
 				`]}`
 			reqBytes = []byte(reqStr)
+
+		case wire.Gemini:
+			reqStr := `{"systemInstruction":{"parts":[{"text":"Sys ` + b.escapedEmailJSON + `"}]},` +
+				`"contents":[` +
+				`{"role":"user","parts":[{"text":` + jsonString("Hi "+b.email+" "+b.phone+" "+b.cardWithWord) + `}]},` +
+				`{"role":"model","parts":[{"functionCall":{"id":"fc1","name":"lookup","args":{"secret":` + jsonString(b.secret) + `,"ssn":` + jsonString(b.ssn) + `}}}]},` +
+				`{"role":"user","parts":[{"functionResponse":{"id":"fc1","name":"lookup","response":{"output":` + jsonString("ID "+b.cnID+" "+b.secretEmail) + `}}}]}` +
+				`]}`
+			reqBytes = []byte(reqStr)
 		}
 
 		if !json.Valid(reqBytes) {

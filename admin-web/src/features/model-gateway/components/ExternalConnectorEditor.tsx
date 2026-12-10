@@ -142,6 +142,15 @@ export function ExternalConnectorEditor({
       disable_on_empty_list: z.boolean(),
       notify_email: z.boolean(),
       effort_rounding: z.enum(EFFORT_ROUNDINGS),
+      price_rate: z
+        .string()
+        .trim()
+        .refine((v) => {
+          if (v === "") return true;
+          const n = Number(v);
+          return Number.isFinite(n) && n >= 0 && n <= 100;
+        }, t("modelGateway:validation.priceRate")),
+      count_free: z.boolean(),
       management_scope: z.enum(MANAGEMENT_SCOPES),
       dedicated_attestation: z.string().max(128),
       single_upstream_account: z.boolean(),
@@ -216,6 +225,8 @@ export function ExternalConnectorEditor({
       disable_on_empty_list: initial?.disable_on_empty_list ?? false,
       notify_email: initial?.notify_email ?? false,
       effort_rounding: initial?.effort_rounding ?? "inherit",
+      price_rate: initial?.price_rate !== undefined ? String(initial.price_rate) : "1",
+      count_free: initial?.count_free ?? false,
       management_scope: initial?.management_scope ?? "none",
       dedicated_attestation: "",
       single_upstream_account: initial?.single_upstream_account ?? false,
@@ -233,6 +244,7 @@ export function ExternalConnectorEditor({
   const [scopeValid, setScopeValid] = useState(true);
   const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
   const autoDisable = useWatch({ control: form.control, name: "auto_disable_missing" });
+  const countFree = useWatch({ control: form.control, name: "count_free" });
   const managementScope = useWatch({ control: form.control, name: "management_scope" });
   const watchedName = useWatch({ control: form.control, name: "name" });
   const watchedInference = useWatch({ control: form.control, name: "inference_base_url" });
@@ -301,6 +313,11 @@ export function ExternalConnectorEditor({
               v.effort_rounding !== (initial.effort_rounding ?? "inherit")
                 ? v.effort_rounding
                 : undefined,
+            price_rate:
+              Number(v.price_rate.trim() || "1") !== (initial.price_rate ?? 1)
+                ? Number(v.price_rate.trim() || "1")
+                : undefined,
+            count_free: v.count_free !== (initial.count_free ?? false) ? v.count_free : undefined,
             inference_base_url: changed("inference_base_url"),
             inference_api_key: v.inference_api_key || undefined,
             management_base_url:
@@ -334,6 +351,10 @@ export function ExternalConnectorEditor({
           disable_on_empty_list: v.auto_disable_missing && v.disable_on_empty_list,
           notify_email: v.auto_disable_missing && v.notify_email,
           effort_rounding: v.effort_rounding === "inherit" ? undefined : v.effort_rounding,
+          ...(Number(v.price_rate.trim() || "1") !== 1
+            ? { price_rate: Number(v.price_rate.trim() || "1") }
+            : {}),
+          ...(v.count_free ? { count_free: true } : {}),
           inference_base_url: v.inference_base_url,
           inference_api_key: v.inference_api_key,
           management_base_url:
@@ -788,6 +809,48 @@ export function ExternalConnectorEditor({
                   <EffortRoundingField value={field.value} onChange={field.onChange} />
                 )}
               />
+
+              <Field data-invalid={Boolean(errors.price_rate)}>
+                <FieldLabel htmlFor="mgw-ext-price-rate">
+                  {t("modelGateway:providerEditor.priceRateLabel")}
+                </FieldLabel>
+                <Input
+                  id="mgw-ext-price-rate"
+                  type="number"
+                  step="0.05"
+                  min={0}
+                  max={100}
+                  className="w-36 tabular-nums"
+                  disabled={countFree}
+                  aria-invalid={Boolean(errors.price_rate)}
+                  {...form.register("price_rate")}
+                />
+                <FieldDescription>
+                  {t("modelGateway:providerEditor.priceRateHint")}
+                </FieldDescription>
+                <FieldError errors={[errors.price_rate]} />
+              </Field>
+              <Field orientation="horizontal">
+                <Controller
+                  control={form.control}
+                  name="count_free"
+                  render={({ field }) => (
+                    <Switch
+                      id="mgw-ext-count-free"
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  )}
+                />
+                <div className="flex flex-col gap-0.5">
+                  <FieldLabel htmlFor="mgw-ext-count-free">
+                    {t("modelGateway:providerEditor.countFreeLabel")}
+                  </FieldLabel>
+                  <FieldDescription>
+                    {t("modelGateway:providerEditor.countFreeHint")}
+                  </FieldDescription>
+                </div>
+              </Field>
 
               <FieldSeparator />
 

@@ -166,8 +166,8 @@ func TestCredentialProxyModelGatewayPath(t *testing.T) {
 		event   string
 	}{
 		{name: "disabled", path: "/m/anthropic/v1/messages", status: http.StatusNotFound},
-		{name: "disabled unknown protocol", path: "/m/gemini/v1/x", status: http.StatusNotFound},
-		{name: "enabled unknown protocol", enabled: true, path: "/m/gemini/v1/x", status: http.StatusNotFound},
+		{name: "disabled unknown protocol", path: "/m/unknown_proto/v1/x", status: http.StatusNotFound},
+		{name: "enabled unknown protocol", enabled: true, path: "/m/unknown_proto/v1/x", status: http.StatusNotFound},
 		{name: "denied", enabled: true, deny: true, path: "/m/anthropic/v1/messages", status: http.StatusForbidden, code: "PERMISSION_DENIED", event: "denied"},
 		{
 			name: "unknown model", enabled: true, path: "/m/anthropic/v1/messages", body: strings.Replace(mgPrompt, "claude-slug", "other", 1),

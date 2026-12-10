@@ -53,6 +53,12 @@ func TestSecurityPolicy(t *testing.T) {
 		want.ModelRestartSwitches = DefaultModelRestartSwitches()
 		want.ModelGatewayRoutingDefaults = DefaultModelGatewayRoutingDefaults()
 		want.ProviderPolicySwitches = DefaultProviderPolicySwitches()
+		if want.SkillScanHighAction == "" {
+			want.SkillScanHighAction = SkillScanHighWarn
+		}
+		if want.MCPStdioScanHighAction == "" {
+			want.MCPStdioScanHighAction = SkillScanHighWarn
+		}
 		got, err := ParseSecurityPolicy([]byte(raw))
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("ParseSecurityPolicy(%q) = %+v, %v", raw, got, err)
@@ -63,6 +69,27 @@ func TestSecurityPolicy(t *testing.T) {
 	}
 	if (SecurityPolicy{MinSandboxLevel: "vm"}).Validate() == nil {
 		t.Error("unknown sandbox level must be rejected")
+	}
+	pBlock, err := ParseSecurityPolicy([]byte(`{"skill_scan_high_action":"block"}`))
+	if err != nil || !pBlock.BlocksHighRiskSkills() || pBlock.EffectiveSkillScanHighAction() != SkillScanHighBlock {
+		t.Fatalf("expected block skill scan high action, got %+v err=%v", pBlock, err)
+	}
+	pInvalid := DefaultSecurityPolicy()
+	pInvalid.SkillScanHighAction = "drop"
+	if !errors.Is(pInvalid.Validate(), ErrInvalidSkillScanHighAction) {
+		t.Fatalf("expected ErrInvalidSkillScanHighAction, got %v", pInvalid.Validate())
+	}
+	pMCPBlock, err := ParseSecurityPolicy([]byte(`{"mcp_stdio_scan_high_action":"block"}`))
+	if err != nil || !pMCPBlock.BlocksHighRiskStdioMCP() || pMCPBlock.EffectiveMCPStdioScanHighAction() != SkillScanHighBlock {
+		t.Fatalf("expected block mcp stdio scan high action, got %+v err=%v", pMCPBlock, err)
+	}
+	if pMCPBlock.BlocksHighRiskSkills() {
+		t.Fatalf("mcp_stdio_scan_high_action must remain independent of skill_scan_high_action")
+	}
+	pInvalidMCP := DefaultSecurityPolicy()
+	pInvalidMCP.MCPStdioScanHighAction = "drop"
+	if !errors.Is(pInvalidMCP.Validate(), ErrInvalidMCPStdioScanHighAction) {
+		t.Fatalf("expected ErrInvalidMCPStdioScanHighAction, got %v", pInvalidMCP.Validate())
 	}
 }
 

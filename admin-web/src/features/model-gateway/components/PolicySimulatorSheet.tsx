@@ -18,6 +18,7 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { Switch } from "~/components/ui/switch";
+import { Textarea } from "~/components/ui/textarea";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   type EvaluatePoliciesResponse,
@@ -71,6 +72,7 @@ export function PolicySimulatorSheet({
   const [hasImages, setHasImages] = useState(false);
   const [messageChars, setMessageChars] = useState("500");
   const [keywordsInput, setKeywordsInput] = useState("");
+  const [promptText, setPromptText] = useState("");
   const [clientErr, setClientErr] = useState<string | null>(null);
   const [simView, setSimView] = useState<SimulationView | null>(null);
 
@@ -83,6 +85,7 @@ export function PolicySimulatorSheet({
       projectId?: string;
       routeGroupId?: string;
       matchedKeywords: string[];
+      promptText?: string;
     }): Promise<SimulationView> => {
       if (payload.modelSlug) {
         const data = await api.modelGatewayPolicies.simulateModelGatewayRouting({
@@ -101,6 +104,7 @@ export function PolicySimulatorSheet({
             ...(payload.matchedKeywords.length > 0
               ? { matched_keywords: payload.matchedKeywords }
               : {}),
+            ...(payload.promptText ? { prompt_text: payload.promptText } : {}),
           },
         });
         return { kind: "unified", data };
@@ -117,6 +121,7 @@ export function PolicySimulatorSheet({
           has_tools: hasTools,
           has_images: hasImages,
           message_chars: payload.messageChars,
+          ...(payload.promptText ? { prompt_text: payload.promptText } : {}),
         },
       });
       return { kind: "policyOnly", data };
@@ -165,6 +170,7 @@ export function PolicySimulatorSheet({
       projectId: projectId.trim() || undefined,
       routeGroupId: routeGroupId.trim() || undefined,
       matchedKeywords,
+      promptText: promptText.trim() || undefined,
     });
   };
 
@@ -342,6 +348,17 @@ export function PolicySimulatorSheet({
             </div>
 
             <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <Label htmlFor="sim-prompt-text">{t("policies.simulator.promptText")}</Label>
+              <Textarea
+                id="sim-prompt-text"
+                rows={2}
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+                placeholder={t("policies.simulator.promptTextPlaceholder")}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
               <Label htmlFor="sim-at">{t("policies.simulator.evaluatedAt")}</Label>
               <Input
                 id="sim-at"
@@ -464,6 +481,15 @@ export function PolicySimulatorSheet({
                     {unified.effective_outcome.pii_masking_effective ? (
                       <Badge variant="secondary">{t("policies.simulator.piiEffectiveOn")}</Badge>
                     ) : null}
+                    {unified.effective_outcome.inject_system_prompt ? (
+                      <Badge variant="secondary">
+                        {t("policies.summary.injectSystemPrompt", {
+                          mode: t(
+                            `policies.summary.injectModes.${unified.effective_outcome.inject_system_prompt.mode}`,
+                          ),
+                        })}
+                      </Badge>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
@@ -547,7 +573,8 @@ export function PolicySimulatorSheet({
                   {policyResult.cap_max_tokens === undefined &&
                   !policyResult.set_reasoning_effort &&
                   !policyResult.prefer_provider_ids?.length &&
-                  !policyResult.require_pii_redaction ? (
+                  !policyResult.require_pii_redaction &&
+                  !policyResult.inject_system_prompt ? (
                     <span className="text-xs text-muted-foreground">
                       {t("policies.simulator.noEffectiveActions")}
                     </span>
@@ -574,6 +601,15 @@ export function PolicySimulatorSheet({
                       ) : null}
                       {policyResult.require_pii_redaction ? (
                         <Badge variant="secondary">{t("policies.summary.requirePii")}</Badge>
+                      ) : null}
+                      {policyResult.inject_system_prompt ? (
+                        <Badge variant="secondary">
+                          {t("policies.summary.injectSystemPrompt", {
+                            mode: t(
+                              `policies.summary.injectModes.${policyResult.inject_system_prompt.mode}`,
+                            ),
+                          })}
+                        </Badge>
                       ) : null}
                     </div>
                   )}

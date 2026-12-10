@@ -126,11 +126,21 @@ func QwenCodeACPModelID(slug, authMethodID string) string {
 	return "$runtime|" + authMethodID + "|" + slug + "(" + authMethodID + ")"
 }
 
-// OpenCodeBaseURL 适配 @ai-sdk/anthropic（自动拼 /messages 而非 /v1/messages）与 @ai-sdk/openai-compatible（/v1/chat/completions）。
+// OpenCodeBaseURL 适配 @ai-sdk/anthropic（自动拼 /messages 而非 /v1/messages）、@ai-sdk/google（/v1beta/models/...）与 @ai-sdk/openai-compatible（/v1/chat/completions）。
 func OpenCodeBaseURL(protocol, baseURL string) string {
 	trimmed := strings.TrimRight(baseURL, "/")
-	if protocol == GatewayProtocolAnthropic && trimmed != "" && !strings.HasSuffix(trimmed, "/v1") {
-		return trimmed + "/v1"
+	if trimmed == "" {
+		return ""
+	}
+	switch protocol {
+	case GatewayProtocolAnthropic:
+		if !strings.HasSuffix(trimmed, "/v1") {
+			return trimmed + "/v1"
+		}
+	case GatewayProtocolGemini:
+		if !strings.HasSuffix(trimmed, "/v1beta") && !strings.HasSuffix(trimmed, "/v1") {
+			return trimmed + "/v1beta"
+		}
 	}
 	return trimmed
 }
@@ -138,8 +148,11 @@ func OpenCodeBaseURL(protocol, baseURL string) string {
 // OpenCodeConfigContent 生成不含明文密钥的 OpenCode 内联 JSON 配置（密钥经 {env:OPENGENT_OPENCODE_API_KEY} 引用）。
 func OpenCodeConfigContent(protocol, baseURL string, models []ProviderRewriteModel) string {
 	npmPkg := "@ai-sdk/openai-compatible"
-	if protocol == GatewayProtocolAnthropic {
+	switch protocol {
+	case GatewayProtocolAnthropic:
 		npmPkg = "@ai-sdk/anthropic"
+	case GatewayProtocolGemini:
+		npmPkg = "@ai-sdk/google"
 	}
 	modelDefs := make(map[string]map[string]string, len(models))
 	for _, m := range models {

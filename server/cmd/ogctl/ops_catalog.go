@@ -468,7 +468,7 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 		return []opPlacement{{plane: planeTenant, domain: "instances"}}
 	case "instance-classes":
 		return []opPlacement{{plane: planeTenant, domain: "instance-classes"}}
-	case "skills", "mcp-servers", "agent-plugins", "capabilities":
+	case "skills", "mcp-servers", "agent-plugins", "capabilities", "instructions", "subagents":
 		return []opPlacement{{plane: planeTenant, domain: "capabilities"}}
 	case "secrets":
 		return []opPlacement{{plane: planeTenant, domain: "secrets"}}
@@ -494,7 +494,7 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 		return []opPlacement{{plane: planeTenant, domain: "service-accounts"}}
 	case "break-glass":
 		return []opPlacement{{plane: planeTenant, domain: "break-glass"}}
-	case "branding", "domains":
+	case "branding", "domains", "alert-channels", "alert-deliveries", "telemetry":
 		return []opPlacement{{plane: planeTenant, domain: "settings"}}
 	case "usage", "llm-usage":
 		return []opPlacement{{plane: planeTenant, domain: "usage"}}

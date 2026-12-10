@@ -2,7 +2,9 @@
   "tabs": {
     "skills": "Skill",
     "mcp": "MCP Server",
-    "plugins": "Agent 插件"
+    "plugins": "Agent 插件",
+    "instructions": "指令",
+    "subagents": "子代理"
   },
   "fields": {
     "name": "名称",
@@ -25,11 +27,13 @@
   "agentPicker": {
     "disabledBadge": "未启用",
     "mcpPendingBadge": "暂未同步",
+    "subagentPendingBadge": "暂不支持子代理",
     "showDisabled": "显示未启用的 Agent（{count}）",
     "hideDisabled": "收起未启用的 Agent",
     "syncedWithPolicy": "默认展示「Agent 与接入策略」中已启用的 Agent。",
     "noneEnabled": "当前租户尚未在「Agent 与接入策略」中启用任何支持的 Agent，可展开选择或留空以适用于全部 Agent。",
-    "mcpSyncNote": "MCP 自动同步目前仅对 Claude Code、Codex 生效。",
+    "mcpSyncNote": "MCP 自动同步已覆盖全部 7 个托管 Agent（Claude Code、Codex、OpenCode、Pi、Antigravity、Qwen Code 与 Cursor）。",
+    "subagentSyncNote": "托管子代理文件自动同步支持 Claude Code、Codex（.toml）、Cursor、OpenCode、Antigravity 与 Qwen Code；标有「暂不支持子代理」的 Agent 在实例内会跳过同步。",
     "unsupportedEnabled": "已启用但暂不支持能力自动下发的 Agent：{agents}。"
   },
   "agentsHelp": "不选表示适用于全部 Agent。",
@@ -37,7 +41,9 @@
   "types": {
     "skill": "Skill",
     "mcp": "MCP",
-    "plugin": "插件"
+    "plugin": "插件",
+    "instruction": "指令",
+    "subagent": "子代理"
   },
   "modes": {
     "default": "默认启用",
@@ -81,6 +87,46 @@
     "current": "当前",
     "review": "审查并发布",
     "uploaded": "上传"
+  },
+  "scan": {
+    "status": {
+      "pending": "待扫描",
+      "clean": "扫描通过",
+      "warn": "扫描警告",
+      "high": "高危风险"
+    },
+    "severity": {
+      "low": "低危",
+      "medium": "中危",
+      "high": "高危",
+      "critical": "严重"
+    },
+    "findingsHeading": "静态安全扫描发现 {count} 项风险（风险分 {score}/100）",
+    "policy": {
+      "title": "高危 Skill 安全扫描处置策略",
+      "saved": "高危 Skill 处置策略已更新",
+      "warnDescription": "当前为仅告警模式：扫描出高危风险的 Skill 会标记警示供管理员审查，但仍允许发布与下发至实例。",
+      "blockDescription": "当前为严格阻断模式：禁止创建、导入或上传扫描为高危的 Skill，并在实例同步时自动跳过已有高危 Skill。",
+      "options": {
+        "warn": "仅告警（默认）",
+        "block": "阻断发布与下发"
+      }
+    },
+    "mcpPolicy": {
+      "title": "高危 stdio MCP 安全扫描处置策略",
+      "saved": "高危 stdio MCP 处置策略已更新",
+      "warnDescription": "当前为仅告警模式：扫描出高危风险（内联 shell/eval、远程 URL 包执行、敏感注入环境变量或明文密钥）的 stdio MCP 会标记警示供审查，但仍允许保存与下发。",
+      "blockDescription": "当前为严格阻断模式：禁止创建或修改扫描为高危的 stdio MCP，并在实例同步时自动跳过已有高危 stdio MCP。",
+      "options": {
+        "warn": "仅告警（默认）",
+        "block": "阻断保存与下发"
+      }
+    },
+    "mcpReport": {
+      "title": "{name} 的静态安全扫描报告",
+      "description": "针对 stdio 命令、参数与字面环境变量的静态风险检测（仅展示规则与位置，绝不回显明文密钥或参数值）。",
+      "empty": "未检出安全风险项。"
+    }
   },
   "version": {
     "title": "上传 {name} 的新版本",
@@ -271,7 +317,112 @@
       "openFromJson": "批量导入 {count} 个 Server",
       "submit": "导入 {count} 个 MCP Server",
       "doneSummary": "已导入 {created} / {total} 个 MCP Server"
+    },
+    "remoteModeLabel": "Gateway 接入模式",
+    "testOkWithTools": "{name} 连通正常（{ms} ms，发现 {count} 个工具）",
+    "disabledToolsBadge": "已禁用 {count} 个工具",
+    "disabledTools": {
+      "label": "按工具禁用（disabled_tools）",
+      "help": "每行或逗号分隔填写要屏蔽的 MCP 工具名；Gateway 代理层与支持的 Agent 配置（Claude Code / Codex / OpenCode / Qwen Code）均会禁用所选工具。",
+      "placeholder": "delete_repository\ndrop_table",
+      "discoverAction": "测试并发现工具",
+      "discovering": "正在发现工具…",
+      "discoveredSummary": "已从上游发现 {count} 个工具（取消勾选即可禁用）",
+      "discoveredTruncated": "上游工具超过 256 个，仅展示前 256 项。",
+      "discoveredEmpty": "连通正常，但上游未返回工具清单（仍可手动填写要禁用的工具名）。",
+      "discoverFailed": "工具发现失败：{reason}"
+    },
+    "remoteModes": {
+      "standard": "标准远程 MCP",
+      "oauth": "远程 MCP（OAuth 2.0 托管）",
+      "web_search": "内置联网搜索 MCP"
+    },
+    "webSearch": {
+      "badge": "联网搜索（{provider}）",
+      "description": "由 Gateway 原生提供标准 MCP web_search 工具并对接所选搜索引擎；搜索 API Key 仅在 Gateway 内存解密，绝不进入实例沙箱。",
+      "provider": "搜索后端",
+      "providers": {
+        "tavily": "Tavily",
+        "brave": "Brave Search",
+        "exa": "Exa",
+        "searxng": "SearXNG（自建）"
+      },
+      "secret": "API Key 密钥",
+      "secretPlaceholder": "选择一个平台密钥",
+      "secretOptionalPlaceholder": "不绑定密钥（SearXNG 可选）",
+      "baseUrl": "自定义后端地址",
+      "baseUrlHelp": "SearXNG 必填，其他后端可选覆写（仅允许公网 HTTPS 地址）。",
+      "maxResults": "最大返回条数（1–20）"
+    },
+    "oauth": {
+      "badge": "OAuth 2.0",
+      "menuAction": "OAuth 授权管理",
+      "title": "{name} 的 OAuth 授权",
+      "description": "通过 PKCE 获取令牌并在控制面信封加密保存；Gateway 在内存中自动注入并续期访问令牌，实例无法接触任何令牌明文。",
+      "issuerUrl": "Issuer 地址（可选）",
+      "authorizationUrl": "授权端点（Authorization URL）",
+      "tokenUrl": "令牌端点（Token URL）",
+      "clientId": "Client ID",
+      "clientSecret": "Client Secret 密钥（可选）",
+      "noClientSecret": "公开客户端（仅 PKCE）",
+      "scopes": "权限范围 Scopes（空格或逗号分隔）",
+      "tokenScope": "令牌作用域",
+      "tokenScopes": {
+        "shared": "租户/项目共享令牌",
+        "per_user": "按成员独立授权"
+      },
+      "discover": "自动发现（RFC 9728 / 8414）",
+      "discovering": "正在发现…",
+      "discoverSuccess": "已自动发现 OAuth 端点",
+      "statusConnected": "已授权连接",
+      "statusDisconnected": "尚未授权",
+      "refreshAvailable": "支持自动续期",
+      "expiresAt": "过期时间",
+      "grantedScopes": "已授予范围",
+      "authorize": "前往浏览器授权",
+      "reauthorize": "重新授权",
+      "revoke": "撤销令牌",
+      "revoked": "已撤销 OAuth 令牌",
+      "callbackOk": "MCP OAuth 授权已完成",
+      "callbackError": "MCP OAuth 授权失败或已取消"
     }
+  },
+  "instruction": {
+    "create": "新建指令",
+    "edit": "编辑 {name}",
+    "description": "托管指令会自动同步写入实例内各 Agent 的指令文件（CLAUDE.md、AGENTS.md、GEMINI.md、QWEN.md、Cursor 规则）的托管区块，并保留成员手写内容。",
+    "content": "指令正文（Markdown）",
+    "contentPlaceholder": "编写代码规范、审查要求或安全约束…",
+    "contentHelp": "最大 64 KiB Markdown 文本，同步写入 <!-- OPENGENT:MANAGED:START --> 托管区块。",
+    "created": "指令已创建",
+    "updated": "指令已更新",
+    "empty": "还没有指令",
+    "emptyDescription": "创建可复用的 Markdown 指令片段并自动同步至实例中的各类 Agent。"
+  },
+  "subagent": {
+    "create": "新建子代理",
+    "edit": "编辑 {name}",
+    "description": "托管子代理会按各 Agent 原生格式自动同步至实例内子代理目录（Codex 为 .codex/agents/<name>.toml，Claude Code / Cursor / OpenCode / Antigravity / Qwen Code 为 <name>.md）。",
+    "model": "指定模型（可选）",
+    "modelPlaceholder": "例如 claude-sonnet-4-6",
+    "effort": "推理强度（可选）",
+    "effortHelp": "同步写入 Claude Code 的 effort 与 Codex 的 model_reasoning_effort。",
+    "efforts": {
+      "default": "默认（不覆盖）",
+      "low": "低（low）",
+      "medium": "中（medium）",
+      "high": "高（high）",
+      "xhigh": "极高（xhigh）",
+      "max": "最高（max）"
+    },
+    "tools": "可用工具（可选，逗号或换行分隔）",
+    "toolsPlaceholder": "Read, Grep, Glob, Bash",
+    "prompt": "系统提示词",
+    "promptPlaceholder": "描述该子代理的职责、边界与输出要求…",
+    "created": "子代理已创建",
+    "updated": "子代理已更新",
+    "empty": "还没有子代理",
+    "emptyDescription": "定义可复用的专用子代理并自动同步至实例中的各类 Agent。"
   },
   "plugin": {
     "create": "新建插件",
@@ -348,7 +499,9 @@
     "shared": "租户公用条目在本项目的下发方式",
     "noShared": "没有租户公用条目",
     "ownSkills": "项目自用 Skill",
-    "ownMcp": "项目自用 MCP Server"
+    "ownMcp": "项目自用 MCP Server",
+    "ownInstructions": "项目自用托管指令",
+    "ownSubagents": "项目自用托管子代理"
   },
   "marketplace": {
     "allCategories": "全部分类",

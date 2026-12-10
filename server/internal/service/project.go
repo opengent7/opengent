@@ -318,10 +318,19 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (Pro
 			return conflictOr(err, "slug is already taken", "slug")
 		}
 		if p.UserID != "" {
-			if _, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
-				TenantID: sc.TenantID, ProjectID: out.ID, UserID: p.UserID, Role: authz.ProjectAdmin,
-			}); err != nil {
-				return err
+			// Super admins operating via Tenant View may not have a row in memberships for this
+			// tenant; project_members enforces FK (tenant_id, user_id) -> memberships(tenant_id, user_id).
+			m, merr := q.GetMembership(ctx, sqlc.GetMembershipParams{
+				TenantID: sc.TenantID, UserID: p.UserID,
+			})
+			if merr == nil && m.Status == domain.MembershipActive {
+				if _, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{
+					TenantID: sc.TenantID, ProjectID: out.ID, UserID: p.UserID, Role: authz.ProjectAdmin,
+				}); err != nil {
+					return err
+				}
+			} else if merr != nil && !errors.Is(merr, pgx.ErrNoRows) {
+				return merr
 			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{

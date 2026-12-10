@@ -88,6 +88,11 @@ func classifyProtocolTopKey(proto Protocol, folded []byte) (isProto bool, mode t
 			return true, topInspectArrayOrObject
 		}
 		return true, topInspectNone
+	case "contents":
+		if proto == Gemini {
+			return true, topInspectArrayOrObject
+		}
+		return false, topInspectNone
 	}
 	return false, topInspectNone
 }

@@ -25,10 +25,15 @@ export function preferredProtocolForModel(
 ): Protocol {
   const low = backendModel.toLowerCase();
   const order: Protocol[] = low.includes("claude")
-    ? ["anthropic", "chat", "responses"]
-    : low.startsWith("gpt-") || low.startsWith("o1") || low.startsWith("o3") || low.startsWith("o4")
-      ? ["responses", "chat", "anthropic"]
-      : ["chat", "anthropic", "responses"];
+    ? ["anthropic", "chat", "responses", "gemini"]
+    : low.includes("gemini")
+      ? ["gemini", "chat", "responses", "anthropic"]
+      : low.startsWith("gpt-") ||
+          low.startsWith("o1") ||
+          low.startsWith("o3") ||
+          low.startsWith("o4")
+        ? ["responses", "chat", "anthropic", "gemini"]
+        : ["chat", "anthropic", "responses", "gemini"];
   for (const p of order) {
     if (protocols.includes(p)) return p;
   }

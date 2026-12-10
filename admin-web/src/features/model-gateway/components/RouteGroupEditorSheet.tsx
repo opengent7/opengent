@@ -102,7 +102,8 @@ function routeGroupDraftSignature(d: RouteGroupDraft): string {
       m.enabled !== false,
       m.reasoning_effort ?? "",
     ]),
-    contentRouting: d.contentRouting?.rules?.length ? d.contentRouting : null,
+    contentRouting:
+      d.contentRouting?.rules?.length || d.contentRouting?.decision_model ? d.contentRouting : null,
     allowedProjectIds: [...d.allowedProjectIds].sort(),
     piiMaskingOverride: d.piiMaskingOverride,
   });

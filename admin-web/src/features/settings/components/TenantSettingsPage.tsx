@@ -6,10 +6,12 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { AlertChannelsCard } from "~/features/settings/components/AlertChannelsCard";
 import { BrandingCard } from "~/features/settings/components/BrandingCard";
 import { EmailDomainsCard } from "~/features/settings/components/EmailDomainsCard";
 import { GeneralCard } from "~/features/settings/components/GeneralCard";
 import { MaintenanceWindowCard } from "~/features/settings/components/MaintenanceWindowCard";
+import { OtlpExportersCard } from "~/features/settings/components/OtlpExportersCard";
 import { SecurityCard, securityCardPolicyKey } from "~/features/settings/components/SecurityCard";
 import { SSOCard } from "~/features/settings/components/SSOCard";
 import { TenantDangerCard } from "~/features/settings/components/TenantDangerCard";
@@ -71,6 +73,10 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
           </TabsContent>
           <TabsContent value="security" className="pt-4">
             <SecurityCard key={securityCardPolicyKey(query.data)} tenant={query.data} />
+          </TabsContent>
+          <TabsContent value="integrations" className="flex flex-col gap-6 pt-4">
+            <AlertChannelsCard tenant={query.data.slug} />
+            <OtlpExportersCard tenant={query.data.slug} />
           </TabsContent>
         </Tabs>
       )}

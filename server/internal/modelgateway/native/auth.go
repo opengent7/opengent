@@ -14,18 +14,35 @@ import (
 
 const (
 	HeaderXAPIKey       = "x-api-key"
+	HeaderXGoogAPIKey   = "x-goog-api-key" //nolint:gosec // G101: HTTP header name, not a credential
 	HeaderAuthorization = "authorization"
 	HeaderAPIKey        = "api-key"
 	HeaderBoth          = "both"
 )
 
-// auth_header override applies to third-party Anthropic only (official Anthropic always x-api-key; Chat/Responses always Bearer except Azure api-key).
+// auth_header override applies to third-party Anthropic and Gemini upstreams (official Anthropic always x-api-key;
+// Gemini defaults to x-goog-api-key; Chat/Responses default to Bearer except Azure api-key / x-goog-api-key).
 func setAuth(h http.Header, up modelgateway.Upstream) error {
 	key := up.Credential.Value
 	if key == "" {
 		return modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 	}
 	choice := strings.ToLower(strings.TrimSpace(up.Credential.Header))
+	if up.Protocol == wire.Gemini {
+		switch choice {
+		case "", HeaderXGoogAPIKey:
+			h.Set("x-goog-api-key", key)
+		case HeaderAuthorization, "bearer":
+			h.Set("Authorization", "Bearer "+key)
+		case HeaderXAPIKey:
+			h.Set("x-api-key", key)
+		case HeaderAPIKey:
+			h.Set("api-key", key)
+		default:
+			return modelgateway.NewError(modelgateway.ErrorUnsupported, 0, nil)
+		}
+		return nil
+	}
 	if up.Protocol != wire.Anthropic {
 		switch choice {
 		case "", HeaderAuthorization, "bearer", HeaderXAPIKey, HeaderBoth:

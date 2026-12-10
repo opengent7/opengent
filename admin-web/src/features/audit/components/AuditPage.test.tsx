@@ -278,4 +278,51 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
     await user.click(screen.getByRole("tab", { name: /操作日志|Operation logs/ }));
     await waitFor(() => expect(auditListSpy).toHaveBeenCalledTimes(1));
   });
+
+  it("renders readable labels for platform pool tenant ID and Wave 1/2 audit actions", async () => {
+    vi.spyOn(api.auditLogs, "listPlatform").mockResolvedValue({
+      items: [
+        {
+          id: "aud_1",
+          tenant_id: "tnt_0000000000000000000000000p",
+          actor_type: "user",
+          actor_id: "usr_sa",
+          actor_role: "super_admin",
+          action: "createAlertChannel",
+          resource_type: "alert_channel",
+          resource_id: "alc_1",
+          result: "success",
+          created_at: "2026-12-09T12:00:00Z",
+        },
+        {
+          id: "aud_2",
+          tenant_id: "",
+          actor_type: "user",
+          actor_id: "usr_sa",
+          actor_role: "super_admin",
+          action: "createTenantOtlpExporter",
+          resource_type: "otlp_exporter",
+          resource_id: "otl_1",
+          result: "success",
+          created_at: "2026-12-09T12:01:00Z",
+        },
+      ],
+    } as never);
+    vi.spyOn(api.tenants, "list").mockResolvedValue({ items: [] } as never);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <AuditPage search={{ range: "7d" }} onSearch={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/^(平台资源池|Platform pool)$/)).toBeVisible();
+    expect(screen.getByText(/^(创建告警通道|Create alert channel)$/)).toBeVisible();
+    expect(screen.getByText(/^(告警通道|Alert channel)$/)).toBeVisible();
+    expect(
+      screen.getByText(/^(创建 OTLP 遥测导出器|Create OTLP telemetry exporter)$/),
+    ).toBeVisible();
+    expect(screen.getByText(/^(OTLP 导出器|OTLP exporter)$/)).toBeVisible();
+  });
 });

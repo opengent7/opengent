@@ -13,11 +13,11 @@ SELECT * FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDAT
 
 -- name: CreateModelGatewayProvider :one
 INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider,
-                                     upstream_base_url, base_api, chat_base_url, responses_base_url, anthropic_base_url,
+                                     upstream_base_url, upstream_config, base_api, chat_base_url, responses_base_url, anthropic_base_url, gemini_base_url,
                                      models_url, auth_header, fetch_models, backend_version, inference_base_url,
                                      inference_secret_id, management_base_url, management_secret_id, external_scope_ref,
                                      status, allowed_project_ids, created_by, conversion, model_sync, auto_disable_missing)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
 RETURNING *;
 
 -- name: UpdateModelGatewayProvider :one
@@ -25,10 +25,12 @@ UPDATE model_gateway_providers
 SET name = sqlc.arg('name'),
     conversion = sqlc.arg('conversion'),
     upstream_base_url = sqlc.arg('upstream_base_url'),
+    upstream_config = sqlc.arg('upstream_config'),
     base_api = sqlc.arg('base_api'),
     chat_base_url = sqlc.arg('chat_base_url'),
     responses_base_url = sqlc.arg('responses_base_url'),
     anthropic_base_url = sqlc.arg('anthropic_base_url'),
+    gemini_base_url = sqlc.arg('gemini_base_url'),
     models_url = sqlc.arg('models_url'),
     auth_header = sqlc.arg('auth_header'),
     fetch_models = sqlc.arg('fetch_models'),
@@ -269,6 +271,12 @@ SELECT id, backend_model, model_slug, enabled, disabled_reason FROM model_catalo
 WHERE tenant_id = $1 AND provider_id = $2
 ORDER BY created_at, id
 FOR UPDATE;
+
+-- name: ListModelCatalogEntriesForSyncRead :many
+-- 只读目录条目，用于 GET /model-sync 计算 addable 与 reappeared。
+SELECT id, backend_model, model_slug, enabled, disabled_reason FROM model_catalog_entries
+WHERE tenant_id = $1 AND provider_id = $2
+ORDER BY created_at, id;
 
 -- name: ListModelCatalogBackendModels :many
 SELECT DISTINCT backend_model FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2;

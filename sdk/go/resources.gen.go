@@ -23,6 +23,7 @@ type resources struct {
 	Egress               *EgressResource
 	InstanceClasses      *InstanceClassesResource
 	Instances            *InstancesResource
+	Instructions         *InstructionsResource
 	Invitations          *InvitationsResource
 	LifecyclePolicies    *LifecyclePoliciesResource
 	LlmUsage             *LlmUsageResource
@@ -48,6 +49,7 @@ type resources struct {
 	ServiceAccounts      *ServiceAccountsResource
 	Skills               *SkillsResource
 	Snapshots            *SnapshotsResource
+	Subagents            *SubagentsResource
 	System               *SystemResource
 	Targets              *TargetsResource
 	Tenants              *TenantsResource
@@ -69,6 +71,7 @@ func newResources(c *Client) resources {
 		Egress:               &EgressResource{c: c},
 		InstanceClasses:      &InstanceClassesResource{c: c},
 		Instances:            &InstancesResource{c: c},
+		Instructions:         &InstructionsResource{c: c},
 		Invitations:          &InvitationsResource{c: c},
 		LifecyclePolicies:    &LifecyclePoliciesResource{c: c},
 		LlmUsage:             &LlmUsageResource{c: c},
@@ -94,6 +97,7 @@ func newResources(c *Client) resources {
 		ServiceAccounts:      &ServiceAccountsResource{c: c},
 		Skills:               &SkillsResource{c: c},
 		Snapshots:            &SnapshotsResource{c: c},
+		Subagents:            &SubagentsResource{c: c},
 		System:               &SystemResource{c: c},
 		Targets:              &TargetsResource{c: c},
 		Tenants:              &TenantsResource{c: c},
@@ -829,6 +833,34 @@ func (r *InstancesResource) Wake(ctx context.Context, instance gen.InstancePath,
 	return doJSON[gen.InstanceOperation](r.c.raw.WakeInstance(ctx, instance, nil, reqEditors...))
 }
 
+// InstructionsResource 是 Instructions 命名空间的接口。
+type InstructionsResource struct{ c *Client }
+
+// Create 调用 createInstruction（POST /instructions）。
+func (r *InstructionsResource) Create(ctx context.Context, body gen.CreateInstructionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Instruction, error) {
+	return doJSON[gen.Instruction](r.c.raw.CreateInstruction(ctx, nil, body, reqEditors...))
+}
+
+// Delete 调用 deleteInstruction（DELETE /instructions/{instruction}）。
+func (r *InstructionsResource) Delete(ctx context.Context, instruction string, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.DeleteInstruction(ctx, instruction, nil, reqEditors...))
+}
+
+// Get 调用 getInstruction（GET /instructions/{instruction}）。
+func (r *InstructionsResource) Get(ctx context.Context, instruction string, reqEditors ...gen.RequestEditorFn) (*gen.Instruction, error) {
+	return doJSON[gen.Instruction](r.c.raw.GetInstruction(ctx, instruction, nil, reqEditors...))
+}
+
+// List 调用 listInstructions（GET /instructions）。
+func (r *InstructionsResource) List(ctx context.Context, params *gen.ListInstructionsParams, reqEditors ...gen.RequestEditorFn) (*gen.InstructionList, error) {
+	return doJSON[gen.InstructionList](r.c.raw.ListInstructions(ctx, params, reqEditors...))
+}
+
+// Update 调用 updateInstruction（PATCH /instructions/{instruction}）。
+func (r *InstructionsResource) Update(ctx context.Context, instruction string, body gen.UpdateInstructionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Instruction, error) {
+	return doJSON[gen.Instruction](r.c.raw.UpdateInstruction(ctx, instruction, nil, body, reqEditors...))
+}
+
 // InvitationsResource 是 Invitations 命名空间的接口。
 type InvitationsResource struct{ c *Client }
 
@@ -888,6 +920,11 @@ func (r *LlmUsageResource) GetReport(ctx context.Context, params *gen.GetLlmUsag
 	return doJSON[gen.LlmUsageReport](r.c.raw.GetLlmUsageReport(ctx, params, reqEditors...))
 }
 
+// GetRequestPayload 调用 getLlmUsageRequestPayload（GET /usage/llm/requests/{request_id}/payload）。
+func (r *LlmUsageResource) GetRequestPayload(ctx context.Context, requestId string, reqEditors ...gen.RequestEditorFn) (*gen.LlmRequestPayload, error) {
+	return doJSON[gen.LlmRequestPayload](r.c.raw.GetLlmUsageRequestPayload(ctx, requestId, nil, reqEditors...))
+}
+
 // ListBackendCosts 调用 listLlmUsageBackendCosts（GET /usage/llm/backend-costs）。
 func (r *LlmUsageResource) ListBackendCosts(ctx context.Context, params *gen.ListLlmUsageBackendCostsParams, reqEditors ...gen.RequestEditorFn) (*gen.LlmBackendCostList, error) {
 	return doJSON[gen.LlmBackendCostList](r.c.raw.ListLlmUsageBackendCosts(ctx, params, reqEditors...))
@@ -916,6 +953,11 @@ func (r *McpServersResource) AllowEgress(ctx context.Context, mcpServer string, 
 	return doJSON[gen.CapabilityEgressList](r.c.raw.AllowMcpServerEgress(ctx, mcpServer, nil, body, reqEditors...))
 }
 
+// AuthorizeOAuth 调用 authorizeMcpServerOAuth（POST /mcp-servers/{mcp_server}/oauth:authorize）。
+func (r *McpServersResource) AuthorizeOAuth(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) (*gen.McpOAuthAuthorizeResponse, error) {
+	return doJSON[gen.McpOAuthAuthorizeResponse](r.c.raw.AuthorizeMcpServerOAuth(ctx, mcpServer, nil, reqEditors...))
+}
+
 // Create 调用 createMcpServer（POST /mcp-servers）。
 func (r *McpServersResource) Create(ctx context.Context, body gen.CreateMcpServerJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
 	return doJSON[gen.McpServer](r.c.raw.CreateMcpServer(ctx, nil, body, reqEditors...))
@@ -931,6 +973,11 @@ func (r *McpServersResource) Delete(ctx context.Context, mcpServer string, reqEd
 	return doNoContent(r.c.raw.DeleteMcpServer(ctx, mcpServer, nil, reqEditors...))
 }
 
+// DiscoverOAuth 调用 discoverMcpServerOAuth（POST /mcp-servers/{mcp_server}/oauth:discover）。
+func (r *McpServersResource) DiscoverOAuth(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) (*gen.McpOAuthDiscoveryResult, error) {
+	return doJSON[gen.McpOAuthDiscoveryResult](r.c.raw.DiscoverMcpServerOAuth(ctx, mcpServer, nil, reqEditors...))
+}
+
 // Get 调用 getMcpServer（GET /mcp-servers/{mcp_server}）。
 func (r *McpServersResource) Get(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) (*gen.McpServer, error) {
 	return doJSON[gen.McpServer](r.c.raw.GetMcpServer(ctx, mcpServer, nil, reqEditors...))
@@ -939,6 +986,11 @@ func (r *McpServersResource) Get(ctx context.Context, mcpServer string, reqEdito
 // GetEgress 调用 getMcpServerEgress（GET /mcp-servers/{mcp_server}/egress）。
 func (r *McpServersResource) GetEgress(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) (*gen.CapabilityEgressList, error) {
 	return doJSON[gen.CapabilityEgressList](r.c.raw.GetMcpServerEgress(ctx, mcpServer, nil, reqEditors...))
+}
+
+// GetOAuthStatus 调用 getMcpServerOAuthStatus（GET /mcp-servers/{mcp_server}/oauth/token）。
+func (r *McpServersResource) GetOAuthStatus(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) (*gen.McpOAuthTokenStatus, error) {
+	return doJSON[gen.McpOAuthTokenStatus](r.c.raw.GetMcpServerOAuthStatus(ctx, mcpServer, nil, reqEditors...))
 }
 
 // List 调用 listMcpServers（GET /mcp-servers）。
@@ -954,6 +1006,11 @@ func (r *McpServersResource) ListMcpProxyRequests(ctx context.Context, params *g
 // ListRequests 调用 listMcpServerRequests（GET /mcp-servers/{mcp_server}/requests）。
 func (r *McpServersResource) ListRequests(ctx context.Context, mcpServer string, params *gen.ListMcpServerRequestsParams, reqEditors ...gen.RequestEditorFn) (*gen.McpProxyRequestList, error) {
 	return doJSON[gen.McpProxyRequestList](r.c.raw.ListMcpServerRequests(ctx, mcpServer, params, reqEditors...))
+}
+
+// RevokeOAuthToken 调用 revokeMcpServerOAuthToken（DELETE /mcp-servers/{mcp_server}/oauth/token）。
+func (r *McpServersResource) RevokeOAuthToken(ctx context.Context, mcpServer string, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.RevokeMcpServerOAuthToken(ctx, mcpServer, nil, reqEditors...))
 }
 
 // Test 调用 testMcpServer（POST /mcp-servers/{mcp_server}:test）。
@@ -1262,9 +1319,24 @@ func (r *ModelGatewayResource) UpdateProvider(ctx context.Context, provider gen.
 // ModelGatewayPluginsResource 是 ModelGatewayPlugins 命名空间的接口。
 type ModelGatewayPluginsResource struct{ c *Client }
 
+// AddModelGatewayProviderPluginAPIKey 调用 addModelGatewayProviderPluginAPIKey（POST /model-gateway/provider-plugins/{plugin}/accounts/api-key）。
+func (r *ModelGatewayPluginsResource) AddModelGatewayProviderPluginAPIKey(ctx context.Context, plugin string, body gen.AddModelGatewayProviderPluginAPIKeyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
+	return doJSON[gen.ModelGatewayAccount](r.c.raw.AddModelGatewayProviderPluginAPIKey(ctx, plugin, nil, body, reqEditors...))
+}
+
 // Allow 调用 allowModelGatewayPlugin（POST /platform/model-gateway/plugins/{plugin}:allow）。
 func (r *ModelGatewayPluginsResource) Allow(ctx context.Context, plugin gen.ModelGatewayPluginPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPlatformPlugin, error) {
 	return doJSON[gen.ModelGatewayPlatformPlugin](r.c.raw.AllowModelGatewayPlugin(ctx, plugin, nil, reqEditors...))
+}
+
+// CreateProviderFromMagpiePlugin 调用 createProviderFromMagpiePlugin（POST /model-gateway/provider-plugins/{plugin}:create-provider）。
+func (r *ModelGatewayPluginsResource) CreateProviderFromMagpiePlugin(ctx context.Context, plugin string, body gen.CreateProviderFromMagpiePluginJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
+	return doJSON[gen.ModelGatewayProvider](r.c.raw.CreateProviderFromMagpiePlugin(ctx, plugin, nil, body, reqEditors...))
+}
+
+// DeleteModelGatewayProviderPlugin 调用 deleteModelGatewayProviderPlugin（DELETE /model-gateway/provider-plugins/{plugin}）。
+func (r *ModelGatewayPluginsResource) DeleteModelGatewayProviderPlugin(ctx context.Context, plugin string, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.DeleteModelGatewayProviderPlugin(ctx, plugin, nil, reqEditors...))
 }
 
 // Deny 调用 denyModelGatewayPlugin（POST /platform/model-gateway/plugins/{plugin}:deny）。
@@ -1282,9 +1354,34 @@ func (r *ModelGatewayPluginsResource) Enable(ctx context.Context, plugin gen.Mod
 	return doJSON[gen.ModelGatewayTenantPlugin](r.c.raw.EnableModelGatewayPlugin(ctx, plugin, nil, reqEditors...))
 }
 
+// FinishModelGatewayProviderPluginOAuth 调用 finishModelGatewayProviderPluginOAuth（POST /model-gateway/provider-plugins/{plugin}/oauth/finish）。
+func (r *ModelGatewayPluginsResource) FinishModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, body gen.FinishModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
+	return doJSON[gen.ModelGatewayAccount](r.c.raw.FinishModelGatewayProviderPluginOAuth(ctx, plugin, nil, body, reqEditors...))
+}
+
+// GetModelGatewayProviderPlugin 调用 getModelGatewayProviderPlugin（GET /model-gateway/provider-plugins/{plugin}）。
+func (r *ModelGatewayPluginsResource) GetModelGatewayProviderPlugin(ctx context.Context, plugin string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderPlugin, error) {
+	return doJSON[gen.ModelGatewayProviderPlugin](r.c.raw.GetModelGatewayProviderPlugin(ctx, plugin, nil, reqEditors...))
+}
+
+// InstallModelGatewayProviderPlugin 调用 installModelGatewayProviderPlugin（POST /model-gateway/provider-plugins）。
+func (r *ModelGatewayPluginsResource) InstallModelGatewayProviderPlugin(ctx context.Context, body gen.InstallModelGatewayProviderPluginJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderPlugin, error) {
+	return doJSON[gen.ModelGatewayProviderPlugin](r.c.raw.InstallModelGatewayProviderPlugin(ctx, nil, body, reqEditors...))
+}
+
 // List 调用 listModelGatewayPlugins（GET /model-gateway/plugins）。
 func (r *ModelGatewayPluginsResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayTenantPluginList, error) {
 	return doJSON[gen.ModelGatewayTenantPluginList](r.c.raw.ListModelGatewayPlugins(ctx, nil, reqEditors...))
+}
+
+// ListModelGatewayProviderPluginCatalog 调用 listModelGatewayProviderPluginCatalog（GET /model-gateway/provider-plugins/catalog）。
+func (r *ModelGatewayPluginsResource) ListModelGatewayProviderPluginCatalog(ctx context.Context, params *gen.ListModelGatewayProviderPluginCatalogParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderPluginCatalog, error) {
+	return doJSON[gen.ModelGatewayProviderPluginCatalog](r.c.raw.ListModelGatewayProviderPluginCatalog(ctx, params, reqEditors...))
+}
+
+// ListModelGatewayProviderPlugins 调用 listModelGatewayProviderPlugins（GET /model-gateway/provider-plugins）。
+func (r *ModelGatewayPluginsResource) ListModelGatewayProviderPlugins(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderPluginList, error) {
+	return doJSON[gen.ModelGatewayProviderPluginList](r.c.raw.ListModelGatewayProviderPlugins(ctx, nil, reqEditors...))
 }
 
 // ListPlatform 调用 listPlatformModelGatewayPlugins（GET /platform/model-gateway/plugins）。
@@ -1300,6 +1397,21 @@ func (r *ModelGatewayPluginsResource) SetDedicatedManagement(ctx context.Context
 // SetTenantDefault 调用 setModelGatewayPluginTenantDefault（POST /platform/model-gateway/plugins/{plugin}:set-tenant-default）。
 func (r *ModelGatewayPluginsResource) SetTenantDefault(ctx context.Context, plugin gen.ModelGatewayPluginPath, body gen.SetModelGatewayPluginTenantDefaultJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPlatformPlugin, error) {
 	return doJSON[gen.ModelGatewayPlatformPlugin](r.c.raw.SetModelGatewayPluginTenantDefault(ctx, plugin, nil, body, reqEditors...))
+}
+
+// StartModelGatewayProviderPluginOAuth 调用 startModelGatewayProviderPluginOAuth（POST /model-gateway/provider-plugins/{plugin}/oauth/start）。
+func (r *ModelGatewayPluginsResource) StartModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, body gen.StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.StartProviderPluginOAuthResponse, error) {
+	return doJSON[gen.StartProviderPluginOAuthResponse](r.c.raw.StartModelGatewayProviderPluginOAuth(ctx, plugin, nil, body, reqEditors...))
+}
+
+// SyncModelGatewayProviderPlugin 调用 syncModelGatewayProviderPlugin（POST /model-gateway/provider-plugins/{plugin}:sync）。
+func (r *ModelGatewayPluginsResource) SyncModelGatewayProviderPlugin(ctx context.Context, plugin string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderPlugin, error) {
+	return doJSON[gen.ModelGatewayProviderPlugin](r.c.raw.SyncModelGatewayProviderPlugin(ctx, plugin, nil, reqEditors...))
+}
+
+// UpdateModelGatewayProviderPlugin 调用 updateModelGatewayProviderPlugin（PATCH /model-gateway/provider-plugins/{plugin}）。
+func (r *ModelGatewayPluginsResource) UpdateModelGatewayProviderPlugin(ctx context.Context, plugin string, body gen.UpdateModelGatewayProviderPluginJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderPlugin, error) {
+	return doJSON[gen.ModelGatewayProviderPlugin](r.c.raw.UpdateModelGatewayProviderPlugin(ctx, plugin, nil, body, reqEditors...))
 }
 
 // ModelGatewayPoliciesResource 是 ModelGatewayPolicies 命名空间的接口。
@@ -1487,6 +1599,16 @@ func (r *ModelVirtualKeysResource) RevokeMyModelKey(ctx context.Context, key gen
 // RotateMyModelKey 调用 rotateMyModelKey（POST /me/model-keys/{key}:rotate）。
 func (r *ModelVirtualKeysResource) RotateMyModelKey(ctx context.Context, key gen.ModelVirtualKeyPath, body gen.RotateMyModelKeyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.CreatedModelVirtualKey, error) {
 	return doJSON[gen.CreatedModelVirtualKey](r.c.raw.RotateMyModelKey(ctx, key, nil, body, reqEditors...))
+}
+
+// Update 调用 updateModelVirtualKey（PATCH /model-gateway/virtual-keys/{key}）。
+func (r *ModelVirtualKeysResource) Update(ctx context.Context, key gen.ModelVirtualKeyPath, body gen.UpdateModelVirtualKeyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKey, error) {
+	return doJSON[gen.ModelVirtualKey](r.c.raw.UpdateModelVirtualKey(ctx, key, nil, body, reqEditors...))
+}
+
+// UpdateMyModelKey 调用 updateMyModelKey（PATCH /me/model-keys/{key}）。
+func (r *ModelVirtualKeysResource) UpdateMyModelKey(ctx context.Context, key gen.ModelVirtualKeyPath, body gen.UpdateMyModelKeyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelVirtualKey, error) {
+	return doJSON[gen.ModelVirtualKey](r.c.raw.UpdateMyModelKey(ctx, key, nil, body, reqEditors...))
 }
 
 // OperationsResource 是 Operations 命名空间的接口。
@@ -2128,6 +2250,34 @@ func (r *SnapshotsResource) ListInstance(ctx context.Context, instance gen.Insta
 	return doJSON[gen.SnapshotList](r.c.raw.ListInstanceSnapshots(ctx, instance, params, reqEditors...))
 }
 
+// SubagentsResource 是 Subagents 命名空间的接口。
+type SubagentsResource struct{ c *Client }
+
+// Create 调用 createSubagent（POST /subagents）。
+func (r *SubagentsResource) Create(ctx context.Context, body gen.CreateSubagentJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Subagent, error) {
+	return doJSON[gen.Subagent](r.c.raw.CreateSubagent(ctx, nil, body, reqEditors...))
+}
+
+// Delete 调用 deleteSubagent（DELETE /subagents/{subagent}）。
+func (r *SubagentsResource) Delete(ctx context.Context, subagent string, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.DeleteSubagent(ctx, subagent, nil, reqEditors...))
+}
+
+// Get 调用 getSubagent（GET /subagents/{subagent}）。
+func (r *SubagentsResource) Get(ctx context.Context, subagent string, reqEditors ...gen.RequestEditorFn) (*gen.Subagent, error) {
+	return doJSON[gen.Subagent](r.c.raw.GetSubagent(ctx, subagent, nil, reqEditors...))
+}
+
+// List 调用 listSubagents（GET /subagents）。
+func (r *SubagentsResource) List(ctx context.Context, params *gen.ListSubagentsParams, reqEditors ...gen.RequestEditorFn) (*gen.SubagentList, error) {
+	return doJSON[gen.SubagentList](r.c.raw.ListSubagents(ctx, params, reqEditors...))
+}
+
+// Update 调用 updateSubagent（PATCH /subagents/{subagent}）。
+func (r *SubagentsResource) Update(ctx context.Context, subagent string, body gen.UpdateSubagentJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Subagent, error) {
+	return doJSON[gen.Subagent](r.c.raw.UpdateSubagent(ctx, subagent, nil, body, reqEditors...))
+}
+
 // SystemResource 是 System 命名空间的接口。
 type SystemResource struct{ c *Client }
 
@@ -2307,9 +2457,29 @@ func (r *TenantsResource) Create(ctx context.Context, body gen.CreateTenantJSONR
 	return doJSON[gen.CreateTenantResponse](r.c.raw.CreateTenant(ctx, body, reqEditors...))
 }
 
+// CreateAlertChannel 调用 createAlertChannel（POST /alert-channels）。
+func (r *TenantsResource) CreateAlertChannel(ctx context.Context, body gen.CreateAlertChannelJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AlertChannel, error) {
+	return doJSON[gen.AlertChannel](r.c.raw.CreateAlertChannel(ctx, nil, body, reqEditors...))
+}
+
+// CreateOtlpExporter 调用 createTenantOtlpExporter（POST /telemetry/otlp-exporters）。
+func (r *TenantsResource) CreateOtlpExporter(ctx context.Context, body gen.CreateTenantOtlpExporterJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantOtlpExporter, error) {
+	return doJSON[gen.TenantOtlpExporter](r.c.raw.CreateTenantOtlpExporter(ctx, nil, body, reqEditors...))
+}
+
 // Delete 调用 deleteTenant（POST /tenants/{tenant}:delete）。
 func (r *TenantsResource) Delete(ctx context.Context, tenant gen.TenantPath, body gen.DeleteTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
 	return doJSON[gen.Tenant](r.c.raw.DeleteTenant(ctx, tenant, nil, body, reqEditors...))
+}
+
+// DeleteAlertChannel 调用 deleteAlertChannel（DELETE /alert-channels/{channel}）。
+func (r *TenantsResource) DeleteAlertChannel(ctx context.Context, channel string, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.DeleteAlertChannel(ctx, channel, nil, reqEditors...))
+}
+
+// DeleteOtlpExporter 调用 deleteTenantOtlpExporter（DELETE /telemetry/otlp-exporters/{exporter}）。
+func (r *TenantsResource) DeleteOtlpExporter(ctx context.Context, exporter string, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.DeleteTenantOtlpExporter(ctx, exporter, nil, reqEditors...))
 }
 
 // Get 调用 getTenant（GET /tenants/{tenant}）。
@@ -2317,9 +2487,19 @@ func (r *TenantsResource) Get(ctx context.Context, tenant gen.TenantPath, reqEdi
 	return doJSON[gen.Tenant](r.c.raw.GetTenant(ctx, tenant, reqEditors...))
 }
 
+// GetAlertChannel 调用 getAlertChannel（GET /alert-channels/{channel}）。
+func (r *TenantsResource) GetAlertChannel(ctx context.Context, channel string, reqEditors ...gen.RequestEditorFn) (*gen.AlertChannel, error) {
+	return doJSON[gen.AlertChannel](r.c.raw.GetAlertChannel(ctx, channel, nil, reqEditors...))
+}
+
 // GetImagePolicy 调用 getTenantImagePolicy（GET /tenants/{tenant}/image-policy）。
 func (r *TenantsResource) GetImagePolicy(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.TenantImagePolicyView, error) {
 	return doJSON[gen.TenantImagePolicyView](r.c.raw.GetTenantImagePolicy(ctx, tenant, reqEditors...))
+}
+
+// GetOtlpExporter 调用 getTenantOtlpExporter（GET /telemetry/otlp-exporters/{exporter}）。
+func (r *TenantsResource) GetOtlpExporter(ctx context.Context, exporter string, reqEditors ...gen.RequestEditorFn) (*gen.TenantOtlpExporter, error) {
+	return doJSON[gen.TenantOtlpExporter](r.c.raw.GetTenantOtlpExporter(ctx, exporter, nil, reqEditors...))
 }
 
 // GetSSO 调用 getTenantSSO（GET /tenants/{tenant}/sso）。
@@ -2332,12 +2512,27 @@ func (r *TenantsResource) List(ctx context.Context, params *gen.ListTenantsParam
 	return doJSON[gen.TenantList](r.c.raw.ListTenants(ctx, params, reqEditors...))
 }
 
+// ListAlertChannels 调用 listAlertChannels（GET /alert-channels）。
+func (r *TenantsResource) ListAlertChannels(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.AlertChannelList, error) {
+	return doJSON[gen.AlertChannelList](r.c.raw.ListAlertChannels(ctx, nil, reqEditors...))
+}
+
+// ListAlertDeliveries 调用 listAlertDeliveries（GET /alert-deliveries）。
+func (r *TenantsResource) ListAlertDeliveries(ctx context.Context, params *gen.ListAlertDeliveriesParams, reqEditors ...gen.RequestEditorFn) (*gen.AlertDeliveryList, error) {
+	return doJSON[gen.AlertDeliveryList](r.c.raw.ListAlertDeliveries(ctx, params, reqEditors...))
+}
+
 // ListAvailablePlans 调用 listAvailablePlans（GET /tenants/{tenant}/available-plans）。
 func (r *TenantsResource) ListAvailablePlans(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.Plan `json:"items"`
 }, err error) {
 	resp, err := r.c.raw.ListAvailablePlans(ctx, tenant, reqEditors...)
 	return doJSONFor(out, resp, err)
+}
+
+// ListOtlpExporters 调用 listTenantOtlpExporters（GET /telemetry/otlp-exporters）。
+func (r *TenantsResource) ListOtlpExporters(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.TenantOtlpExporterList, error) {
+	return doJSON[gen.TenantOtlpExporterList](r.c.raw.ListTenantOtlpExporters(ctx, nil, reqEditors...))
 }
 
 // PutSSO 调用 putTenantSSO（PUT /tenants/{tenant}/sso）。
@@ -2375,6 +2570,16 @@ func (r *TenantsResource) Suspend(ctx context.Context, tenant gen.TenantPath, bo
 	return doJSON[gen.Tenant](r.c.raw.SuspendTenant(ctx, tenant, nil, body, reqEditors...))
 }
 
+// TestAlertChannel 调用 testAlertChannel（POST /alert-channels/{channel}:test）。
+func (r *TenantsResource) TestAlertChannel(ctx context.Context, channel string, reqEditors ...gen.RequestEditorFn) (*gen.AlertChannelTestResult, error) {
+	return doJSON[gen.AlertChannelTestResult](r.c.raw.TestAlertChannel(ctx, channel, nil, reqEditors...))
+}
+
+// TestOtlpExporter 调用 testTenantOtlpExporter（POST /telemetry/otlp-exporters/{exporter}:test）。
+func (r *TenantsResource) TestOtlpExporter(ctx context.Context, exporter string, reqEditors ...gen.RequestEditorFn) (*gen.TenantOtlpExporterTestResult, error) {
+	return doJSON[gen.TenantOtlpExporterTestResult](r.c.raw.TestTenantOtlpExporter(ctx, exporter, nil, reqEditors...))
+}
+
 // TestSSO 调用 testTenantSSO（POST /tenants/{tenant}/sso:test）。
 func (r *TenantsResource) TestSSO(ctx context.Context, tenant gen.TenantPath, reqEditors ...gen.RequestEditorFn) (*gen.SSOTestResult, error) {
 	return doJSON[gen.SSOTestResult](r.c.raw.TestTenantSSO(ctx, tenant, nil, reqEditors...))
@@ -2383,6 +2588,16 @@ func (r *TenantsResource) TestSSO(ctx context.Context, tenant gen.TenantPath, re
 // Update 调用 updateTenant（PATCH /tenants/{tenant}）。
 func (r *TenantsResource) Update(ctx context.Context, tenant gen.TenantPath, body gen.UpdateTenantJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Tenant, error) {
 	return doJSON[gen.Tenant](r.c.raw.UpdateTenant(ctx, tenant, nil, body, reqEditors...))
+}
+
+// UpdateAlertChannel 调用 updateAlertChannel（PATCH /alert-channels/{channel}）。
+func (r *TenantsResource) UpdateAlertChannel(ctx context.Context, channel string, body gen.UpdateAlertChannelJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AlertChannel, error) {
+	return doJSON[gen.AlertChannel](r.c.raw.UpdateAlertChannel(ctx, channel, nil, body, reqEditors...))
+}
+
+// UpdateOtlpExporter 调用 updateTenantOtlpExporter（PATCH /telemetry/otlp-exporters/{exporter}）。
+func (r *TenantsResource) UpdateOtlpExporter(ctx context.Context, exporter string, body gen.UpdateTenantOtlpExporterJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantOtlpExporter, error) {
+	return doJSON[gen.TenantOtlpExporter](r.c.raw.UpdateTenantOtlpExporter(ctx, exporter, nil, body, reqEditors...))
 }
 
 // UpdatePlan 调用 updatePlan（PATCH /plans/{plan}）。
@@ -2410,6 +2625,7 @@ var operationTable = map[string]struct {
 	Idempotent bool
 }{
 	"acceptInvitation":                         {"POST", "/invitations:accept", false},
+	"addModelGatewayProviderPluginAPIKey":      {"POST", "/model-gateway/provider-plugins/{plugin}/accounts/api-key", false},
 	"addProjectMember":                         {"POST", "/projects/{project}/members", true},
 	"allowAgentPluginEgress":                   {"POST", "/agent-plugins/{plugin}/egress:allow", true},
 	"allowMcpServerEgress":                     {"POST", "/mcp-servers/{mcp_server}/egress:allow", true},
@@ -2423,6 +2639,7 @@ var operationTable = map[string]struct {
 	"approveSignupRequest":                     {"POST", "/signup-requests/{signup_request}:approve", true},
 	"archiveInstance":                          {"POST", "/instances/{instance}:archive", true},
 	"archiveProject":                           {"POST", "/projects/{project}:archive", true},
+	"authorizeMcpServerOAuth":                  {"POST", "/mcp-servers/{mcp_server}/oauth:authorize", true},
 	"batchImportSkills":                        {"POST", "/skills:import", true},
 	"blockAgentVersion":                        {"POST", "/agents/{agent}/versions/{version}:block", true},
 	"blockRuntime":                             {"POST", "/runtimes/{runtime_version}:block", true},
@@ -2436,12 +2653,14 @@ var operationTable = map[string]struct {
 	"checkK8sCredential":                       {"POST", "/k8s-credential:check", true},
 	"checkModelGatewayProviderManagement":      {"POST", "/model-gateway/providers/{provider}:check-management", true},
 	"checkSandboxDriver":                       {"POST", "/sandbox-drivers:check", true},
+	"completeMcpOAuthCallback":                 {"GET", "/mcp-oauth/callback", false},
 	"connectBreakGlassGrant":                   {"POST", "/break-glass-grants/{grant}:connect", false},
 	"connectInstance":                          {"POST", "/instances/{instance}:connect", false},
 	"cordonNode":                               {"POST", "/targets/{target}/nodes/{node}:cordon", true},
 	"createAgentPlugin":                        {"POST", "/agent-plugins", true},
 	"createAgentPluginVersion":                 {"POST", "/agent-plugins/{plugin}/versions", true},
 	"createAgentVersion":                       {"POST", "/agents/{agent}/versions", true},
+	"createAlertChannel":                       {"POST", "/alert-channels", true},
 	"createBreakGlassGrant":                    {"POST", "/instances/{instance}/break-glass-grants", true},
 	"createCustomImage":                        {"POST", "/custom-images", true},
 	"createCustomImageRevision":                {"POST", "/custom-images/{custom_image}/revisions", true},
@@ -2453,6 +2672,7 @@ var operationTable = map[string]struct {
 	"createInstance":                           {"POST", "/instances", true},
 	"createInstanceClass":                      {"POST", "/instance-classes", true},
 	"createInstanceShare":                      {"POST", "/instances/{instance}/shares", true},
+	"createInstruction":                        {"POST", "/instructions", true},
 	"createMcpConnection":                      {"POST", "/instances/{instance}:mcp-connection", false},
 	"createMcpServer":                          {"POST", "/mcp-servers", true},
 	"createModelCatalogEntry":                  {"POST", "/model-gateway/providers/{provider}/models", true},
@@ -2467,6 +2687,7 @@ var operationTable = map[string]struct {
 	"createPlatformBrandAsset":                 {"POST", "/platform/brand-assets", true},
 	"createPoolGrant":                          {"POST", "/pool-grants", true},
 	"createProject":                            {"POST", "/projects", true},
+	"createProviderFromMagpiePlugin":           {"POST", "/model-gateway/provider-plugins/{plugin}:create-provider", true},
 	"createProviderRequest":                    {"POST", "/provider-requests", true},
 	"createRegistrationToken":                  {"POST", "/targets/{target}/registration-tokens", false},
 	"createRuntime":                            {"POST", "/runtimes", true},
@@ -2478,22 +2699,27 @@ var operationTable = map[string]struct {
 	"createServiceAccountKey":                  {"POST", "/service-accounts/{service_account}/keys", false},
 	"createSkill":                              {"POST", "/skills", true},
 	"createSkillVersion":                       {"POST", "/skills/{skill}/versions", true},
+	"createSubagent":                           {"POST", "/subagents", true},
 	"createTarget":                             {"POST", "/targets", true},
 	"createTenant":                             {"POST", "/tenants", false},
 	"createTenantBrandAsset":                   {"POST", "/tenants/{tenant}/brand-assets", true},
 	"createTenantDomain":                       {"POST", "/tenant-domains", true},
+	"createTenantOtlpExporter":                 {"POST", "/telemetry/otlp-exporters", true},
 	"deleteAgentPlugin":                        {"DELETE", "/agent-plugins/{plugin}", true},
+	"deleteAlertChannel":                       {"DELETE", "/alert-channels/{channel}", true},
 	"deleteCustomImage":                        {"DELETE", "/custom-images/{custom_image}", true},
 	"deleteEgressRule":                         {"DELETE", "/egress-rules/{rule}", true},
 	"deleteInstance":                           {"DELETE", "/instances/{instance}", true},
 	"deleteInstanceClass":                      {"DELETE", "/instance-classes/{class}", true},
 	"deleteInstanceSnapshot":                   {"DELETE", "/instances/{instance}/snapshots/{snapshot}", true},
+	"deleteInstruction":                        {"DELETE", "/instructions/{instruction}", true},
 	"deleteLifecyclePolicy":                    {"DELETE", "/lifecycle-policies/{level}/{scope_id}", true},
 	"deleteMcpServer":                          {"DELETE", "/mcp-servers/{mcp_server}", true},
 	"deleteModelCatalogEntry":                  {"DELETE", "/model-gateway/providers/{provider}/models/{model}", true},
 	"deleteModelGatewayAccount":                {"DELETE", "/model-gateway/providers/{provider}/accounts/{account}", true},
 	"deleteModelGatewayPolicy":                 {"DELETE", "/model-gateway/policies/{policy}", true},
 	"deleteModelGatewayProvider":               {"DELETE", "/model-gateway/providers/{provider}", true},
+	"deleteModelGatewayProviderPlugin":         {"DELETE", "/model-gateway/provider-plugins/{plugin}", true},
 	"deleteModelProvider":                      {"DELETE", "/model-providers/{provider}", true},
 	"deleteModelRouteGroup":                    {"DELETE", "/model-route-groups/{route_group}", true},
 	"deletePoolGrant":                          {"DELETE", "/pool-grants/{pool_grant}", true},
@@ -2501,10 +2727,12 @@ var operationTable = map[string]struct {
 	"deleteRuntimeCliOverride":                 {"DELETE", "/platform/cli-overrides/{override}", true},
 	"deleteSecret":                             {"DELETE", "/secrets/{secret}", true},
 	"deleteSkill":                              {"DELETE", "/skills/{skill}", true},
+	"deleteSubagent":                           {"DELETE", "/subagents/{subagent}", true},
 	"deleteTarget":                             {"DELETE", "/targets/{target}", true},
 	"deleteTargetNode":                         {"DELETE", "/targets/{target}/nodes/{node}", true},
 	"deleteTenant":                             {"POST", "/tenants/{tenant}:delete", true},
 	"deleteTenantDomain":                       {"DELETE", "/tenant-domains/{id}", true},
+	"deleteTenantOtlpExporter":                 {"DELETE", "/telemetry/otlp-exporters/{exporter}", true},
 	"denyBreakGlassGrant":                      {"POST", "/break-glass-grants/{grant}:deny", true},
 	"denyModelGatewayPlugin":                   {"POST", "/platform/model-gateway/plugins/{plugin}:deny", true},
 	"deprecateAgentVersion":                    {"POST", "/agents/{agent}/versions/{version}:deprecate", true},
@@ -2513,6 +2741,7 @@ var operationTable = map[string]struct {
 	"detectModelGatewayProtocols":              {"POST", "/model-gateway/providers:detect-protocols", false},
 	"disableModelGatewayPlugin":                {"POST", "/model-gateway/plugins/{plugin}:disable", true},
 	"disableTenantMember":                      {"DELETE", "/tenants/{tenant}/members/{user}", true},
+	"discoverMcpServerOAuth":                   {"POST", "/mcp-servers/{mcp_server}/oauth:discover", true},
 	"drainNode":                                {"POST", "/targets/{target}/nodes/{node}:drain", true},
 	"enableModelGatewayPlugin":                 {"POST", "/model-gateway/plugins/{plugin}:enable", true},
 	"enterTenantView":                          {"POST", "/tenants/{tenant}:enter-view", true},
@@ -2523,10 +2752,12 @@ var operationTable = map[string]struct {
 	"exportUsageReport":                        {"GET", "/usage/report/export", false},
 	"fetchAgentArtifacts":                      {"POST", "/agents/{agent}/versions/{version}:fetch", true},
 	"fetchModelGatewayUpstreamModels":          {"POST", "/model-gateway/providers:fetch-models", false},
+	"finishModelGatewayProviderPluginOAuth":    {"POST", "/model-gateway/provider-plugins/{plugin}/oauth/finish", false},
 	"getAgent":                                 {"GET", "/agents/{agent}", false},
 	"getAgentPackageSettings":                  {"GET", "/platform/agent-package-settings", false},
 	"getAgentPlugin":                           {"GET", "/agent-plugins/{plugin}", false},
 	"getAgentPluginEgress":                     {"GET", "/agent-plugins/{plugin}/egress", false},
+	"getAlertChannel":                          {"GET", "/alert-channels/{channel}", false},
 	"getBrandAsset":                            {"GET", "/brand-assets/{asset}", false},
 	"getBreakGlassGrant":                       {"GET", "/break-glass-grants/{grant}", false},
 	"getCustomImage":                           {"GET", "/custom-images/{custom_image}", false},
@@ -2545,12 +2776,15 @@ var operationTable = map[string]struct {
 	"getInstanceLogs":                          {"GET", "/instances/{instance}/logs", false},
 	"getInstanceSnapshot":                      {"GET", "/instances/{instance}/snapshots/{snapshot}", false},
 	"getInstanceStats":                         {"GET", "/instance-stats", false},
+	"getInstruction":                           {"GET", "/instructions/{instruction}", false},
 	"getK8sRbacManifest":                       {"GET", "/k8s-rbac", false},
 	"getLifecyclePolicy":                       {"GET", "/lifecycle-policies/{level}/{scope_id}", false},
 	"getLlmUsageOverview":                      {"GET", "/usage/llm", false},
 	"getLlmUsageReport":                        {"GET", "/usage/llm/report", false},
+	"getLlmUsageRequestPayload":                {"GET", "/usage/llm/requests/{request_id}/payload", false},
 	"getMcpServer":                             {"GET", "/mcp-servers/{mcp_server}", false},
 	"getMcpServerEgress":                       {"GET", "/mcp-servers/{mcp_server}/egress", false},
+	"getMcpServerOAuthStatus":                  {"GET", "/mcp-servers/{mcp_server}/oauth/token", false},
 	"getMe":                                    {"GET", "/me", false},
 	"getMemberQuota":                           {"GET", "/tenants/{tenant}/members/{user}/quota", false},
 	"getModelCatalogEntry":                     {"GET", "/model-gateway/providers/{provider}/models/{model}", false},
@@ -2565,6 +2799,7 @@ var operationTable = map[string]struct {
 	"getModelGatewayProviderExternalRoutes":    {"GET", "/model-gateway/providers/{provider}/external-routes", false},
 	"getModelGatewayProviderExternalUsage":     {"GET", "/model-gateway/providers/{provider}/external-usage", false},
 	"getModelGatewayProviderModelSync":         {"GET", "/model-gateway/providers/{provider}/model-sync", false},
+	"getModelGatewayProviderPlugin":            {"GET", "/model-gateway/provider-plugins/{plugin}", false},
 	"getModelGatewayProviderReconciliation":    {"GET", "/model-gateway/providers/{provider}/reconciliation", false},
 	"getModelGatewaySettings":                  {"GET", "/platform/model-gateway-settings", false},
 	"getModelProvider":                         {"GET", "/model-providers/{provider}", false},
@@ -2594,6 +2829,7 @@ var operationTable = map[string]struct {
 	"getServiceAccount":                        {"GET", "/service-accounts/{service_account}", false},
 	"getSignupOptions":                         {"GET", "/auth/signup-options", false},
 	"getSkill":                                 {"GET", "/skills/{skill}", false},
+	"getSubagent":                              {"GET", "/subagents/{subagent}", false},
 	"getSystemSettings":                        {"GET", "/settings", false},
 	"getSystemStatus":                          {"GET", "/system-status", false},
 	"getTarget":                                {"GET", "/targets/{target}", false},
@@ -2604,11 +2840,13 @@ var operationTable = map[string]struct {
 	"getTenant":                                {"GET", "/tenants/{tenant}", false},
 	"getTenantAgentPackagePolicy":              {"GET", "/agent-package-policy", false},
 	"getTenantImagePolicy":                     {"GET", "/tenants/{tenant}/image-policy", false},
+	"getTenantOtlpExporter":                    {"GET", "/telemetry/otlp-exporters/{exporter}", false},
 	"getTenantQuota":                           {"GET", "/quotas", false},
 	"getTenantSSO":                             {"GET", "/tenants/{tenant}/sso", false},
 	"getUsageReport":                           {"GET", "/usage/report", false},
 	"hibernateInstance":                        {"POST", "/instances/{instance}:hibernate", true},
 	"installCapabilityMarketplaceItem":         {"POST", "/capabilities/marketplace:install", true},
+	"installModelGatewayProviderPlugin":        {"POST", "/model-gateway/provider-plugins", true},
 	"inviteTenantMember":                       {"POST", "/tenants/{tenant}/members", true},
 	"issueRegistryToken":                       {"GET", "/registry/token", false},
 	"keepInstanceAwake":                        {"POST", "/instances/{instance}:keep-awake", true},
@@ -2616,6 +2854,8 @@ var operationTable = map[string]struct {
 	"listAgentPlugins":                         {"GET", "/agent-plugins", false},
 	"listAgentVersions":                        {"GET", "/agents/{agent}/versions", false},
 	"listAgents":                               {"GET", "/agents", false},
+	"listAlertChannels":                        {"GET", "/alert-channels", false},
+	"listAlertDeliveries":                      {"GET", "/alert-deliveries", false},
 	"listAuditLogs":                            {"GET", "/audit-logs", false},
 	"listAvailablePlans":                       {"GET", "/tenants/{tenant}/available-plans", false},
 	"listBreakGlassGrants":                     {"GET", "/break-glass-grants", false},
@@ -2636,6 +2876,7 @@ var operationTable = map[string]struct {
 	"listInstanceSecretBindings":               {"GET", "/instances/{instance}/secret-bindings", false},
 	"listInstanceSnapshots":                    {"GET", "/instances/{instance}/snapshots", false},
 	"listInstances":                            {"GET", "/instances", false},
+	"listInstructions":                         {"GET", "/instructions", false},
 	"listInvitations":                          {"GET", "/tenants/{tenant}/invitations", false},
 	"listLifecyclePolicies":                    {"GET", "/lifecycle-policies", false},
 	"listLlmUsageBackendCosts":                 {"GET", "/usage/llm/backend-costs", false},
@@ -2650,6 +2891,8 @@ var operationTable = map[string]struct {
 	"listModelGatewayPolicies":                 {"GET", "/model-gateway/policies", false},
 	"listModelGatewayPresets":                  {"GET", "/model-gateway/presets", false},
 	"listModelGatewayProviderOperations":       {"GET", "/model-gateway/providers/{provider}/operations", false},
+	"listModelGatewayProviderPluginCatalog":    {"GET", "/model-gateway/provider-plugins/catalog", false},
+	"listModelGatewayProviderPlugins":          {"GET", "/model-gateway/provider-plugins", false},
 	"listModelGatewayProviderUpstreamModels":   {"GET", "/model-gateway/providers/{provider}/upstream-models", false},
 	"listModelGatewayProviders":                {"GET", "/model-gateway/providers", false},
 	"listModelProviders":                       {"GET", "/model-providers", false},
@@ -2688,11 +2931,13 @@ var operationTable = map[string]struct {
 	"listSignupRequests":                       {"GET", "/signup-requests", false},
 	"listSkillVersions":                        {"GET", "/skills/{skill}/versions", false},
 	"listSkills":                               {"GET", "/skills", false},
+	"listSubagents":                            {"GET", "/subagents", false},
 	"listTargetNodes":                          {"GET", "/targets/{target}/nodes", false},
 	"listTargets":                              {"GET", "/targets", false},
 	"listTenantAgents":                         {"GET", "/tenant-agents", false},
 	"listTenantDomains":                        {"GET", "/tenant-domains", false},
 	"listTenantMembers":                        {"GET", "/tenants/{tenant}/members", false},
+	"listTenantOtlpExporters":                  {"GET", "/telemetry/otlp-exporters", false},
 	"listTenantProviders":                      {"GET", "/tenant-providers", false},
 	"listTenants":                              {"GET", "/tenants", false},
 	"login":                                    {"POST", "/auth/login", false},
@@ -2737,6 +2982,7 @@ var operationTable = map[string]struct {
 	"revokeBreakGlassGrant":                    {"POST", "/break-glass-grants/{grant}:revoke", true},
 	"revokeInstanceSessions":                   {"POST", "/instances/{instance}:revoke-sessions", true},
 	"revokeInvitation":                         {"DELETE", "/tenants/{tenant}/invitations/{invitation}", true},
+	"revokeMcpServerOAuthToken":                {"DELETE", "/mcp-servers/{mcp_server}/oauth/token", true},
 	"revokeModelVirtualKey":                    {"POST", "/model-gateway/virtual-keys/{key}:revoke", true},
 	"revokeMyAPIToken":                         {"DELETE", "/me/api-tokens/{token}", true},
 	"revokeMyModelKey":                         {"POST", "/me/model-keys/{key}:revoke", true},
@@ -2767,15 +3013,19 @@ var operationTable = map[string]struct {
 	"simulateModelGatewayRouting":              {"POST", "/model-gateway/routing:simulate", true},
 	"snapshotInstance":                         {"POST", "/instances/{instance}:snapshot", true},
 	"startInstance":                            {"POST", "/instances/{instance}:start", true},
+	"startModelGatewayProviderPluginOAuth":     {"POST", "/model-gateway/provider-plugins/{plugin}/oauth/start", true},
 	"stopInstance":                             {"POST", "/instances/{instance}:stop", true},
 	"streamEvents":                             {"GET", "/events/stream", false},
 	"suspendTenant":                            {"POST", "/tenants/{tenant}:suspend", true},
 	"syncModelGatewayProviderBackendCosts":     {"POST", "/model-gateway/providers/{provider}:sync-backend-costs", true},
 	"syncModelGatewayProviderModels":           {"POST", "/model-gateway/providers/{provider}:sync-models", true},
+	"syncModelGatewayProviderPlugin":           {"POST", "/model-gateway/provider-plugins/{plugin}:sync", true},
+	"testAlertChannel":                         {"POST", "/alert-channels/{channel}:test", true},
 	"testMcpServer":                            {"POST", "/mcp-servers/{mcp_server}:test", true},
 	"testModelGatewayPiiMasking":               {"POST", "/model-gateway/pii:test", true},
 	"testModelGatewayProvider":                 {"POST", "/model-gateway/providers/{provider}:test", true},
 	"testModelProvider":                        {"POST", "/model-providers/{provider}:test", true},
+	"testTenantOtlpExporter":                   {"POST", "/telemetry/otlp-exporters/{exporter}:test", true},
 	"testTenantSSO":                            {"POST", "/tenants/{tenant}/sso:test", true},
 	"transferInstance":                         {"POST", "/instances/{instance}:transfer", true},
 	"unarchiveProject":                         {"POST", "/projects/{project}:unarchive", true},
@@ -2785,6 +3035,7 @@ var operationTable = map[string]struct {
 	"updateAgent":                              {"PATCH", "/agents/{agent}", true},
 	"updateAgentPackageSettings":               {"PUT", "/platform/agent-package-settings", true},
 	"updateAgentPlugin":                        {"PATCH", "/agent-plugins/{plugin}", true},
+	"updateAlertChannel":                       {"PATCH", "/alert-channels/{channel}", true},
 	"updateCustomImage":                        {"PATCH", "/custom-images/{custom_image}", true},
 	"updateDesktopReleasePolicy":               {"PUT", "/desktop-releases/policy/{channel}", true},
 	"updateGatewayMcpServer":                   {"PATCH", "/mcp-proxy/servers/{mcp_server}", true},
@@ -2792,6 +3043,7 @@ var operationTable = map[string]struct {
 	"updateInstance":                           {"PATCH", "/instances/{instance}", true},
 	"updateInstanceClass":                      {"PUT", "/instance-classes/{class}", true},
 	"updateInstanceLogSettings":                {"PUT", "/platform/instance-log-settings", true},
+	"updateInstruction":                        {"PATCH", "/instructions/{instruction}", true},
 	"updateMcpServer":                          {"PATCH", "/mcp-servers/{mcp_server}", true},
 	"updateMcpServerConfig":                    {"PATCH", "/mcp-servers/{mcp_server}/config", true},
 	"updateMe":                                 {"PATCH", "/me", true},
@@ -2799,10 +3051,13 @@ var operationTable = map[string]struct {
 	"updateModelGatewayAccount":                {"PATCH", "/model-gateway/providers/{provider}/accounts/{account}", true},
 	"updateModelGatewayPolicy":                 {"PATCH", "/model-gateway/policies/{policy}", true},
 	"updateModelGatewayProvider":               {"PATCH", "/model-gateway/providers/{provider}", true},
+	"updateModelGatewayProviderPlugin":         {"PATCH", "/model-gateway/provider-plugins/{plugin}", true},
 	"updateModelGatewaySettings":               {"PATCH", "/platform/model-gateway-settings", true},
 	"updateModelProvider":                      {"PATCH", "/model-providers/{provider}", true},
 	"updateModelProviderSettings":              {"PUT", "/model-provider-settings", true},
 	"updateModelRouteGroup":                    {"PATCH", "/model-route-groups/{route_group}", true},
+	"updateModelVirtualKey":                    {"PATCH", "/model-gateway/virtual-keys/{key}", true},
+	"updateMyModelKey":                         {"PATCH", "/me/model-keys/{key}", true},
 	"updatePlan":                               {"PATCH", "/plans/{plan}", true},
 	"updatePlatformProviderPolicy":             {"PUT", "/platform/provider-policy", true},
 	"updateProject":                            {"PATCH", "/projects/{project}", true},
@@ -2816,6 +3071,7 @@ var operationTable = map[string]struct {
 	"updateSecretEnvSettings":                  {"PUT", "/platform/secret-env-settings", true},
 	"updateServiceAccount":                     {"PATCH", "/service-accounts/{service_account}", true},
 	"updateSkill":                              {"PATCH", "/skills/{skill}", true},
+	"updateSubagent":                           {"PATCH", "/subagents/{subagent}", true},
 	"updateSystemSettings":                     {"PUT", "/settings", true},
 	"updateTarget":                             {"PATCH", "/targets/{target}", true},
 	"updateTenant":                             {"PATCH", "/tenants/{tenant}", true},
@@ -2823,6 +3079,7 @@ var operationTable = map[string]struct {
 	"updateTenantAgentPackagePolicy":           {"PATCH", "/agent-package-policy", true},
 	"updateTenantDomain":                       {"PATCH", "/tenant-domains/{id}", true},
 	"updateTenantMember":                       {"PATCH", "/tenants/{tenant}/members/{user}", true},
+	"updateTenantOtlpExporter":                 {"PATCH", "/telemetry/otlp-exporters/{exporter}", true},
 	"updateTenantProvider":                     {"PATCH", "/tenant-providers/{driver}", true},
 	"upgradeInstance":                          {"POST", "/instances/{instance}:upgrade", true},
 	"uploadAgentArtifact":                      {"PUT", "/agents/{agent}/versions/{version}/artifacts/{platform}", true},

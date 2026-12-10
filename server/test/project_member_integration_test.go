@@ -34,6 +34,17 @@ func TestProjectLifecycle(t *testing.T) {
 	expect(t, create(w.super, map[string]any{"name": "Web 2", "slug": "web"}), http.StatusConflict, "CONFLICT")
 	expect(t, create(w.adminA, map[string]any{"name": "Bad", "slug": "Bad Slug"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 
+	// Super admin operating via Tenant View has no membership row in tenant A; creation must succeed without FK failure.
+	superProj := create(w.super, map[string]any{"name": "Super Created", "slug": "super-created"})
+	expect(t, superProj, http.StatusCreated, "")
+	superProjID := superProj.str("id")
+	superMembers := c.do(http.MethodGet, "/projects/"+superProjID+"/members", nil, bearer(w.super), tenantHeader(w.slugA))
+	expect(t, superMembers, http.StatusOK, "")
+	if items, _ := superMembers.body["items"].([]any); len(items) != 0 {
+		t.Fatalf("super-admin created project without membership should have 0 members, got %d", len(items))
+	}
+	expect(t, c.do(http.MethodDelete, "/projects/"+superProjID, nil, bearer(w.super), tenantHeader(w.slugA)), http.StatusNoContent, "")
+
 	ctx := context.Background()
 	planID := ids.New(ids.Plan)
 	if _, err := db.DB().ExecContext(ctx, `INSERT INTO plans (id, key, name, max_projects) VALUES ($1, $1, 'Small', 5)`, planID); err != nil {

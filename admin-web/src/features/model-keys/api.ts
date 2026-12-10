@@ -9,6 +9,7 @@ export type ModelVirtualKey = components["schemas"]["ModelVirtualKey"];
 export type ModelVirtualKeyList = components["schemas"]["ModelVirtualKeyList"];
 export type CreatedModelVirtualKey = components["schemas"]["CreatedModelVirtualKey"];
 export type ModelGatewayEndpoints = components["schemas"]["ModelGatewayEndpoints"];
+export type ModelKeyModel = components["schemas"]["ModelKeyModel"];
 
 const PAGE_SIZE = 50;
 
@@ -17,6 +18,10 @@ export const modelKeyKeys = {
   mineAll: (user: string, tenant: string) => [...meKeys.all, user, "model-keys", tenant] as const,
   mine: (user: string, tenant: string, cursor?: string) =>
     [...modelKeyKeys.mineAll(user, tenant), cursor ?? ""] as const,
+  mineModels: (tenant: string, projectId: string) =>
+    [...meKeys.all, "model-key-models", tenant, projectId] as const,
+  mineInstances: (tenant: string, projectId: string) =>
+    [...meKeys.all, "model-key-instances", tenant, projectId] as const,
   tenantAll: (tenant: string) => [...tenantKeys.all(tenant), "model-virtual-keys"] as const,
   tenant: (tenant: string, projectId?: string, cursor?: string) =>
     [...modelKeyKeys.tenantAll(tenant), projectId ?? "", cursor ?? ""] as const,
@@ -31,6 +36,28 @@ export const myModelKeysQuery = (user: string, tenant: string, cursor?: string) 
         headers: { "X-OpenGent-Tenant": tenant },
       }),
     placeholderData: keepPreviousData,
+  });
+
+export const myModelKeyModelsQuery = (tenant: string, projectId: string) =>
+  queryOptions({
+    queryKey: modelKeyKeys.mineModels(tenant, projectId),
+    queryFn: () =>
+      api.modelVirtualKeys.listMyModelKeyModels({
+        query: { project_id: projectId },
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
+    staleTime: 30_000,
+  });
+
+export const myProjectInstancesQuery = (tenant: string, projectId: string) =>
+  queryOptions({
+    queryKey: modelKeyKeys.mineInstances(tenant, projectId),
+    queryFn: () =>
+      api.instances.list({
+        query: { scope: "mine", project_id: projectId, page_size: 100 },
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
+    staleTime: 30_000,
   });
 
 export const tenantModelKeysQuery = (tenant: string, projectId?: string, cursor?: string) =>

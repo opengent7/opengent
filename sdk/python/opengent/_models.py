@@ -95,6 +95,29 @@ class AgentVersionStatus(_StrEnum):
     BLOCKED = "blocked"
 
 
+class AlertChannelType(_StrEnum):
+    WEBHOOK = "webhook"
+    SLACK = "slack"
+    FEISHU = "feishu"
+    DINGTALK = "dingtalk"
+    EMAIL = "email"
+
+
+class AlertDeliveryStatus(_StrEnum):
+    PENDING = "pending"
+    DELIVERED = "delivered"
+    FAILED = "failed"
+
+
+class AlertEventType(_StrEnum):
+    BUDGET_THRESHOLD = "budget_threshold"
+    BUDGET_EXCEEDED = "budget_exceeded"
+    PROVIDER_COOLDOWN = "provider_cooldown"
+    FAILOVER_EXHAUSTED = "failover_exhausted"
+    MODEL_SYNC_DISABLED = "model_sync_disabled"
+    KEY_ROTATION_FAILED = "key_rotation_failed"
+
+
 class ApiTokenScopesItem(_StrEnum):
     READ = "read"
     WRITE = "write"
@@ -193,6 +216,8 @@ class CapabilityType(_StrEnum):
     SKILL = "skill"
     MCP = "mcp"
     PLUGIN = "plugin"
+    INSTRUCTION = "instruction"
+    SUBAGENT = "subagent"
 
 
 class CreateAgentPluginRequestAgent(_StrEnum):
@@ -212,6 +237,16 @@ class CreateDesktopReleaseRequestPlatform(_StrEnum):
 
 
 class CreateGatewayMcpServerRequestScope(_StrEnum):
+    TENANT = "tenant"
+    PROJECT = "project"
+
+
+class CreateInstructionRequestMode(_StrEnum):
+    DEFAULT = "default"
+    OPTIONAL = "optional"
+
+
+class CreateInstructionRequestScope(_StrEnum):
     TENANT = "tenant"
     PROJECT = "project"
 
@@ -242,10 +277,12 @@ class CreateModelCatalogEntryRequestProtocolsItem(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class CreateModelGatewayAccountRequestAuthKind(_StrEnum):
     API_KEY = "api_key"
+    SERVICE_TOKEN = "service_token"
 
 
 class CreateModelGatewayAccountRequestStatus(_StrEnum):
@@ -257,7 +294,9 @@ class CreateModelGatewayProviderRequestAuthHeader(_StrEnum):
     VALUE_0 = ""
     X_API_KEY = "x-api-key"
     BEARER = "bearer"
+    API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class CreateModelGatewayProviderRequestBaseApi(_StrEnum):
@@ -265,6 +304,7 @@ class CreateModelGatewayProviderRequestBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class CreateModelGatewayProviderRequestConversion(_StrEnum):
@@ -312,6 +352,10 @@ class CreateModelGatewayProviderRequestUpstreamProvider(_StrEnum):
     OPENAI = "openai"
     GEMINI = "gemini"
     OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
+    VERTEX = "vertex"
+    AZURE = "azure"
+    MAGPIE_PLUGIN = "magpie_plugin"
 
 
 class CreateModelProviderRequestCredentialMode(_StrEnum):
@@ -369,6 +413,25 @@ class CreateServiceAccountRequestScopesItem(_StrEnum):
 
 
 class CreateSkillRequestScope(_StrEnum):
+    TENANT = "tenant"
+    PROJECT = "project"
+
+
+class CreateSubagentRequestEffort(_StrEnum):
+    VALUE_0 = ""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
+class CreateSubagentRequestMode(_StrEnum):
+    DEFAULT = "default"
+    OPTIONAL = "optional"
+
+
+class CreateSubagentRequestScope(_StrEnum):
     TENANT = "tenant"
     PROJECT = "project"
 
@@ -487,7 +550,9 @@ class DetectModelGatewayProtocolsRequestAuthHeader(_StrEnum):
     VALUE_0 = ""
     X_API_KEY = "x-api-key"
     BEARER = "bearer"
+    API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class DetectModelGatewayProtocolsRequestBaseApi(_StrEnum):
@@ -495,6 +560,19 @@ class DetectModelGatewayProtocolsRequestBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
+
+
+class DetectModelGatewayProtocolsRequestUpstreamProvider(_StrEnum):
+    VALUE_0 = ""
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    GEMINI = "gemini"
+    OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
+    VERTEX = "vertex"
+    AZURE = "azure"
+    MAGPIE_PLUGIN = "magpie_plugin"
 
 
 class EffectiveLifecyclePolicySourcesAdditionalProperty(_StrEnum):
@@ -601,6 +679,9 @@ class ErrorCode(_StrEnum):
     IMAGE_APPROVAL_REQUIRED = "IMAGE_APPROVAL_REQUIRED"
     ADDRESS_NOT_ALLOWED = "ADDRESS_NOT_ALLOWED"
     OBJECT_STORAGE_NOT_CONFIGURED = "OBJECT_STORAGE_NOT_CONFIGURED"
+    SKILL_SCAN_BLOCKED = "SKILL_SCAN_BLOCKED"
+    MCP_SCAN_BLOCKED = "MCP_SCAN_BLOCKED"
+    PROVIDER_PLUGIN_NOT_ALLOWED = "PROVIDER_PLUGIN_NOT_ALLOWED"
 
 
 class ExportLlmUsageReportGroupBy(_StrEnum):
@@ -631,7 +712,9 @@ class FetchModelGatewayUpstreamModelsRequestAuthHeader(_StrEnum):
     VALUE_0 = ""
     X_API_KEY = "x-api-key"
     BEARER = "bearer"
+    API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class FetchModelGatewayUpstreamModelsRequestBaseApi(_StrEnum):
@@ -639,12 +722,26 @@ class FetchModelGatewayUpstreamModelsRequestBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
+
+
+class FetchModelGatewayUpstreamModelsRequestUpstreamProvider(_StrEnum):
+    VALUE_0 = ""
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    GEMINI = "gemini"
+    OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
+    VERTEX = "vertex"
+    AZURE = "azure"
+    MAGPIE_PLUGIN = "magpie_plugin"
 
 
 class GatewayProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     RESPONSES = "responses"
     CHAT = "chat"
+    GEMINI = "gemini"
 
 
 class GetCustomImageBuildScanLayer(_StrEnum):
@@ -660,6 +757,11 @@ class GetCustomImageBuildScanSeverity(_StrEnum):
     UNKNOWN = "UNKNOWN"
 
 
+class GetLlmUsageOverviewGranularity(_StrEnum):
+    DAY = "day"
+    HOUR = "hour"
+
+
 class GetLlmUsageReportGroupBy(_StrEnum):
     MEMBER = "member"
     PROJECT = "project"
@@ -667,6 +769,11 @@ class GetLlmUsageReportGroupBy(_StrEnum):
     MODEL = "model"
     ROUTE_GROUP = "route_group"
     DAY = "day"
+
+
+class GetMyLlmUsageGranularity(_StrEnum):
+    DAY = "day"
+    HOUR = "hour"
 
 
 class GetSignupOptionsResponse200Mode(_StrEnum):
@@ -882,6 +989,22 @@ class InstanceState(_StrEnum):
     DELETING = "deleting"
 
 
+class InstructionMode(_StrEnum):
+    DEFAULT = "default"
+    OPTIONAL = "optional"
+    DISABLED = "disabled"
+
+
+class InstructionScope(_StrEnum):
+    TENANT = "tenant"
+    PROJECT = "project"
+
+
+class InstructionStatus(_StrEnum):
+    ACTIVE = "active"
+    DISABLED = "disabled"
+
+
 class InvitationPreviewRole(_StrEnum):
     TENANT_ADMIN = "tenant_admin"
     MEMBER = "member"
@@ -980,6 +1103,19 @@ class ListInstancesStateItem(_StrEnum):
     DELETING = "deleting"
 
 
+class ListLlmUsageRequestsErrorClass(_StrEnum):
+    NONE = "none"
+    DENIED = "denied"
+    BAD_REQUEST = "bad_request"
+    UPSTREAM_HTTP = "upstream_http"
+    UPSTREAM_UNREACHABLE = "upstream_unreachable"
+    UPSTREAM_STREAM = "upstream_stream"
+    CLIENT_ABORTED = "client_aborted"
+    INTERNAL = "internal"
+    PLUGIN_DISABLED = "plugin_disabled"
+    LOOP_DETECTED = "loop_detected"
+
+
 class ListLlmUsageRequestsStatus(_StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
@@ -1001,6 +1137,19 @@ class ListMcpServerRequestsStatus(_StrEnum):
     UPSTREAM_ERROR = "upstream_error"
     FAILED = "failed"
     ABORTED = "aborted"
+
+
+class ListMyLlmUsageRequestsErrorClass(_StrEnum):
+    NONE = "none"
+    DENIED = "denied"
+    BAD_REQUEST = "bad_request"
+    UPSTREAM_HTTP = "upstream_http"
+    UPSTREAM_UNREACHABLE = "upstream_unreachable"
+    UPSTREAM_STREAM = "upstream_stream"
+    CLIENT_ABORTED = "client_aborted"
+    INTERNAL = "internal"
+    PLUGIN_DISABLED = "plugin_disabled"
+    LOOP_DETECTED = "loop_detected"
 
 
 class ListMyLlmUsageRequestsStatus(_StrEnum):
@@ -1076,6 +1225,15 @@ class LlmCostTotalCurrency(_StrEnum):
     USD = "USD"
 
 
+class LlmRequestAttemptContentRouteConfidence(_StrEnum):
+    VALUE_0 = ""
+    EXACT_RULE = "exact_rule"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    FALLBACK = "fallback"
+
+
 class LlmRequestAttemptContentRouteSource(_StrEnum):
     VALUE_0 = ""
     RULE = "rule"
@@ -1101,6 +1259,7 @@ class LlmUsageRequestClientProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     RESPONSES = "responses"
     CHAT = "chat"
+    GEMINI = "gemini"
 
 
 class LlmUsageRequestErrorClass(_StrEnum):
@@ -1144,6 +1303,18 @@ class LoginRequestRefreshTokenDelivery(_StrEnum):
     BODY = "body"
 
 
+class McpBuiltinWebSearchProvider(_StrEnum):
+    TAVILY = "tavily"
+    BRAVE = "brave"
+    EXA = "exa"
+    SEARXNG = "searxng"
+
+
+class McpOAuthTokenStatusTokenScope(_StrEnum):
+    SHARED = "shared"
+    PER_USER = "per_user"
+
+
 class McpProxyRequestMethod(_StrEnum):
     GET = "GET"
     POST = "POST"
@@ -1163,6 +1334,11 @@ class McpProxyRequestTransport(_StrEnum):
     STREAMABLE_HTTP = "streamable_http"
     SSE = "sse"
     UNKNOWN = "unknown"
+
+
+class McpRemoteOAuthTokenScope(_StrEnum):
+    SHARED = "shared"
+    PER_USER = "per_user"
 
 
 class McpRemoteTransport(_StrEnum):
@@ -1231,6 +1407,7 @@ class ModelCatalogEntryProtocolsItem(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelCatalogEntrySource(_StrEnum):
@@ -1474,6 +1651,7 @@ class ModelGatewayPluginManifestSupportedProtocolsItem(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus(_StrEnum):
@@ -1504,19 +1682,29 @@ class ModelGatewayPolicyProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
+
+
+class ModelGatewayPolicySystemPromptMode(_StrEnum):
+    PREPEND = "prepend"
+    APPEND = "append"
+    REPLACE = "replace"
 
 
 class ModelGatewayPresetAuthHeader(_StrEnum):
     VALUE_0 = ""
     X_API_KEY = "x-api-key"
     BEARER = "bearer"
+    API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class ModelGatewayPresetBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ModelGatewayPresetCategory(_StrEnum):
@@ -1528,7 +1716,9 @@ class ModelGatewayPresetRegionAuthHeader(_StrEnum):
     VALUE_0 = ""
     X_API_KEY = "x-api-key"
     BEARER = "bearer"
+    API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class ModelGatewayPresetRegionLabel(_StrEnum):
@@ -1541,13 +1731,19 @@ class ModelGatewayPresetUpstreamProvider(_StrEnum):
     OPENAI = "openai"
     GEMINI = "gemini"
     OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
+    VERTEX = "vertex"
+    AZURE = "azure"
+    MAGPIE_PLUGIN = "magpie_plugin"
 
 
 class ModelGatewayProviderAuthHeader(_StrEnum):
     VALUE_0 = ""
     X_API_KEY = "x-api-key"
     BEARER = "bearer"
+    API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class ModelGatewayProviderBaseApi(_StrEnum):
@@ -1555,6 +1751,7 @@ class ModelGatewayProviderBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ModelGatewayProviderCapabilitiesPluginKey(_StrEnum):
@@ -1597,12 +1794,24 @@ class ModelGatewayProviderModelSync(_StrEnum):
     ON = "on"
 
 
+class ModelGatewayProviderPluginAuthMethodType(_StrEnum):
+    API = "api"
+    OAUTH = "oauth"
+
+
 class ModelGatewayProviderPluginKey(_StrEnum):
     OPENGENT = "opengent"
     CLIPROXYAPI = "cliproxyapi"
     NEW_API = "new-api"
     SUB2API = "sub2api"
     LITELLM = "litellm"
+
+
+class ModelGatewayProviderPluginStatus(_StrEnum):
+    INSTALLED = "installed"
+    READY = "ready"
+    DISABLED = "disabled"
+    ERROR = "error"
 
 
 class ModelGatewayProviderProviderKind(_StrEnum):
@@ -1626,6 +1835,10 @@ class ModelGatewayProviderUpstreamProvider(_StrEnum):
     OPENAI = "openai"
     GEMINI = "gemini"
     OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
+    VERTEX = "vertex"
+    AZURE = "azure"
+    MAGPIE_PLUGIN = "magpie_plugin"
 
 
 class ModelGatewayRateMultiplierKind(_StrEnum):
@@ -1726,6 +1939,32 @@ class ModelGatewayTenantPluginUnavailableReason(_StrEnum):
     DIGEST_MISMATCH = "digest_mismatch"
 
 
+class ModelGatewayUpstreamConfigAwsApiMode(_StrEnum):
+    VALUE_0 = ""
+    INVOKE_MODEL = "invoke_model"
+    CONVERSE = "converse"
+    MANTLE = "mantle"
+
+
+class ModelGatewayUpstreamConfigAwsAuthMode(_StrEnum):
+    VALUE_0 = ""
+    SIGV4 = "sigv4"
+    BEARER = "bearer"
+
+
+class ModelGatewayUpstreamConfigGcpAuthMode(_StrEnum):
+    VALUE_0 = ""
+    SERVICE_ACCOUNT = "service_account"
+    API_KEY = "api_key"
+
+
+class ModelGatewayUpstreamConfigGcpPublisher(_StrEnum):
+    VALUE_0 = ""
+    ANTHROPIC = "anthropic"
+    GOOGLE = "google"
+    OPENAI = "openai"
+
+
 class ModelGatewayUpstreamModelListErrorClass(_StrEnum):
     AUTH = "auth"
     RATE_LIMITED = "rate_limited"
@@ -1753,6 +1992,7 @@ class ModelKeyModelProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     RESPONSES = "responses"
     CHAT = "chat"
+    GEMINI = "gemini"
 
 
 class ModelPriceCurrency(_StrEnum):
@@ -1816,6 +2056,7 @@ class ModelRouteCooldownProtocol(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ModelRouteCooldownReason(_StrEnum):
@@ -1835,6 +2076,7 @@ class ModelRouteDecisionModelProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelRouteGroupGlobalHealthItemManagedMode(_StrEnum):
@@ -1885,6 +2127,7 @@ class ModelRouteMemberHealthProtocol(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ModelRouteMemberHealthProviderKind(_StrEnum):
@@ -1911,6 +2154,7 @@ class ModelRouteMemberInputProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelRouteMemberInputReasoningEffort(_StrEnum):
@@ -1926,6 +2170,7 @@ class ModelRouteMemberProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelRouteMemberReasoningEffort(_StrEnum):
@@ -2155,6 +2400,7 @@ class ProtocolProbeResultProtocol(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ProviderCategory(_StrEnum):
@@ -2231,6 +2477,7 @@ class ResetModelRouteGroupCooldownRequestProtocol(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class RoleMappingRole(_StrEnum):
@@ -2549,6 +2796,27 @@ class SkillMode(_StrEnum):
     DISABLED = "disabled"
 
 
+class SkillScanFindingCategory(_StrEnum):
+    SECRET = "secret"
+    PROMPT_INJECTION = "prompt_injection"
+    EXECUTION = "execution"
+    BINARY = "binary"
+
+
+class SkillScanFindingSeverity(_StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class SkillScanStatus(_StrEnum):
+    PENDING = "pending"
+    CLEAN = "clean"
+    WARN = "warn"
+    HIGH = "high"
+
+
 class SkillScope(_StrEnum):
     TENANT = "tenant"
     PROJECT = "project"
@@ -2580,9 +2848,39 @@ class SnapshotType(_StrEnum):
     SCHEDULED = "scheduled"
 
 
+class StartProviderPluginOAuthResponseMethod(_StrEnum):
+    CODE = "code"
+    AUTO = "auto"
+
+
 class StreamEventsScope(_StrEnum):
     MINE = "mine"
     TENANT = "tenant"
+
+
+class SubagentEffort(_StrEnum):
+    VALUE_0 = ""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
+class SubagentMode(_StrEnum):
+    DEFAULT = "default"
+    OPTIONAL = "optional"
+    DISABLED = "disabled"
+
+
+class SubagentScope(_StrEnum):
+    TENANT = "tenant"
+    PROJECT = "project"
+
+
+class SubagentStatus(_StrEnum):
+    ACTIVE = "active"
+    DISABLED = "disabled"
 
 
 class SystemComponentStatus(_StrEnum):
@@ -2783,6 +3081,10 @@ class TenantMembershipStatus(_StrEnum):
     DELETING = "deleting"
 
 
+class TenantOtlpExporterProtocol(_StrEnum):
+    HTTPJSON = "http/json"
+
+
 class TenantSecurityPolicyBreakGlassApproval(_StrEnum):
     NOTIFY = "notify"
     OWNER_APPROVAL = "owner_approval"
@@ -2802,6 +3104,11 @@ class TenantSecurityPolicyIdeExtensionMarketplace(_StrEnum):
 class TenantSecurityPolicyIdeTerminalEnv(_StrEnum):
     PROXY_ONLY = "proxy_only"
     INHERIT_T3 = "inherit_t3"
+
+
+class TenantSecurityPolicyMcpStdioScanHighAction(_StrEnum):
+    WARN = "warn"
+    BLOCK = "block"
 
 
 class TenantSecurityPolicyMinSandboxLevel(_StrEnum):
@@ -2836,6 +3143,11 @@ class TenantSecurityPolicySandboxUpgradeApply(_StrEnum):
     AUTO_REBUILD = "auto_rebuild"
 
 
+class TenantSecurityPolicySkillScanHighAction(_StrEnum):
+    WARN = "warn"
+    BLOCK = "block"
+
+
 class TenantStatus(_StrEnum):
     ACTIVE = "active"
     SUSPENDED = "suspended"
@@ -2861,6 +3173,11 @@ class UpdateGatewayMcpServerRequestStatus(_StrEnum):
     ACTIVE = "active"
     DISABLED = "disabled"
     BLOCKED = "blocked"
+
+
+class UpdateInstructionRequestStatus(_StrEnum):
+    ACTIVE = "active"
+    DISABLED = "disabled"
 
 
 class UpdateMcpServerConfigRequestDeliveryMode(_StrEnum):
@@ -2904,6 +3221,7 @@ class UpdateModelCatalogEntryRequestProtocolsItem(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class UpdateModelGatewayAccountRequestStatus(_StrEnum):
@@ -2915,7 +3233,9 @@ class UpdateModelGatewayProviderRequestAuthHeader(_StrEnum):
     VALUE_0 = ""
     X_API_KEY = "x-api-key"
     BEARER = "bearer"
+    API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class UpdateModelGatewayProviderRequestBaseApi(_StrEnum):
@@ -2923,6 +3243,7 @@ class UpdateModelGatewayProviderRequestBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class UpdateModelGatewayProviderRequestConversion(_StrEnum):
@@ -3030,6 +3351,20 @@ class UpdateSkillRequestStatus(_StrEnum):
     BLOCKED = "blocked"
 
 
+class UpdateSubagentRequestEffort(_StrEnum):
+    VALUE_0 = ""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
+class UpdateSubagentRequestStatus(_StrEnum):
+    ACTIVE = "active"
+    DISABLED = "disabled"
+
+
 class UpdateTargetRequestMinSandboxLevel(_StrEnum):
     STANDARD = "standard"
     GVISOR = "gvisor"
@@ -3063,6 +3398,7 @@ class UpdateTenantProviderRequestRouteProtocolOverride(_StrEnum):
     ANTHROPIC = "anthropic"
     RESPONSES = "responses"
     CHAT = "chat"
+    GEMINI = "gemini"
 
 
 class UsageReportGroupBy(_StrEnum):
@@ -3114,6 +3450,20 @@ class AcceptInvitationResponse(_ExtraModel[Any]):
 class AddProjectMemberRequest(_ExtraModel[Any]):
     user_id: str
     role: AddProjectMemberRequestRole
+
+
+@define
+class AddProviderPluginAPIKeyRequest(_ExtraModel[Any]):
+    provider_id: str
+    method_index: Unset | int = UNSET
+    inputs: Unset | AddProviderPluginAPIKeyRequestInputs = UNSET
+    api_key: Unset | str = UNSET
+    account_label: Unset | str = UNSET
+
+
+@define
+class AddProviderPluginAPIKeyRequestInputs(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -3241,6 +3591,67 @@ class AgentVersion(_ExtraModel[Any]):
     channel: Unset | AgentVersionChannel = UNSET
     released_at: Unset | datetime.datetime = UNSET
     artifacts: Unset | list[AgentArtifact] = UNSET
+
+
+@define
+class AlertChannel(_ExtraModel[Any]):
+    id: str
+    name: str
+    channel_type: AlertChannelType
+    enabled: bool
+    events: list[AlertEventType]
+    has_secret: bool
+    header_names: list[str]
+    recipients: list[str]
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    url_host: Unset | str = UNSET
+
+
+@define
+class AlertChannelConfigInput(_ExtraModel[Any]):
+    url: Unset | str = UNSET
+    secret: Unset | str = UNSET
+    clear_secret: Unset | bool = UNSET
+    headers: Unset | AlertChannelConfigInputHeaders = UNSET
+    recipients: Unset | list[str] = UNSET
+
+
+@define
+class AlertChannelConfigInputHeaders(_ExtraModel[str]):
+    pass
+
+
+@define
+class AlertChannelList(_ExtraModel[Any]):
+    items: list[AlertChannel]
+
+
+@define
+class AlertChannelTestResult(_ExtraModel[Any]):
+    ok: bool
+    latency_ms: int
+    status_code: Unset | int = UNSET
+    error_class: Unset | str = UNSET
+
+
+@define
+class AlertDelivery(_ExtraModel[Any]):
+    id: str
+    channel_id: str
+    event_type: str
+    status: AlertDeliveryStatus
+    status_code: int
+    attempt_count: int
+    created_at: datetime.datetime
+    error_class: Unset | str = UNSET
+    delivered_at: Unset | datetime.datetime = UNSET
+
+
+@define
+class AlertDeliveryList(_ExtraModel[Any]):
+    items: list[AlertDelivery]
 
 
 @define
@@ -3577,6 +3988,15 @@ class CreateAgentVersionRequest(_ExtraModel[Any]):
 
 
 @define
+class CreateAlertChannelRequest(_ExtraModel[Any]):
+    name: str
+    channel_type: AlertChannelType
+    config: AlertChannelConfigInput
+    enabled: Unset | bool = True
+    events: Unset | list[AlertEventType] = UNSET
+
+
+@define
 class CreateApiTokenRequest(_ExtraModel[Any]):
     name: str
     scopes: list[CreateApiTokenRequestScopesItem]
@@ -3626,6 +4046,7 @@ class CreateGatewayMcpServerRequest(_ExtraModel[Any]):
     remote: McpRemote
     project_id: Unset | str = UNSET
     description: Unset | str = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     mode: Unset | CapabilityMode = UNSET
 
@@ -3652,6 +4073,17 @@ class CreateInstanceShareRequest(_ExtraModel[Any]):
 
 
 @define
+class CreateInstructionRequest(_ExtraModel[Any]):
+    scope: CreateInstructionRequestScope
+    name: str
+    content: str
+    project_id: Unset | str = UNSET
+    description: Unset | str = UNSET
+    applicable_agents: Unset | list[AgentKind] = UNSET
+    mode: Unset | CreateInstructionRequestMode = UNSET
+
+
+@define
 class CreateMcpConnectionRequest(_ExtraModel[Any]):
     access: Unset | CreateMcpConnectionRequestAccess = UNSET
     label: Unset | str = UNSET
@@ -3666,6 +4098,7 @@ class CreateMcpServerRequest(_ExtraModel[Any]):
     description: Unset | str = UNSET
     stdio: Unset | McpStdio = UNSET
     remote: Unset | McpRemote = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     mode: Unset | CapabilityMode = UNSET
     delivery_mode: Unset | CreateMcpServerRequestDeliveryMode = UNSET
@@ -3710,10 +4143,12 @@ class CreateModelGatewayProviderRequest(_ExtraModel[Any]):
     conversion: Unset | CreateModelGatewayProviderRequestConversion = UNSET
     upstream_provider: Unset | CreateModelGatewayProviderRequestUpstreamProvider = UNSET
     upstream_base_url: Unset | str = UNSET
+    upstream_config: Unset | ModelGatewayUpstreamConfig = UNSET
     base_api: Unset | CreateModelGatewayProviderRequestBaseApi = UNSET
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | CreateModelGatewayProviderRequestAuthHeader = UNSET
     fetch_models: Unset | bool = UNSET
@@ -3811,6 +4246,12 @@ class CreateProviderEnableRequest(_ExtraModel[Any]):
 
 
 @define
+class CreateProviderFromMagpiePluginRequest(_ExtraModel[Any]):
+    name: Unset | str = UNSET
+    allowed_project_ids: Unset | list[str] = UNSET
+
+
+@define
 class CreateRuntimeCliOverrideRequest(_ExtraModel[Any]):
     driver: CreateRuntimeCliOverrideRequestDriver
     version: str
@@ -3886,6 +4327,20 @@ class CreateSkillRequest(_ExtraModel[Any]):
 
 
 @define
+class CreateSubagentRequest(_ExtraModel[Any]):
+    scope: CreateSubagentRequestScope
+    name: str
+    prompt: str
+    project_id: Unset | str = UNSET
+    description: Unset | str = UNSET
+    model: Unset | str = UNSET
+    effort: Unset | CreateSubagentRequestEffort = UNSET
+    tools: Unset | list[str] = UNSET
+    applicable_agents: Unset | list[AgentKind] = UNSET
+    mode: Unset | CreateSubagentRequestMode = UNSET
+
+
+@define
 class CreateTargetRequest(_ExtraModel[Any]):
     _wire_names: ClassVar[dict[str, str]] = {"type_": "type"}
     name: str
@@ -3907,6 +4362,22 @@ class CreateTargetRequestLabels(_ExtraModel[str]):
 @define
 class CreateTenantDomainBody(_ExtraModel[Any]):
     domain: str
+
+
+@define
+class CreateTenantOtlpExporterRequest(_ExtraModel[Any]):
+    name: str
+    endpoint: str
+    enabled: Unset | bool = True
+    headers: Unset | CreateTenantOtlpExporterRequestHeaders = UNSET
+    export_traces: Unset | bool = True
+    export_metrics: Unset | bool = True
+    include_bodies: Unset | bool = False
+
+
+@define
+class CreateTenantOtlpExporterRequestHeaders(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -4241,11 +4712,14 @@ class DesktopReleaseList(_ExtraModel[Any]):
 @define
 class DetectModelGatewayProtocolsRequest(_ExtraModel[Any]):
     provider_id: Unset | str = UNSET
+    upstream_provider: Unset | DetectModelGatewayProtocolsRequestUpstreamProvider = UNSET
+    upstream_config: Unset | ModelGatewayUpstreamConfig = UNSET
     base_url: Unset | str = UNSET
     base_api: Unset | DetectModelGatewayProtocolsRequestBaseApi = UNSET
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     api_key: Unset | str = UNSET
     auth_header: Unset | DetectModelGatewayProtocolsRequestAuthHeader = UNSET
@@ -4464,6 +4938,7 @@ class EvaluateModelGatewayPoliciesRequest(_ExtraModel[Any]):
     has_tools: Unset | bool = UNSET
     has_images: Unset | bool = UNSET
     message_chars: Unset | int = UNSET
+    prompt_text: Unset | str = UNSET
 
 
 @define
@@ -4478,6 +4953,7 @@ class EvaluateModelGatewayPoliciesResponse(_ExtraModel[Any]):
     cap_max_tokens: Unset | int = UNSET
     set_reasoning_effort: Unset | ModelGatewayPolicyEffort = UNSET
     prefer_provider_ids: Unset | list[str] = UNSET
+    inject_system_prompt: Unset | ModelGatewayPolicySystemPrompt = UNSET
 
 
 @define
@@ -4489,14 +4965,25 @@ class FetchAgentArtifactsRequest(_ExtraModel[Any]):
 @define
 class FetchModelGatewayUpstreamModelsRequest(_ExtraModel[Any]):
     provider_id: Unset | str = UNSET
+    upstream_provider: Unset | FetchModelGatewayUpstreamModelsRequestUpstreamProvider = UNSET
+    upstream_config: Unset | ModelGatewayUpstreamConfig = UNSET
     base_url: Unset | str = UNSET
     base_api: Unset | FetchModelGatewayUpstreamModelsRequestBaseApi = UNSET
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     api_key: Unset | str = UNSET
     auth_header: Unset | FetchModelGatewayUpstreamModelsRequestAuthHeader = UNSET
+
+
+@define
+class FinishProviderPluginOAuthRequest(_ExtraModel[Any]):
+    provider_id: str
+    session_id: str
+    code: Unset | str = UNSET
+    account_label: Unset | str = UNSET
 
 
 @define
@@ -4649,6 +5136,17 @@ class InstallCapabilityMarketplaceResponse(_ExtraModel[Any]):
 
 
 @define
+class InstallModelGatewayProviderPluginRequest(_ExtraModel[Any]):
+    spec: str
+    plugin_options: Unset | InstallModelGatewayProviderPluginRequestPluginOptions = UNSET
+
+
+@define
+class InstallModelGatewayProviderPluginRequestPluginOptions(_ExtraModel[bool]):
+    pass
+
+
+@define
 class Instance(_ExtraModel[Any]):
     id: str
     project_id: str
@@ -4691,6 +5189,8 @@ class Instance(_ExtraModel[Any]):
     wake_estimate_seconds: Unset | int = UNSET
     archive_expires_at: Unset | datetime.datetime = UNSET
     capability_restart_required_at: Unset | datetime.datetime = UNSET
+    capability_sync_revision: Unset | int = UNSET
+    mcp_gateway_unsupported_servers: Unset | list[str] = UNSET
 
 
 @define
@@ -4903,6 +5403,28 @@ class InstanceStats(_ExtraModel[Any]):
 @define
 class InstanceStatsByState(_ExtraModel[int]):
     pass
+
+
+@define
+class Instruction(_ExtraModel[Any]):
+    id: str
+    scope: InstructionScope
+    name: str
+    description: str
+    content: str
+    applicable_agents: list[AgentKind]
+    status: InstructionStatus
+    mode: InstructionMode
+    version: int
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    project_id: Unset | str = UNSET
+
+
+@define
+class InstructionList(_ExtraModel[Any]):
+    items: list[Instruction]
 
 
 @define
@@ -5207,6 +5729,8 @@ class LlmFailoverUsage(_ExtraModel[Any]):
     output_tokens: Unset | int = UNSET
     cache_read_tokens: Unset | int = UNSET
     cache_write_tokens: Unset | int = UNSET
+    cache_write_1h_tokens: Unset | int = UNSET
+    reasoning_tokens: Unset | int = UNSET
     web_search_requests: Unset | int = UNSET
     cost_usd: Unset | str = UNSET
 
@@ -5235,12 +5759,43 @@ class LlmRequestAttempt(_ExtraModel[Any]):
     finished_at: Unset | datetime.datetime = UNSET
     backend_trace_id: Unset | str = UNSET
     content_route_source: Unset | LlmRequestAttemptContentRouteSource = UNSET
+    content_route_rule_id: Unset | str = UNSET
+    content_route_confidence: Unset | LlmRequestAttemptContentRouteConfidence = UNSET
+    input_tokens: Unset | int = UNSET
+    output_tokens: Unset | int = UNSET
+    cache_read_tokens: Unset | int = UNSET
+    cache_write_tokens: Unset | int = UNSET
+    cache_write_1h_tokens: Unset | int = UNSET
+    reasoning_tokens: Unset | int = UNSET
+    web_search_requests: Unset | int = UNSET
+    cost_usd: Unset | str = UNSET
 
 
 @define
 class LlmRequestAttemptsResponse(_ExtraModel[Any]):
     request_id: str
     items: list[LlmRequestAttempt]
+
+
+@define
+class LlmRequestPayload(_ExtraModel[Any]):
+    request_id: str
+    request_truncated: bool
+    response_truncated: bool
+    pii_records: list[LlmRequestPiiRecord]
+    created_at: datetime.datetime
+    expires_at: datetime.datetime
+    request_body_preview: Unset | str = UNSET
+    response_body_preview: Unset | str = UNSET
+    upstream_error_detail: Unset | str = UNSET
+
+
+@define
+class LlmRequestPiiRecord(_ExtraModel[Any]):
+    category: str
+    placeholder: str
+    masked_original: str
+    count: int
 
 
 @define
@@ -5252,6 +5807,13 @@ class LlmUsageCost(_ExtraModel[Any]):
 @define
 class LlmUsageDay(_ExtraModel[Any]):
     date: datetime.date
+    metrics: LlmUsageMetrics
+    cost: Unset | LlmUsageCost = UNSET
+
+
+@define
+class LlmUsageHour(_ExtraModel[Any]):
+    hour: datetime.datetime
     metrics: LlmUsageMetrics
     cost: Unset | LlmUsageCost = UNSET
 
@@ -5269,6 +5831,8 @@ class LlmUsageMetrics(_ExtraModel[Any]):
     cache_read_tokens: int
     cache_write_tokens: int
     avg_latency_ms: float
+    cache_write_1h_tokens: Unset | int = UNSET
+    reasoning_tokens: Unset | int = UNSET
     web_search_requests: Unset | int = UNSET
 
 
@@ -5282,6 +5846,7 @@ class LlmUsageOverview(_ExtraModel[Any]):
     totals: LlmUsageMetrics
     daily: list[LlmUsageDay]
     total_cost: Unset | LlmUsageCost = UNSET
+    hourly: Unset | list[LlmUsageHour] = UNSET
 
 
 @define
@@ -5329,6 +5894,22 @@ class LlmUsageRequest(_ExtraModel[Any]):
     input_tokens: Unset | int = UNSET
     output_tokens: Unset | int = UNSET
     cache_read_tokens: Unset | int = UNSET
+    cache_write_tokens: Unset | int = UNSET
+    cache_write_1h_tokens: Unset | int = UNSET
+    reasoning_tokens: Unset | int = UNSET
+    stop_reason: Unset | str = UNSET
+    stream: Unset | bool = UNSET
+    provider_id: Unset | str = UNSET
+    provider_label: Unset | str = UNSET
+    route_group_id: Unset | str = UNSET
+    route_group_label: Unset | str = UNSET
+    virtual_key_id: Unset | str = UNSET
+    bytes_in: Unset | int = UNSET
+    bytes_out: Unset | int = UNSET
+    session_hash: Unset | str = UNSET
+    system_bytes: Unset | int = UNSET
+    tools_bytes: Unset | int = UNSET
+    messages_bytes: Unset | int = UNSET
     web_search_requests: Unset | int = UNSET
     cost_usd: Unset | str = UNSET
     tokens_per_second: Unset | float = UNSET
@@ -5363,6 +5944,14 @@ class MaintenanceWindow(_ExtraModel[Any]):
 
 
 @define
+class McpBuiltinWebSearch(_ExtraModel[Any]):
+    provider: McpBuiltinWebSearchProvider
+    secret_id: Unset | str = UNSET
+    base_url: Unset | str = UNSET
+    max_results: Unset | int = 5
+
+
+@define
 class McpConnection(_ExtraModel[Any]):
     mcp_url: str
     exchange_url: str
@@ -5370,6 +5959,30 @@ class McpConnection(_ExtraModel[Any]):
     expires_at: datetime.datetime
     access: str
     label: str
+
+
+@define
+class McpOAuthAuthorizeResponse(_ExtraModel[Any]):
+    authorization_url: str
+    expires_at: datetime.datetime
+
+
+@define
+class McpOAuthDiscoveryResult(_ExtraModel[Any]):
+    issuer_url: Unset | str = UNSET
+    authorization_url: Unset | str = UNSET
+    token_url: Unset | str = UNSET
+    scopes: Unset | list[str] = UNSET
+
+
+@define
+class McpOAuthTokenStatus(_ExtraModel[Any]):
+    connected: bool
+    token_scope: McpOAuthTokenStatusTokenScope
+    has_refresh_token: bool
+    scope: Unset | str = UNSET
+    expires_at: Unset | datetime.datetime = UNSET
+    updated_at: Unset | datetime.datetime = UNSET
 
 
 @define
@@ -5402,6 +6015,19 @@ class McpRemote(_ExtraModel[Any]):
     url: str
     transport: McpRemoteTransport
     headers: Unset | list[SecretValueRef] = UNSET
+    builtin_web_search: Unset | McpBuiltinWebSearch = UNSET
+    oauth: Unset | McpRemoteOAuth = UNSET
+
+
+@define
+class McpRemoteOAuth(_ExtraModel[Any]):
+    authorization_url: str
+    token_url: str
+    client_id: str
+    issuer_url: Unset | str = UNSET
+    client_secret_id: Unset | str = UNSET
+    scopes: Unset | list[str] = UNSET
+    token_scope: Unset | McpRemoteOAuthTokenScope = McpRemoteOAuthTokenScope.SHARED
 
 
 @define
@@ -5421,8 +6047,11 @@ class McpServer(_ExtraModel[Any]):
     project_id: Unset | str = UNSET
     stdio: Unset | McpStdio = UNSET
     remote: Unset | McpRemote = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     uncovered_domains: Unset | list[str] = UNSET
     delivery_mode: Unset | McpServerDeliveryMode = UNSET
+    scan_status: Unset | SkillScanStatus = UNSET
+    scan_report: Unset | SkillScanReport = UNSET
 
 
 @define
@@ -5438,6 +6067,14 @@ class McpServerTestResult(_ExtraModel[Any]):
     checked_at: datetime.datetime
     error_class: Unset | McpServerTestResultErrorClass = UNSET
     status_code: Unset | int = UNSET
+    tools: Unset | list[McpServerTool] = UNSET
+    tools_truncated: Unset | bool = UNSET
+
+
+@define
+class McpServerTool(_ExtraModel[Any]):
+    name: str
+    description: Unset | str = UNSET
 
 
 @define
@@ -5660,6 +6297,11 @@ class ModelGatewayCatalogMetadataResponse(_ExtraModel[Any]):
     model_id: Unset | str = UNSET
     display_name: Unset | str = UNSET
     context_tokens: Unset | int = UNSET
+    output_tokens: Unset | int = UNSET
+    reasoning: Unset | bool = UNSET
+    tool_call: Unset | bool = UNSET
+    vision: Unset | bool = UNSET
+    family: Unset | str = UNSET
     price: Unset | ModelPrice = UNSET
 
 
@@ -5669,6 +6311,20 @@ class ModelGatewayConnectionTestResult(_ExtraModel[Any]):
     latency_ms: int
     checked_at: datetime.datetime
     error_class: Unset | ModelGatewayConnectionTestResultErrorClass = UNSET
+
+
+@define
+class ModelGatewayD129Gates(_ExtraModel[Any]):
+    allow_body_capture: bool
+    allow_pii_audit_records: bool
+    allow_upstream_error_echo: bool
+    allow_policy_system_prompt: bool
+    allow_policy_regex: bool
+    allow_provider_plugins: bool
+    body_capture_max_bytes: int
+    body_capture_retention_days: int
+    allow_otlp_body_export: Unset | bool = UNSET
+    provider_plugin_allowed_specs: Unset | list[str] = UNSET
 
 
 @define
@@ -5758,6 +6414,7 @@ class ModelGatewayModelSync(_ExtraModel[Any]):
     result: Unset | ModelGatewaySyncResult = UNSET
     models_checked_at: Unset | datetime.datetime = UNSET
     disabled_entries: Unset | list[ModelGatewaySyncDisabledEntry] = UNSET
+    reappeared_entries: Unset | list[ModelGatewaySyncDisabledEntry] = UNSET
     auto_disable_skipped: Unset | ModelGatewayModelSyncAutoDisableSkipped = UNSET
 
 
@@ -5915,6 +6572,7 @@ class ModelGatewayPolicyActions(_ExtraModel[Any]):
     set_reasoning_effort: Unset | ModelGatewayPolicyEffort = UNSET
     prefer_provider_ids: Unset | list[str] = UNSET
     require_pii_redaction: Unset | bool = UNSET
+    inject_system_prompt: Unset | ModelGatewayPolicySystemPrompt = UNSET
 
 
 @define
@@ -5931,6 +6589,7 @@ class ModelGatewayPolicyConditions(_ExtraModel[Any]):
     has_images: Unset | bool = UNSET
     min_message_chars: Unset | int = UNSET
     max_message_chars: Unset | int = UNSET
+    prompt_regexes: Unset | list[str] = UNSET
 
 
 @define
@@ -5949,6 +6608,12 @@ class ModelGatewayPolicyMatch(_ExtraModel[Any]):
 
 
 @define
+class ModelGatewayPolicySystemPrompt(_ExtraModel[Any]):
+    mode: ModelGatewayPolicySystemPromptMode
+    content: str
+
+
+@define
 class ModelGatewayPolicyTimeWindowUTC(_ExtraModel[Any]):
     start_hour: int
     end_hour: int
@@ -5963,9 +6628,11 @@ class ModelGatewayPreset(_ExtraModel[Any]):
     base_api: ModelGatewayPresetBaseApi
     fetch_models: bool
     short_name: Unset | str = UNSET
+    upstream_config: Unset | ModelGatewayUpstreamConfig = UNSET
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | ModelGatewayPresetAuthHeader = UNSET
     note: Unset | str = UNSET
@@ -5989,6 +6656,7 @@ class ModelGatewayPresetRegion(_ExtraModel[Any]):
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | ModelGatewayPresetRegionAuthHeader = UNSET
     website_url: Unset | str = UNSET
@@ -6023,10 +6691,12 @@ class ModelGatewayProvider(_ExtraModel[Any]):
     auto_disable_missing: bool = False
     disable_on_empty_list: bool = False
     notify_email: bool = False
+    upstream_config: Unset | ModelGatewayUpstreamConfig = UNSET
     base_api: Unset | ModelGatewayProviderBaseApi = UNSET
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | ModelGatewayProviderAuthHeader = UNSET
     fetch_models: Unset | bool = True
@@ -6077,6 +6747,155 @@ class ModelGatewayProviderDeletionManagedKeys(_ExtraModel[Any]):
 class ModelGatewayProviderList(_ExtraModel[Any]):
     items: list[ModelGatewayProvider]
     next_page_token: Unset | str = UNSET
+
+
+@define
+class ModelGatewayProviderPlugin(_ExtraModel[Any]):
+    id: str
+    tenant_id: str
+    spec: str
+    package_name: str
+    resolved_version: str
+    package_digest: str
+    provider_id: str
+    display_name: str
+    website: str
+    default_npm: str
+    default_api_url: str
+    status: ModelGatewayProviderPluginStatus
+    last_error: str
+    auth_methods: list[ModelGatewayProviderPluginAuthMethod]
+    plugin_options_schema: list[ModelGatewayProviderPluginOptionSchema]
+    plugin_options: ModelGatewayProviderPluginPluginOptions
+    discovered_models: list[ModelGatewayProviderPluginModel]
+    capabilities: ModelGatewayProviderPluginCapabilities
+    installed_at: datetime.datetime
+    updated_at: datetime.datetime
+    synced_at: Unset | datetime.datetime | None = UNSET
+
+
+@define
+class ModelGatewayProviderPluginAuthMethod(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"type_": "type"}
+    type_: ModelGatewayProviderPluginAuthMethodType
+    label: str
+    labels: Unset | ModelGatewayProviderPluginAuthMethodLabels = UNSET
+    placeholder: Unset | str = UNSET
+    keyless: Unset | bool = UNSET
+    key_asked: Unset | bool = UNSET
+    prompts: Unset | list[ModelGatewayProviderPluginAuthPrompt] = UNSET
+
+
+@define
+class ModelGatewayProviderPluginAuthMethodLabels(_ExtraModel[str]):
+    pass
+
+
+@define
+class ModelGatewayProviderPluginAuthPrompt(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"type_": "type"}
+    type_: str
+    key: str
+    message: str
+    placeholder: Unset | str = UNSET
+    options: Unset | list[str] = UNSET
+
+
+@define
+class ModelGatewayProviderPluginCapabilities(_ExtraModel[Any]):
+    usage: Unset | bool = UNSET
+    checkin: Unset | bool = UNSET
+    renews: Unset | bool = UNSET
+    rotating: Unset | bool = UNSET
+    searches: Unset | bool = UNSET
+    passthrough: Unset | bool = UNSET
+    max_concurrency: Unset | int = UNSET
+    max_accounts: Unset | int = UNSET
+
+
+@define
+class ModelGatewayProviderPluginCatalog(_ExtraModel[Any]):
+    items: list[ModelGatewayProviderPluginCatalogEntry]
+    remote_loaded: bool
+    d129_platform_enabled: bool
+    d129_tenant_enabled: bool
+    d129_effective: bool
+
+
+@define
+class ModelGatewayProviderPluginCatalogEntry(_ExtraModel[Any]):
+    spec: str
+    package: str
+    repo: str
+    name: str
+    description: str
+    installed: bool
+    allowed: bool
+    provider_id: Unset | str = UNSET
+    stars: Unset | int = UNSET
+    version: Unset | str = UNSET
+    website: Unset | str = UNSET
+    plugin_id: Unset | str = UNSET
+
+
+@define
+class ModelGatewayProviderPluginList(_ExtraModel[Any]):
+    items: list[ModelGatewayProviderPlugin]
+    d129_platform_enabled: bool
+    d129_tenant_enabled: bool
+    d129_effective: bool
+
+
+@define
+class ModelGatewayProviderPluginModel(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"input_": "input"}
+    id: str
+    name: Unset | str = UNSET
+    npm: Unset | str = UNSET
+    url: Unset | str = UNSET
+    api_id: Unset | str = UNSET
+    context: Unset | int = UNSET
+    input_: Unset | int = UNSET
+    output: Unset | int = UNSET
+    reasoning: Unset | bool = UNSET
+    image: Unset | bool = UNSET
+    free: Unset | bool = UNSET
+    variants: Unset | list[str] = UNSET
+    protocols: Unset | list[str] = UNSET
+
+
+@define
+class ModelGatewayProviderPluginOptionSchema(_ExtraModel[Any]):
+    key: str
+    label: str
+    description: Unset | str = UNSET
+    default: Unset | bool = UNSET
+    confirm: Unset | str = UNSET
+    labels: Unset | ModelGatewayProviderPluginOptionSchemaLabels = UNSET
+    descriptions: Unset | ModelGatewayProviderPluginOptionSchemaDescriptions = UNSET
+    confirms: Unset | ModelGatewayProviderPluginOptionSchemaConfirms = UNSET
+    filters_models: Unset | bool = UNSET
+    placement: Unset | str = UNSET
+
+
+@define
+class ModelGatewayProviderPluginOptionSchemaConfirms(_ExtraModel[str]):
+    pass
+
+
+@define
+class ModelGatewayProviderPluginOptionSchemaDescriptions(_ExtraModel[str]):
+    pass
+
+
+@define
+class ModelGatewayProviderPluginOptionSchemaLabels(_ExtraModel[str]):
+    pass
+
+
+@define
+class ModelGatewayProviderPluginPluginOptions(_ExtraModel[bool]):
+    pass
 
 
 @define
@@ -6183,6 +7002,16 @@ class ModelGatewaySettings(_ExtraModel[Any]):
     personal_tokens_manage_model_keys: bool
     audit_virtual_key_requests: bool
     effort_rounding: ModelGatewaySettingsEffortRounding
+    allow_body_capture: Unset | bool = UNSET
+    allow_otlp_body_export: Unset | bool = UNSET
+    allow_pii_audit_records: Unset | bool = UNSET
+    allow_upstream_error_echo: Unset | bool = UNSET
+    allow_policy_system_prompt: Unset | bool = UNSET
+    allow_policy_regex: Unset | bool = UNSET
+    allow_provider_plugins: Unset | bool = UNSET
+    provider_plugin_allowed_specs: Unset | list[str] = UNSET
+    body_capture_max_bytes: Unset | int = UNSET
+    body_capture_retention_days: Unset | int = UNSET
 
 
 @define
@@ -6191,6 +7020,16 @@ class ModelGatewaySettingsUpdate(_ExtraModel[Any]):
     personal_tokens_manage_model_keys: Unset | bool = UNSET
     audit_virtual_key_requests: Unset | bool = UNSET
     effort_rounding: Unset | ModelGatewaySettingsUpdateEffortRounding = UNSET
+    allow_body_capture: Unset | bool = UNSET
+    allow_otlp_body_export: Unset | bool = UNSET
+    allow_pii_audit_records: Unset | bool = UNSET
+    allow_upstream_error_echo: Unset | bool = UNSET
+    allow_policy_system_prompt: Unset | bool = UNSET
+    allow_policy_regex: Unset | bool = UNSET
+    allow_provider_plugins: Unset | bool = UNSET
+    provider_plugin_allowed_specs: Unset | list[str] = UNSET
+    body_capture_max_bytes: Unset | int = UNSET
+    body_capture_retention_days: Unset | int = UNSET
 
 
 @define
@@ -6222,6 +7061,29 @@ class ModelGatewayTenantPlugin(_ExtraModel[Any]):
 @define
 class ModelGatewayTenantPluginList(_ExtraModel[Any]):
     items: list[ModelGatewayTenantPlugin]
+
+
+@define
+class ModelGatewayUpstreamConfig(_ExtraModel[Any]):
+    aws_region: Unset | str = UNSET
+    aws_auth_mode: Unset | ModelGatewayUpstreamConfigAwsAuthMode = UNSET
+    aws_api_mode: Unset | ModelGatewayUpstreamConfigAwsApiMode = UNSET
+    gcp_project_id: Unset | str = UNSET
+    gcp_location: Unset | str = UNSET
+    gcp_publisher: Unset | ModelGatewayUpstreamConfigGcpPublisher = UNSET
+    gcp_auth_mode: Unset | ModelGatewayUpstreamConfigGcpAuthMode = UNSET
+    azure_api_version: Unset | str = UNSET
+    azure_deployment: Unset | str = UNSET
+    plugin_id: Unset | str = UNSET
+    plugin_spec: Unset | str = UNSET
+    plugin_provider_id: Unset | str = UNSET
+    plugin_npm: Unset | str = UNSET
+    plugin_options: Unset | ModelGatewayUpstreamConfigPluginOptions = UNSET
+
+
+@define
+class ModelGatewayUpstreamConfigPluginOptions(_ExtraModel[bool]):
+    pass
 
 
 @define
@@ -6314,6 +7176,7 @@ class ModelKeyModel(_ExtraModel[Any]):
     protocol: ModelKeyModelProtocol
     slug: str
     name: Unset | str = UNSET
+    route_group_id: Unset | str = UNSET
 
 
 @define
@@ -6328,6 +7191,7 @@ class ModelPrice(_ExtraModel[Any]):
     currency: Unset | ModelPriceCurrency = UNSET
     cache_read_per_mtok: Unset | str = UNSET
     cache_write_per_mtok: Unset | str = UNSET
+    cache_write_1h_per_mtok: Unset | str = UNSET
 
 
 @define
@@ -6408,6 +7272,7 @@ class ModelRouteContentRouting(_ExtraModel[Any]):
 class ModelRouteContentRule(_ExtraModel[Any]):
     name: str
     target_member_index: int
+    id: Unset | str = UNSET
     has_tools: Unset | bool = UNSET
     has_images: Unset | bool = UNSET
     min_message_chars: Unset | int = UNSET
@@ -7047,6 +7912,8 @@ class ProbeSkillCandidate(_ExtraModel[Any]):
     frontmatter_error: Unset | str = UNSET
     installed_id: Unset | str = UNSET
     conflict: Unset | bool = UNSET
+    scan_status: Unset | SkillScanStatus = UNSET
+    scan_report: Unset | SkillScanReport = UNSET
 
 
 @define
@@ -8058,6 +8925,7 @@ class SimulateEffectiveOutcome(_ExtraModel[Any]):
     selected_protocol: Unset | str = UNSET
     effective_reasoning_effort: Unset | str = UNSET
     cap_max_tokens: Unset | int = UNSET
+    inject_system_prompt: Unset | ModelGatewayPolicySystemPrompt = UNSET
 
 
 @define
@@ -8074,6 +8942,7 @@ class SimulateModelGatewayRoutingRequest(_ExtraModel[Any]):
     has_images: Unset | bool = UNSET
     message_chars: Unset | int = UNSET
     matched_keywords: Unset | list[str] = UNSET
+    prompt_text: Unset | str = UNSET
 
 
 @define
@@ -8117,11 +8986,30 @@ class Skill(_ExtraModel[Any]):
     created_at: datetime.datetime
     updated_at: datetime.datetime
     project_id: Unset | str = UNSET
+    scan_status: Unset | SkillScanStatus = UNSET
+    scan_findings_count: Unset | int = UNSET
 
 
 @define
 class SkillList(_ExtraModel[Any]):
     items: list[Skill]
+
+
+@define
+class SkillScanFinding(_ExtraModel[Any]):
+    rule_id: str
+    severity: SkillScanFindingSeverity
+    category: SkillScanFindingCategory
+    path: str
+    message: str
+    line: Unset | int = UNSET
+
+
+@define
+class SkillScanReport(_ExtraModel[Any]):
+    status: SkillScanStatus
+    score: int
+    findings: list[SkillScanFinding]
 
 
 @define
@@ -8134,6 +9022,8 @@ class SkillVersion(_ExtraModel[Any]):
     git_commit: str
     created_by: str
     created_at: datetime.datetime
+    scan_status: Unset | SkillScanStatus = UNSET
+    scan_report: Unset | SkillScanReport = UNSET
 
 
 @define
@@ -8166,6 +9056,51 @@ class Snapshot(_ExtraModel[Any]):
 class SnapshotList(_ExtraModel[Any]):
     items: list[Snapshot]
     next_page_token: Unset | str = UNSET
+
+
+@define
+class StartProviderPluginOAuthRequest(_ExtraModel[Any]):
+    method_index: Unset | int = UNSET
+    inputs: Unset | StartProviderPluginOAuthRequestInputs = UNSET
+
+
+@define
+class StartProviderPluginOAuthRequestInputs(_ExtraModel[str]):
+    pass
+
+
+@define
+class StartProviderPluginOAuthResponse(_ExtraModel[Any]):
+    session_id: str
+    url: str
+    instructions: str
+    method: StartProviderPluginOAuthResponseMethod
+    device_code: Unset | str = UNSET
+
+
+@define
+class Subagent(_ExtraModel[Any]):
+    id: str
+    scope: SubagentScope
+    name: str
+    description: str
+    model: str
+    tools: list[str]
+    prompt: str
+    applicable_agents: list[AgentKind]
+    status: SubagentStatus
+    mode: SubagentMode
+    version: int
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    project_id: Unset | str = UNSET
+    effort: Unset | SubagentEffort = UNSET
+
+
+@define
+class SubagentList(_ExtraModel[Any]):
+    items: list[Subagent]
 
 
 @define
@@ -8380,6 +9315,35 @@ class TenantMembership(_ExtraModel[Any]):
 
 
 @define
+class TenantOtlpExporter(_ExtraModel[Any]):
+    id: str
+    name: str
+    endpoint: str
+    protocol: TenantOtlpExporterProtocol
+    enabled: bool
+    header_names: list[str]
+    export_traces: bool
+    export_metrics: bool
+    include_bodies: bool
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+
+
+@define
+class TenantOtlpExporterList(_ExtraModel[Any]):
+    items: list[TenantOtlpExporter]
+
+
+@define
+class TenantOtlpExporterTestResult(_ExtraModel[Any]):
+    ok: bool
+    latency_ms: int
+    status_code: Unset | int = UNSET
+    error_class: Unset | str = UNSET
+
+
+@define
 class TenantProvider(_ExtraModel[Any]):
     driver: ProviderDriverKind
     display_name: str
@@ -8448,6 +9412,15 @@ class TenantSecurityPolicy(_ExtraModel[Any]):
     allow_personal_provider_login: Unset | bool = UNSET
     personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
     allow_member_provider_requests: Unset | bool = UNSET
+    model_gateway_body_capture: Unset | bool = UNSET
+    model_gateway_pii_audit_records: Unset | bool = UNSET
+    model_gateway_upstream_error_echo: Unset | bool = UNSET
+    model_gateway_policy_system_prompt: Unset | bool = UNSET
+    model_gateway_policy_regex: Unset | bool = UNSET
+    model_gateway_provider_plugins: Unset | bool = UNSET
+    skill_scan_high_action: Unset | TenantSecurityPolicySkillScanHighAction = UNSET
+    mcp_stdio_scan_high_action: Unset | TenantSecurityPolicyMcpStdioScanHighAction = UNSET
+    platform_model_gateway_d129: Unset | ModelGatewayD129Gates = UNSET
 
 
 @define
@@ -8505,6 +9478,14 @@ class UpdateAgentRequest(_ExtraModel[Any]):
 
 
 @define
+class UpdateAlertChannelRequest(_ExtraModel[Any]):
+    name: Unset | str = UNSET
+    enabled: Unset | bool = UNSET
+    events: Unset | list[AlertEventType] = UNSET
+    config: Unset | AlertChannelConfigInput = UNSET
+
+
+@define
 class UpdateCustomImageRequest(_Model):
     _strict: ClassVar[bool] = True
     name: Unset | str = UNSET
@@ -8518,6 +9499,7 @@ class UpdateCustomImageRequest(_Model):
 class UpdateGatewayMcpServerRequest(_ExtraModel[Any]):
     remote: McpRemote
     description: Unset | str = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     expected_config_version: Unset | int = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     status: Unset | UpdateGatewayMcpServerRequestStatus = UNSET
@@ -8529,11 +9511,21 @@ class UpdateInstanceRequest(_ExtraModel[Any]):
 
 
 @define
+class UpdateInstructionRequest(_ExtraModel[Any]):
+    name: Unset | str = UNSET
+    description: Unset | str = UNSET
+    content: Unset | str = UNSET
+    applicable_agents: Unset | list[AgentKind] = UNSET
+    status: Unset | UpdateInstructionRequestStatus = UNSET
+
+
+@define
 class UpdateMcpServerConfigRequest(_ExtraModel[Any]):
     expected_config_version: int
     description: Unset | str = UNSET
     stdio: Unset | McpStdio = UNSET
     remote: Unset | McpRemote = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     status: Unset | UpdateMcpServerConfigRequestStatus = UNSET
     delivery_mode: Unset | UpdateMcpServerConfigRequestDeliveryMode = UNSET
@@ -8544,6 +9536,7 @@ class UpdateMcpServerRequest(_ExtraModel[Any]):
     description: Unset | str = UNSET
     stdio: Unset | McpStdio = UNSET
     remote: Unset | McpRemote = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     status: Unset | UpdateMcpServerRequestStatus = UNSET
     expected_config_version: Unset | int = UNSET
@@ -8595,14 +9588,27 @@ class UpdateModelGatewayPolicyRequest(_ExtraModel[Any]):
 
 
 @define
+class UpdateModelGatewayProviderPluginRequest(_ExtraModel[Any]):
+    enabled: Unset | bool = UNSET
+    plugin_options: Unset | UpdateModelGatewayProviderPluginRequestPluginOptions = UNSET
+
+
+@define
+class UpdateModelGatewayProviderPluginRequestPluginOptions(_ExtraModel[bool]):
+    pass
+
+
+@define
 class UpdateModelGatewayProviderRequest(_ExtraModel[Any]):
     conversion: Unset | UpdateModelGatewayProviderRequestConversion = UNSET
     name: Unset | str = UNSET
     upstream_base_url: Unset | str = UNSET
+    upstream_config: Unset | ModelGatewayUpstreamConfig = UNSET
     base_api: Unset | UpdateModelGatewayProviderRequestBaseApi = UNSET
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | UpdateModelGatewayProviderRequestAuthHeader = UNSET
     fetch_models: Unset | bool = UNSET
@@ -8659,6 +9665,18 @@ class UpdateModelRouteGroupRequest(_ExtraModel[Any]):
     expected_version: Unset | int = UNSET
     managed_mode: Unset | UpdateModelRouteGroupRequestManagedMode = UNSET
     publish: Unset | bool = UNSET
+
+
+@define
+class UpdateModelVirtualKeyRequest(_ExtraModel[Any]):
+    name: Unset | str = UNSET
+    instance_id: Unset | str = UNSET
+    route_group_ids: Unset | list[str] = UNSET
+    model_patterns: Unset | list[str] = UNSET
+    budget_usd_daily: Unset | float = UNSET
+    budget_usd_monthly: Unset | float = UNSET
+    budget_tokens_daily: Unset | int = UNSET
+    max_concurrency: Unset | int = UNSET
 
 
 @define
@@ -8727,6 +9745,18 @@ class UpdateSkillRequest(_ExtraModel[Any]):
 
 
 @define
+class UpdateSubagentRequest(_ExtraModel[Any]):
+    name: Unset | str = UNSET
+    description: Unset | str = UNSET
+    model: Unset | str = UNSET
+    effort: Unset | UpdateSubagentRequestEffort = UNSET
+    tools: Unset | list[str] = UNSET
+    prompt: Unset | str = UNSET
+    applicable_agents: Unset | list[AgentKind] = UNSET
+    status: Unset | UpdateSubagentRequestStatus = UNSET
+
+
+@define
 class UpdateTargetRequest(_ExtraModel[Any]):
     name: Unset | str = UNSET
     min_sandbox_level: Unset | UpdateTargetRequestMinSandboxLevel = UNSET
@@ -8764,6 +9794,22 @@ class UpdateTenantAgentRequest(_ExtraModel[Any]):
 class UpdateTenantDomainBody(_ExtraModel[Any]):
     auto_join: Unset | bool = UNSET
     require_sso: Unset | bool = UNSET
+
+
+@define
+class UpdateTenantOtlpExporterRequest(_ExtraModel[Any]):
+    name: Unset | str = UNSET
+    endpoint: Unset | str = UNSET
+    enabled: Unset | bool = UNSET
+    headers: Unset | UpdateTenantOtlpExporterRequestHeaders = UNSET
+    export_traces: Unset | bool = UNSET
+    export_metrics: Unset | bool = UNSET
+    include_bodies: Unset | bool = UNSET
+
+
+@define
+class UpdateTenantOtlpExporterRequestHeaders(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -8854,6 +9900,8 @@ __all__ = [
     "AcceptInvitationResponse",
     "AddProjectMemberRequest",
     "AddProjectMemberRequestRole",
+    "AddProviderPluginAPIKeyRequest",
+    "AddProviderPluginAPIKeyRequestInputs",
     "AgentACPSpec",
     "AgentArtifact",
     "AgentArtifactPlatform",
@@ -8879,6 +9927,16 @@ __all__ = [
     "AgentVersion",
     "AgentVersionChannel",
     "AgentVersionStatus",
+    "AlertChannel",
+    "AlertChannelConfigInput",
+    "AlertChannelConfigInputHeaders",
+    "AlertChannelList",
+    "AlertChannelTestResult",
+    "AlertChannelType",
+    "AlertDelivery",
+    "AlertDeliveryList",
+    "AlertDeliveryStatus",
+    "AlertEventType",
     "AllowCapabilityEgressRequest",
     "ApiToken",
     "ApiTokenScopesItem",
@@ -8936,6 +9994,7 @@ __all__ = [
     "CreateAgentPluginRequest",
     "CreateAgentPluginRequestAgent",
     "CreateAgentVersionRequest",
+    "CreateAlertChannelRequest",
     "CreateApiTokenRequest",
     "CreateApiTokenRequestScopesItem",
     "CreateBreakGlassGrantRequest",
@@ -8947,6 +10006,9 @@ __all__ = [
     "CreateGatewayMcpServerRequestScope",
     "CreateInstanceRequest",
     "CreateInstanceShareRequest",
+    "CreateInstructionRequest",
+    "CreateInstructionRequestMode",
+    "CreateInstructionRequestScope",
     "CreateMcpConnectionRequest",
     "CreateMcpConnectionRequestAccess",
     "CreateMcpServerRequest",
@@ -8979,6 +10041,7 @@ __all__ = [
     "CreatePoolGrantRequest",
     "CreateProjectRequest",
     "CreateProviderEnableRequest",
+    "CreateProviderFromMagpiePluginRequest",
     "CreateRuntimeCliOverrideRequest",
     "CreateRuntimeCliOverrideRequestDriver",
     "CreateRuntimeRequest",
@@ -8994,12 +10057,18 @@ __all__ = [
     "CreateServiceAccountRequestScopesItem",
     "CreateSkillRequest",
     "CreateSkillRequestScope",
+    "CreateSubagentRequest",
+    "CreateSubagentRequestEffort",
+    "CreateSubagentRequestMode",
+    "CreateSubagentRequestScope",
     "CreateTargetRequest",
     "CreateTargetRequestAccessMode",
     "CreateTargetRequestLabels",
     "CreateTargetRequestMinSandboxLevel",
     "CreateTargetRequestType",
     "CreateTenantDomainBody",
+    "CreateTenantOtlpExporterRequest",
+    "CreateTenantOtlpExporterRequestHeaders",
     "CreateTenantRequest",
     "CreateTenantRequestAdmin",
     "CreateTenantRequestDefaultLocale",
@@ -9049,6 +10118,7 @@ __all__ = [
     "DetectModelGatewayProtocolsRequest",
     "DetectModelGatewayProtocolsRequestAuthHeader",
     "DetectModelGatewayProtocolsRequestBaseApi",
+    "DetectModelGatewayProtocolsRequestUpstreamProvider",
     "DetectModelGatewayProtocolsResponse",
     "EffectiveLifecyclePolicy",
     "EffectiveLifecyclePolicyMemberIdleTimeout",
@@ -9090,13 +10160,17 @@ __all__ = [
     "FetchModelGatewayUpstreamModelsRequest",
     "FetchModelGatewayUpstreamModelsRequestAuthHeader",
     "FetchModelGatewayUpstreamModelsRequestBaseApi",
+    "FetchModelGatewayUpstreamModelsRequestUpstreamProvider",
+    "FinishProviderPluginOAuthRequest",
     "GatewayProtocol",
     "GatewayTicket",
     "GetCustomImageBuildScanLayer",
     "GetCustomImageBuildScanSeverity",
     "GetHealthResponse200",
     "GetK8SRbacManifestResponse200",
+    "GetLlmUsageOverviewGranularity",
     "GetLlmUsageReportGroupBy",
+    "GetMyLlmUsageGranularity",
     "GetSignupOptionsResponse200",
     "GetSignupOptionsResponse200Mode",
     "GetTargetK8SRbacResponse200",
@@ -9128,6 +10202,8 @@ __all__ = [
     "InstallCapabilityMarketplaceRequestScope",
     "InstallCapabilityMarketplaceResponse",
     "InstallCapabilityMarketplaceResponseStatus",
+    "InstallModelGatewayProviderPluginRequest",
+    "InstallModelGatewayProviderPluginRequestPluginOptions",
     "Instance",
     "InstanceAgentVersionChoice",
     "InstanceAgentVersionChoiceNotAppliedReason",
@@ -9175,6 +10251,11 @@ __all__ = [
     "InstanceState",
     "InstanceStats",
     "InstanceStatsByState",
+    "Instruction",
+    "InstructionList",
+    "InstructionMode",
+    "InstructionScope",
+    "InstructionStatus",
     "Invitation",
     "InvitationPreview",
     "InvitationPreviewRole",
@@ -9208,10 +10289,12 @@ __all__ = [
     "ListInstancesScope",
     "ListInstancesStateItem",
     "ListInvitationsResponse200",
+    "ListLlmUsageRequestsErrorClass",
     "ListLlmUsageRequestsStatus",
     "ListMcpProxyRequestsStatus",
     "ListMcpServerRequestsStatus",
     "ListMyAPITokensResponse200",
+    "ListMyLlmUsageRequestsErrorClass",
     "ListMyLlmUsageRequestsStatus",
     "ListMySessionsResponse200",
     "ListOperationsActorType",
@@ -9244,10 +10327,14 @@ __all__ = [
     "LlmCostTotalCurrency",
     "LlmFailoverUsage",
     "LlmRequestAttempt",
+    "LlmRequestAttemptContentRouteConfidence",
     "LlmRequestAttemptContentRouteSource",
     "LlmRequestAttemptsResponse",
+    "LlmRequestPayload",
+    "LlmRequestPiiRecord",
     "LlmUsageCost",
     "LlmUsageDay",
+    "LlmUsageHour",
     "LlmUsageMetrics",
     "LlmUsageOverview",
     "LlmUsageReport",
@@ -9264,13 +10351,21 @@ __all__ = [
     "LoginRequest",
     "LoginRequestRefreshTokenDelivery",
     "MaintenanceWindow",
+    "McpBuiltinWebSearch",
+    "McpBuiltinWebSearchProvider",
     "McpConnection",
+    "McpOAuthAuthorizeResponse",
+    "McpOAuthDiscoveryResult",
+    "McpOAuthTokenStatus",
+    "McpOAuthTokenStatusTokenScope",
     "McpProxyRequest",
     "McpProxyRequestList",
     "McpProxyRequestMethod",
     "McpProxyRequestStatus",
     "McpProxyRequestTransport",
     "McpRemote",
+    "McpRemoteOAuth",
+    "McpRemoteOAuthTokenScope",
     "McpRemoteTransport",
     "McpServer",
     "McpServerDeliveryMode",
@@ -9282,6 +10377,7 @@ __all__ = [
     "McpServerTestResult",
     "McpServerTestResultErrorClass",
     "McpServerTestResultTransport",
+    "McpServerTool",
     "McpStdio",
     "McpStdioInstall",
     "McpStdioInstallType",
@@ -9320,6 +10416,7 @@ __all__ = [
     "ModelGatewayCatalogMetadataResponse",
     "ModelGatewayConnectionTestResult",
     "ModelGatewayConnectionTestResultErrorClass",
+    "ModelGatewayD129Gates",
     "ModelGatewayDefaultModels",
     "ModelGatewayEndpoints",
     "ModelGatewayExternalAccounts",
@@ -9375,6 +10472,8 @@ __all__ = [
     "ModelGatewayPolicyMatch",
     "ModelGatewayPolicyMode",
     "ModelGatewayPolicyProtocol",
+    "ModelGatewayPolicySystemPrompt",
+    "ModelGatewayPolicySystemPromptMode",
     "ModelGatewayPolicyTimeWindowUTC",
     "ModelGatewayPreset",
     "ModelGatewayPresetAuthHeader",
@@ -9399,7 +10498,23 @@ __all__ = [
     "ModelGatewayProviderEffortRounding",
     "ModelGatewayProviderList",
     "ModelGatewayProviderModelSync",
+    "ModelGatewayProviderPlugin",
+    "ModelGatewayProviderPluginAuthMethod",
+    "ModelGatewayProviderPluginAuthMethodLabels",
+    "ModelGatewayProviderPluginAuthMethodType",
+    "ModelGatewayProviderPluginAuthPrompt",
+    "ModelGatewayProviderPluginCapabilities",
+    "ModelGatewayProviderPluginCatalog",
+    "ModelGatewayProviderPluginCatalogEntry",
     "ModelGatewayProviderPluginKey",
+    "ModelGatewayProviderPluginList",
+    "ModelGatewayProviderPluginModel",
+    "ModelGatewayProviderPluginOptionSchema",
+    "ModelGatewayProviderPluginOptionSchemaConfirms",
+    "ModelGatewayProviderPluginOptionSchemaDescriptions",
+    "ModelGatewayProviderPluginOptionSchemaLabels",
+    "ModelGatewayProviderPluginPluginOptions",
+    "ModelGatewayProviderPluginStatus",
     "ModelGatewayProviderProviderKind",
     "ModelGatewayProviderReconcileScope",
     "ModelGatewayProviderStatus",
@@ -9433,6 +10548,12 @@ __all__ = [
     "ModelGatewayTenantPluginStatus",
     "ModelGatewayTenantPluginStatusSource",
     "ModelGatewayTenantPluginUnavailableReason",
+    "ModelGatewayUpstreamConfig",
+    "ModelGatewayUpstreamConfigAwsApiMode",
+    "ModelGatewayUpstreamConfigAwsAuthMode",
+    "ModelGatewayUpstreamConfigGcpAuthMode",
+    "ModelGatewayUpstreamConfigGcpPublisher",
+    "ModelGatewayUpstreamConfigPluginOptions",
     "ModelGatewayUpstreamModel",
     "ModelGatewayUpstreamModelList",
     "ModelGatewayUpstreamModelListErrorClass",
@@ -9751,6 +10872,11 @@ __all__ = [
     "Skill",
     "SkillList",
     "SkillMode",
+    "SkillScanFinding",
+    "SkillScanFindingCategory",
+    "SkillScanFindingSeverity",
+    "SkillScanReport",
+    "SkillScanStatus",
     "SkillScope",
     "SkillStatus",
     "SkillVersion",
@@ -9760,7 +10886,17 @@ __all__ = [
     "SnapshotList",
     "SnapshotStatus",
     "SnapshotType",
+    "StartProviderPluginOAuthRequest",
+    "StartProviderPluginOAuthRequestInputs",
+    "StartProviderPluginOAuthResponse",
+    "StartProviderPluginOAuthResponseMethod",
     "StreamEventsScope",
+    "Subagent",
+    "SubagentEffort",
+    "SubagentList",
+    "SubagentMode",
+    "SubagentScope",
+    "SubagentStatus",
     "SyncBackendCostsRequest",
     "SystemComponentStatus",
     "SystemSettings",
@@ -9813,6 +10949,10 @@ __all__ = [
     "TenantMembership",
     "TenantMembershipRole",
     "TenantMembershipStatus",
+    "TenantOtlpExporter",
+    "TenantOtlpExporterList",
+    "TenantOtlpExporterProtocol",
+    "TenantOtlpExporterTestResult",
     "TenantProvider",
     "TenantQuota",
     "TenantSecurityPolicy",
@@ -9820,12 +10960,14 @@ __all__ = [
     "TenantSecurityPolicyContinuationModelMismatch",
     "TenantSecurityPolicyIdeExtensionMarketplace",
     "TenantSecurityPolicyIdeTerminalEnv",
+    "TenantSecurityPolicyMcpStdioScanHighAction",
     "TenantSecurityPolicyMinSandboxLevel",
     "TenantSecurityPolicyModelGatewayRestartChanges",
     "TenantSecurityPolicyModelGatewayUnroutedKeys",
     "TenantSecurityPolicyModelVirtualKeyIssuers",
     "TenantSecurityPolicyRebuildSnapshotFallback",
     "TenantSecurityPolicySandboxUpgradeApply",
+    "TenantSecurityPolicySkillScanHighAction",
     "TenantStatus",
     "TenantStatusChange",
     "TenantUpdate",
@@ -9838,10 +10980,13 @@ __all__ = [
     "UpdateAgentPluginRequest",
     "UpdateAgentPluginRequestStatus",
     "UpdateAgentRequest",
+    "UpdateAlertChannelRequest",
     "UpdateCustomImageRequest",
     "UpdateGatewayMcpServerRequest",
     "UpdateGatewayMcpServerRequestStatus",
     "UpdateInstanceRequest",
+    "UpdateInstructionRequest",
+    "UpdateInstructionRequestStatus",
     "UpdateMcpServerConfigRequest",
     "UpdateMcpServerConfigRequestDeliveryMode",
     "UpdateMcpServerConfigRequestStatus",
@@ -9858,6 +11003,8 @@ __all__ = [
     "UpdateModelGatewayAccountRequest",
     "UpdateModelGatewayAccountRequestStatus",
     "UpdateModelGatewayPolicyRequest",
+    "UpdateModelGatewayProviderPluginRequest",
+    "UpdateModelGatewayProviderPluginRequestPluginOptions",
     "UpdateModelGatewayProviderRequest",
     "UpdateModelGatewayProviderRequestAuthHeader",
     "UpdateModelGatewayProviderRequestBaseApi",
@@ -9873,6 +11020,7 @@ __all__ = [
     "UpdateModelRouteGroupRequestManagedMode",
     "UpdateModelRouteGroupRequestPiiMaskingOverride",
     "UpdateModelRouteGroupRequestStatus",
+    "UpdateModelVirtualKeyRequest",
     "UpdatePlatformProviderPolicyRequest",
     "UpdateProjectLlmBudgetRequest",
     "UpdateProjectMemberRequest",
@@ -9890,6 +11038,9 @@ __all__ = [
     "UpdateServiceAccountRequestStatus",
     "UpdateSkillRequest",
     "UpdateSkillRequestStatus",
+    "UpdateSubagentRequest",
+    "UpdateSubagentRequestEffort",
+    "UpdateSubagentRequestStatus",
     "UpdateTargetRequest",
     "UpdateTargetRequestLabels",
     "UpdateTargetRequestMinSandboxLevel",
@@ -9900,6 +11051,8 @@ __all__ = [
     "UpdateTenantAgentRequest",
     "UpdateTenantAgentRequestChannel",
     "UpdateTenantDomainBody",
+    "UpdateTenantOtlpExporterRequest",
+    "UpdateTenantOtlpExporterRequestHeaders",
     "UpdateTenantProviderRequest",
     "UpdateTenantProviderRequestRouteProtocolOverride",
     "UpgradeInstanceRequest",

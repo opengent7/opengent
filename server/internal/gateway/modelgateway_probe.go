@@ -64,9 +64,11 @@ type ModelConnectionProbe struct {
 	ModelsURL           string
 	BaseAPI             string
 	UpstreamProvider    string
+	CloudConfig         domain.UpstreamCloudConfig
 	ChatBaseURL         string
 	ResponsesBaseURL    string
 	AnthropicBaseURL    string
+	GeminiBaseURL       string
 	FetchModelsDisabled bool
 	Protocol            wire.Protocol
 	AccountID           string
@@ -97,25 +99,29 @@ type ModelDiscoveryResult struct {
 }
 
 type ProtocolDetectRequest struct {
-	TenantID                string   `json:"tenant_id"`
-	ProviderID              string   `json:"provider_id,omitempty"`
-	BaseURL                 string   `json:"base_url,omitempty"`
-	BaseURLCleared          bool     `json:"base_url_cleared,omitempty"`
-	BaseAPI                 string   `json:"base_api,omitempty"`
-	ChatBaseURL             string   `json:"chat_base_url,omitempty"`
-	ChatBaseURLCleared      bool     `json:"chat_base_url_cleared,omitempty"`
-	ResponsesBaseURL        string   `json:"responses_base_url,omitempty"`
-	ResponsesBaseURLCleared bool     `json:"responses_base_url_cleared,omitempty"`
-	AnthropicBaseURL        string   `json:"anthropic_base_url,omitempty"`
-	AnthropicBaseURLCleared bool     `json:"anthropic_base_url_cleared,omitempty"`
-	ModelsURL               string   `json:"models_url,omitempty"`
-	ModelsURLCleared        bool     `json:"models_url_cleared,omitempty"`
-	APIKey                  string   `json:"api_key,omitempty"`
-	AuthHeader              string   `json:"auth_header,omitempty"`
-	Model                   string   `json:"model,omitempty"`
-	Models                  []string `json:"models,omitempty"`
-	PerModel                bool     `json:"per_model,omitempty"`
-	FetchModelsDisabled     bool     `json:"fetch_models_disabled,omitempty"`
+	TenantID                string                     `json:"tenant_id"`
+	ProviderID              string                     `json:"provider_id,omitempty"`
+	UpstreamProvider        string                     `json:"upstream_provider,omitempty"`
+	UpstreamConfig          domain.UpstreamCloudConfig `json:"upstream_config,omitempty"`
+	BaseURL                 string                     `json:"base_url,omitempty"`
+	BaseURLCleared          bool                       `json:"base_url_cleared,omitempty"`
+	BaseAPI                 string                     `json:"base_api,omitempty"`
+	ChatBaseURL             string                     `json:"chat_base_url,omitempty"`
+	ChatBaseURLCleared      bool                       `json:"chat_base_url_cleared,omitempty"`
+	ResponsesBaseURL        string                     `json:"responses_base_url,omitempty"`
+	ResponsesBaseURLCleared bool                       `json:"responses_base_url_cleared,omitempty"`
+	AnthropicBaseURL        string                     `json:"anthropic_base_url,omitempty"`
+	AnthropicBaseURLCleared bool                       `json:"anthropic_base_url_cleared,omitempty"`
+	GeminiBaseURL           string                     `json:"gemini_base_url,omitempty"`
+	GeminiBaseURLCleared    bool                       `json:"gemini_base_url_cleared,omitempty"`
+	ModelsURL               string                     `json:"models_url,omitempty"`
+	ModelsURLCleared        bool                       `json:"models_url_cleared,omitempty"`
+	APIKey                  string                     `json:"api_key,omitempty"`
+	AuthHeader              string                     `json:"auth_header,omitempty"`
+	Model                   string                     `json:"model,omitempty"`
+	Models                  []string                   `json:"models,omitempty"`
+	PerModel                bool                       `json:"per_model,omitempty"`
+	FetchModelsDisabled     bool                       `json:"fetch_models_disabled,omitempty"`
 }
 
 type ProtocolProbeItem struct {
@@ -142,21 +148,25 @@ type ProtocolDetectResult struct {
 }
 
 type FetchModelsRequest struct {
-	TenantID                string `json:"tenant_id"`
-	ProviderID              string `json:"provider_id,omitempty"`
-	BaseURL                 string `json:"base_url,omitempty"`
-	BaseURLCleared          bool   `json:"base_url_cleared,omitempty"`
-	BaseAPI                 string `json:"base_api,omitempty"`
-	ChatBaseURL             string `json:"chat_base_url,omitempty"`
-	ChatBaseURLCleared      bool   `json:"chat_base_url_cleared,omitempty"`
-	ResponsesBaseURL        string `json:"responses_base_url,omitempty"`
-	ResponsesBaseURLCleared bool   `json:"responses_base_url_cleared,omitempty"`
-	AnthropicBaseURL        string `json:"anthropic_base_url,omitempty"`
-	AnthropicBaseURLCleared bool   `json:"anthropic_base_url_cleared,omitempty"`
-	ModelsURL               string `json:"models_url,omitempty"`
-	ModelsURLCleared        bool   `json:"models_url_cleared,omitempty"`
-	APIKey                  string `json:"api_key,omitempty"`
-	AuthHeader              string `json:"auth_header,omitempty"`
+	TenantID                string                     `json:"tenant_id"`
+	ProviderID              string                     `json:"provider_id,omitempty"`
+	UpstreamProvider        string                     `json:"upstream_provider,omitempty"`
+	UpstreamConfig          domain.UpstreamCloudConfig `json:"upstream_config,omitempty"`
+	BaseURL                 string                     `json:"base_url,omitempty"`
+	BaseURLCleared          bool                       `json:"base_url_cleared,omitempty"`
+	BaseAPI                 string                     `json:"base_api,omitempty"`
+	ChatBaseURL             string                     `json:"chat_base_url,omitempty"`
+	ChatBaseURLCleared      bool                       `json:"chat_base_url_cleared,omitempty"`
+	ResponsesBaseURL        string                     `json:"responses_base_url,omitempty"`
+	ResponsesBaseURLCleared bool                       `json:"responses_base_url_cleared,omitempty"`
+	AnthropicBaseURL        string                     `json:"anthropic_base_url,omitempty"`
+	AnthropicBaseURLCleared bool                       `json:"anthropic_base_url_cleared,omitempty"`
+	GeminiBaseURL           string                     `json:"gemini_base_url,omitempty"`
+	GeminiBaseURLCleared    bool                       `json:"gemini_base_url_cleared,omitempty"`
+	ModelsURL               string                     `json:"models_url,omitempty"`
+	ModelsURLCleared        bool                       `json:"models_url_cleared,omitempty"`
+	APIKey                  string                     `json:"api_key,omitempty"`
+	AuthHeader              string                     `json:"auth_header,omitempty"`
 }
 
 // 用于区分“连接不存在”与“Gateway 未开启模型网关”的普通 404。
@@ -242,7 +252,7 @@ func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, r
 	switch {
 	case !probe.Active:
 		return done(domain.GatewayTestDisabled)
-	case !probe.External && probe.FetchModelsDisabled:
+	case !probe.External && probe.FetchModelsDisabled && !domain.IsCloudUpstreamProvider(probe.UpstreamProvider):
 		return done(domain.GatewayTestUnsupported)
 	case !ok:
 		return done(domain.GatewayTestPluginUnavailable)
@@ -275,10 +285,12 @@ func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, r
 		modelsURL, _ = url.Parse(probe.ModelsURL)
 	}
 	if !probe.External && probe.PluginKey == native.PluginKey {
-		lister = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock})
+		lister = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins})
 	}
 	models, err := lister.ListModels(ctx, modelgateway.Upstream{
+		TenantID: req.TenantID, AccountID: probe.AccountID,
 		BaseURL: probe.BaseURL, PathStyle: probe.PathStyle, ModelsURL: modelsURL, Protocol: probe.Protocol, Credential: cred,
+		UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig,
 	})
 	if err != nil {
 		return done(testErrorClass(ctx, err))
@@ -312,7 +324,7 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 	switch {
 	case !probe.Active:
 		return done(domain.GatewayTestDisabled)
-	case !probe.External && probe.FetchModelsDisabled:
+	case !probe.External && probe.FetchModelsDisabled && !domain.IsCloudUpstreamProvider(probe.UpstreamProvider):
 		return done(domain.GatewayTestUnsupported)
 	case !ok:
 		return done(domain.GatewayTestPluginUnavailable)
@@ -339,12 +351,34 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 	if probe.ModelsURL != "" {
 		modelsURL, _ = url.Parse(probe.ModelsURL)
 	}
+	var refreshedCredBuf []byte
+	defer func() { clear(refreshedCredBuf) }()
 	up := modelgateway.Upstream{
+		TenantID: req.TenantID, AccountID: probe.AccountID,
 		BaseURL: probe.BaseURL, PathStyle: probe.PathStyle, ModelsURL: modelsURL, Protocol: probe.Protocol, Credential: cred,
+		UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig,
+	}
+	if !probe.External && domain.IsMagpiePluginProvider(probe.UpstreamProvider) {
+		tid, pid, aid := req.TenantID, req.ProviderID, probe.AccountID
+		updater := g.CredentialUpdater
+		up.OnCredentialRefresh = func(rctx context.Context, updated []byte) {
+			defer clear(updated)
+			// Sync the rotated credential into the in-memory probe upstream so Health(ctx, up)
+			// does not replay the consumed refresh_token against rotating-token providers.
+			clear(refreshedCredBuf)
+			refreshedCredBuf = append([]byte(nil), updated...)
+			up.Credential.Value = string(refreshedCredBuf)
+			if updater != nil && aid != "" {
+				if uerr := updater.UpdateModelAccountCredential(rctx, tid, pid, aid, updated); uerr != nil {
+					p.Logger.WarnContext(rctx, "persist refreshed magpie plugin credential during probe failed",
+						"tenant_id", tid, "provider_id", pid, "account_id", aid, "error", uerr)
+				}
+			}
+		}
 	}
 	probePlugin := plugin
 	if !probe.External && probe.PluginKey == native.PluginKey {
-		probePlugin = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock})
+		probePlugin = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins})
 	}
 	if err := probePlugin.ValidateConnection(ctx, up); err != nil {
 		return done(testErrorClass(ctx, err))
@@ -485,7 +519,7 @@ func savedURLSetFromProbe(saved *ModelConnectionProbe) domain.SavedProviderURLSe
 		return domain.SavedProviderURLSet{}
 	}
 	legacy := ""
-	if saved.BaseURL != nil && saved.ChatBaseURL == "" && saved.ResponsesBaseURL == "" && saved.AnthropicBaseURL == "" {
+	if saved.BaseURL != nil && saved.ChatBaseURL == "" && saved.ResponsesBaseURL == "" && saved.AnthropicBaseURL == "" && saved.GeminiBaseURL == "" {
 		legacy = saved.BaseURL.String()
 	}
 	return domain.SavedProviderURLSet{
@@ -494,6 +528,7 @@ func savedURLSetFromProbe(saved *ModelConnectionProbe) domain.SavedProviderURLSe
 		ChatBaseURL:      saved.ChatBaseURL,
 		ResponsesBaseURL: saved.ResponsesBaseURL,
 		AnthropicBaseURL: saved.AnthropicBaseURL,
+		GeminiBaseURL:    saved.GeminiBaseURL,
 		ModelsURL:        saved.ModelsURL,
 	}
 }
@@ -627,7 +662,7 @@ func (g *ModelGateway) loadProbeCredential(ctx context.Context, tenantID, provid
 // 仅旧版单 base_url 供应商且本次探测 URL 命中 saved.BaseURL 时返回 Legacy 路径风格。
 func effectiveProbePathStyleForURL(saved *ModelConnectionProbe, target *url.URL) string {
 	if saved == nil || saved.PathStyle != domain.GatewayPathStyleLegacy || saved.BaseURL == nil || target == nil ||
-		strings.TrimSpace(saved.ChatBaseURL) != "" || strings.TrimSpace(saved.ResponsesBaseURL) != "" || strings.TrimSpace(saved.AnthropicBaseURL) != "" {
+		strings.TrimSpace(saved.ChatBaseURL) != "" || strings.TrimSpace(saved.ResponsesBaseURL) != "" || strings.TrimSpace(saved.AnthropicBaseURL) != "" || strings.TrimSpace(saved.GeminiBaseURL) != "" {
 		return domain.GatewayPathStyleVersioned
 	}
 	if strings.EqualFold(target.Scheme, saved.BaseURL.Scheme) &&
@@ -664,17 +699,18 @@ func (g *ModelGateway) resolveProbeCredential(ctx context.Context, tenantID, pro
 }
 
 type probeClearedURLs struct {
-	base, chat, responses, anthropic, models bool
+	base, chat, responses, anthropic, gemini, models bool
 }
 
-func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL string, cleared probeClearedURLs, authHeader string, saved *ModelConnectionProbe) (string, string, string, string, string, string) {
+func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL string, cleared probeClearedURLs, authHeader string, saved *ModelConnectionProbe) (string, string, string, string, string, string, string) {
 	baseURL = strings.TrimSpace(baseURL)
 	chatURL = strings.TrimSpace(chatURL)
 	responsesURL = strings.TrimSpace(responsesURL)
 	anthropicURL = strings.TrimSpace(anthropicURL)
+	geminiURL = strings.TrimSpace(geminiURL)
 	modelsURL = strings.TrimSpace(modelsURL)
 	if saved == nil {
-		return baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader
+		return baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, authHeader
 	}
 	if chatURL == "" && !cleared.chat {
 		chatURL = saved.ChatBaseURL
@@ -685,8 +721,11 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL stri
 	if anthropicURL == "" && !cleared.anthropic {
 		anthropicURL = saved.AnthropicBaseURL
 	}
+	if geminiURL == "" && !cleared.gemini {
+		geminiURL = saved.GeminiBaseURL
+	}
 	// 任一协议槽位或 base_url 被显式清空时，禁止回填 saved.BaseURL，防止已清空协议被重新推导出旧地址。
-	anyProtoCleared := cleared.chat || cleared.responses || cleared.anthropic
+	anyProtoCleared := cleared.chat || cleared.responses || cleared.anthropic || cleared.gemini
 	if baseURL == "" && !cleared.base && !anyProtoCleared && saved.BaseURL != nil {
 		baseURL = saved.BaseURL.String()
 	}
@@ -696,11 +735,11 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL stri
 	if authHeader == "" {
 		authHeader = saved.AuthHeader
 	}
-	return baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader
+	return baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, authHeader
 }
 
-func deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL string, cleared probeClearedURLs) map[wire.Protocol]string {
-	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
+func deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL string, cleared probeClearedURLs) map[wire.Protocol]string {
+	derived := native.DeriveProbeBaseURLsWithGemini(baseURL, chatURL, responsesURL, anthropicURL, geminiURL)
 	if cleared.chat && chatURL == "" {
 		delete(derived, wire.Chat)
 	}
@@ -709,6 +748,9 @@ func deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL string, cleare
 	}
 	if cleared.anthropic && anthropicURL == "" {
 		delete(derived, wire.Anthropic)
+	}
+	if cleared.gemini && geminiURL == "" {
+		delete(derived, wire.Gemini)
 	}
 	return derived
 }
@@ -732,6 +774,76 @@ func (g *ModelGateway) validateProbeURL(raw string) (*url.URL, bool) {
 	return u, true
 }
 
+func resolveProbeCloudConfig(saved *ModelConnectionProbe, reqProvider string, reqCfg domain.UpstreamCloudConfig, hasTransientKey bool) (string, domain.UpstreamCloudConfig, bool) {
+	reqProvider = strings.TrimSpace(reqProvider)
+	if saved != nil && !hasTransientKey {
+		if reqProvider != "" && reqProvider != saved.UpstreamProvider {
+			return "", domain.UpstreamCloudConfig{}, false
+		}
+		up := saved.UpstreamProvider
+		cfg := saved.CloudConfig
+		if !reqCfg.IsEmpty() {
+			norm, err := reqCfg.Normalize(up)
+			if err != nil {
+				return "", domain.UpstreamCloudConfig{}, false
+			}
+			cfg = norm
+		}
+		return up, cfg, true
+	}
+	up := reqProvider
+	if up == "" && saved != nil {
+		up = saved.UpstreamProvider
+	}
+	cfg := reqCfg
+	if cfg.IsEmpty() && saved != nil && up == saved.UpstreamProvider {
+		cfg = saved.CloudConfig
+	}
+	if !cfg.IsEmpty() || domain.IsCloudUpstreamProvider(up) {
+		norm, err := cfg.Normalize(up)
+		if err != nil {
+			return "", domain.UpstreamCloudConfig{}, false
+		}
+		cfg = norm
+	}
+	return up, cfg, true
+}
+
+func probeSavedURLAllowed(upstreamProvider, rawURL, savedPrimary string, hasSavedPrimary bool) bool {
+	if !hasSavedPrimary {
+		return true
+	}
+	if domain.SameOriginAndPrefix(rawURL, savedPrimary) {
+		return true
+	}
+	if domain.IsCloudUpstreamProvider(upstreamProvider) && domain.IsOfficialCloudHost(upstreamProvider, rawURL) {
+		return true
+	}
+	return false
+}
+
+func validateSavedProbeRequestOverrides(saved *ModelConnectionProbe, upstreamProvider string, baseURL, chatURL, respURL, anthURL, gemURL, modelsURL string) bool {
+	savedSet := savedURLSetFromProbe(saved)
+	if _, err := domain.ValidateSavedProbeOverridesWithGemini(
+		savedSet, baseURL, chatURL, respURL, anthURL, gemURL, modelsURL,
+	); err == nil {
+		return true
+	}
+	if !domain.IsCloudUpstreamProvider(upstreamProvider) {
+		return false
+	}
+	primary, hasPrimary := savedSet.PrimaryConfiguredURL()
+	for _, u := range []string{baseURL, chatURL, respURL, anthURL, gemURL, modelsURL} {
+		if strings.TrimSpace(u) == "" {
+			continue
+		}
+		if !probeSavedURLAllowed(upstreamProvider, u, primary, hasPrimary) {
+			return false
+		}
+	}
+	return true
+}
+
 func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialProxy, req FetchModelsRequest, transientKey []byte, saved *ModelConnectionProbe) ModelDiscoveryResult {
 	done := func(class string) ModelDiscoveryResult {
 		return ModelDiscoveryResult{Models: []modelgateway.UpstreamModel{}, ErrorClass: class, CheckedAt: p.now().UTC()}
@@ -739,15 +851,20 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	ctx, cancel := context.WithTimeout(ctx, g.testTimeout())
 	defer cancel()
 
+	upstreamProvider, cloudConfig, cloudOK := resolveProbeCloudConfig(saved, req.UpstreamProvider, req.UpstreamConfig, len(transientKey) > 0)
+	if !cloudOK {
+		return done(domain.GatewayTestBadRequest)
+	}
+
 	// 解密已保存凭据前须先校验启用态与目标地址绑定，防凭据外发到第三方主机。
 	if saved != nil && len(transientKey) == 0 {
-		if !saved.Active || saved.FetchModelsDisabled {
+		if !saved.Active || (saved.FetchModelsDisabled && !domain.IsCloudUpstreamProvider(saved.UpstreamProvider)) {
 			return done(domain.GatewayTestDisabled)
 		}
-		if _, err := domain.ValidateSavedProbeOverrides(
-			savedURLSetFromProbe(saved),
-			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
-		); err != nil {
+		if !validateSavedProbeRequestOverrides(
+			saved, upstreamProvider,
+			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
+		) {
 			return done(domain.GatewayTestBadRequest)
 		}
 	}
@@ -757,10 +874,11 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		chat:      req.ChatBaseURLCleared,
 		responses: req.ResponsesBaseURLCleared,
 		anthropic: req.AnthropicBaseURLCleared,
+		gemini:    req.GeminiBaseURLCleared,
 		models:    req.ModelsURLCleared,
 	}
-	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
-		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
+	baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, authHeader := mergeSavedURLs(
+		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
 		cleared, req.AuthHeader, saved,
 	)
 	var parsedModelsURL *url.URL
@@ -771,7 +889,7 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		}
 		parsedModelsURL = u
 	}
-	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, cleared)
+	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, cleared)
 	preferred := wire.Protocol(req.BaseAPI)
 	if preferred == "" && saved != nil && saved.BaseAPI != "" {
 		preferred = wire.Protocol(saved.BaseAPI)
@@ -779,11 +897,13 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	var protoOrder []wire.Protocol
 	switch preferred {
 	case wire.Anthropic:
-		protoOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses}
+		protoOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini}
 	case wire.Responses:
-		protoOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic}
+		protoOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic, wire.Gemini}
+	case wire.Gemini:
+		protoOrder = []wire.Protocol{wire.Gemini, wire.Chat, wire.Responses, wire.Anthropic}
 	default:
-		protoOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
+		protoOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini}
 	}
 	var chosenProto wire.Protocol
 	var chosenURL *url.URL
@@ -796,10 +916,22 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		}
 	}
 	if chosenURL == nil {
+		if off, ok := domain.OfficialCloudProviderURL(upstreamProvider, cloudConfig); ok {
+			if u, valid := g.validateProbeURL(off.Raw); valid {
+				chosenProto = preferred
+				if chosenProto == "" {
+					chosenProto = protoOrder[0]
+				}
+				chosenURL = u
+			}
+		}
+	}
+	if chosenURL == nil {
 		return done(domain.GatewayTestNoAddress)
 	}
 	if saved != nil && len(transientKey) == 0 {
-		if primary, ok := savedURLSetFromProbe(saved).PrimaryConfiguredURL(); ok && !domain.SameOriginAndPrefix(chosenURL.String(), primary) {
+		primary, hasPrimary := savedURLSetFromProbe(saved).PrimaryConfiguredURL()
+		if !probeSavedURLAllowed(upstreamProvider, chosenURL.String(), primary, hasPrimary) {
 			return done(domain.GatewayTestBadRequest)
 		}
 	}
@@ -813,11 +945,14 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	recorder := newContactRecorder()
 	probePlugin := native.New(native.Options{Client: wrapClientWithContactRecorder(g.probeHTTPClient(), recorder), Clock: p.Clock})
 	models, err := probePlugin.ListModels(ctx, modelgateway.Upstream{
-		BaseURL:    chosenURL,
-		PathStyle:  pathStyle,
-		ModelsURL:  parsedModelsURL,
-		Protocol:   chosenProto,
-		Credential: cred,
+		TenantID:         req.TenantID,
+		BaseURL:          chosenURL,
+		PathStyle:        pathStyle,
+		ModelsURL:        parsedModelsURL,
+		Protocol:         chosenProto,
+		Credential:       cred,
+		UpstreamProvider: upstreamProvider,
+		CloudConfig:      cloudConfig,
 	})
 	contacted := recorder.list()
 	if err != nil {
@@ -863,6 +998,11 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		return out
 	}
 
+	upstreamProvider, cloudConfig, cloudOK := resolveProbeCloudConfig(saved, req.UpstreamProvider, req.UpstreamConfig, len(transientKey) > 0)
+	if !cloudOK {
+		return failAll(domain.GatewayTestBadRequest)
+	}
+
 	var savedPrimary string
 	var hasSavedPrimary bool
 	if saved != nil && len(transientKey) == 0 {
@@ -870,10 +1010,10 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			return failAll(domain.GatewayTestDisabled)
 		}
 		savedSet := savedURLSetFromProbe(saved)
-		if _, err := domain.ValidateSavedProbeOverrides(
-			savedSet,
-			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
-		); err != nil {
+		if !validateSavedProbeRequestOverrides(
+			saved, upstreamProvider,
+			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
+		) {
 			return failAll(domain.GatewayTestBadRequest)
 		}
 		savedPrimary, hasSavedPrimary = savedSet.PrimaryConfiguredURL()
@@ -884,13 +1024,17 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		chat:      req.ChatBaseURLCleared,
 		responses: req.ResponsesBaseURLCleared,
 		anthropic: req.AnthropicBaseURLCleared,
+		gemini:    req.GeminiBaseURLCleared,
 		models:    req.ModelsURLCleared,
 	}
-	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
-		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
+	baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, authHeader := mergeSavedURLs(
+		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
 		cleared, req.AuthHeader, saved,
 	)
-	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, cleared)
+	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, cleared)
+	if derived[wire.Gemini] != "" {
+		order = append(order, wire.Gemini)
+	}
 	if len(derived) == 0 {
 		return failAll(domain.GatewayTestNoAddress)
 	}
@@ -939,11 +1083,13 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			var listOrder []wire.Protocol
 			switch preferred {
 			case wire.Anthropic:
-				listOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses}
+				listOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini}
 			case wire.Responses:
-				listOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic}
+				listOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic, wire.Gemini}
+			case wire.Gemini:
+				listOrder = []wire.Protocol{wire.Gemini, wire.Chat, wire.Responses, wire.Anthropic}
 			default:
-				listOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
+				listOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini}
 			}
 			var listProto wire.Protocol
 			var listRaw string
@@ -955,10 +1101,17 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			}
 			if listRaw != "" {
 				if u, ok := g.validateProbeURL(listRaw); ok {
-					if saved == nil || len(transientKey) > 0 || !hasSavedPrimary || domain.SameOriginAndPrefix(u.String(), savedPrimary) {
+					if saved == nil || len(transientKey) > 0 || probeSavedURLAllowed(upstreamProvider, u.String(), savedPrimary, hasSavedPrimary) {
 						listCtx, listCancel := context.WithTimeout(ctx, 5*time.Second)
 						if models, err := probePlugin.ListModels(listCtx, modelgateway.Upstream{
-							BaseURL: u, PathStyle: effectiveProbePathStyleForURL(saved, u), ModelsURL: parsedModelsURL, Protocol: listProto, Credential: cred,
+							TenantID:         req.TenantID,
+							BaseURL:          u,
+							PathStyle:        effectiveProbePathStyleForURL(saved, u),
+							ModelsURL:        parsedModelsURL,
+							Protocol:         listProto,
+							Credential:       cred,
+							UpstreamProvider: upstreamProvider,
+							CloudConfig:      cloudConfig,
 						}); err == nil && len(models) > 0 {
 							candidatePool = models
 						}
@@ -987,7 +1140,7 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 				Model:      model,
 			}
 		}
-		if saved != nil && len(transientKey) == 0 && hasSavedPrimary && !domain.SameOriginAndPrefix(u.String(), savedPrimary) {
+		if saved != nil && len(transientKey) == 0 && !probeSavedURLAllowed(upstreamProvider, u.String(), savedPrimary, hasSavedPrimary) {
 			return ProtocolProbeItem{
 				Protocol:   string(proto),
 				BaseURL:    rawBase,
@@ -997,10 +1150,13 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			}
 		}
 		r := probePlugin.ProbeProtocol(pctx, modelgateway.Upstream{
-			BaseURL:    u,
-			PathStyle:  effectiveProbePathStyleForURL(saved, u),
-			Protocol:   proto,
-			Credential: cred,
+			TenantID:         req.TenantID,
+			BaseURL:          u,
+			PathStyle:        effectiveProbePathStyleForURL(saved, u),
+			Protocol:         proto,
+			Credential:       cred,
+			UpstreamProvider: upstreamProvider,
+			CloudConfig:      cloudConfig,
 		}, model)
 		item := ProtocolProbeItem{
 			Protocol:         string(proto),
@@ -1113,10 +1269,14 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 const maxAutoProbeCandidates = 4
 
 func defaultProbeModel(proto wire.Protocol) string {
-	if proto == wire.Anthropic {
+	switch proto {
+	case wire.Anthropic:
 		return "claude-3-5-haiku-latest"
+	case wire.Gemini:
+		return "gemini-2.5-flash"
+	default:
+		return "gpt-4o-mini"
 	}
-	return "gpt-4o-mini"
 }
 
 // isModelMismatchProbeFailure reports whether a probe failure could be caused by an aggregator
@@ -1258,6 +1418,8 @@ func isNativeModelForProto(id string, proto wire.Protocol) bool {
 			strings.HasPrefix(low, "codex") || strings.HasPrefix(low, "chatgpt")
 	case wire.Chat:
 		return !strings.HasPrefix(low, "claude")
+	case wire.Gemini:
+		return strings.HasPrefix(low, "gemini")
 	default:
 		return false
 	}

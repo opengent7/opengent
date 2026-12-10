@@ -269,3 +269,27 @@ it("switches between resource and model usage through the URL", async () => {
   await user.click(await screen.findByRole("tab", { name: "资源用量" }));
   expect(onSearch).toHaveBeenLastCalledWith(expect.objectContaining({ view: "resources" }));
 });
+
+it("supports hourly granularity toggle, quick date presets, and USD cost trend chart", async () => {
+  const user = userEvent.setup();
+  const { getOverview, onSearch } = setup(ROLES.tenantAdmin!, true, {
+    ...SEARCH,
+    llm_granularity: "hour",
+  });
+  await waitFor(() =>
+    expect(getOverview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: expect.objectContaining({ granularity: "hour" }),
+      }),
+    ),
+  );
+  expect(await screen.findByText("每日费用（USD）")).toBeVisible();
+  const totals = within(await screen.findByRole("region", { name: "模型用量合计" }));
+  expect(totals.getByText("缓存命中率")).toBeVisible();
+  expect(totals.getByText("平均耗时")).toBeVisible();
+  expect(screen.getByRole("columnheader", { name: "平均耗时" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "近 7 天" }));
+  expect(onSearch).toHaveBeenCalledWith(
+    expect.objectContaining({ view: "llm", llm_cursor: undefined }),
+  );
+});

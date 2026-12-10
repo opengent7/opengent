@@ -16,6 +16,7 @@ type GatewayPresetRegion struct {
 	ChatBaseURL       string
 	ResponsesBaseURL  string
 	AnthropicBaseURL  string
+	GeminiBaseURL     string
 	ModelsURL         string
 	AuthHeader        string
 	FetchModels       bool
@@ -31,10 +32,12 @@ type GatewayPreset struct {
 	ShortName         string
 	Category          string
 	UpstreamProvider  string
+	UpstreamConfig    UpstreamCloudConfig
 	BaseAPI           string
 	ChatBaseURL       string
 	ResponsesBaseURL  string
 	AnthropicBaseURL  string
+	GeminiBaseURL     string
 	ModelsURL         string
 	AuthHeader        string
 	FetchModels       bool
@@ -138,12 +141,112 @@ var builtinGatewayPresets = []GatewayPreset{
 		ShortName:        "Gemini",
 		Category:         PresetCategoryVendor,
 		UpstreamProvider: UpstreamGemini,
-		BaseAPI:          GatewayProtocolChat,
+		BaseAPI:          GatewayProtocolGemini,
 		ChatBaseURL:      "https://generativelanguage.googleapis.com/v1beta/openai",
+		GeminiBaseURL:    "https://generativelanguage.googleapis.com",
 		FetchModels:      true,
-		Note:             "Gemini Developer API",
+		Note:             "Gemini Native & OpenAI-compatible Developer API",
 		WebsiteURL:       "https://aistudio.google.com",
 		KeysURL:          "https://aistudio.google.com/apikey",
+	},
+	{
+		ID:               "aws-bedrock",
+		Name:             "AWS Bedrock",
+		ShortName:        "Bedrock",
+		Category:         PresetCategoryVendor,
+		UpstreamProvider: UpstreamBedrock,
+		UpstreamConfig: UpstreamCloudConfig{
+			AWSRegion:   "us-east-1",
+			AWSAuthMode: AWSAuthModeSigV4,
+			AWSAPIMode:  AWSAPIModeInvokeModel,
+		},
+		BaseAPI:          GatewayProtocolAnthropic,
+		ChatBaseURL:      "https://bedrock-runtime.us-east-1.amazonaws.com",
+		AnthropicBaseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
+		FetchModels:      false,
+		Note:             "Enterprise Cloud · InvokeModel / Converse · SigV4 / Bedrock API Key",
+		WebsiteURL:       "https://aws.amazon.com/bedrock",
+		KeysURL:          "https://console.aws.amazon.com/bedrock",
+		RecommendedModels: []string{
+			"us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+			"us.anthropic.claude-opus-4-1-20250805-v1:0",
+			"us.anthropic.claude-haiku-4-5-20251001-v1:0",
+		},
+	},
+	{
+		ID:               "aws-bedrock-mantle",
+		Name:             "AWS Bedrock Mantle",
+		ShortName:        "Bedrock Mantle",
+		Category:         PresetCategoryVendor,
+		UpstreamProvider: UpstreamBedrock,
+		UpstreamConfig: UpstreamCloudConfig{
+			AWSRegion:   "us-east-1",
+			AWSAuthMode: AWSAuthModeSigV4,
+			AWSAPIMode:  AWSAPIModeMantle,
+		},
+		BaseAPI:          GatewayProtocolChat,
+		ChatBaseURL:      "https://bedrock-mantle.us-east-1.api.aws",
+		ResponsesBaseURL: "https://bedrock-mantle.us-east-1.api.aws",
+		AnthropicBaseURL: "https://bedrock-mantle.us-east-1.api.aws",
+		FetchModels:      true,
+		Note:             "Enterprise Cloud · Bedrock Mantle (/v1, /openai/v1, /anthropic) · SigV4 / Bearer",
+		WebsiteURL:       "https://aws.amazon.com/bedrock",
+		KeysURL:          "https://console.aws.amazon.com/bedrock",
+		RecommendedModels: []string{
+			"anthropic.claude-sonnet-4-5-20250929-v1:0",
+			"openai.gpt-oss-120b-1:0",
+			"deepseek.v3-v1:0",
+		},
+	},
+	{
+		ID:               "google-vertex",
+		Name:             "Google Vertex AI",
+		ShortName:        "Vertex AI",
+		Category:         PresetCategoryVendor,
+		UpstreamProvider: UpstreamVertex,
+		UpstreamConfig: UpstreamCloudConfig{
+			GCPProjectID: "my-gcp-project",
+			GCPLocation:  "global",
+			GCPPublisher: GCPPublisherGoogle,
+			GCPAuthMode:  GCPAuthModeServiceAccount,
+		},
+		BaseAPI:          GatewayProtocolGemini,
+		ChatBaseURL:      "https://aiplatform.googleapis.com",
+		AnthropicBaseURL: "https://aiplatform.googleapis.com",
+		GeminiBaseURL:    "https://aiplatform.googleapis.com",
+		FetchModels:      false,
+		Note:             "Enterprise Cloud · Service Account JSON or Express API Key · global / us / eu / regional",
+		WebsiteURL:       "https://cloud.google.com/vertex-ai",
+		KeysURL:          "https://console.cloud.google.com/iam-admin/serviceaccounts",
+		RecommendedModels: []string{
+			"gemini-2.5-pro",
+			"gemini-2.5-flash",
+			"claude-sonnet-4-5@20250929",
+			"claude-opus-4-1@20250805",
+		},
+	},
+	{
+		ID:               "azure-openai",
+		Name:             "Azure OpenAI",
+		ShortName:        "Azure",
+		Category:         PresetCategoryVendor,
+		UpstreamProvider: UpstreamAzure,
+		UpstreamConfig: UpstreamCloudConfig{
+			AzureAPIVersion: DefaultAzureAPIVersion,
+		},
+		BaseAPI:          GatewayProtocolChat,
+		ChatBaseURL:      "https://my-resource.openai.azure.com",
+		ResponsesBaseURL: "https://my-resource.openai.azure.com",
+		AuthHeader:       GatewayAuthHeaderAPIKey,
+		FetchModels:      false,
+		Note:             "Enterprise Cloud · Deployment & api-version",
+		WebsiteURL:       "https://azure.microsoft.com/products/ai-services/openai-service",
+		KeysURL:          "https://portal.azure.com",
+		RecommendedModels: []string{
+			"gpt-5",
+			"gpt-4.1",
+			"o3",
+		},
 	},
 	{
 		ID:               "deepseek",

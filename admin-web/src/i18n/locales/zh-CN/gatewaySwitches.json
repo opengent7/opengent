@@ -11,7 +11,31 @@
     "effortRounding": "推理强度取舍方向",
     "effortRoundingHelp": "上游模型不接受客户端的推理强度、两个最近的取值距离相同时（例如 glm-5.3-flash 上的 medium），取较高或较低的一个。连接可以单独设置。",
     "effortUp": "取较高的（默认，回答质量优先）",
-    "effortDown": "取较低的（更省 Token、更快）"
+    "effortDown": "取较低的（更省 Token、更快）",
+    "d129Heading": "D-129 平台级治理总闸门（默认全关）",
+    "d129Hint": "放宽保守基线须同时开启此处平台总闸门与租户显式开关。任何情况下密钥、API Key 与令牌明文均绝不落盘或回显。",
+    "allowBodyCapture": "允许租户开启请求/响应正文留存预览",
+    "allowBodyCaptureHelp": "平台总闸门。开启后，租户可按需启用经密钥清洗与字节截断的请求/响应正文留存，供管理员审计排障。",
+    "allowOtlpBodyExport": "允许租户通过 OTLP 向外导出脱敏正文预览",
+    "allowOtlpBodyExportHelp": "独立平台总闸门（D-134），默认关闭。仅当此处、平台正文留存总闸门、租户正文留存及导出器开关四重同时开启时，才向外部 OTLP 接收器附带已脱敏正文预览。",
+    "allowPiiAuditRecords": "允许租户记录 PII 脱敏掩码对照",
+    "allowPiiAuditRecordsHelp": "平台总闸门。开启后，租户可记录脱敏类别、占位符与掩码预览对照（始终排除 SECRET 类）。",
+    "allowUpstreamErrorEcho": "允许租户回显并留存脱敏上游错误摘要",
+    "allowUpstreamErrorEchoHelp": "平台总闸门。开启后，租户可在 4xx/5xx 失败时返回并留存经密钥清洗的截断上游错误摘要。",
+    "allowPolicySystemPrompt": "允许租户在策略中注入系统提示词",
+    "allowPolicySystemPromptHelp": "平台总闸门。开启后，租户策略规则可在纯内存中前置、追加或替换系统提示词。",
+    "allowPolicyRegex": "允许租户在策略中使用受限 RE2 正则条件",
+    "allowPolicyRegexHelp": "平台总闸门。开启后，租户策略规则可使用线性时间 Go RE2 正则匹配请求正文。",
+    "allowProviderPlugins": "允许租户通过 Magpie / OpenCode v1 插件接入供应商",
+    "allowProviderPluginsHelp": "平台总闸门。开启后，租户可在 Gateway 隔离宿主中安装并运行 Magpie / OpenCode v1 供应商插件（npm 或 github:owner/repo，强制 --ignore-scripts）；账户凭据全程信封加密存库。",
+    "bodyCaptureMaxBytes": "正文留存单侧截断上限（字节）",
+    "bodyCaptureMaxBytesHelp": "请求与响应各自留存的最大字节数（1024–65536，默认 16384）。",
+    "bodyCaptureRetentionDays": "正文留存保留天数",
+    "bodyCaptureRetentionDaysHelp": "D-129 请求正文留存记录的自动过期天数（1–30 天，默认 7 天）。",
+    "providerPluginAllowedSpecs": "平台审批通过的 Magpie 供应商插件白名单",
+    "providerPluginAllowedSpecsHelp": "平台准入白名单（D-134）。列表为空时即使开启插件总闸门也默认拒绝所有插件；支持精确包名/版本（@scope/pkg、@scope/pkg@1.2.3、github:owner/repo）、作用域通配（@scope/*、github:owner/*）或显式 *（仅限可信私有化环境）。",
+    "providerPluginAllowedSpecsPlaceholder": "@opencode/*\ngithub:yetone/magpie-plugin-example",
+    "providerPluginAllowedSpecsHint": "每行一条包名或通配规则（最多 128 条）；留空表示拒绝安装任何第三方供应商插件。"
   },
   "pluginDefault": {
     "label": "租户默认",
@@ -103,5 +127,21 @@
   "contentRouting": {
     "label": "按内容自动路由（规则与决策模型）",
     "help": "默认关闭。开启后，已发布路由组中配置的规则意图路由（工具、图片、消息长度、关键词）与可选自有原生连接决策模型（排除外部后端；决策调用独立记账，不持久化回合判定）生效。配置了内容路由的路由组与有状态 Responses 会话续接互斥。"
+  },
+  "d129": {
+    "platformLocked": "平台未放开",
+    "platformLockedFieldError": "无法开启「{field}」：对应平台 D-129 总闸门尚未开放，请先由平台超级管理员在「系统设置 → 模型网关」中启用。",
+    "bodyCapture": "留存经清洗的请求/响应正文预览",
+    "bodyCaptureHelp": "默认关闭（须平台总闸门同时开启）。对请求与响应清洗密钥并按上限截断后留存，供租户管理员在排障抽屉中审计查看（保留 {days} 天，单侧上限 {bytes} B）。",
+    "piiAuditRecords": "记录 PII 脱敏掩码对照",
+    "piiAuditRecordsHelp": "默认关闭（须平台总闸门同时开启）。触发 PII 脱敏时记录类别、占位符与掩码预览对照（永不记录 SECRET 类别）。",
+    "upstreamErrorEcho": "回显并留存脱敏上游错误摘要",
+    "upstreamErrorEchoHelp": "默认关闭（须平台总闸门同时开启）。4xx/5xx 失败时向客户端返回并留存经密钥清洗的截断上游错误摘要。",
+    "policySystemPrompt": "允许策略注入系统提示词",
+    "policySystemPromptHelp": "默认关闭（须平台总闸门同时开启）。允许模型网关策略规则在内存中前置、追加或替换系统提示词。",
+    "policyRegex": "允许策略使用受限 RE2 正则条件",
+    "policyRegexHelp": "默认关闭（须平台总闸门同时开启）。允许模型网关策略规则使用线性时间 Go RE2 正则匹配提示词。",
+    "providerPlugins": "允许通过 Magpie / OpenCode v1 插件接入供应商",
+    "providerPluginsHelp": "默认关闭（须平台总闸门同时开启）。开启后本租户可安装并运行 Magpie 社区供应商插件，接入各类订阅与自定义协议供应商。"
   }
 }

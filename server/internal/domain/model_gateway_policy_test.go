@@ -74,7 +74,7 @@ func TestModelGatewayPolicySpecValidation(t *testing.T) {
 		{"invalid route group id", func(s *ModelGatewayPolicySpec) { s.Conditions.RouteGroupIDs = []string{prjID} }},
 		{"bare wildcard model slug", func(s *ModelGatewayPolicySpec) { s.Conditions.ModelSlugs = []string{"*"} }},
 		{"internal wildcard model slug", func(s *ModelGatewayPolicySpec) { s.Conditions.ModelSlugs = []string{"claude-*-sonnet"} }},
-		{"invalid protocol", func(s *ModelGatewayPolicySpec) { s.Conditions.Protocols = []string{"gemini"} }},
+		{"invalid protocol", func(s *ModelGatewayPolicySpec) { s.Conditions.Protocols = []string{"unknown_proto"} }},
 		{"negative request bytes", func(s *ModelGatewayPolicySpec) {
 			s.Conditions.RequestBytesGT = &bytes10K
 			n := int64(-5)

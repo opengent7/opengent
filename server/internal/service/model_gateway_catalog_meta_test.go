@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -96,5 +98,36 @@ func TestEntryPriceRateAndCountFree(t *testing.T) {
 	blendedFree, cacheFree, okFree := blendedPricePerMillion(freeSnap)
 	if !okFree || blendedFree != 0 || cacheFree != 0 {
 		t.Fatalf("count_free unpriced=(%v, %v, %v), want (0, 0, true)", blendedFree, cacheFree, okFree)
+	}
+}
+
+type execScopeStore struct{ scopeStore }
+
+func (s *execScopeStore) WithScope(_ context.Context, sc store.Scope, fn func(q *sqlc.Queries) error) error {
+	s.scopes = append(s.scopes, sc)
+	if s.err != nil {
+		return s.err
+	}
+	return fn(nil)
+}
+
+func TestLookupCatalogMetadataWithURLHintAndCapabilities(t *testing.T) {
+	st := &execScopeStore{}
+	s := NewModelGatewayService(st, nil, nil)
+	got, err := s.LookupCatalogMetadata(gatewayCtx("tenant_admin"), "claude-sonnet-4-5", "https://api.anthropic.com")
+	if err != nil {
+		t.Fatalf("LookupCatalogMetadata: %v", err)
+	}
+	if !got.Found {
+		t.Fatal("expected claude-sonnet-4-5 to be found via URL provider_hint")
+	}
+	if got.ContextTokens == nil || *got.ContextTokens <= 0 {
+		t.Fatalf("expected positive context_tokens, got %v", got.ContextTokens)
+	}
+	if got.OutputTokens == nil || *got.OutputTokens <= 0 {
+		t.Fatalf("expected positive output_tokens, got %v", got.OutputTokens)
+	}
+	if got.Reasoning == nil || got.ToolCall == nil || got.Vision == nil {
+		t.Fatalf("expected capability flags to be populated: %+v", got)
 	}
 }

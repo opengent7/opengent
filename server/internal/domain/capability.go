@@ -4,12 +4,20 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
+	"unicode/utf8"
 )
 
 const (
-	CapabilitySkill  = "skill"
-	CapabilityMCP    = "mcp"
-	CapabilityPlugin = "plugin"
+	CapabilitySkill       = "skill"
+	CapabilityMCP         = "mcp"
+	CapabilityPlugin      = "plugin"
+	CapabilityInstruction = "instruction"
+	CapabilitySubagent    = "subagent"
+
+	MaxInstructionContentBytes = 65536
+	MaxSubagentPromptBytes     = 65536
+	MaxSubagentTools           = 50
 
 	ModeDefault  = "default"
 	ModeOptional = "optional"
@@ -127,4 +135,68 @@ func ValidAssignment(e CapabilityEntry, projectLevel bool, mode string) error {
 		return nil
 	}
 	return errors.New("invalid mode for this capability")
+}
+
+func ValidCapabilityType(t string) bool {
+	switch t {
+	case CapabilitySkill, CapabilityMCP, CapabilityPlugin, CapabilityInstruction, CapabilitySubagent:
+		return true
+	}
+	return false
+}
+
+var (
+	subagentModelPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
+	subagentToolPattern  = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,64}$`)
+	SubagentEfforts      = []string{"low", "medium", "high", "xhigh", "max"}
+)
+
+func ValidateInstructionContent(content string) (string, error) {
+	c := strings.TrimSpace(content)
+	if c == "" || len(c) > MaxInstructionContentBytes || !utf8.ValidString(c) {
+		return "", errors.New("content must be 1-65536 bytes of valid UTF-8 text")
+	}
+	if strings.Contains(c, "<!-- OPENGENT:MANAGED:START -->") || strings.Contains(c, "<!-- OPENGENT:MANAGED:END -->") {
+		return "", errors.New("content must not contain reserved managed block markers")
+	}
+	return c, nil
+}
+
+func ValidateSubagentModel(model string) (string, error) {
+	m := strings.TrimSpace(model)
+	if m == "" {
+		return "", nil
+	}
+	if !subagentModelPattern.MatchString(m) {
+		return "", errors.New("model must be 1-128 characters matching [A-Za-z0-9._:/@-]")
+	}
+	return m, nil
+}
+
+func ValidateSubagentEffort(effort string) (string, error) {
+	e := strings.ToLower(strings.TrimSpace(effort))
+	if e == "" {
+		return "", nil
+	}
+	if !slices.Contains(SubagentEfforts, e) {
+		return "", errors.New("effort must be one of low, medium, high, xhigh, max")
+	}
+	return e, nil
+}
+
+func NormalizeSubagentTools(tools []string) ([]string, error) {
+	if len(tools) > MaxSubagentTools {
+		return nil, errors.New("at most 50 tools")
+	}
+	out := make([]string, 0, len(tools))
+	for _, raw := range tools {
+		t := strings.TrimSpace(raw)
+		if !subagentToolPattern.MatchString(t) {
+			return nil, errors.New("tool names must be 1-64 characters matching [A-Za-z0-9._:/-]")
+		}
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }

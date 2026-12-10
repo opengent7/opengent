@@ -43,16 +43,18 @@ func TestGatewayPresetsCatalogValid(t *testing.T) {
 		}
 	}
 
-	validateSpec := func(t *testing.T, label string, p GatewayPreset, chat, resp, anth, modelsURL, authHdr string) {
+	validateSpec := func(t *testing.T, label string, p GatewayPreset, chat, resp, anth, gem, modelsURL, authHdr string) {
 		t.Helper()
 		spec := GatewayProviderSpec{
 			PluginKey:        GatewayPluginOpenGent,
 			Name:             p.Name,
 			UpstreamProvider: p.UpstreamProvider,
+			UpstreamConfig:   p.UpstreamConfig,
 			BaseAPI:          p.BaseAPI,
 			ChatBaseURL:      chat,
 			ResponsesBaseURL: resp,
 			AnthropicBaseURL: anth,
+			GeminiBaseURL:    gem,
 			ModelsURL:        modelsURL,
 			AuthHeader:       authHdr,
 		}
@@ -62,14 +64,14 @@ func TestGatewayPresetsCatalogValid(t *testing.T) {
 		for _, ep := range []struct {
 			name, val string
 		}{
-			{"chat", chat}, {"responses", resp}, {"anthropic", anth}, {"models_url", modelsURL},
+			{"chat", chat}, {"responses", resp}, {"anthropic", anth}, {"gemini", gem}, {"models_url", modelsURL},
 		} {
 			if ep.val == "" {
 				continue
 			}
 			checkPublicHTTPSURL(t, label+"."+ep.name, ep.val)
 		}
-		if chat == "" && resp == "" && anth == "" {
+		if chat == "" && resp == "" && anth == "" && gem == "" {
 			t.Fatalf("%s must define at least one protocol base URL", label)
 		}
 	}
@@ -105,7 +107,7 @@ func TestGatewayPresetsCatalogValid(t *testing.T) {
 		}
 		checkPublicHTTPSURL(t, p.ID+".website", p.WebsiteURL)
 		checkPublicHTTPSURL(t, p.ID+".keys", p.KeysURL)
-		validateSpec(t, p.ID, p, p.ChatBaseURL, p.ResponsesBaseURL, p.AnthropicBaseURL, p.ModelsURL, p.AuthHeader)
+		validateSpec(t, p.ID, p, p.ChatBaseURL, p.ResponsesBaseURL, p.AnthropicBaseURL, p.GeminiBaseURL, p.ModelsURL, p.AuthHeader)
 		validateModels(t, p.ID, p.RecommendedModels)
 
 		seenReg := map[string]bool{}
@@ -116,13 +118,13 @@ func TestGatewayPresetsCatalogValid(t *testing.T) {
 			seenReg[r.ID] = true
 			checkPublicHTTPSURL(t, p.ID+"."+r.ID+".website", r.WebsiteURL)
 			checkPublicHTTPSURL(t, p.ID+"."+r.ID+".keys", r.KeysURL)
-			validateSpec(t, p.ID+"."+r.ID, p, r.ChatBaseURL, r.ResponsesBaseURL, r.AnthropicBaseURL, r.ModelsURL, r.AuthHeader)
+			validateSpec(t, p.ID+"."+r.ID, p, r.ChatBaseURL, r.ResponsesBaseURL, r.AnthropicBaseURL, r.GeminiBaseURL, r.ModelsURL, r.AuthHeader)
 			validateModels(t, p.ID+"."+r.ID, r.RecommendedModels)
 		}
 		if len(p.Regions) > 0 {
 			first := p.Regions[0]
 			if first.ChatBaseURL != p.ChatBaseURL || first.ResponsesBaseURL != p.ResponsesBaseURL ||
-				first.AnthropicBaseURL != p.AnthropicBaseURL || first.FetchModels != p.FetchModels {
+				first.AnthropicBaseURL != p.AnthropicBaseURL || first.GeminiBaseURL != p.GeminiBaseURL || first.FetchModels != p.FetchModels {
 				t.Fatalf("preset %s default endpoints must match first region %q", p.ID, first.ID)
 			}
 		}

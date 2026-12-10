@@ -118,7 +118,10 @@ func capabilityPlanAgainstBaseline(
 	mcpProxied bool,
 	warn func(format string, args ...any),
 ) (capsync.Plan, map[string]string, map[string]struct{}) {
-	plan := capsync.Plan{Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills}
+	plan := capsync.Plan{
+		Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills,
+		Instructions: c.Instructions, Subagents: c.Subagents,
+	}
 	need := map[string]string{}
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
@@ -157,7 +160,7 @@ func capabilityPlanAgainstBaseline(
 		s := capsync.MCP{
 			ID: m.ID, TenantID: m.TenantID, ProjectID: m.ProjectID,
 			Name: m.Name, Agents: m.Agents, Kind: m.Kind, Command: m.Command, Args: m.Args,
-			URL: m.URL, Transport: m.Transport, Version: m.Version,
+			URL: m.URL, Transport: m.Transport, DisabledTools: m.DisabledTools, Version: m.Version,
 		}
 		if len(m.Env) > 0 {
 			s.Env = map[string]capsync.Value{}

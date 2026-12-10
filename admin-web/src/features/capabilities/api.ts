@@ -4,24 +4,26 @@ import { queryOptions } from "@tanstack/react-query";
 import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
 
-export type CapabilityKind = "skill" | "mcp" | "plugin";
+export type CapabilityKind = "skill" | "mcp" | "plugin" | "instruction" | "subagent";
+export type MarketplaceCapabilityKind = "skill" | "mcp" | "plugin";
 
 export const capKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "capabilities"] as const,
   list: (tenant: string, kind: CapabilityKind, project?: string) =>
     [...capKeys.all(tenant), kind, project ?? ""] as const,
-  versions: (tenant: string, kind: CapabilityKind, id: string) =>
+  versions: (tenant: string, kind: "skill" | "plugin", id: string) =>
     [...capKeys.all(tenant), kind, "versions", id] as const,
   egress: (tenant: string, kind: "mcp" | "plugin", id: string) =>
     [...capKeys.all(tenant), kind, "egress", id] as const,
   mcpRequests: (tenant: string, id: string, status?: string, pageToken?: string) =>
     [...capKeys.all(tenant), "mcp", "requests", id, status ?? "", pageToken ?? ""] as const,
+  mcpOAuth: (tenant: string, id: string) => [...capKeys.all(tenant), "mcp", "oauth", id] as const,
   assignments: (tenant: string, project?: string) =>
     [...capKeys.all(tenant), "assignments", project ?? ""] as const,
   marketplace: (
     tenant: string,
     params: {
-      kind?: CapabilityKind;
+      kind?: MarketplaceCapabilityKind;
       category?: string;
       q?: string;
       projectId?: string;
@@ -42,7 +44,7 @@ export const capKeys = {
 export const marketplaceQuery = (
   tenant: string,
   params: {
-    kind?: CapabilityKind;
+    kind?: MarketplaceCapabilityKind;
     category?: string;
     q?: string;
     projectId?: string;
@@ -101,6 +103,24 @@ export const pluginsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "plugin", project),
     queryFn: () => api.agentPlugins.list({ query: { project_id: project } }),
+  });
+
+export const instructionsQuery = (tenant: string, project?: string) =>
+  queryOptions({
+    queryKey: capKeys.list(tenant, "instruction", project),
+    queryFn: () => api.instructions.list({ query: { project_id: project } }),
+  });
+
+export const subagentsQuery = (tenant: string, project?: string) =>
+  queryOptions({
+    queryKey: capKeys.list(tenant, "subagent", project),
+    queryFn: () => api.subagents.list({ query: { project_id: project } }),
+  });
+
+export const mcpOAuthStatusQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: capKeys.mcpOAuth(tenant, id),
+    queryFn: () => api.mcpServers.getOAuthStatus({ path: { mcp_server: id } }),
   });
 
 export const assignmentsQuery = (tenant: string, project?: string) =>

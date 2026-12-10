@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,18 +18,21 @@ import (
 )
 
 type Input struct {
-	CallerKind       string
-	ProjectID        string
-	RouteGroupID     string
-	ModelSlug        string
-	Protocol         string
-	Stream           bool
-	RequestBytes     int64
-	NowUTC           time.Time
-	ContentAvailable bool
-	HasTools         bool
-	HasImages        bool
-	MessageChars     int
+	CallerKind        string
+	ProjectID         string
+	RouteGroupID      string
+	ModelSlug         string
+	Protocol          string
+	Stream            bool
+	RequestBytes      int64
+	NowUTC            time.Time
+	ContentAvailable  bool
+	HasTools          bool
+	HasImages         bool
+	MessageChars      int
+	PromptText        string
+	AllowRegex        bool
+	AllowSystemPrompt bool
 }
 
 type MatchedPolicy struct {
@@ -52,6 +56,7 @@ type Result struct {
 	SetReasoningEffort     string
 	PreferProviderIDs      []string
 	RequirePIIRedaction    bool
+	InjectSystemPrompt     *domain.PolicySystemPromptAction
 }
 
 func AnyNeedsContent(policies []domain.ModelGatewayPolicy) bool {
@@ -75,6 +80,44 @@ func AnyNeedsContentFor(policies []domain.ModelGatewayPolicy, callerKind, projec
 func AnyEnforcedNeedsContent(policies []domain.ModelGatewayPolicy) bool {
 	for _, p := range policies {
 		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresContentInspection() {
+			return true
+		}
+	}
+	return false
+}
+
+func AnyNeedsStructuredContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
+	for _, p := range policies {
+		if p.Enabled && p.Conditions.RequiresStructuredContentInspection() && matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
+			return true
+		}
+	}
+	return false
+}
+
+func AnyEnforcedNeedsStructuredContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
+	for _, p := range policies {
+		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresStructuredContentInspection() &&
+			matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
+			return true
+		}
+	}
+	return false
+}
+
+func AnyNeedsRegexFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
+	for _, p := range policies {
+		if p.Enabled && p.Conditions.RequiresPromptRegexInspection() && matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
+			return true
+		}
+	}
+	return false
+}
+
+func AnyEnforcedNeedsRegexFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
+	for _, p := range policies {
+		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresPromptRegexInspection() &&
+			matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
 			return true
 		}
 	}
@@ -158,7 +201,8 @@ func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 		if now.IsZero() {
 			now = time.Now().UTC()
 		}
-		if p.Conditions.RequiresContentInspection() && !in.ContentAvailable {
+		if (p.Conditions.RequiresStructuredContentInspection() && !in.ContentAvailable) ||
+			(p.Conditions.RequiresPromptRegexInspection() && !in.AllowRegex) {
 			res.SkippedContentPolicies++
 			continue
 		}
@@ -184,6 +228,7 @@ func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 			res.SetReasoningEffort = ""
 			res.PreferProviderIDs = nil
 			res.RequirePIIRedaction = false
+			res.InjectSystemPrompt = nil
 			res.Enforced = []MatchedPolicy{mp}
 			capWinnerIdx = -1
 			enforceStopped = true
@@ -211,6 +256,11 @@ func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 		if !res.RequirePIIRedaction && p.Actions.RequirePIIRedaction {
 			res.RequirePIIRedaction = true
 			applied.RequirePIIRedaction = true
+		}
+		if res.InjectSystemPrompt == nil && p.Actions.InjectSystemPrompt != nil && in.AllowSystemPrompt {
+			cp := *p.Actions.InjectSystemPrompt
+			res.InjectSystemPrompt = &cp
+			applied.InjectSystemPrompt = &cp
 		}
 		if updatedCap && capWinnerIdx >= 0 {
 			res.Enforced[capWinnerIdx].Actions.CapMaxTokens = nil
@@ -280,6 +330,30 @@ func matches(c domain.ModelGatewayPolicyConditions, in Input, now time.Time) boo
 	}
 	if c.MaxMessageChars != nil && in.MessageChars > *c.MaxMessageChars {
 		return false
+	}
+	if len(c.PromptRegexes) > 0 {
+		if !in.AllowRegex || in.PromptText == "" {
+			return false
+		}
+		sample := in.PromptText
+		const maxRegexScanBytes = 64 << 10
+		if len(sample) > maxRegexScanBytes {
+			sample = sample[:maxRegexScanBytes]
+		}
+		matched := false
+		for _, pat := range c.PromptRegexes {
+			re, err := regexp.Compile(pat)
+			if err != nil {
+				continue
+			}
+			if re.MatchString(sample) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
 	}
 	return true
 }
@@ -578,6 +652,8 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 	}
 
 	switch proto {
+	case wire.Gemini:
+		return capGeminiMaxOutputTokens(body, capTokens)
 	case wire.Responses:
 		info := analyzeFoldedField(obj, "max_output_tokens", capTokens)
 		switch {
@@ -794,4 +870,53 @@ func reorderByProviders(cands []route.Candidate, preferredProviderIDs []string) 
 		return ra - rb
 	})
 	return out
+}
+
+func capGeminiMaxOutputTokens(body []byte, capTokens int) ([]byte, bool) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var root map[string]any
+	if err := dec.Decode(&root); err != nil || root == nil {
+		return body, false
+	}
+	var gc map[string]any
+	gcKey := "generationConfig"
+	for k, v := range root {
+		if strings.EqualFold(k, "generationConfig") || strings.EqualFold(k, "generation_config") {
+			if m, ok := v.(map[string]any); ok {
+				gc = m
+				gcKey = k
+			}
+			if k != gcKey {
+				delete(root, k)
+			}
+		}
+	}
+	if gc == nil {
+		gc = map[string]any{}
+		root[gcKey] = gc
+	}
+	needCap := true
+	for k, v := range gc {
+		if !strings.EqualFold(k, "maxOutputTokens") && !strings.EqualFold(k, "max_output_tokens") {
+			continue
+		}
+		if num, ok := v.(json.Number); ok {
+			if n, err := num.Int64(); err == nil && n > 0 && n <= int64(capTokens) {
+				needCap = false
+			}
+		}
+		delete(gc, k)
+	}
+	if !needCap {
+		return body, false
+	}
+	gc["maxOutputTokens"] = capTokens
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(root) != nil {
+		return body, false
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }

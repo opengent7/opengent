@@ -16,6 +16,12 @@ export const settingsKeys = {
     [...tenantKeys.all(tenantId), "settings", "available-plans"] as const,
   domains: (tenantId: string) => [...tenantKeys.all(tenantId), "settings", "domains"] as const,
   sso: (tenantSlug: string) => [...tenantKeys.all(tenantSlug), "sso"] as const,
+  alertChannels: (tenant: string) =>
+    [...tenantKeys.all(tenant), "settings", "alert-channels"] as const,
+  alertDeliveries: (tenant: string, channelId?: string) =>
+    [...tenantKeys.all(tenant), "settings", "alert-deliveries", channelId ?? ""] as const,
+  otlpExporters: (tenant: string) =>
+    [...tenantKeys.all(tenant), "settings", "otlp-exporters"] as const,
 };
 
 export const ssoQuery = (tenantSlug: string) =>
@@ -35,6 +41,27 @@ export const availablePlansQuery = (tenantId: string) =>
   queryOptions({
     queryKey: settingsKeys.availablePlans(tenantId),
     queryFn: () => api.tenants.listAvailablePlans({ path: { tenant: tenantId } }),
+  });
+
+export const alertChannelsQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: settingsKeys.alertChannels(tenant),
+    queryFn: () => api.tenants.listAlertChannels({}),
+  });
+
+export const alertDeliveriesQuery = (tenant: string, channelId?: string) =>
+  queryOptions({
+    queryKey: settingsKeys.alertDeliveries(tenant, channelId),
+    queryFn: () =>
+      api.tenants.listAlertDeliveries({
+        query: { channel_id: channelId || undefined, limit: 30 },
+      }),
+  });
+
+export const otlpExportersQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: settingsKeys.otlpExporters(tenant),
+    queryFn: () => api.tenants.listOtlpExporters({}),
   });
 
 export function useChangeTenantPlan(tenant: Tenant, success: string) {

@@ -129,26 +129,42 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 		window = &gen.MaintenanceWindow{Days: w.Days, Start: w.Start, DurationMinutes: w.DurationMinutes}
 	}
 	sp := v.SecurityPolicy
+	spDTO := applySecurityPolicySwitches(gen.TenantSecurityPolicy{
+		MinSandboxLevel:                gen.TenantSecurityPolicyMinSandboxLevel(sp.MinSandboxLevel),
+		AllowMemberCapabilities:        sp.AllowMemberCapabilities,
+		AllowDirectModelKeys:           &sp.AllowDirectModelKeys,
+		BreakGlassApproval:             (*gen.TenantSecurityPolicyBreakGlassApproval)(&sp.BreakGlassApproval),
+		AllowMcpEndpoint:               &sp.AllowMCPEndpoint,
+		InstanceModelGateway:           &sp.InstanceModelGateway,
+		AllowModelVirtualKeys:          &sp.AllowModelVirtualKeys,
+		ModelVirtualKeyMaxTtlDays:      &sp.ModelVirtualKeyMaxTTLDays,
+		ModelGatewayLoopGuard:          &sp.ModelGatewayLoopGuard,
+		ModelGatewayStreamContinuation: &sp.ModelGatewayStreamContinuation,
+		ModelGatewayPiiMasking:         &sp.ModelGatewayPIIMasking,
+		ModelGatewayContentRouting:     &sp.ModelGatewayContentRouting,
+	}, sp)
+	if plat := v.PlatformModelGatewayD129; plat != nil {
+		allowedSpecs := nonNil(plat.ProviderPluginAllowedSpecs)
+		spDTO.PlatformModelGatewayD129 = &gen.ModelGatewayD129Gates{
+			AllowBodyCapture:           plat.AllowBodyCapture,
+			AllowOtlpBodyExport:        &plat.AllowOTLPBodyExport,
+			AllowPiiAuditRecords:       plat.AllowPIIAuditRecords,
+			AllowUpstreamErrorEcho:     plat.AllowUpstreamErrorEcho,
+			AllowPolicySystemPrompt:    plat.AllowPolicySystemPrompt,
+			AllowPolicyRegex:           plat.AllowPolicyRegex,
+			AllowProviderPlugins:       plat.AllowProviderPlugins,
+			ProviderPluginAllowedSpecs: &allowedSpecs,
+			BodyCaptureMaxBytes:        plat.EffectiveBodyCaptureMaxBytes(),
+			BodyCaptureRetentionDays:   plat.EffectiveBodyCaptureRetentionDays(),
+		}
+	}
 	return gen.Tenant{
 		MaintenanceWindow: window, Id: v.ID, Slug: v.Slug, Name: v.Name, Status: gen.TenantStatus(v.Status), PlanId: v.PlanID,
 		DefaultLocale: gen.TenantDefaultLocale(v.DefaultLocale), DefaultTimezone: v.DefaultTimezone,
 		QuotaOverrides: quotasDTO(v.Overrides), Quotas: quotasDTO(v.Quotas), CreatedAt: v.CreatedAt,
-		Branding: brandingDTO(v.Branding),
-		SecurityPolicy: applySecurityPolicySwitches(gen.TenantSecurityPolicy{
-			MinSandboxLevel:                gen.TenantSecurityPolicyMinSandboxLevel(sp.MinSandboxLevel),
-			AllowMemberCapabilities:        sp.AllowMemberCapabilities,
-			AllowDirectModelKeys:           &sp.AllowDirectModelKeys,
-			BreakGlassApproval:             (*gen.TenantSecurityPolicyBreakGlassApproval)(&sp.BreakGlassApproval),
-			AllowMcpEndpoint:               &sp.AllowMCPEndpoint,
-			InstanceModelGateway:           &sp.InstanceModelGateway,
-			AllowModelVirtualKeys:          &sp.AllowModelVirtualKeys,
-			ModelVirtualKeyMaxTtlDays:      &sp.ModelVirtualKeyMaxTTLDays,
-			ModelGatewayLoopGuard:          &sp.ModelGatewayLoopGuard,
-			ModelGatewayStreamContinuation: &sp.ModelGatewayStreamContinuation,
-			ModelGatewayPiiMasking:         &sp.ModelGatewayPIIMasking,
-			ModelGatewayContentRouting:     &sp.ModelGatewayContentRouting,
-		}, sp),
-		DeleteAfter: v.DeleteAfter, DefaultCustomImageId: optStr(v.DefaultCustomImageID),
+		Branding:       brandingDTO(v.Branding),
+		SecurityPolicy: spDTO,
+		DeleteAfter:    v.DeleteAfter, DefaultCustomImageId: optStr(v.DefaultCustomImageID),
 	}
 }
 

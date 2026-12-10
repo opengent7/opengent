@@ -31,6 +31,7 @@ import {
 import { canRun, type InstanceAction } from "~/features/instances/actions";
 import { instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
+import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
 import { InstanceLogsCard } from "~/features/instances/components/InstanceLogsCard";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
 import {
@@ -41,7 +42,7 @@ import { formatResources } from "~/features/instances/format";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
 import { useMemberNames } from "~/features/projects/api";
-import { useCurrentAccess, useCurrentTenant } from "~/features/shell/context";
+import { useCurrentAccess, useCurrentTenant, useMe } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
@@ -74,6 +75,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const { t, i18n } = useTranslation(["instances", "nav", "common"]);
   const access = useCurrentAccess();
   const currentTenant = useCurrentTenant();
+  const me = useMe();
   const query = useQuery(instanceQuery(tenant, instanceId));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const members = useMemberNames(tenant, [query.data?.owner_id]);
@@ -256,6 +258,24 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           </AlertDescription>
         </Alert>
       ) : null}
+      {(inst.mcp_gateway_unsupported_servers?.length ?? 0) > 0 ? (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>{t("instances:mcpGatewayUnsupportedTitle")}</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {t("instances:mcpGatewayUnsupportedDescription", {
+                servers: inst.mcp_gateway_unsupported_servers!.join(", "),
+              })}
+            </span>
+            {canUpgrade ? (
+              <Button size="sm" variant="outline" onClick={() => ui.request("upgrade", inst)}>
+                {t("instances:actions.upgrade.label")}
+              </Button>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {runtimes.isError ? (
         <div className="flex flex-col gap-2">
           <ErrorAlert error={runtimes.error} />
@@ -389,6 +409,15 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               <Row label={t("instances:fields.desired")}>
                 {t(`instances:desired.${inst.desired_state}`)}
               </Row>
+              {inst.capability_sync_revision !== undefined && inst.capability_sync_revision > 0 ? (
+                <Row label={t("instances:fields.capabilitySyncRevision")}>
+                  <span className="font-mono tabular-nums">
+                    {t("instances:capabilities.syncRevision", {
+                      rev: inst.capability_sync_revision,
+                    })}
+                  </span>
+                </Row>
+              ) : null}
               {inst.session_deadline ? (
                 <Row label={t("instances:fields.sessionDeadline")}>
                   {formatDateTime(inst.session_deadline)}
@@ -408,6 +437,11 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           </CardContent>
         </Card>
       </div>
+      <InstanceCapabilitiesCard
+        tenant={tenant}
+        instance={inst}
+        isOwner={me.user.id === inst.owner_id}
+      />
       <InstanceSnapshotsCard
         tenant={tenant}
         instance={inst}

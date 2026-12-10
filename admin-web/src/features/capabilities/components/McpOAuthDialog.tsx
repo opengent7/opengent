@@ -1,0 +1,157 @@
+import type { components } from "@opengent/sdk";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { errorMessage } from "~/api/errors";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Spinner } from "~/components/ui/spinner";
+import { toast } from "~/components/ui/toast";
+import { capKeys, mcpOAuthStatusQuery } from "~/features/capabilities/api";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { safeHttpsUrl } from "~/lib/safeUrl";
+
+type Mcp = components["schemas"]["McpServer"];
+
+type McpOAuthDialogProps = {
+  tenant: string;
+  mcp: Mcp;
+  onClose: () => void;
+};
+
+export function McpOAuthDialog({ tenant, mcp, onClose }: McpOAuthDialogProps) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const qc = useQueryClient();
+  const { formatDateTime } = useTimeZoneFormats();
+  const statusQuery = useQuery(mcpOAuthStatusQuery(tenant, mcp.id));
+
+  const authorize = useMutation({
+    mutationFn: () => api.mcpServers.authorizeOAuth({ path: { mcp_server: mcp.id } }),
+    onSuccess: (res) => {
+      const safeUrl = safeHttpsUrl(res.authorization_url);
+      if (!safeUrl) {
+        toast.add({ type: "error", title: t("common:errors.unexpected") });
+        return;
+      }
+      window.location.assign(safeUrl);
+    },
+    onError: (err) => {
+      toast.add({ type: "error", title: errorMessage(err) });
+    },
+  });
+
+  const revoke = useMutation({
+    mutationFn: () => api.mcpServers.revokeOAuthToken({ path: { mcp_server: mcp.id } }),
+    onSuccess: () => {
+      toast.add({ type: "success", title: t("capabilities:mcp.oauth.revoked") });
+      void qc.invalidateQueries({ queryKey: capKeys.mcpOAuth(tenant, mcp.id) });
+    },
+    onError: (err) => {
+      toast.add({ type: "error", title: errorMessage(err) });
+    },
+  });
+
+  const status = statusQuery.data;
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t("capabilities:mcp.oauth.title", { name: mcp.name })}</DialogTitle>
+          <DialogDescription>{t("capabilities:mcp.oauth.description")}</DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-3 py-1">
+          {statusQuery.isPending ? (
+            <div className="flex items-center justify-center py-6">
+              <Spinner />
+            </div>
+          ) : statusQuery.error ? (
+            <ErrorAlert error={statusQuery.error} />
+          ) : status ? (
+            <div className="flex flex-col gap-2.5 rounded-lg border p-3.5 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {status.connected ? (
+                    <Badge variant="secondary" className="gap-1">
+                      <ShieldCheckIcon className="size-3.5" />
+                      {t("capabilities:mcp.oauth.statusConnected")}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="gap-1">
+                      <KeyRoundIcon className="size-3.5" />
+                      {t("capabilities:mcp.oauth.statusDisconnected")}
+                    </Badge>
+                  )}
+                  <Badge variant="outline">
+                    {t(`capabilities:mcp.oauth.tokenScopes.${status.token_scope}`)}
+                  </Badge>
+                </div>
+                {status.connected && status.has_refresh_token ? (
+                  <Badge variant="secondary">{t("capabilities:mcp.oauth.refreshAvailable")}</Badge>
+                ) : null}
+              </div>
+              {status.connected && status.expires_at ? (
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>{t("capabilities:mcp.oauth.expiresAt")}</span>
+                  <span className="font-mono">{formatDateTime(status.expires_at)}</span>
+                </div>
+              ) : null}
+              {status.connected && status.scope ? (
+                <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                  <span>{t("capabilities:mcp.oauth.grantedScopes")}</span>
+                  <span className="truncate font-mono">{status.scope}</span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        <DialogFooter className="flex-wrap justify-between gap-2 sm:justify-between">
+          <div>
+            {status?.connected ? (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={revoke.isPending}
+                onClick={() => revoke.mutate()}
+              >
+                {revoke.isPending ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <Trash2Icon data-icon="inline-start" />
+                )}
+                {t("capabilities:mcp.oauth.revoke")}
+              </Button>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" onClick={onClose}>
+              {t("common:actions.close")}
+            </Button>
+            <Button type="button" disabled={authorize.isPending} onClick={() => authorize.mutate()}>
+              {authorize.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <ExternalLinkIcon data-icon="inline-start" />
+              )}
+              {status?.connected
+                ? t("capabilities:mcp.oauth.reauthorize")
+                : t("capabilities:mcp.oauth.authorize")}
+            </Button>
+          </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

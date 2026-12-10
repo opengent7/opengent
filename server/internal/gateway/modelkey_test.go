@@ -146,17 +146,45 @@ func TestModelKeyEntry(t *testing.T) {
 }
 
 func TestModelKeyHeaders(t *testing.T) {
-	h := http.Header{}
+	req := httptest.NewRequest(http.MethodPost, "/m/gemini/v1beta/models/m:generateContent?alt=sse&key=d", nil)
+	h := req.Header
 	h.Set("Authorization", "Bearer a")
 	h.Set("X-Api-Key", "b")
-	if virtualKeyFrom(h) != "a" {
+	h.Set("X-Goog-Api-Key", "c")
+	if virtualKeyFrom(req) != "a" {
 		t.Fatal("Bearer wins")
 	}
 	h.Del("Authorization")
-	if virtualKeyFrom(h) != "b" {
+	if virtualKeyFrom(req) != "b" {
 		t.Fatal("x-api-key is accepted")
 	}
-	for _, k := range []string{"X-Opengent-Tenant", "X-OpenGent-Authorization", "Cookie", "X-Forwarded-For", "Proxy-Authorization", "Api-Key"} {
+	h.Del("X-Api-Key")
+	if virtualKeyFrom(req) != "c" {
+		t.Fatal("x-goog-api-key is accepted")
+	}
+	h.Del("X-Goog-Api-Key")
+	if virtualKeyFrom(req) != "d" {
+		t.Fatal("?key= query param is accepted")
+	}
+	stripModelKeyQuery(req)
+	if req.URL.Query().Has("key") || req.URL.Query().Get("alt") != "sse" {
+		t.Fatalf("query after strip: %q", req.URL.RawQuery)
+	}
+	// Semicolon, malformed percent-encoding, case variants, and api_key must all be stripped unconditionally.
+	for rawQuery, want := range map[string]string{
+		"alt=sse;key=ogvk.secret":     "alt=sse",
+		"bad=%zz&key=ogvk.secret":     "bad=%zz",
+		"Key=ogvk.secret&alt=sse":     "alt=sse",
+		"api_key=ogvk.secret;alt=sse": "alt=sse",
+	} {
+		qreq := httptest.NewRequest(http.MethodPost, "/m/gemini/v1beta/models/m:generateContent", nil)
+		qreq.URL.RawQuery = rawQuery
+		stripModelKeyQuery(qreq)
+		if qreq.URL.RawQuery != want {
+			t.Fatalf("stripModelKeyQuery(%q) = %q, want %q", rawQuery, qreq.URL.RawQuery, want)
+		}
+	}
+	for _, k := range []string{"X-Opengent-Tenant", "X-OpenGent-Authorization", "Cookie", "X-Forwarded-For", "Proxy-Authorization", "Api-Key", "X-Goog-Api-Key"} {
 		h.Set(k, "v")
 	}
 	h.Set("Anthropic-Version", "2023-06-01")

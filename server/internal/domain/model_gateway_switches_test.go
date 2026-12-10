@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -94,7 +95,12 @@ func TestCanIssueModelKey(t *testing.T) {
 
 func TestModelGatewaySettings(t *testing.T) {
 	def := DefaultModelGatewaySettings()
-	if def != (ModelGatewaySettings{EffortRounding: EffortRoundUp}) {
+	if !reflect.DeepEqual(def, ModelGatewaySettings{
+		EffortRounding:             EffortRoundUp,
+		ProviderPluginAllowedSpecs: []string{},
+		BodyCaptureMaxBytes:        DefaultBodyCaptureMaxBytes,
+		BodyCaptureRetentionDays:   DefaultBodyCaptureRetention,
+	}) {
 		t.Fatalf("defaults %+v", def)
 	}
 	for raw, want := range map[string]ModelGatewaySettings{
@@ -102,27 +108,83 @@ func TestModelGatewaySettings(t *testing.T) {
 		`{}`: def,
 		`{"new_tenant_allow_model_virtual_keys":true,"personal_tokens_manage_model_keys":true,"audit_virtual_key_requests":true,"effort_rounding":"down"}`: {
 			NewTenantAllowModelVirtualKeys: true, PersonalTokensManageModelKeys: true, AuditVirtualKeyRequests: true, EffortRounding: EffortRoundDown,
+			ProviderPluginAllowedSpecs: []string{},
+			BodyCaptureMaxBytes:        DefaultBodyCaptureMaxBytes, BodyCaptureRetentionDays: DefaultBodyCaptureRetention,
+		},
+		`{"allow_otlp_body_export":true,"provider_plugin_allowed_specs":["@opencode/*","github:yetone/magpie-plugin"]}`: {
+			EffortRounding: EffortRoundUp, AllowOTLPBodyExport: true,
+			ProviderPluginAllowedSpecs: []string{"@opencode/*", "github:yetone/magpie-plugin"},
+			BodyCaptureMaxBytes:        DefaultBodyCaptureMaxBytes, BodyCaptureRetentionDays: DefaultBodyCaptureRetention,
 		},
 		`{"effort_rounding":"sideways","later_switch":true}`: def,
 	} {
 		got, err := ParseModelGatewaySettings([]byte(raw))
-		if err != nil || got != want {
+		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("ParseModelGatewaySettings(%q) = %+v, %v", raw, got, err)
 		}
-		if again, _ := ParseModelGatewaySettings(got.JSON()); again != got {
+		if again, _ := ParseModelGatewaySettings(got.JSON()); !reflect.DeepEqual(again, got) {
 			t.Errorf("round trip %+v", got)
 		}
 	}
-	if got, err := ParseModelGatewaySettings([]byte(`{`)); err == nil || got != def {
+	if got, err := ParseModelGatewaySettings([]byte(`{`)); err == nil || !reflect.DeepEqual(got, def) {
 		t.Errorf("corrupt: %+v %v", got, err)
 	}
 	if err := (ModelGatewaySettings{EffortRounding: "inherit"}).Validate(); !errors.Is(err, ErrInvalidModelGatewaySetting) {
 		t.Errorf("validate inherit: %v", err)
 	}
+	if err := (ModelGatewaySettings{EffortRounding: EffortRoundUp, ProviderPluginAllowedSpecs: []string{"../evil"}}).Validate(); !errors.Is(err, ErrInvalidModelGatewaySetting) {
+		t.Errorf("validate bad plugin allowlist: %v", err)
+	}
 	for _, v := range []string{EffortRoundUp, EffortRoundDown} {
 		if err := (ModelGatewaySettings{EffortRounding: v}).Validate(); err != nil {
 			t.Errorf("validate %s: %v", v, err)
 		}
+	}
+}
+
+func TestMagpiePluginSpecAllowlist(t *testing.T) {
+	// Empty allowlist fails closed.
+	if MagpiePluginSpecAllowed("@opencode/antigravity", nil) {
+		t.Fatal("empty allowlist must fail closed")
+	}
+	allow, err := NormalizeProviderPluginAllowedSpecs([]string{
+		"@opencode/*",
+		"magpie-foo@1.2.3",
+		"magpie-bar",
+		"github:yetone/*",
+		"github:acme/repo",
+		"github:acme/exact#v1",
+	})
+	if err != nil {
+		t.Fatalf("normalize valid allowlist: %v", err)
+	}
+	cases := []struct {
+		spec string
+		want bool
+	}{
+		{"@opencode/copilot@0.4.0", true},
+		{"@other/copilot", false},
+		{"magpie-foo@1.2.3", true},
+		{"magpie-foo@1.2.4", false}, // pinned version must match exactly
+		{"magpie-bar@2.0.0", true},  // unpinned package matches any version
+		{"github:yetone/magpie-plugin", true},
+		{"github:yetone/magpie-plugin#forksha1234", false}, // wildcard github:owner/* must reject #ref / fork-SHA injection
+		{"github:acme/repo", true},
+		{"github:acme/repo#deadbeef", false}, // unpinned github:owner/repo must reject tenant-supplied #ref
+		{"github:other/magpie-plugin", false},
+		{"github:acme/exact#v1", true},
+		{"github:acme/exact#v2", false},
+	}
+	for _, tc := range cases {
+		if got := MagpiePluginSpecAllowed(tc.spec, allow); got != tc.want {
+			t.Errorf("MagpiePluginSpecAllowed(%q) = %v, want %v", tc.spec, got, tc.want)
+		}
+	}
+	if !MagpiePluginSpecAllowed("anything-valid", []string{"*"}) {
+		t.Fatal("explicit wildcard * must match valid specs")
+	}
+	if _, err := NormalizeProviderPluginAllowedSpecs([]string{"bad;cmd"}); err == nil {
+		t.Fatal("invalid allowlist entry must be rejected")
 	}
 }
 

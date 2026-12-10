@@ -3,8 +3,10 @@ import { Link } from "@tanstack/react-router";
 import {
   ArrowRightIcon,
   BlocksIcon,
+  BotIcon,
   CircleCheckIcon,
   CircleXIcon,
+  FileTextIcon,
   PlugIcon,
   ServerCogIcon,
 } from "lucide-react";
@@ -19,7 +21,13 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import { useAuditActionLabel, useAuditResourceTypeLabel } from "~/features/audit/actionLabels";
 import { auditQuery } from "~/features/audit/api";
-import { mcpQuery, pluginsQuery, skillsQuery } from "~/features/capabilities/api";
+import {
+  instructionsQuery,
+  mcpQuery,
+  pluginsQuery,
+  skillsQuery,
+  subagentsQuery,
+} from "~/features/capabilities/api";
 import { dashboardOperationsQuery } from "~/features/dashboard/api";
 import { useMemberNames } from "~/features/projects/api";
 import { formatRelative } from "~/lib/format";
@@ -183,18 +191,36 @@ function RecentCapabilities({ tenant }: FeedsProps) {
   const skills = useQuery(skillsQuery(tenant));
   const mcp = useQuery(mcpQuery(tenant));
   const plugins = useQuery(pluginsQuery(tenant));
+  const instructions = useQuery(instructionsQuery(tenant));
+  const subagents = useQuery(subagentsQuery(tenant));
   const items = [
     ...(skills.data?.items ?? []).map((x) => ({ ...x, kind: "skill" as const, icon: BlocksIcon })),
     ...(mcp.data?.items ?? []).map((x) => ({ ...x, kind: "mcp" as const, icon: ServerCogIcon })),
     ...(plugins.data?.items ?? []).map((x) => ({ ...x, kind: "plugin" as const, icon: PlugIcon })),
+    ...(instructions.data?.items ?? []).map((x) => ({
+      ...x,
+      kind: "instruction" as const,
+      icon: FileTextIcon,
+    })),
+    ...(subagents.data?.items ?? []).map((x) => ({
+      ...x,
+      kind: "subagent" as const,
+      icon: BotIcon,
+    })),
   ]
     .sort(byUpdated)
     .slice(0, LIMIT);
   return (
     <FeedCard
       title={t("dashboard:feeds.capabilities")}
-      loading={skills.isPending || mcp.isPending || plugins.isPending}
-      error={skills.error ?? mcp.error ?? plugins.error}
+      loading={
+        skills.isPending ||
+        mcp.isPending ||
+        plugins.isPending ||
+        instructions.isPending ||
+        subagents.isPending
+      }
+      error={skills.error ?? mcp.error ?? plugins.error ?? instructions.error ?? subagents.error}
       empty={items.length === 0}
       more={
         <MoreLink to="/t/$tenantSlug/capabilities" tenant={tenant}>

@@ -27,7 +27,11 @@
     "anthropic": "Anthropic",
     "openai": "OpenAI",
     "gemini": "Gemini",
-    "openai_compatible": "OpenAI 兼容"
+    "openai_compatible": "OpenAI 兼容",
+    "bedrock": "AWS Bedrock",
+    "vertex": "Google Vertex AI",
+    "azure": "Azure OpenAI",
+    "magpie_plugin": "Magpie 插件"
   },
   "conversion": {
     "opengent": "由 OpenGent 转换",
@@ -37,7 +41,8 @@
   "protocols": {
     "anthropic": "Anthropic Messages",
     "chat": "Chat Completions",
-    "responses": "Responses"
+    "responses": "Responses",
+    "gemini": "Google Gemini"
   },
   "authKinds": {
     "api_key": "API Key",
@@ -131,9 +136,39 @@
     "label": "认证头",
     "default": "默认（按协议）",
     "x-api-key": "仅 x-api-key",
+    "x-goog-api-key": "x-goog-api-key（Gemini / Vertex）",
     "bearer": "仅 Authorization Bearer",
+    "api-key": "api-key（Azure）",
     "both": "双头发送（Anthropic 中转兼容）",
-    "hint": "默认对 Anthropic 发送 x-api-key，其余发送 Bearer；仅部分非官方 Anthropic 中转需要双头发送。"
+    "hint": "默认对 Anthropic 发送 x-api-key，Gemini 发送 x-goog-api-key，Azure 发送 api-key，其余发送 Bearer；仅部分非官方 Anthropic 中转需要双头发送。"
+  },
+  "cloudConfig": {
+    "heading": "企业云供应商路由配置",
+    "awsRegion": "AWS 区域",
+    "awsRegionPlaceholder": "us-east-1",
+    "awsAuthMode": "Bedrock 认证方式",
+    "awsAuthSigv4": "IAM SigV4 JSON（access_key_id + secret_access_key）",
+    "awsAuthBearer": "Bedrock API Key（Bearer）",
+    "awsApiMode": "Bedrock API 模式",
+    "awsApiInvokeModel": "InvokeModel（Anthropic）",
+    "awsApiConverse": "Converse（OpenAI Chat）",
+    "awsApiMantle": "Mantle（/v1 · /openai/v1 · /anthropic）",
+    "gcpAuthMode": "Vertex 认证方式",
+    "gcpAuthServiceAccount": "Service Account JSON（OAuth2）",
+    "gcpAuthApiKey": "Express Mode（API Key · x-goog-api-key）",
+    "gcpProjectId": "GCP 项目 ID",
+    "gcpProjectIdPlaceholder": "my-gcp-project",
+    "gcpProjectIdOptionalPlaceholder": "Express Mode 可留空（默认 global publishers/google）",
+    "gcpLocation": "GCP 区域",
+    "gcpLocationPlaceholder": "global / us / eu / us-east5",
+    "gcpPublisher": "Vertex 发布方",
+    "gcpPublisherAnthropic": "Anthropic（Claude rawPredict）",
+    "gcpPublisherGoogle": "Google（Gemini 原生）",
+    "gcpPublisherOpenai": "OpenAI 兼容（Partner MaaS）",
+    "azureApiVersion": "Azure API 版本",
+    "azureApiVersionPlaceholder": "2025-04-01-preview",
+    "azureDeployment": "默认部署名（可选）",
+    "azureDeploymentPlaceholder": "留空时默认使用目录条目的 backend_model"
   },
   "providerEditor": {
     "nativeMode": "内置直连",
@@ -166,7 +201,8 @@
     "protocolTabs": {
       "chat": "OpenAI 兼容",
       "responses": "OpenAI Responses",
-      "anthropic": "Anthropic 兼容"
+      "anthropic": "Anthropic 兼容",
+      "gemini": "Google Gemini"
     },
     "detectProtocols": "检测协议",
     "detecting": "正在检测…",
@@ -192,10 +228,10 @@
     "modelsTitle": "模型",
     "modelTabs": {
       "all": "供应商列表",
-      "selected": "仅所选",
-      "latest": "每系最新"
+      "selected": "仅所选"
     },
     "filterModelsPlaceholder": "筛选 {count} 个模型…",
+    "selectLatest": "选每系最新",
     "selectAll": "全选",
     "selectNone": "全不选",
     "showMore": "显示其余 {count} 个",
@@ -214,6 +250,7 @@
     "chatUrlLabel": "OpenAI Chat 地址",
     "responsesUrlLabel": "Responses 地址",
     "anthropicUrlLabel": "Anthropic 地址",
+    "geminiUrlLabel": "Gemini 原生地址",
     "modelsUrlLabel": "模型列表地址",
     "duplicate": "复制",
     "remove": "移除",
@@ -310,6 +347,11 @@
     "dialogDescription": "自有供应商配置使用平台内置的模型网关；外部连接对接已有的 CLIProxyAPI、LiteLLM Proxy、New API 或 Sub2API。",
     "empty": "还没有供应商配置或外部连接",
     "emptyDescription": "添加自有供应商配置（OpenGent 内置）或外部模型网关连接，然后在模型目录中发布模型。",
+    "searchPlaceholder": "按名称或地址搜索供应商…",
+    "toggleStatus": "切换 {name} 启停状态",
+    "enabledYes": "已开启",
+    "enabledNo": "已关闭",
+    "countFreeActive": "免费不计费（0×，按 $0 估算）",
     "deleteTitle": "删除供应商配置或连接",
     "deleteDescription": "将删除 {name} 及其账户、模型目录与凭据；若仍有路由组引用该连接，将自动移除对应成员并重新发布或停用受影响的路由组。",
     "officialUrl": "官方地址",
@@ -331,6 +373,7 @@
       "status": "状态",
       "enabled": "启用",
       "upstream": "上游供应商",
+      "baseApi": "默认协议",
       "upstreamUrl": "上游地址",
       "inferenceUrl": "推理地址",
       "inferenceKey": "推理凭据",
@@ -419,6 +462,13 @@
     "addableHelp": "依据 {time} 读取的上游列表；添加时仍需确认。",
     "addableNever": "同步成功后在这里列出上游新增的模型。",
     "addableEmpty": "模型目录已包含上游的全部模型。",
+    "reappearedTitle": "有 {count} 个曾因上游缺失自动停用的模型现已重新上线",
+    "reappearedHelp": "定期同步不会自动重新启用已停用模型，可按需点击下方按钮一键恢复启用。",
+    "reenableModel": "重新启用 {model}",
+    "reenabled": "已重新启用 {model}",
+    "batchAddButton": "批量添加已选（{count}）",
+    "batchAdded": "已批量添加 {count} 个模型到目录",
+    "batchAddedPartial": "已添加 {added} 个模型，{failed} 个失败",
     "truncated": "上游模型较多，只比对了前 500 个。",
     "add": "添加",
     "addModel": "添加 {model} 到模型目录",
@@ -441,6 +491,14 @@
     "dialogDescription": "上游 API Key 只写不读，保存为信封加密的密钥，不能被密钥接口或实例读取。",
     "empty": "还没有账户",
     "emptyDescription": "添加上游 API Key 后，路由到该供应商配置的请求会使用这些账户。",
+    "toggleStatus": "切换账户 {name} 启停状态",
+    "coolingBadge": "冷却中 {sec}s",
+    "bulkMode": "批量粘贴",
+    "serviceTokenMode": "企业云 JSON 凭据",
+    "serviceTokenHint": "粘贴 AWS IAM JSON（{access_key_id, secret_access_key}）或 GCP Service Account JSON；只写不读并信封加密存储。",
+    "serviceTokenPlaceholder": "{\"access_key_id\":\"AKIA...\",\"secret_access_key\":\"...\"}",
+    "singleMode": "单个 Key",
+    "bulkHelp": "每行粘贴一个 API Key（最多 50 个），保存时将自动编号批量创建。",
     "externalNote": "外部连接的账户从外部平台同步，这里只读；请在外部平台中管理。",
     "deleteTitle": "删除账户",
     "deleteDescription": "将删除账户 {name} 及其凭据。",
@@ -484,6 +542,12 @@
     "lookupRefBtn": "从 models.dev 补全",
     "lookupNotFound": "离线 models.dev 目录未匹配到该模型",
     "lookupApplied": "已从离线 models.dev 目录补全参考信息",
+    "caps": {
+      "maxOutput": "最大输出 {tokens}",
+      "reasoning": "深度推理",
+      "toolCall": "工具调用",
+      "vision": "视觉识图"
+    },
     "fields": {
       "slug": "对外模型名",
       "price": "参考/单价 (USD/1M)",
@@ -635,6 +699,7 @@
     "currency": "请输入 3 位字母的 ISO 4217 币种代码，例如 USD。",
     "priceRequired": "设置价格时必须填写。",
     "price": "请输入不超过 1000000 的非负数，最多 10 位小数。",
+    "priceRate": "请输入 0 到 100 之间的价格倍率。",
     "scopeRefSelf": "单用户凭据需要填写管理凭据所属的后端用户 ID 或用户名",
     "managementForScope": "单用户凭据需要管理地址与管理凭据",
     "managementForDedicated": "专属后端级别需要管理地址与管理凭据",
@@ -1334,7 +1399,7 @@
     "noCooldown": "正常可调度"
   },
   "policies": {
-    "subtitle": "在模型网关派发上游前按优先级执行纯声明式、纯内存有界规则（零任意代码、零正则，不记录提示词正文）。",
+    "subtitle": "在模型网关派发上游前按优先级执行纯声明式、纯内存有界规则（默认无正则且不留存正文；开启 D-129 开关后支持受限 RE2 正则与系统提示词注入）。",
     "readOnlyNotice": "当前为只读视图（审计员权限）：可以查看生效策略与运行干跑模拟，不能新增、修改或删除规则。",
     "actions": {
       "create": "新建策略",
@@ -1385,11 +1450,18 @@
       "hasImagesNo": "不含图片/文件",
       "minChars": "消息 ≥ {count} 字符",
       "maxChars": "消息 ≤ {count} 字符",
+      "promptRegexes": "正则匹配：{count} 条",
       "deny": "拒绝请求（403 POLICY_DENIED）",
       "capTokens": "输出上限 ≤ {tokens}",
       "effort": "推理强度 → {effort}",
       "preferProviders": "优先连接：{count} 个",
-      "requirePii": "强制纯内存 PII 脱敏"
+      "requirePii": "强制纯内存 PII 脱敏",
+      "injectSystemPrompt": "注入系统提示词（{mode}）",
+      "injectModes": {
+        "prepend": "前置",
+        "append": "追加",
+        "replace": "替换"
+      }
     },
     "empty": {
       "title": "还没有策略规则",
@@ -1438,6 +1510,17 @@
       "hasImages": "包含图片或文件",
       "minMessageChars": "最小消息字符数",
       "maxMessageChars": "最大消息字符数",
+      "promptRegexes": "提示词 RE2 正则条件（D-129，每行一条，最多 8 条）",
+      "promptRegexesPlaceholder": "(?i)confidential|内部机密",
+      "promptRegexesDisabled": "需同时开启平台与租户的 D-129 策略正则开关后才可保存正则条件。",
+      "injectSystemPrompt": "注入系统提示词（D-129）",
+      "injectSystemPromptUnset": "不注入",
+      "injectSystemPromptPrepend": "前置到系统提示词",
+      "injectSystemPromptAppend": "追加到系统提示词",
+      "injectSystemPromptReplace": "替换系统提示词",
+      "injectSystemPromptContent": "系统提示词正文",
+      "injectSystemPromptPlaceholder": "请始终遵守公司安全规范作答。",
+      "injectSystemPromptDisabled": "需同时开启平台与租户的 D-129 策略系统提示词开关后才可保存该动作。",
       "actionsHeading": "命中动作（至少配置一项）",
       "actionKind": "动作类型",
       "actionGuardrail": "护栏改写 / 路由偏好",
@@ -1487,6 +1570,8 @@
       "resultHeading": "模拟结果",
       "matchedKeywords": "模拟命中关键词（逗号分隔，仅用于测试内容路由规则，不保存）",
       "matchedKeywordsPlaceholder": "例如 urgent, 翻译",
+      "promptText": "样例提示词正文（可选，仅在纯内存中用于测试 D-129 RE2 正则策略，不保存不记日志）",
+      "promptTextPlaceholder": "输入一段样例提示词验证 prompt_regexes 命中效果",
       "simulateRouteBtn": "模拟路由",
       "stageContentRoute": "内容意图路由",
       "contentRouteMatched": "命中规则「{name}」→ 成员 #{index}",
@@ -1513,7 +1598,7 @@
       "deniedBy": "拦截策略：{name}（{id}）",
       "contentOn": "租户已开启内容结构特征检测",
       "contentOff": "租户未开启内容结构特征检测",
-      "skippedContent": "已跳过 {count} 条依赖请求结构特征的策略（需在租户安全策略开启“内容意图路由”）。",
+      "skippedContent": "已跳过 {count} 条依赖请求结构特征或 D-129 RE2 正则的策略（请确认已开启“内容意图路由”或 D-129 正则开关）。",
       "effectiveActions": "合并后生效动作",
       "noEffectiveActions": "无改写动作（按原请求与路由组默认顺序派发）。",
       "matchedHeading": "命中的策略（按优先级顺序）",
@@ -1526,6 +1611,7 @@
     "description": "快捷调整与模型网关直接相关的安全与运行开关，保存后立即写入租户安全策略。",
     "sections": {
       "protection": "推理防护与隐私",
+      "d129": "D-129 治理与诊断（按需开启）",
       "runtime": "网关运行与生效方式",
       "keys": "模型 API Key（虚拟 Key）"
     },
@@ -1610,7 +1696,8 @@
       "ips": "IPv4 地址（IP）",
       "secrets": "密钥与 Token（sk- / AKIA / ghp_ / glpat-）",
       "credit_cards": "银行卡号（Luhn 校验）",
-      "national_ids": "身份证 / SSN（CN_ID / SSN）"
+      "national_ids": "身份证 / SSN（CN_ID / SSN）",
+      "custom_terms": "自定义脱敏词"
     },
     "customTerms": {
       "label": "自定义脱敏词（精确字面匹配）",
@@ -1637,6 +1724,83 @@
       "replacements": "共替换 {count} 处",
       "categoriesHit": "命中类别",
       "noMatches": "未命中任何脱敏规则（原文原样透传）。"
+    }
+  },
+  "magpiePlugins": {
+    "button": "Magpie 插件供应商",
+    "title": "Magpie 供应商插件",
+    "description": "安装 OpenCode v1 / Magpie 社区供应商插件，直接通过 OpenGent 模型网关接入更多订阅与第三方供应商。",
+    "websiteLink": "打开 {name} 官网",
+    "tabs": {
+      "installed": "已安装（{count}）",
+      "catalog": "社区插件市场"
+    },
+    "gate": {
+      "platformOff": "平台总闸门 allow_provider_plugins（D-129）当前未开启。请联系超级管理员在「平台设置 → 模型网关」中放开。",
+      "tenantOff": "当前租户尚未启用 Magpie 供应商插件。请前往「模型网关设置」开启“允许通过 Magpie / OpenCode v1 插件接入供应商”。",
+      "openSettings": "打开网关设置"
+    },
+    "install": {
+      "placeholder": "@magpie-community/opencode-copilot-auth 或 github:owner/repo",
+      "action": "安装",
+      "installing": "安装中…",
+      "success": "已安装插件 {name}",
+      "hint": "在 Gateway 隔离目录通过 --ignore-scripts 安全安装并记录包摘要；账户凭据经信封加密存库，绝不明文落盘。"
+    },
+    "catalog": {
+      "searchPlaceholder": "搜索 Magpie 社区供应商插件…",
+      "offlineNotice": "当前展示内置精选清单（远端 Magpie 插件目录暂不可达）。",
+      "installed": "已安装",
+      "notAllowed": "白名单未放行",
+      "notAllowedHint": "平台白名单尚未放行该插件包，请超级管理员在「平台设置 → 模型网关」中添加后安装。",
+      "website": "官网",
+      "empty": "未找到匹配的供应商插件。"
+    },
+    "installed": {
+      "emptyTitle": "尚未安装 Magpie 供应商插件",
+      "emptyDescription": "切换到「社区插件市场」浏览一键安装，或直接输入 npm / GitHub 插件包名安装。",
+      "modelsCount": "已发现 {count} 个模型",
+      "optionsHeading": "插件开关选项",
+      "filtersModels": "影响模型列表",
+      "sync": "同步探测",
+      "synced": "已同步插件 {name}",
+      "createProvider": "接入为供应商",
+      "providerCreated": "已创建供应商 {name} 并导入发现的模型",
+      "signIn": "登录账户",
+      "enable": "启用",
+      "disable": "停用",
+      "updated": "已更新插件 {name}",
+      "uninstall": "卸载",
+      "uninstalled": "已卸载插件 {name}",
+      "uninstallTitle": "卸载 {name}？",
+      "uninstallDescription": "将从本租户移除该插件登记；若仍有供应商引用该插件需先删除对应供应商。",
+      "status": {
+        "installed": "已安装",
+        "ready": "就绪",
+        "disabled": "已停用",
+        "error": "异常"
+      }
+    },
+    "signIn": {
+      "title": "登录 {name}",
+      "description": "凭据仅在 Gateway 内存完成换取，并立即信封加密保存到目标模型网关供应商账户。",
+      "providerLabel": "目标供应商",
+      "noProvider": "尚无绑定到此插件的模型网关供应商，请先点击“接入为供应商”。",
+      "methodLabel": "登录方式",
+      "accountLabel": "账户标签（可选）",
+      "accountLabelPlaceholder": "例如：team-primary",
+      "apiKeyLabel": "API 密钥",
+      "apiKeyPlaceholder": "粘贴供应商 API Key",
+      "saveApiKey": "加密保存账户",
+      "startOAuth": "开始 OAuth 授权",
+      "openAuthUrl": "打开授权页面",
+      "deviceCode": "设备验证码",
+      "copyCode": "复制",
+      "codeCopied": "已复制验证码",
+      "pasteCodeLabel": "授权码 / 回调码",
+      "pasteCodePlaceholder": "粘贴完成浏览器授权后显示的授权码",
+      "completeOAuth": "完成并加密保存账户",
+      "saved": "已加密保存账户 {label}"
     }
   }
 }

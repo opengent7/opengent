@@ -2,7 +2,9 @@
   "tabs": {
     "skills": "Skills",
     "mcp": "MCP servers",
-    "plugins": "Agent plugins"
+    "plugins": "Agent plugins",
+    "instructions": "Instructions",
+    "subagents": "Subagents"
   },
   "fields": {
     "name": "Name",
@@ -25,11 +27,13 @@
   "agentPicker": {
     "disabledBadge": "Disabled",
     "mcpPendingBadge": "Not synced yet",
+    "subagentPendingBadge": "No subagent sync",
     "showDisabled": "Show disabled agents ({count})",
     "hideDisabled": "Hide disabled agents",
     "syncedWithPolicy": "Synced with enabled agents from Agent & Access Policy.",
     "noneEnabled": "No supported agents are currently enabled in Agent & Access Policy. Pick from disabled agents below or leave empty to apply to all.",
-    "mcpSyncNote": "Automatic MCP sync currently applies to Claude Code and Codex only.",
+    "mcpSyncNote": "Automatic MCP sync covers all 7 managed agents (Claude Code, Codex, OpenCode, Pi, Antigravity, Qwen Code, and Cursor).",
+    "subagentSyncNote": "Automatic managed subagent sync supports Claude Code, Codex (.toml), Cursor, OpenCode, Antigravity, and Qwen Code; agents marked \"No subagent sync\" skip subagent files inside instances.",
     "unsupportedEnabled": "Enabled agents without automatic capability sync yet: {agents}."
   },
   "agentsHelp": "Leave empty to apply to all agents.",
@@ -37,7 +41,9 @@
   "types": {
     "skill": "Skill",
     "mcp": "MCP",
-    "plugin": "Plugin"
+    "plugin": "Plugin",
+    "instruction": "Instruction",
+    "subagent": "Subagent"
   },
   "modes": {
     "default": "On by default",
@@ -81,6 +87,46 @@
     "current": "Current",
     "review": "Review and publish",
     "uploaded": "Upload"
+  },
+  "scan": {
+    "status": {
+      "pending": "Pending scan",
+      "clean": "Scan clean",
+      "warn": "Scan warning",
+      "high": "High risk"
+    },
+    "severity": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "critical": "Critical"
+    },
+    "findingsHeading": "{count, plural, one {# static scan finding} other {# static scan findings}} (risk score {score}/100)",
+    "policy": {
+      "title": "High-risk Skill security policy",
+      "saved": "High-risk Skill policy updated",
+      "warnDescription": "High-risk scan findings are flagged for review while still allowing publishing and instance delivery.",
+      "blockDescription": "High-risk Skills are blocked on create, import, and version upload, and existing high-risk Skills are skipped during instance sync.",
+      "options": {
+        "warn": "Warn only (default)",
+        "block": "Block publish & delivery"
+      }
+    },
+    "mcpPolicy": {
+      "title": "High-risk stdio MCP security policy",
+      "saved": "High-risk stdio MCP policy updated",
+      "warnDescription": "High-risk stdio MCP scan findings (inline shell/eval, remote URL runners, loader env overrides, hardcoded secrets) are flagged for review while still allowing saving and instance delivery.",
+      "blockDescription": "High-risk stdio MCP servers are blocked on create and config update, and existing high-risk stdio MCP servers are skipped during instance sync.",
+      "options": {
+        "warn": "Warn only (default)",
+        "block": "Block save & delivery"
+      }
+    },
+    "mcpReport": {
+      "title": "Static security scan for {name}",
+      "description": "Metadata-only findings for stdio command, arguments, and literal environment variables (no secret values are ever echoed).",
+      "empty": "No risk findings detected."
+    }
   },
   "version": {
     "title": "Upload a new version of {name}",
@@ -271,7 +317,112 @@
       "openFromJson": "Batch import {count} servers",
       "submit": "Import {count} MCP {count, plural, one {server} other {servers}}",
       "doneSummary": "Imported {created} of {total} MCP servers"
+    },
+    "remoteModeLabel": "Gateway integration mode",
+    "testOkWithTools": "{name} connected ({ms} ms, {count} tools discovered)",
+    "disabledToolsBadge": "{count} disabled",
+    "disabledTools": {
+      "label": "Disabled tools (disabled_tools)",
+      "help": "One MCP tool name per line or comma-separated. Blocked at the Gateway proxy and synced to supporting agents (Claude Code, Codex, OpenCode, Qwen Code).",
+      "placeholder": "delete_repository\ndrop_table",
+      "discoverAction": "Test & discover tools",
+      "discovering": "Discovering tools…",
+      "discoveredSummary": "Discovered {count} tools from upstream (uncheck to disable)",
+      "discoveredTruncated": "Upstream returned more than 256 tools; showing the first 256.",
+      "discoveredEmpty": "Connected, but upstream returned no tools list (you can still disable tools by name below).",
+      "discoverFailed": "Tool discovery failed: {reason}"
+    },
+    "remoteModes": {
+      "standard": "Standard remote MCP",
+      "oauth": "Remote MCP with OAuth 2.0",
+      "web_search": "Built-in Web Search MCP"
+    },
+    "webSearch": {
+      "badge": "Web Search ({provider})",
+      "description": "Gateway directly serves an MCP web_search tool backed by the selected search provider. API keys remain in Gateway memory and never enter instances.",
+      "provider": "Search provider",
+      "providers": {
+        "tavily": "Tavily",
+        "brave": "Brave Search",
+        "exa": "Exa",
+        "searxng": "SearXNG (self-hosted)"
+      },
+      "secret": "API key secret",
+      "secretPlaceholder": "Select a platform secret",
+      "secretOptionalPlaceholder": "No secret (optional for SearXNG)",
+      "baseUrl": "Custom endpoint URL",
+      "baseUrlHelp": "Required for SearXNG; optional override for other providers (public HTTPS only).",
+      "maxResults": "Max results (1–20)"
+    },
+    "oauth": {
+      "badge": "OAuth 2.0",
+      "menuAction": "OAuth connection",
+      "title": "OAuth connection for {name}",
+      "description": "Tokens are acquired via PKCE and stored envelope-encrypted on the control plane. The Gateway injects and refreshes access tokens in memory without exposing them to instances.",
+      "issuerUrl": "Issuer URL (optional)",
+      "authorizationUrl": "Authorization URL",
+      "tokenUrl": "Token URL",
+      "clientId": "Client ID",
+      "clientSecret": "Client secret (optional)",
+      "noClientSecret": "Public client (PKCE only)",
+      "scopes": "Scopes (space or comma separated)",
+      "tokenScope": "Token scope",
+      "tokenScopes": {
+        "shared": "Shared across authorized instances",
+        "per_user": "Per-user individual token"
+      },
+      "discover": "Auto-discover (RFC 9728 / 8414)",
+      "discovering": "Discovering…",
+      "discoverSuccess": "Discovered OAuth endpoints",
+      "statusConnected": "Connected",
+      "statusDisconnected": "Not authorized yet",
+      "refreshAvailable": "Auto-refresh enabled",
+      "expiresAt": "Expires at",
+      "grantedScopes": "Granted scopes",
+      "authorize": "Authorize in browser",
+      "reauthorize": "Reconnect / re-authorize",
+      "revoke": "Revoke token",
+      "revoked": "OAuth token revoked",
+      "callbackOk": "MCP OAuth authorization completed",
+      "callbackError": "MCP OAuth authorization failed or was canceled"
     }
+  },
+  "instruction": {
+    "create": "New instruction",
+    "edit": "Edit {name}",
+    "description": "Managed instructions are synced into each agent's instruction file (CLAUDE.md, AGENTS.md, GEMINI.md, QWEN.md, Cursor rules) inside a managed block while preserving member notes.",
+    "content": "Instruction content (Markdown)",
+    "contentPlaceholder": "Write repository conventions, review standards, or security guidelines…",
+    "contentHelp": "Up to 64 KiB of Markdown text. Synced inside <!-- OPENGENT:MANAGED:START --> markers.",
+    "created": "Instruction created",
+    "updated": "Instruction updated",
+    "empty": "No instructions yet",
+    "emptyDescription": "Create reusable Markdown instruction blocks to sync across agents on instances."
+  },
+  "subagent": {
+    "create": "New subagent",
+    "edit": "Edit {name}",
+    "description": "Managed subagents are synced into each agent's subagents directory in its native format (.codex/agents/<name>.toml for Codex; <name>.md with YAML frontmatter for Claude Code, Cursor, OpenCode, Antigravity, and Qwen Code).",
+    "model": "Model override (optional)",
+    "modelPlaceholder": "e.g. claude-sonnet-4-6",
+    "effort": "Reasoning effort (optional)",
+    "effortHelp": "Written as effort in Claude Code and model_reasoning_effort in Codex.",
+    "efforts": {
+      "default": "Default (inherit)",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high (xhigh)",
+      "max": "Max"
+    },
+    "tools": "Allowed tools (optional, comma or newline separated)",
+    "toolsPlaceholder": "Read, Grep, Glob, Bash",
+    "prompt": "System prompt",
+    "promptPlaceholder": "Describe this subagent's role, constraints, and expected output format…",
+    "created": "Subagent created",
+    "updated": "Subagent updated",
+    "empty": "No subagents yet",
+    "emptyDescription": "Define reusable specialist subagents synced across agents on instances."
   },
   "plugin": {
     "create": "New plugin",
@@ -348,7 +499,9 @@
     "shared": "Delivery of tenant-wide entries in this project",
     "noShared": "No tenant-wide entries",
     "ownSkills": "Project skills",
-    "ownMcp": "Project MCP servers"
+    "ownMcp": "Project MCP servers",
+    "ownInstructions": "Project instructions",
+    "ownSubagents": "Project subagents"
   },
   "marketplace": {
     "allCategories": "All categories",

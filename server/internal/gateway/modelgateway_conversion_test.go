@@ -33,7 +33,7 @@ func TestCandidateProtocol(t *testing.T) {
 		cliproxyapi.New(connector.Options{}), newapi.New(connector.Options{}), sub2api.New(connector.Options{}),
 	} {
 		key := plugin.Manifest().PluginKey
-		for _, client := range wire.Protocols() {
+		for _, client := range plugin.Manifest().SupportedProtocols {
 			if got, direct := candidateProtocol(plugin, domain.GatewayConversionBackend, client, wire.Anthropic); got != client || !direct {
 				t.Errorf("%s backend %s: got %q direct=%v", key, client, got, direct)
 			}

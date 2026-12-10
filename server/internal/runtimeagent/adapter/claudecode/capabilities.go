@@ -18,9 +18,11 @@ import (
 const Agent = "claude-code"
 
 const (
-	SkillsDir      = ".claude/skills"
-	UserConfig     = ".claude.json"
-	MarketplaceDir = ".opengent/marketplaces/claude"
+	SkillsDir        = ".claude/skills"
+	InstructionsFile = ".claude/CLAUDE.md"
+	SubagentsDir     = ".claude/agents"
+	UserConfig       = ".claude.json"
+	MarketplaceDir   = ".opengent/marketplaces/claude"
 )
 
 var marketplace = capsync.Marketplace{
@@ -61,8 +63,18 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 		managed.Only = map[string]string{"mcpServers": Agent + " mcp"}
 		managed.NestedOnly = map[string]map[string]string{"projects": {"mcpServers": Agent + " mcp"}}
 	}
+	var errs []error
 	if err := capsync.MergeConfig(e, UserConfig, "json", "claude-mcp.json", managed); err != nil {
-		return fmt.Errorf("claude mcp: %w", err)
+		errs = append(errs, fmt.Errorf("claude mcp: %w", err))
+	}
+	if err := syncDisabledMCPTools(e, capsync.For(p.MCP, Agent)); err != nil {
+		errs = append(errs, fmt.Errorf("claude disabled mcp tools: %w", err))
+	}
+	if err := capsync.SyncInstructions(e, InstructionsFile, capsync.For(p.Instructions, Agent)); err != nil {
+		errs = append(errs, fmt.Errorf("claude instructions: %w", err))
+	}
+	if err := capsync.SyncSubagents(e, SubagentsDir, Agent, capsync.For(p.Subagents, Agent), p.ManagedOnly); err != nil {
+		errs = append(errs, fmt.Errorf("claude subagents: %w", err))
 	}
 	var plugins []capsync.Plugin
 	for _, pl := range p.Plugins {
@@ -70,7 +82,10 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 			plugins = append(plugins, pl)
 		}
 	}
-	return syncPlugins(ctx, e, plugins)
+	if err := syncPlugins(ctx, e, plugins); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // 密钥仅以 ${VAR} 引用，由 Claude Code 连接 MCP 时从进程环境展开。
@@ -258,4 +273,117 @@ func disableUnmanagedPlugins(e capsync.Env, plugins []capsync.Plugin) error {
 		}
 	}
 	return nil
+}
+
+const claudeMCPDenyState = ".opengent/state/claude-mcp-tools-deny.json"
+
+// syncDisabledMCPTools merges managed mcp__<server>__<tool> entries into .claude/settings.json permissions.deny,
+// preserving any user-authored deny entries.
+func syncDisabledMCPTools(e capsync.Env, servers []capsync.MCP) error {
+	want := make([]string, 0)
+	seen := map[string]struct{}{}
+	for _, m := range servers {
+		srv := capsync.NormalizeMCPToolToken(m.Name)
+		if srv == "" {
+			continue
+		}
+		for _, tool := range m.DisabledTools {
+			tok := capsync.NormalizeMCPToolToken(tool)
+			if tok == "" {
+				continue
+			}
+			rule := "mcp__" + srv + "__" + tok
+			if _, dup := seen[rule]; dup {
+				continue
+			}
+			seen[rule] = struct{}{}
+			want = append(want, rule)
+		}
+	}
+	slices.Sort(want)
+
+	statePath := e.Path(claudeMCPDenyState)
+	var prev []string
+	if raw, err := os.ReadFile(statePath); err == nil { //nolint:gosec // Fixed native state path.
+		_ = json.Unmarshal(raw, &prev)
+	}
+	if len(want) == 0 && len(prev) == 0 {
+		return nil
+	}
+
+	settingsPath := e.Path(".claude/settings.json")
+	doc := map[string]any{}
+	if raw, err := os.ReadFile(settingsPath); err == nil && len(bytes.TrimSpace(raw)) > 0 { //nolint:gosec // Fixed native settings path.
+		if uerr := json.Unmarshal(raw, &doc); uerr != nil {
+			return fmt.Errorf("parse .claude/settings.json: %w", uerr)
+		}
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	perms, _ := doc["permissions"].(map[string]any)
+	if perms == nil {
+		perms = map[string]any{}
+	}
+	var cur []string
+	if rawDeny, ok := perms["deny"].([]any); ok {
+		for _, it := range rawDeny {
+			if s, ok := it.(string); ok {
+				cur = append(cur, s)
+			}
+		}
+	}
+	prevSet := map[string]bool{}
+	for _, p := range prev {
+		prevSet[p] = true
+	}
+	next := make([]string, 0, len(cur)+len(want))
+	added := map[string]bool{}
+	for _, c := range cur {
+		if prevSet[c] {
+			continue
+		}
+		if !added[c] {
+			added[c] = true
+			next = append(next, c)
+		}
+	}
+	for _, w := range want {
+		if !added[w] {
+			added[w] = true
+			next = append(next, w)
+		}
+	}
+
+	if len(next) > 0 {
+		perms["deny"] = next
+		doc["permissions"] = perms
+	} else {
+		delete(perms, "deny")
+		if len(perms) == 0 {
+			delete(doc, "permissions")
+		} else {
+			doc["permissions"] = perms
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	if err := os.WriteFile(settingsPath, encoded, 0o600); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o700); err != nil {
+		return err
+	}
+	stateEncoded, err := json.Marshal(want)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(statePath, stateEncoded, 0o600)
 }

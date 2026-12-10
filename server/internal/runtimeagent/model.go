@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -196,6 +197,12 @@ func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if auth := r.Header.Get("Authorization"); len(auth) >= len("Bearer ") && strings.EqualFold(auth[:len("Bearer ")], "Bearer ") {
 		token = auth[len("Bearer "):]
 	}
+	if token == "" {
+		token = strings.TrimSpace(r.Header.Get("X-Goog-Api-Key"))
+	}
+	if token == "" && r.URL != nil && r.URL.RawQuery != "" {
+		token = queryParamValue(r.URL.RawQuery, "key")
+	}
 	if subtle.ConstantTimeCompare([]byte(token), []byte(ph)) != 1 {
 		http.Error(w, "invalid credential", http.StatusUnauthorized)
 		return
@@ -225,12 +232,17 @@ func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "https", endpoint
 			pr.Out.Host = endpoint
-			// ReverseProxy 在 Rewrite 前会剔除含分号参数，破坏 MCP SSE 签名查询串；原样恢复 RawQuery/RawPath。
-			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+			// ReverseProxy 在 Rewrite 前会剔除含分号参数，破坏 MCP SSE 签名查询串；仅在 /mcp/ 原样保留，/m/ 与 /p/ 剥离 key/api_key 占位凭据。
+			if strings.HasPrefix(pr.In.URL.Path, "/mcp/") {
+				pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+			} else {
+				pr.Out.URL.RawQuery = stripPlaceholderQueryKeys(pr.In.URL.RawQuery)
+			}
 			pr.Out.URL.RawPath = pr.In.URL.RawPath
 			// 占位凭据不离开实例；真实认证头由代换端点或远程 MCP Gateway 代理写入。
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("X-Api-Key")
+			pr.Out.Header.Del("X-Goog-Api-Key")
 			pr.Out.Header.Del("Api-Key")
 			pr.Out.Header.Del("Proxy-Authorization")
 		},
@@ -244,6 +256,51 @@ func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
 	}
 	m.id = id
 	return m.rp, nil
+}
+
+func queryParamValue(rawQuery, name string) string {
+	for _, part := range strings.FieldsFunc(rawQuery, func(c rune) bool { return c == '&' || c == ';' }) {
+		k, v, hasEq := strings.Cut(part, "=")
+		if !hasEq {
+			continue
+		}
+		if uk, err := url.QueryUnescape(k); err == nil {
+			k = uk
+		}
+		if strings.EqualFold(strings.TrimSpace(k), name) {
+			if uv, err := url.QueryUnescape(v); err == nil {
+				return strings.TrimSpace(uv)
+			}
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func stripPlaceholderQueryKeys(rawQuery string) string {
+	if rawQuery == "" {
+		return ""
+	}
+	parts := strings.FieldsFunc(rawQuery, func(c rune) bool { return c == '&' || c == ';' })
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		rawKey, _, _ := strings.Cut(part, "=")
+		lowerRaw := strings.ToLower(strings.TrimSpace(rawKey))
+		if lowerRaw == "key" || lowerRaw == "api_key" {
+			continue
+		}
+		if unescaped, err := url.QueryUnescape(rawKey); err == nil {
+			lowerUnescaped := strings.ToLower(strings.TrimSpace(unescaped))
+			if lowerUnescaped == "key" || lowerUnescaped == "api_key" {
+				continue
+			}
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, "&")
 }
 
 // 回环加进大写 NO_PROXY 防截走本地模型端点（og-init 仅接大写，Node.js/Rust 均读取）。

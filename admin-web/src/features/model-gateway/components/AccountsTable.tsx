@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRoundIcon, PlusIcon } from "lucide-react";
+import { ClockIcon, KeyRoundIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -8,11 +9,14 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { Switch } from "~/components/ui/switch";
 import {
   type GatewayAccount,
   gatewayAccountsQuery,
   type GatewayProvider,
+  globalRouteHealthQuery,
   modelGatewayKeys,
 } from "~/features/model-gateway/api";
 import { AccountDialog } from "~/features/model-gateway/components/AccountDialog";
@@ -28,6 +32,28 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
   const native = provider.provider_kind === "native";
   const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery(gatewayAccountsQuery(tenant, provider.id, cursor));
+  const healthQuery = useQuery({
+    ...globalRouteHealthQuery(tenant),
+    enabled: native,
+  });
+  const cooldownByAccount = new Map<string, { routeGroupId: string; remainingSec: number }>();
+  for (const g of healthQuery.data?.items ?? []) {
+    for (const m of g.health.members ?? []) {
+      if (m.provider_id !== provider.id) continue;
+      for (const acc of m.accounts ?? []) {
+        const remaining = acc.cooldown?.remaining_seconds ?? 0;
+        if (remaining > 0) {
+          const prev = cooldownByAccount.get(acc.account_id);
+          if (!prev || remaining > prev.remainingSec) {
+            cooldownByAccount.set(acc.account_id, {
+              routeGroupId: g.route_group_id,
+              remainingSec: remaining,
+            });
+          }
+        }
+      }
+    }
+  }
   const pagination = useCursorPage(
     cursor,
     setCursor,
@@ -39,6 +65,15 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
     { mode: "create" } | { mode: "edit" | "rotate"; account: GatewayAccount } | null
   >(null);
   const [deleting, setDeleting] = useState<GatewayAccount | null>(null);
+  const toggleStatus = useApiMutation({
+    mutationFn: ({ account, active }: { account: GatewayAccount; active: boolean }) =>
+      api.modelGateway.updateAccount({
+        path: { provider: provider.id, account: account.id },
+        body: { status: active ? "active" : "disabled" },
+      }),
+    invalidate: [modelGatewayKeys.accounts(tenant, provider.id)],
+    success: t("modelGateway:accounts.updated"),
+  });
   const remove = useApiMutation({
     mutationFn: (a: GatewayAccount) =>
       api.modelGateway.deleteAccount({ path: { provider: provider.id, account: a.id } }),
@@ -104,7 +139,35 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
     {
       id: "status",
       header: t("modelGateway:accounts.fields.status"),
-      cell: ({ row }) => <StatusBadge kind="gatewayAccount" status={row.original.status} />,
+      cell: ({ row }) => {
+        const acc = row.original;
+        const cooling = cooldownByAccount.get(acc.id);
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            {native ? (
+              <Switch
+                aria-label={t("modelGateway:accounts.toggleStatus", { name: acc.account_label })}
+                checked={acc.status !== "disabled"}
+                disabled={toggleStatus.isPending}
+                onCheckedChange={(active) => toggleStatus.mutate({ account: acc, active })}
+              />
+            ) : null}
+            <StatusBadge kind="gatewayAccount" status={acc.status} />
+            {cooling ? (
+              <Link
+                to="/t/$tenantSlug/config/route-groups/$routeGroupId"
+                params={{ tenantSlug: tenant, routeGroupId: cooling.routeGroupId }}
+                search={{ tab: "health" }}
+              >
+                <Badge variant="outline" className="gap-1 text-xs tabular-nums">
+                  <ClockIcon className="size-3" />
+                  {t("modelGateway:accounts.coolingBadge", { sec: cooling.remainingSec })}
+                </Badge>
+              </Link>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "updated",

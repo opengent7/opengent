@@ -17,6 +17,12 @@ export function ProviderProbeResultsPanel({
   onUseDetected,
 }: ProviderProbeResultsPanelProps) {
   const { t } = useTranslation("modelGateway");
+  const matrixProtocols = PROTOCOLS.filter(
+    (p) =>
+      p !== "gemini" ||
+      probeResult.results.some((r) => r.protocol === "gemini") ||
+      probeResult.model_matrix?.some((row) => row.results.some((r) => r.protocol === "gemini")),
+  );
   return (
     <div
       data-testid="protocol-probe-results"
@@ -34,7 +40,9 @@ export function ProviderProbeResultsPanel({
                   ? "OpenAI"
                   : r.protocol === "responses"
                     ? "Responses"
-                    : "Anthropic"}
+                    : r.protocol === "gemini"
+                      ? "Gemini"
+                      : "Anthropic"}
               </span>
               <span className="truncate font-mono text-foreground">
                 {r.suggested_base_url || r.base_url || "—"}
@@ -87,22 +95,18 @@ export function ProviderProbeResultsPanel({
               <thead>
                 <tr className="text-left text-muted-foreground">
                   <th className="py-1 pr-2 font-normal">{t("providerEditor.modelsTitle")}</th>
-                  <th className="px-2 py-1 text-center font-normal">
-                    {t("providerEditor.protocolTabs.chat")}
-                  </th>
-                  <th className="px-2 py-1 text-center font-normal">
-                    {t("providerEditor.protocolTabs.responses")}
-                  </th>
-                  <th className="px-2 py-1 text-center font-normal">
-                    {t("providerEditor.protocolTabs.anthropic")}
-                  </th>
+                  {matrixProtocols.map((proto) => (
+                    <th key={proto} className="px-2 py-1 text-center font-normal">
+                      {t(`providerEditor.protocolTabs.${proto}`)}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y">
                 {probeResult.model_matrix.map((row) => (
                   <tr key={row.model}>
                     <td className="py-1 pr-2 font-mono">{row.model}</td>
-                    {PROTOCOLS.map((proto) => {
+                    {matrixProtocols.map((proto) => {
                       const cell = row.results.find((x) => x.protocol === proto);
                       return (
                         <td key={proto} className="px-2 py-1 text-center">

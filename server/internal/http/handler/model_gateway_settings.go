@@ -21,6 +21,13 @@ func (a *API) UpdateModelGatewaySettings(ctx context.Context, req gen.UpdateMode
 		return a.Platform.UpdateModelGatewaySettings(ctx, service.ModelGatewaySettingsUpdate{
 			NewTenantAllowModelVirtualKeys: b.NewTenantAllowModelVirtualKeys, PersonalTokensManageModelKeys: b.PersonalTokensManageModelKeys,
 			AuditVirtualKeyRequests: b.AuditVirtualKeyRequests, EffortRounding: strPtr(b.EffortRounding),
+			AllowBodyCapture: b.AllowBodyCapture, AllowOTLPBodyExport: b.AllowOtlpBodyExport,
+			AllowPIIAuditRecords:   b.AllowPiiAuditRecords,
+			AllowUpstreamErrorEcho: b.AllowUpstreamErrorEcho, AllowPolicySystemPrompt: b.AllowPolicySystemPrompt,
+			AllowPolicyRegex: b.AllowPolicyRegex, AllowProviderPlugins: b.AllowProviderPlugins,
+			ProviderPluginAllowedSpecs: b.ProviderPluginAllowedSpecs,
+			BodyCaptureMaxBytes:        b.BodyCaptureMaxBytes,
+			BodyCaptureRetentionDays:   b.BodyCaptureRetentionDays,
 		})
 	})
 	if err != nil {
@@ -30,8 +37,18 @@ func (a *API) UpdateModelGatewaySettings(ctx context.Context, req gen.UpdateMode
 }
 
 func modelGatewaySettingsDTO(s domain.ModelGatewaySettings) gen.ModelGatewaySettings {
+	maxBytes := s.EffectiveBodyCaptureMaxBytes()
+	retention := s.EffectiveBodyCaptureRetentionDays()
+	allowedSpecs := nonNil(s.ProviderPluginAllowedSpecs)
 	return gen.ModelGatewaySettings{
 		NewTenantAllowModelVirtualKeys: s.NewTenantAllowModelVirtualKeys, PersonalTokensManageModelKeys: s.PersonalTokensManageModelKeys,
 		AuditVirtualKeyRequests: s.AuditVirtualKeyRequests, EffortRounding: gen.ModelGatewaySettingsEffortRounding(s.EffortRounding),
+		AllowBodyCapture: &s.AllowBodyCapture, AllowOtlpBodyExport: &s.AllowOTLPBodyExport,
+		AllowPiiAuditRecords:   &s.AllowPIIAuditRecords,
+		AllowUpstreamErrorEcho: &s.AllowUpstreamErrorEcho, AllowPolicySystemPrompt: &s.AllowPolicySystemPrompt,
+		AllowPolicyRegex: &s.AllowPolicyRegex, AllowProviderPlugins: &s.AllowProviderPlugins,
+		ProviderPluginAllowedSpecs: &allowedSpecs,
+		BodyCaptureMaxBytes:        &maxBytes,
+		BodyCaptureRetentionDays:   &retention,
 	}
 }

@@ -16,4 +16,39 @@ describe("errorMessage", () => {
     const err = new OpenGentApiError(400, "SOMETHING_NEW", "x");
     expect(errorMessage(err)).toBe(errorMessage(new Error("x")));
   });
+
+  it("formats detail-aware messages for skillscan block, plugin allowlist, origin change conflict, and plugin in-use", () => {
+    const scanErr = new OpenGentApiError(409, "SKILL_SCAN_BLOCKED", "blocked", {
+      score: 95,
+      findings_count: 3,
+    });
+    expect(errorMessage(scanErr)).toContain("95");
+    expect(errorMessage(scanErr)).toContain("3");
+
+    const mcpScanErr = new OpenGentApiError(409, "MCP_SCAN_BLOCKED", "blocked", {
+      score: 65,
+      findings_count: 2,
+    });
+    expect(errorMessage(mcpScanErr)).toContain("65");
+    expect(errorMessage(mcpScanErr)).toContain("2");
+    expect(errorMessage(mcpScanErr)).not.toBe(errorMessage(scanErr));
+
+    const allowErr = new OpenGentApiError(403, "PROVIDER_PLUGIN_NOT_ALLOWED", "not allowed", {
+      reason: "spec_not_in_allowlist",
+    });
+    expect(errorMessage(allowErr)).not.toBe(errorMessage(new Error("fallback")));
+
+    const headersErr = new OpenGentApiError(409, "CONFLICT", "origin changed", {
+      field: "config.headers",
+    });
+    expect(errorMessage(headersErr)).not.toBe(
+      errorMessage(new OpenGentApiError(409, "CONFLICT", "generic")),
+    );
+
+    const inUseErr = new OpenGentApiError(409, "INVALID_STATE", "in use", {
+      reason: "plugin_in_use",
+      providers: 2,
+    });
+    expect(errorMessage(inUseErr)).toContain("2");
+  });
 });

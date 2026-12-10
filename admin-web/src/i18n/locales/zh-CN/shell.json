@@ -55,7 +55,8 @@
     "timeZone": "时区",
     "changePassword": "修改密码",
     "apiTokens": "API Token",
-    "modelKeys": "模型 API Key"
+    "modelKeys": "模型 API Key",
+    "myLlmUsage": "我的模型用量"
   },
   "timeZone": {
     "title": "个人时区",

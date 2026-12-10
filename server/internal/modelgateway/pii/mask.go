@@ -605,8 +605,91 @@ func maskRootByProtocol(proto wire.Protocol, root map[string]any, sess *Session)
 				}
 			}
 		}
+	case wire.Gemini:
+		for k, v := range root {
+			switch {
+			case strings.EqualFold(k, "systemInstruction"), strings.EqualFold(k, "system_instruction"):
+				if nv, c := maskGeminiContent(v, sess); c {
+					root[k] = nv
+					changed = true
+				}
+			case strings.EqualFold(k, "contents"):
+				if nv, c := maskGeminiContent(v, sess); c {
+					root[k] = nv
+					changed = true
+				}
+			}
+		}
 	}
 	return changed
+}
+
+func maskGeminiContent(v any, sess *Session) (any, bool) {
+	switch x := v.(type) {
+	case string:
+		return MaskText(x, sess)
+	case []any:
+		changed := false
+		for i, item := range x {
+			if nv, c := maskGeminiContent(item, sess); c {
+				x[i] = nv
+				changed = true
+			}
+		}
+		return x, changed
+	case map[string]any:
+		// Skip Gemini thought parts to preserve cryptographic thoughtSignature.
+		for k, val := range x {
+			if strings.EqualFold(k, "thought") {
+				if b, ok := val.(bool); ok && b {
+					return x, false
+				}
+			}
+		}
+		changed := false
+		for k, val := range x {
+			switch {
+			case strings.EqualFold(k, "parts"):
+				if nv, c := maskGeminiContent(val, sess); c {
+					x[k] = nv
+					changed = true
+				}
+			case strings.EqualFold(k, "text"):
+				if txt, ok := val.(string); ok {
+					if nt, c := MaskText(txt, sess); c {
+						x[k] = nt
+						changed = true
+					}
+				}
+			case strings.EqualFold(k, "functionCall"), strings.EqualFold(k, "function_call"):
+				if fc, ok := val.(map[string]any); ok {
+					if args, ok := fc["args"]; ok {
+						if na, c := maskJSONStrings(args, sess); c {
+							fc["args"] = na
+							changed = true
+						}
+					}
+				}
+			case strings.EqualFold(k, "functionResponse"), strings.EqualFold(k, "function_response"):
+				if fr, ok := val.(map[string]any); ok {
+					if resp, ok := fr["response"]; ok {
+						if nr, c := maskJSONStrings(resp, sess); c {
+							fr["response"] = nr
+							changed = true
+						}
+					}
+					if parts, ok := fr["parts"]; ok {
+						if np, c := maskGeminiContent(parts, sess); c {
+							fr["parts"] = np
+							changed = true
+						}
+					}
+				}
+			}
+		}
+		return x, changed
+	}
+	return v, false
 }
 
 // 须全部 EqualFold("type") 键均属于 skipTypes 才跳过，防止混入 "type":"text"+"TYPE":"thinking" 利用 map 随机序绕过脱敏。

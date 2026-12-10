@@ -189,6 +189,7 @@ type Controller struct {
 	providerTests       ModelProviderTestSweeper
 	backendCosts        BackendCostSweeper
 	modelGatewayOps     ModelGatewayOperator
+	alertDeliverer      AlertDeliverer
 	imageGC             ImageGCSweeper
 	imageBuild          ImageBuildSweeper
 	agentArtifacts      AgentArtifactSweeper
@@ -208,6 +209,12 @@ type ModelSyncSweeper interface {
 type ModelGatewayOperator interface {
 	AdvanceModelGatewayOperation(ctx context.Context, tenantID, operationID string) error
 }
+
+type AlertDeliverer interface {
+	DeliverAlertJob(ctx context.Context, tenantID, channelID, deliveryID, eventType, severity, title, summary, metadataJSON string, occurredAt time.Time, attempt int) error
+}
+
+func (c *Controller) SetAlertDeliverer(d AlertDeliverer) { c.alertDeliverer = d }
 
 func (c *Controller) SetModelGatewayOperator(o ModelGatewayOperator) { c.modelGatewayOps = o }
 

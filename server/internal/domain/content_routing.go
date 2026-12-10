@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -21,7 +23,32 @@ const (
 
 var validRuleEfforts = []string{"", "none", "low", "medium", "high", "xhigh", "max"}
 
+const (
+	ContentRouteConfidenceExactRule = "exact_rule"
+	ContentRouteConfidenceHigh      = "high"
+	ContentRouteConfidenceMedium    = "medium"
+	ContentRouteConfidenceLow       = "low"
+	ContentRouteConfidenceFallback  = "fallback"
+)
+
+func ValidContentRouteConfidence(v string) bool {
+	switch v {
+	case "", ContentRouteConfidenceExactRule, ContentRouteConfidenceHigh, ContentRouteConfidenceMedium, ContentRouteConfidenceLow, ContentRouteConfidenceFallback:
+		return true
+	default:
+		return false
+	}
+}
+
+// ContentRoutingRuleID derives a deterministic opaque metadata ID (`crr_<8hex>`)
+// for a content-routing rule so free-text rule names never enter the immutable ledger.
+func ContentRoutingRuleID(index int, name string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s", index, strings.TrimSpace(name)))
+	return "crr_" + hex.EncodeToString(sum[:4])
+}
+
 type ContentRoutingRule struct {
+	ID                string   `json:"id,omitempty"`
 	Name              string   `json:"name"`
 	HasTools          *bool    `json:"has_tools,omitempty"`
 	HasImages         *bool    `json:"has_images,omitempty"`
@@ -179,8 +206,15 @@ func NormalizeContentRouting(in *ContentRoutingPolicy, memberCount int) (*Conten
 		if r.HasTools == nil && r.HasImages == nil && r.MinMessageChars == nil && r.MaxMessageChars == nil && len(kws) == 0 {
 			return nil, gatewayErr(prefix, "must specify at least one condition")
 		}
+		ruleID, err := normalizeRef(r.ID, 64)
+		if err != nil {
+			return nil, gatewayErr(prefix+".id", err.Error())
+		}
+		if ruleID == "" {
+			ruleID = ContentRoutingRuleID(i, name)
+		}
 		out.Rules = append(out.Rules, ContentRoutingRule{
-			Name: name, HasTools: r.HasTools, HasImages: r.HasImages,
+			ID: ruleID, Name: name, HasTools: r.HasTools, HasImages: r.HasImages,
 			MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
 			Keywords: kws, TargetMemberIndex: r.TargetMemberIndex, TargetMemberRef: targetRef, ReasoningEffort: effort,
 		})

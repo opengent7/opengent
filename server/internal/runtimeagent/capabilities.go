@@ -9,12 +9,14 @@ import (
 
 // MCP 与插件密钥仅在内存中经此结构进入 T3 进程环境，传给 og-init 的同步计划只含环境变量名。
 type Capabilities struct {
-	ManagedOnly        bool            `json:"managed_only,omitempty"`
-	Revision           int64           `json:"revision,omitempty"`
-	Skills             []capsync.Skill `json:"skills"`
-	MCP                []MCPPayload    `json:"mcp"`
-	Plugins            []PluginPayload `json:"plugins"`
-	SkippedGatewayMCPs []string        `json:"-"`
+	ManagedOnly        bool                  `json:"managed_only,omitempty"`
+	Revision           int64                 `json:"revision,omitempty"`
+	Skills             []capsync.Skill       `json:"skills"`
+	MCP                []MCPPayload          `json:"mcp"`
+	Plugins            []PluginPayload       `json:"plugins"`
+	Instructions       []capsync.Instruction `json:"instructions,omitempty"`
+	Subagents          []capsync.Subagent    `json:"subagents,omitempty"`
+	SkippedGatewayMCPs []string              `json:"-"`
 }
 
 type MCPValue struct {
@@ -43,9 +45,10 @@ type MCPPayload struct {
 	URL       string     `json:"url,omitempty"`
 	Transport string     `json:"transport,omitempty"`
 	// true 时改写为本地回环与占位凭据由 Gateway 代理，不下发上游地址与密钥。
-	GatewayProxy bool       `json:"gateway_proxy,omitempty"`
-	Headers      []MCPValue `json:"headers,omitempty"`
-	Version      int32      `json:"version,omitempty"`
+	GatewayProxy  bool       `json:"gateway_proxy,omitempty"`
+	Headers       []MCPValue `json:"headers,omitempty"`
+	DisabledTools []string   `json:"disabled_tools,omitempty"`
+	Version       int32      `json:"version,omitempty"`
 }
 
 func hasGatewayProxyMCP(c *Capabilities) bool {
@@ -77,7 +80,10 @@ func headerVar(server, header string) string {
 }
 
 func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {
-	plan := capsync.Plan{Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills}
+	plan := capsync.Plan{
+		Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills,
+		Instructions: c.Instructions, Subagents: c.Subagents,
+	}
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
 		if cur, ok := env[name]; ok {
@@ -95,7 +101,7 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 		s := capsync.MCP{
 			ID: m.ID, TenantID: m.TenantID, ProjectID: m.ProjectID,
 			Name: m.Name, Agents: m.Agents, Kind: m.Kind, Command: m.Command, Args: m.Args,
-			URL: m.URL, Transport: m.Transport, Version: m.Version,
+			URL: m.URL, Transport: m.Transport, DisabledTools: m.DisabledTools, Version: m.Version,
 		}
 		if len(m.Env) > 0 {
 			s.Env = map[string]capsync.Value{}

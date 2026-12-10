@@ -21,6 +21,10 @@ import {
   buildCreateModelKeyBody,
   CreateModelKeyDialog,
 } from "~/features/model-keys/components/CreateModelKeyDialog";
+import {
+  buildUpdateModelKeyBody,
+  EditModelKeyDialog,
+} from "~/features/model-keys/components/EditModelKeyDialog";
 import { GatewayConnectPanel } from "~/features/model-keys/components/GatewayConnectPanel";
 import { ModelKeyOnceDialog } from "~/features/model-keys/components/ModelKeyOnceDialog";
 import { ModelKeysTable } from "~/features/model-keys/components/ModelKeysTable";
@@ -55,6 +59,7 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
     { list: "my_model_keys", userId: me.user.id, tenant },
   );
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<ModelVirtualKey | null>(null);
   const [rotating, setRotating] = useState<ModelVirtualKey | null>(null);
   const [revoking, setRevoking] = useState<ModelVirtualKey | null>(null);
   const [issued, setIssued] = useState<CreatedModelVirtualKey | null>(null);
@@ -116,6 +121,7 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
         error={query.error}
         onRetry={() => void query.refetch()}
         pagination={pagination}
+        onEdit={setEditing}
         onRotate={setRotating}
         onRevoke={setRevoking}
         empty={{
@@ -139,6 +145,22 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
             });
             void queryClient.invalidateQueries({ queryKey: invalidate[0] });
             return result;
+          }}
+        />
+      ) : null}
+      {editing && tenant ? (
+        <EditModelKeyDialog
+          tenant={tenant}
+          modelKey={editing}
+          allowInstancePicker
+          onClose={() => setEditing(null)}
+          onSave={async (input) => {
+            await api.modelVirtualKeys.updateMyModelKey({
+              path: { key: editing.id },
+              headers,
+              body: buildUpdateModelKeyBody(input, true),
+            });
+            void queryClient.invalidateQueries({ queryKey: invalidate[0] });
           }}
         />
       ) : null}

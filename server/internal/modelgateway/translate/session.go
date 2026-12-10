@@ -71,7 +71,12 @@ func PrefixHash(p wire.Protocol, body []byte) string {
 	}
 	itemsRaw := rawMessages
 	var first []byte
-	if p == wire.Responses {
+	switch p {
+	case wire.Gemini:
+		if rawContents, hasContents := lookupField(body, fields, "contents"); hasContents && len(rawContents) > 0 && rawContents[0] == '[' {
+			itemsRaw = rawContents
+		}
+	case wire.Responses:
 		if rawInput, hasInput := lookupField(body, fields, "input"); hasInput && len(rawInput) > 0 && !bytes.Equal(rawInput, nullLiteral) {
 			switch rawInput[0] {
 			case '[':
@@ -91,7 +96,13 @@ func PrefixHash(p wire.Protocol, body []byte) string {
 			if !mok {
 				return false
 			}
-			if roleRaw, hasRole := lookupField(elem, msgFields, "role"); hasRole && wire.JSONStringEquals(roleRaw, "user") {
+			if roleRaw, hasRole := lookupField(elem, msgFields, "role"); hasRole {
+				if wire.JSONStringEquals(roleRaw, "user") {
+					first = elem
+					return true
+				}
+			} else if p == wire.Gemini {
+				// Gemini contents entries without explicit role default to user.
 				first = elem
 				return true
 			}
@@ -117,13 +128,20 @@ func IsNewUserTurn(p wire.Protocol, body []byte) bool {
 	}
 
 	var arrRaw []byte
-	if p == wire.Responses {
+	switch p {
+	case wire.Gemini:
+		rawContents, hasContents := lookupField(body, fields, "contents")
+		if !hasContents || len(rawContents) == 0 || rawContents[0] != '[' {
+			return true
+		}
+		arrRaw = rawContents
+	case wire.Responses:
 		rawInput, hasInput := lookupField(body, fields, "input")
 		if !hasInput || len(rawInput) == 0 || rawInput[0] != '[' {
 			return true
 		}
 		arrRaw = rawInput
-	} else {
+	default:
 		if !hasMessages || len(rawMessages) == 0 || rawMessages[0] != '[' {
 			return true
 		}
@@ -148,6 +166,40 @@ func IsNewUserTurn(p wire.Protocol, body []byte) bool {
 	}
 
 	switch p {
+	case wire.Gemini:
+		last := spans[len(spans)-1]
+		elem := arrRaw[last.Start:last.End]
+		if bytes.Equal(elem, nullLiteral) {
+			return true
+		}
+		var msgBuf [12]wire.TopLevelField
+		msgFields, mok := scanObjectFields(elem, msgBuf[:])
+		if !mok {
+			return true
+		}
+		partsRaw, hasParts := lookupField(elem, msgFields, "parts")
+		if !hasParts || len(partsRaw) == 0 || partsRaw[0] != '[' {
+			return true
+		}
+		hasFuncResp := false
+		wire.ForEachArrayElement(partsRaw, func(blk []byte) bool {
+			var bBuf [8]wire.TopLevelField
+			bFields, bok := scanObjectFields(blk, bBuf[:])
+			if !bok {
+				return false
+			}
+			if _, ok := lookupField(blk, bFields, "functionResponse"); ok {
+				hasFuncResp = true
+				return true
+			}
+			if _, ok := lookupField(blk, bFields, "function_response"); ok {
+				hasFuncResp = true
+				return true
+			}
+			return false
+		})
+		return !hasFuncResp
+
 	case wire.Responses:
 		for i := len(spans) - 1; i >= 0; i-- {
 			elem := arrRaw[spans[i].Start:spans[i].End]

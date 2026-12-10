@@ -15,6 +15,8 @@ import (
 	"github.com/riverqueue/river/riverdriver"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
+
+	"github.com/opengent7/opengent/server/internal/notify"
 )
 
 // 新版单调序号操作队列；N-1 副本只消费 default，确保交接后不回落旧版 worker。
@@ -506,6 +508,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &agentArtifactGCWorker{c: c})
 	river.AddWorker(ws, &environmentProbeWorker{c: c})
 	river.AddWorker(ws, &environmentBackfillWorker{c: c})
+	river.AddWorker(ws, &alertDeliverWorker{c: c})
 	cfg := &river.Config{
 		Logger:  logger,
 		Workers: ws,
@@ -1107,4 +1110,64 @@ func (w *agentArtifactGCWorker) Work(ctx context.Context, _ *river.Job[AgentArti
 
 func (w *agentArtifactGCWorker) Timeout(*river.Job[AgentArtifactGCArgs]) time.Duration {
 	return 30 * time.Minute
+}
+
+type AlertDeliverArgs struct {
+	TenantID     string    `json:"tenant_id"`
+	ChannelID    string    `json:"channel_id"`
+	DeliveryID   string    `json:"delivery_id"`
+	EventType    string    `json:"event_type"`
+	Severity     string    `json:"severity"`
+	Title        string    `json:"title"`
+	Summary      string    `json:"summary"`
+	MetadataJSON string    `json:"metadata_json,omitempty"`
+	OccurredAt   time.Time `json:"occurred_at,omitempty"`
+}
+
+func (AlertDeliverArgs) Kind() string { return "alert_deliver" }
+
+func (AlertDeliverArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 5}
+}
+
+func (q *Queue) EnqueueAlertDelivery(ctx context.Context, tenantID, channelID, deliveryID, eventType, severity, title, summary, metadataJSON string, occurredAt time.Time) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	_, err := q.client.Insert(ctx, AlertDeliverArgs{
+		TenantID:     tenantID,
+		ChannelID:    channelID,
+		DeliveryID:   deliveryID,
+		EventType:    eventType,
+		Severity:     severity,
+		Title:        title,
+		Summary:      summary,
+		MetadataJSON: metadataJSON,
+		OccurredAt:   occurredAt.UTC(),
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("enqueue alert delivery %s: %w", deliveryID, err)
+	}
+	return nil
+}
+
+type alertDeliverWorker struct {
+	river.WorkerDefaults[AlertDeliverArgs]
+	c *Controller
+}
+
+func (w *alertDeliverWorker) Work(ctx context.Context, job *river.Job[AlertDeliverArgs]) error {
+	if w.c.alertDeliverer == nil {
+		return errors.New("alert deliverer not configured")
+	}
+	a := job.Args
+	err := w.c.alertDeliverer.DeliverAlertJob(ctx, a.TenantID, a.ChannelID, a.DeliveryID, a.EventType, a.Severity, a.Title, a.Summary, a.MetadataJSON, a.OccurredAt, job.Attempt)
+	if errors.Is(err, notify.ErrAlertPermanent) {
+		return river.JobCancel(err)
+	}
+	return err
+}
+
+func (*alertDeliverWorker) Timeout(*river.Job[AlertDeliverArgs]) time.Duration {
+	return 30 * time.Second
 }

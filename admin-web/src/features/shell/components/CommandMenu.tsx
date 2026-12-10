@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  BarChart3Icon,
+  BotIcon,
   Building2Icon,
   KeyIcon,
   KeyRoundIcon,
@@ -214,11 +216,25 @@ export function CommandMenu() {
           </CommandGroup>
           <CommandGroup heading={t("shell:command.account")}>
             <CommandItem
+              value={`account api tokens personal token ${t("shell:userMenu.apiTokens")}`}
+              onSelect={() => run(() => navigate({ to: "/account/api-tokens" }))}
+            >
+              <KeyIcon />
+              {t("shell:userMenu.apiTokens")}
+            </CommandItem>
+            <CommandItem
               value={`account model keys api key ${t("shell:userMenu.modelKeys")}`}
               onSelect={() => run(() => navigate({ to: "/account/model-keys" }))}
             >
-              <KeyIcon />
+              <BotIcon />
               {t("shell:userMenu.modelKeys")}
+            </CommandItem>
+            <CommandItem
+              value={`account llm model usage tokens cost ${t("shell:userMenu.myLlmUsage")}`}
+              onSelect={() => run(() => navigate({ to: "/account/llm-usage" }))}
+            >
+              <BarChart3Icon />
+              {t("shell:userMenu.myLlmUsage")}
             </CommandItem>
             <CommandItem
               value={`account password ${t("shell:userMenu.changePassword")}`}
