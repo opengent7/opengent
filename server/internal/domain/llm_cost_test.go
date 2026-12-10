@@ -118,8 +118,10 @@ func TestEstimateLLMCost(t *testing.T) {
 	if err != nil || gotFallback.Amount != "3.75" {
 		t.Fatalf("1h fallback = %+v, err=%v; want 3.75", gotFallback, err)
 	}
-	if _, err := EstimateLLMCost(sonnet1h, LLMUsageComplete, LLMTokens{CacheWrite: 10, CacheWrite1h: 11}); !errors.Is(err, ErrInvalidLLMRequest) {
-		t.Fatalf("expected error when CacheWrite1h > CacheWrite, got %v", err)
+	// When an upstream/plugin reports CacheWrite1h > CacheWrite, clamp to CacheWrite so the billing row is never dropped.
+	gotClamped, err := EstimateLLMCost(sonnet1h, LLMUsageComplete, LLMTokens{CacheWrite: 1_000_000, CacheWrite1h: 1_500_000})
+	if err != nil || gotClamped.Amount != "6" {
+		t.Fatalf("clamped 1h cost = %+v, err=%v; want 6", gotClamped, err)
 	}
 	scaled := sonnet1h.Scale(2, false)
 	if scaled.CacheWrite1hPerMTok != "12" {

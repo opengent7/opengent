@@ -372,8 +372,7 @@ func (s *ModelGatewayService) prepareTransientProbe(
 					if strings.TrimSpace(u) == "" {
 						continue
 					}
-					sameSaved := hasPrimary && domain.SameOriginAndPrefix(u, primary)
-					if !sameSaved && !domain.IsOfficialCloudHost(prov.UpstreamProvider, u) {
+					if !domain.IsAllowedSavedCloudProbeURL(prov.UpstreamProvider, u, primary, hasPrimary) {
 						return gatewayFieldErr(err)
 					}
 				}

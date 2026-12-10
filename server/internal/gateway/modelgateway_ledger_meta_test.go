@@ -112,6 +112,15 @@ func TestMeasureContextSegmentsAcrossProtocols(t *testing.T) {
 	if sys != nil || tools != nil || msg != nil {
 		t.Fatalf("invalid JSON must return nil segment counts")
 	}
+
+	// Verify exact byte counts for zero-copy Chat message scanning with nested arrays/quotes/escapes.
+	chatBody := `{"model":"gpt-4o","messages":[{"role":"system","content":"a, \"b\", [c]"},{"role":"developer","content":"d"},{"role":"user","content":"u"}]}`
+	csys, ctools, cmsg := measureContextSegments(wire.Chat, []byte(chatBody))
+	wantSys := int64(len(`{"role":"system","content":"a, \"b\", [c]"}`) + len(`{"role":"developer","content":"d"}`))
+	wantMsg := int64(len(`{"role":"user","content":"u"}`))
+	if csys == nil || *csys != wantSys || ctools == nil || *ctools != 0 || cmsg == nil || *cmsg != wantMsg {
+		t.Fatalf("chat split bytes = (%v,%v,%v), want (%d,0,%d)", csys, ctools, cmsg, wantSys, wantMsg)
+	}
 }
 
 type captureUsageSink struct {

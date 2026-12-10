@@ -362,3 +362,42 @@ func TestCanDeleteRouteGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestIsOfficialCloudHostAndSavedCloudProbeURL(t *testing.T) {
+	for _, tc := range []struct {
+		prov string
+		url  string
+		want bool
+	}{
+		{UpstreamBedrock, "https://bedrock-runtime.us-east-1.amazonaws.com", true},
+		{UpstreamBedrock, "https://bedrock.us-west-2.amazonaws.com", true},
+		{UpstreamBedrock, "https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com", true},
+		{UpstreamBedrock, "https://bedrock-runtime.cn-north-1.amazonaws.com.cn", true},
+		{UpstreamBedrock, "https://bedrock-mantle.us-east-1.api.aws", true},
+		{UpstreamBedrock, "https://bedrock-runtime.evil.sub.amazonaws.com", false},
+		{UpstreamBedrock, "https://bedrock..amazonaws.com", false},
+		{UpstreamBedrock, "https://bedrock-runtime.us-east-1.amazonaws.com.evil.com", false},
+		{UpstreamVertex, "https://aiplatform.googleapis.com", true},
+		{UpstreamVertex, "https://us-central1-aiplatform.googleapis.com", true},
+		{UpstreamVertex, "https://aiplatform.us-central1.rep.googleapis.com", true},
+		{UpstreamVertex, "https://evil.sub-aiplatform.googleapis.com", false},
+		{UpstreamAzure, "https://corp-openai.openai.azure.com/openai/v1", true},
+		{UpstreamAzure, "https://sub.corp.openai.azure.com/openai/v1", false},
+	} {
+		if got := IsOfficialCloudHost(tc.prov, tc.url); got != tc.want {
+			t.Errorf("IsOfficialCloudHost(%q, %q) = %v, want %v", tc.prov, tc.url, got, tc.want)
+		}
+	}
+
+	// Azure saved credentials must stay bound to the exact saved resource host, not another tenant/attacker Azure resource.
+	if !IsAllowedSavedCloudProbeURL(UpstreamAzure, "https://corp.openai.azure.com/openai/v1", "https://corp.openai.azure.com/openai/deployments/gpt4", true) {
+		t.Fatal("expected Azure same-host path override to be allowed")
+	}
+	if IsAllowedSavedCloudProbeURL(UpstreamAzure, "https://attacker.openai.azure.com/openai/v1", "https://corp.openai.azure.com/openai/v1", true) {
+		t.Fatal("Azure saved credentials must NOT be redirected to a different Azure resource host")
+	}
+	// Bedrock & Vertex saved credentials may switch across official cloud regions/modes.
+	if !IsAllowedSavedCloudProbeURL(UpstreamBedrock, "https://bedrock-mantle.us-west-2.api.aws", "https://bedrock-runtime.us-east-1.amazonaws.com", true) {
+		t.Fatal("expected Bedrock official region/mode switch to be allowed")
+	}
+}

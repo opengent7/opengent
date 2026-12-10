@@ -813,13 +813,7 @@ func probeSavedURLAllowed(upstreamProvider, rawURL, savedPrimary string, hasSave
 	if !hasSavedPrimary {
 		return true
 	}
-	if domain.SameOriginAndPrefix(rawURL, savedPrimary) {
-		return true
-	}
-	if domain.IsCloudUpstreamProvider(upstreamProvider) && domain.IsOfficialCloudHost(upstreamProvider, rawURL) {
-		return true
-	}
-	return false
+	return domain.IsAllowedSavedCloudProbeURL(upstreamProvider, rawURL, savedPrimary, hasSavedPrimary)
 }
 
 func validateSavedProbeRequestOverrides(saved *ModelConnectionProbe, upstreamProvider string, baseURL, chatURL, respURL, anthURL, gemURL, modelsURL string) bool {

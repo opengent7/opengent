@@ -493,6 +493,14 @@ func OfficialCloudProviderURL(upstreamProvider string, cfg UpstreamCloudConfig) 
 	return ResolvedProviderURL{}, false
 }
 
+var (
+	bedrockOfficialHostRE       = regexp.MustCompile(`^bedrock(?:-runtime)?(?:-fips)?\.[a-z0-9]+(?:-[a-z0-9]+)*\.amazonaws\.com(?:\.cn)?$`)
+	bedrockMantleOfficialHostRE = regexp.MustCompile(`^bedrock-mantle\.[a-z0-9]+(?:-[a-z0-9]+)*\.api\.aws$`)
+	vertexRegionalHostRE        = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*-aiplatform\.googleapis\.com$`)
+	vertexRepHostRE             = regexp.MustCompile(`^aiplatform\.[a-z0-9]+(?:-[a-z0-9]+)*\.rep\.googleapis\.com$`)
+	azureOfficialHostRE         = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)$`)
+)
+
 // IsOfficialCloudHost reports whether rawURL's HTTPS host belongs to the official cloud domain for upstreamProvider.
 // Used to prevent saved cloud credentials from being redirected to arbitrary hosts during transient probes.
 func IsOfficialCloudHost(upstreamProvider, rawURL string) bool {
@@ -506,20 +514,57 @@ func IsOfficialCloudHost(upstreamProvider, rawURL string) bool {
 	}
 	switch upstreamProvider {
 	case UpstreamBedrock:
-		return (strings.HasPrefix(host, "bedrock-runtime.") && strings.HasSuffix(host, ".amazonaws.com")) ||
-			(strings.HasPrefix(host, "bedrock.") && strings.HasSuffix(host, ".amazonaws.com")) ||
-			(strings.HasPrefix(host, "bedrock-mantle.") && strings.HasSuffix(host, ".api.aws"))
+		return bedrockOfficialHostRE.MatchString(host) || bedrockMantleOfficialHostRE.MatchString(host)
 	case UpstreamVertex:
 		return host == "aiplatform.googleapis.com" ||
-			strings.HasSuffix(host, "-aiplatform.googleapis.com") ||
-			(strings.HasPrefix(host, "aiplatform.") && strings.HasSuffix(host, ".rep.googleapis.com"))
+			vertexRegionalHostRE.MatchString(host) ||
+			vertexRepHostRE.MatchString(host)
 	case UpstreamAzure:
-		return strings.HasSuffix(host, ".openai.azure.com") ||
-			strings.HasSuffix(host, ".cognitiveservices.azure.com") ||
-			strings.HasSuffix(host, ".services.ai.azure.com")
+		return azureOfficialHostRE.MatchString(host)
 	default:
 		return false
 	}
+}
+
+// IsAllowedSavedCloudProbeURL checks whether rawURL may reuse saved credentials of a cloud provider during
+// transient probe calls. Bedrock and Vertex credentials are account/IAM-scoped and may switch official cloud
+// regions/modes, whereas Azure API keys are resource-scoped and must stay on the exact saved resource host.
+func IsAllowedSavedCloudProbeURL(upstreamProvider, rawURL, savedPrimary string, hasSavedPrimary bool) bool {
+	if hasSavedPrimary && SameOriginAndPrefix(rawURL, savedPrimary) {
+		return true
+	}
+	if !IsCloudUpstreamProvider(upstreamProvider) {
+		return false
+	}
+	if upstreamProvider == UpstreamAzure {
+		return hasSavedPrimary && sameHTTPSHostAndPort(rawURL, savedPrimary)
+	}
+	return IsOfficialCloudHost(upstreamProvider, rawURL)
+}
+
+func sameHTTPSHostAndPort(rawA, rawB string) bool {
+	ua, err := url.Parse(strings.TrimSpace(rawA))
+	if err != nil || !strings.EqualFold(ua.Scheme, "https") || ua.User != nil {
+		return false
+	}
+	ub, err := url.Parse(strings.TrimSpace(rawB))
+	if err != nil || !strings.EqualFold(ub.Scheme, "https") || ub.User != nil {
+		return false
+	}
+	hostA := strings.ToLower(strings.TrimSuffix(ua.Hostname(), "."))
+	hostB := strings.ToLower(strings.TrimSuffix(ub.Hostname(), "."))
+	if hostA == "" || hostA != hostB {
+		return false
+	}
+	portA := ua.Port()
+	if portA == "" {
+		portA = "443"
+	}
+	portB := ub.Port()
+	if portB == "" {
+		portB = "443"
+	}
+	return portA == portB
 }
 
 // 一旦配置任一协议独立基址即严禁回退 legacy 或官方地址，防止将未配协议的密钥发往第三方或官方域名。

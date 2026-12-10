@@ -122,33 +122,103 @@ func measureContextSegments(proto wire.Protocol, body []byte) (systemBytes, tool
 }
 
 // splitChatMessageBytes attributes system/developer role entries inside OpenAI
-// Chat `messages` to systemBytes and all remaining items to messagesBytes.
+// Chat `messages` to systemBytes and all remaining items to messagesBytes using
+// a zero-copy byte-span scan so prompt contents are never copied onto the heap.
 func splitChatMessageBytes(raw []byte) (sysBytes, msgBytes int64) {
-	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return 0, int64(len(raw))
-	}
 	var itemBacking [8]wire.TopLevelField
-	for _, it := range items {
-		trimmed := bytes.TrimSpace(it)
+	ok := scanJSONArrayElements(raw, func(elem []byte) {
+		trimmed := bytes.TrimSpace(elem)
 		n := int64(len(trimmed))
 		if n == 0 {
-			continue
+			return
 		}
-		role := chatMessageRole(trimmed, itemBacking[:])
-		if role == "system" || role == "developer" {
+		if isChatSystemRole(trimmed, itemBacking[:]) {
 			sysBytes += n
 		} else {
 			msgBytes += n
 		}
+	})
+	if !ok {
+		return 0, int64(len(raw))
 	}
 	return sysBytes, msgBytes
 }
 
-func chatMessageRole(item []byte, backing []wire.TopLevelField) string {
+// scanJSONArrayElements invokes fn with each zero-copy element slice of a JSON array.
+func scanJSONArrayElements(raw []byte, fn func(elem []byte)) bool {
+	s := bytes.TrimSpace(raw)
+	if len(s) < 2 || s[0] != '[' || s[len(s)-1] != ']' {
+		return false
+	}
+	i := 1
+	n := len(s) - 1
+	for i < n && isJSONWS(s[i]) {
+		i++
+	}
+	if i == n {
+		return true
+	}
+	for i < n {
+		start := i
+		depth := 0
+		inStr := false
+		escaped := false
+		for i < n {
+			c := s[i]
+			if inStr {
+				if escaped {
+					escaped = false
+				} else if c == '\\' {
+					escaped = true
+				} else if c == '"' {
+					inStr = false
+				}
+				i++
+				continue
+			}
+			switch c {
+			case '"':
+				inStr = true
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth < 0 {
+					return false
+				}
+			case ',':
+				if depth == 0 {
+					goto elemEnd
+				}
+			}
+			i++
+		}
+	elemEnd:
+		if inStr || depth != 0 {
+			return false
+		}
+		fn(s[start:i])
+		if i < n && s[i] == ',' {
+			i++
+			for i < n && isJSONWS(s[i]) {
+				i++
+			}
+			if i == n {
+				return false // trailing comma
+			}
+		}
+	}
+	return true
+}
+
+func isJSONWS(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+func isChatSystemRole(item []byte, backing []wire.TopLevelField) bool {
 	n, overflow, ok := wire.ScanTopLevelFields(item, backing)
 	if !ok {
-		return ""
+		return false
 	}
 	var fields []wire.TopLevelField
 	src := item
@@ -157,17 +227,28 @@ func chatMessageRole(item []byte, backing []wire.TopLevelField) string {
 	} else {
 		obj, ok := wire.ParseTopLevelObject(item)
 		if !ok {
-			return ""
+			return false
 		}
 		src, fields = obj.Src, obj.Fields
 	}
 	for i := range fields {
-		if fields[i].KeyEqualFold(src, "role") {
-			var role string
-			if json.Unmarshal(fields[i].ValRaw(src), &role) == nil {
-				return strings.ToLower(strings.TrimSpace(role))
-			}
+		if !fields[i].KeyEqualFold(src, "role") {
+			continue
+		}
+		val := bytes.TrimSpace(fields[i].ValRaw(src))
+		if len(val) < 2 || val[0] != '"' || val[len(val)-1] != '"' {
+			return false
+		}
+		inner := val[1 : len(val)-1]
+		if bytes.IndexByte(inner, '\\') < 0 {
+			trimmed := bytes.TrimSpace(inner)
+			return bytes.EqualFold(trimmed, []byte("system")) || bytes.EqualFold(trimmed, []byte("developer"))
+		}
+		var role string
+		if json.Unmarshal(val, &role) == nil {
+			r := strings.ToLower(strings.TrimSpace(role))
+			return r == "system" || r == "developer"
 		}
 	}
-	return ""
+	return false
 }

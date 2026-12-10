@@ -277,30 +277,75 @@ func queryParamValue(rawQuery, name string) string {
 	return ""
 }
 
+func isPlaceholderQueryKey(rawKey string) bool {
+	lowerRaw := strings.ToLower(strings.TrimSpace(rawKey))
+	if lowerRaw == "key" || lowerRaw == "api_key" {
+		return true
+	}
+	if unescaped, err := url.QueryUnescape(rawKey); err == nil {
+		lowerUnescaped := strings.ToLower(strings.TrimSpace(unescaped))
+		if lowerUnescaped == "key" || lowerUnescaped == "api_key" {
+			return true
+		}
+	}
+	return false
+}
+
+// stripPlaceholderQueryKeys removes `key` and `api_key` parameters (case-insensitive,
+// raw or percent-encoded) while preserving original `&` and `;` separators byte-for-byte
+// on all remaining query parameters (keeping `/p/` passthrough queries like `?q=a;b` intact).
 func stripPlaceholderQueryKeys(rawQuery string) string {
 	if rawQuery == "" {
 		return ""
 	}
-	parts := strings.FieldsFunc(rawQuery, func(c rune) bool { return c == '&' || c == ';' })
-	kept := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part == "" {
-			continue
+	type querySeg struct {
+		sep  byte
+		part string
+	}
+	var kept []querySeg
+	removed := false
+	i := 0
+	var pendingSep byte
+	for i <= len(rawQuery) {
+		start := i
+		for i < len(rawQuery) && rawQuery[i] != '&' && rawQuery[i] != ';' {
+			i++
 		}
-		rawKey, _, _ := strings.Cut(part, "=")
-		lowerRaw := strings.ToLower(strings.TrimSpace(rawKey))
-		if lowerRaw == "key" || lowerRaw == "api_key" {
-			continue
+		part := rawQuery[start:i]
+		var nextSep byte
+		if i < len(rawQuery) {
+			nextSep = rawQuery[i]
 		}
-		if unescaped, err := url.QueryUnescape(rawKey); err == nil {
-			lowerUnescaped := strings.ToLower(strings.TrimSpace(unescaped))
-			if lowerUnescaped == "key" || lowerUnescaped == "api_key" {
-				continue
+		i++
+		if part != "" {
+			rawKey, _, _ := strings.Cut(part, "=")
+			if isPlaceholderQueryKey(rawKey) {
+				removed = true
+			} else {
+				kept = append(kept, querySeg{sep: pendingSep, part: part})
 			}
 		}
-		kept = append(kept, part)
+		pendingSep = nextSep
+		if start == len(rawQuery) {
+			break
+		}
 	}
-	return strings.Join(kept, "&")
+	if !removed {
+		return rawQuery
+	}
+	var b strings.Builder
+	b.Grow(len(rawQuery))
+	for idx, seg := range kept {
+		if idx > 0 {
+			sep := seg.sep
+			if sep == 0 {
+				sep = '&'
+			}
+			b.WriteByte(sep)
+		}
+		b.WriteString(seg.part)
+	}
+	return b.String()
 }
 
 // 回环加进大写 NO_PROXY 防截走本地模型端点（og-init 仅接大写，Node.js/Rust 均读取）。
