@@ -179,12 +179,12 @@ func (q *Queries) CreateModelGatewayAccount(ctx context.Context, arg CreateModel
 
 const createModelGatewayProvider = `-- name: CreateModelGatewayProvider :one
 INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider,
-                                     upstream_base_url, upstream_config, base_api, chat_base_url, responses_base_url, anthropic_base_url,
+                                     upstream_base_url, upstream_config, base_api, chat_base_url, responses_base_url, anthropic_base_url, gemini_base_url,
                                      models_url, auth_header, fetch_models, backend_version, inference_base_url,
                                      inference_secret_id, management_base_url, management_secret_id, external_scope_ref,
                                      status, allowed_project_ids, created_by, conversion, model_sync, auto_disable_missing)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url
 `
 
 type CreateModelGatewayProviderParams struct {
@@ -201,6 +201,7 @@ type CreateModelGatewayProviderParams struct {
 	ChatBaseUrl        string
 	ResponsesBaseUrl   string
 	AnthropicBaseUrl   string
+	GeminiBaseUrl      string
 	ModelsUrl          string
 	AuthHeader         string
 	FetchModels        bool
@@ -233,6 +234,7 @@ func (q *Queries) CreateModelGatewayProvider(ctx context.Context, arg CreateMode
 		arg.ChatBaseUrl,
 		arg.ResponsesBaseUrl,
 		arg.AnthropicBaseUrl,
+		arg.GeminiBaseUrl,
 		arg.ModelsUrl,
 		arg.AuthHeader,
 		arg.FetchModels,
@@ -306,6 +308,7 @@ func (q *Queries) CreateModelGatewayProvider(ctx context.Context, arg CreateMode
 		&i.PriceRate,
 		&i.CountFree,
 		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
 	)
 	return i, err
 }
@@ -650,7 +653,7 @@ func (q *Queries) GetModelGatewayProbeBucketForUpdate(ctx context.Context, tenan
 }
 
 const getModelGatewayProvider = `-- name: GetModelGatewayProvider :one
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2
 `
 
 type GetModelGatewayProviderParams struct {
@@ -717,12 +720,13 @@ func (q *Queries) GetModelGatewayProvider(ctx context.Context, arg GetModelGatew
 		&i.PriceRate,
 		&i.CountFree,
 		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
 	)
 	return i, err
 }
 
 const getModelGatewayProviderForUpdate = `-- name: GetModelGatewayProviderForUpdate :one
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetModelGatewayProviderForUpdateParams struct {
@@ -789,6 +793,7 @@ func (q *Queries) GetModelGatewayProviderForUpdate(ctx context.Context, arg GetM
 		&i.PriceRate,
 		&i.CountFree,
 		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
 	)
 	return i, err
 }
@@ -1127,7 +1132,7 @@ func (q *Queries) ListModelGatewayAccounts(ctx context.Context, arg ListModelGat
 }
 
 const listModelGatewayProviders = `-- name: ListModelGatewayProviders :many
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config FROM model_gateway_providers
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url FROM model_gateway_providers
 WHERE tenant_id = $1
   AND ($2::timestamptz IS NULL
        OR (created_at, id) > ($2::timestamptz, $3::text))
@@ -1211,6 +1216,7 @@ func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGa
 			&i.PriceRate,
 			&i.CountFree,
 			&i.UpstreamConfig,
+			&i.GeminiBaseUrl,
 		); err != nil {
 			return nil, err
 		}
@@ -1360,7 +1366,7 @@ SET last_synced_at = $1,
     last_sync_models_at = CASE WHEN $3::jsonb IS NULL THEN last_sync_models_at ELSE $1 END,
     last_sync_truncated = CASE WHEN $3::jsonb IS NULL THEN last_sync_truncated ELSE $4::boolean END
 WHERE tenant_id = $5 AND id = $6
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url
 `
 
 type RecordModelGatewayProviderSyncParams struct {
@@ -1438,6 +1444,7 @@ func (q *Queries) RecordModelGatewayProviderSync(ctx context.Context, arg Record
 		&i.PriceRate,
 		&i.CountFree,
 		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
 	)
 	return i, err
 }
@@ -1492,7 +1499,7 @@ const setModelGatewayProviderDedicatedAttestation = `-- name: SetModelGatewayPro
 UPDATE model_gateway_providers
 SET dedicated_attested_by = $1, dedicated_attested_at = $2, updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url
 `
 
 type SetModelGatewayProviderDedicatedAttestationParams struct {
@@ -1566,6 +1573,7 @@ func (q *Queries) SetModelGatewayProviderDedicatedAttestation(ctx context.Contex
 		&i.PriceRate,
 		&i.CountFree,
 		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
 	)
 	return i, err
 }
@@ -1575,7 +1583,7 @@ UPDATE model_gateway_providers
 SET management_scope = $1, management_identity = '', management_result = $2,
     management_checked_at = NULL, management_backend_key = '', management_grants = '{}', updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url
 `
 
 type SetModelGatewayProviderManagementScopeParams struct {
@@ -1649,6 +1657,7 @@ func (q *Queries) SetModelGatewayProviderManagementScope(ctx context.Context, ar
 		&i.PriceRate,
 		&i.CountFree,
 		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
 	)
 	return i, err
 }
@@ -1657,7 +1666,7 @@ const setModelGatewayProviderPricing = `-- name: SetModelGatewayProviderPricing 
 UPDATE model_gateway_providers
 SET price_rate = $1, count_free = $2, updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url
 `
 
 type SetModelGatewayProviderPricingParams struct {
@@ -1731,6 +1740,7 @@ func (q *Queries) SetModelGatewayProviderPricing(ctx context.Context, arg SetMod
 		&i.PriceRate,
 		&i.CountFree,
 		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
 	)
 	return i, err
 }
@@ -1739,7 +1749,7 @@ const setModelGatewayProviderSyncOptions = `-- name: SetModelGatewayProviderSync
 UPDATE model_gateway_providers
 SET disable_on_empty_list = $1, notify_email = $2, updated_at = now()
 WHERE tenant_id = $3 AND id = $4
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url
 `
 
 type SetModelGatewayProviderSyncOptionsParams struct {
@@ -1813,6 +1823,7 @@ func (q *Queries) SetModelGatewayProviderSyncOptions(ctx context.Context, arg Se
 		&i.PriceRate,
 		&i.CountFree,
 		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
 	)
 	return i, err
 }
@@ -1947,22 +1958,23 @@ SET name = $1,
     chat_base_url = $6,
     responses_base_url = $7,
     anthropic_base_url = $8,
-    models_url = $9,
-    auth_header = $10,
-    fetch_models = $11,
-    backend_version = $12,
-    inference_base_url = $13,
-    inference_secret_id = $14,
-    management_base_url = $15,
-    management_secret_id = $16,
-    external_scope_ref = $17,
-    status = $18,
-    allowed_project_ids = $19::text[],
-    model_sync = $20,
-    auto_disable_missing = $21,
+    gemini_base_url = $9,
+    models_url = $10,
+    auth_header = $11,
+    fetch_models = $12,
+    backend_version = $13,
+    inference_base_url = $14,
+    inference_secret_id = $15,
+    management_base_url = $16,
+    management_secret_id = $17,
+    external_scope_ref = $18,
+    status = $19,
+    allowed_project_ids = $20::text[],
+    model_sync = $21,
+    auto_disable_missing = $22,
     updated_at = now()
-WHERE tenant_id = $22 AND id = $23
-RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config
+WHERE tenant_id = $23 AND id = $24
+RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url
 `
 
 type UpdateModelGatewayProviderParams struct {
@@ -1974,6 +1986,7 @@ type UpdateModelGatewayProviderParams struct {
 	ChatBaseUrl        string
 	ResponsesBaseUrl   string
 	AnthropicBaseUrl   string
+	GeminiBaseUrl      string
 	ModelsUrl          string
 	AuthHeader         string
 	FetchModels        bool
@@ -2001,6 +2014,7 @@ func (q *Queries) UpdateModelGatewayProvider(ctx context.Context, arg UpdateMode
 		arg.ChatBaseUrl,
 		arg.ResponsesBaseUrl,
 		arg.AnthropicBaseUrl,
+		arg.GeminiBaseUrl,
 		arg.ModelsUrl,
 		arg.AuthHeader,
 		arg.FetchModels,
@@ -2074,6 +2088,7 @@ func (q *Queries) UpdateModelGatewayProvider(ctx context.Context, arg UpdateMode
 		&i.PriceRate,
 		&i.CountFree,
 		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
 	)
 	return i, err
 }

@@ -277,6 +277,7 @@ class CreateModelCatalogEntryRequestProtocolsItem(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class CreateModelGatewayAccountRequestAuthKind(_StrEnum):
@@ -295,6 +296,7 @@ class CreateModelGatewayProviderRequestAuthHeader(_StrEnum):
     BEARER = "bearer"
     API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class CreateModelGatewayProviderRequestBaseApi(_StrEnum):
@@ -302,6 +304,7 @@ class CreateModelGatewayProviderRequestBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class CreateModelGatewayProviderRequestConversion(_StrEnum):
@@ -412,6 +415,15 @@ class CreateServiceAccountRequestScopesItem(_StrEnum):
 class CreateSkillRequestScope(_StrEnum):
     TENANT = "tenant"
     PROJECT = "project"
+
+
+class CreateSubagentRequestEffort(_StrEnum):
+    VALUE_0 = ""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
 
 
 class CreateSubagentRequestMode(_StrEnum):
@@ -540,6 +552,7 @@ class DetectModelGatewayProtocolsRequestAuthHeader(_StrEnum):
     BEARER = "bearer"
     API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class DetectModelGatewayProtocolsRequestBaseApi(_StrEnum):
@@ -547,6 +560,7 @@ class DetectModelGatewayProtocolsRequestBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class EffectiveLifecyclePolicySourcesAdditionalProperty(_StrEnum):
@@ -653,6 +667,8 @@ class ErrorCode(_StrEnum):
     IMAGE_APPROVAL_REQUIRED = "IMAGE_APPROVAL_REQUIRED"
     ADDRESS_NOT_ALLOWED = "ADDRESS_NOT_ALLOWED"
     OBJECT_STORAGE_NOT_CONFIGURED = "OBJECT_STORAGE_NOT_CONFIGURED"
+    SKILL_SCAN_BLOCKED = "SKILL_SCAN_BLOCKED"
+    PROVIDER_PLUGIN_NOT_ALLOWED = "PROVIDER_PLUGIN_NOT_ALLOWED"
 
 
 class ExportLlmUsageReportGroupBy(_StrEnum):
@@ -685,6 +701,7 @@ class FetchModelGatewayUpstreamModelsRequestAuthHeader(_StrEnum):
     BEARER = "bearer"
     API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class FetchModelGatewayUpstreamModelsRequestBaseApi(_StrEnum):
@@ -692,12 +709,14 @@ class FetchModelGatewayUpstreamModelsRequestBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class GatewayProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     RESPONSES = "responses"
     CHAT = "chat"
+    GEMINI = "gemini"
 
 
 class GetCustomImageBuildScanLayer(_StrEnum):
@@ -1206,6 +1225,7 @@ class LlmUsageRequestClientProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     RESPONSES = "responses"
     CHAT = "chat"
+    GEMINI = "gemini"
 
 
 class LlmUsageRequestErrorClass(_StrEnum):
@@ -1353,6 +1373,7 @@ class ModelCatalogEntryProtocolsItem(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelCatalogEntrySource(_StrEnum):
@@ -1596,6 +1617,7 @@ class ModelGatewayPluginManifestSupportedProtocolsItem(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelGatewayPluginTenantDefaultRequestTenantDefaultStatus(_StrEnum):
@@ -1626,6 +1648,7 @@ class ModelGatewayPolicyProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelGatewayPolicySystemPromptMode(_StrEnum):
@@ -1640,12 +1663,14 @@ class ModelGatewayPresetAuthHeader(_StrEnum):
     BEARER = "bearer"
     API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class ModelGatewayPresetBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ModelGatewayPresetCategory(_StrEnum):
@@ -1659,6 +1684,7 @@ class ModelGatewayPresetRegionAuthHeader(_StrEnum):
     BEARER = "bearer"
     API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class ModelGatewayPresetRegionLabel(_StrEnum):
@@ -1683,6 +1709,7 @@ class ModelGatewayProviderAuthHeader(_StrEnum):
     BEARER = "bearer"
     API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class ModelGatewayProviderBaseApi(_StrEnum):
@@ -1690,6 +1717,7 @@ class ModelGatewayProviderBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ModelGatewayProviderCapabilitiesPluginKey(_StrEnum):
@@ -1877,10 +1905,23 @@ class ModelGatewayTenantPluginUnavailableReason(_StrEnum):
     DIGEST_MISMATCH = "digest_mismatch"
 
 
+class ModelGatewayUpstreamConfigAwsApiMode(_StrEnum):
+    VALUE_0 = ""
+    INVOKE_MODEL = "invoke_model"
+    CONVERSE = "converse"
+    MANTLE = "mantle"
+
+
 class ModelGatewayUpstreamConfigAwsAuthMode(_StrEnum):
     VALUE_0 = ""
     SIGV4 = "sigv4"
     BEARER = "bearer"
+
+
+class ModelGatewayUpstreamConfigGcpAuthMode(_StrEnum):
+    VALUE_0 = ""
+    SERVICE_ACCOUNT = "service_account"
+    API_KEY = "api_key"
 
 
 class ModelGatewayUpstreamConfigGcpPublisher(_StrEnum):
@@ -1917,6 +1958,7 @@ class ModelKeyModelProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     RESPONSES = "responses"
     CHAT = "chat"
+    GEMINI = "gemini"
 
 
 class ModelPriceCurrency(_StrEnum):
@@ -1980,6 +2022,7 @@ class ModelRouteCooldownProtocol(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ModelRouteCooldownReason(_StrEnum):
@@ -1999,6 +2042,7 @@ class ModelRouteDecisionModelProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelRouteGroupGlobalHealthItemManagedMode(_StrEnum):
@@ -2049,6 +2093,7 @@ class ModelRouteMemberHealthProtocol(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ModelRouteMemberHealthProviderKind(_StrEnum):
@@ -2075,6 +2120,7 @@ class ModelRouteMemberInputProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelRouteMemberInputReasoningEffort(_StrEnum):
@@ -2090,6 +2136,7 @@ class ModelRouteMemberProtocol(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class ModelRouteMemberReasoningEffort(_StrEnum):
@@ -2319,6 +2366,7 @@ class ProtocolProbeResultProtocol(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class ProviderCategory(_StrEnum):
@@ -2395,6 +2443,7 @@ class ResetModelRouteGroupCooldownRequestProtocol(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class RoleMappingRole(_StrEnum):
@@ -2775,6 +2824,15 @@ class StreamEventsScope(_StrEnum):
     TENANT = "tenant"
 
 
+class SubagentEffort(_StrEnum):
+    VALUE_0 = ""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
 class SubagentMode(_StrEnum):
     DEFAULT = "default"
     OPTIONAL = "optional"
@@ -3124,6 +3182,7 @@ class UpdateModelCatalogEntryRequestProtocolsItem(_StrEnum):
     ANTHROPIC = "anthropic"
     CHAT = "chat"
     RESPONSES = "responses"
+    GEMINI = "gemini"
 
 
 class UpdateModelGatewayAccountRequestStatus(_StrEnum):
@@ -3137,6 +3196,7 @@ class UpdateModelGatewayProviderRequestAuthHeader(_StrEnum):
     BEARER = "bearer"
     API_KEY = "api-key"
     BOTH = "both"
+    X_GOOG_API_KEY = "x-goog-api-key"
 
 
 class UpdateModelGatewayProviderRequestBaseApi(_StrEnum):
@@ -3144,6 +3204,7 @@ class UpdateModelGatewayProviderRequestBaseApi(_StrEnum):
     CHAT = "chat"
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
+    GEMINI = "gemini"
 
 
 class UpdateModelGatewayProviderRequestConversion(_StrEnum):
@@ -3251,6 +3312,15 @@ class UpdateSkillRequestStatus(_StrEnum):
     BLOCKED = "blocked"
 
 
+class UpdateSubagentRequestEffort(_StrEnum):
+    VALUE_0 = ""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"
+
+
 class UpdateSubagentRequestStatus(_StrEnum):
     ACTIVE = "active"
     DISABLED = "disabled"
@@ -3289,6 +3359,7 @@ class UpdateTenantProviderRequestRouteProtocolOverride(_StrEnum):
     ANTHROPIC = "anthropic"
     RESPONSES = "responses"
     CHAT = "chat"
+    GEMINI = "gemini"
 
 
 class UsageReportGroupBy(_StrEnum):
@@ -3936,6 +4007,7 @@ class CreateGatewayMcpServerRequest(_ExtraModel[Any]):
     remote: McpRemote
     project_id: Unset | str = UNSET
     description: Unset | str = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     mode: Unset | CapabilityMode = UNSET
 
@@ -3987,6 +4059,7 @@ class CreateMcpServerRequest(_ExtraModel[Any]):
     description: Unset | str = UNSET
     stdio: Unset | McpStdio = UNSET
     remote: Unset | McpRemote = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     mode: Unset | CapabilityMode = UNSET
     delivery_mode: Unset | CreateMcpServerRequestDeliveryMode = UNSET
@@ -4036,6 +4109,7 @@ class CreateModelGatewayProviderRequest(_ExtraModel[Any]):
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | CreateModelGatewayProviderRequestAuthHeader = UNSET
     fetch_models: Unset | bool = UNSET
@@ -4221,6 +4295,7 @@ class CreateSubagentRequest(_ExtraModel[Any]):
     project_id: Unset | str = UNSET
     description: Unset | str = UNSET
     model: Unset | str = UNSET
+    effort: Unset | CreateSubagentRequestEffort = UNSET
     tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     mode: Unset | CreateSubagentRequestMode = UNSET
@@ -4603,6 +4678,7 @@ class DetectModelGatewayProtocolsRequest(_ExtraModel[Any]):
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     api_key: Unset | str = UNSET
     auth_header: Unset | DetectModelGatewayProtocolsRequestAuthHeader = UNSET
@@ -4821,6 +4897,7 @@ class EvaluateModelGatewayPoliciesRequest(_ExtraModel[Any]):
     has_tools: Unset | bool = UNSET
     has_images: Unset | bool = UNSET
     message_chars: Unset | int = UNSET
+    prompt_text: Unset | str = UNSET
 
 
 @define
@@ -4835,6 +4912,7 @@ class EvaluateModelGatewayPoliciesResponse(_ExtraModel[Any]):
     cap_max_tokens: Unset | int = UNSET
     set_reasoning_effort: Unset | ModelGatewayPolicyEffort = UNSET
     prefer_provider_ids: Unset | list[str] = UNSET
+    inject_system_prompt: Unset | ModelGatewayPolicySystemPrompt = UNSET
 
 
 @define
@@ -4851,6 +4929,7 @@ class FetchModelGatewayUpstreamModelsRequest(_ExtraModel[Any]):
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     api_key: Unset | str = UNSET
     auth_header: Unset | FetchModelGatewayUpstreamModelsRequestAuthHeader = UNSET
@@ -5919,6 +5998,7 @@ class McpServer(_ExtraModel[Any]):
     project_id: Unset | str = UNSET
     stdio: Unset | McpStdio = UNSET
     remote: Unset | McpRemote = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     uncovered_domains: Unset | list[str] = UNSET
     delivery_mode: Unset | McpServerDeliveryMode = UNSET
 
@@ -5936,6 +6016,14 @@ class McpServerTestResult(_ExtraModel[Any]):
     checked_at: datetime.datetime
     error_class: Unset | McpServerTestResultErrorClass = UNSET
     status_code: Unset | int = UNSET
+    tools: Unset | list[McpServerTool] = UNSET
+    tools_truncated: Unset | bool = UNSET
+
+
+@define
+class McpServerTool(_ExtraModel[Any]):
+    name: str
+    description: Unset | str = UNSET
 
 
 @define
@@ -6493,6 +6581,7 @@ class ModelGatewayPreset(_ExtraModel[Any]):
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | ModelGatewayPresetAuthHeader = UNSET
     note: Unset | str = UNSET
@@ -6516,6 +6605,7 @@ class ModelGatewayPresetRegion(_ExtraModel[Any]):
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | ModelGatewayPresetRegionAuthHeader = UNSET
     website_url: Unset | str = UNSET
@@ -6555,6 +6645,7 @@ class ModelGatewayProvider(_ExtraModel[Any]):
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | ModelGatewayProviderAuthHeader = UNSET
     fetch_models: Unset | bool = True
@@ -6924,9 +7015,11 @@ class ModelGatewayTenantPluginList(_ExtraModel[Any]):
 class ModelGatewayUpstreamConfig(_ExtraModel[Any]):
     aws_region: Unset | str = UNSET
     aws_auth_mode: Unset | ModelGatewayUpstreamConfigAwsAuthMode = UNSET
+    aws_api_mode: Unset | ModelGatewayUpstreamConfigAwsApiMode = UNSET
     gcp_project_id: Unset | str = UNSET
     gcp_location: Unset | str = UNSET
     gcp_publisher: Unset | ModelGatewayUpstreamConfigGcpPublisher = UNSET
+    gcp_auth_mode: Unset | ModelGatewayUpstreamConfigGcpAuthMode = UNSET
     azure_api_version: Unset | str = UNSET
     azure_deployment: Unset | str = UNSET
     plugin_id: Unset | str = UNSET
@@ -8778,6 +8871,7 @@ class SimulateEffectiveOutcome(_ExtraModel[Any]):
     selected_protocol: Unset | str = UNSET
     effective_reasoning_effort: Unset | str = UNSET
     cap_max_tokens: Unset | int = UNSET
+    inject_system_prompt: Unset | ModelGatewayPolicySystemPrompt = UNSET
 
 
 @define
@@ -8794,6 +8888,7 @@ class SimulateModelGatewayRoutingRequest(_ExtraModel[Any]):
     has_images: Unset | bool = UNSET
     message_chars: Unset | int = UNSET
     matched_keywords: Unset | list[str] = UNSET
+    prompt_text: Unset | str = UNSET
 
 
 @define
@@ -8946,6 +9041,7 @@ class Subagent(_ExtraModel[Any]):
     created_at: datetime.datetime
     updated_at: datetime.datetime
     project_id: Unset | str = UNSET
+    effort: Unset | SubagentEffort = UNSET
 
 
 @define
@@ -9348,6 +9444,7 @@ class UpdateCustomImageRequest(_Model):
 class UpdateGatewayMcpServerRequest(_ExtraModel[Any]):
     remote: McpRemote
     description: Unset | str = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     expected_config_version: Unset | int = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     status: Unset | UpdateGatewayMcpServerRequestStatus = UNSET
@@ -9373,6 +9470,7 @@ class UpdateMcpServerConfigRequest(_ExtraModel[Any]):
     description: Unset | str = UNSET
     stdio: Unset | McpStdio = UNSET
     remote: Unset | McpRemote = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     status: Unset | UpdateMcpServerConfigRequestStatus = UNSET
     delivery_mode: Unset | UpdateMcpServerConfigRequestDeliveryMode = UNSET
@@ -9383,6 +9481,7 @@ class UpdateMcpServerRequest(_ExtraModel[Any]):
     description: Unset | str = UNSET
     stdio: Unset | McpStdio = UNSET
     remote: Unset | McpRemote = UNSET
+    disabled_tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     status: Unset | UpdateMcpServerRequestStatus = UNSET
     expected_config_version: Unset | int = UNSET
@@ -9454,6 +9553,7 @@ class UpdateModelGatewayProviderRequest(_ExtraModel[Any]):
     chat_base_url: Unset | str = UNSET
     responses_base_url: Unset | str = UNSET
     anthropic_base_url: Unset | str = UNSET
+    gemini_base_url: Unset | str = UNSET
     models_url: Unset | str = UNSET
     auth_header: Unset | UpdateModelGatewayProviderRequestAuthHeader = UNSET
     fetch_models: Unset | bool = UNSET
@@ -9594,6 +9694,7 @@ class UpdateSubagentRequest(_ExtraModel[Any]):
     name: Unset | str = UNSET
     description: Unset | str = UNSET
     model: Unset | str = UNSET
+    effort: Unset | UpdateSubagentRequestEffort = UNSET
     tools: Unset | list[str] = UNSET
     prompt: Unset | str = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
@@ -9902,6 +10003,7 @@ __all__ = [
     "CreateSkillRequest",
     "CreateSkillRequestScope",
     "CreateSubagentRequest",
+    "CreateSubagentRequestEffort",
     "CreateSubagentRequestMode",
     "CreateSubagentRequestScope",
     "CreateTargetRequest",
@@ -10217,6 +10319,7 @@ __all__ = [
     "McpServerTestResult",
     "McpServerTestResultErrorClass",
     "McpServerTestResultTransport",
+    "McpServerTool",
     "McpStdio",
     "McpStdioInstall",
     "McpStdioInstallType",
@@ -10388,7 +10491,9 @@ __all__ = [
     "ModelGatewayTenantPluginStatusSource",
     "ModelGatewayTenantPluginUnavailableReason",
     "ModelGatewayUpstreamConfig",
+    "ModelGatewayUpstreamConfigAwsApiMode",
     "ModelGatewayUpstreamConfigAwsAuthMode",
+    "ModelGatewayUpstreamConfigGcpAuthMode",
     "ModelGatewayUpstreamConfigGcpPublisher",
     "ModelGatewayUpstreamConfigPluginOptions",
     "ModelGatewayUpstreamModel",
@@ -10729,6 +10834,7 @@ __all__ = [
     "StartProviderPluginOAuthResponseMethod",
     "StreamEventsScope",
     "Subagent",
+    "SubagentEffort",
     "SubagentList",
     "SubagentMode",
     "SubagentScope",
@@ -10874,6 +10980,7 @@ __all__ = [
     "UpdateSkillRequest",
     "UpdateSkillRequestStatus",
     "UpdateSubagentRequest",
+    "UpdateSubagentRequestEffort",
     "UpdateSubagentRequestStatus",
     "UpdateTargetRequest",
     "UpdateTargetRequestLabels",

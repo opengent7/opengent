@@ -9744,7 +9744,9 @@ export interface components {
       | "IMAGE_SCAN_BLOCKED"
       | "IMAGE_APPROVAL_REQUIRED"
       | "ADDRESS_NOT_ALLOWED"
-      | "OBJECT_STORAGE_NOT_CONFIGURED";
+      | "OBJECT_STORAGE_NOT_CONFIGURED"
+      | "SKILL_SCAN_BLOCKED"
+      | "PROVIDER_PLUGIN_NOT_ALLOWED";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */
@@ -13401,7 +13403,7 @@ export interface components {
        * @description 客户端协议；无法判断时省略
        * @enum {string}
        */
-      client_protocol?: "anthropic" | "responses" | "chat";
+      client_protocol?: "anthropic" | "responses" | "chat" | "gemini";
       /**
        * @description 账本的协议路径类别；`model_gateway` 为模型网关路径（`/m/`），其余为代换路径（`/p/`）
        * @enum {string}
@@ -14003,7 +14005,7 @@ export interface components {
     };
     ModelKeyModel: {
       /** @enum {string} */
-      protocol: "anthropic" | "responses" | "chat";
+      protocol: "anthropic" | "responses" | "chat" | "gemini";
       /** @description 请求中使用的模型名（路由组的对外模型名） */
       slug: string;
       /** @description 显示名 */
@@ -14236,20 +14238,22 @@ export interface components {
        * @description 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
        * @enum {string}
        */
-      base_api?: "" | "chat" | "responses" | "anthropic";
+      base_api?: "" | "chat" | "responses" | "anthropic" | "gemini";
       /** @description 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124） */
       chat_base_url?: string;
       /** @description 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124） */
       responses_base_url?: string;
       /** @description 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124） */
       anthropic_base_url?: string;
+      /** @description 自有类型的 Google Gemini 独立基址（版本化路径，如 `https://generativelanguage.googleapis.com/v1beta`） */
+      gemini_base_url?: string;
       /** @description 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124） */
       models_url?: string;
       /**
-       * @description 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+       * @description 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
        * @enum {string}
        */
-      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both";
+      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
       /**
        * @description 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步）
        * @default true
@@ -14378,7 +14382,7 @@ export interface components {
       /** @description 声明但尚未实现或验收的能力（unsupported） */
       optional_capabilities: string[];
       credential_purposes: string[];
-      supported_protocols: ("anthropic" | "chat" | "responses")[];
+      supported_protocols: ("anthropic" | "chat" | "responses" | "gemini")[];
       backend_compatibility_ref: string;
       /** @description 外部 connector 锁定的后端版本；自有内核为空 */
       backend_versions: string[];
@@ -15633,15 +15637,25 @@ export interface components {
        * @enum {string}
        */
       aws_auth_mode?: "" | "sigv4" | "bearer";
-      /** @description GCP Vertex AI 项目 ID */
+      /**
+       * @description AWS Bedrock 调用模式：默认自动按协议分派（Anthropic 走 InvokeModel，Chat 走 Converse）；`invoke_model` 强制原生模型调用，`converse` 走 Bedrock Converse/ConverseStream，`mantle` 走 Bedrock Mantle OpenAI/Anthropic 端点
+       * @enum {string}
+       */
+      aws_api_mode?: "" | "invoke_model" | "converse" | "mantle";
+      /** @description GCP Vertex AI 项目 ID（Express Mode 仅用 API Key 调用 Google Gemini 时可留空） */
       gcp_project_id?: string;
-      /** @description GCP Vertex AI 区域，如 `us-central1`、`us-east5`、`global` */
+      /** @description GCP Vertex AI 区域，如 `us-central1`、`us-east5`、`us`、`eu`、`global` */
       gcp_location?: string;
       /**
-       * @description GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google` 或 `openai`（OpenAI 兼容端点）
+       * @description GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google`（原生 Gemini generateContent）或 `openai`（OpenAI 兼容端点）
        * @enum {string}
        */
       gcp_publisher?: "" | "anthropic" | "google" | "openai";
+      /**
+       * @description GCP Vertex AI 认证方式：`service_account`（默认，Service Account JSON 换 OAuth Token）或 `api_key`（Vertex Express Mode / `x-goog-api-key`）
+       * @enum {string}
+       */
+      gcp_auth_mode?: "" | "service_account" | "api_key";
       /** @description Azure OpenAI API 版本，如 `2025-04-01-preview` */
       azure_api_version?: string;
       /** @description 可选：Azure OpenAI 默认部署名；留空时使用目录条目的 `backend_model` */
@@ -15857,20 +15871,22 @@ export interface components {
        * @description 自有类型主协议页签（D-124）
        * @enum {string}
        */
-      base_api?: "" | "chat" | "responses" | "anthropic";
+      base_api?: "" | "chat" | "responses" | "anthropic" | "gemini";
       /** @description 自有类型的 OpenAI Chat 独立基址（D-124） */
       chat_base_url?: string;
       /** @description 自有类型的 OpenAI Responses 独立基址（D-124） */
       responses_base_url?: string;
       /** @description 自有类型的 Anthropic Messages 独立基址（D-124） */
       anthropic_base_url?: string;
+      /** @description 自有类型的 Google Gemini 独立基址 */
+      gemini_base_url?: string;
       /** @description 可选的自定义上游模型列表地址（D-124） */
       models_url?: string;
       /**
        * @description 自有类型的认证头模式（D-124）
        * @enum {string}
        */
-      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both";
+      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
       /** @description 是否允许拉取上游模型列表（默认 true，D-124） */
       fetch_models?: boolean;
       /** @description 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124） */
@@ -15957,20 +15973,22 @@ export interface components {
        * @description 自有类型主协议页签（D-124）
        * @enum {string}
        */
-      base_api?: "" | "chat" | "responses" | "anthropic";
+      base_api?: "" | "chat" | "responses" | "anthropic" | "gemini";
       /** @description 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124） */
       chat_base_url?: string;
       /** @description 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124） */
       responses_base_url?: string;
       /** @description 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124） */
       anthropic_base_url?: string;
+      /** @description 自有类型的 Google Gemini 独立基址（设为空串清除） */
+      gemini_base_url?: string;
       /** @description 自定义上游模型列表地址（设为空串清除，D-124） */
       models_url?: string;
       /**
        * @description 自有类型的认证头模式（D-124）
        * @enum {string}
        */
-      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both";
+      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
       /** @description 是否允许拉取与同步上游模型列表（D-124） */
       fetch_models?: boolean;
       backend_version?: string;
@@ -16045,9 +16063,10 @@ export interface components {
       chat_base_url?: string;
       responses_base_url?: string;
       anthropic_base_url?: string;
+      gemini_base_url?: string;
       models_url?: string;
       /** @enum {string} */
-      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both";
+      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
       fetch_models: boolean;
       website_url?: string;
       keys_url?: string;
@@ -16072,13 +16091,14 @@ export interface components {
         | "magpie_plugin";
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       /** @enum {string} */
-      base_api: "chat" | "responses" | "anthropic";
+      base_api: "chat" | "responses" | "anthropic" | "gemini";
       chat_base_url?: string;
       responses_base_url?: string;
       anthropic_base_url?: string;
+      gemini_base_url?: string;
       models_url?: string;
       /** @enum {string} */
-      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both";
+      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
       fetch_models: boolean;
       note?: string;
       website_url?: string;
@@ -16099,15 +16119,16 @@ export interface components {
       /** @description 编辑器当前输入的主 Base URL；将按协议自动推导各协议探测地址 */
       base_url?: string;
       /** @enum {string} */
-      base_api?: "" | "chat" | "responses" | "anthropic";
+      base_api?: "" | "chat" | "responses" | "anthropic" | "gemini";
       chat_base_url?: string;
       responses_base_url?: string;
       anthropic_base_url?: string;
+      gemini_base_url?: string;
       models_url?: string;
       /** @description 可选：瞬态 API Key（仅用于本次探测，不落盘不记录，返回前清零） */
       api_key?: string;
       /** @enum {string} */
-      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both";
+      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
       /** @description 可选：用于探测的模型 ID；留空时优先从 `models` 或上游模型列表中挑选 */
       model?: string;
       /** @description 可选：逐个探测的已选模型 ID 列表（最多 12 个） */
@@ -16119,7 +16140,7 @@ export interface components {
     };
     ProtocolProbeResult: {
       /** @enum {string} */
-      protocol: "chat" | "responses" | "anthropic";
+      protocol: "chat" | "responses" | "anthropic" | "gemini";
       base_url: string;
       /** @description 探测成功时建议回填到表单的规范基址（可能自动补全 `/v1`） */
       suggested_base_url?: string;
@@ -16151,14 +16172,15 @@ export interface components {
       provider_id?: string;
       base_url?: string;
       /** @enum {string} */
-      base_api?: "" | "chat" | "responses" | "anthropic";
+      base_api?: "" | "chat" | "responses" | "anthropic" | "gemini";
       chat_base_url?: string;
       responses_base_url?: string;
       anthropic_base_url?: string;
+      gemini_base_url?: string;
       models_url?: string;
       api_key?: string;
       /** @enum {string} */
-      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both";
+      auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
     };
     ModelGatewayAccount: {
       id: string;
@@ -16235,7 +16257,7 @@ export interface components {
       /** @description 对外模型名 */
       model_slug: string;
       display_name: string;
-      protocols: ("anthropic" | "chat" | "responses")[];
+      protocols: ("anthropic" | "chat" | "responses" | "gemini")[];
       /**
        * Format: int64
        * @description 上下文长度；省略表示未知
@@ -16296,7 +16318,7 @@ export interface components {
       backend_route_ref?: string;
       model_slug: string;
       display_name?: string;
-      protocols: ("anthropic" | "chat" | "responses")[];
+      protocols: ("anthropic" | "chat" | "responses" | "gemini")[];
       /** Format: int64 */
       context_tokens?: number;
       enabled?: boolean;
@@ -16305,7 +16327,7 @@ export interface components {
     UpdateModelCatalogEntryRequest: {
       model_slug?: string;
       display_name?: string;
-      protocols?: ("anthropic" | "chat" | "responses")[];
+      protocols?: ("anthropic" | "chat" | "responses" | "gemini")[];
       /** Format: int64 */
       context_tokens?: number;
       enabled?: boolean;
@@ -16322,7 +16344,7 @@ export interface components {
       backend_model: string;
       backend_route_ref: string;
       /** @enum {string} */
-      protocol: "anthropic" | "chat" | "responses";
+      protocol: "anthropic" | "chat" | "responses" | "gemini";
       /**
        * Format: int32
        * @description 从 0 开始，越小越先尝试（成员列表中的顺序）
@@ -16351,7 +16373,7 @@ export interface components {
       backend_model: string;
       backend_route_ref?: string;
       /** @enum {string} */
-      protocol: "anthropic" | "chat" | "responses";
+      protocol: "anthropic" | "chat" | "responses" | "gemini";
       /**
        * Format: int32
        * @description 缺省为 1；`weighted` 策略在成员级按权重平滑加权轮转分配请求（成员下多账户轮转共享该成员权重）
@@ -16384,7 +16406,7 @@ export interface components {
       provider_id: string;
       backend_model: string;
       /** @enum {string} */
-      protocol: "anthropic" | "chat" | "responses";
+      protocol: "anthropic" | "chat" | "responses" | "gemini";
       /** @description 单次决策调用超时（毫秒，默认 3000）；超时或失败自动回退到默认路由顺序 */
       timeout_ms?: number;
       /** @description 与成员顺序对应的简短用途提示，供决策模型区分成员定位 */
@@ -16630,7 +16652,7 @@ export interface components {
        * @description `scope=protocol` 时受影响的协议
        * @enum {string}
        */
-      protocol?: "chat" | "responses" | "anthropic";
+      protocol?: "chat" | "responses" | "anthropic" | "gemini";
       /** Format: date-time */
       until: string;
       /** Format: int64 */
@@ -16711,7 +16733,7 @@ export interface components {
       provider_status: "active" | "disabled" | "missing";
       backend_model: string;
       /** @enum {string} */
-      protocol: "chat" | "responses" | "anthropic";
+      protocol: "chat" | "responses" | "anthropic" | "gemini";
       /** Format: int32 */
       priority: number;
       /** Format: int32 */
@@ -16793,7 +16815,7 @@ export interface components {
        * @description 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
        * @enum {string}
        */
-      protocol?: "chat" | "responses" | "anthropic";
+      protocol?: "chat" | "responses" | "anthropic" | "gemini";
       /** @description 为 true 时同时重置该发布版本的 `drain` 游标 */
       reset_drain?: boolean;
       /** @description 为 true 时仅重置该发布版本的 `drain` 游标，不清除任何冷却、沉底或慢启动状态；不得与成员/账户筛选条件同时传入 */
@@ -17201,6 +17223,8 @@ export interface components {
       kind: "stdio" | "remote";
       stdio?: components["schemas"]["McpStdio"];
       remote?: components["schemas"]["McpRemote"];
+      /** @description 按工具名禁用的 MCP 工具列表（D-133）；Gateway 代理层与支持的 Agent 配置文件均会屏蔽这些工具 */
+      disabled_tools?: string[];
       applicable_agents: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status: "active" | "disabled" | "blocked";
@@ -17224,7 +17248,12 @@ export interface components {
     McpServerList: {
       items: components["schemas"]["McpServer"][];
     };
-    /** @description 远程 MCP Server 连通性测试结果（仅包含结果分类、HTTP 状态码与耗时，不含上游正文、地址或凭据）。 */
+    /** @description 远程 MCP Server 经只读 `tools/list` 发现的单个工具元数据（D-133，仅工具名与截断后的描述，不含敏感参数或正文）。 */
+    McpServerTool: {
+      name: string;
+      description?: string;
+    };
+    /** @description 远程 MCP Server 连通性测试结果（含结果分类、HTTP 状态码、耗时及可选只读 `tools/list` 元数据，不含上游原始错误正文、地址或凭据）。 */
     McpServerTestResult: {
       ok: boolean;
       /**
@@ -17253,6 +17282,10 @@ export interface components {
       latency_ms: number;
       /** Format: date-time */
       checked_at: string;
+      /** @description 可选：连通性测试成功后通过只读 `tools/list` 发现的工具列表（最多 256 项，D-133） */
+      tools?: components["schemas"]["McpServerTool"][];
+      /** @description 为 true 时表示上游返回的工具数超过 256 上限已截断 */
+      tools_truncated?: boolean;
     };
     /** @description 远程 MCP Gateway 代理请求的单条元数据审计记录（不含任何请求/响应正文、工具参数、提示词、URL 或请求头值）。 */
     McpProxyRequest: {
@@ -17294,6 +17327,7 @@ export interface components {
       kind: "stdio" | "remote";
       stdio?: components["schemas"]["McpStdio"];
       remote?: components["schemas"]["McpRemote"];
+      disabled_tools?: string[];
       applicable_agents?: components["schemas"]["AgentKind"][];
       mode?: components["schemas"]["CapabilityMode"];
       /**
@@ -17306,6 +17340,7 @@ export interface components {
       description?: string;
       stdio?: components["schemas"]["McpStdio"];
       remote?: components["schemas"]["McpRemote"];
+      disabled_tools?: string[];
       applicable_agents?: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status?: "active" | "disabled" | "blocked";
@@ -17324,6 +17359,7 @@ export interface components {
       description?: string;
       stdio?: components["schemas"]["McpStdio"];
       remote?: components["schemas"]["McpRemote"];
+      disabled_tools?: string[];
       /**
        * Format: int32
        * @description 必填乐观锁版本号：必须在事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。
@@ -17345,12 +17381,14 @@ export interface components {
       name: string;
       description?: string;
       remote: components["schemas"]["McpRemote"];
+      disabled_tools?: string[];
       applicable_agents?: components["schemas"]["AgentKind"][];
       mode?: components["schemas"]["CapabilityMode"];
     };
     UpdateGatewayMcpServerRequest: {
       description?: string;
       remote: components["schemas"]["McpRemote"];
+      disabled_tools?: string[];
       /**
        * Format: int32
        * @description 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
@@ -17499,6 +17537,11 @@ export interface components {
       name: string;
       description: string;
       model: string;
+      /**
+       * @description 可选推理强度（写入 Claude Code `effort` 与 Codex `model_reasoning_effort`）
+       * @enum {string}
+       */
+      effort?: "" | "low" | "medium" | "high" | "xhigh" | "max";
       tools: string[];
       prompt: string;
       applicable_agents: components["schemas"]["AgentKind"][];
@@ -17523,6 +17566,8 @@ export interface components {
       name: string;
       description?: string;
       model?: string;
+      /** @enum {string} */
+      effort?: "" | "low" | "medium" | "high" | "xhigh" | "max";
       tools?: string[];
       prompt: string;
       applicable_agents?: components["schemas"]["AgentKind"][];
@@ -17533,6 +17578,8 @@ export interface components {
       name?: string;
       description?: string;
       model?: string;
+      /** @enum {string} */
+      effort?: "" | "low" | "medium" | "high" | "xhigh" | "max";
       tools?: string[];
       prompt?: string;
       applicable_agents?: components["schemas"]["AgentKind"][];
@@ -18481,7 +18528,7 @@ export interface components {
     /** @enum {string} */
     ModelGatewayPolicyCallerKind: "instance" | "virtual_key";
     /** @enum {string} */
-    ModelGatewayPolicyProtocol: "anthropic" | "chat" | "responses";
+    ModelGatewayPolicyProtocol: "anthropic" | "chat" | "responses" | "gemini";
     /** @enum {string} */
     ModelGatewayPolicyEffort: "none" | "low" | "medium" | "high" | "xhigh" | "max";
     /** @description 按 UTC 整点小时表示的时间窗 `[start_hour, end_hour)`；`start_hour > end_hour` 表示跨零点区间 */
@@ -18592,6 +18639,8 @@ export interface components {
       has_tools?: boolean;
       has_images?: boolean;
       message_chars?: number;
+      /** @description 可选：仅在纯内存中用于干跑测试 D-129 `prompt_regexes` 正则策略的样例提示词（不记录日志、不落库） */
+      prompt_text?: string;
     };
     ModelGatewayPolicyMatch: {
       policy_id: string;
@@ -18612,6 +18661,7 @@ export interface components {
       set_reasoning_effort?: components["schemas"]["ModelGatewayPolicyEffort"];
       prefer_provider_ids?: string[];
       require_pii_redaction: boolean;
+      inject_system_prompt?: components["schemas"]["ModelGatewayPolicySystemPrompt"];
       matched: components["schemas"]["ModelGatewayPolicyMatch"][];
     };
     SimulateModelGatewayRoutingRequest: {
@@ -18630,6 +18680,8 @@ export interface components {
       message_chars?: number;
       /** @description 仅用于模拟内容意图规则关键词命中的合成标签列表（不接受真实提示词正文） */
       matched_keywords?: string[];
+      /** @description 可选：仅在纯内存中用于干跑测试 D-129 `prompt_regexes` 正则策略的样例提示词（不记录日志、不落库） */
+      prompt_text?: string;
     };
     SimulatedRouteCandidate: {
       /** Format: int32 */
@@ -18668,6 +18720,7 @@ export interface components {
       effective_reasoning_effort?: string;
       cap_max_tokens?: number;
       pii_masking_effective: boolean;
+      inject_system_prompt?: components["schemas"]["ModelGatewayPolicySystemPrompt"];
     };
     SimulateModelGatewayRoutingResponse: {
       route_group_id?: string;
@@ -18757,7 +18810,7 @@ export interface components {
     /** @enum {string} */
     ProviderCategory: "gateway" | "acp" | "hybrid" | "account_only";
     /** @enum {string} */
-    GatewayProtocol: "anthropic" | "responses" | "chat";
+    GatewayProtocol: "anthropic" | "responses" | "chat" | "gemini";
     ProviderDefinition: {
       driver: components["schemas"]["ProviderDriverKind"];
       display_name: string;
@@ -18809,7 +18862,7 @@ export interface components {
        * @description 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
        * @enum {string}
        */
-      route_protocol_override?: "" | "anthropic" | "responses" | "chat";
+      route_protocol_override?: "" | "anthropic" | "responses" | "chat" | "gemini";
       /** @description 租户级默认模型 slug；空字符串清除覆盖 */
       default_model?: string;
     };

@@ -95,9 +95,9 @@ WHERE tenant_id = $1 AND id = $2;
 
 -- name: CreateSubagent :one
 INSERT INTO subagents (
-    id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by
+    id, tenant_id, scope, project_id, name, description, model, effort, tools, prompt, applicable_agents, status, version, created_by
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', 1, $11
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', 1, $12
 )
 RETURNING *;
 
@@ -116,10 +116,11 @@ SET
     name = $3,
     description = $4,
     model = $5,
-    tools = $6,
-    prompt = $7,
-    applicable_agents = $8,
-    status = $9,
+    effort = $6,
+    tools = $7,
+    prompt = $8,
+    applicable_agents = $9,
+    status = $10,
     version = version + 1,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2

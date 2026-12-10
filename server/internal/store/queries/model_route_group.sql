@@ -135,7 +135,7 @@ WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slu
 
 -- name: ListModelRouteProviders :many
 SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.upstream_config,
-       p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header, p.fetch_models,
+       p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.gemini_base_url, p.models_url, p.auth_header, p.fetch_models,
        p.inference_base_url, p.status, p.updated_at, p.price_rate, p.count_free,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
@@ -151,7 +151,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider
 -- name: ListEnabledCatalogEntriesForAutoGroups :many
 SELECT e.id, e.provider_id, e.backend_model, e.backend_route_ref, e.model_slug, e.display_name, e.protocols,
        p.name AS provider_name, p.provider_kind, p.plugin_key, p.upstream_provider, p.upstream_base_url,
-       p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.models_url, p.auth_header,
+       p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.gemini_base_url, p.models_url, p.auth_header,
        p.inference_base_url, p.allowed_project_ids
 FROM model_catalog_entries e
 JOIN model_gateway_providers p ON p.tenant_id = e.tenant_id AND p.id = e.provider_id

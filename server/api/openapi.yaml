@@ -21278,6 +21278,8 @@ components:
         - IMAGE_APPROVAL_REQUIRED
         - ADDRESS_NOT_ALLOWED
         - OBJECT_STORAGE_NOT_CONFIGURED
+        - SKILL_SCAN_BLOCKED
+        - PROVIDER_PLUGIN_NOT_ALLOWED
     ErrorBody:
       type: object
       required: [error]
@@ -26805,7 +26807,7 @@ components:
             仍无法判断时省略。
         client_protocol:
           type: string
-          enum: [anthropic, responses, chat]
+          enum: [anthropic, responses, chat, gemini]
           description: 客户端协议；无法判断时省略
         protocol_path:
           type: string
@@ -27571,7 +27573,7 @@ components:
       properties:
         protocol:
           type: string
-          enum: [anthropic, responses, chat]
+          enum: [anthropic, responses, chat, gemini]
         slug:
           type: string
           description: 请求中使用的模型名（路由组的对外模型名）
@@ -27905,7 +27907,7 @@ components:
           $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_api:
           type: string
-          enum: ["", chat, responses, anthropic]
+          enum: ["", chat, responses, anthropic, gemini]
           description: 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
         chat_base_url:
           type: string
@@ -27916,13 +27918,16 @@ components:
         anthropic_base_url:
           type: string
           description: 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124）
+        gemini_base_url:
+          type: string
+          description: 自有类型的 Google Gemini 独立基址（版本化路径，如 `https://generativelanguage.googleapis.com/v1beta`）
         models_url:
           type: string
           description: 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124）
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, api-key, both]
-          description: 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+          enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
+          description: 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
         fetch_models:
           type: boolean
           default: true
@@ -28084,7 +28089,7 @@ components:
           type: array
           items:
             type: string
-            enum: [anthropic, chat, responses]
+            enum: [anthropic, chat, responses, gemini]
         backend_compatibility_ref:
           type: string
         backend_versions:
@@ -29678,18 +29683,26 @@ components:
           type: string
           enum: ["", sigv4, bearer]
           description: AWS Bedrock 认证方式：`sigv4`（默认，凭据为 JSON `{access_key_id, secret_access_key, session_token?}`）或 `bearer`（Bedrock API Key）
+        aws_api_mode:
+          type: string
+          enum: ["", invoke_model, converse, mantle]
+          description: AWS Bedrock 调用模式：默认自动按协议分派（Anthropic 走 InvokeModel，Chat 走 Converse）；`invoke_model` 强制原生模型调用，`converse` 走 Bedrock Converse/ConverseStream，`mantle` 走 Bedrock Mantle OpenAI/Anthropic 端点
         gcp_project_id:
           type: string
           maxLength: 128
-          description: GCP Vertex AI 项目 ID
+          description: GCP Vertex AI 项目 ID（Express Mode 仅用 API Key 调用 Google Gemini 时可留空）
         gcp_location:
           type: string
           maxLength: 64
-          description: GCP Vertex AI 区域，如 `us-central1`、`us-east5`、`global`
+          description: GCP Vertex AI 区域，如 `us-central1`、`us-east5`、`us`、`eu`、`global`
         gcp_publisher:
           type: string
           enum: ["", anthropic, google, openai]
-          description: GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google` 或 `openai`（OpenAI 兼容端点）
+          description: GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google`（原生 Gemini generateContent）或 `openai`（OpenAI 兼容端点）
+        gcp_auth_mode:
+          type: string
+          enum: ["", service_account, api_key]
+          description: GCP Vertex AI 认证方式：`service_account`（默认，Service Account JSON 换 OAuth Token）或 `api_key`（Vertex Express Mode / `x-goog-api-key`）
         azure_api_version:
           type: string
           maxLength: 64
@@ -30101,7 +30114,7 @@ components:
           $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_api:
           type: string
-          enum: ["", chat, responses, anthropic]
+          enum: ["", chat, responses, anthropic, gemini]
           description: 自有类型主协议页签（D-124）
         chat_base_url:
           type: string
@@ -30115,13 +30128,17 @@ components:
           type: string
           maxLength: 512
           description: 自有类型的 Anthropic Messages 独立基址（D-124）
+        gemini_base_url:
+          type: string
+          maxLength: 512
+          description: 自有类型的 Google Gemini 独立基址
         models_url:
           type: string
           maxLength: 512
           description: 可选的自定义上游模型列表地址（D-124）
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, api-key, both]
+          enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
           description: 自有类型的认证头模式（D-124）
         fetch_models:
           type: boolean
@@ -30243,7 +30260,7 @@ components:
           $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_api:
           type: string
-          enum: ["", chat, responses, anthropic]
+          enum: ["", chat, responses, anthropic, gemini]
           description: 自有类型主协议页签（D-124）
         chat_base_url:
           type: string
@@ -30257,13 +30274,17 @@ components:
           type: string
           maxLength: 512
           description: 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124）
+        gemini_base_url:
+          type: string
+          maxLength: 512
+          description: 自有类型的 Google Gemini 独立基址（设为空串清除）
         models_url:
           type: string
           maxLength: 512
           description: 自定义上游模型列表地址（设为空串清除，D-124）
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, api-key, both]
+          enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
           description: 自有类型的认证头模式（D-124）
         fetch_models:
           type: boolean
@@ -30369,11 +30390,13 @@ components:
           type: string
         anthropic_base_url:
           type: string
+        gemini_base_url:
+          type: string
         models_url:
           type: string
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, api-key, both]
+          enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
         fetch_models:
           type: boolean
         website_url:
@@ -30405,18 +30428,20 @@ components:
           $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_api:
           type: string
-          enum: [chat, responses, anthropic]
+          enum: [chat, responses, anthropic, gemini]
         chat_base_url:
           type: string
         responses_base_url:
           type: string
         anthropic_base_url:
           type: string
+        gemini_base_url:
+          type: string
         models_url:
           type: string
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, api-key, both]
+          enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
         fetch_models:
           type: boolean
         note:
@@ -30459,7 +30484,7 @@ components:
           description: 编辑器当前输入的主 Base URL；将按协议自动推导各协议探测地址
         base_api:
           type: string
-          enum: ["", chat, responses, anthropic]
+          enum: ["", chat, responses, anthropic, gemini]
         chat_base_url:
           type: string
           maxLength: 512
@@ -30467,6 +30492,9 @@ components:
           type: string
           maxLength: 512
         anthropic_base_url:
+          type: string
+          maxLength: 512
+        gemini_base_url:
           type: string
           maxLength: 512
         models_url:
@@ -30478,7 +30506,7 @@ components:
           description: 可选：瞬态 API Key（仅用于本次探测，不落盘不记录，返回前清零）
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, api-key, both]
+          enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
         model:
           type: string
           maxLength: 256
@@ -30502,7 +30530,7 @@ components:
       properties:
         protocol:
           type: string
-          enum: [chat, responses, anthropic]
+          enum: [chat, responses, anthropic, gemini]
         base_url:
           type: string
         suggested_base_url:
@@ -30560,7 +30588,7 @@ components:
           maxLength: 512
         base_api:
           type: string
-          enum: ["", chat, responses, anthropic]
+          enum: ["", chat, responses, anthropic, gemini]
         chat_base_url:
           type: string
           maxLength: 512
@@ -30568,6 +30596,9 @@ components:
           type: string
           maxLength: 512
         anthropic_base_url:
+          type: string
+          maxLength: 512
+        gemini_base_url:
           type: string
           maxLength: 512
         models_url:
@@ -30578,7 +30609,7 @@ components:
           maxLength: 4096
         auth_header:
           type: string
-          enum: ["", x-api-key, bearer, api-key, both]
+          enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
     ModelGatewayAccount:
       type: object
       required: [id, provider_id, account_label, auth_kind, status, credential_last4, external_account_ref, limits, created_at, updated_at]
@@ -30701,7 +30732,7 @@ components:
           type: array
           items:
             type: string
-            enum: [anthropic, chat, responses]
+            enum: [anthropic, chat, responses, gemini]
         context_tokens:
           type: integer
           format: int64
@@ -30795,10 +30826,10 @@ components:
         protocols:
           type: array
           minItems: 1
-          maxItems: 3
+          maxItems: 4
           items:
             type: string
-            enum: [anthropic, chat, responses]
+            enum: [anthropic, chat, responses, gemini]
         context_tokens:
           type: integer
           format: int64
@@ -30821,10 +30852,10 @@ components:
         protocols:
           type: array
           minItems: 1
-          maxItems: 3
+          maxItems: 4
           items:
             type: string
-            enum: [anthropic, chat, responses]
+            enum: [anthropic, chat, responses, gemini]
         context_tokens:
           type: integer
           format: int64
@@ -30855,7 +30886,7 @@ components:
           type: string
         protocol:
           type: string
-          enum: [anthropic, chat, responses]
+          enum: [anthropic, chat, responses, gemini]
         priority:
           type: integer
           format: int32
@@ -30891,7 +30922,7 @@ components:
           maxLength: 256
         protocol:
           type: string
-          enum: [anthropic, chat, responses]
+          enum: [anthropic, chat, responses, gemini]
         weight:
           type: integer
           format: int32
@@ -30954,7 +30985,7 @@ components:
           maxLength: 256
         protocol:
           type: string
-          enum: [anthropic, chat, responses]
+          enum: [anthropic, chat, responses, gemini]
         timeout_ms:
           type: integer
           minimum: 500
@@ -31329,7 +31360,7 @@ components:
           description: 冷却时长来源
         protocol:
           type: string
-          enum: [chat, responses, anthropic]
+          enum: [chat, responses, anthropic, gemini]
           description: "`scope=protocol` 时受影响的协议"
         until:
           type: string
@@ -31457,7 +31488,7 @@ components:
           type: string
         protocol:
           type: string
-          enum: [chat, responses, anthropic]
+          enum: [chat, responses, anthropic, gemini]
         priority:
           type: integer
           format: int32
@@ -31605,7 +31636,7 @@ components:
           maxLength: 256
         protocol:
           type: string
-          enum: [chat, responses, anthropic]
+          enum: [chat, responses, anthropic, gemini]
           description: 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
         reset_drain:
           type: boolean
@@ -32442,6 +32473,14 @@ components:
           $ref: "#/components/schemas/McpStdio"
         remote:
           $ref: "#/components/schemas/McpRemote"
+        disabled_tools:
+          type: array
+          maxItems: 256
+          description: 按工具名禁用的 MCP 工具列表（D-133）；Gateway 代理层与支持的 Agent 配置文件均会屏蔽这些工具
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
         applicable_agents:
           type: array
           items:
@@ -32482,9 +32521,18 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/McpServer"
+    McpServerTool:
+      type: object
+      description: 远程 MCP Server 经只读 `tools/list` 发现的单个工具元数据（D-133，仅工具名与截断后的描述，不含敏感参数或正文）。
+      required: [name]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
     McpServerTestResult:
       type: object
-      description: 远程 MCP Server 连通性测试结果（仅包含结果分类、HTTP 状态码与耗时，不含上游正文、地址或凭据）。
+      description: 远程 MCP Server 连通性测试结果（含结果分类、HTTP 状态码、耗时及可选只读 `tools/list` 元数据，不含上游原始错误正文、地址或凭据）。
       required: [ok, transport, latency_ms, checked_at]
       properties:
         ok:
@@ -32510,6 +32558,14 @@ components:
         checked_at:
           type: string
           format: date-time
+        tools:
+          type: array
+          description: 可选：连通性测试成功后通过只读 `tools/list` 发现的工具列表（最多 256 项，D-133）
+          items:
+            $ref: "#/components/schemas/McpServerTool"
+        tools_truncated:
+          type: boolean
+          description: 为 true 时表示上游返回的工具数超过 256 上限已截断
     McpProxyRequest:
       type: object
       description: 远程 MCP Gateway 代理请求的单条元数据审计记录（不含任何请求/响应正文、工具参数、提示词、URL 或请求头值）。
@@ -32588,6 +32644,13 @@ components:
           $ref: "#/components/schemas/McpStdio"
         remote:
           $ref: "#/components/schemas/McpRemote"
+        disabled_tools:
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
         applicable_agents:
           type: array
           items:
@@ -32609,6 +32672,13 @@ components:
           $ref: "#/components/schemas/McpStdio"
         remote:
           $ref: "#/components/schemas/McpRemote"
+        disabled_tools:
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
         applicable_agents:
           type: array
           items:
@@ -32637,6 +32707,13 @@ components:
           $ref: "#/components/schemas/McpStdio"
         remote:
           $ref: "#/components/schemas/McpRemote"
+        disabled_tools:
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
         expected_config_version:
           type: integer
           format: int32
@@ -32673,6 +32750,13 @@ components:
           maxLength: 500
         remote:
           $ref: "#/components/schemas/McpRemote"
+        disabled_tools:
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
         applicable_agents:
           type: array
           items:
@@ -32688,6 +32772,13 @@ components:
           maxLength: 500
         remote:
           $ref: "#/components/schemas/McpRemote"
+        disabled_tools:
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
         expected_config_version:
           type: integer
           format: int32
@@ -33004,6 +33095,10 @@ components:
           type: string
         model:
           type: string
+        effort:
+          type: string
+          enum: ["", low, medium, high, xhigh, max]
+          description: 可选推理强度（写入 Claude Code `effort` 与 Codex `model_reasoning_effort`）
         tools:
           type: array
           items:
@@ -33057,6 +33152,9 @@ components:
         model:
           type: string
           maxLength: 128
+        effort:
+          type: string
+          enum: ["", low, medium, high, xhigh, max]
         tools:
           type: array
           maxItems: 50
@@ -33087,6 +33185,9 @@ components:
         model:
           type: string
           maxLength: 128
+        effort:
+          type: string
+          enum: ["", low, medium, high, xhigh, max]
         tools:
           type: array
           maxItems: 50
@@ -34648,7 +34749,7 @@ components:
       enum: [instance, virtual_key]
     ModelGatewayPolicyProtocol:
       type: string
-      enum: [anthropic, chat, responses]
+      enum: [anthropic, chat, responses, gemini]
     ModelGatewayPolicyEffort:
       type: string
       enum: [none, low, medium, high, xhigh, max]
@@ -34888,6 +34989,10 @@ components:
           type: integer
           minimum: 0
           maximum: 10000000
+        prompt_text:
+          type: string
+          maxLength: 16384
+          description: 可选：仅在纯内存中用于干跑测试 D-129 `prompt_regexes` 正则策略的样例提示词（不记录日志、不落库）
     ModelGatewayPolicyMatch:
       type: object
       required: [policy_id, name, priority, mode, actions]
@@ -34928,6 +35033,8 @@ components:
             type: string
         require_pii_redaction:
           type: boolean
+        inject_system_prompt:
+          $ref: "#/components/schemas/ModelGatewayPolicySystemPrompt"
         matched:
           type: array
           items:
@@ -34974,6 +35081,10 @@ components:
             type: string
             minLength: 1
             maxLength: 64
+        prompt_text:
+          type: string
+          maxLength: 16384
+          description: 可选：仅在纯内存中用于干跑测试 D-129 `prompt_regexes` 正则策略的样例提示词（不记录日志、不落库）
     SimulatedRouteCandidate:
       type: object
       required: [member_index, provider_id, provider_name, backend_model, protocol, priority, weight]
@@ -35044,6 +35155,8 @@ components:
           type: integer
         pii_masking_effective:
           type: boolean
+        inject_system_prompt:
+          $ref: "#/components/schemas/ModelGatewayPolicySystemPrompt"
     SimulateModelGatewayRoutingResponse:
       type: object
       required:
@@ -35192,7 +35305,7 @@ components:
       enum: [gateway, acp, hybrid, account_only]
     GatewayProtocol:
       type: string
-      enum: [anthropic, responses, chat]
+      enum: [anthropic, responses, chat, gemini]
     ProviderDefinition:
       type: object
       required:
@@ -35319,7 +35432,7 @@ components:
           type: boolean
         route_protocol_override:
           type: string
-          enum: ["", anthropic, responses, chat]
+          enum: ["", anthropic, responses, chat, gemini]
           description: 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
         default_model:
           type: string

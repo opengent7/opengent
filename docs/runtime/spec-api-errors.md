@@ -66,6 +66,8 @@
 | `IMAGE_APPROVAL_REQUIRED` | 409 | 项目自用镜像的修订还没有被租户管理员批准，不能发布；租户镜像策略关闭"审批前可构建"时也不能构建或重新扫描 | `revision`、`approval_status`、`reason`（`build_before_approval_disabled`） |
 | `ADDRESS_NOT_ALLOWED` | 400 | 管理员配置的出站地址指向任何规则都不能放行的目标（AGENTS.md §3.6）：云元数据地址与主机名（`169.254.169.254`、`metadata.google.internal`、`fd00:ec2::254`、阿里云 `100.100.100.200` 等）、链路本地、未指定或组播地址，含十进制 / 八进制 / 十六进制等数字写法与 IPv4 映射的 IPv6。适用于模型供应商 `base_url`、模型网关连接地址、沙箱平台地址、K8s API Server、SSH 安装主机与 OIDC issuer；回环与内网地址按各接口原有规则处理 | `field` |
 | `OBJECT_STORAGE_NOT_CONFIGURED` | 409 | 操作需要对象存储而部署没有配置：把平台的"Agent CLI 来源"从 `image` 改为 `package`（确认事项 276；配置好对象存储后重试） | `field`（`cli_source`） |
+| `SKILL_SCAN_BLOCKED` | 409 | Skill 静态安全扫描检出高危风险且租户高危 Skill 处置策略为「阻断发布与下发」（D-134），禁止发布或上传该版本 | `field`（`package`）、`scan_status`（`high`）、`score`、`findings_count` |
+| `PROVIDER_PLUGIN_NOT_ALLOWED` | 403 | 尝试安装的 Magpie / OpenCode 供应商插件未在平台审批通过的白名单（`provider_plugin_allowed_specs`，D-134）中，或平台/租户未开启 D-129 插件总闸门 | `field`（`spec`）、`reason`（`allowlist` / `platform_disabled` / `tenant_disabled`） |
 
 ## 实例操作失败原因
 

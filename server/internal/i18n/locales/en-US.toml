@@ -229,6 +229,10 @@ other = "The latest build was blocked by the vulnerability scan policy; waive it
 other = "The revision must be approved by a tenant admin before it can be published"
 [error.INSTANCE_UNAVAILABLE]
 other = "The instance is not available in its current state"
+[error.SKILL_SCAN_BLOCKED]
+other = "Skill security scan detected high-risk findings and tenant policy blocks publishing"
+[error.PROVIDER_PLUGIN_NOT_ALLOWED]
+other = "This provider plugin is not in the platform allowlist or provider plugins are disabled"
 
 [mail.sso_verification.subject]
 other = "Verify your OpenGent single sign-on identity"

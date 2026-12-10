@@ -122,11 +122,11 @@ func (q *Queries) CreateMCPOAuthState(ctx context.Context, arg CreateMCPOAuthSta
 
 const createSubagent = `-- name: CreateSubagent :one
 INSERT INTO subagents (
-    id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by
+    id, tenant_id, scope, project_id, name, description, model, effort, tools, prompt, applicable_agents, status, version, created_by
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', 1, $11
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', 1, $12
 )
-RETURNING id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at
+RETURNING id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort
 `
 
 type CreateSubagentParams struct {
@@ -137,6 +137,7 @@ type CreateSubagentParams struct {
 	Name             string
 	Description      string
 	Model            string
+	Effort           string
 	Tools            []string
 	Prompt           string
 	ApplicableAgents []string
@@ -152,6 +153,7 @@ func (q *Queries) CreateSubagent(ctx context.Context, arg CreateSubagentParams) 
 		arg.Name,
 		arg.Description,
 		arg.Model,
+		arg.Effort,
 		arg.Tools,
 		arg.Prompt,
 		arg.ApplicableAgents,
@@ -174,6 +176,7 @@ func (q *Queries) CreateSubagent(ctx context.Context, arg CreateSubagentParams) 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Effort,
 	)
 	return i, err
 }
@@ -309,7 +312,7 @@ func (q *Queries) GetMCPOAuthToken(ctx context.Context, arg GetMCPOAuthTokenPara
 }
 
 const getSubagent = `-- name: GetSubagent :one
-SELECT id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at FROM subagents
+SELECT id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort FROM subagents
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -337,6 +340,7 @@ func (q *Queries) GetSubagent(ctx context.Context, arg GetSubagentParams) (Subag
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Effort,
 	)
 	return i, err
 }
@@ -382,7 +386,7 @@ func (q *Queries) ListInstructions(ctx context.Context, tenantID string) ([]Inst
 }
 
 const listSubagents = `-- name: ListSubagents :many
-SELECT id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at FROM subagents
+SELECT id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort FROM subagents
 WHERE tenant_id = $1
 ORDER BY created_at DESC, id DESC
 `
@@ -412,6 +416,7 @@ func (q *Queries) ListSubagents(ctx context.Context, tenantID string) ([]Subagen
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Effort,
 		); err != nil {
 			return nil, err
 		}
@@ -547,14 +552,15 @@ SET
     name = $3,
     description = $4,
     model = $5,
-    tools = $6,
-    prompt = $7,
-    applicable_agents = $8,
-    status = $9,
+    effort = $6,
+    tools = $7,
+    prompt = $8,
+    applicable_agents = $9,
+    status = $10,
     version = version + 1,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at
+RETURNING id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort
 `
 
 type UpdateSubagentParams struct {
@@ -563,6 +569,7 @@ type UpdateSubagentParams struct {
 	Name             string
 	Description      string
 	Model            string
+	Effort           string
 	Tools            []string
 	Prompt           string
 	ApplicableAgents []string
@@ -576,6 +583,7 @@ func (q *Queries) UpdateSubagent(ctx context.Context, arg UpdateSubagentParams) 
 		arg.Name,
 		arg.Description,
 		arg.Model,
+		arg.Effort,
 		arg.Tools,
 		arg.Prompt,
 		arg.ApplicableAgents,
@@ -598,6 +606,7 @@ func (q *Queries) UpdateSubagent(ctx context.Context, arg UpdateSubagentParams) 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Effort,
 	)
 	return i, err
 }

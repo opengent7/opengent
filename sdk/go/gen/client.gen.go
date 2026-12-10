@@ -940,6 +940,7 @@ func (e CreateMcpServerRequestScope) Valid() bool {
 const (
 	CreateModelCatalogEntryRequestProtocolsAnthropic CreateModelCatalogEntryRequestProtocols = "anthropic"
 	CreateModelCatalogEntryRequestProtocolsChat      CreateModelCatalogEntryRequestProtocols = "chat"
+	CreateModelCatalogEntryRequestProtocolsGemini    CreateModelCatalogEntryRequestProtocols = "gemini"
 	CreateModelCatalogEntryRequestProtocolsResponses CreateModelCatalogEntryRequestProtocols = "responses"
 )
 
@@ -949,6 +950,8 @@ func (e CreateModelCatalogEntryRequestProtocols) Valid() bool {
 	case CreateModelCatalogEntryRequestProtocolsAnthropic:
 		return true
 	case CreateModelCatalogEntryRequestProtocolsChat:
+		return true
+	case CreateModelCatalogEntryRequestProtocolsGemini:
 		return true
 	case CreateModelCatalogEntryRequestProtocolsResponses:
 		return true
@@ -995,11 +998,12 @@ func (e CreateModelGatewayAccountRequestStatus) Valid() bool {
 
 // Defines values for CreateModelGatewayProviderRequestAuthHeader.
 const (
-	CreateModelGatewayProviderRequestAuthHeaderApiKey  CreateModelGatewayProviderRequestAuthHeader = "api-key"
-	CreateModelGatewayProviderRequestAuthHeaderBearer  CreateModelGatewayProviderRequestAuthHeader = "bearer"
-	CreateModelGatewayProviderRequestAuthHeaderBoth    CreateModelGatewayProviderRequestAuthHeader = "both"
-	CreateModelGatewayProviderRequestAuthHeaderEmpty   CreateModelGatewayProviderRequestAuthHeader = ""
-	CreateModelGatewayProviderRequestAuthHeaderXApiKey CreateModelGatewayProviderRequestAuthHeader = "x-api-key"
+	CreateModelGatewayProviderRequestAuthHeaderApiKey      CreateModelGatewayProviderRequestAuthHeader = "api-key"
+	CreateModelGatewayProviderRequestAuthHeaderBearer      CreateModelGatewayProviderRequestAuthHeader = "bearer"
+	CreateModelGatewayProviderRequestAuthHeaderBoth        CreateModelGatewayProviderRequestAuthHeader = "both"
+	CreateModelGatewayProviderRequestAuthHeaderEmpty       CreateModelGatewayProviderRequestAuthHeader = ""
+	CreateModelGatewayProviderRequestAuthHeaderXApiKey     CreateModelGatewayProviderRequestAuthHeader = "x-api-key"
+	CreateModelGatewayProviderRequestAuthHeaderXGoogApiKey CreateModelGatewayProviderRequestAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the CreateModelGatewayProviderRequestAuthHeader enum.
@@ -1015,6 +1019,8 @@ func (e CreateModelGatewayProviderRequestAuthHeader) Valid() bool {
 		return true
 	case CreateModelGatewayProviderRequestAuthHeaderXApiKey:
 		return true
+	case CreateModelGatewayProviderRequestAuthHeaderXGoogApiKey:
+		return true
 	default:
 		return false
 	}
@@ -1025,6 +1031,7 @@ const (
 	CreateModelGatewayProviderRequestBaseApiAnthropic CreateModelGatewayProviderRequestBaseApi = "anthropic"
 	CreateModelGatewayProviderRequestBaseApiChat      CreateModelGatewayProviderRequestBaseApi = "chat"
 	CreateModelGatewayProviderRequestBaseApiEmpty     CreateModelGatewayProviderRequestBaseApi = ""
+	CreateModelGatewayProviderRequestBaseApiGemini    CreateModelGatewayProviderRequestBaseApi = "gemini"
 	CreateModelGatewayProviderRequestBaseApiResponses CreateModelGatewayProviderRequestBaseApi = "responses"
 )
 
@@ -1036,6 +1043,8 @@ func (e CreateModelGatewayProviderRequestBaseApi) Valid() bool {
 	case CreateModelGatewayProviderRequestBaseApiChat:
 		return true
 	case CreateModelGatewayProviderRequestBaseApiEmpty:
+		return true
+	case CreateModelGatewayProviderRequestBaseApiGemini:
 		return true
 	case CreateModelGatewayProviderRequestBaseApiResponses:
 		return true
@@ -1422,6 +1431,36 @@ func (e CreateSkillRequestScope) Valid() bool {
 	case CreateSkillRequestScopeProject:
 		return true
 	case CreateSkillRequestScopeTenant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateSubagentRequestEffort.
+const (
+	CreateSubagentRequestEffortEmpty  CreateSubagentRequestEffort = ""
+	CreateSubagentRequestEffortHigh   CreateSubagentRequestEffort = "high"
+	CreateSubagentRequestEffortLow    CreateSubagentRequestEffort = "low"
+	CreateSubagentRequestEffortMax    CreateSubagentRequestEffort = "max"
+	CreateSubagentRequestEffortMedium CreateSubagentRequestEffort = "medium"
+	CreateSubagentRequestEffortXhigh  CreateSubagentRequestEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the CreateSubagentRequestEffort enum.
+func (e CreateSubagentRequestEffort) Valid() bool {
+	switch e {
+	case CreateSubagentRequestEffortEmpty:
+		return true
+	case CreateSubagentRequestEffortHigh:
+		return true
+	case CreateSubagentRequestEffortLow:
+		return true
+	case CreateSubagentRequestEffortMax:
+		return true
+	case CreateSubagentRequestEffortMedium:
+		return true
+	case CreateSubagentRequestEffortXhigh:
 		return true
 	default:
 		return false
@@ -1934,11 +1973,12 @@ func (e DesktopReleasePlatform) Valid() bool {
 
 // Defines values for DetectModelGatewayProtocolsRequestAuthHeader.
 const (
-	DetectModelGatewayProtocolsRequestAuthHeaderApiKey  DetectModelGatewayProtocolsRequestAuthHeader = "api-key"
-	DetectModelGatewayProtocolsRequestAuthHeaderBearer  DetectModelGatewayProtocolsRequestAuthHeader = "bearer"
-	DetectModelGatewayProtocolsRequestAuthHeaderBoth    DetectModelGatewayProtocolsRequestAuthHeader = "both"
-	DetectModelGatewayProtocolsRequestAuthHeaderEmpty   DetectModelGatewayProtocolsRequestAuthHeader = ""
-	DetectModelGatewayProtocolsRequestAuthHeaderXApiKey DetectModelGatewayProtocolsRequestAuthHeader = "x-api-key"
+	DetectModelGatewayProtocolsRequestAuthHeaderApiKey      DetectModelGatewayProtocolsRequestAuthHeader = "api-key"
+	DetectModelGatewayProtocolsRequestAuthHeaderBearer      DetectModelGatewayProtocolsRequestAuthHeader = "bearer"
+	DetectModelGatewayProtocolsRequestAuthHeaderBoth        DetectModelGatewayProtocolsRequestAuthHeader = "both"
+	DetectModelGatewayProtocolsRequestAuthHeaderEmpty       DetectModelGatewayProtocolsRequestAuthHeader = ""
+	DetectModelGatewayProtocolsRequestAuthHeaderXApiKey     DetectModelGatewayProtocolsRequestAuthHeader = "x-api-key"
+	DetectModelGatewayProtocolsRequestAuthHeaderXGoogApiKey DetectModelGatewayProtocolsRequestAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the DetectModelGatewayProtocolsRequestAuthHeader enum.
@@ -1954,6 +1994,8 @@ func (e DetectModelGatewayProtocolsRequestAuthHeader) Valid() bool {
 		return true
 	case DetectModelGatewayProtocolsRequestAuthHeaderXApiKey:
 		return true
+	case DetectModelGatewayProtocolsRequestAuthHeaderXGoogApiKey:
+		return true
 	default:
 		return false
 	}
@@ -1964,6 +2006,7 @@ const (
 	DetectModelGatewayProtocolsRequestBaseApiAnthropic DetectModelGatewayProtocolsRequestBaseApi = "anthropic"
 	DetectModelGatewayProtocolsRequestBaseApiChat      DetectModelGatewayProtocolsRequestBaseApi = "chat"
 	DetectModelGatewayProtocolsRequestBaseApiEmpty     DetectModelGatewayProtocolsRequestBaseApi = ""
+	DetectModelGatewayProtocolsRequestBaseApiGemini    DetectModelGatewayProtocolsRequestBaseApi = "gemini"
 	DetectModelGatewayProtocolsRequestBaseApiResponses DetectModelGatewayProtocolsRequestBaseApi = "responses"
 )
 
@@ -1975,6 +2018,8 @@ func (e DetectModelGatewayProtocolsRequestBaseApi) Valid() bool {
 	case DetectModelGatewayProtocolsRequestBaseApiChat:
 		return true
 	case DetectModelGatewayProtocolsRequestBaseApiEmpty:
+		return true
+	case DetectModelGatewayProtocolsRequestBaseApiGemini:
 		return true
 	case DetectModelGatewayProtocolsRequestBaseApiResponses:
 		return true
@@ -2207,11 +2252,12 @@ func (e FetchAgentArtifactsRequestPlatforms) Valid() bool {
 
 // Defines values for FetchModelGatewayUpstreamModelsRequestAuthHeader.
 const (
-	FetchModelGatewayUpstreamModelsRequestAuthHeaderApiKey  FetchModelGatewayUpstreamModelsRequestAuthHeader = "api-key"
-	FetchModelGatewayUpstreamModelsRequestAuthHeaderBearer  FetchModelGatewayUpstreamModelsRequestAuthHeader = "bearer"
-	FetchModelGatewayUpstreamModelsRequestAuthHeaderBoth    FetchModelGatewayUpstreamModelsRequestAuthHeader = "both"
-	FetchModelGatewayUpstreamModelsRequestAuthHeaderEmpty   FetchModelGatewayUpstreamModelsRequestAuthHeader = ""
-	FetchModelGatewayUpstreamModelsRequestAuthHeaderXApiKey FetchModelGatewayUpstreamModelsRequestAuthHeader = "x-api-key"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderApiKey      FetchModelGatewayUpstreamModelsRequestAuthHeader = "api-key"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderBearer      FetchModelGatewayUpstreamModelsRequestAuthHeader = "bearer"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderBoth        FetchModelGatewayUpstreamModelsRequestAuthHeader = "both"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderEmpty       FetchModelGatewayUpstreamModelsRequestAuthHeader = ""
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderXApiKey     FetchModelGatewayUpstreamModelsRequestAuthHeader = "x-api-key"
+	FetchModelGatewayUpstreamModelsRequestAuthHeaderXGoogApiKey FetchModelGatewayUpstreamModelsRequestAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the FetchModelGatewayUpstreamModelsRequestAuthHeader enum.
@@ -2227,6 +2273,8 @@ func (e FetchModelGatewayUpstreamModelsRequestAuthHeader) Valid() bool {
 		return true
 	case FetchModelGatewayUpstreamModelsRequestAuthHeaderXApiKey:
 		return true
+	case FetchModelGatewayUpstreamModelsRequestAuthHeaderXGoogApiKey:
+		return true
 	default:
 		return false
 	}
@@ -2237,6 +2285,7 @@ const (
 	FetchModelGatewayUpstreamModelsRequestBaseApiAnthropic FetchModelGatewayUpstreamModelsRequestBaseApi = "anthropic"
 	FetchModelGatewayUpstreamModelsRequestBaseApiChat      FetchModelGatewayUpstreamModelsRequestBaseApi = "chat"
 	FetchModelGatewayUpstreamModelsRequestBaseApiEmpty     FetchModelGatewayUpstreamModelsRequestBaseApi = ""
+	FetchModelGatewayUpstreamModelsRequestBaseApiGemini    FetchModelGatewayUpstreamModelsRequestBaseApi = "gemini"
 	FetchModelGatewayUpstreamModelsRequestBaseApiResponses FetchModelGatewayUpstreamModelsRequestBaseApi = "responses"
 )
 
@@ -2249,6 +2298,8 @@ func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
 		return true
 	case FetchModelGatewayUpstreamModelsRequestBaseApiEmpty:
 		return true
+	case FetchModelGatewayUpstreamModelsRequestBaseApiGemini:
+		return true
 	case FetchModelGatewayUpstreamModelsRequestBaseApiResponses:
 		return true
 	default:
@@ -2260,6 +2311,7 @@ func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
 const (
 	GatewayProtocolAnthropic GatewayProtocol = "anthropic"
 	GatewayProtocolChat      GatewayProtocol = "chat"
+	GatewayProtocolGemini    GatewayProtocol = "gemini"
 	GatewayProtocolResponses GatewayProtocol = "responses"
 )
 
@@ -2269,6 +2321,8 @@ func (e GatewayProtocol) Valid() bool {
 	case GatewayProtocolAnthropic:
 		return true
 	case GatewayProtocolChat:
+		return true
+	case GatewayProtocolGemini:
 		return true
 	case GatewayProtocolResponses:
 		return true
@@ -3277,6 +3331,7 @@ func (e LlmUsageRequestApp) Valid() bool {
 const (
 	LlmUsageRequestClientProtocolAnthropic LlmUsageRequestClientProtocol = "anthropic"
 	LlmUsageRequestClientProtocolChat      LlmUsageRequestClientProtocol = "chat"
+	LlmUsageRequestClientProtocolGemini    LlmUsageRequestClientProtocol = "gemini"
 	LlmUsageRequestClientProtocolResponses LlmUsageRequestClientProtocol = "responses"
 )
 
@@ -3286,6 +3341,8 @@ func (e LlmUsageRequestClientProtocol) Valid() bool {
 	case LlmUsageRequestClientProtocolAnthropic:
 		return true
 	case LlmUsageRequestClientProtocolChat:
+		return true
+	case LlmUsageRequestClientProtocolGemini:
 		return true
 	case LlmUsageRequestClientProtocolResponses:
 		return true
@@ -3787,6 +3844,7 @@ func (e ModelCatalogEntryPriceSource) Valid() bool {
 const (
 	ModelCatalogEntryProtocolsAnthropic ModelCatalogEntryProtocols = "anthropic"
 	ModelCatalogEntryProtocolsChat      ModelCatalogEntryProtocols = "chat"
+	ModelCatalogEntryProtocolsGemini    ModelCatalogEntryProtocols = "gemini"
 	ModelCatalogEntryProtocolsResponses ModelCatalogEntryProtocols = "responses"
 )
 
@@ -3796,6 +3854,8 @@ func (e ModelCatalogEntryProtocols) Valid() bool {
 	case ModelCatalogEntryProtocolsAnthropic:
 		return true
 	case ModelCatalogEntryProtocolsChat:
+		return true
+	case ModelCatalogEntryProtocolsGemini:
 		return true
 	case ModelCatalogEntryProtocolsResponses:
 		return true
@@ -4765,6 +4825,7 @@ func (e ModelGatewayPluginManifestPluginKind) Valid() bool {
 const (
 	ModelGatewayPluginManifestSupportedProtocolsAnthropic ModelGatewayPluginManifestSupportedProtocols = "anthropic"
 	ModelGatewayPluginManifestSupportedProtocolsChat      ModelGatewayPluginManifestSupportedProtocols = "chat"
+	ModelGatewayPluginManifestSupportedProtocolsGemini    ModelGatewayPluginManifestSupportedProtocols = "gemini"
 	ModelGatewayPluginManifestSupportedProtocolsResponses ModelGatewayPluginManifestSupportedProtocols = "responses"
 )
 
@@ -4774,6 +4835,8 @@ func (e ModelGatewayPluginManifestSupportedProtocols) Valid() bool {
 	case ModelGatewayPluginManifestSupportedProtocolsAnthropic:
 		return true
 	case ModelGatewayPluginManifestSupportedProtocolsChat:
+		return true
+	case ModelGatewayPluginManifestSupportedProtocolsGemini:
 		return true
 	case ModelGatewayPluginManifestSupportedProtocolsResponses:
 		return true
@@ -4870,6 +4933,7 @@ func (e ModelGatewayPolicyMode) Valid() bool {
 const (
 	ModelGatewayPolicyProtocolAnthropic ModelGatewayPolicyProtocol = "anthropic"
 	ModelGatewayPolicyProtocolChat      ModelGatewayPolicyProtocol = "chat"
+	ModelGatewayPolicyProtocolGemini    ModelGatewayPolicyProtocol = "gemini"
 	ModelGatewayPolicyProtocolResponses ModelGatewayPolicyProtocol = "responses"
 )
 
@@ -4879,6 +4943,8 @@ func (e ModelGatewayPolicyProtocol) Valid() bool {
 	case ModelGatewayPolicyProtocolAnthropic:
 		return true
 	case ModelGatewayPolicyProtocolChat:
+		return true
+	case ModelGatewayPolicyProtocolGemini:
 		return true
 	case ModelGatewayPolicyProtocolResponses:
 		return true
@@ -4910,11 +4976,12 @@ func (e ModelGatewayPolicySystemPromptMode) Valid() bool {
 
 // Defines values for ModelGatewayPresetAuthHeader.
 const (
-	ModelGatewayPresetAuthHeaderApiKey  ModelGatewayPresetAuthHeader = "api-key"
-	ModelGatewayPresetAuthHeaderBearer  ModelGatewayPresetAuthHeader = "bearer"
-	ModelGatewayPresetAuthHeaderBoth    ModelGatewayPresetAuthHeader = "both"
-	ModelGatewayPresetAuthHeaderEmpty   ModelGatewayPresetAuthHeader = ""
-	ModelGatewayPresetAuthHeaderXApiKey ModelGatewayPresetAuthHeader = "x-api-key"
+	ModelGatewayPresetAuthHeaderApiKey      ModelGatewayPresetAuthHeader = "api-key"
+	ModelGatewayPresetAuthHeaderBearer      ModelGatewayPresetAuthHeader = "bearer"
+	ModelGatewayPresetAuthHeaderBoth        ModelGatewayPresetAuthHeader = "both"
+	ModelGatewayPresetAuthHeaderEmpty       ModelGatewayPresetAuthHeader = ""
+	ModelGatewayPresetAuthHeaderXApiKey     ModelGatewayPresetAuthHeader = "x-api-key"
+	ModelGatewayPresetAuthHeaderXGoogApiKey ModelGatewayPresetAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayPresetAuthHeader enum.
@@ -4930,6 +4997,8 @@ func (e ModelGatewayPresetAuthHeader) Valid() bool {
 		return true
 	case ModelGatewayPresetAuthHeaderXApiKey:
 		return true
+	case ModelGatewayPresetAuthHeaderXGoogApiKey:
+		return true
 	default:
 		return false
 	}
@@ -4939,6 +5008,7 @@ func (e ModelGatewayPresetAuthHeader) Valid() bool {
 const (
 	ModelGatewayPresetBaseApiAnthropic ModelGatewayPresetBaseApi = "anthropic"
 	ModelGatewayPresetBaseApiChat      ModelGatewayPresetBaseApi = "chat"
+	ModelGatewayPresetBaseApiGemini    ModelGatewayPresetBaseApi = "gemini"
 	ModelGatewayPresetBaseApiResponses ModelGatewayPresetBaseApi = "responses"
 )
 
@@ -4948,6 +5018,8 @@ func (e ModelGatewayPresetBaseApi) Valid() bool {
 	case ModelGatewayPresetBaseApiAnthropic:
 		return true
 	case ModelGatewayPresetBaseApiChat:
+		return true
+	case ModelGatewayPresetBaseApiGemini:
 		return true
 	case ModelGatewayPresetBaseApiResponses:
 		return true
@@ -5030,11 +5102,12 @@ func (e ModelGatewayPresetUpstreamProvider) Valid() bool {
 
 // Defines values for ModelGatewayPresetRegionAuthHeader.
 const (
-	ModelGatewayPresetRegionAuthHeaderApiKey  ModelGatewayPresetRegionAuthHeader = "api-key"
-	ModelGatewayPresetRegionAuthHeaderBearer  ModelGatewayPresetRegionAuthHeader = "bearer"
-	ModelGatewayPresetRegionAuthHeaderBoth    ModelGatewayPresetRegionAuthHeader = "both"
-	ModelGatewayPresetRegionAuthHeaderEmpty   ModelGatewayPresetRegionAuthHeader = ""
-	ModelGatewayPresetRegionAuthHeaderXApiKey ModelGatewayPresetRegionAuthHeader = "x-api-key"
+	ModelGatewayPresetRegionAuthHeaderApiKey      ModelGatewayPresetRegionAuthHeader = "api-key"
+	ModelGatewayPresetRegionAuthHeaderBearer      ModelGatewayPresetRegionAuthHeader = "bearer"
+	ModelGatewayPresetRegionAuthHeaderBoth        ModelGatewayPresetRegionAuthHeader = "both"
+	ModelGatewayPresetRegionAuthHeaderEmpty       ModelGatewayPresetRegionAuthHeader = ""
+	ModelGatewayPresetRegionAuthHeaderXApiKey     ModelGatewayPresetRegionAuthHeader = "x-api-key"
+	ModelGatewayPresetRegionAuthHeaderXGoogApiKey ModelGatewayPresetRegionAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayPresetRegionAuthHeader enum.
@@ -5050,6 +5123,8 @@ func (e ModelGatewayPresetRegionAuthHeader) Valid() bool {
 		return true
 	case ModelGatewayPresetRegionAuthHeaderXApiKey:
 		return true
+	case ModelGatewayPresetRegionAuthHeaderXGoogApiKey:
+		return true
 	default:
 		return false
 	}
@@ -5057,11 +5132,12 @@ func (e ModelGatewayPresetRegionAuthHeader) Valid() bool {
 
 // Defines values for ModelGatewayProviderAuthHeader.
 const (
-	ModelGatewayProviderAuthHeaderApiKey  ModelGatewayProviderAuthHeader = "api-key"
-	ModelGatewayProviderAuthHeaderBearer  ModelGatewayProviderAuthHeader = "bearer"
-	ModelGatewayProviderAuthHeaderBoth    ModelGatewayProviderAuthHeader = "both"
-	ModelGatewayProviderAuthHeaderEmpty   ModelGatewayProviderAuthHeader = ""
-	ModelGatewayProviderAuthHeaderXApiKey ModelGatewayProviderAuthHeader = "x-api-key"
+	ModelGatewayProviderAuthHeaderApiKey      ModelGatewayProviderAuthHeader = "api-key"
+	ModelGatewayProviderAuthHeaderBearer      ModelGatewayProviderAuthHeader = "bearer"
+	ModelGatewayProviderAuthHeaderBoth        ModelGatewayProviderAuthHeader = "both"
+	ModelGatewayProviderAuthHeaderEmpty       ModelGatewayProviderAuthHeader = ""
+	ModelGatewayProviderAuthHeaderXApiKey     ModelGatewayProviderAuthHeader = "x-api-key"
+	ModelGatewayProviderAuthHeaderXGoogApiKey ModelGatewayProviderAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayProviderAuthHeader enum.
@@ -5077,6 +5153,8 @@ func (e ModelGatewayProviderAuthHeader) Valid() bool {
 		return true
 	case ModelGatewayProviderAuthHeaderXApiKey:
 		return true
+	case ModelGatewayProviderAuthHeaderXGoogApiKey:
+		return true
 	default:
 		return false
 	}
@@ -5087,6 +5165,7 @@ const (
 	ModelGatewayProviderBaseApiAnthropic ModelGatewayProviderBaseApi = "anthropic"
 	ModelGatewayProviderBaseApiChat      ModelGatewayProviderBaseApi = "chat"
 	ModelGatewayProviderBaseApiEmpty     ModelGatewayProviderBaseApi = ""
+	ModelGatewayProviderBaseApiGemini    ModelGatewayProviderBaseApi = "gemini"
 	ModelGatewayProviderBaseApiResponses ModelGatewayProviderBaseApi = "responses"
 )
 
@@ -5098,6 +5177,8 @@ func (e ModelGatewayProviderBaseApi) Valid() bool {
 	case ModelGatewayProviderBaseApiChat:
 		return true
 	case ModelGatewayProviderBaseApiEmpty:
+		return true
+	case ModelGatewayProviderBaseApiGemini:
 		return true
 	case ModelGatewayProviderBaseApiResponses:
 		return true
@@ -5775,6 +5856,30 @@ func (e ModelGatewayTenantPluginUnavailableReason) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayUpstreamConfigAwsApiMode.
+const (
+	ModelGatewayUpstreamConfigAwsApiModeConverse    ModelGatewayUpstreamConfigAwsApiMode = "converse"
+	ModelGatewayUpstreamConfigAwsApiModeEmpty       ModelGatewayUpstreamConfigAwsApiMode = ""
+	ModelGatewayUpstreamConfigAwsApiModeInvokeModel ModelGatewayUpstreamConfigAwsApiMode = "invoke_model"
+	ModelGatewayUpstreamConfigAwsApiModeMantle      ModelGatewayUpstreamConfigAwsApiMode = "mantle"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayUpstreamConfigAwsApiMode enum.
+func (e ModelGatewayUpstreamConfigAwsApiMode) Valid() bool {
+	switch e {
+	case ModelGatewayUpstreamConfigAwsApiModeConverse:
+		return true
+	case ModelGatewayUpstreamConfigAwsApiModeEmpty:
+		return true
+	case ModelGatewayUpstreamConfigAwsApiModeInvokeModel:
+		return true
+	case ModelGatewayUpstreamConfigAwsApiModeMantle:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayUpstreamConfigAwsAuthMode.
 const (
 	ModelGatewayUpstreamConfigAwsAuthModeBearer ModelGatewayUpstreamConfigAwsAuthMode = "bearer"
@@ -5790,6 +5895,27 @@ func (e ModelGatewayUpstreamConfigAwsAuthMode) Valid() bool {
 	case ModelGatewayUpstreamConfigAwsAuthModeEmpty:
 		return true
 	case ModelGatewayUpstreamConfigAwsAuthModeSigv4:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayUpstreamConfigGcpAuthMode.
+const (
+	ModelGatewayUpstreamConfigGcpAuthModeApiKey         ModelGatewayUpstreamConfigGcpAuthMode = "api_key"
+	ModelGatewayUpstreamConfigGcpAuthModeEmpty          ModelGatewayUpstreamConfigGcpAuthMode = ""
+	ModelGatewayUpstreamConfigGcpAuthModeServiceAccount ModelGatewayUpstreamConfigGcpAuthMode = "service_account"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayUpstreamConfigGcpAuthMode enum.
+func (e ModelGatewayUpstreamConfigGcpAuthMode) Valid() bool {
+	switch e {
+	case ModelGatewayUpstreamConfigGcpAuthModeApiKey:
+		return true
+	case ModelGatewayUpstreamConfigGcpAuthModeEmpty:
+		return true
+	case ModelGatewayUpstreamConfigGcpAuthModeServiceAccount:
 		return true
 	default:
 		return false
@@ -5899,6 +6025,7 @@ func (e ModelGatewayUsageTotalPeriod) Valid() bool {
 const (
 	ModelKeyModelProtocolAnthropic ModelKeyModelProtocol = "anthropic"
 	ModelKeyModelProtocolChat      ModelKeyModelProtocol = "chat"
+	ModelKeyModelProtocolGemini    ModelKeyModelProtocol = "gemini"
 	ModelKeyModelProtocolResponses ModelKeyModelProtocol = "responses"
 )
 
@@ -5908,6 +6035,8 @@ func (e ModelKeyModelProtocol) Valid() bool {
 	case ModelKeyModelProtocolAnthropic:
 		return true
 	case ModelKeyModelProtocolChat:
+		return true
+	case ModelKeyModelProtocolGemini:
 		return true
 	case ModelKeyModelProtocolResponses:
 		return true
@@ -6115,6 +6244,7 @@ func (e ModelRouteCooldownBy) Valid() bool {
 const (
 	ModelRouteCooldownProtocolAnthropic ModelRouteCooldownProtocol = "anthropic"
 	ModelRouteCooldownProtocolChat      ModelRouteCooldownProtocol = "chat"
+	ModelRouteCooldownProtocolGemini    ModelRouteCooldownProtocol = "gemini"
 	ModelRouteCooldownProtocolResponses ModelRouteCooldownProtocol = "responses"
 )
 
@@ -6124,6 +6254,8 @@ func (e ModelRouteCooldownProtocol) Valid() bool {
 	case ModelRouteCooldownProtocolAnthropic:
 		return true
 	case ModelRouteCooldownProtocolChat:
+		return true
+	case ModelRouteCooldownProtocolGemini:
 		return true
 	case ModelRouteCooldownProtocolResponses:
 		return true
@@ -6181,6 +6313,7 @@ func (e ModelRouteCooldownScope) Valid() bool {
 const (
 	ModelRouteDecisionModelProtocolAnthropic ModelRouteDecisionModelProtocol = "anthropic"
 	ModelRouteDecisionModelProtocolChat      ModelRouteDecisionModelProtocol = "chat"
+	ModelRouteDecisionModelProtocolGemini    ModelRouteDecisionModelProtocol = "gemini"
 	ModelRouteDecisionModelProtocolResponses ModelRouteDecisionModelProtocol = "responses"
 )
 
@@ -6190,6 +6323,8 @@ func (e ModelRouteDecisionModelProtocol) Valid() bool {
 	case ModelRouteDecisionModelProtocolAnthropic:
 		return true
 	case ModelRouteDecisionModelProtocolChat:
+		return true
+	case ModelRouteDecisionModelProtocolGemini:
 		return true
 	case ModelRouteDecisionModelProtocolResponses:
 		return true
@@ -6322,6 +6457,7 @@ func (e ModelRouteGroupHealthRouteGroupStatus) Valid() bool {
 const (
 	ModelRouteMemberProtocolAnthropic ModelRouteMemberProtocol = "anthropic"
 	ModelRouteMemberProtocolChat      ModelRouteMemberProtocol = "chat"
+	ModelRouteMemberProtocolGemini    ModelRouteMemberProtocol = "gemini"
 	ModelRouteMemberProtocolResponses ModelRouteMemberProtocol = "responses"
 )
 
@@ -6331,6 +6467,8 @@ func (e ModelRouteMemberProtocol) Valid() bool {
 	case ModelRouteMemberProtocolAnthropic:
 		return true
 	case ModelRouteMemberProtocolChat:
+		return true
+	case ModelRouteMemberProtocolGemini:
 		return true
 	case ModelRouteMemberProtocolResponses:
 		return true
@@ -6406,6 +6544,7 @@ func (e ModelRouteMemberHealthDisabledReason) Valid() bool {
 const (
 	ModelRouteMemberHealthProtocolAnthropic ModelRouteMemberHealthProtocol = "anthropic"
 	ModelRouteMemberHealthProtocolChat      ModelRouteMemberHealthProtocol = "chat"
+	ModelRouteMemberHealthProtocolGemini    ModelRouteMemberHealthProtocol = "gemini"
 	ModelRouteMemberHealthProtocolResponses ModelRouteMemberHealthProtocol = "responses"
 )
 
@@ -6415,6 +6554,8 @@ func (e ModelRouteMemberHealthProtocol) Valid() bool {
 	case ModelRouteMemberHealthProtocolAnthropic:
 		return true
 	case ModelRouteMemberHealthProtocolChat:
+		return true
+	case ModelRouteMemberHealthProtocolGemini:
 		return true
 	case ModelRouteMemberHealthProtocolResponses:
 		return true
@@ -6496,6 +6637,7 @@ func (e ModelRouteMemberHealthStatus) Valid() bool {
 const (
 	ModelRouteMemberInputProtocolAnthropic ModelRouteMemberInputProtocol = "anthropic"
 	ModelRouteMemberInputProtocolChat      ModelRouteMemberInputProtocol = "chat"
+	ModelRouteMemberInputProtocolGemini    ModelRouteMemberInputProtocol = "gemini"
 	ModelRouteMemberInputProtocolResponses ModelRouteMemberInputProtocol = "responses"
 )
 
@@ -6505,6 +6647,8 @@ func (e ModelRouteMemberInputProtocol) Valid() bool {
 	case ModelRouteMemberInputProtocolAnthropic:
 		return true
 	case ModelRouteMemberInputProtocolChat:
+		return true
+	case ModelRouteMemberInputProtocolGemini:
 		return true
 	case ModelRouteMemberInputProtocolResponses:
 		return true
@@ -7282,6 +7426,7 @@ func (e ProjectUpdateModelKeyIssuers) Valid() bool {
 const (
 	ProtocolProbeResultProtocolAnthropic ProtocolProbeResultProtocol = "anthropic"
 	ProtocolProbeResultProtocolChat      ProtocolProbeResultProtocol = "chat"
+	ProtocolProbeResultProtocolGemini    ProtocolProbeResultProtocol = "gemini"
 	ProtocolProbeResultProtocolResponses ProtocolProbeResultProtocol = "responses"
 )
 
@@ -7291,6 +7436,8 @@ func (e ProtocolProbeResultProtocol) Valid() bool {
 	case ProtocolProbeResultProtocolAnthropic:
 		return true
 	case ProtocolProbeResultProtocolChat:
+		return true
+	case ProtocolProbeResultProtocolGemini:
 		return true
 	case ProtocolProbeResultProtocolResponses:
 		return true
@@ -7546,6 +7693,7 @@ func (e RelaySettingsPlatformEntryChooser) Valid() bool {
 const (
 	ResetModelRouteGroupCooldownRequestProtocolAnthropic ResetModelRouteGroupCooldownRequestProtocol = "anthropic"
 	ResetModelRouteGroupCooldownRequestProtocolChat      ResetModelRouteGroupCooldownRequestProtocol = "chat"
+	ResetModelRouteGroupCooldownRequestProtocolGemini    ResetModelRouteGroupCooldownRequestProtocol = "gemini"
 	ResetModelRouteGroupCooldownRequestProtocolResponses ResetModelRouteGroupCooldownRequestProtocol = "responses"
 )
 
@@ -7555,6 +7703,8 @@ func (e ResetModelRouteGroupCooldownRequestProtocol) Valid() bool {
 	case ResetModelRouteGroupCooldownRequestProtocolAnthropic:
 		return true
 	case ResetModelRouteGroupCooldownRequestProtocolChat:
+		return true
+	case ResetModelRouteGroupCooldownRequestProtocolGemini:
 		return true
 	case ResetModelRouteGroupCooldownRequestProtocolResponses:
 		return true
@@ -8829,6 +8979,36 @@ func (e StartProviderPluginOAuthResponseMethod) Valid() bool {
 	}
 }
 
+// Defines values for SubagentEffort.
+const (
+	SubagentEffortEmpty  SubagentEffort = ""
+	SubagentEffortHigh   SubagentEffort = "high"
+	SubagentEffortLow    SubagentEffort = "low"
+	SubagentEffortMax    SubagentEffort = "max"
+	SubagentEffortMedium SubagentEffort = "medium"
+	SubagentEffortXhigh  SubagentEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the SubagentEffort enum.
+func (e SubagentEffort) Valid() bool {
+	switch e {
+	case SubagentEffortEmpty:
+		return true
+	case SubagentEffortHigh:
+		return true
+	case SubagentEffortLow:
+		return true
+	case SubagentEffortMax:
+		return true
+	case SubagentEffortMedium:
+		return true
+	case SubagentEffortXhigh:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubagentMode.
 const (
 	SubagentModeDefault  SubagentMode = "default"
@@ -10054,6 +10234,7 @@ func (e UpdateMemberRequestStatus) Valid() bool {
 const (
 	UpdateModelCatalogEntryRequestProtocolsAnthropic UpdateModelCatalogEntryRequestProtocols = "anthropic"
 	UpdateModelCatalogEntryRequestProtocolsChat      UpdateModelCatalogEntryRequestProtocols = "chat"
+	UpdateModelCatalogEntryRequestProtocolsGemini    UpdateModelCatalogEntryRequestProtocols = "gemini"
 	UpdateModelCatalogEntryRequestProtocolsResponses UpdateModelCatalogEntryRequestProtocols = "responses"
 )
 
@@ -10063,6 +10244,8 @@ func (e UpdateModelCatalogEntryRequestProtocols) Valid() bool {
 	case UpdateModelCatalogEntryRequestProtocolsAnthropic:
 		return true
 	case UpdateModelCatalogEntryRequestProtocolsChat:
+		return true
+	case UpdateModelCatalogEntryRequestProtocolsGemini:
 		return true
 	case UpdateModelCatalogEntryRequestProtocolsResponses:
 		return true
@@ -10091,11 +10274,12 @@ func (e UpdateModelGatewayAccountRequestStatus) Valid() bool {
 
 // Defines values for UpdateModelGatewayProviderRequestAuthHeader.
 const (
-	UpdateModelGatewayProviderRequestAuthHeaderApiKey  UpdateModelGatewayProviderRequestAuthHeader = "api-key"
-	UpdateModelGatewayProviderRequestAuthHeaderBearer  UpdateModelGatewayProviderRequestAuthHeader = "bearer"
-	UpdateModelGatewayProviderRequestAuthHeaderBoth    UpdateModelGatewayProviderRequestAuthHeader = "both"
-	UpdateModelGatewayProviderRequestAuthHeaderEmpty   UpdateModelGatewayProviderRequestAuthHeader = ""
-	UpdateModelGatewayProviderRequestAuthHeaderXApiKey UpdateModelGatewayProviderRequestAuthHeader = "x-api-key"
+	UpdateModelGatewayProviderRequestAuthHeaderApiKey      UpdateModelGatewayProviderRequestAuthHeader = "api-key"
+	UpdateModelGatewayProviderRequestAuthHeaderBearer      UpdateModelGatewayProviderRequestAuthHeader = "bearer"
+	UpdateModelGatewayProviderRequestAuthHeaderBoth        UpdateModelGatewayProviderRequestAuthHeader = "both"
+	UpdateModelGatewayProviderRequestAuthHeaderEmpty       UpdateModelGatewayProviderRequestAuthHeader = ""
+	UpdateModelGatewayProviderRequestAuthHeaderXApiKey     UpdateModelGatewayProviderRequestAuthHeader = "x-api-key"
+	UpdateModelGatewayProviderRequestAuthHeaderXGoogApiKey UpdateModelGatewayProviderRequestAuthHeader = "x-goog-api-key"
 )
 
 // Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestAuthHeader enum.
@@ -10111,6 +10295,8 @@ func (e UpdateModelGatewayProviderRequestAuthHeader) Valid() bool {
 		return true
 	case UpdateModelGatewayProviderRequestAuthHeaderXApiKey:
 		return true
+	case UpdateModelGatewayProviderRequestAuthHeaderXGoogApiKey:
+		return true
 	default:
 		return false
 	}
@@ -10121,6 +10307,7 @@ const (
 	UpdateModelGatewayProviderRequestBaseApiAnthropic UpdateModelGatewayProviderRequestBaseApi = "anthropic"
 	UpdateModelGatewayProviderRequestBaseApiChat      UpdateModelGatewayProviderRequestBaseApi = "chat"
 	UpdateModelGatewayProviderRequestBaseApiEmpty     UpdateModelGatewayProviderRequestBaseApi = ""
+	UpdateModelGatewayProviderRequestBaseApiGemini    UpdateModelGatewayProviderRequestBaseApi = "gemini"
 	UpdateModelGatewayProviderRequestBaseApiResponses UpdateModelGatewayProviderRequestBaseApi = "responses"
 )
 
@@ -10132,6 +10319,8 @@ func (e UpdateModelGatewayProviderRequestBaseApi) Valid() bool {
 	case UpdateModelGatewayProviderRequestBaseApiChat:
 		return true
 	case UpdateModelGatewayProviderRequestBaseApiEmpty:
+		return true
+	case UpdateModelGatewayProviderRequestBaseApiGemini:
 		return true
 	case UpdateModelGatewayProviderRequestBaseApiResponses:
 		return true
@@ -10512,6 +10701,36 @@ func (e UpdateSkillRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateSubagentRequestEffort.
+const (
+	UpdateSubagentRequestEffortEmpty  UpdateSubagentRequestEffort = ""
+	UpdateSubagentRequestEffortHigh   UpdateSubagentRequestEffort = "high"
+	UpdateSubagentRequestEffortLow    UpdateSubagentRequestEffort = "low"
+	UpdateSubagentRequestEffortMax    UpdateSubagentRequestEffort = "max"
+	UpdateSubagentRequestEffortMedium UpdateSubagentRequestEffort = "medium"
+	UpdateSubagentRequestEffortXhigh  UpdateSubagentRequestEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the UpdateSubagentRequestEffort enum.
+func (e UpdateSubagentRequestEffort) Valid() bool {
+	switch e {
+	case UpdateSubagentRequestEffortEmpty:
+		return true
+	case UpdateSubagentRequestEffortHigh:
+		return true
+	case UpdateSubagentRequestEffortLow:
+		return true
+	case UpdateSubagentRequestEffortMax:
+		return true
+	case UpdateSubagentRequestEffortMedium:
+		return true
+	case UpdateSubagentRequestEffortXhigh:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateSubagentRequestStatus.
 const (
 	UpdateSubagentRequestStatusActive   UpdateSubagentRequestStatus = "active"
@@ -10634,6 +10853,7 @@ const (
 	UpdateTenantProviderRequestRouteProtocolOverrideAnthropic UpdateTenantProviderRequestRouteProtocolOverride = "anthropic"
 	UpdateTenantProviderRequestRouteProtocolOverrideChat      UpdateTenantProviderRequestRouteProtocolOverride = "chat"
 	UpdateTenantProviderRequestRouteProtocolOverrideEmpty     UpdateTenantProviderRequestRouteProtocolOverride = ""
+	UpdateTenantProviderRequestRouteProtocolOverrideGemini    UpdateTenantProviderRequestRouteProtocolOverride = "gemini"
 	UpdateTenantProviderRequestRouteProtocolOverrideResponses UpdateTenantProviderRequestRouteProtocolOverride = "responses"
 )
 
@@ -10645,6 +10865,8 @@ func (e UpdateTenantProviderRequestRouteProtocolOverride) Valid() bool {
 	case UpdateTenantProviderRequestRouteProtocolOverrideChat:
 		return true
 	case UpdateTenantProviderRequestRouteProtocolOverrideEmpty:
+		return true
+	case UpdateTenantProviderRequestRouteProtocolOverrideGemini:
 		return true
 	case UpdateTenantProviderRequestRouteProtocolOverrideResponses:
 		return true
@@ -12616,6 +12838,7 @@ type CreateDesktopReleaseRequestPlatform string
 type CreateGatewayMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 	Description      *string      `json:"description,omitempty"`
+	DisabledTools    *[]string    `json:"disabled_tools,omitempty"`
 
 	// Mode 下发方式：default 默认启用；optional 可选
 	Mode      *CapabilityMode                    `json:"mode,omitempty"`
@@ -12702,9 +12925,10 @@ type CreateMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 
 	// DeliveryMode 仅支持省略或显式传 `direct`（直连远程 MCP）；创建经 Gateway 代理的远程 MCP Server 请使用专用端点 `POST /mcp-proxy/servers`（D-126）。
-	DeliveryMode *CreateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
-	Description  *string                             `json:"description,omitempty"`
-	Kind         CreateMcpServerRequestKind          `json:"kind"`
+	DeliveryMode  *CreateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Description   *string                             `json:"description,omitempty"`
+	DisabledTools *[]string                           `json:"disabled_tools,omitempty"`
+	Kind          CreateMcpServerRequestKind          `json:"kind"`
 
 	// Mode 下发方式：default 默认启用；optional 可选
 	Mode      *CapabilityMode             `json:"mode,omitempty"`
@@ -12821,6 +13045,9 @@ type CreateModelGatewayProviderRequest struct {
 
 	// FetchModels 是否允许拉取上游模型列表（默认 true，D-124）
 	FetchModels *bool `json:"fetch_models,omitempty"`
+
+	// GeminiBaseUrl 自有类型的 Google Gemini 独立基址
+	GeminiBaseUrl *string `json:"gemini_base_url,omitempty"`
 
 	// InferenceApiKey 外部连接必填；只写不读
 	InferenceApiKey *string `json:"inference_api_key,omitempty"`
@@ -13157,16 +13384,20 @@ type CreateSkillRequestScope string
 
 // CreateSubagentRequest defines model for CreateSubagentRequest.
 type CreateSubagentRequest struct {
-	ApplicableAgents *[]AgentKind               `json:"applicable_agents,omitempty"`
-	Description      *string                    `json:"description,omitempty"`
-	Mode             *CreateSubagentRequestMode `json:"mode,omitempty"`
-	Model            *string                    `json:"model,omitempty"`
-	Name             string                     `json:"name"`
-	ProjectId        *string                    `json:"project_id,omitempty"`
-	Prompt           string                     `json:"prompt"`
-	Scope            CreateSubagentRequestScope `json:"scope"`
-	Tools            *[]string                  `json:"tools,omitempty"`
+	ApplicableAgents *[]AgentKind                 `json:"applicable_agents,omitempty"`
+	Description      *string                      `json:"description,omitempty"`
+	Effort           *CreateSubagentRequestEffort `json:"effort,omitempty"`
+	Mode             *CreateSubagentRequestMode   `json:"mode,omitempty"`
+	Model            *string                      `json:"model,omitempty"`
+	Name             string                       `json:"name"`
+	ProjectId        *string                      `json:"project_id,omitempty"`
+	Prompt           string                       `json:"prompt"`
+	Scope            CreateSubagentRequestScope   `json:"scope"`
+	Tools            *[]string                    `json:"tools,omitempty"`
 }
+
+// CreateSubagentRequestEffort defines model for CreateSubagentRequest.Effort.
+type CreateSubagentRequestEffort string
 
 // CreateSubagentRequestMode defines model for CreateSubagentRequest.Mode.
 type CreateSubagentRequestMode string
@@ -13752,7 +13983,8 @@ type DetectModelGatewayProtocolsRequest struct {
 	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
 	// FetchModels 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125）
-	FetchModels *bool `json:"fetch_models,omitempty"`
+	FetchModels   *bool   `json:"fetch_models,omitempty"`
+	GeminiBaseUrl *string `json:"gemini_base_url,omitempty"`
 
 	// Model 可选：用于探测的模型 ID；留空时优先从 `models` 或上游模型列表中挑选
 	Model *string `json:"model,omitempty"`
@@ -14055,12 +14287,15 @@ type EvaluateModelGatewayPoliciesRequest struct {
 	CallerKind *ModelGatewayPolicyCallerKind `json:"caller_kind,omitempty"`
 
 	// EvaluatedAt 模拟评估使用的 UTC 时间；省略时取服务端当前 UTC 时间
-	EvaluatedAt  *time.Time                  `json:"evaluated_at,omitempty"`
-	HasImages    *bool                       `json:"has_images,omitempty"`
-	HasTools     *bool                       `json:"has_tools,omitempty"`
-	MessageChars *int                        `json:"message_chars,omitempty"`
-	ModelSlug    *string                     `json:"model_slug,omitempty"`
-	ProjectId    *string                     `json:"project_id,omitempty"`
+	EvaluatedAt  *time.Time `json:"evaluated_at,omitempty"`
+	HasImages    *bool      `json:"has_images,omitempty"`
+	HasTools     *bool      `json:"has_tools,omitempty"`
+	MessageChars *int       `json:"message_chars,omitempty"`
+	ModelSlug    *string    `json:"model_slug,omitempty"`
+	ProjectId    *string    `json:"project_id,omitempty"`
+
+	// PromptText 可选：仅在纯内存中用于干跑测试 D-129 `prompt_regexes` 正则策略的样例提示词（不记录日志、不落库）
+	PromptText   *string                     `json:"prompt_text,omitempty"`
 	Protocol     *ModelGatewayPolicyProtocol `json:"protocol,omitempty"`
 	RequestBytes *int64                      `json:"request_bytes,omitempty"`
 	RouteGroupId *string                     `json:"route_group_id,omitempty"`
@@ -14072,14 +14307,17 @@ type EvaluateModelGatewayPoliciesResponse struct {
 	CapMaxTokens *int `json:"cap_max_tokens,omitempty"`
 
 	// ContentInspectionEnabled 本租户当前是否已开启 `model_gateway_content_routing`（决定结构特征条件是否参与匹配）
-	ContentInspectionEnabled bool                      `json:"content_inspection_enabled"`
-	Denied                   bool                      `json:"denied"`
-	DeniedByPolicyId         *string                   `json:"denied_by_policy_id,omitempty"`
-	DeniedByPolicyName       *string                   `json:"denied_by_policy_name,omitempty"`
-	Matched                  []ModelGatewayPolicyMatch `json:"matched"`
-	PreferProviderIds        *[]string                 `json:"prefer_provider_ids,omitempty"`
-	RequirePiiRedaction      bool                      `json:"require_pii_redaction"`
-	SetReasoningEffort       *ModelGatewayPolicyEffort `json:"set_reasoning_effort,omitempty"`
+	ContentInspectionEnabled bool    `json:"content_inspection_enabled"`
+	Denied                   bool    `json:"denied"`
+	DeniedByPolicyId         *string `json:"denied_by_policy_id,omitempty"`
+	DeniedByPolicyName       *string `json:"denied_by_policy_name,omitempty"`
+
+	// InjectSystemPrompt D-129 策略系统提示词注入动作配置；仅在平台与租户双层开启 `policy_system_prompt` 时允许保存并生效
+	InjectSystemPrompt  *ModelGatewayPolicySystemPrompt `json:"inject_system_prompt,omitempty"`
+	Matched             []ModelGatewayPolicyMatch       `json:"matched"`
+	PreferProviderIds   *[]string                       `json:"prefer_provider_ids,omitempty"`
+	RequirePiiRedaction bool                            `json:"require_pii_redaction"`
+	SetReasoningEffort  *ModelGatewayPolicyEffort       `json:"set_reasoning_effort,omitempty"`
 
 	// SkippedContentPolicies 因租户未开启 `model_gateway_content_routing` 而跳过的结构特征策略条数
 	SkippedContentPolicies int `json:"skipped_content_policies"`
@@ -14105,6 +14343,7 @@ type FetchModelGatewayUpstreamModelsRequest struct {
 	BaseApi          *FetchModelGatewayUpstreamModelsRequestBaseApi    `json:"base_api,omitempty"`
 	BaseUrl          *string                                           `json:"base_url,omitempty"`
 	ChatBaseUrl      *string                                           `json:"chat_base_url,omitempty"`
+	GeminiBaseUrl    *string                                           `json:"gemini_base_url,omitempty"`
 	ModelsUrl        *string                                           `json:"models_url,omitempty"`
 	ProviderId       *string                                           `json:"provider_id,omitempty"`
 	ResponsesBaseUrl *string                                           `json:"responses_base_url,omitempty"`
@@ -15655,15 +15894,18 @@ type McpServer struct {
 	// 真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
 	DeliveryMode *McpServerDeliveryMode `json:"delivery_mode,omitempty"`
 	Description  string                 `json:"description"`
-	Id           string                 `json:"id"`
-	Kind         McpServerKind          `json:"kind"`
-	Mode         McpServerMode          `json:"mode"`
-	Name         string                 `json:"name"`
-	ProjectId    *string                `json:"project_id,omitempty"`
-	Remote       *McpRemote             `json:"remote,omitempty"`
-	Scope        McpServerScope         `json:"scope"`
-	Status       McpServerStatus        `json:"status"`
-	Stdio        *McpStdio              `json:"stdio,omitempty"`
+
+	// DisabledTools 按工具名禁用的 MCP 工具列表（D-133）；Gateway 代理层与支持的 Agent 配置文件均会屏蔽这些工具
+	DisabledTools *[]string       `json:"disabled_tools,omitempty"`
+	Id            string          `json:"id"`
+	Kind          McpServerKind   `json:"kind"`
+	Mode          McpServerMode   `json:"mode"`
+	Name          string          `json:"name"`
+	ProjectId     *string         `json:"project_id,omitempty"`
+	Remote        *McpRemote      `json:"remote,omitempty"`
+	Scope         McpServerScope  `json:"scope"`
+	Status        McpServerStatus `json:"status"`
+	Stdio         *McpStdio       `json:"stdio,omitempty"`
 
 	// UncoveredDomains 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`）
 	UncoveredDomains *[]string `json:"uncovered_domains,omitempty"`
@@ -15691,7 +15933,7 @@ type McpServerList struct {
 	Items []McpServer `json:"items"`
 }
 
-// McpServerTestResult 远程 MCP Server 连通性测试结果（仅包含结果分类、HTTP 状态码与耗时，不含上游正文、地址或凭据）。
+// McpServerTestResult 远程 MCP Server 连通性测试结果（含结果分类、HTTP 状态码、耗时及可选只读 `tools/list` 元数据，不含上游原始错误正文、地址或凭据）。
 type McpServerTestResult struct {
 	CheckedAt time.Time `json:"checked_at"`
 
@@ -15705,8 +15947,14 @@ type McpServerTestResult struct {
 	Ok        bool  `json:"ok"`
 
 	// StatusCode 上游返回的 HTTP 状态码（未收到上游响应时省略）
-	StatusCode *int                         `json:"status_code,omitempty"`
-	Transport  McpServerTestResultTransport `json:"transport"`
+	StatusCode *int `json:"status_code,omitempty"`
+
+	// Tools 可选：连通性测试成功后通过只读 `tools/list` 发现的工具列表（最多 256 项，D-133）
+	Tools *[]McpServerTool `json:"tools,omitempty"`
+
+	// ToolsTruncated 为 true 时表示上游返回的工具数超过 256 上限已截断
+	ToolsTruncated *bool                        `json:"tools_truncated,omitempty"`
+	Transport      McpServerTestResultTransport `json:"transport"`
 }
 
 // McpServerTestResultErrorClass 失败分类，`ok` 为 `true` 时省略：`auth` 凭据被拒绝（401 / 403）、`rate_limited` 限流（429）、`timeout` 超时、
@@ -15716,6 +15964,12 @@ type McpServerTestResultErrorClass string
 
 // McpServerTestResultTransport defines model for McpServerTestResult.Transport.
 type McpServerTestResultTransport string
+
+// McpServerTool 远程 MCP Server 经只读 `tools/list` 发现的单个工具元数据（D-133，仅工具名与截断后的描述，不含敏感参数或正文）。
+type McpServerTool struct {
+	Description *string `json:"description,omitempty"`
+	Name        string  `json:"name"`
+}
 
 // McpStdio defines model for McpStdio.
 type McpStdio struct {
@@ -16692,6 +16946,7 @@ type ModelGatewayPreset struct {
 	Category          ModelGatewayPresetCategory     `json:"category"`
 	ChatBaseUrl       *string                        `json:"chat_base_url,omitempty"`
 	FetchModels       bool                           `json:"fetch_models"`
+	GeminiBaseUrl     *string                        `json:"gemini_base_url,omitempty"`
 	Id                string                         `json:"id"`
 	KeysUrl           *string                        `json:"keys_url,omitempty"`
 	ModelsUrl         *string                        `json:"models_url,omitempty"`
@@ -16735,6 +16990,7 @@ type ModelGatewayPresetRegion struct {
 	AuthHeader        *ModelGatewayPresetRegionAuthHeader `json:"auth_header,omitempty"`
 	ChatBaseUrl       *string                             `json:"chat_base_url,omitempty"`
 	FetchModels       bool                                `json:"fetch_models"`
+	GeminiBaseUrl     *string                             `json:"gemini_base_url,omitempty"`
 	Id                string                              `json:"id"`
 	KeysUrl           *string                             `json:"keys_url,omitempty"`
 	ModelsUrl         *string                             `json:"models_url,omitempty"`
@@ -16755,7 +17011,7 @@ type ModelGatewayProvider struct {
 	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124）
 	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
 
-	// AuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+	// AuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
 	AuthHeader *ModelGatewayProviderAuthHeader `json:"auth_header,omitempty"`
 
 	// AutoDisableMissing 同步时把上游已没有的模型对应的目录条目自动停用（上游重新出现时不自动启用）
@@ -16795,8 +17051,11 @@ type ModelGatewayProvider struct {
 	ExternalScopeRef string `json:"external_scope_ref"`
 
 	// FetchModels 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步）
-	FetchModels *bool  `json:"fetch_models,omitempty"`
-	Id          string `json:"id"`
+	FetchModels *bool `json:"fetch_models,omitempty"`
+
+	// GeminiBaseUrl 自有类型的 Google Gemini 独立基址（版本化路径，如 `https://generativelanguage.googleapis.com/v1beta`）
+	GeminiBaseUrl *string `json:"gemini_base_url,omitempty"`
+	Id            string  `json:"id"`
 
 	// InferenceBaseUrl 外部连接的推理地址
 	InferenceBaseUrl string `json:"inference_base_url"`
@@ -16890,7 +17149,7 @@ type ModelGatewayProvider struct {
 	UpstreamProvider ModelGatewayProviderUpstreamProvider `json:"upstream_provider"`
 }
 
-// ModelGatewayProviderAuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+// ModelGatewayProviderAuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
 type ModelGatewayProviderAuthHeader string
 
 // ModelGatewayProviderBaseApi 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
@@ -17430,6 +17689,9 @@ type ModelGatewayTenantPluginList struct {
 
 // ModelGatewayUpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
 type ModelGatewayUpstreamConfig struct {
+	// AwsApiMode AWS Bedrock 调用模式：默认自动按协议分派（Anthropic 走 InvokeModel，Chat 走 Converse）；`invoke_model` 强制原生模型调用，`converse` 走 Bedrock Converse/ConverseStream，`mantle` 走 Bedrock Mantle OpenAI/Anthropic 端点
+	AwsApiMode *ModelGatewayUpstreamConfigAwsApiMode `json:"aws_api_mode,omitempty"`
+
 	// AwsAuthMode AWS Bedrock 认证方式：`sigv4`（默认，凭据为 JSON `{access_key_id, secret_access_key, session_token?}`）或 `bearer`（Bedrock API Key）
 	AwsAuthMode *ModelGatewayUpstreamConfigAwsAuthMode `json:"aws_auth_mode,omitempty"`
 
@@ -17442,13 +17704,16 @@ type ModelGatewayUpstreamConfig struct {
 	// AzureDeployment 可选：Azure OpenAI 默认部署名；留空时使用目录条目的 `backend_model`
 	AzureDeployment *string `json:"azure_deployment,omitempty"`
 
-	// GcpLocation GCP Vertex AI 区域，如 `us-central1`、`us-east5`、`global`
+	// GcpAuthMode GCP Vertex AI 认证方式：`service_account`（默认，Service Account JSON 换 OAuth Token）或 `api_key`（Vertex Express Mode / `x-goog-api-key`）
+	GcpAuthMode *ModelGatewayUpstreamConfigGcpAuthMode `json:"gcp_auth_mode,omitempty"`
+
+	// GcpLocation GCP Vertex AI 区域，如 `us-central1`、`us-east5`、`us`、`eu`、`global`
 	GcpLocation *string `json:"gcp_location,omitempty"`
 
-	// GcpProjectId GCP Vertex AI 项目 ID
+	// GcpProjectId GCP Vertex AI 项目 ID（Express Mode 仅用 API Key 调用 Google Gemini 时可留空）
 	GcpProjectId *string `json:"gcp_project_id,omitempty"`
 
-	// GcpPublisher GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google` 或 `openai`（OpenAI 兼容端点）
+	// GcpPublisher GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google`（原生 Gemini generateContent）或 `openai`（OpenAI 兼容端点）
 	GcpPublisher *ModelGatewayUpstreamConfigGcpPublisher `json:"gcp_publisher,omitempty"`
 
 	// PluginId Magpie 插件供应商绑定的已安装插件 ID（`mpp_…`），仅 `upstream_provider=magpie_plugin` 时使用
@@ -17467,10 +17732,16 @@ type ModelGatewayUpstreamConfig struct {
 	PluginSpec *string `json:"plugin_spec,omitempty"`
 }
 
+// ModelGatewayUpstreamConfigAwsApiMode AWS Bedrock 调用模式：默认自动按协议分派（Anthropic 走 InvokeModel，Chat 走 Converse）；`invoke_model` 强制原生模型调用，`converse` 走 Bedrock Converse/ConverseStream，`mantle` 走 Bedrock Mantle OpenAI/Anthropic 端点
+type ModelGatewayUpstreamConfigAwsApiMode string
+
 // ModelGatewayUpstreamConfigAwsAuthMode AWS Bedrock 认证方式：`sigv4`（默认，凭据为 JSON `{access_key_id, secret_access_key, session_token?}`）或 `bearer`（Bedrock API Key）
 type ModelGatewayUpstreamConfigAwsAuthMode string
 
-// ModelGatewayUpstreamConfigGcpPublisher GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google` 或 `openai`（OpenAI 兼容端点）
+// ModelGatewayUpstreamConfigGcpAuthMode GCP Vertex AI 认证方式：`service_account`（默认，Service Account JSON 换 OAuth Token）或 `api_key`（Vertex Express Mode / `x-goog-api-key`）
+type ModelGatewayUpstreamConfigGcpAuthMode string
+
+// ModelGatewayUpstreamConfigGcpPublisher GCP Vertex AI 发布方：`anthropic`（Claude rawPredict）、`google`（原生 Gemini generateContent）或 `openai`（OpenAI 兼容端点）
 type ModelGatewayUpstreamConfigGcpPublisher string
 
 // ModelGatewayUpstreamModel defines model for ModelGatewayUpstreamModel.
@@ -20378,11 +20649,14 @@ type SimulateEffectiveOutcome struct {
 	Allowed                  bool    `json:"allowed"`
 	CapMaxTokens             *int    `json:"cap_max_tokens,omitempty"`
 	EffectiveReasoningEffort *string `json:"effective_reasoning_effort,omitempty"`
-	PiiMaskingEffective      bool    `json:"pii_masking_effective"`
-	SelectedBackendModel     *string `json:"selected_backend_model,omitempty"`
-	SelectedProtocol         *string `json:"selected_protocol,omitempty"`
-	SelectedProviderId       *string `json:"selected_provider_id,omitempty"`
-	SelectedProviderName     *string `json:"selected_provider_name,omitempty"`
+
+	// InjectSystemPrompt D-129 策略系统提示词注入动作配置；仅在平台与租户双层开启 `policy_system_prompt` 时允许保存并生效
+	InjectSystemPrompt   *ModelGatewayPolicySystemPrompt `json:"inject_system_prompt,omitempty"`
+	PiiMaskingEffective  bool                            `json:"pii_masking_effective"`
+	SelectedBackendModel *string                         `json:"selected_backend_model,omitempty"`
+	SelectedProtocol     *string                         `json:"selected_protocol,omitempty"`
+	SelectedProviderId   *string                         `json:"selected_provider_id,omitempty"`
+	SelectedProviderName *string                         `json:"selected_provider_name,omitempty"`
 }
 
 // SimulateModelGatewayRoutingRequest defines model for SimulateModelGatewayRoutingRequest.
@@ -20393,14 +20667,17 @@ type SimulateModelGatewayRoutingRequest struct {
 	HasTools    *bool                         `json:"has_tools,omitempty"`
 
 	// MatchedKeywords 仅用于模拟内容意图规则关键词命中的合成标签列表（不接受真实提示词正文）
-	MatchedKeywords *[]string                  `json:"matched_keywords,omitempty"`
-	MessageChars    *int                       `json:"message_chars,omitempty"`
-	ModelSlug       string                     `json:"model_slug"`
-	ProjectId       *string                    `json:"project_id,omitempty"`
-	Protocol        ModelGatewayPolicyProtocol `json:"protocol"`
-	RequestBytes    *int64                     `json:"request_bytes,omitempty"`
-	RouteGroupId    *string                    `json:"route_group_id,omitempty"`
-	Stream          *bool                      `json:"stream,omitempty"`
+	MatchedKeywords *[]string `json:"matched_keywords,omitempty"`
+	MessageChars    *int      `json:"message_chars,omitempty"`
+	ModelSlug       string    `json:"model_slug"`
+	ProjectId       *string   `json:"project_id,omitempty"`
+
+	// PromptText 可选：仅在纯内存中用于干跑测试 D-129 `prompt_regexes` 正则策略的样例提示词（不记录日志、不落库）
+	PromptText   *string                    `json:"prompt_text,omitempty"`
+	Protocol     ModelGatewayPolicyProtocol `json:"protocol"`
+	RequestBytes *int64                     `json:"request_bytes,omitempty"`
+	RouteGroupId *string                    `json:"route_group_id,omitempty"`
+	Stream       *bool                      `json:"stream,omitempty"`
 }
 
 // SimulateModelGatewayRoutingResponse defines model for SimulateModelGatewayRoutingResponse.
@@ -20593,22 +20870,28 @@ type StartProviderPluginOAuthResponseMethod string
 
 // Subagent defines model for Subagent.
 type Subagent struct {
-	ApplicableAgents []AgentKind    `json:"applicable_agents"`
-	CreatedAt        time.Time      `json:"created_at"`
-	CreatedBy        string         `json:"created_by"`
-	Description      string         `json:"description"`
-	Id               string         `json:"id"`
-	Mode             SubagentMode   `json:"mode"`
-	Model            string         `json:"model"`
-	Name             string         `json:"name"`
-	ProjectId        *string        `json:"project_id,omitempty"`
-	Prompt           string         `json:"prompt"`
-	Scope            SubagentScope  `json:"scope"`
-	Status           SubagentStatus `json:"status"`
-	Tools            []string       `json:"tools"`
-	UpdatedAt        time.Time      `json:"updated_at"`
-	Version          int            `json:"version"`
+	ApplicableAgents []AgentKind `json:"applicable_agents"`
+	CreatedAt        time.Time   `json:"created_at"`
+	CreatedBy        string      `json:"created_by"`
+	Description      string      `json:"description"`
+
+	// Effort 可选推理强度（写入 Claude Code `effort` 与 Codex `model_reasoning_effort`）
+	Effort    *SubagentEffort `json:"effort,omitempty"`
+	Id        string          `json:"id"`
+	Mode      SubagentMode    `json:"mode"`
+	Model     string          `json:"model"`
+	Name      string          `json:"name"`
+	ProjectId *string         `json:"project_id,omitempty"`
+	Prompt    string          `json:"prompt"`
+	Scope     SubagentScope   `json:"scope"`
+	Status    SubagentStatus  `json:"status"`
+	Tools     []string        `json:"tools"`
+	UpdatedAt time.Time       `json:"updated_at"`
+	Version   int             `json:"version"`
 }
+
+// SubagentEffort 可选推理强度（写入 Claude Code `effort` 与 Codex `model_reasoning_effort`）
+type SubagentEffort string
 
 // SubagentMode defines model for Subagent.Mode.
 type SubagentMode string
@@ -21505,6 +21788,7 @@ type UpdateCustomImageRequest struct {
 type UpdateGatewayMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 	Description      *string      `json:"description,omitempty"`
+	DisabledTools    *[]string    `json:"disabled_tools,omitempty"`
 
 	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`（防止旧编辑窗口覆盖并发配置变更）。
 	ExpectedConfigVersion *int32                               `json:"expected_config_version,omitempty"`
@@ -21537,8 +21821,9 @@ type UpdateMcpServerConfigRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 
 	// DeliveryMode 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。升级为 `gateway` 请使用 `PATCH /mcp-proxy/servers/{mcp_server}`（D-126）。
-	DeliveryMode *UpdateMcpServerConfigRequestDeliveryMode `json:"delivery_mode,omitempty"`
-	Description  *string                                   `json:"description,omitempty"`
+	DeliveryMode  *UpdateMcpServerConfigRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Description   *string                                   `json:"description,omitempty"`
+	DisabledTools *[]string                                 `json:"disabled_tools,omitempty"`
 
 	// ExpectedConfigVersion 必填乐观锁版本号：必须在事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。
 	ExpectedConfigVersion int32                               `json:"expected_config_version"`
@@ -21558,8 +21843,9 @@ type UpdateMcpServerRequest struct {
 	ApplicableAgents *[]AgentKind `json:"applicable_agents,omitempty"`
 
 	// DeliveryMode 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。创建或升级为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
-	DeliveryMode *UpdateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
-	Description  *string                             `json:"description,omitempty"`
+	DeliveryMode  *UpdateMcpServerRequestDeliveryMode `json:"delivery_mode,omitempty"`
+	Description   *string                             `json:"description,omitempty"`
+	DisabledTools *[]string                           `json:"disabled_tools,omitempty"`
 
 	// ExpectedConfigVersion 乐观并发保护：提供时必须在服务端事务行锁内与当前 `config_version` 一致，否则返回 `409 CONFLICT`。滚动升级期间强校验版本请优先调用 `PATCH /mcp-servers/{mcp_server}/config`。
 	ExpectedConfigVersion *int32                        `json:"expected_config_version,omitempty"`
@@ -21690,7 +21976,10 @@ type UpdateModelGatewayProviderRequest struct {
 	ExternalScopeRef *string                                          `json:"external_scope_ref,omitempty"`
 
 	// FetchModels 是否允许拉取与同步上游模型列表（D-124）
-	FetchModels      *bool   `json:"fetch_models,omitempty"`
+	FetchModels *bool `json:"fetch_models,omitempty"`
+
+	// GeminiBaseUrl 自有类型的 Google Gemini 独立基址（设为空串清除）
+	GeminiBaseUrl    *string `json:"gemini_base_url,omitempty"`
 	InferenceApiKey  *string `json:"inference_api_key,omitempty"`
 	InferenceBaseUrl *string `json:"inference_base_url,omitempty"`
 	ManagementApiKey *string `json:"management_api_key,omitempty"`
@@ -21993,12 +22282,16 @@ type UpdateSkillRequestStatus string
 type UpdateSubagentRequest struct {
 	ApplicableAgents *[]AgentKind                 `json:"applicable_agents,omitempty"`
 	Description      *string                      `json:"description,omitempty"`
+	Effort           *UpdateSubagentRequestEffort `json:"effort,omitempty"`
 	Model            *string                      `json:"model,omitempty"`
 	Name             *string                      `json:"name,omitempty"`
 	Prompt           *string                      `json:"prompt,omitempty"`
 	Status           *UpdateSubagentRequestStatus `json:"status,omitempty"`
 	Tools            *[]string                    `json:"tools,omitempty"`
 }
+
+// UpdateSubagentRequestEffort defines model for UpdateSubagentRequest.Effort.
+type UpdateSubagentRequestEffort string
 
 // UpdateSubagentRequestStatus defines model for UpdateSubagentRequest.Status.
 type UpdateSubagentRequestStatus string

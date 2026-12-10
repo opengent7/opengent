@@ -1151,6 +1151,7 @@ type ModelGatewayProvider struct {
 	PriceRate                 pgtype.Numeric
 	CountFree                 bool
 	UpstreamConfig            []byte
+	GeminiBaseUrl             string
 }
 
 type ModelGatewayProviderPlugin struct {
@@ -1818,6 +1819,7 @@ type Subagent struct {
 	CreatedBy        string
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	Effort           string
 }
 
 type TargetK8sCredential struct {

@@ -60,6 +60,9 @@ const (
 	CodeObjectStorageNotConfigured Code = "OBJECT_STORAGE_NOT_CONFIGURED"
 
 	CodeAddressNotAllowed Code = "ADDRESS_NOT_ALLOWED"
+
+	CodeSkillScanBlocked         Code = "SKILL_SCAN_BLOCKED"
+	CodeProviderPluginNotAllowed Code = "PROVIDER_PLUGIN_NOT_ALLOWED"
 )
 
 var statusByCode = map[Code]int{
@@ -110,6 +113,8 @@ var statusByCode = map[Code]int{
 	CodeAddressNotAllowed:       http.StatusBadRequest,
 	// 部署配置不满足：重试不会成功，所以不用 503。
 	CodeObjectStorageNotConfigured: http.StatusConflict,
+	CodeSkillScanBlocked:           http.StatusConflict,
+	CodeProviderPluginNotAllowed:   http.StatusForbidden,
 }
 
 type Error struct {
