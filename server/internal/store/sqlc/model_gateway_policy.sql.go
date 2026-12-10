@@ -155,6 +155,46 @@ func (q *Queries) GetModelGatewayPolicyForUpdate(ctx context.Context, arg GetMod
 	return i, err
 }
 
+const listAllModelGatewayPoliciesForUpdate = `-- name: ListAllModelGatewayPoliciesForUpdate :many
+SELECT id, tenant_id, name, description, enabled, priority, mode, conditions, actions, created_by, created_at, updated_at FROM model_gateway_policies
+WHERE tenant_id = $1
+ORDER BY id ASC
+FOR UPDATE
+`
+
+func (q *Queries) ListAllModelGatewayPoliciesForUpdate(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error) {
+	rows, err := q.db.Query(ctx, listAllModelGatewayPoliciesForUpdate, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelGatewayPolicy{}
+	for rows.Next() {
+		var i ModelGatewayPolicy
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.Description,
+			&i.Enabled,
+			&i.Priority,
+			&i.Mode,
+			&i.Conditions,
+			&i.Actions,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEnabledModelGatewayPolicies = `-- name: ListEnabledModelGatewayPolicies :many
 SELECT id, tenant_id, name, description, enabled, priority, mode, conditions, actions, created_by, created_at, updated_at FROM model_gateway_policies
 WHERE tenant_id = $1 AND enabled = true

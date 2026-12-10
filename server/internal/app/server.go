@@ -616,6 +616,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	routeGroups.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetInstanceSyncer(lc.Queue)
+	providers.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetAutoGroupReconciler(routeGroups)
 	tenants.SetAutoGroupReconciler(routeGroups)
 	alerts := service.NewAlertService(db, rec, box, mailer, lc.Queue, logger.With("component", "alerts"))

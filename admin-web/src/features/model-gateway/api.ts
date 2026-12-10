@@ -202,11 +202,13 @@ export const modelGatewayKeys = {
   modelSync: (tenant: string, provider: string) =>
     [...modelGatewayKeys.models(tenant, provider), "sync"] as const,
   routeGroups: (tenant: string) => [...modelGatewayKeys.all(tenant), "route-groups"] as const,
+  routeGroupDetails: (tenant: string) => [...modelGatewayKeys.all(tenant), "route-group"] as const,
   routeGroup: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "route-group", id] as const,
   routeGroupHealth: (tenant: string, id: string) =>
     [...modelGatewayKeys.routeGroup(tenant, id), "health"] as const,
   globalHealth: (tenant: string) => [...modelGatewayKeys.all(tenant), "global-health"] as const,
+  allRevisions: (tenant: string) => [...modelGatewayKeys.all(tenant), "revisions"] as const,
   revisions: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "revisions", id] as const,
   capabilities: (tenant: string, id: string) =>

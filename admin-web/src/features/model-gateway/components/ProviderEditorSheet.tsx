@@ -15,6 +15,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { toast } from "~/components/ui/toast";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   allCatalogEntriesQuery,
   type CatalogEntry,
@@ -379,6 +380,29 @@ type NativeProviderEditorProps = Omit<
   onSwitchToExternal?: () => void;
 };
 
+const EDITABLE_UPSTREAM_PROVIDERS = [
+  "openai_compatible",
+  "openai",
+  "anthropic",
+  "gemini",
+  "bedrock",
+  "vertex",
+  "azure",
+] as const;
+
+function defaultCloudConfigForUpstream(upstream: string): UpstreamCloudConfig {
+  if (upstream === "bedrock") {
+    return { aws_region: "us-east-1", aws_auth_mode: "sigv4", aws_api_mode: "invoke_model" };
+  }
+  if (upstream === "vertex") {
+    return { gcp_auth_mode: "service_account", gcp_location: "global", gcp_publisher: "google" };
+  }
+  if (upstream === "azure") {
+    return { azure_api_version: "2025-04-01-preview" };
+  }
+  return {};
+}
+
 function NativeProviderEditor({
   tenant,
   initial,
@@ -417,10 +441,15 @@ function NativeProviderEditor({
   const [presetUpstreamProvider, setPresetUpstreamProvider] = useState<
     GatewayPreset["upstream_provider"] | undefined
   >(duplicateFrom?.upstreamProvider);
+  const [editUpstreamProvider, setEditUpstreamProvider] = useState<string>(
+    initial?.upstream_provider ?? "",
+  );
   const [upstreamConfig, setUpstreamConfig] = useState<UpstreamCloudConfig>(
     duplicateFrom?.upstreamConfig ?? initial?.upstream_config ?? {},
   );
-  const effectiveCloudProvider = editing ? initial?.upstream_provider : presetUpstreamProvider;
+  const effectiveCloudProvider = editing
+    ? (editUpstreamProvider as GatewayProvider["upstream_provider"] | "")
+    : presetUpstreamProvider;
   const isCloudProvider =
     effectiveCloudProvider === "bedrock" ||
     effectiveCloudProvider === "vertex" ||
@@ -437,6 +466,7 @@ function NativeProviderEditor({
   const [baseline] = useState(() => ({
     name,
     enabled,
+    upstreamProvider: editUpstreamProvider,
     baseApi,
     chatBaseUrl,
     responsesBaseUrl,
@@ -474,9 +504,16 @@ function NativeProviderEditor({
     initial?.anthropic_base_url ||
     initial?.gemini_base_url;
   const sendProbeUrls = !editing || !isLegacyUpstreamOnly || urlsTouched;
+  const hasCurrentDraftUrls = Boolean(
+    chatBaseUrl.trim() ||
+    responsesBaseUrl.trim() ||
+    anthropicBaseUrl.trim() ||
+    geminiBaseUrl.trim() ||
+    (!urlsTouched && initial?.upstream_base_url),
+  );
   const officialUpstreamForDefaults: GatewayPreset["upstream_provider"] | undefined = editing
-    ? !initialAnyBaseUrl
-      ? ((initial.upstream_provider || undefined) as GatewayPreset["upstream_provider"] | undefined)
+    ? !hasCurrentDraftUrls
+      ? ((editUpstreamProvider || undefined) as GatewayPreset["upstream_provider"] | undefined)
       : undefined
     : presetUpstreamProvider;
 
@@ -1001,16 +1038,21 @@ function NativeProviderEditor({
         return created;
       }
 
-      // Send URL fields only when edited to preserve in-use 409 guards and untouched legacy upstream_base_url.
+      // Send URL fields only when edited to preserve untouched legacy upstream_base_url.
       const sendPerProtocolUrls = !isLegacyUpstreamOnly || urlsTouched;
       const changedStr = (next: string, orig: string | undefined) =>
         next.trim() !== (orig ?? "") ? next.trim() : undefined;
 
+      const upstreamChanged =
+        editUpstreamProvider !== "" && editUpstreamProvider !== (initial.upstream_provider ?? "");
       const updated = await api.modelGateway.updateProvider({
         path: { provider: initial.id },
         body: {
           name: trimmedName,
           status: enabled ? "active" : "disabled",
+          upstream_provider: upstreamChanged
+            ? (editUpstreamProvider as Exclude<GatewayProvider["upstream_provider"], "">)
+            : undefined,
           upstream_config: isCloudProvider ? upstreamConfig : undefined,
           // Explicitly clear legacy upstream_base_url on URL edit so emptying all URLs fails validation instead of keeping the old URL.
           upstream_base_url: isLegacyUpstreamOnly && urlsTouched ? "" : undefined,
@@ -1074,6 +1116,10 @@ function NativeProviderEditor({
     },
     invalidate: [
       modelGatewayKeys.providers(tenant),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
+      modelGatewayKeys.globalHealth(tenant),
       ...(initial
         ? [
             modelGatewayKeys.provider(tenant, initial.id),
@@ -1123,15 +1169,17 @@ function NativeProviderEditor({
       dupAnthropic.trim() ||
       dupGemini.trim(),
     );
-    const cloudUp = isCloudUpstreamProvider(initial.upstream_provider)
-      ? initial.upstream_provider
-      : undefined;
+    const dupUpstream = editUpstreamProvider || initial.upstream_provider;
+    const cloudUp = isCloudUpstreamProvider(dupUpstream) ? dupUpstream : undefined;
     onRequestDuplicate({
       name: `${name.trim() || initial.name} (copy)`,
       // Preserve enterprise cloud upstream_provider + upstream_config even with custom URLs;
       // carry official upstream_provider only when no custom URL exists to avoid relay-to-official fallback.
       upstreamProvider:
-        cloudUp ?? (hasCustomUrl ? undefined : initial.upstream_provider || undefined),
+        cloudUp ??
+        (hasCustomUrl
+          ? undefined
+          : ((dupUpstream || undefined) as GatewayPreset["upstream_provider"] | undefined)),
       upstreamConfig: cloudUp ? { ...upstreamConfig } : undefined,
       baseApi,
       chatBaseUrl: dupChat,
@@ -1165,6 +1213,7 @@ function NativeProviderEditor({
   const isDirty =
     name !== baseline.name ||
     enabled !== baseline.enabled ||
+    editUpstreamProvider !== baseline.upstreamProvider ||
     baseApi !== baseline.baseApi ||
     chatBaseUrl.trim() !== baseline.chatBaseUrl.trim() ||
     responsesBaseUrl.trim() !== baseline.responsesBaseUrl.trim() ||
@@ -1281,6 +1330,42 @@ function NativeProviderEditor({
                 placeholder="OpenAI / Anthropic / DeepSeek"
               />
             </div>
+
+            {editing ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-center sm:gap-4">
+                <Label className="text-muted-foreground">
+                  {t("modelGateway:providers.fields.upstream")}
+                </Label>
+                <OptionSelect
+                  label={t("modelGateway:providers.fields.upstream")}
+                  value={editUpstreamProvider || "openai_compatible"}
+                  options={[
+                    ...(initial.upstream_provider === "magpie_plugin"
+                      ? [
+                          {
+                            value: "magpie_plugin",
+                            label: t("modelGateway:upstreams.magpie_plugin"),
+                          },
+                        ]
+                      : []),
+                    ...EDITABLE_UPSTREAM_PROVIDERS.map((u) => ({
+                      value: u,
+                      label: t(`modelGateway:upstreams.${u}`),
+                    })),
+                  ]}
+                  onChange={(next) => {
+                    guard.resetBlurKeyGuard();
+                    invalidateAsyncProbes();
+                    setEditUpstreamProvider(next);
+                    if (next === initial.upstream_provider) {
+                      setUpstreamConfig(initial.upstream_config ?? {});
+                    } else {
+                      setUpstreamConfig(defaultCloudConfigForUpstream(next));
+                    }
+                  }}
+                />
+              </div>
+            ) : null}
 
             {isCloudProvider ? (
               <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">

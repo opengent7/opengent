@@ -244,6 +244,8 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
           // 0 表示未知（清空上下文长度）；price 整体替换，关闭价格时用 clear_price 删除。
           body: {
             ...common,
+            backend_model: v.backend_model,
+            ...(external ? { backend_route_ref: v.backend_route_ref } : {}),
             context_tokens: v.context_tokens ? Number(v.context_tokens) : 0,
             ...(price ? { price } : initial.price ? { clear_price: true } : {}),
           },
@@ -260,7 +262,13 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
         },
       });
     },
-    invalidate: [modelGatewayKeys.models(tenant, provider.id)],
+    invalidate: [
+      modelGatewayKeys.models(tenant, provider.id),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
     success: initial ? t("modelGateway:models.updated") : t("modelGateway:models.created"),
     error: (err) => gatewayErrorMessage(err, "modelSave"),
     onSuccess: onClose,
@@ -298,28 +306,25 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                 <Input
                   id="mgm-backend"
                   className="font-mono"
-                  disabled={initial !== null}
                   aria-invalid={Boolean(errors.backend_model)}
                   {...form.register("backend_model")}
                 />
                 <FieldError errors={[errors.backend_model]} />
-                {initial === null ? (
-                  <UpstreamModelPicker
-                    provider={provider}
-                    onPick={(m) => {
-                      form.setValue("backend_model", m.id, { shouldValidate: true });
-                      if (!form.getValues("model_slug")) {
-                        form.setValue("model_slug", m.id, { shouldValidate: true });
-                      }
-                      if (m.display_name && !form.getValues("display_name")) {
-                        form.setValue("display_name", m.display_name.slice(0, 128));
-                      }
-                      if (m.context_tokens && !form.getValues("context_tokens")) {
-                        form.setValue("context_tokens", String(m.context_tokens));
-                      }
-                    }}
-                  />
-                ) : null}
+                <UpstreamModelPicker
+                  provider={provider}
+                  onPick={(m) => {
+                    form.setValue("backend_model", m.id, { shouldValidate: true });
+                    if (!form.getValues("model_slug")) {
+                      form.setValue("model_slug", m.id, { shouldValidate: true });
+                    }
+                    if (m.display_name && !form.getValues("display_name")) {
+                      form.setValue("display_name", m.display_name.slice(0, 128));
+                    }
+                    if (m.context_tokens && !form.getValues("context_tokens")) {
+                      form.setValue("context_tokens", String(m.context_tokens));
+                    }
+                  }}
+                />
               </Field>
               {external ? (
                 <Field data-invalid={Boolean(errors.backend_route_ref)}>
@@ -332,7 +337,6 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                   <Input
                     id="mgm-route-ref"
                     className="font-mono"
-                    disabled={initial !== null}
                     aria-invalid={Boolean(errors.backend_route_ref)}
                     {...form.register("backend_route_ref")}
                   />

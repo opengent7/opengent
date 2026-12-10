@@ -3268,6 +3268,14 @@ class UpdateModelGatewayProviderRequestModelSync(_StrEnum):
     ON = "on"
 
 
+class UpdateModelGatewayProviderRequestPluginKey(_StrEnum):
+    OPENGENT = "opengent"
+    CLIPROXYAPI = "cliproxyapi"
+    NEW_API = "new-api"
+    SUB2API = "sub2api"
+    LITELLM = "litellm"
+
+
 class UpdateModelGatewayProviderRequestReconcileScope(_StrEnum):
     BACKEND_USER = "backend_user"
     CURRENT_TOKEN = "current_token"
@@ -3278,9 +3286,25 @@ class UpdateModelGatewayProviderRequestStatus(_StrEnum):
     DISABLED = "disabled"
 
 
+class UpdateModelGatewayProviderRequestUpstreamProvider(_StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    GEMINI = "gemini"
+    OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
+    VERTEX = "vertex"
+    AZURE = "azure"
+    MAGPIE_PLUGIN = "magpie_plugin"
+
+
 class UpdateModelProviderRequestCredentialMode(_StrEnum):
     SUBSTITUTE = "substitute"
     DIRECT = "direct"
+
+
+class UpdateModelProviderRequestType(_StrEnum):
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
 
 
 class UpdateModelRouteGroupRequestManagedMode(_StrEnum):
@@ -9559,6 +9583,8 @@ class UpdateMemberRequest(_ExtraModel[Any]):
 
 @define
 class UpdateModelCatalogEntryRequest(_ExtraModel[Any]):
+    backend_model: Unset | str = UNSET
+    backend_route_ref: Unset | str = UNSET
     model_slug: Unset | str = UNSET
     display_name: Unset | str = UNSET
     protocols: Unset | list[UpdateModelCatalogEntryRequestProtocolsItem] = UNSET
@@ -9600,8 +9626,10 @@ class UpdateModelGatewayProviderPluginRequestPluginOptions(_ExtraModel[bool]):
 
 @define
 class UpdateModelGatewayProviderRequest(_ExtraModel[Any]):
+    plugin_key: Unset | UpdateModelGatewayProviderRequestPluginKey = UNSET
     conversion: Unset | UpdateModelGatewayProviderRequestConversion = UNSET
     name: Unset | str = UNSET
+    upstream_provider: Unset | UpdateModelGatewayProviderRequestUpstreamProvider = UNSET
     upstream_base_url: Unset | str = UNSET
     upstream_config: Unset | ModelGatewayUpstreamConfig = UNSET
     base_api: Unset | UpdateModelGatewayProviderRequestBaseApi = UNSET
@@ -9637,6 +9665,8 @@ class UpdateModelGatewayProviderRequest(_ExtraModel[Any]):
 
 @define
 class UpdateModelProviderRequest(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"type_": "type"}
+    type_: Unset | UpdateModelProviderRequestType = UNSET
     name: Unset | str = UNSET
     base_url: Unset | str = UNSET
     api_key: Unset | str = UNSET
@@ -11012,10 +11042,13 @@ __all__ = [
     "UpdateModelGatewayProviderRequestEffortRounding",
     "UpdateModelGatewayProviderRequestManagementScope",
     "UpdateModelGatewayProviderRequestModelSync",
+    "UpdateModelGatewayProviderRequestPluginKey",
     "UpdateModelGatewayProviderRequestReconcileScope",
     "UpdateModelGatewayProviderRequestStatus",
+    "UpdateModelGatewayProviderRequestUpstreamProvider",
     "UpdateModelProviderRequest",
     "UpdateModelProviderRequestCredentialMode",
+    "UpdateModelProviderRequestType",
     "UpdateModelRouteGroupRequest",
     "UpdateModelRouteGroupRequestManagedMode",
     "UpdateModelRouteGroupRequestPiiMaskingOverride",

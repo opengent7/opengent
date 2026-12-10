@@ -146,7 +146,11 @@ function ProvidersTable({
         path: { provider: provider.id },
         body: { status: active ? "active" : "disabled" },
       }),
-    invalidate: [modelGatewayKeys.providers(tenant)],
+    invalidate: [
+      modelGatewayKeys.providers(tenant),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
     success: t("modelGateway:providers.updated"),
     error: (err) => gatewayErrorMessage(err, "providerSave"),
   });

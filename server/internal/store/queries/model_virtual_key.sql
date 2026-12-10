@@ -72,6 +72,21 @@ SET name = sqlc.arg('name'),
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND revoked_at IS NULL
 RETURNING *;
 
+-- name: ListActiveModelVirtualKeysWithBindingsForUpdate :many
+SELECT * FROM model_virtual_keys
+WHERE tenant_id = $1
+  AND revoked_at IS NULL
+  AND (cardinality(route_group_ids) > 0 OR cardinality(model_patterns) > 0)
+ORDER BY id ASC
+FOR UPDATE;
+
+-- name: UpdateModelVirtualKeyBindings :exec
+UPDATE model_virtual_keys
+SET route_group_ids = sqlc.arg('route_group_ids'),
+    model_patterns = sqlc.arg('model_patterns'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND revoked_at IS NULL;
+
 -- name: RevokeModelVirtualKey :one
 UPDATE model_virtual_keys SET revoked_at = sqlc.arg('now'), revoked_reason = sqlc.arg('reason'),
     revoked_by = sqlc.narg('revoked_by'), updated_at = sqlc.arg('now')

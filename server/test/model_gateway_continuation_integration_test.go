@@ -398,8 +398,8 @@ func TestModelGatewayContinuation(t *testing.T) {
 		bearer(w.adminA), h), http.StatusOK, "")
 	acctsAfterMove := c.do(http.MethodGet, "/model-gateway/providers/"+provA+"/accounts", nil, bearer(w.adminA), h)
 	expect(t, acctsAfterMove, http.StatusOK, "")
-	if len(items(acctsAfterMove)) != 0 {
-		t.Fatalf("repointing unused native provider must invalidate saved accounts, got %v", acctsAfterMove.body)
+	if len(items(acctsAfterMove)) == 0 {
+		t.Fatalf("repointing native provider must preserve saved accounts (D-136), got %v", acctsAfterMove.body)
 	}
 	if _, _, _, found := bindingOf(r1); found {
 		t.Fatal("the binding of a connection pointed elsewhere was kept")

@@ -172,10 +172,50 @@ it("fills the backend model, display name and context length from an upstream mo
   });
 });
 
-it("does not offer upstream models when editing an entry", async () => {
-  setup(ENTRY);
+it("allows editing backend_model, backend_route_ref and picking upstream models in edit mode", async () => {
+  const user = userEvent.setup();
+  const extProvider: GatewayProvider = {
+    ...PROVIDER,
+    id: "mgw_ext",
+    plugin_key: "new-api",
+    provider_kind: "external_connector",
+    upstream_provider: "",
+    inference_base_url: "https://newapi.example.com",
+  };
+  const extEntry: CatalogEntry = {
+    ...ENTRY,
+    provider_id: extProvider.id,
+    backend_route_ref: "group-a",
+  };
+  const update = vi
+    .spyOn(api.modelGateway, "updateModelCatalogEntry")
+    .mockResolvedValue(extEntry as never);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <CatalogDialog tenant="acme" provider={extProvider} initial={extEntry} onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
   const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.queryByRole("button", { name: "从上游获取" })).toBeNull();
+  expect(dialog.getByRole("button", { name: "从上游获取" })).toBeVisible();
+  const backendInput = dialog.getByLabelText("后端模型");
+  const routeRefInput = dialog.getByLabelText("后端分组 / 通道");
+  expect(backendInput).toBeEnabled();
+  expect(routeRefInput).toBeEnabled();
+
+  await user.clear(backendInput);
+  await user.type(backendInput, "claude-sonnet-5");
+  await user.clear(routeRefInput);
+  await user.type(routeRefInput, "group-b");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+  expect(update.mock.calls[0]![0].body).toMatchObject({
+    backend_model: "claude-sonnet-5",
+    backend_route_ref: "group-b",
+  });
 });
 
 it("prefills an upstream model listed by model sync and still needs confirmation", async () => {

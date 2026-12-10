@@ -55,6 +55,7 @@ import {
   validateContentRouting,
 } from "~/features/model-gateway/components/ContentRoutingEditor";
 import { MemberModelPicker } from "~/features/model-gateway/components/MemberModelPicker";
+import { modelKeyKeys } from "~/features/model-keys/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
@@ -367,6 +368,9 @@ export function RouteGroupEditorSheet({
     },
     invalidate: [
       modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+      modelGatewayKeys.policies(tenant),
+      modelKeyKeys.tenantAll(tenant),
       ...(initial
         ? [
             modelGatewayKeys.routeGroup(tenant, initial.id),

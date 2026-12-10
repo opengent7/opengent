@@ -1285,30 +1285,6 @@ func (q *Queries) ModelGatewayBackendSharedAcrossTenants(ctx context.Context, ar
 	return shared, err
 }
 
-const modelGatewayProviderInUse = `-- name: ModelGatewayProviderInUse :one
-SELECT EXISTS (
-    SELECT 1 FROM model_route_members m WHERE m.tenant_id = $1 AND m.provider_id = $2
-    UNION ALL
-    SELECT 1 FROM model_route_groups g
-    JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
-    WHERE g.tenant_id = $1
-      AND g.status = 'published'
-      AND r.members_snapshot @> jsonb_build_array(jsonb_build_object('provider_id', $2::text))
-)
-`
-
-type ModelGatewayProviderInUseParams struct {
-	TenantID   string
-	ProviderID string
-}
-
-func (q *Queries) ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewayProviderInUseParams) (bool, error) {
-	row := q.db.QueryRow(ctx, modelGatewayProviderInUse, arg.TenantID, arg.ProviderID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const recordModelGatewayManagementProbe = `-- name: RecordModelGatewayManagementProbe :execrows
 UPDATE model_gateway_providers p
 SET management_identity = $1, management_result = $2,
@@ -1830,35 +1806,41 @@ func (q *Queries) SetModelGatewayProviderSyncOptions(ctx context.Context, arg Se
 
 const updateModelCatalogEntry = `-- name: UpdateModelCatalogEntry :one
 UPDATE model_catalog_entries
-SET model_slug = $1,
-    display_name = $2,
-    protocols = $3::text[],
-    context_tokens = $4,
-    enabled = $5,
-    disabled_reason = CASE WHEN $5::boolean THEN '' ELSE disabled_reason END,
-    disabled_at = CASE WHEN $5::boolean THEN NULL ELSE disabled_at END,
-    price_snapshot = $6,
-    price_source = $7,
+SET backend_model = $1,
+    backend_route_ref = $2,
+    model_slug = $3,
+    display_name = $4,
+    protocols = $5::text[],
+    context_tokens = $6,
+    enabled = $7,
+    disabled_reason = CASE WHEN $7::boolean THEN '' ELSE disabled_reason END,
+    disabled_at = CASE WHEN $7::boolean THEN NULL ELSE disabled_at END,
+    price_snapshot = $8,
+    price_source = $9,
     updated_at = now()
-WHERE tenant_id = $8 AND provider_id = $9 AND id = $10
+WHERE tenant_id = $10 AND provider_id = $11 AND id = $12
 RETURNING id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at, price_source
 `
 
 type UpdateModelCatalogEntryParams struct {
-	ModelSlug     string
-	DisplayName   string
-	Protocols     []string
-	ContextTokens pgtype.Int4
-	Enabled       bool
-	PriceSnapshot []byte
-	PriceSource   string
-	TenantID      string
-	ProviderID    string
-	ID            string
+	BackendModel    string
+	BackendRouteRef string
+	ModelSlug       string
+	DisplayName     string
+	Protocols       []string
+	ContextTokens   pgtype.Int4
+	Enabled         bool
+	PriceSnapshot   []byte
+	PriceSource     string
+	TenantID        string
+	ProviderID      string
+	ID              string
 }
 
 func (q *Queries) UpdateModelCatalogEntry(ctx context.Context, arg UpdateModelCatalogEntryParams) (ModelCatalogEntry, error) {
 	row := q.db.QueryRow(ctx, updateModelCatalogEntry,
+		arg.BackendModel,
+		arg.BackendRouteRef,
 		arg.ModelSlug,
 		arg.DisplayName,
 		arg.Protocols,
@@ -1950,36 +1932,40 @@ func (q *Queries) UpdateModelGatewayAccount(ctx context.Context, arg UpdateModel
 
 const updateModelGatewayProvider = `-- name: UpdateModelGatewayProvider :one
 UPDATE model_gateway_providers
-SET name = $1,
-    conversion = $2,
-    upstream_base_url = $3,
-    upstream_config = $4,
-    base_api = $5,
-    chat_base_url = $6,
-    responses_base_url = $7,
-    anthropic_base_url = $8,
-    gemini_base_url = $9,
-    models_url = $10,
-    auth_header = $11,
-    fetch_models = $12,
-    backend_version = $13,
-    inference_base_url = $14,
-    inference_secret_id = $15,
-    management_base_url = $16,
-    management_secret_id = $17,
-    external_scope_ref = $18,
-    status = $19,
-    allowed_project_ids = $20::text[],
-    model_sync = $21,
-    auto_disable_missing = $22,
+SET plugin_key = $1,
+    name = $2,
+    conversion = $3,
+    upstream_provider = $4,
+    upstream_base_url = $5,
+    upstream_config = $6,
+    base_api = $7,
+    chat_base_url = $8,
+    responses_base_url = $9,
+    anthropic_base_url = $10,
+    gemini_base_url = $11,
+    models_url = $12,
+    auth_header = $13,
+    fetch_models = $14,
+    backend_version = $15,
+    inference_base_url = $16,
+    inference_secret_id = $17,
+    management_base_url = $18,
+    management_secret_id = $19,
+    external_scope_ref = $20,
+    status = $21,
+    allowed_project_ids = $22::text[],
+    model_sync = $23,
+    auto_disable_missing = $24,
     updated_at = now()
-WHERE tenant_id = $23 AND id = $24
+WHERE tenant_id = $25 AND id = $26
 RETURNING id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url
 `
 
 type UpdateModelGatewayProviderParams struct {
+	PluginKey          string
 	Name               string
 	Conversion         string
+	UpstreamProvider   string
 	UpstreamBaseUrl    string
 	UpstreamConfig     []byte
 	BaseApi            string
@@ -2006,8 +1992,10 @@ type UpdateModelGatewayProviderParams struct {
 
 func (q *Queries) UpdateModelGatewayProvider(ctx context.Context, arg UpdateModelGatewayProviderParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, updateModelGatewayProvider,
+		arg.PluginKey,
 		arg.Name,
 		arg.Conversion,
+		arg.UpstreamProvider,
 		arg.UpstreamBaseUrl,
 		arg.UpstreamConfig,
 		arg.BaseApi,

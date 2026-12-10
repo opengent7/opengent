@@ -484,29 +484,54 @@ func (s *ModelGatewayProviderPluginService) Update(ctx context.Context, id strin
 }
 
 func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id string) error {
-	return withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, _ string) error {
+	var removedProviders int
+	run := func(fn func(q *sqlc.Queries, tid, uid string) error) error {
+		if s.mg != nil {
+			return s.mg.change(ctx, fn)
+		}
+		return withGatewayAction(ctx, s.store, authz.ModelGatewayManage, fn)
+	}
+	if err := run(func(q *sqlc.Queries, tid, uid string) error {
 		row, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: id})
 		if err != nil {
 			return notFoundOr(err, "model gateway provider plugin")
 		}
-		cnt, err := q.CountProvidersUsingMagpiePlugin(ctx, sqlc.CountProvidersUsingMagpiePluginParams{
+		provs, err := q.ListProvidersUsingMagpiePlugin(ctx, sqlc.ListProvidersUsingMagpiePluginParams{
 			TenantID: tid, PluginID: id,
 		})
 		if err != nil {
 			return err
 		}
-		if cnt > 0 {
-			return errs.New(errs.CodeInvalidState, fmt.Sprintf("%d model gateway provider(s) still reference this plugin; remove them first", cnt)).
-				WithDetails(map[string]any{"reason": "plugin_in_use", "providers": cnt})
+		for _, prov := range provs {
+			if s.mg != nil {
+				if err := s.mg.deleteProviderTx(ctx, q, tid, uid, prov, false, nil); err != nil {
+					return err
+				}
+			} else {
+				if _, err := q.DeleteModelGatewayProvider(ctx, sqlc.DeleteModelGatewayProviderParams{TenantID: tid, ID: prov.ID}); err != nil {
+					return err
+				}
+			}
+			removedProviders++
 		}
 		if _, err := q.DeleteTenantProviderPlugin(ctx, sqlc.DeleteTenantProviderPluginParams{TenantID: tid, ID: id}); err != nil {
 			return err
 		}
+		params := map[string]any{"spec": row.Spec, "provider_id": row.ProviderID}
+		if removedProviders > 0 {
+			params["removed_providers"] = removedProviders
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "deleteModelGatewayProviderPlugin", ResourceType: "model_gateway_provider_plugin", ResourceID: id,
-			Params: map[string]any{"spec": row.Spec, "provider_id": row.ProviderID},
+			Params: params,
 		})
-	})
+	}); err != nil {
+		return err
+	}
+	if removedProviders > 0 && s.mg != nil {
+		s.mg.reconcileAutoGroupsBestEffort(ctx)
+	}
+	return nil
 }
 
 type StartProviderPluginOAuthInput struct {

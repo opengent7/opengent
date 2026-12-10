@@ -206,6 +206,8 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+cpaID, map[string]any{"inference_api_key": "sk-SECRET-admin-edit"}, bearer(w.adminA), hA),
 		http.StatusConflict, "OPERATION_IN_PROGRESS")
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+cpaID, map[string]any{"inference_base_url": "https://other-cpa.example.com"}, bearer(w.adminA), hA),
+		http.StatusConflict, "OPERATION_IN_PROGRESS")
 	expect(t, c.do(http.MethodGet, "/model-gateway/operations/"+opID, nil, bearer(w.adminA), hB), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodGet, "/model-gateway/operations/"+opID, nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 

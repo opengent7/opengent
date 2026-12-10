@@ -360,22 +360,6 @@ func (s *ModelGatewayService) prepareTransientProbe(
 			if reqUp != "" && reqUp != prov.UpstreamProvider {
 				return invalidArgument("upstream_provider", errors.New("cannot override upstream_provider while reusing saved credentials; provide a transient api_key"))
 			}
-			savedSet := savedProviderURLSet(prov)
-			if _, err := domain.ValidateSavedProbeOverridesWithGemini(
-				savedSet, *baseURL, *chatURL, *responsesURL, *anthropicURL, *geminiURL, *modelsURL,
-			); err != nil {
-				if !domain.IsCloudUpstreamProvider(prov.UpstreamProvider) {
-					return gatewayFieldErr(err)
-				}
-				for _, u := range []string{*baseURL, *chatURL, *responsesURL, *anthropicURL, *geminiURL, *modelsURL} {
-					if strings.TrimSpace(u) == "" {
-						continue
-					}
-					if !domain.IsAllowedSavedCloudProbeURL(prov.UpstreamProvider, u, savedSet) {
-						return gatewayFieldErr(err)
-					}
-				}
-			}
 		}
 		return nil
 	}); err != nil {
@@ -1259,7 +1243,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	return s.probeAfterSave(ctx, out)
 }
 
-// 被路由组引用时禁止改址或改外部范围，防同 ID 静默重定向至其他后端；插件不可用时仅允许删除。
+// 允许直接修改上游类型/外部插件、上游地址与隔离范围（含被路由组引用时）并保留已有账户与凭据，改址/换插件时自动联动关联路由组、清理旧 continuation 绑定并记审计（D-136、D-137）；插件不可用时仅允许删除。
 func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in GatewayProviderInput) (*GatewayProvider, error) {
 	if err := validKeys(in); err != nil {
 		return nil, err
@@ -1272,26 +1256,58 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			return err
 		}
 		var terminated int64
-		var accountsInvalidated int
 		if err := checkGatewayPlugin(ctx, q, tenantID, cur.PluginKey, s.failedPlugins); err != nil {
 			return err
 		}
-		// Serialized on the provider row lock with RotateInferenceKey so the key cannot change mid-rotation.
-		if in.InferenceAPIKey != nil {
+		nextPluginKey := cur.PluginKey
+		if pk := strings.TrimSpace(in.PluginKey); pk != "" && pk != cur.PluginKey {
+			nextKind, kerr := domain.GatewayPluginKind(pk)
+			if kerr != nil {
+				return gatewayFieldErr(kerr)
+			}
+			if nextKind != cur.ProviderKind {
+				return invalidArgument("plugin_key", errors.New("cannot switch between native and external connector kinds"))
+			}
+			if err := checkGatewayPlugin(ctx, q, tenantID, pk, s.failedPlugins); err != nil {
+				return err
+			}
+			nextPluginKey = pk
+		}
+		pluginKeyChanged := nextPluginKey != cur.PluginKey
+		// Serialized on the provider row lock with RotateInferenceKey so key, plugin, and backend URLs cannot change mid-rotation.
+		if in.InferenceAPIKey != nil || pluginKeyChanged ||
+			(in.InferenceBaseURL != nil && strings.TrimSpace(*in.InferenceBaseURL) != cur.InferenceBaseUrl) ||
+			(in.ManagementBaseURL != nil && strings.TrimSpace(*in.ManagementBaseURL) != cur.ManagementBaseUrl) {
 			if _, err := q.GetActiveModelGatewayOperation(ctx, sqlc.GetActiveModelGatewayOperationParams{TenantID: tenantID, ProviderID: id}); err == nil {
 				return errs.New(errs.CodeOperationPending, "a key rotation of this connection is in progress")
 			} else if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
 		}
-		if err := checkSingleUpstreamAccount(in.SingleUpstreamAccount, cur.ProviderKind, cur.PluginKey); err != nil {
+		nextSingleUpstream := in.SingleUpstreamAccount
+		if pluginKeyChanged && nextSingleUpstream == nil && cur.SingleUpstreamAccount && !domain.SingleUpstreamAccountPlugin(nextPluginKey) {
+			f := false
+			nextSingleUpstream = &f
+		}
+		if err := checkSingleUpstreamAccount(nextSingleUpstream, cur.ProviderKind, nextPluginKey); err != nil {
 			return err
 		}
 		removeManagement := in.ManagementBaseURL != nil && *in.ManagementBaseURL == "" && in.ManagementAPIKey == nil
 		curCloudCfg, _ := domain.ParseUpstreamCloudConfig(cur.UpstreamConfig)
+		nextUpstreamProvider := cur.UpstreamProvider
+		if up := strings.TrimSpace(in.UpstreamProvider); up != "" && up != cur.UpstreamProvider {
+			if cur.ProviderKind != domain.GatewayKindNative {
+				return invalidArgument("upstream_provider", errors.New("only opengent native providers support upstream_provider"))
+			}
+			nextUpstreamProvider = up
+		}
+		nextCloudCfg := curCloudCfg
+		if nextUpstreamProvider != cur.UpstreamProvider && in.UpstreamConfig == nil {
+			nextCloudCfg = domain.UpstreamCloudConfig{}
+		}
 		spec := domain.GatewayProviderSpec{
-			PluginKey: cur.PluginKey, Name: cur.Name, Conversion: cur.Conversion, UpstreamProvider: cur.UpstreamProvider, UpstreamBaseURL: cur.UpstreamBaseUrl,
-			UpstreamConfig: curCloudCfg,
+			PluginKey: nextPluginKey, Name: cur.Name, Conversion: cur.Conversion, UpstreamProvider: nextUpstreamProvider, UpstreamBaseURL: cur.UpstreamBaseUrl,
+			UpstreamConfig: nextCloudCfg,
 			BaseAPI:        cur.BaseApi, ChatBaseURL: cur.ChatBaseUrl, ResponsesBaseURL: cur.ResponsesBaseUrl,
 			AnthropicBaseURL: cur.AnthropicBaseUrl, GeminiBaseURL: cur.GeminiBaseUrl, ModelsURL: cur.ModelsUrl, AuthHeader: cur.AuthHeader,
 			BackendVersion: cur.BackendVersion, ExternalScopeRef: cur.ExternalScopeRef, InferenceBaseURL: cur.InferenceBaseUrl,
@@ -1344,52 +1360,46 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			fetchModels = *in.FetchModels
 		}
 		curOptions := providerManagementOptions(cur)
-		options := in.managementOptions(curOptions)
+		baseOptions := curOptions
+		if pluginKeyChanged {
+			if domain.ValidateConnectionManagementOptions(cur.ProviderKind, spec.PluginKey, baseOptions) != nil {
+				baseOptions = domain.DefaultConnectionManagementOptions()
+			}
+		}
+		options := in.managementOptions(baseOptions)
 		if options != curOptions {
-			if err := domain.ValidateConnectionManagementOptions(cur.ProviderKind, cur.PluginKey, options); err != nil {
+			if err := domain.ValidateConnectionManagementOptions(cur.ProviderKind, spec.PluginKey, options); err != nil {
 				return gatewayFieldErr(err)
 			}
 		}
 		mscope := cur.ManagementScope
 		assign(&mscope, in.ManagementScope)
+		if pluginKeyChanged && in.ManagementScope == nil && mscope != domain.GatewayManagementScopeNone {
+			if s.validateManagementScope(mscope, cur.ProviderKind, spec.PluginKey, spec.HasManagementKey, spec.ExternalScopeRef) != nil {
+				mscope = domain.GatewayManagementScopeNone
+			}
+		}
 		if mscope != cur.ManagementScope || mscope != domain.GatewayManagementScopeNone {
-			if err := s.validateManagementScope(mscope, cur.ProviderKind, cur.PluginKey, spec.HasManagementKey, spec.ExternalScopeRef); err != nil {
+			if err := s.validateManagementScope(mscope, cur.ProviderKind, spec.PluginKey, spec.HasManagementKey, spec.ExternalScopeRef); err != nil {
 				return err
 			}
 		}
 		dedicated := mscope == domain.GatewayManagementScopeDedicated
-		attest := dedicated && (cur.ManagementScope != mscope || spec.InferenceBaseURL != cur.InferenceBaseUrl ||
+		attest := dedicated && (cur.ManagementScope != mscope || pluginKeyChanged || spec.InferenceBaseURL != cur.InferenceBaseUrl ||
 			spec.ManagementBaseURL != cur.ManagementBaseUrl || in.DedicatedAttestation != nil)
 		clearAttest := !dedicated && cur.DedicatedAttestedAt.Valid
 		if attest {
 			if err := s.dedicatedPrecheck(deref(in.DedicatedAttestation), spec.Name, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
 				return err
 			}
-			if err := s.dedicatedAllowed(ctx, q, tenantID, cur.PluginKey, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
+			if err := s.dedicatedAllowed(ctx, q, tenantID, spec.PluginKey, spec.InferenceBaseURL, spec.ManagementBaseURL); err != nil {
 				return err
 			}
 		}
-		reprobe = mscope != domain.GatewayManagementScopeNone && (mscope != cur.ManagementScope || in.ManagementAPIKey != nil ||
+		reprobe = mscope != domain.GatewayManagementScopeNone && (mscope != cur.ManagementScope || pluginKeyChanged || in.ManagementAPIKey != nil ||
 			spec.ManagementBaseURL != cur.ManagementBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef || attest)
 		clearProbe := mscope == domain.GatewayManagementScopeNone && (cur.ManagementScope != mscope || cur.ManagementResult != "")
-		if cur.PluginKey != domain.GatewayPluginOpenGent && spec.ManagementBaseURL != cur.ManagementBaseUrl && spec.ManagementBaseURL != "" &&
-			cur.ManagementSecretID.Valid && in.ManagementAPIKey == nil && !removeManagement {
-			return errs.New(errs.CodeConflict, "changing management_base_url requires providing a new management_api_key").
-				WithDetails(map[string]any{"field": "management_api_key"})
-		}
-		if providerBackendChanged(cur, spec) {
-			inUse, err := q.ModelGatewayProviderInUse(ctx, sqlc.ModelGatewayProviderInUseParams{TenantID: tenantID, ProviderID: id})
-			if err != nil {
-				return err
-			}
-			if inUse {
-				return errs.New(errs.CodeConflict, "the provider is used by a route group; create a new provider to point to another backend").
-					WithDetails(map[string]any{"field": "inference_base_url"})
-			}
-			if cur.PluginKey != domain.GatewayPluginOpenGent && spec.InferenceBaseURL != cur.InferenceBaseUrl && in.InferenceAPIKey == nil {
-				return errs.New(errs.CodeConflict, "changing inference_base_url requires providing a new inference_api_key").
-					WithDetails(map[string]any{"field": "inference_api_key"})
-			}
+		if pluginKeyChanged || providerBackendChanged(cur, spec) {
 			// 旧后端的 continuation 绑定不可随连接迁移到新后端，显式终止使其返回 CONTINUATION_EXPIRED。
 			ended, err := q.DeleteModelContinuationBindingsForProvider(ctx, sqlc.DeleteModelContinuationBindingsForProviderParams{
 				TenantID: tenantID, ProviderID: id,
@@ -1398,14 +1408,6 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 				return err
 			}
 			terminated = ended
-			// 自有供应商改指向另一后端时同事务删除旧账户与密钥，防止旧凭据发往新目标。
-			if cur.PluginKey == domain.GatewayPluginOpenGent {
-				invalidated, err := s.invalidateProviderAccountsTx(ctx, q, tenantID, id)
-				if err != nil {
-					return err
-				}
-				accountsInvalidated = invalidated
-			}
 		}
 		allowed := cur.AllowedProjectIds
 		if in.AllowedProjectIDs != nil {
@@ -1437,6 +1439,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			changed["notify_email"] = syncOpts.NotifyEmail
 		}
 		for k, v := range map[string][2]string{
+			"plugin_key": {cur.PluginKey, spec.PluginKey}, "upstream_provider": {cur.UpstreamProvider, spec.UpstreamProvider},
 			"name": {cur.Name, spec.Name}, "conversion": {cur.Conversion, spec.Conversion},
 			"upstream_host":      {auditURLHost(cur.UpstreamBaseUrl), auditURLHost(spec.UpstreamBaseURL)},
 			"base_api":           {cur.BaseApi, spec.BaseAPI},
@@ -1472,9 +1475,6 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		if terminated > 0 {
 			changed["continuations_terminated"] = terminated
 		}
-		if accountsInvalidated > 0 {
-			changed["accounts_invalidated"] = accountsInvalidated
-		}
 		inferenceSecret, managementSecret := cur.InferenceSecretID, cur.ManagementSecretID
 		var orphan string
 		if in.InferenceAPIKey != nil {
@@ -1499,7 +1499,8 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			orphan, managementSecret, changed["management_key_removed"] = managementSecret.String, pgtype.Text{}, true
 		}
 		p, err := q.UpdateModelGatewayProvider(ctx, sqlc.UpdateModelGatewayProviderParams{
-			TenantID: tenantID, ID: id, Name: spec.Name, Conversion: spec.Conversion, UpstreamBaseUrl: spec.UpstreamBaseURL,
+			TenantID: tenantID, ID: id, PluginKey: spec.PluginKey, Name: spec.Name, Conversion: spec.Conversion,
+			UpstreamProvider: spec.UpstreamProvider, UpstreamBaseUrl: spec.UpstreamBaseURL,
 			UpstreamConfig: spec.UpstreamConfig.JSON(),
 			BaseApi:        spec.BaseAPI, ChatBaseUrl: spec.ChatBaseURL, ResponsesBaseUrl: spec.ResponsesBaseURL,
 			AnthropicBaseUrl: spec.AnthropicBaseURL, GeminiBaseUrl: spec.GeminiBaseURL, ModelsUrl: spec.ModelsURL, AuthHeader: spec.AuthHeader,
@@ -1523,11 +1524,18 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			effortRounding: in.EffortRounding,
 			priceRate:      in.PriceRate, countFree: in.CountFree,
 			optsChanged: options != curOptions, curOpts: curOptions, nextOpts: options,
-			singleUpstreamAccount: in.SingleUpstreamAccount,
+			singleUpstreamAccount: nextSingleUpstream,
 			setScope:              reprobe || clearProbe, mscope: mscope, probeResult: probeResult,
 			setAttest: attest, clearAttest: clearAttest,
 		}, changed); err != nil {
 			return err
+		}
+		cascaded, err := cascadeProviderUpdateTx(ctx, q, s.clock, s.audit, tenantID, userID, cur, p)
+		if err != nil {
+			return err
+		}
+		if len(cascaded) > 0 {
+			changed["cascaded_route_groups"] = detachedRouteGroupsAuditParam(cascaded)
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: changed,
@@ -1616,50 +1624,6 @@ func providerBackendChanged(cur sqlc.ModelGatewayProvider, spec domain.GatewayPr
 	return false
 }
 
-func (s *ModelGatewayService) invalidateProviderAccountsTx(ctx context.Context, q *sqlc.Queries, tenantID, providerID string) (int, error) {
-	secretIDs, err := q.ListModelGatewayAccountSecretIDs(ctx, sqlc.ListModelGatewayAccountSecretIDsParams{
-		TenantID: tenantID, ProviderID: providerID,
-	})
-	if err != nil {
-		return 0, err
-	}
-	deleted := 0
-	var afterCreated pgtype.Timestamptz
-	var afterID pgtype.Text
-	for {
-		rows, err := q.ListModelGatewayAccounts(ctx, sqlc.ListModelGatewayAccountsParams{
-			TenantID:       tenantID,
-			ProviderID:     providerID,
-			AfterCreatedAt: afterCreated,
-			AfterID:        afterID,
-			PageLimit:      200,
-		})
-		if err != nil {
-			return 0, err
-		}
-		if len(rows) == 0 {
-			break
-		}
-		for _, r := range rows {
-			if _, err := q.DeleteModelGatewayAccount(ctx, sqlc.DeleteModelGatewayAccountParams{
-				TenantID: tenantID, ProviderID: providerID, ID: r.ModelGatewayAccount.ID,
-			}); err != nil {
-				return 0, err
-			}
-			deleted++
-		}
-		if len(rows) < 200 {
-			break
-		}
-		last := rows[len(rows)-1].ModelGatewayAccount
-		afterCreated, afterID = last.CreatedAt, text(last.ID)
-	}
-	if err := s.deleteGatewaySecrets(ctx, q, tenantID, secretIDs...); err != nil {
-		return 0, err
-	}
-	return deleted, nil
-}
-
 func (s *ModelGatewayService) dedicatedPrecheck(attestation, name, inferenceURL, managementURL string) error {
 	if !domain.ValidDedicatedAttestation(attestation, name) {
 		return invalidArgument("dedicated_attestation", errors.New("type the connection's name to confirm that the backend serves this tenant only"))
@@ -1716,46 +1680,65 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, del
 		if err != nil {
 			return err
 		}
-		detached, err := detachFromRouteGroupsTx(
-			ctx, q, s.clock, s.audit, tenantID, userID, "provider_deleted",
-			func(m domain.RouteMember) bool { return m.ProviderID == id },
-			func(dm *domain.DecisionModelConfig) bool { return dm != nil && dm.ProviderID == id },
-		)
-		if err != nil {
-			return err
-		}
-		if _, err := q.DeleteModelContinuationBindingsForProvider(ctx, sqlc.DeleteModelContinuationBindingsForProviderParams{
-			TenantID: tenantID, ProviderID: id,
-		}); err != nil {
-			return err
-		}
-		secrets, err := q.ListModelGatewayAccountSecretIDs(ctx, sqlc.ListModelGatewayAccountSecretIDsParams{TenantID: tenantID, ProviderID: id})
-		if err != nil {
-			return err
-		}
-		secrets = append(secrets, cur.InferenceSecretID.String, cur.ManagementSecretID.String)
-		if _, err := q.DeleteModelGatewayProvider(ctx, sqlc.DeleteModelGatewayProviderParams{TenantID: tenantID, ID: id}); err != nil {
-			return err
-		}
-		if err := s.deleteGatewaySecrets(ctx, q, tenantID, secrets...); err != nil {
-			return err
-		}
-		params := map[string]any{"plugin_key": cur.PluginKey, "name": cur.Name, "delete_managed_keys": deleteManagedKeys}
-		if len(detached) > 0 {
-			params["detached_route_groups"] = detachedRouteGroupsAuditParam(detached)
-		}
-		if out != nil {
-			params["managed_keys_deleted"], params["managed_keys_failed"] = out.ManagedKeys.Deleted, out.ManagedKeys.Failed
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "deleteModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: params,
-		})
+		return s.deleteProviderTx(ctx, q, tenantID, userID, cur, deleteManagedKeys, out)
 	})
 	if err != nil {
 		return nil, err
 	}
 	s.reconcileAutoGroupsBestEffort(ctx)
 	return out, nil
+}
+
+func (s *ModelGatewayService) deleteProviderTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID, userID string,
+	cur sqlc.ModelGatewayProvider,
+	deleteManagedKeys bool,
+	managedOut *ProviderDeletion,
+) error {
+	id := cur.ID
+	detached, err := detachFromRouteGroupsTx(
+		ctx, q, s.clock, s.audit, tenantID, userID, "provider_deleted",
+		func(m domain.RouteMember) bool { return m.ProviderID == id },
+		func(dm *domain.DecisionModelConfig) bool { return dm != nil && dm.ProviderID == id },
+	)
+	if err != nil {
+		return err
+	}
+	policiesCleaned, err := cleanupPoliciesForDeletedProviderTx(ctx, q, s.audit, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if _, err := q.DeleteModelContinuationBindingsForProvider(ctx, sqlc.DeleteModelContinuationBindingsForProviderParams{
+		TenantID: tenantID, ProviderID: id,
+	}); err != nil {
+		return err
+	}
+	secrets, err := q.ListModelGatewayAccountSecretIDs(ctx, sqlc.ListModelGatewayAccountSecretIDsParams{TenantID: tenantID, ProviderID: id})
+	if err != nil {
+		return err
+	}
+	secrets = append(secrets, cur.InferenceSecretID.String, cur.ManagementSecretID.String)
+	if _, err := q.DeleteModelGatewayProvider(ctx, sqlc.DeleteModelGatewayProviderParams{TenantID: tenantID, ID: id}); err != nil {
+		return err
+	}
+	if err := s.deleteGatewaySecrets(ctx, q, tenantID, secrets...); err != nil {
+		return err
+	}
+	params := map[string]any{"plugin_key": cur.PluginKey, "name": cur.Name, "delete_managed_keys": deleteManagedKeys}
+	if len(detached) > 0 {
+		params["detached_route_groups"] = detachedRouteGroupsAuditParam(detached)
+	}
+	if policiesCleaned > 0 {
+		params["policies_cleaned"] = policiesCleaned
+	}
+	if managedOut != nil {
+		params["managed_keys_deleted"], params["managed_keys_failed"] = managedOut.ManagedKeys.Deleted, managedOut.ManagedKeys.Failed
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		Action: "deleteModelGatewayProvider", ResourceType: "model_gateway_provider", ResourceID: id, Params: params,
+	})
 }
 
 // 在删连接前经 Gateway 尽力清理托管 Key；清理结果单独记审计，即使后续删连接失败也能留痕。
@@ -1992,7 +1975,11 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		out = newGatewayAccount(a, last4)
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	s.reconcileAutoGroupsBestEffort(ctx)
+	return out, nil
 }
 
 func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id string, in GatewayAccountInput) (*GatewayAccount, error) {
@@ -2053,11 +2040,15 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 		out, err = loadGatewayAccount(ctx, q, tenantID, providerID, id)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	s.reconcileAutoGroupsBestEffort(ctx)
+	return out, nil
 }
 
 func (s *ModelGatewayService) DeleteAccount(ctx context.Context, providerID, id string) error {
-	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	if err := s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadGatewayAccount(ctx, q, tenantID, providerID, id)
 		if err != nil {
 			return err
@@ -2072,17 +2063,22 @@ func (s *ModelGatewayService) DeleteAccount(ctx context.Context, providerID, id 
 			Action: "deleteModelGatewayAccount", ResourceType: "model_gateway_account", ResourceID: id,
 			Params: map[string]any{"provider_id": providerID, "account_label": cur.AccountLabel},
 		})
-	})
+	}); err != nil {
+		return err
+	}
+	s.reconcileAutoGroupsBestEffort(ctx)
+	return nil
 }
 
 type CatalogEntryInput struct {
-	BackendModel, BackendRouteRef string
-	ModelSlug, DisplayName        *string
-	Protocols                     *[]string
-	ContextTokens                 *int64
-	Enabled                       *bool
-	Price                         *domain.ModelPrice
-	ClearPrice                    bool
+	BackendModel, BackendRouteRef       string
+	NewBackendModel, NewBackendRouteRef *string
+	ModelSlug, DisplayName              *string
+	Protocols                           *[]string
+	ContextTokens                       *int64
+	Enabled                             *bool
+	Price                               *domain.ModelPrice
+	ClearPrice                          bool
 }
 
 func catalogPrice(price *domain.ModelPrice) (*domain.ModelPrice, []byte, error) {
@@ -2218,7 +2214,7 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 		return CatalogEntryView{}, err
 	}
 	var out sqlc.ModelCatalogEntry
-	err = s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err = s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
 		if err != nil {
 			return err
@@ -2231,6 +2227,8 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 			BackendModel: cur.BackendModel, BackendRouteRef: cur.BackendRouteRef, ModelSlug: cur.ModelSlug,
 			DisplayName: cur.DisplayName, Protocols: cur.Protocols, ContextTokens: int64(cur.ContextTokens.Int32),
 		}
+		assign(&spec.BackendModel, in.NewBackendModel)
+		assign(&spec.BackendRouteRef, in.NewBackendRouteRef)
 		assign(&spec.ModelSlug, in.ModelSlug)
 		assign(&spec.DisplayName, in.DisplayName)
 		changed := map[string]any{}
@@ -2246,6 +2244,12 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 		enabled := cur.Enabled
 		if in.Enabled != nil {
 			enabled = *in.Enabled
+		}
+		if spec.BackendModel != cur.BackendModel {
+			changed["backend_model"] = spec.BackendModel
+		}
+		if spec.BackendRouteRef != cur.BackendRouteRef {
+			changed["backend_route_ref"] = spec.BackendRouteRef
 		}
 		if spec.ModelSlug != cur.ModelSlug {
 			changed["model_slug"] = spec.ModelSlug
@@ -2282,12 +2286,21 @@ func (s *ModelGatewayService) UpdateCatalogEntry(ctx context.Context, providerID
 			priceSource = domain.PriceSourceManual
 		}
 		out, err = q.UpdateModelCatalogEntry(ctx, sqlc.UpdateModelCatalogEntryParams{
-			TenantID: tenantID, ProviderID: providerID, ID: id, ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName,
+			TenantID: tenantID, ProviderID: providerID, ID: id,
+			BackendModel: spec.BackendModel, BackendRouteRef: spec.BackendRouteRef,
+			ModelSlug: spec.ModelSlug, DisplayName: spec.DisplayName,
 			Protocols: spec.Protocols, ContextTokens: contextTokens(spec.ContextTokens), Enabled: enabled,
 			PriceSnapshot: snapshot, PriceSource: priceSource,
 		})
 		if err != nil {
+			return conflictOr(err, "this backend model is already in the catalog", "backend_model")
+		}
+		cascaded, err := cascadeCatalogEntryUpdateTx(ctx, q, s.clock, s.audit, tenantID, userID, p, cur, out)
+		if err != nil {
 			return err
+		}
+		if len(cascaded) > 0 {
+			changed["cascaded_route_groups"] = detachedRouteGroupsAuditParam(cascaded)
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: id, Params: changed,

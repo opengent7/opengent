@@ -255,11 +255,23 @@ export function useProviderAccounts({
           void queryClient.invalidateQueries({
             queryKey: modelGatewayKeys.accounts(tenant, initial.id),
           });
+          void queryClient.invalidateQueries({
+            queryKey: modelGatewayKeys.routeGroups(tenant),
+          });
+          void queryClient.invalidateQueries({
+            queryKey: modelGatewayKeys.globalHealth(tenant),
+          });
         },
       });
       return keys.length;
     },
-    invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
+    invalidate: initial
+      ? [
+          modelGatewayKeys.accounts(tenant, initial.id),
+          modelGatewayKeys.routeGroups(tenant),
+          modelGatewayKeys.globalHealth(tenant),
+        ]
+      : [],
     success: (count) =>
       count && count > 1
         ? t("modelGateway:providerEditor.bulkKeysAdded", { count })
@@ -283,7 +295,13 @@ export function useProviderAccounts({
         path: { provider: initial!.id, account: acc.id },
         body: { status: acc.status === "active" ? "disabled" : "active" },
       }),
-    invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
+    invalidate: initial
+      ? [
+          modelGatewayKeys.accounts(tenant, initial.id),
+          modelGatewayKeys.routeGroups(tenant),
+          modelGatewayKeys.globalHealth(tenant),
+        ]
+      : [],
     error: (err) => gatewayErrorMessage(err, "accountSave"),
   });
 
@@ -293,7 +311,13 @@ export function useProviderAccounts({
         path: { provider: initial!.id, account: accountId },
         body: { api_key: apiKey },
       }),
-    invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
+    invalidate: initial
+      ? [
+          modelGatewayKeys.accounts(tenant, initial.id),
+          modelGatewayKeys.routeGroups(tenant),
+          modelGatewayKeys.globalHealth(tenant),
+        ]
+      : [],
     success: t("modelGateway:accounts.updated"),
     error: (err) => gatewayErrorMessage(err, "accountSave"),
     onSuccess: () => {
@@ -352,7 +376,13 @@ export function useProviderAccounts({
   const deleteAccountMutation = useApiMutation({
     mutationFn: (accountId: string) =>
       api.modelGateway.deleteAccount({ path: { provider: initial!.id, account: accountId } }),
-    invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
+    invalidate: initial
+      ? [
+          modelGatewayKeys.accounts(tenant, initial.id),
+          modelGatewayKeys.routeGroups(tenant),
+          modelGatewayKeys.globalHealth(tenant),
+        ]
+      : [],
     success: t("modelGateway:accounts.deleted"),
     error: (err) => gatewayErrorMessage(err, "accountSave"),
   });

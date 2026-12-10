@@ -257,7 +257,8 @@ export function ExternalConnectorEditor({
     selectedPlugin?.unavailable_reason === "digest_mismatch";
   const pluginDisabledOnTenant =
     selectedPlugin !== undefined && selectedPlugin.status === "disabled";
-  const pluginBlocked = !editing && (pluginDenied || pluginDisabledOnTenant);
+  const pluginChanged = editing && pluginKey !== initial?.plugin_key;
+  const pluginBlocked = (!editing || pluginChanged) && (pluginDenied || pluginDisabledOnTenant);
 
   const enablePluginMutation = useApiMutation({
     mutationFn: (pluginId: string) =>
@@ -301,6 +302,7 @@ export function ExternalConnectorEditor({
         return api.modelGateway.updateProvider({
           path: { provider: initial.id },
           body: {
+            plugin_key: v.plugin_key !== initial.plugin_key ? v.plugin_key : undefined,
             name: v.name,
             conversion: v.conversion !== initial.conversion ? v.conversion : undefined,
             status: v.status,
@@ -373,6 +375,10 @@ export function ExternalConnectorEditor({
     },
     invalidate: [
       modelGatewayKeys.providers(tenant),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
+      modelGatewayKeys.globalHealth(tenant),
       ...(initial ? [modelGatewayKeys.provider(tenant, initial.id)] : []),
     ],
     success: initial ? t("modelGateway:providers.updated") : t("modelGateway:providers.created"),
@@ -474,7 +480,6 @@ export function ExternalConnectorEditor({
                     <OptionSelect
                       label={t("modelGateway:providers.fields.plugin")}
                       value={field.value}
-                      disabled={editing}
                       options={EXTERNAL_PLUGIN_KEYS.map((k) => {
                         const info = pluginByKey.get(k);
                         const denied =
@@ -495,6 +500,9 @@ export function ExternalConnectorEditor({
                       onChange={(k) => {
                         const nextKey = k as ExternalPluginKey;
                         field.onChange(nextKey);
+                        if (!SINGLE_ACCOUNT_PLUGINS.includes(nextKey)) {
+                          form.setValue("single_upstream_account", false);
+                        }
                         const nextCompat = connectorCompat(nextKey);
                         if (!nextCompat?.selfTier && !nextCompat?.dedicatedTier) {
                           form.setValue("management_base_url", "");
@@ -514,7 +522,7 @@ export function ExternalConnectorEditor({
                 />
               </Field>
 
-              {!editing && pluginDenied ? (
+              {(!editing || pluginChanged) && pluginDenied ? (
                 <Alert variant="destructive" data-testid="external-plugin-denied">
                   <TriangleAlertIcon />
                   <AlertTitle>{t("modelGateway:providerEditor.pluginDeniedTitle")}</AlertTitle>
@@ -522,7 +530,7 @@ export function ExternalConnectorEditor({
                     {t("modelGateway:providerEditor.pluginDeniedDescription")}
                   </AlertDescription>
                 </Alert>
-              ) : !editing && pluginDisabledOnTenant && selectedPlugin ? (
+              ) : (!editing || pluginChanged) && pluginDisabledOnTenant && selectedPlugin ? (
                 <Alert data-testid="external-plugin-disabled">
                   <TriangleAlertIcon className="text-warning-foreground" />
                   <AlertTitle>{t("modelGateway:providerEditor.pluginDisabledTitle")}</AlertTitle>

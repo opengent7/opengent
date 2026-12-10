@@ -14,7 +14,8 @@ RETURNING *;
 
 -- name: UpdateModelProvider :one
 UPDATE model_providers
-SET name = coalesce(sqlc.narg('name'), name),
+SET type = coalesce(sqlc.narg('type'), type),
+    name = coalesce(sqlc.narg('name'), name),
     base_url = coalesce(sqlc.narg('base_url'), base_url),
     secret_id = coalesce(sqlc.narg('secret_id'), secret_id),
     allowed_project_ids = coalesce(sqlc.narg('allowed_project_ids')::text[], allowed_project_ids),

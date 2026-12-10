@@ -71,13 +71,21 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
         path: { provider: provider.id, account: account.id },
         body: { status: active ? "active" : "disabled" },
       }),
-    invalidate: [modelGatewayKeys.accounts(tenant, provider.id)],
+    invalidate: [
+      modelGatewayKeys.accounts(tenant, provider.id),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
     success: t("modelGateway:accounts.updated"),
   });
   const remove = useApiMutation({
     mutationFn: (a: GatewayAccount) =>
       api.modelGateway.deleteAccount({ path: { provider: provider.id, account: a.id } }),
-    invalidate: [modelGatewayKeys.accounts(tenant, provider.id)],
+    invalidate: [
+      modelGatewayKeys.accounts(tenant, provider.id),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
     success: t("modelGateway:accounts.deleted"),
   });
   const columns: ColumnDef<GatewayAccount>[] = [

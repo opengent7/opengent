@@ -796,4 +796,60 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     await user.click(screen.getByRole("button", { name: "放弃修改" }));
     expect(await screen.findByText("新增外部网关连接")).toBeInTheDocument();
   });
+
+  it("allows editing Base URL, probing the new URL with saved credentials, and saving directly", async () => {
+    const user = userEvent.setup();
+    const update = vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue({
+      ...CREATED_PROVIDER,
+      chat_base_url: "https://new-relay.example.com/v2",
+    });
+    const { detect, onSaved, onClose } = setup(CREATED_PROVIDER);
+
+    const urlInput = await screen.findByLabelText("Base URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://new-relay.example.com/v2");
+
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
+    expect(detect.mock.calls[0]![0].body).toEqual(
+      expect.objectContaining({
+        provider_id: CREATED_PROVIDER.id,
+        chat_base_url: "https://new-relay.example.com/v2",
+        api_key: undefined,
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0]).toEqual({
+      path: { provider: CREATED_PROVIDER.id },
+      body: expect.objectContaining({
+        chat_base_url: "https://new-relay.example.com/v2",
+      }),
+    });
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows editing upstream_provider on an existing native provider", async () => {
+    const user = userEvent.setup();
+    const update = vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue({
+      ...CREATED_PROVIDER,
+      upstream_provider: "openai",
+    });
+    setup(CREATED_PROVIDER);
+
+    const upstreamSelect = await screen.findByRole("combobox", { name: "上游供应商" });
+    await user.click(upstreamSelect);
+    await user.click(await screen.findByRole("option", { name: "OpenAI" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0]).toEqual({
+      path: { provider: CREATED_PROVIDER.id },
+      body: expect.objectContaining({
+        upstream_provider: "openai",
+      }),
+    });
+  });
 });
