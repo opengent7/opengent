@@ -47,6 +47,7 @@ const (
 
 	MCPProxyErrorDenied              = "denied"
 	MCPProxyErrorForbiddenAddress    = "forbidden_address"
+	MCPProxyErrorForbiddenTool       = "forbidden_tool"
 	MCPProxyErrorBadRequest          = "bad_request"
 	MCPProxyErrorAuth                = "auth"
 	MCPProxyErrorRateLimited         = "rate_limited"
@@ -161,8 +162,9 @@ func (r *MCPRemote) IsGatewayProxied() bool {
 }
 
 type MCPConfig struct {
-	Stdio  *MCPStdio  `json:"stdio,omitempty"`
-	Remote *MCPRemote `json:"remote,omitempty"`
+	Stdio         *MCPStdio  `json:"stdio,omitempty"`
+	Remote        *MCPRemote `json:"remote,omitempty"`
+	DisabledTools []string   `json:"disabled_tools,omitempty"`
 }
 
 const mcpGatewayConfigSentinel = "gateway_v1"
@@ -175,10 +177,12 @@ func (c MCPConfig) MarshalJSON() ([]byte, error) {
 			Stdio         *MCPStdio  `json:"stdio,omitempty"`
 			Remote        string     `json:"remote"`
 			RemoteGateway *MCPRemote `json:"remote_gateway"`
+			DisabledTools []string   `json:"disabled_tools,omitempty"`
 		}{
 			Stdio:         c.Stdio,
 			Remote:        mcpGatewayConfigSentinel,
 			RemoteGateway: c.Remote,
+			DisabledTools: c.DisabledTools,
 		})
 	}
 	type plain MCPConfig
@@ -190,11 +194,12 @@ func (c *MCPConfig) UnmarshalJSON(data []byte) error {
 		Stdio         *MCPStdio       `json:"stdio,omitempty"`
 		Remote        json.RawMessage `json:"remote,omitempty"`
 		RemoteGateway *MCPRemote      `json:"remote_gateway,omitempty"`
+		DisabledTools []string        `json:"disabled_tools,omitempty"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	out := MCPConfig{Stdio: raw.Stdio}
+	out := MCPConfig{Stdio: raw.Stdio, DisabledTools: raw.DisabledTools}
 	if raw.RemoteGateway != nil {
 		if len(raw.Remote) > 0 && string(raw.Remote) != "null" {
 			var sentinel string
@@ -379,7 +384,39 @@ func (c MCPConfig) Validate(kind string) error {
 			return err
 		}
 	}
+	if _, err := NormalizeMCPDisabledTools(c.DisabledTools); err != nil {
+		return err
+	}
 	return nil
+}
+
+const (
+	MaxMCPDisabledTools       = 256
+	MaxMCPDisabledToolNameLen = 128
+)
+
+// NormalizeMCPDisabledTools validates, trims, deduplicates, and sorts disabled MCP tool names.
+func NormalizeMCPDisabledTools(tools []string) ([]string, error) {
+	if len(tools) == 0 {
+		return nil, nil
+	}
+	if len(tools) > MaxMCPDisabledTools {
+		return nil, mcpErr("disabled_tools", fmt.Sprintf("at most %d tools allowed", MaxMCPDisabledTools))
+	}
+	seen := make(map[string]struct{}, len(tools))
+	out := make([]string, 0, len(tools))
+	for _, raw := range tools {
+		name := strings.TrimSpace(raw)
+		if name == "" || len(name) > MaxMCPDisabledToolNameLen || controlCharPattern.MatchString(name) {
+			return nil, mcpErr("disabled_tools", "tool name must be 1-128 printable characters")
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	return out, nil
 }
 
 func validValues(field string, vals []MCPValue, validName func(string) bool) error {

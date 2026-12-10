@@ -99,30 +99,30 @@ func (p *CredentialProxy) serveBuiltinWebSearchMCP(w http.ResponseWriter, r *htt
 	case "ping":
 		writeJSONRPCResult(cw, rpc.ID, map[string]any{})
 	case "tools/list":
-		writeJSONRPCResult(cw, rpc.ID, map[string]any{
-			"tools": []map[string]any{
-				{
-					"name":        "web_search",
-					"description": "Search the public web via the tenant-configured search backend (" + up.BuiltinWebSearch.Provider + ").",
-					"inputSchema": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"query": map[string]any{
-								"type":        "string",
-								"description": "Search query string",
-							},
-							"max_results": map[string]any{
-								"type":        "integer",
-								"description": "Optional max number of results (1-20)",
-								"minimum":     1,
-								"maximum":     20,
-							},
+		tools := []map[string]any{}
+		if !isMCPToolDisabled(up.DisabledTools, "web_search") {
+			tools = append(tools, map[string]any{
+				"name":        "web_search",
+				"description": "Search the public web via the tenant-configured search backend (" + up.BuiltinWebSearch.Provider + ").",
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"query": map[string]any{
+							"type":        "string",
+							"description": "Search query string",
 						},
-						"required": []string{"query"},
+						"max_results": map[string]any{
+							"type":        "integer",
+							"description": "Optional max number of results (1-20)",
+							"minimum":     1,
+							"maximum":     20,
+						},
 					},
+					"required": []string{"query"},
 				},
-			},
-		})
+			})
+		}
+		writeJSONRPCResult(cw, rpc.ID, map[string]any{"tools": tools})
 	case "tools/call":
 		var callParams struct {
 			Name      string `json:"name"`
@@ -134,6 +134,11 @@ func (p *CredentialProxy) serveBuiltinWebSearchMCP(w http.ResponseWriter, r *htt
 		if err := json.Unmarshal(rpc.Params, &callParams); err != nil || callParams.Name != "web_search" {
 			outcome, errClass = domain.MCPProxyStatusFailed, domain.MCPProxyErrorBadRequest
 			writeJSONRPCError(cw, rpc.ID, -32602, "unknown tool or invalid parameters")
+			return
+		}
+		if isMCPToolDisabled(up.DisabledTools, callParams.Name) {
+			outcome, errClass = domain.MCPProxyStatusDenied, domain.MCPProxyErrorForbiddenTool
+			writeJSONRPCError(cw, rpc.ID, -32601, mcpDisabledToolRPCReason)
 			return
 		}
 		q := strings.TrimSpace(callParams.Arguments.Query)
@@ -207,7 +212,14 @@ func (p *CredentialProxy) probeBuiltinWebSearch(ctx context.Context, up MCPUpstr
 	if err != nil {
 		return done(class, statusCode)
 	}
-	return done("", statusCode)
+	res := done("", statusCode)
+	res.Tools = []MCPToolSummary{
+		{
+			Name:        "web_search",
+			Description: "Search the public web via the tenant-configured search backend (" + up.BuiltinWebSearch.Provider + ").",
+		},
+	}
+	return res
 }
 
 func (p *CredentialProxy) executeWebSearch(ctx context.Context, ws *MCPBuiltinWebSearchUpstream, query string, maxResults int) ([]webSearchItem, int, string, error) {

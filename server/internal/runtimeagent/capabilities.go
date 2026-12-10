@@ -45,9 +45,10 @@ type MCPPayload struct {
 	URL       string     `json:"url,omitempty"`
 	Transport string     `json:"transport,omitempty"`
 	// true 时改写为本地回环与占位凭据由 Gateway 代理，不下发上游地址与密钥。
-	GatewayProxy bool       `json:"gateway_proxy,omitempty"`
-	Headers      []MCPValue `json:"headers,omitempty"`
-	Version      int32      `json:"version,omitempty"`
+	GatewayProxy  bool       `json:"gateway_proxy,omitempty"`
+	Headers       []MCPValue `json:"headers,omitempty"`
+	DisabledTools []string   `json:"disabled_tools,omitempty"`
+	Version       int32      `json:"version,omitempty"`
 }
 
 func hasGatewayProxyMCP(c *Capabilities) bool {
@@ -100,7 +101,7 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 		s := capsync.MCP{
 			ID: m.ID, TenantID: m.TenantID, ProjectID: m.ProjectID,
 			Name: m.Name, Agents: m.Agents, Kind: m.Kind, Command: m.Command, Args: m.Args,
-			URL: m.URL, Transport: m.Transport, Version: m.Version,
+			URL: m.URL, Transport: m.Transport, DisabledTools: m.DisabledTools, Version: m.Version,
 		}
 		if len(m.Env) > 0 {
 			s.Env = map[string]capsync.Value{}

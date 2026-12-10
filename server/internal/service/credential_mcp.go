@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,6 +118,7 @@ func (s *CredentialService) resolveMCP(ctx context.Context, instanceID, certSeri
 				return gateway.ErrCredentialDenied
 			}
 			up.BaseURL = base
+			up.DisabledTools = slices.Clone(cfg.DisabledTools)
 			up.BuiltinWebSearch = &gateway.MCPBuiltinWebSearchUpstream{
 				Provider:   ws.Provider,
 				APIKey:     apiKey,
@@ -150,6 +152,7 @@ func (s *CredentialService) resolveMCP(ctx context.Context, instanceID, certSeri
 		}
 		up.BaseURL = base
 		up.Headers = headers
+		up.DisabledTools = slices.Clone(cfg.DisabledTools)
 		return nil
 	})
 	if err != nil {
@@ -254,6 +257,7 @@ func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID 
 			MCPServerID:   r.ID,
 			MCPServerName: r.Name,
 			Transport:     cfg.Remote.Transport,
+			DisabledTools: slices.Clone(cfg.DisabledTools),
 		}
 		if ws := cfg.Remote.BuiltinWebSearch; ws != nil {
 			apiKey, err := s.resolveOptionalSecretForScope(ctx, q, r.TenantID, r.Scope, r.ProjectID, ws.SecretID)
@@ -266,6 +270,7 @@ func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID 
 				return nil
 			}
 			up.BaseURL = base
+			up.DisabledTools = slices.Clone(cfg.DisabledTools)
 			up.BuiltinWebSearch = &gateway.MCPBuiltinWebSearchUpstream{
 				Provider:   ws.Provider,
 				APIKey:     apiKey,

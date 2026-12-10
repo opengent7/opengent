@@ -504,7 +504,8 @@ func mcpDTO(v service.McpView) (gen.McpServer, error) {
 		Kind: gen.McpServerKind(v.Kind), ApplicableAgents: typed[gen.AgentKind](v.ApplicableAgents), Status: gen.McpServerStatus(v.Status),
 		Mode: gen.McpServerMode(v.Mode), ConfigVersion: int(v.ConfigVersion), CreatedBy: v.CreatedBy,
 		UncoveredDomains: optNonNilSlice(v.UncoveredDomains), Stdio: stdio, Remote: remote,
-		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+		DisabledTools: optSliceClone(v.Config.DisabledTools),
+		CreatedAt:     v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 	if v.Config.Remote != nil {
 		out.DeliveryMode = ptr(gen.McpServerDeliveryMode(v.Config.Remote.EffectiveDeliveryMode()))
@@ -548,7 +549,8 @@ func (a *API) CreateMcpServer(ctx context.Context, req gen.CreateMcpServerReques
 		}
 		return mcpResp(a.Capabilities.CreateMcpServer(ctx, service.McpInput{
 			Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Kind: string(b.Kind), Mode: enumStr(b.Mode),
-			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Stdio: stdio, Remote: remote, DeliveryMode: strPtr(b.DeliveryMode),
+			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Stdio: stdio, Remote: remote,
+			DisabledTools: b.DisabledTools, DeliveryMode: strPtr(b.DeliveryMode),
 		}))
 	})
 	if err != nil {
@@ -573,7 +575,7 @@ func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerReques
 		}
 		return mcpResp(a.Capabilities.UpdateMcpServer(ctx, req.McpServer, service.McpInput{
 			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Status: strPtr(b.Status),
-			Stdio: stdio, Remote: remote, ExpectedConfigVersion: b.ExpectedConfigVersion, DeliveryMode: strPtr(b.DeliveryMode),
+			Stdio: stdio, Remote: remote, DisabledTools: b.DisabledTools, ExpectedConfigVersion: b.ExpectedConfigVersion, DeliveryMode: strPtr(b.DeliveryMode),
 		}))
 	})
 	if err != nil {
@@ -591,7 +593,7 @@ func (a *API) UpdateMcpServerConfig(ctx context.Context, req gen.UpdateMcpServer
 		}
 		return mcpResp(a.Capabilities.UpdateMcpServerConfig(ctx, req.McpServer, service.McpInput{
 			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Status: strPtr(b.Status),
-			Stdio: stdio, Remote: remote, ExpectedConfigVersion: ptr(b.ExpectedConfigVersion), DeliveryMode: strPtr(b.DeliveryMode),
+			Stdio: stdio, Remote: remote, DisabledTools: b.DisabledTools, ExpectedConfigVersion: ptr(b.ExpectedConfigVersion), DeliveryMode: strPtr(b.DeliveryMode),
 		}))
 	})
 	if err != nil {
@@ -609,7 +611,7 @@ func (a *API) CreateGatewayMcpServer(ctx context.Context, req gen.CreateGatewayM
 		}
 		return mcpResp(a.Capabilities.CreateGatewayMcpServer(ctx, service.McpInput{
 			Scope: string(b.Scope), ProjectID: deref(b.ProjectId), Name: b.Name, Kind: "remote", Mode: enumStr(b.Mode),
-			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Remote: &remote,
+			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Remote: &remote, DisabledTools: b.DisabledTools,
 		}))
 	})
 	if err != nil {
@@ -627,7 +629,7 @@ func (a *API) UpdateGatewayMcpServer(ctx context.Context, req gen.UpdateGatewayM
 		}
 		return mcpResp(a.Capabilities.UpdateGatewayMcpServer(ctx, req.McpServer, service.McpInput{
 			Description: b.Description, Agents: strsPtr(b.ApplicableAgents), Status: strPtr(b.Status),
-			Remote: &remote, ExpectedConfigVersion: b.ExpectedConfigVersion,
+			Remote: &remote, DisabledTools: b.DisabledTools, ExpectedConfigVersion: b.ExpectedConfigVersion,
 		}))
 	})
 	if err != nil {
@@ -648,9 +650,25 @@ func (a *API) TestMcpServer(ctx context.Context, req gen.TestMcpServerRequestObj
 	if err != nil {
 		return nil, err
 	}
+	var tools *[]gen.McpServerTool
+	if len(res.Tools) > 0 {
+		list := make([]gen.McpServerTool, len(res.Tools))
+		for i, t := range res.Tools {
+			list[i] = gen.McpServerTool{
+				Name:        t.Name,
+				Description: optStr(t.Description),
+			}
+		}
+		tools = &list
+	}
+	var toolsTrunc *bool
+	if res.ToolsTruncated {
+		toolsTrunc = ptr(true)
+	}
 	return gen.TestMcpServer200JSONResponse{
 		Ok: res.OK, Transport: gen.McpServerTestResultTransport(res.Transport), LatencyMs: res.LatencyMS, CheckedAt: res.CheckedAt,
 		ErrorClass: optEnum[gen.McpServerTestResultErrorClass](res.ErrorClass), StatusCode: optPos(res.StatusCode),
+		Tools: tools, ToolsTruncated: toolsTrunc,
 	}, nil
 }
 

@@ -42,14 +42,23 @@ func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
 	}
 	servers := map[string]any{}
 	origins := map[string]capsync.Origin{}
+	disabledTools := map[string]any{}
 	for _, m := range capsync.For(p.MCP, Agent) {
 		if s, ok := mcpServer(e, m); ok {
 			servers[m.Name] = s
 			origins[m.Name] = m.Origin()
+			if len(m.DisabledTools) > 0 {
+				srvKey := capsync.NormalizeMCPToolToken(m.Name)
+				for _, tool := range m.DisabledTools {
+					if tok := capsync.NormalizeMCPToolToken(tool); tok != "" {
+						disabledTools[srvKey+"_"+tok] = false
+					}
+				}
+			}
 		}
 	}
 	managed := capsync.Managed{
-		Sections: map[string]map[string]any{"mcp": servers},
+		Sections: map[string]map[string]any{"mcp": servers, "tools": disabledTools},
 		Origins:  map[string]map[string]capsync.Origin{"mcp": origins},
 	}
 	if p.ManagedOnly {

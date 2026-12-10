@@ -269,6 +269,7 @@ func (d *delivery) mcpServers(ctx context.Context, enabled map[string]bool, out 
 		m := runtimeagent.MCPPayload{
 			ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID,
 			Name: r.Name, Agents: r.ApplicableAgents, Kind: r.Kind, Version: r.ConfigVersion,
+			DisabledTools: slices.Clone(cfg.DisabledTools),
 		}
 		if st := cfg.Stdio; st != nil {
 			m.Command, m.Args = st.Command, st.Args
@@ -394,6 +395,7 @@ func (d *delivery) subagents(ctx context.Context, enabled map[string]bool, out *
 			Name:        r.Name,
 			Description: r.Description,
 			Model:       r.Model,
+			Effort:      r.Effort,
 			Tools:       r.Tools,
 			Prompt:      r.Prompt,
 			Agents:      r.ApplicableAgents,

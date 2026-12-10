@@ -344,6 +344,7 @@ type McpInput struct {
 	Status                             *string
 	Stdio                              *domain.MCPStdio
 	Remote                             *domain.MCPRemote
+	DisabledTools                      *[]string
 	ExpectedConfigVersion              *int32
 	DeliveryMode                       *string
 }
@@ -444,7 +445,14 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 		return McpView{}, err
 	}
 	normalizeBuiltinWebSearchRemote(in.Remote)
-	cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: in.Remote}
+	var disabledTools []string
+	if in.DisabledTools != nil {
+		disabledTools, err = domain.NormalizeMCPDisabledTools(*in.DisabledTools)
+		if err != nil {
+			return McpView{}, mcpFieldErr(err)
+		}
+	}
+	cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: in.Remote, DisabledTools: disabledTools}
 	if err := cfg.Validate(in.Kind); err != nil {
 		return McpView{}, mcpFieldErr(err)
 	}
@@ -634,13 +642,18 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 		if requestedMode != "" && cur.Kind != "remote" {
 			return invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
 		}
-		if in.Stdio != nil || in.Remote != nil || requestedMode != "" {
-			remoteIn := in.Remote
+		if in.Stdio != nil || in.Remote != nil || requestedMode != "" || in.DisabledTools != nil {
 			var curCfg domain.MCPConfig
+			if err := json.Unmarshal(cur.Config, &curCfg); err != nil {
+				return fmt.Errorf("decode existing mcp %s: %w", cur.ID, err)
+			}
+			stdioIn := in.Stdio
+			remoteIn := in.Remote
+			if stdioIn == nil && remoteIn == nil && requestedMode == "" {
+				stdioIn = curCfg.Stdio
+				remoteIn = curCfg.Remote
+			}
 			if cur.Kind == "remote" && (remoteIn != nil || requestedMode != "") {
-				if err := json.Unmarshal(cur.Config, &curCfg); err != nil {
-					return fmt.Errorf("decode existing mcp %s: %w", cur.ID, err)
-				}
 				if remoteIn == nil && curCfg.Remote != nil {
 					rm := *curCfg.Remote
 					remoteIn = &rm
@@ -661,7 +674,15 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 					remoteIn = &rm
 				}
 			}
-			cfg := domain.MCPConfig{Stdio: in.Stdio, Remote: remoteIn}
+			disabledTools := curCfg.DisabledTools
+			if in.DisabledTools != nil {
+				disabledTools, err = domain.NormalizeMCPDisabledTools(*in.DisabledTools)
+				if err != nil {
+					return mcpFieldErr(err)
+				}
+				changed["disabled_tools"] = disabledTools
+			}
+			cfg := domain.MCPConfig{Stdio: stdioIn, Remote: remoteIn, DisabledTools: disabledTools}
 			if err := cfg.Validate(cur.Kind); err != nil {
 				return mcpFieldErr(err)
 			}

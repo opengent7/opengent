@@ -125,6 +125,9 @@ func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 				}
 			}
 		}
+		if len(m.DisabledTools) > 0 {
+			s["disabled_tools"] = m.DisabledTools
+		}
 		return s, true
 	case "remote":
 		if m.Transport == "sse" {
@@ -138,6 +141,9 @@ func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 		}
 		if len(fromEnv) > 0 {
 			s["env_http_headers"] = fromEnv
+		}
+		if len(m.DisabledTools) > 0 {
+			s["disabled_tools"] = m.DisabledTools
 		}
 		return s, true
 	}

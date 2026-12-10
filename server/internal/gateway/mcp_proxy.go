@@ -85,6 +85,7 @@ type MCPUpstream struct {
 	Authorized       bool
 	BaseURL          *url.URL
 	Headers          []MCPHeader
+	DisabledTools    []string
 	BuiltinWebSearch *MCPBuiltinWebSearchUpstream
 }
 
@@ -127,12 +128,14 @@ type MCPProbeRequest struct {
 }
 
 type MCPProbeResult struct {
-	OK         bool      `json:"ok"`
-	ErrorClass string    `json:"error_class,omitempty"`
-	Transport  string    `json:"transport"`
-	StatusCode int       `json:"status_code,omitempty"`
-	LatencyMS  int64     `json:"latency_ms"`
-	CheckedAt  time.Time `json:"checked_at"`
+	OK             bool             `json:"ok"`
+	ErrorClass     string           `json:"error_class,omitempty"`
+	Transport      string           `json:"transport"`
+	StatusCode     int              `json:"status_code,omitempty"`
+	LatencyMS      int64            `json:"latency_ms"`
+	CheckedAt      time.Time        `json:"checked_at"`
+	Tools          []MCPToolSummary `json:"tools,omitempty"`
+	ToolsTruncated bool             `json:"tools_truncated,omitempty"`
 }
 
 type MCPProbeResolver interface {
@@ -323,6 +326,26 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	var isToolsListReq bool
+	if len(up.DisabledTools) > 0 && r.Method == http.MethodPost && r.Body != nil {
+		rawReq, rerr := io.ReadAll(io.LimitReader(r.Body, mcpCallPeekMaxBytes+1))
+		_ = r.Body.Close()
+		if rerr == nil && len(rawReq) <= mcpCallPeekMaxBytes {
+			blocked, blockedID, isList := inspectMCPRequestBody(rawReq, up.DisabledTools)
+			isToolsListReq = isList
+			if blocked {
+				cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
+				writeJSONRPCError(cw, blockedID, -32601, mcpDisabledToolRPCReason)
+				p.recordMCPRequest(r, up, instanceID, mcpID, start, cw.status, domain.MCPProxyStatusDenied, domain.MCPProxyErrorForbiddenTool, int64(len(rawReq)), cw.n)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(rawReq))
+			r.ContentLength = int64(len(rawReq))
+		} else {
+			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(rawReq), r.Body))
+		}
+	}
+
 	cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
 	var (
 		proxyFailed     bool
@@ -345,8 +368,8 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			pr.Out.Header.Del("Connection")
 			pr.Out.Header.Del("Upgrade")
 			applyMCPUpstreamHeaders(pr.Out.Header, up.Headers)
-			if up.Transport == "sse" {
-				// 强制请求未压缩 SSE 流，防止压缩编码绕过 event: endpoint 改写与同源校验。
+			if up.Transport == "sse" || len(up.DisabledTools) > 0 {
+				// 强制未压缩响应，防止压缩编码绕过 SSE endpoint 改写或 disabled_tools 过滤。
 				pr.Out.Header.Set("Accept-Encoding", "identity")
 			}
 		},
@@ -374,8 +397,34 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 					p.Logger.WarnContext(r.Context(), "rejected cross-origin SSE endpoint from remote MCP server",
 						"instance_id", instanceID, "tenant_id", up.TenantID, "mcp_server_id", mcpID)
 				})
+				if len(up.DisabledTools) > 0 {
+					resp.Body = newSSEToolsListFilter(resp.Body, up.DisabledTools)
+				}
 				resp.Header.Del("Content-Length")
 				resp.ContentLength = -1
+			} else if len(up.DisabledTools) > 0 && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				respCT := resp.Header.Get("Content-Type")
+				if isEventStream(respCT) {
+					decoded, err := decodeSSEBody(resp)
+					if err == nil {
+						resp.Body = newSSEToolsListFilter(decoded, up.DisabledTools)
+						resp.Header.Del("Content-Length")
+						resp.ContentLength = -1
+					}
+				} else if isJSONMediaType(respCT) && isToolsListReq {
+					rawResp, rerr := io.ReadAll(io.LimitReader(resp.Body, mcpToolsFilterMaxBytes+1))
+					_ = resp.Body.Close()
+					if rerr == nil && len(rawResp) <= mcpToolsFilterMaxBytes {
+						if filtered, changed := filterMCPToolsListJSON(rawResp, up.DisabledTools); changed {
+							rawResp = filtered
+						}
+						resp.Body = io.NopCloser(bytes.NewReader(rawResp))
+						resp.Header.Del("Content-Length")
+						resp.ContentLength = int64(len(rawResp))
+					} else {
+						resp.Body = io.NopCloser(bytes.NewReader(rawResp))
+					}
+				}
 			}
 			resp.Body = &errTrackingReadCloser{
 				ReadCloser: resp.Body,
@@ -902,7 +951,11 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 			if !eventStream {
 				return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
 			}
-			return done("", resp.StatusCode)
+			tools, truncated := p.probeMCPSSETools(ctx, client, up, resp.Body)
+			res := done("", resp.StatusCode)
+			res.Tools = tools
+			res.ToolsTruncated = truncated
+			return res
 		}
 		if !isJSONMediaType(ct) && !eventStream {
 			return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
@@ -916,7 +969,12 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 		if !eventStream && bodyBytes > mcpProbeMaxBodyBytes {
 			return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
 		}
-		return done("", resp.StatusCode)
+		sessionID := strings.TrimSpace(resp.Header.Get("Mcp-Session-Id"))
+		tools, truncated := p.probeMCPStreamableTools(ctx, client, up, sessionID)
+		res := done("", resp.StatusCode)
+		res.Tools = tools
+		res.ToolsTruncated = truncated
+		return res
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return done(domain.MCPProxyErrorAuth, resp.StatusCode)
 	case resp.StatusCode == http.StatusTooManyRequests:

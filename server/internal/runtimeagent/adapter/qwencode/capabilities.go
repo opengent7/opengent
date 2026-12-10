@@ -83,6 +83,9 @@ func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 			}
 			s["env"] = env
 		}
+		if len(m.DisabledTools) > 0 {
+			s["excludeTools"] = m.DisabledTools
+		}
 		return s, true
 	case "remote":
 		s := map[string]any{}
@@ -97,6 +100,9 @@ func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 				h[k] = mcpValue(v)
 			}
 			s["headers"] = h
+		}
+		if len(m.DisabledTools) > 0 {
+			s["excludeTools"] = m.DisabledTools
 		}
 		return s, true
 	}
