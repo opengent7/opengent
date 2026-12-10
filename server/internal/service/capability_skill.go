@@ -137,7 +137,7 @@ func enforceSkillScanHighPolicy(ctx context.Context, q *sqlc.Queries, tenantID s
 	if !pol.BlocksHighRiskSkills() {
 		return nil
 	}
-	return errs.New(errs.CodeInvalidState, "skill security scan detected high-risk findings and tenant policy blocks publishing high-risk skills").
+	return errs.New(errs.CodeSkillScanBlocked, "skill security scan detected high-risk findings and tenant policy blocks publishing high-risk skills").
 		WithDetails(map[string]any{
 			"field":          "package",
 			"scan_status":    rep.Status,

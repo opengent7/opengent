@@ -148,6 +148,7 @@ func ValidCapabilityType(t string) bool {
 var (
 	subagentModelPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
 	subagentToolPattern  = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,64}$`)
+	SubagentEfforts      = []string{"low", "medium", "high", "xhigh", "max"}
 )
 
 func ValidateInstructionContent(content string) (string, error) {
@@ -170,6 +171,17 @@ func ValidateSubagentModel(model string) (string, error) {
 		return "", errors.New("model must be 1-128 characters matching [A-Za-z0-9._:/@-]")
 	}
 	return m, nil
+}
+
+func ValidateSubagentEffort(effort string) (string, error) {
+	e := strings.ToLower(strings.TrimSpace(effort))
+	if e == "" {
+		return "", nil
+	}
+	if !slices.Contains(SubagentEfforts, e) {
+		return "", errors.New("effort must be one of low, medium, high, xhigh, max")
+	}
+	return e, nil
 }
 
 func NormalizeSubagentTools(tools []string) ([]string, error) {

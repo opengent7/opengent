@@ -44,6 +44,7 @@ type Subagent struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Model       string   `json:"model,omitempty"`
+	Effort      string   `json:"effort,omitempty"`
 	Tools       []string `json:"tools,omitempty"`
 	Prompt      string   `json:"prompt"`
 	Agents      []string `json:"agents,omitempty"`
@@ -64,19 +65,35 @@ type Value struct {
 }
 
 type MCP struct {
-	ID        string           `json:"id"`
-	TenantID  string           `json:"tenant_id,omitempty"`
-	ProjectID string           `json:"project_id,omitempty"`
-	Name      string           `json:"name"`
-	Agents    []string         `json:"agents,omitempty"`
-	Kind      string           `json:"kind"`
-	Command   string           `json:"command,omitempty"`
-	Args      []string         `json:"args,omitempty"`
-	Env       map[string]Value `json:"env,omitempty"`
-	URL       string           `json:"url,omitempty"`
-	Transport string           `json:"transport,omitempty"`
-	Headers   map[string]Value `json:"headers,omitempty"`
-	Version   int32            `json:"version,omitempty"`
+	ID            string           `json:"id"`
+	TenantID      string           `json:"tenant_id,omitempty"`
+	ProjectID     string           `json:"project_id,omitempty"`
+	Name          string           `json:"name"`
+	Agents        []string         `json:"agents,omitempty"`
+	Kind          string           `json:"kind"`
+	Command       string           `json:"command,omitempty"`
+	Args          []string         `json:"args,omitempty"`
+	Env           map[string]Value `json:"env,omitempty"`
+	URL           string           `json:"url,omitempty"`
+	Transport     string           `json:"transport,omitempty"`
+	Headers       map[string]Value `json:"headers,omitempty"`
+	DisabledTools []string         `json:"disabled_tools,omitempty"`
+	Version       int32            `json:"version,omitempty"`
+}
+
+// NormalizeMCPToolToken matches Magpie/Claude/OpenCode sanitization for MCP server and tool names.
+func NormalizeMCPToolToken(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }
 
 type Plugin struct {

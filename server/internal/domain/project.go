@@ -7,8 +7,9 @@ import (
 )
 
 const (
-	ProjectActive   = "active"
-	ProjectArchived = "archived"
+	ProjectActive    = "active"
+	ProjectArchived  = "archived"
+	MembershipActive = "active"
 )
 
 var (

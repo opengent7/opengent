@@ -102,6 +102,11 @@ func (a *API) DeleteInstruction(ctx context.Context, req gen.DeleteInstructionRe
 }
 
 func subagentDTO(v service.SubagentView) gen.Subagent {
+	var effort *gen.SubagentEffort
+	if v.Effort != "" {
+		e := gen.SubagentEffort(v.Effort)
+		effort = &e
+	}
 	return gen.Subagent{
 		Id:               v.ID,
 		Scope:            gen.SubagentScope(v.Scope),
@@ -109,6 +114,7 @@ func subagentDTO(v service.SubagentView) gen.Subagent {
 		Name:             v.Name,
 		Description:      v.Description,
 		Model:            v.Model,
+		Effort:           effort,
 		Tools:            nonNil(v.Tools),
 		Prompt:           v.Prompt,
 		ApplicableAgents: typed[gen.AgentKind](v.ApplicableAgents),
@@ -138,6 +144,7 @@ func (a *API) CreateSubagent(ctx context.Context, req gen.CreateSubagentRequestO
 			Mode:        enumStr(b.Mode),
 			Description: b.Description,
 			Model:       b.Model,
+			Effort:      strPtr(b.Effort),
 			Tools:       b.Tools,
 			Prompt:      ptr(b.Prompt),
 			Agents:      strsPtr(b.ApplicableAgents),
@@ -163,6 +170,7 @@ func (a *API) UpdateSubagent(ctx context.Context, req gen.UpdateSubagentRequestO
 			Name:        deref(b.Name),
 			Description: b.Description,
 			Model:       b.Model,
+			Effort:      strPtr(b.Effort),
 			Tools:       b.Tools,
 			Prompt:      b.Prompt,
 			Agents:      strsPtr(b.ApplicableAgents),

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/pelletier/go-toml/v2"
 	"gopkg.in/yaml.v3"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -160,20 +161,23 @@ type managedSubagentsManifest struct {
 	Files []string `json:"files"`
 }
 
-func agentSupportsMarkdownSubagents(agent string) bool {
+func subagentFileExt(agent string) (string, bool) {
 	switch agent {
+	case "codex":
+		return ".toml", true
 	case "claude-code", "cursor", "opencode", "antigravity", "qwen-code":
-		return true
+		return ".md", true
 	default:
-		return false
+		return "", false
 	}
 }
 
-// SyncSubagents 将平台托管的 Subagents 按各 Agent 原生格式写入子代理目录（<name>.md + YAML frontmatter），并按需清理废弃/非托管条目。
+// SyncSubagents 将平台托管的 Subagents 按各 Agent 原生格式写入子代理目录（Codex 为 <name>.toml，其他支持的 Agent 为 <name>.md + YAML frontmatter），并按需清理废弃/非托管条目。
 func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bool) error {
-	if !agentSupportsMarkdownSubagents(agent) {
+	ext, ok := subagentFileExt(agent)
+	if !ok {
 		if len(items) > 0 && e.Report != nil {
-			e.Report.Warn("%s does not support markdown subagent files; skipped %d subagent(s)", agent, len(items))
+			e.Report.Warn("%s does not support managed subagent files; skipped %d subagent(s)", agent, len(items))
 		}
 		return nil
 	}
@@ -207,7 +211,7 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 			}
 			continue
 		}
-		want[it.Name+".md"] = it
+		want[it.Name+ext] = it
 	}
 
 	if len(want) == 0 && len(prevSet) == 0 && !managedOnly {
@@ -225,7 +229,7 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 	}
 	for _, ent := range entries {
 		name := ent.Name()
-		if name == MarkerFile || ent.IsDir() || !strings.HasSuffix(name, ".md") {
+		if name == MarkerFile || ent.IsDir() || !strings.HasSuffix(name, ext) {
 			continue
 		}
 		if _, keep := want[name]; keep {
@@ -236,7 +240,7 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 				return rerr
 			}
 			if !prevSet[name] && e.Report != nil {
-				e.Report.Removed = append(e.Report.Removed, agent+" subagent "+strings.TrimSuffix(name, ".md"))
+				e.Report.Removed = append(e.Report.Removed, agent+" subagent "+strings.TrimSuffix(name, ext))
 			}
 		}
 	}
@@ -244,9 +248,15 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 	var managedFiles []string
 	for fileName, it := range want {
 		managedFiles = append(managedFiles, fileName)
-		content, err := renderSubagentMarkdown(agent, it)
-		if err != nil {
-			return err
+		var content string
+		var rerr error
+		if agent == "codex" {
+			content, rerr = renderSubagentTOML(it)
+		} else {
+			content, rerr = renderSubagentMarkdown(agent, it)
+		}
+		if rerr != nil {
+			return rerr
 		}
 		p := filepath.Join(dir, fileName)
 		if err := rejectSymlink(p); err != nil {
@@ -269,6 +279,33 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 	}
 	mraw, _ := json.Marshal(managedSubagentsManifest{Files: managedFiles})
 	return writeAtomicFile(manifestPath, mraw, 0o644)
+}
+
+// renderSubagentTOML renders a Codex agent role file (.codex/agents/<name>.toml).
+// Aligned with Codex codex-rs/agent-roles and Magpie library.codexRole.
+func renderSubagentTOML(a Subagent) (string, error) {
+	desc := strings.TrimSpace(a.Description)
+	if desc == "" {
+		desc = a.Name
+	}
+	type codexRoleTOML struct {
+		Name                  string `toml:"name"`
+		Description           string `toml:"description"`
+		Model                 string `toml:"model,omitempty"`
+		Effort                string `toml:"model_reasoning_effort,omitempty"`
+		DeveloperInstructions string `toml:"developer_instructions,multiline"`
+	}
+	raw, err := toml.Marshal(codexRoleTOML{
+		Name:                  a.Name,
+		Description:           desc,
+		Model:                 strings.TrimSpace(a.Model),
+		Effort:                strings.TrimSpace(a.Effort),
+		DeveloperInstructions: strings.TrimRight(strings.TrimSpace(a.Prompt), "\n") + "\n",
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode codex subagent %s: %w", a.Name, err)
+	}
+	return string(raw), nil
 }
 
 func renderSubagentMarkdown(agent string, a Subagent) (string, error) {
@@ -314,17 +351,21 @@ func renderSubagentMarkdown(agent string, a Subagent) (string, error) {
 		}
 		fmBytes, err = yaml.Marshal(fm)
 	default:
-		// Claude Code & Cursor expect comma-separated tools string.
+		// Claude Code & Cursor expect comma-separated tools string; Claude Code also supports reasoning effort.
 		type claudeFrontmatter struct {
 			Name        string `yaml:"name"`
 			Description string `yaml:"description,omitempty"`
 			Model       string `yaml:"model,omitempty"`
+			Effort      string `yaml:"effort,omitempty"`
 			Tools       string `yaml:"tools,omitempty"`
 		}
 		fm := claudeFrontmatter{
 			Name:        a.Name,
 			Description: strings.TrimSpace(a.Description),
 			Model:       strings.TrimSpace(a.Model),
+		}
+		if agent == "claude-code" {
+			fm.Effort = strings.TrimSpace(a.Effort)
 		}
 		if len(a.Tools) > 0 {
 			fm.Tools = strings.Join(a.Tools, ", ")

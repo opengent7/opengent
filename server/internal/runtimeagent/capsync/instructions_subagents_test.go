@@ -125,12 +125,70 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("expected YAML sequence tools for qwen-code, got:\n%s", string(qwenRaw))
 	}
 
-	// Codex / Pi: unsupported agents warn and skip without creating files.
-	if err := SyncSubagents(env, ".codex/agents", "codex", items, false); err != nil {
+	// Codex native .toml format: name, description, model, model_reasoning_effort, developer_instructions.
+	codexItems := []Subagent{
+		{
+			ID:          "sag_cx",
+			Name:        "auditor",
+			Description: "Review code carefully",
+			Model:       "gpt-5.4",
+			Effort:      "high",
+			Prompt:      "Inspect carefully.\n\nReport bugs only.",
+		},
+	}
+	if err := SyncSubagents(env, ".codex/agents", "codex", codexItems, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".codex/agents/auditor.md")); !os.IsNotExist(err) {
-		t.Fatalf("codex subagent should be skipped")
+	codexRaw, err := os.ReadFile(filepath.Join(home, ".codex/agents/auditor.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexText := string(codexRaw)
+	if !strings.Contains(codexText, "name = 'auditor'") && !strings.Contains(codexText, `name = "auditor"`) {
+		t.Fatalf("expected codex subagent name in TOML, got:\n%s", codexText)
+	}
+	if !strings.Contains(codexText, "model_reasoning_effort = 'high'") && !strings.Contains(codexText, `model_reasoning_effort = "high"`) {
+		t.Fatalf("expected codex model_reasoning_effort in TOML, got:\n%s", codexText)
+	}
+	if !strings.Contains(codexText, "developer_instructions =") || !strings.Contains(codexText, "Report bugs only.") {
+		t.Fatalf("expected codex developer_instructions in TOML, got:\n%s", codexText)
+	}
+	// Removing Codex subagent cleans up stale managed .toml file.
+	if err := SyncSubagents(env, ".codex/agents", "codex", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codex/agents/auditor.toml")); !os.IsNotExist(err) {
+		t.Fatalf("expected removed codex subagent .toml to be cleaned up")
+	}
+
+	// Claude Code includes effort in YAML frontmatter, while Cursor omits it.
+	if err := SyncSubagents(env, ".claude/agents", "claude-code", codexItems, false); err != nil {
+		t.Fatal(err)
+	}
+	claudeRaw, err := os.ReadFile(filepath.Join(home, ".claude/agents/auditor.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(claudeRaw), "effort: high") {
+		t.Fatalf("expected claude-code subagent effort frontmatter, got:\n%s", string(claudeRaw))
+	}
+	if err := SyncSubagents(env, ".cursor/agents", "cursor", codexItems, false); err != nil {
+		t.Fatal(err)
+	}
+	cursorRaw, err := os.ReadFile(filepath.Join(home, ".cursor/agents/auditor.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(cursorRaw), "effort:") {
+		t.Fatalf("cursor subagent should not emit effort frontmatter, got:\n%s", string(cursorRaw))
+	}
+
+	// Pi: unsupported agent warns and skips without creating files.
+	if err := SyncSubagents(env, ".pi/agent/agents", "pi", items, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".pi/agent/agents/auditor.md")); !os.IsNotExist(err) {
+		t.Fatalf("pi subagent should be skipped")
 	}
 
 	// Cursor .mdc instructions include alwaysApply: true frontmatter.

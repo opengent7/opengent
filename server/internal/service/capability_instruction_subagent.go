@@ -267,6 +267,7 @@ type SubagentView struct {
 	Name             string
 	Description      string
 	Model            string
+	Effort           string
 	Tools            []string
 	Prompt           string
 	ApplicableAgents []string
@@ -282,6 +283,7 @@ type SubagentInput struct {
 	Scope, ProjectID, Name, Mode string
 	Description                  *string
 	Model                        *string
+	Effort                       *string
 	Tools                        *[]string
 	Prompt                       *string
 	Agents                       *[]string
@@ -312,6 +314,7 @@ func subagentViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID str
 			Name:             r.Name,
 			Description:      r.Description,
 			Model:            r.Model,
+			Effort:           r.Effort,
 			Tools:            tools,
 			Prompt:           r.Prompt,
 			ApplicableAgents: r.ApplicableAgents,
@@ -380,6 +383,10 @@ func (s *CapabilityService) CreateSubagent(ctx context.Context, in SubagentInput
 	if err != nil {
 		return SubagentView{}, invalidArgument("model", err)
 	}
+	effort, err := domain.ValidateSubagentEffort(deref(in.Effort))
+	if err != nil {
+		return SubagentView{}, invalidArgument("effort", err)
+	}
 	var toolsIn []string
 	if in.Tools != nil {
 		toolsIn = *in.Tools
@@ -401,6 +408,7 @@ func (s *CapabilityService) CreateSubagent(ctx context.Context, in SubagentInput
 			Name:             in.Name,
 			Description:      deref(in.Description),
 			Model:            model,
+			Effort:           effort,
 			Tools:            tools,
 			Prompt:           prompt,
 			ApplicableAgents: agents,
@@ -454,6 +462,14 @@ func (s *CapabilityService) UpdateSubagent(ctx context.Context, id string, in Su
 		}
 		validatedModel = &m
 	}
+	var validatedEffort *string
+	if in.Effort != nil {
+		e, err := domain.ValidateSubagentEffort(*in.Effort)
+		if err != nil {
+			return SubagentView{}, invalidArgument("effort", err)
+		}
+		validatedEffort = &e
+	}
 	var out SubagentView
 	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadSubagent(ctx, q, a, id, true)
@@ -477,6 +493,10 @@ func (s *CapabilityService) UpdateSubagent(ctx context.Context, id string, in Su
 		model := cur.Model
 		if validatedModel != nil {
 			model = *validatedModel
+		}
+		effort := cur.Effort
+		if validatedEffort != nil {
+			effort = *validatedEffort
 		}
 		tools := cur.Tools
 		if in.Tools != nil {
@@ -506,6 +526,7 @@ func (s *CapabilityService) UpdateSubagent(ctx context.Context, id string, in Su
 			Name:             name,
 			Description:      desc,
 			Model:            model,
+			Effort:           effort,
 			Tools:            tools,
 			Prompt:           prompt,
 			ApplicableAgents: agents,
