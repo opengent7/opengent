@@ -21,36 +21,38 @@ import (
 )
 
 type LLMRequestAttemptView struct {
-	AttemptID          string
-	AttemptNo          int32
-	RouteGroupID       string
-	RouteGroupName     string
-	RevisionID         string
-	ProviderID         string
-	ProviderName       string
-	AccountID          string
-	AccountLabel       string
-	RequestedModel     string
-	Status             string
-	ErrorClass         string
-	StatusCode         *int32
-	Wrote              bool
-	FirstByteMS        *int64
-	LatencyMS          *int64
-	StartedAt          time.Time
-	FinishedAt         *time.Time
-	BackendTraceID     string
-	Continuation       bool
-	MatchedPolicyIDs   []string
-	ContentRouteSource string
-	InputTokens        *int64
-	OutputTokens       *int64
-	CacheReadTokens    *int64
-	CacheWriteTokens   *int64
-	CacheWrite1hTokens *int64
-	ReasoningTokens    *int64
-	WebSearchRequests  *int64
-	CostUSD            string
+	AttemptID              string
+	AttemptNo              int32
+	RouteGroupID           string
+	RouteGroupName         string
+	RevisionID             string
+	ProviderID             string
+	ProviderName           string
+	AccountID              string
+	AccountLabel           string
+	RequestedModel         string
+	Status                 string
+	ErrorClass             string
+	StatusCode             *int32
+	Wrote                  bool
+	FirstByteMS            *int64
+	LatencyMS              *int64
+	StartedAt              time.Time
+	FinishedAt             *time.Time
+	BackendTraceID         string
+	Continuation           bool
+	MatchedPolicyIDs       []string
+	ContentRouteSource     string
+	ContentRouteRuleID     string
+	ContentRouteConfidence string
+	InputTokens            *int64
+	OutputTokens           *int64
+	CacheReadTokens        *int64
+	CacheWriteTokens       *int64
+	CacheWrite1hTokens     *int64
+	ReasoningTokens        *int64
+	WebSearchRequests      *int64
+	CostUSD                string
 }
 
 type LLMRequestAttemptsView struct {
@@ -86,35 +88,37 @@ func (s *LLMUsageService) ListRequestAttempts(ctx context.Context, requestID str
 		}
 		for _, r := range rows {
 			item := LLMRequestAttemptView{
-				AttemptID:          r.AttemptID,
-				AttemptNo:          r.AttemptNo,
-				RouteGroupID:       r.RouteGroupID,
-				RouteGroupName:     r.RouteGroupName,
-				RevisionID:         r.RevisionID,
-				ProviderID:         r.ProviderID,
-				ProviderName:       r.ProviderName,
-				AccountID:          r.AccountID,
-				AccountLabel:       r.AccountLabel,
-				RequestedModel:     r.RequestedModel,
-				Status:             r.Status,
-				ErrorClass:         r.ErrorClass.String,
-				StatusCode:         int4Ptr(r.StatusCode),
-				Wrote:              r.Wrote,
-				FirstByteMS:        optInt8(r.FirstByteMs),
-				LatencyMS:          optInt8(r.LatencyMs),
-				StartedAt:          r.StartedAt.Time.UTC(),
-				FinishedAt:         utcTimePtr(r.FinishedAt),
-				BackendTraceID:     r.BackendTraceID.String,
-				Continuation:       r.Continuation,
-				MatchedPolicyIDs:   r.MatchedPolicyIds,
-				ContentRouteSource: r.ContentRouteSource,
-				InputTokens:        optInt8(r.InputTokens),
-				OutputTokens:       optInt8(r.OutputTokens),
-				CacheReadTokens:    optInt8(r.CacheReadTokens),
-				CacheWriteTokens:   optInt8(r.CacheWriteTokens),
-				CacheWrite1hTokens: optPositiveInt8(r.CacheWrite1hTokens),
-				ReasoningTokens:    optPositiveInt8(r.ReasoningTokens),
-				WebSearchRequests:  optPositiveInt8(r.WebSearchRequests),
+				AttemptID:              r.AttemptID,
+				AttemptNo:              r.AttemptNo,
+				RouteGroupID:           r.RouteGroupID,
+				RouteGroupName:         r.RouteGroupName,
+				RevisionID:             r.RevisionID,
+				ProviderID:             r.ProviderID,
+				ProviderName:           r.ProviderName,
+				AccountID:              r.AccountID,
+				AccountLabel:           r.AccountLabel,
+				RequestedModel:         r.RequestedModel,
+				Status:                 r.Status,
+				ErrorClass:             r.ErrorClass.String,
+				StatusCode:             int4Ptr(r.StatusCode),
+				Wrote:                  r.Wrote,
+				FirstByteMS:            optInt8(r.FirstByteMs),
+				LatencyMS:              optInt8(r.LatencyMs),
+				StartedAt:              r.StartedAt.Time.UTC(),
+				FinishedAt:             utcTimePtr(r.FinishedAt),
+				BackendTraceID:         r.BackendTraceID.String,
+				Continuation:           r.Continuation,
+				MatchedPolicyIDs:       r.MatchedPolicyIds,
+				ContentRouteSource:     r.ContentRouteSource,
+				ContentRouteRuleID:     r.ContentRouteRuleID,
+				ContentRouteConfidence: r.ContentRouteConfidence,
+				InputTokens:            optInt8(r.InputTokens),
+				OutputTokens:           optInt8(r.OutputTokens),
+				CacheReadTokens:        optInt8(r.CacheReadTokens),
+				CacheWriteTokens:       optInt8(r.CacheWriteTokens),
+				CacheWrite1hTokens:     optPositiveInt8(r.CacheWrite1hTokens),
+				ReasoningTokens:        optPositiveInt8(r.ReasoningTokens),
+				WebSearchRequests:      optPositiveInt8(r.WebSearchRequests),
 			}
 			if r.CostStatus.String == domain.LLMCostEstimated && r.CostCurrency.String == "USD" && r.CostAmount.Valid {
 				if amount, err := numericRat(r.CostAmount); err == nil {

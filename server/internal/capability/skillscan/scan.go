@@ -252,6 +252,10 @@ func Scan(files archive.Files) Report {
 		}
 	}
 
+	return finalizeReport(findings)
+}
+
+func finalizeReport(findings []Finding) Report {
 	score := 0
 	hasHigh := false
 	for _, f := range findings {

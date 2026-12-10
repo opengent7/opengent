@@ -16,14 +16,22 @@ var sessionHeaders = []string{
 	"x-claude-code-session-id", "x-session-affinity", "x-session-id", "session_id", "session-id", "x-opencode-session",
 }
 
+// SessionHeaderValue returns the first non-empty trimmed client session header value
+// (truncated to 256 bytes) without logging or storing it.
+func SessionHeaderValue(h http.Header) string {
+	for _, name := range sessionHeaders {
+		if s := strings.TrimSpace(h.Get(name)); s != "" {
+			return s[:min(len(s), 256)]
+		}
+	}
+	return ""
+}
+
 // 返回 SHA-256 十六进制会话键（含 scope 隔离实例/路由版本），不保存原始会话 ID 或正文；无信号返回空。
 func SessionKey(scope string, h http.Header, prefixHash string) string {
 	v := ""
-	for _, name := range sessionHeaders {
-		if s := strings.TrimSpace(h.Get(name)); s != "" {
-			v = "h:" + s[:min(len(s), 256)]
-			break
-		}
+	if s := SessionHeaderValue(h); s != "" {
+		v = "h:" + s
 	}
 	if v == "" && prefixHash != "" {
 		v = "p:" + prefixHash

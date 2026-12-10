@@ -56,6 +56,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 			ModelGatewayPolicyRegex:           b.ModelGatewayPolicyRegex,
 			ModelGatewayProviderPlugins:       b.ModelGatewayProviderPlugins,
 			SkillScanHighAction:               strPtr(b.SkillScanHighAction),
+			MCPStdioScanHighAction:            strPtr(b.McpStdioScanHighAction),
 		})
 	})
 	if err != nil {
@@ -149,6 +150,7 @@ func applySecurityPolicySwitches(p gen.TenantSecurityPolicy, s domain.SecurityPo
 	p.ModelGatewayPolicyRegex = &s.ModelGatewayPolicyRegex
 	p.ModelGatewayProviderPlugins = &s.ModelGatewayProviderPlugins
 	p.SkillScanHighAction = ptr(gen.TenantSecurityPolicySkillScanHighAction(s.EffectiveSkillScanHighAction()))
+	p.McpStdioScanHighAction = ptr(gen.TenantSecurityPolicyMcpStdioScanHighAction(s.EffectiveMCPStdioScanHighAction()))
 	return p
 }
 

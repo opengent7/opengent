@@ -108,6 +108,8 @@ type McpView struct {
 	Config           domain.MCPConfig
 	Mode             string
 	UncoveredDomains []string
+	ScanStatus       string
+	ScanReport       *skillscan.Report
 	CreatedBy        string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
@@ -126,6 +128,7 @@ func newMcpView(r sqlc.McpServer, mode string) (McpView, error) {
 	return McpView{
 		ID: r.ID, Scope: r.Scope, ProjectID: r.ProjectID, Name: r.Name, Description: r.Description, Kind: r.Kind,
 		ApplicableAgents: r.ApplicableAgents, Status: r.Status, ConfigVersion: r.ConfigVersion, Config: cfg, Mode: mode,
+		ScanStatus: r.ScanStatus, ScanReport: parseSkillScanReport(r.ScanReport),
 		CreatedBy: r.CreatedBy.String, CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
 		row: r,
 	}, nil

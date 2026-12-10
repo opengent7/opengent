@@ -70,6 +70,14 @@ func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttem
 	if crSource != "" && crSource != "rule" && crSource != "decision_model" {
 		crSource = ""
 	}
+	crRuleID := a.ContentRouteRuleID
+	if len(crRuleID) > 64 {
+		crRuleID = crRuleID[:64]
+	}
+	crConfidence := a.ContentRouteConfidence
+	if !domain.ValidContentRouteConfidence(crConfidence) {
+		crConfidence = ""
+	}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: a.TenantID}, func(q *sqlc.Queries) error {
 		return q.StartLLMAttempt(ctx, sqlc.StartLLMAttemptParams{
 			AttemptID: a.AttemptID, TenantID: a.TenantID, RequestID: a.RequestID, AttemptNo: int32(a.AttemptNo), //nolint:gosec // 上面已校验 1..MaxInt32
@@ -78,6 +86,7 @@ func (s *LLMUsageService) StartAttempt(ctx context.Context, a gateway.ModelAttem
 			RouteGroupID: a.RouteGroupID, RevisionID: a.RevisionID, ProviderID: a.ProviderID, AccountID: a.AccountID,
 			RequestedModel: a.RequestedModel, StartedAt: ts(a.StartedAt.UTC()), Continuation: a.Continuation,
 			MatchedPolicyIds: policyIDs, ContentRouteSource: crSource,
+			ContentRouteRuleID: crRuleID, ContentRouteConfidence: crConfidence,
 		})
 	})
 	if err != nil {
@@ -205,7 +214,10 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 		return err
 	}
 	if e.LatencyMS < 0 || e.BytesIn < 0 || e.BytesOut < 0 || e.OccurredAt.IsZero() || e.FirstByteMS < 0 ||
-		(!e.HasFirstByte && e.FirstByteMS != 0) || !domain.ValidLLMClientProtocol(e.ClientProtocol) {
+		(!e.HasFirstByte && e.FirstByteMS != 0) || !domain.ValidLLMClientProtocol(e.ClientProtocol) ||
+		(e.SystemBytes != nil && *e.SystemBytes < 0) ||
+		(e.ToolsBytes != nil && *e.ToolsBytes < 0) ||
+		(e.MessagesBytes != nil && *e.MessagesBytes < 0) {
 		return domain.ErrInvalidLLMRequest
 	}
 	if err := domain.ValidateLLMUsage(e.UsageStatus, e.InputTokens, e.OutputTokens, e.CacheReadTokens, e.CacheWriteTokens, e.CacheWrite1hTokens, e.ReasoningTokens, e.WebSearchRequests); err != nil {
@@ -251,7 +263,12 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 			StopReason: optText(e.StopReason), Stream: optBool(e.Stream),
 			UsageStatus: usage, Status: e.Status,
 			ErrorClass: e.ErrorClass, Method: e.Method, ProtocolPath: e.ProtocolPath, StatusCode: e.StatusCode,
-			LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut, ClientAborted: e.ClientAborted,
+			LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut,
+			SessionHash:   optText(e.SessionHash),
+			SystemBytes:   optInt64Ptr(e.SystemBytes),
+			ToolsBytes:    optInt64Ptr(e.ToolsBytes),
+			MessagesBytes: optInt64Ptr(e.MessagesBytes),
+			ClientAborted: e.ClientAborted,
 			PriceSnapshot: cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
 			CostStatus: optText(cost.Status), CostSource: optText(cost.Source), OccurredAt: ts(e.OccurredAt.UTC()),
 			FirstByteMs:    pgtype.Int8{Int64: e.FirstByteMS, Valid: e.HasFirstByte},

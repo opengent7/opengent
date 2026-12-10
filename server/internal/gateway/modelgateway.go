@@ -61,9 +61,11 @@ type ModelAttempt struct {
 	RequestedModel string
 	StartedAt      time.Time
 	// true 时 RevisionID 为绑定快照版本而非当前发布版本。
-	Continuation       bool
-	MatchedPolicyIDs   []string
-	ContentRouteSource string
+	Continuation           bool
+	MatchedPolicyIDs       []string
+	ContentRouteSource     string
+	ContentRouteRuleID     string
+	ContentRouteConfidence string
 }
 
 type ModelAttemptResult struct {
@@ -123,6 +125,7 @@ type ModelGateway struct {
 	Alerts                 ModelAlertEmitter
 	MagpiePlugins          *magpieplugin.Manager
 	CredentialUpdater      ModelCredentialUpdater
+	SessionHMACKey         []byte
 	ProbeClient            *http.Client
 	SavedNativeProbeClient *http.Client
 	// 仅供测试放行 httptest 回环地址，生产永不启用。
@@ -432,6 +435,8 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	rec.gateway.RequestedModel = meta.Model
 	streamVal := meta.Stream
 	rec.gateway.Stream = &streamVal
+	rec.gateway.SessionHash = computeSessionHash(g.SessionHMACKey, caller.TenantID, mc.stickyScope(), r.Header, p.now())
+	rec.gateway.SystemBytes, rec.gateway.ToolsBytes, rec.gateway.MessagesBytes = measureContextSegments(proto, body)
 	var rs meter.ResponsesState
 	if proto == wire.Responses {
 		if rs, err = meter.ReadResponsesState(body); err != nil {
@@ -726,14 +731,14 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	ordered := state.OrderWithPolicy(rt.RevisionID, cands, sticky, routePolicy)
 	budget := g.attempts()
 	contentAppliedEffort := false
-	contentRouteSource := ""
+	var contentRouteRes contentRouteOutcome
 	if continuation {
 		// 有状态 continuation 禁止重试或故障切换，仅尝试绑定候选一次。
 		ordered, budget = cands[:1], 1
 	} else {
 		if isInferencePath && contentRoutingActive {
 			var routedBody []byte
-			ordered, routedBody, contentRouteSource, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
+			ordered, routedBody, contentRouteRes, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
 			if len(routedBody) > 0 && (len(reqBody) == 0 || &routedBody[0] != &reqBody[0]) {
 				reqBody = routedBody
 				defer clear(routedBody)
@@ -815,7 +820,10 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, InstanceID: instanceID,
 			CallerKind: mc.callerKind(), VirtualKeyID: mc.VirtualKeyID, TargetScope: targetScope(caller), RouteGroupID: rt.RouteGroupID, RevisionID: rt.RevisionID,
 			ProviderID: c.ProviderID, AccountID: c.AccountID, RequestedModel: meta.Model, StartedAt: p.now().UTC(),
-			Continuation: continuation, MatchedPolicyIDs: matchedPolicyIDs, ContentRouteSource: contentRouteSource,
+			Continuation: continuation, MatchedPolicyIDs: matchedPolicyIDs,
+			ContentRouteSource:     contentRouteRes.Source,
+			ContentRouteRuleID:     contentRouteRes.RuleID,
+			ContentRouteConfidence: contentRouteRes.Confidence,
 		}
 		if err := g.startAttempt(ctx, p, attempt); err != nil {
 			last = modelgateway.CallResult{}

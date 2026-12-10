@@ -680,6 +680,7 @@ class ErrorCode(_StrEnum):
     ADDRESS_NOT_ALLOWED = "ADDRESS_NOT_ALLOWED"
     OBJECT_STORAGE_NOT_CONFIGURED = "OBJECT_STORAGE_NOT_CONFIGURED"
     SKILL_SCAN_BLOCKED = "SKILL_SCAN_BLOCKED"
+    MCP_SCAN_BLOCKED = "MCP_SCAN_BLOCKED"
     PROVIDER_PLUGIN_NOT_ALLOWED = "PROVIDER_PLUGIN_NOT_ALLOWED"
 
 
@@ -1222,6 +1223,15 @@ class LlmBackendCostUnit(_StrEnum):
 
 class LlmCostTotalCurrency(_StrEnum):
     USD = "USD"
+
+
+class LlmRequestAttemptContentRouteConfidence(_StrEnum):
+    VALUE_0 = ""
+    EXACT_RULE = "exact_rule"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    FALLBACK = "fallback"
 
 
 class LlmRequestAttemptContentRouteSource(_StrEnum):
@@ -3094,6 +3104,11 @@ class TenantSecurityPolicyIdeExtensionMarketplace(_StrEnum):
 class TenantSecurityPolicyIdeTerminalEnv(_StrEnum):
     PROXY_ONLY = "proxy_only"
     INHERIT_T3 = "inherit_t3"
+
+
+class TenantSecurityPolicyMcpStdioScanHighAction(_StrEnum):
+    WARN = "warn"
+    BLOCK = "block"
 
 
 class TenantSecurityPolicyMinSandboxLevel(_StrEnum):
@@ -5744,6 +5759,8 @@ class LlmRequestAttempt(_ExtraModel[Any]):
     finished_at: Unset | datetime.datetime = UNSET
     backend_trace_id: Unset | str = UNSET
     content_route_source: Unset | LlmRequestAttemptContentRouteSource = UNSET
+    content_route_rule_id: Unset | str = UNSET
+    content_route_confidence: Unset | LlmRequestAttemptContentRouteConfidence = UNSET
     input_tokens: Unset | int = UNSET
     output_tokens: Unset | int = UNSET
     cache_read_tokens: Unset | int = UNSET
@@ -5889,6 +5906,10 @@ class LlmUsageRequest(_ExtraModel[Any]):
     virtual_key_id: Unset | str = UNSET
     bytes_in: Unset | int = UNSET
     bytes_out: Unset | int = UNSET
+    session_hash: Unset | str = UNSET
+    system_bytes: Unset | int = UNSET
+    tools_bytes: Unset | int = UNSET
+    messages_bytes: Unset | int = UNSET
     web_search_requests: Unset | int = UNSET
     cost_usd: Unset | str = UNSET
     tokens_per_second: Unset | float = UNSET
@@ -6029,6 +6050,8 @@ class McpServer(_ExtraModel[Any]):
     disabled_tools: Unset | list[str] = UNSET
     uncovered_domains: Unset | list[str] = UNSET
     delivery_mode: Unset | McpServerDeliveryMode = UNSET
+    scan_status: Unset | SkillScanStatus = UNSET
+    scan_report: Unset | SkillScanReport = UNSET
 
 
 @define
@@ -7249,6 +7272,7 @@ class ModelRouteContentRouting(_ExtraModel[Any]):
 class ModelRouteContentRule(_ExtraModel[Any]):
     name: str
     target_member_index: int
+    id: Unset | str = UNSET
     has_tools: Unset | bool = UNSET
     has_images: Unset | bool = UNSET
     min_message_chars: Unset | int = UNSET
@@ -9395,6 +9419,7 @@ class TenantSecurityPolicy(_ExtraModel[Any]):
     model_gateway_policy_regex: Unset | bool = UNSET
     model_gateway_provider_plugins: Unset | bool = UNSET
     skill_scan_high_action: Unset | TenantSecurityPolicySkillScanHighAction = UNSET
+    mcp_stdio_scan_high_action: Unset | TenantSecurityPolicyMcpStdioScanHighAction = UNSET
     platform_model_gateway_d129: Unset | ModelGatewayD129Gates = UNSET
 
 
@@ -10302,6 +10327,7 @@ __all__ = [
     "LlmCostTotalCurrency",
     "LlmFailoverUsage",
     "LlmRequestAttempt",
+    "LlmRequestAttemptContentRouteConfidence",
     "LlmRequestAttemptContentRouteSource",
     "LlmRequestAttemptsResponse",
     "LlmRequestPayload",
@@ -10934,6 +10960,7 @@ __all__ = [
     "TenantSecurityPolicyContinuationModelMismatch",
     "TenantSecurityPolicyIdeExtensionMarketplace",
     "TenantSecurityPolicyIdeTerminalEnv",
+    "TenantSecurityPolicyMcpStdioScanHighAction",
     "TenantSecurityPolicyMinSandboxLevel",
     "TenantSecurityPolicyModelGatewayRestartChanges",
     "TenantSecurityPolicyModelGatewayUnroutedKeys",

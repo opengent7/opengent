@@ -30,6 +30,8 @@ type Features struct {
 type Decision struct {
 	MemberIndex     int
 	ReasoningEffort string
+	RuleID          string
+	Confidence      string
 }
 
 func ExtractFeatures(proto wire.Protocol, body []byte) Features {
@@ -108,7 +110,16 @@ func MatchRuleWithIndex(rules []domain.ContentRoutingRule, f Features) (Decision
 				continue
 			}
 		}
-		return Decision{MemberIndex: r.TargetMemberIndex, ReasoningEffort: r.ReasoningEffort}, i, true
+		ruleID := strings.TrimSpace(r.ID)
+		if ruleID == "" {
+			ruleID = domain.ContentRoutingRuleID(i, r.Name)
+		}
+		return Decision{
+			MemberIndex:     r.TargetMemberIndex,
+			ReasoningEffort: r.ReasoningEffort,
+			RuleID:          ruleID,
+			Confidence:      domain.ContentRouteConfidenceExactRule,
+		}, i, true
 	}
 	return Decision{}, -1, false
 }
@@ -140,8 +151,8 @@ func PromoteMember(cands []route.Candidate, memberIndexes []int, targetSnapshotI
 
 func BuildDecisionRequest(proto wire.Protocol, model string, f Features, memberCount int, hints []string) []byte {
 	var prompt strings.Builder
-	fmt.Fprintf(&prompt, "Choose the best route member index (0 to %d) and optional reasoning_effort (none, low, medium, high, xhigh, max) for this request.\n", memberCount-1)
-	fmt.Fprintf(&prompt, "Reply ONLY with JSON: {\"member_index\": 0, \"reasoning_effort\": \"medium\"}\n")
+	fmt.Fprintf(&prompt, "Choose the best route member index (0 to %d), optional reasoning_effort (none, low, medium, high, xhigh, max), and confidence (high, medium, low) for this request.\n", memberCount-1)
+	fmt.Fprintf(&prompt, "Reply ONLY with JSON: {\"member_index\": 0, \"reasoning_effort\": \"medium\", \"confidence\": \"high\"}\n")
 	if len(hints) > 0 {
 		prompt.WriteString("Members:\n")
 		for i, h := range hints {
@@ -210,6 +221,7 @@ func ParseDecisionReply(proto wire.Protocol, body []byte, memberCount int) (Deci
 	var parsed struct {
 		MemberIndex     *int   `json:"member_index"`
 		ReasoningEffort string `json:"reasoning_effort"`
+		Confidence      string `json:"confidence"`
 	}
 	if json.Unmarshal([]byte(text[start:end+1]), &parsed) != nil || parsed.MemberIndex == nil {
 		return Decision{}, false
@@ -224,7 +236,13 @@ func ParseDecisionReply(proto wire.Protocol, body []byte, memberCount int) (Deci
 	default:
 		effort = ""
 	}
-	return Decision{MemberIndex: idx, ReasoningEffort: effort}, true
+	conf := strings.ToLower(strings.TrimSpace(parsed.Confidence))
+	switch conf {
+	case domain.ContentRouteConfidenceHigh, domain.ContentRouteConfidenceMedium, domain.ContentRouteConfidenceLow:
+	default:
+		conf = domain.ContentRouteConfidenceMedium
+	}
+	return Decision{MemberIndex: idx, ReasoningEffort: effort, Confidence: conf}, true
 }
 
 func extractReplyText(proto wire.Protocol, body []byte) string {

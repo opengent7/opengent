@@ -52,6 +52,7 @@ type SecurityPolicyOptions struct {
 	ModelGatewayPolicyRegex                                *bool
 	ModelGatewayProviderPlugins                            *bool
 	SkillScanHighAction                                    *string
+	MCPStdioScanHighAction                                 *string
 }
 
 func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context, q *sqlc.Queries, cur domain.ModelGatewayD129Switches, params map[string]any) (domain.ModelGatewayD129Switches, error) {
@@ -450,6 +451,15 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			p.SkillScanHighAction = v
 		}
 		params["skill_scan_high_action"] = p.SkillScanHighAction
+		p.MCPStdioScanHighAction = cur.EffectiveMCPStdioScanHighAction()
+		if opt.MCPStdioScanHighAction != nil {
+			v := *opt.MCPStdioScanHighAction
+			if v != domain.SkillScanHighWarn && v != domain.SkillScanHighBlock {
+				return invalidArgument("mcp_stdio_scan_high_action", domain.ErrInvalidMCPStdioScanHighAction)
+			}
+			p.MCPStdioScanHighAction = v
+		}
+		params["mcp_stdio_scan_high_action"] = p.MCPStdioScanHighAction
 		if p.BreakGlassApproval != cur.BreakGlassApproval {
 			if mails, err = s.notifyPolicy(ctx, q, tenantID, "break_glass_policy_changed", "break_glass.policy_changed",
 				map[string]any{"OwnerApproval": p.BreakGlassApproval == domain.BreakGlassOwnerApproval}); err != nil {

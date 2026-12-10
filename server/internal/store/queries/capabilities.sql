@@ -44,8 +44,8 @@ JOIN skill_versions v ON v.tenant_id = s.tenant_id AND v.id = s.current_version_
 WHERE s.tenant_id = $1;
 
 -- name: CreateMcpServer :one
-INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, scan_status, scan_report, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING *;
 
 -- name: GetMcpServer :one
@@ -64,6 +64,8 @@ SET description = coalesce(sqlc.narg('description'), description),
     status = coalesce(sqlc.narg('status'), status),
     config = coalesce(sqlc.narg('config'), config),
     secret_ids = coalesce(sqlc.narg('secret_ids')::text[], secret_ids),
+    scan_status = coalesce(sqlc.narg('scan_status'), scan_status),
+    scan_report = coalesce(sqlc.narg('scan_report'), scan_report),
     config_version = config_version + CASE WHEN sqlc.narg('config')::jsonb IS NULL THEN 0 ELSE 1 END,
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')

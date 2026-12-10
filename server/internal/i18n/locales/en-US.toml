@@ -231,6 +231,8 @@ other = "The revision must be approved by a tenant admin before it can be publis
 other = "The instance is not available in its current state"
 [error.SKILL_SCAN_BLOCKED]
 other = "Skill security scan detected high-risk findings and tenant policy blocks publishing"
+[error.MCP_SCAN_BLOCKED]
+other = "stdio MCP security scan detected high-risk findings and tenant policy blocks saving"
 [error.PROVIDER_PLUGIN_NOT_ALLOWED]
 other = "This provider plugin is not in the platform allowlist or provider plugins are disabled"
 

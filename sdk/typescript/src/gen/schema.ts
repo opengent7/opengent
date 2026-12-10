@@ -9746,6 +9746,7 @@ export interface components {
       | "ADDRESS_NOT_ALLOWED"
       | "OBJECT_STORAGE_NOT_CONFIGURED"
       | "SKILL_SCAN_BLOCKED"
+      | "MCP_SCAN_BLOCKED"
       | "PROVIDER_PLUGIN_NOT_ALLOWED";
     ErrorBody: {
       error: {
@@ -10495,6 +10496,12 @@ export interface components {
        * @enum {string}
        */
       skill_scan_high_action?: "warn" | "block";
+      /**
+       * @description `stdio` MCP Server 静态安全扫描检出 high 风险时的独立租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
+       *     `block` 阻断高危 `stdio` MCP 的创建与配置更新，并在实例能力同步时自动跳过已有高危 `stdio` MCP。省略时保持当前值。
+       * @enum {string}
+       */
+      mcp_stdio_scan_high_action?: "warn" | "block";
       /** @description 只读：当前平台总闸门的 D-129 放开状态与上限，供租户管理界面提示可用性。写入时忽略。 */
       readonly platform_model_gateway_d129?: components["schemas"]["ModelGatewayD129Gates"];
     };
@@ -13476,6 +13483,23 @@ export interface components {
        * @description 响应出站字节数
        */
       bytes_out?: number;
+      /** @description 以租户月度派生密钥 HMAC 后的不可逆会话指纹（`sesh_...`，D-133）；无会话头或非模型网关路径时省略，不含明文会话 ID */
+      session_hash?: string;
+      /**
+       * Format: int64
+       * @description 模型网关 `/m/` 请求中系统提示词（`system` / `instructions` / `systemInstruction` / system 角色消息）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+       */
+      system_bytes?: number;
+      /**
+       * Format: int64
+       * @description 模型网关 `/m/` 请求中工具定义（`tools` / `functions`）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+       */
+      tools_bytes?: number;
+      /**
+       * Format: int64
+       * @description 模型网关 `/m/` 请求中对话消息段（`messages` / `input` / `contents`）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+       */
+      messages_bytes?: number;
       /**
        * Format: int64
        * @description 上游原生服务端网页搜索请求次数（D-076 / D-122）；没有报告或为 0 时省略
@@ -13610,6 +13634,13 @@ export interface components {
       matched_policy_ids: string[];
       /** @enum {string} */
       content_route_source?: "" | "rule" | "decision_model";
+      /** @description 规则意图路由命中的稳定规则 ID（`crr_...` 或配置 ID，D-133）；未命中规则时省略，不含自由文本名称或正文 */
+      content_route_rule_id?: string;
+      /**
+       * @description 内容/意图路由的置信度固定枚举（D-133）：规则命中为 `exact_rule`，决策模型为 `high`/`medium`/`low`，决策降级为 `fallback`
+       * @enum {string}
+       */
+      content_route_confidence?: "" | "exact_rule" | "high" | "medium" | "low" | "fallback";
       /**
        * Format: int64
        * @description 该次尝试的输入 Token（仅当记录了用量时返回）
@@ -16420,6 +16451,8 @@ export interface components {
     };
     /** @description 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。 */
     ModelRouteContentRule: {
+      /** @description 可选的稳定规则 ID；省略时在规范化保存时自动生成确定性短 ID（`crr_...`）用于 D-133 尝试账本元数据引用 */
+      id?: string;
       name: string;
       has_tools?: boolean;
       has_images?: boolean;
@@ -17275,6 +17308,10 @@ export interface components {
        * @enum {string}
        */
       delivery_mode?: "direct" | "gateway";
+      /** @description `stdio` MCP Server 静态安全扫描状态（`pending` / `clean` / `warn` / `high`）；远程 MCP 默认 `clean` */
+      scan_status?: components["schemas"]["SkillScanStatus"];
+      /** @description `stdio` MCP Server 静态安全扫描报告（仅含规则 ID、风险等级、位置与静态说明，严禁回显参数或环境变量明文） */
+      scan_report?: components["schemas"]["SkillScanReport"];
     };
     McpServerList: {
       items: components["schemas"]["McpServer"][];
@@ -31652,7 +31689,8 @@ export interface operations {
            *           "description": "Connect GitHub Copilot subscriptions via OpenCode v1 provider plugin.",
            *           "provider_id": "github-copilot",
            *           "stars": 120,
-           *           "installed": false
+           *           "installed": false,
+           *           "allowed": false
            *         }
            *       ],
            *       "remote_loaded": true,

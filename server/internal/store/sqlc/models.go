@@ -693,35 +693,37 @@ type LifecyclePolicy struct {
 }
 
 type LlmAttempt struct {
-	AttemptID          string
-	TenantID           string
-	RequestID          string
-	AttemptNo          int32
-	ProjectID          string
-	UserID             string
-	InstanceID         string
-	CallerKind         string
-	TargetScope        string
-	RouteGroupID       string
-	RevisionID         string
-	ProviderID         string
-	AccountID          string
-	RequestedModel     string
-	Status             string
-	ErrorClass         pgtype.Text
-	StatusCode         pgtype.Int4
-	Wrote              bool
-	FirstByteMs        pgtype.Int8
-	LatencyMs          pgtype.Int8
-	StartedAt          pgtype.Timestamptz
-	FinishedAt         pgtype.Timestamptz
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	VirtualKeyID       pgtype.Text
-	BackendTraceID     pgtype.Text
-	Continuation       bool
-	MatchedPolicyIds   []string
-	ContentRouteSource string
+	AttemptID              string
+	TenantID               string
+	RequestID              string
+	AttemptNo              int32
+	ProjectID              string
+	UserID                 string
+	InstanceID             string
+	CallerKind             string
+	TargetScope            string
+	RouteGroupID           string
+	RevisionID             string
+	ProviderID             string
+	AccountID              string
+	RequestedModel         string
+	Status                 string
+	ErrorClass             pgtype.Text
+	StatusCode             pgtype.Int4
+	Wrote                  bool
+	FirstByteMs            pgtype.Int8
+	LatencyMs              pgtype.Int8
+	StartedAt              pgtype.Timestamptz
+	FinishedAt             pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	VirtualKeyID           pgtype.Text
+	BackendTraceID         pgtype.Text
+	Continuation           bool
+	MatchedPolicyIds       []string
+	ContentRouteSource     string
+	ContentRouteRuleID     string
+	ContentRouteConfidence string
 }
 
 type LlmAttemptUsageEvent struct {
@@ -852,6 +854,10 @@ type LlmUsageEvent struct {
 	CacheWrite1hTokens    pgtype.Int8
 	StopReason            pgtype.Text
 	Stream                pgtype.Bool
+	SessionHash           pgtype.Text
+	SystemBytes           pgtype.Int8
+	ToolsBytes            pgtype.Int8
+	MessagesBytes         pgtype.Int8
 }
 
 type LlmUsageHourly struct {
@@ -958,6 +964,8 @@ type McpServer struct {
 	CreatedBy        pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	ScanStatus       string
+	ScanReport       []byte
 }
 
 type Membership struct {

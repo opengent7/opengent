@@ -40,7 +40,13 @@ func (p *CredentialProxy) piiSession(tenantID string) *pii.Session {
 	return p.ModelGateway.PIIRegistry.NewSession(tenantID)
 }
 
-// 严禁将轮次路由决策或提示摘录落库或记日志。
+type contentRouteOutcome struct {
+	Source     string
+	RuleID     string
+	Confidence string
+}
+
+// 严禁将轮次路由决策或提示摘录落库或记日志；仅返回规则 ID 与固定置信度枚举等纯元数据（D-133）。
 func (g *ModelGateway) applyContentRouting(
 	ctx context.Context,
 	p *CredentialProxy,
@@ -51,23 +57,35 @@ func (g *ModelGateway) applyContentRouting(
 	ordered []route.Candidate,
 	reqBody []byte,
 	reqTokens int64,
-) ([]route.Candidate, []byte, string, bool) {
+) ([]route.Candidate, []byte, contentRouteOutcome, bool) {
 	if !rt.ContentRoutingEnabled || !rt.ContentRouting.Active() {
-		return ordered, reqBody, "", false
+		return ordered, reqBody, contentRouteOutcome{}, false
 	}
 	features := contentroute.ExtractFeatures(proto, reqBody)
-	source := ""
+	var outcome contentRouteOutcome
 	dec, ok := contentroute.MatchRule(rt.ContentRouting.Rules, features)
 	if ok {
-		source = "rule"
+		outcome = contentRouteOutcome{
+			Source:     "rule",
+			RuleID:     dec.RuleID,
+			Confidence: domain.ContentRouteConfidenceExactRule,
+		}
 	} else if rt.DecisionTarget != nil {
 		dec, ok = g.runDecisionModel(ctx, p, r, mc, rt, features)
 		if ok {
-			source = "decision_model"
+			outcome = contentRouteOutcome{
+				Source:     "decision_model",
+				Confidence: dec.Confidence,
+			}
+		} else {
+			return ordered, reqBody, contentRouteOutcome{
+				Source:     "decision_model",
+				Confidence: domain.ContentRouteConfidenceFallback,
+			}, false
 		}
 	}
 	if !ok {
-		return ordered, reqBody, "", false
+		return ordered, reqBody, contentRouteOutcome{}, false
 	}
 	var nextOrdered []route.Candidate
 	if fits, tooSmall := route.RoomySplit(ordered, reqTokens); len(tooSmall) > 0 {
@@ -85,7 +103,7 @@ func (g *ModelGateway) applyContentRouting(
 		nextBody = contentroute.ApplyReasoningEffort(proto, reqBody, dec.ReasoningEffort)
 		appliedEffort = true
 	}
-	return nextOrdered, nextBody, source, appliedEffort
+	return nextOrdered, nextBody, outcome, appliedEffort
 }
 
 func (g *ModelGateway) runDecisionModel(

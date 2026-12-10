@@ -21280,6 +21280,7 @@ components:
         - ADDRESS_NOT_ALLOWED
         - OBJECT_STORAGE_NOT_CONFIGURED
         - SKILL_SCAN_BLOCKED
+        - MCP_SCAN_BLOCKED
         - PROVIDER_PLUGIN_NOT_ALLOWED
     ErrorBody:
       type: object
@@ -22378,6 +22379,12 @@ components:
           description: |
             Skill 安全扫描发现 high 风险时的租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
             `block` 严格阻断高危 Skill 的创建/导入/新版本上传，并在实例能力同步时自动跳过已有高危 Skill。省略时保持当前值。
+        mcp_stdio_scan_high_action:
+          type: string
+          enum: [warn, block]
+          description: |
+            `stdio` MCP Server 静态安全扫描检出 high 风险时的独立租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
+            `block` 阻断高危 `stdio` MCP 的创建与配置更新，并在实例能力同步时自动跳过已有高危 `stdio` MCP。省略时保持当前值。
         platform_model_gateway_d129:
           $ref: "#/components/schemas/ModelGatewayD129Gates"
           readOnly: true
@@ -26877,6 +26884,24 @@ components:
           type: integer
           format: int64
           description: 响应出站字节数
+        session_hash:
+          type: string
+          description: 以租户月度派生密钥 HMAC 后的不可逆会话指纹（`sesh_...`，D-133）；无会话头或非模型网关路径时省略，不含明文会话 ID
+        system_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 模型网关 `/m/` 请求中系统提示词（`system` / `instructions` / `systemInstruction` / system 角色消息）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+        tools_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 模型网关 `/m/` 请求中工具定义（`tools` / `functions`）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+        messages_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 模型网关 `/m/` 请求中对话消息段（`messages` / `input` / `contents`）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
         web_search_requests:
           type: integer
           format: int64
@@ -27045,6 +27070,13 @@ components:
         content_route_source:
           type: string
           enum: ["", rule, decision_model]
+        content_route_rule_id:
+          type: string
+          description: 规则意图路由命中的稳定规则 ID（`crr_...` 或配置 ID，D-133）；未命中规则时省略，不含自由文本名称或正文
+        content_route_confidence:
+          type: string
+          enum: ["", exact_rule, high, medium, low, fallback]
+          description: 内容/意图路由的置信度固定枚举（D-133）：规则命中为 `exact_rule`，决策模型为 `high`/`medium`/`low`，决策降级为 `fallback`
         input_tokens:
           type: integer
           format: int64
@@ -30960,6 +30992,10 @@ components:
       description: 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
       required: [name, target_member_index]
       properties:
+        id:
+          type: string
+          maxLength: 64
+          description: 可选的稳定规则 ID；省略时在规范化保存时自动生成确定性短 ID（`crr_...`）用于 D-133 尝试账本元数据引用
         name:
           type: string
           minLength: 1
@@ -32532,6 +32568,12 @@ components:
           description: |
             远程 MCP 当前持久化的连接方式（仅 `kind = remote` 时返回，D-126）：`gateway` 经平台 Gateway mTLS 代理按次鉴权、在 Gateway 内存中注入凭据并记录元数据审计，
             真实密钥不进入实例且无需配置实例出站白名单；`direct` 由实例直接连接远程地址。
+        scan_status:
+          $ref: "#/components/schemas/SkillScanStatus"
+          description: "`stdio` MCP Server 静态安全扫描状态（`pending` / `clean` / `warn` / `high`）；远程 MCP 默认 `clean`"
+        scan_report:
+          $ref: "#/components/schemas/SkillScanReport"
+          description: "`stdio` MCP Server 静态安全扫描报告（仅含规则 ID、风险等级、位置与静态说明，严禁回显参数或环境变量明文）"
     McpServerList:
       type: object
       required: [items]

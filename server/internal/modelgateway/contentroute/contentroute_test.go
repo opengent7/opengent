@@ -174,6 +174,39 @@ func TestApplyReasoningEffortStripsFoldedAliases(t *testing.T) {
 	}
 }
 
+func TestRuleIDAndDecisionConfidence(t *testing.T) {
+	hasTools := true
+	dec, idx, ok := MatchRuleWithIndex([]domain.ContentRoutingRule{
+		{Name: "tool-heavy", HasTools: &hasTools, TargetMemberIndex: 1, ReasoningEffort: "high"},
+	}, Features{HasTools: true})
+	if !ok || idx != 0 {
+		t.Fatalf("expected rule match, got ok=%v idx=%d", ok, idx)
+	}
+	if !strings.HasPrefix(dec.RuleID, "crr_") || dec.Confidence != domain.ContentRouteConfidenceExactRule {
+		t.Fatalf("unexpected rule metadata: %+v", dec)
+	}
+
+	explicit, _, ok := MatchRuleWithIndex([]domain.ContentRoutingRule{
+		{ID: "rule_custom_1", Name: "custom", HasTools: &hasTools, TargetMemberIndex: 0},
+	}, Features{HasTools: true})
+	if !ok || explicit.RuleID != "rule_custom_1" || explicit.Confidence != domain.ContentRouteConfidenceExactRule {
+		t.Fatalf("expected explicit rule ID, got %+v", explicit)
+	}
+
+	hi, ok := ParseDecisionReply(wire.Chat, []byte(`{"choices":[{"message":{"content":"{\"member_index\":1,\"confidence\":\"high\"}"}}]}`), 2)
+	if !ok || hi.Confidence != domain.ContentRouteConfidenceHigh {
+		t.Fatalf("expected high confidence, got %+v ok=%v", hi, ok)
+	}
+	lo, ok := ParseDecisionReply(wire.Chat, []byte(`{"choices":[{"message":{"content":"{\"member_index\":0,\"confidence\":\"LOW\"}"}}]}`), 2)
+	if !ok || lo.Confidence != domain.ContentRouteConfidenceLow {
+		t.Fatalf("expected low confidence, got %+v ok=%v", lo, ok)
+	}
+	def, ok := ParseDecisionReply(wire.Chat, []byte(`{"choices":[{"message":{"content":"{\"member_index\":0,\"confidence\":\"free-text-injection\"}"}}]}`), 2)
+	if !ok || def.Confidence != domain.ContentRouteConfidenceMedium {
+		t.Fatalf("unrecognized confidence must coerce to medium, got %+v ok=%v", def, ok)
+	}
+}
+
 func FuzzParseDecisionReply(f *testing.F) {
 	f.Add([]byte(`{"content":[{"type":"text","text":"{\"member_index\":0,\"reasoning_effort\":\"low\"}"}]}`))
 	f.Add([]byte(`{"choices":[{"message":{"content":"{\"member_index\":1}"}}]}`))

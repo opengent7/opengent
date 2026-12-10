@@ -483,11 +483,17 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		creds.SetPluginIntegrityFailures(failed)
 		metrics := gateway.NewModelGatewayMetrics(clk)
 		metrics.PluginDigestMismatch(failed)
+		sessionHMACKey, err := box.DeriveKey(gateway.LLMSessionHMACSecretLabel())
+		if err != nil {
+			_ = magpieMgr.Close()
+			return nil, fmt.Errorf("derive llm session hmac key: %w", err)
+		}
 		proxy.ModelGateway = &gateway.ModelGateway{
 			Limits:            wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
 			Routes:            creds,
 			Plugins:           plugins,
 			Registry:          route.NewRegistry(route.Options{Clock: clk, StickyTTL: mg.AffinityTTL}),
+			SessionHMACKey:    sessionHMACKey,
 			PIIRegistry:       pii.NewRegistry(0),
 			Budget:            gateway.NewBudgetGuard(creds, clk),
 			MagpiePlugins:     magpieMgr,

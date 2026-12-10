@@ -201,7 +201,8 @@ INSERT INTO llm_usage_events (
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests,
     stop_reason, stream,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
-    bytes_in, bytes_out, client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
+    bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes,
+    client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
     first_byte_ms, client_protocol
 ) VALUES (
     $1, 'request_terminal', $1, $2, $3, $4,
@@ -215,7 +216,8 @@ INSERT INTO llm_usage_events (
     $31, $32, $33, $34,
     $35, $36, $37, $38,
     $39, $40, $41, $42,
-    $43
+    $43, $44, $45, $46,
+    $47
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING
 `
 
@@ -254,6 +256,10 @@ type InsertModelRequestParams struct {
 	LatencyMs          int64
 	BytesIn            int64
 	BytesOut           int64
+	SessionHash        pgtype.Text
+	SystemBytes        pgtype.Int8
+	ToolsBytes         pgtype.Int8
+	MessagesBytes      pgtype.Int8
 	ClientAborted      bool
 	PriceSnapshot      []byte
 	CostAmount         pgtype.Numeric
@@ -301,6 +307,10 @@ func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequest
 		arg.LatencyMs,
 		arg.BytesIn,
 		arg.BytesOut,
+		arg.SessionHash,
+		arg.SystemBytes,
+		arg.ToolsBytes,
+		arg.MessagesBytes,
 		arg.ClientAborted,
 		arg.PriceSnapshot,
 		arg.CostAmount,
@@ -636,6 +646,7 @@ SELECT a.attempt_id, a.request_id, a.attempt_no, a.route_group_id, a.revision_id
        a.provider_id, a.account_id, a.requested_model, a.status, a.error_class, a.status_code,
        a.wrote, a.first_byte_ms, a.latency_ms, a.started_at, a.finished_at, a.backend_trace_id,
        a.continuation, a.matched_policy_ids, a.content_route_source,
+       a.content_route_rule_id, a.content_route_confidence,
        coalesce(rg.name, '')::text AS route_group_name,
        coalesce(p.name, '')::text AS provider_name,
        coalesce(ac.account_label, '')::text AS account_label,
@@ -665,39 +676,41 @@ type ListLLMAttemptsByRequestParams struct {
 }
 
 type ListLLMAttemptsByRequestRow struct {
-	AttemptID          string
-	RequestID          string
-	AttemptNo          int32
-	RouteGroupID       string
-	RevisionID         string
-	ProviderID         string
-	AccountID          string
-	RequestedModel     string
-	Status             string
-	ErrorClass         pgtype.Text
-	StatusCode         pgtype.Int4
-	Wrote              bool
-	FirstByteMs        pgtype.Int8
-	LatencyMs          pgtype.Int8
-	StartedAt          pgtype.Timestamptz
-	FinishedAt         pgtype.Timestamptz
-	BackendTraceID     pgtype.Text
-	Continuation       bool
-	MatchedPolicyIds   []string
-	ContentRouteSource string
-	RouteGroupName     string
-	ProviderName       string
-	AccountLabel       string
-	InputTokens        pgtype.Int8
-	OutputTokens       pgtype.Int8
-	CacheReadTokens    pgtype.Int8
-	CacheWriteTokens   pgtype.Int8
-	CacheWrite1hTokens pgtype.Int8
-	ReasoningTokens    pgtype.Int8
-	WebSearchRequests  pgtype.Int8
-	CostAmount         pgtype.Numeric
-	CostCurrency       pgtype.Text
-	CostStatus         pgtype.Text
+	AttemptID              string
+	RequestID              string
+	AttemptNo              int32
+	RouteGroupID           string
+	RevisionID             string
+	ProviderID             string
+	AccountID              string
+	RequestedModel         string
+	Status                 string
+	ErrorClass             pgtype.Text
+	StatusCode             pgtype.Int4
+	Wrote                  bool
+	FirstByteMs            pgtype.Int8
+	LatencyMs              pgtype.Int8
+	StartedAt              pgtype.Timestamptz
+	FinishedAt             pgtype.Timestamptz
+	BackendTraceID         pgtype.Text
+	Continuation           bool
+	MatchedPolicyIds       []string
+	ContentRouteSource     string
+	ContentRouteRuleID     string
+	ContentRouteConfidence string
+	RouteGroupName         string
+	ProviderName           string
+	AccountLabel           string
+	InputTokens            pgtype.Int8
+	OutputTokens           pgtype.Int8
+	CacheReadTokens        pgtype.Int8
+	CacheWriteTokens       pgtype.Int8
+	CacheWrite1hTokens     pgtype.Int8
+	ReasoningTokens        pgtype.Int8
+	WebSearchRequests      pgtype.Int8
+	CostAmount             pgtype.Numeric
+	CostCurrency           pgtype.Text
+	CostStatus             pgtype.Text
 }
 
 func (q *Queries) ListLLMAttemptsByRequest(ctx context.Context, arg ListLLMAttemptsByRequestParams) ([]ListLLMAttemptsByRequestRow, error) {
@@ -730,6 +743,8 @@ func (q *Queries) ListLLMAttemptsByRequest(ctx context.Context, arg ListLLMAttem
 			&i.Continuation,
 			&i.MatchedPolicyIds,
 			&i.ContentRouteSource,
+			&i.ContentRouteRuleID,
+			&i.ContentRouteConfidence,
 			&i.RouteGroupName,
 			&i.ProviderName,
 			&i.AccountLabel,
@@ -836,6 +851,7 @@ SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cache_write_1h_tokens,
        e.reasoning_tokens, e.stop_reason, e.stream,
        e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+       e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
        e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
        e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
        e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type,
@@ -923,6 +939,10 @@ type ListLLMUsageRequestsRow struct {
 	VirtualKeyID               pgtype.Text
 	BytesIn                    int64
 	BytesOut                   int64
+	SessionHash                pgtype.Text
+	SystemBytes                pgtype.Int8
+	ToolsBytes                 pgtype.Int8
+	MessagesBytes              pgtype.Int8
 	WebSearchRequests          pgtype.Int8
 	UsageStatus                string
 	Status                     string
@@ -997,6 +1017,10 @@ func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequ
 			&i.VirtualKeyID,
 			&i.BytesIn,
 			&i.BytesOut,
+			&i.SessionHash,
+			&i.SystemBytes,
+			&i.ToolsBytes,
+			&i.MessagesBytes,
 			&i.WebSearchRequests,
 			&i.UsageStatus,
 			&i.Status,
@@ -1402,37 +1426,40 @@ const startLLMAttempt = `-- name: StartLLMAttempt :exec
 INSERT INTO llm_attempts (
     attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at, continuation,
-    matched_policy_ids, content_route_source
+    matched_policy_ids, content_route_source, content_route_rule_id, content_route_confidence
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
     $11,
     $12, $13, $14, $15, 'dispatching',
     $16, $17,
-    $18::text[], $19
+    $18::text[], $19,
+    $20, $21
 )
 `
 
 type StartLLMAttemptParams struct {
-	AttemptID          string
-	TenantID           string
-	RequestID          string
-	AttemptNo          int32
-	ProjectID          string
-	UserID             string
-	InstanceID         string
-	CallerKind         string
-	VirtualKeyID       pgtype.Text
-	TargetScope        string
-	RouteGroupID       string
-	RevisionID         string
-	ProviderID         string
-	AccountID          string
-	RequestedModel     string
-	StartedAt          pgtype.Timestamptz
-	Continuation       bool
-	MatchedPolicyIds   []string
-	ContentRouteSource string
+	AttemptID              string
+	TenantID               string
+	RequestID              string
+	AttemptNo              int32
+	ProjectID              string
+	UserID                 string
+	InstanceID             string
+	CallerKind             string
+	VirtualKeyID           pgtype.Text
+	TargetScope            string
+	RouteGroupID           string
+	RevisionID             string
+	ProviderID             string
+	AccountID              string
+	RequestedModel         string
+	StartedAt              pgtype.Timestamptz
+	Continuation           bool
+	MatchedPolicyIds       []string
+	ContentRouteSource     string
+	ContentRouteRuleID     string
+	ContentRouteConfidence string
 }
 
 func (q *Queries) StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams) error {
@@ -1456,6 +1483,8 @@ func (q *Queries) StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams
 		arg.Continuation,
 		arg.MatchedPolicyIds,
 		arg.ContentRouteSource,
+		arg.ContentRouteRuleID,
+		arg.ContentRouteConfidence,
 	)
 	return err
 }

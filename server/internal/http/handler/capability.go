@@ -505,6 +505,8 @@ func mcpDTO(v service.McpView) (gen.McpServer, error) {
 		Mode: gen.McpServerMode(v.Mode), ConfigVersion: int(v.ConfigVersion), CreatedBy: v.CreatedBy,
 		UncoveredDomains: optNonNilSlice(v.UncoveredDomains), Stdio: stdio, Remote: remote,
 		DisabledTools: optSliceClone(v.Config.DisabledTools),
+		ScanStatus:    optEnum[gen.SkillScanStatus](v.ScanStatus),
+		ScanReport:    skillScanReportDTO(v.ScanReport),
 		CreatedAt:     v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 	if v.Config.Remote != nil {

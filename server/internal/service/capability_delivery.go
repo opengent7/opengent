@@ -80,12 +80,13 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 			return err
 		}
 		d := delivery{
-			s:                   s,
-			q:                   q,
-			inst:                inst,
-			mcpGateway:          mcpGatewaySupported,
-			blockHighRiskSkills: secPol.BlocksHighRiskSkills(),
-			gwSecrets:           gwSecrets,
+			s:                     s,
+			q:                     q,
+			inst:                  inst,
+			mcpGateway:            mcpGatewaySupported,
+			blockHighRiskSkills:   secPol.BlocksHighRiskSkills(),
+			blockHighRiskStdioMCP: secPol.BlocksHighRiskStdioMCP(),
+			gwSecrets:             gwSecrets,
 		}
 		if err := d.skills(ctx, enabled, out); err != nil {
 			return err
@@ -103,7 +104,7 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 			return err
 		}
 		out.SkippedGatewayMCPs = d.skippedGatewayMCPs
-		if len(d.secretIDs) == 0 && len(d.skippedPlugins) == 0 && len(d.skippedHighRiskSkills) == 0 {
+		if len(d.secretIDs) == 0 && len(d.skippedPlugins) == 0 && len(d.skippedHighRiskSkills) == 0 && len(d.skippedHighRiskMCPs) == 0 {
 			return nil
 		}
 		params := map[string]any{
@@ -111,6 +112,9 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 		}
 		if len(d.skippedHighRiskSkills) > 0 {
 			params["skipped_high_risk_skill_ids"] = d.skippedHighRiskSkills
+		}
+		if len(d.skippedHighRiskMCPs) > 0 {
+			params["skipped_high_risk_mcp_ids"] = d.skippedHighRiskMCPs
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useCapabilitySecrets",
@@ -149,12 +153,14 @@ type delivery struct {
 	inst                  sqlc.AgentInstance
 	mcpGateway            bool
 	blockHighRiskSkills   bool
+	blockHighRiskStdioMCP bool
 	gwSecrets             map[string]bool
 	secretIDs             []string
 	skipped               []string
 	skippedPlugins        []string
 	skippedGatewayMCPs    []string
 	skippedHighRiskSkills []string
+	skippedHighRiskMCPs   []string
 }
 
 func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
@@ -265,6 +271,18 @@ func (d *delivery) mcpServers(ctx context.Context, enabled map[string]bool, out 
 		var cfg domain.MCPConfig
 		if err := json.Unmarshal(r.Config, &cfg); err != nil {
 			return fmt.Errorf("decode mcp %s: %w", r.ID, err)
+		}
+		if r.Kind == "stdio" && d.blockHighRiskStdioMCP {
+			blocked := r.ScanStatus == skillscan.StatusHigh
+			if !blocked && (r.ScanStatus == "" || r.ScanStatus == skillscan.StatusPending) && cfg.Stdio != nil {
+				if scanMcpStdioConfig(cfg.Stdio).Status == skillscan.StatusHigh {
+					blocked = true
+				}
+			}
+			if blocked {
+				d.skippedHighRiskMCPs = append(d.skippedHighRiskMCPs, r.ID)
+				continue
+			}
 		}
 		m := runtimeagent.MCPPayload{
 			ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID,

@@ -3335,6 +3335,36 @@ func (e LlmCostTotalCurrency) Valid() bool {
 	}
 }
 
+// Defines values for LlmRequestAttemptContentRouteConfidence.
+const (
+	LlmRequestAttemptContentRouteConfidenceEmpty     LlmRequestAttemptContentRouteConfidence = ""
+	LlmRequestAttemptContentRouteConfidenceExactRule LlmRequestAttemptContentRouteConfidence = "exact_rule"
+	LlmRequestAttemptContentRouteConfidenceFallback  LlmRequestAttemptContentRouteConfidence = "fallback"
+	LlmRequestAttemptContentRouteConfidenceHigh      LlmRequestAttemptContentRouteConfidence = "high"
+	LlmRequestAttemptContentRouteConfidenceLow       LlmRequestAttemptContentRouteConfidence = "low"
+	LlmRequestAttemptContentRouteConfidenceMedium    LlmRequestAttemptContentRouteConfidence = "medium"
+)
+
+// Valid indicates whether the value is a known member of the LlmRequestAttemptContentRouteConfidence enum.
+func (e LlmRequestAttemptContentRouteConfidence) Valid() bool {
+	switch e {
+	case LlmRequestAttemptContentRouteConfidenceEmpty:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceExactRule:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceFallback:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceHigh:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceLow:
+		return true
+	case LlmRequestAttemptContentRouteConfidenceMedium:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LlmRequestAttemptContentRouteSource.
 const (
 	LlmRequestAttemptContentRouteSourceDecisionModel LlmRequestAttemptContentRouteSource = "decision_model"
@@ -9953,6 +9983,24 @@ func (e TenantSecurityPolicyIdeTerminalEnv) Valid() bool {
 	}
 }
 
+// Defines values for TenantSecurityPolicyMcpStdioScanHighAction.
+const (
+	TenantSecurityPolicyMcpStdioScanHighActionBlock TenantSecurityPolicyMcpStdioScanHighAction = "block"
+	TenantSecurityPolicyMcpStdioScanHighActionWarn  TenantSecurityPolicyMcpStdioScanHighAction = "warn"
+)
+
+// Valid indicates whether the value is a known member of the TenantSecurityPolicyMcpStdioScanHighAction enum.
+func (e TenantSecurityPolicyMcpStdioScanHighAction) Valid() bool {
+	switch e {
+	case TenantSecurityPolicyMcpStdioScanHighActionBlock:
+		return true
+	case TenantSecurityPolicyMcpStdioScanHighActionWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantSecurityPolicyMinSandboxLevel.
 const (
 	TenantSecurityPolicyMinSandboxLevelGvisor   TenantSecurityPolicyMinSandboxLevel = "gvisor"
@@ -15494,14 +15542,20 @@ type LlmFailoverUsage struct {
 
 // LlmRequestAttempt defines model for LlmRequestAttempt.
 type LlmRequestAttempt struct {
-	AccountId          *string                              `json:"account_id,omitempty"`
-	AccountLabel       *string                              `json:"account_label,omitempty"`
-	AttemptId          string                               `json:"attempt_id"`
-	AttemptNo          int32                                `json:"attempt_no"`
-	BackendTraceId     *string                              `json:"backend_trace_id,omitempty"`
-	CacheReadTokens    *int64                               `json:"cache_read_tokens,omitempty"`
-	CacheWrite1hTokens *int64                               `json:"cache_write_1h_tokens,omitempty"`
-	CacheWriteTokens   *int64                               `json:"cache_write_tokens,omitempty"`
+	AccountId          *string `json:"account_id,omitempty"`
+	AccountLabel       *string `json:"account_label,omitempty"`
+	AttemptId          string  `json:"attempt_id"`
+	AttemptNo          int32   `json:"attempt_no"`
+	BackendTraceId     *string `json:"backend_trace_id,omitempty"`
+	CacheReadTokens    *int64  `json:"cache_read_tokens,omitempty"`
+	CacheWrite1hTokens *int64  `json:"cache_write_1h_tokens,omitempty"`
+	CacheWriteTokens   *int64  `json:"cache_write_tokens,omitempty"`
+
+	// ContentRouteConfidence 内容/意图路由的置信度固定枚举（D-133）：规则命中为 `exact_rule`，决策模型为 `high`/`medium`/`low`，决策降级为 `fallback`
+	ContentRouteConfidence *LlmRequestAttemptContentRouteConfidence `json:"content_route_confidence,omitempty"`
+
+	// ContentRouteRuleId 规则意图路由命中的稳定规则 ID（`crr_...` 或配置 ID，D-133）；未命中规则时省略，不含自由文本名称或正文
+	ContentRouteRuleId *string                              `json:"content_route_rule_id,omitempty"`
 	ContentRouteSource *LlmRequestAttemptContentRouteSource `json:"content_route_source,omitempty"`
 	Continuation       bool                                 `json:"continuation"`
 
@@ -15531,6 +15585,9 @@ type LlmRequestAttempt struct {
 	WebSearchRequests *int64    `json:"web_search_requests,omitempty"`
 	Wrote             bool      `json:"wrote"`
 }
+
+// LlmRequestAttemptContentRouteConfidence 内容/意图路由的置信度固定枚举（D-133）：规则命中为 `exact_rule`，决策模型为 `high`/`medium`/`low`，决策降级为 `fallback`
+type LlmRequestAttemptContentRouteConfidence string
 
 // LlmRequestAttemptContentRouteSource defines model for LlmRequestAttempt.ContentRouteSource.
 type LlmRequestAttemptContentRouteSource string
@@ -15732,6 +15789,9 @@ type LlmUsageRequest struct {
 	// MemberLabel 成员（名字 <邮箱>）；成员已移除时为 ID
 	MemberLabel string `json:"member_label"`
 
+	// MessagesBytes 模型网关 `/m/` 请求中对话消息段（`messages` / `input` / `contents`）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+	MessagesBytes *int64 `json:"messages_bytes,omitempty"`
+
 	// OccurredAt 请求结束的时间
 	OccurredAt   time.Time `json:"occurred_at"`
 	OutputTokens *int64    `json:"output_tokens,omitempty"`
@@ -15765,7 +15825,10 @@ type LlmUsageRequest struct {
 	RouteGroupLabel *string `json:"route_group_label,omitempty"`
 
 	// ServedModel 上游响应报告的实际模型名
-	ServedModel *string               `json:"served_model,omitempty"`
+	ServedModel *string `json:"served_model,omitempty"`
+
+	// SessionHash 以租户月度派生密钥 HMAC 后的不可逆会话指纹（`sesh_...`，D-133）；无会话头或非模型网关路径时省略，不含明文会话 ID
+	SessionHash *string               `json:"session_hash,omitempty"`
 	Status      LlmUsageRequestStatus `json:"status"`
 
 	// StatusCode 写给实例的 HTTP 状态码
@@ -15777,10 +15840,16 @@ type LlmUsageRequest struct {
 	// Stream 客户端是否请求流式输出（D-133）；未知时省略
 	Stream *bool `json:"stream,omitempty"`
 
+	// SystemBytes 模型网关 `/m/` 请求中系统提示词（`system` / `instructions` / `systemInstruction` / system 角色消息）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+	SystemBytes *int64 `json:"system_bytes,omitempty"`
+
 	// TokensPerSecond 输出速度 = output_tokens ÷ (latency_ms − first_byte_ms) 秒；没有输出 Token 或首字节耗时时省略
-	TokensPerSecond *float64                   `json:"tokens_per_second,omitempty"`
-	UsageStatus     LlmUsageRequestUsageStatus `json:"usage_status"`
-	UserId          string                     `json:"user_id"`
+	TokensPerSecond *float64 `json:"tokens_per_second,omitempty"`
+
+	// ToolsBytes 模型网关 `/m/` 请求中工具定义（`tools` / `functions`）的纯字节计数（D-133）；`/p/` 代换路径与非对象请求省略
+	ToolsBytes  *int64                     `json:"tools_bytes,omitempty"`
+	UsageStatus LlmUsageRequestUsageStatus `json:"usage_status"`
+	UserId      string                     `json:"user_id"`
 
 	// VirtualKeyId 虚拟 Key ID（非虚拟 Key 调用省略）
 	VirtualKeyId *string `json:"virtual_key_id,omitempty"`
@@ -15980,16 +16049,22 @@ type McpServer struct {
 	Description  string                 `json:"description"`
 
 	// DisabledTools 按工具名禁用的 MCP 工具列表（D-133）；Gateway 代理层与支持的 Agent 配置文件均会屏蔽这些工具
-	DisabledTools *[]string       `json:"disabled_tools,omitempty"`
-	Id            string          `json:"id"`
-	Kind          McpServerKind   `json:"kind"`
-	Mode          McpServerMode   `json:"mode"`
-	Name          string          `json:"name"`
-	ProjectId     *string         `json:"project_id,omitempty"`
-	Remote        *McpRemote      `json:"remote,omitempty"`
-	Scope         McpServerScope  `json:"scope"`
-	Status        McpServerStatus `json:"status"`
-	Stdio         *McpStdio       `json:"stdio,omitempty"`
+	DisabledTools *[]string     `json:"disabled_tools,omitempty"`
+	Id            string        `json:"id"`
+	Kind          McpServerKind `json:"kind"`
+	Mode          McpServerMode `json:"mode"`
+	Name          string        `json:"name"`
+	ProjectId     *string       `json:"project_id,omitempty"`
+	Remote        *McpRemote    `json:"remote,omitempty"`
+
+	// ScanReport `stdio` MCP Server 静态安全扫描报告（仅含规则 ID、风险等级、位置与静态说明，严禁回显参数或环境变量明文）
+	ScanReport *SkillScanReport `json:"scan_report,omitempty"`
+
+	// ScanStatus `stdio` MCP Server 静态安全扫描状态（`pending` / `clean` / `warn` / `high`）；远程 MCP 默认 `clean`
+	ScanStatus *SkillScanStatus `json:"scan_status,omitempty"`
+	Scope      McpServerScope   `json:"scope"`
+	Status     McpServerStatus  `json:"status"`
+	Stdio      *McpStdio        `json:"stdio,omitempty"`
 
 	// UncoveredDomains 远程 MCP 需要但尚未放行的域名（新建、修改与详情中返回，界面据此提示管理员确认，见 `allowMcpServerEgress`）
 	UncoveredDomains *[]string `json:"uncovered_domains,omitempty"`
@@ -18117,8 +18192,11 @@ type ModelRouteContentRouting struct {
 
 // ModelRouteContentRule 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
 type ModelRouteContentRule struct {
-	HasImages         *bool                                 `json:"has_images,omitempty"`
-	HasTools          *bool                                 `json:"has_tools,omitempty"`
+	HasImages *bool `json:"has_images,omitempty"`
+	HasTools  *bool `json:"has_tools,omitempty"`
+
+	// Id 可选的稳定规则 ID；省略时在规范化保存时自动生成确定性短 ID（`crr_...`）用于 D-133 尝试账本元数据引用
+	Id                *string                               `json:"id,omitempty"`
 	Keywords          *[]string                             `json:"keywords,omitempty"`
 	MaxMessageChars   *int                                  `json:"max_message_chars,omitempty"`
 	MinMessageChars   *int                                  `json:"min_message_chars,omitempty"`
@@ -21562,8 +21640,12 @@ type TenantSecurityPolicy struct {
 	// 列表为这些路由组的模型名，实例内只有占位凭据），没有可用路由组时不下发模型并写 `instance.warning`（`code=no_model_route`）。
 	// 部署未开启模型网关或 Runtime 不支持时同样不下发模型；不会回退到单连接模型供应商，也不会解密其 Key。显式设为 false 时退回
 	// 单连接模型供应商（兼容模式）。运行中的实例重启后生效。
-	InstanceModelGateway *bool                               `json:"instance_model_gateway,omitempty"`
-	MinSandboxLevel      TenantSecurityPolicyMinSandboxLevel `json:"min_sandbox_level"`
+	InstanceModelGateway *bool `json:"instance_model_gateway,omitempty"`
+
+	// McpStdioScanHighAction `stdio` MCP Server 静态安全扫描检出 high 风险时的独立租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
+	// `block` 阻断高危 `stdio` MCP 的创建与配置更新，并在实例能力同步时自动跳过已有高危 `stdio` MCP。省略时保持当前值。
+	McpStdioScanHighAction *TenantSecurityPolicyMcpStdioScanHighAction `json:"mcp_stdio_scan_high_action,omitempty"`
+	MinSandboxLevel        TenantSecurityPolicyMinSandboxLevel         `json:"min_sandbox_level"`
 
 	// ModelGatewayAutoGroupMinProviders 自动编组所需的最少供应商数（1–20，默认 2；设为 1 时单供应商模型也可自动建组发布）。省略时保持当前值。
 	ModelGatewayAutoGroupMinProviders *int `json:"model_gateway_auto_group_min_providers,omitempty"`
@@ -21729,6 +21811,10 @@ type TenantSecurityPolicyIdeExtensionMarketplace string
 // 终端里能直接使用平台模型，但这些变量多一个进程可见）。省略时保持当前值。在下一次打开 IDE 时生效（设置变化时正在运行的
 // code-server 会重启）；Runtime 不支持时打开 IDE 返回 `INVALID_STATE`（`details.reason=runtime_upgrade_required`）。
 type TenantSecurityPolicyIdeTerminalEnv string
+
+// TenantSecurityPolicyMcpStdioScanHighAction `stdio` MCP Server 静态安全扫描检出 high 风险时的独立租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
+// `block` 阻断高危 `stdio` MCP 的创建与配置更新，并在实例能力同步时自动跳过已有高危 `stdio` MCP。省略时保持当前值。
+type TenantSecurityPolicyMcpStdioScanHighAction string
 
 // TenantSecurityPolicyMinSandboxLevel defines model for TenantSecurityPolicy.MinSandboxLevel.
 type TenantSecurityPolicyMinSandboxLevel string

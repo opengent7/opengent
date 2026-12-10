@@ -311,9 +311,9 @@ func (q *Queries) CreateAgentPluginVersion(ctx context.Context, arg CreateAgentP
 }
 
 const createMcpServer = `-- name: CreateMcpServer :one
-INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-RETURNING id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at
+INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, scan_status, scan_report, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+RETURNING id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report
 `
 
 type CreateMcpServerParams struct {
@@ -327,6 +327,8 @@ type CreateMcpServerParams struct {
 	Config           []byte
 	SecretIds        []string
 	ApplicableAgents []string
+	ScanStatus       string
+	ScanReport       []byte
 	CreatedBy        pgtype.Text
 }
 
@@ -342,6 +344,8 @@ func (q *Queries) CreateMcpServer(ctx context.Context, arg CreateMcpServerParams
 		arg.Config,
 		arg.SecretIds,
 		arg.ApplicableAgents,
+		arg.ScanStatus,
+		arg.ScanReport,
 		arg.CreatedBy,
 	)
 	var i McpServer
@@ -361,6 +365,8 @@ func (q *Queries) CreateMcpServer(ctx context.Context, arg CreateMcpServerParams
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ScanStatus,
+		&i.ScanReport,
 	)
 	return i, err
 }
@@ -921,7 +927,7 @@ func (q *Queries) GetCapabilityProbeBucketForUpdate(ctx context.Context, arg Get
 }
 
 const getMcpServer = `-- name: GetMcpServer :one
-SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at FROM mcp_servers WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report FROM mcp_servers WHERE tenant_id = $1 AND id = $2
 `
 
 type GetMcpServerParams struct {
@@ -948,12 +954,14 @@ func (q *Queries) GetMcpServer(ctx context.Context, arg GetMcpServerParams) (Mcp
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ScanStatus,
+		&i.ScanReport,
 	)
 	return i, err
 }
 
 const getMcpServerForUpdate = `-- name: GetMcpServerForUpdate :one
-SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at FROM mcp_servers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report FROM mcp_servers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetMcpServerForUpdateParams struct {
@@ -980,6 +988,8 @@ func (q *Queries) GetMcpServerForUpdate(ctx context.Context, arg GetMcpServerFor
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ScanStatus,
+		&i.ScanReport,
 	)
 	return i, err
 }
@@ -1568,7 +1578,7 @@ func (q *Queries) ListMcpProxyRequests(ctx context.Context, arg ListMcpProxyRequ
 }
 
 const listMcpServers = `-- name: ListMcpServers :many
-SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at FROM mcp_servers WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name
+SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report FROM mcp_servers WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name
 `
 
 func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpServer, error) {
@@ -1596,6 +1606,8 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ScanStatus,
+			&i.ScanReport,
 		); err != nil {
 			return nil, err
 		}
@@ -2320,10 +2332,12 @@ SET description = coalesce($1, description),
     status = coalesce($3, status),
     config = coalesce($4, config),
     secret_ids = coalesce($5::text[], secret_ids),
+    scan_status = coalesce($6, scan_status),
+    scan_report = coalesce($7, scan_report),
     config_version = config_version + CASE WHEN $4::jsonb IS NULL THEN 0 ELSE 1 END,
     updated_at = now()
-WHERE tenant_id = $6 AND id = $7
-RETURNING id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at
+WHERE tenant_id = $8 AND id = $9
+RETURNING id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report
 `
 
 type UpdateMcpServerParams struct {
@@ -2332,6 +2346,8 @@ type UpdateMcpServerParams struct {
 	Status           pgtype.Text
 	Config           []byte
 	SecretIds        []string
+	ScanStatus       pgtype.Text
+	ScanReport       []byte
 	TenantID         string
 	ID               string
 }
@@ -2343,6 +2359,8 @@ func (q *Queries) UpdateMcpServer(ctx context.Context, arg UpdateMcpServerParams
 		arg.Status,
 		arg.Config,
 		arg.SecretIds,
+		arg.ScanStatus,
+		arg.ScanReport,
 		arg.TenantID,
 		arg.ID,
 	)
@@ -2363,6 +2381,8 @@ func (q *Queries) UpdateMcpServer(ctx context.Context, arg UpdateMcpServerParams
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ScanStatus,
+		&i.ScanReport,
 	)
 	return i, err
 }

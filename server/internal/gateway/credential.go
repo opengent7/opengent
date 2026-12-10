@@ -74,6 +74,10 @@ type ModelRequestEvent struct {
 	LatencyMS      int64
 	BytesIn        int64
 	BytesOut       int64
+	SessionHash    string
+	SystemBytes    *int64
+	ToolsBytes     *int64
+	MessagesBytes  *int64
 	ClientAborted  bool
 	OccurredAt     time.Time
 	ClientProtocol string
@@ -435,7 +439,9 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 	if g.ProviderID != "" {
 		e.ProviderID = g.ProviderID
 	}
-	e.Price, e.FinalAttempt = g.Price, g.FinalAttempt
+	e.Price, e.FinalAttempt, e.Payload = g.Price, g.FinalAttempt, g.Payload
+	e.SessionHash = g.SessionHash
+	e.SystemBytes, e.ToolsBytes, e.MessagesBytes = g.SystemBytes, g.ToolsBytes, g.MessagesBytes
 	e.CallerKind, e.VirtualKeyID = g.CallerKind, g.VirtualKeyID
 	e.ClientProtocol = g.ClientProtocol
 	if !m.firstByte.IsZero() {

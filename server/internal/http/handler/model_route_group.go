@@ -255,7 +255,7 @@ func contentRoutingIn(in *gen.ModelRouteContentRouting) *domain.ContentRoutingPo
 	if in.Rules != nil {
 		out.Rules = mapSlice(*in.Rules, func(r gen.ModelRouteContentRule) domain.ContentRoutingRule {
 			return domain.ContentRoutingRule{
-				Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
+				ID: deref(r.Id), Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
 				MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
 				Keywords: slices.Clone(deref(r.Keywords)), TargetMemberIndex: r.TargetMemberIndex,
 				TargetMemberRef: deref(r.TargetMemberRef), ReasoningEffort: enumStr(r.ReasoningEffort),
@@ -278,7 +278,7 @@ func contentRoutingDTO(in *domain.ContentRoutingPolicy) *gen.ModelRouteContentRo
 	out := &gen.ModelRouteContentRouting{
 		Rules: optSlice(mapSlice(in.Rules, func(r domain.ContentRoutingRule) gen.ModelRouteContentRule {
 			return gen.ModelRouteContentRule{
-				Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
+				Id: optStr(r.ID), Name: r.Name, HasTools: r.HasTools, HasImages: r.HasImages,
 				MinMessageChars: r.MinMessageChars, MaxMessageChars: r.MaxMessageChars,
 				TargetMemberIndex: r.TargetMemberIndex, TargetMemberRef: optStr(r.TargetMemberRef),
 				Keywords: optSliceClone(r.Keywords), ReasoningEffort: optEnum[gen.ModelRouteContentRuleReasoningEffort](r.ReasoningEffort),

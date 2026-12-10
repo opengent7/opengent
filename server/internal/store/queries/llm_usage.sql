@@ -5,7 +5,8 @@ INSERT INTO llm_usage_events (
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests,
     stop_reason, stream,
     usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
-    bytes_in, bytes_out, client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
+    bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes,
+    client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
     first_byte_ms, client_protocol
 ) VALUES (
     sqlc.arg('request_id'), 'request_terminal', sqlc.arg('request_id'), sqlc.narg('attempt_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'),
@@ -17,6 +18,7 @@ INSERT INTO llm_usage_events (
     sqlc.narg('web_search_requests'), sqlc.narg('stop_reason'), sqlc.narg('stream'),
     sqlc.arg('usage_status'), sqlc.arg('status'), sqlc.arg('error_class'), sqlc.arg('method'), sqlc.arg('protocol_path'),
     sqlc.arg('status_code'), sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'),
+    sqlc.narg('session_hash'), sqlc.narg('system_bytes'), sqlc.narg('tools_bytes'), sqlc.narg('messages_bytes'),
     sqlc.arg('client_aborted'), sqlc.narg('price_snapshot'), sqlc.narg('cost_amount'), sqlc.narg('cost_currency'),
     sqlc.narg('cost_status'), sqlc.narg('cost_source'), sqlc.arg('occurred_at'), sqlc.narg('first_byte_ms'),
     sqlc.narg('client_protocol')
@@ -164,6 +166,7 @@ SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cache_write_1h_tokens,
        e.reasoning_tokens, e.stop_reason, e.stream,
        e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+       e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
        e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
        e.protocol_path, e.client_protocol, e.latency_ms, coalesce(e.first_byte_ms, a.first_byte_ms) AS first_byte_ms,
        e.cost_amount, e.cost_currency, e.cost_status, mp.type AS provider_type,
@@ -231,14 +234,15 @@ DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start < sqlc.arg('b
 INSERT INTO llm_attempts (
     attempt_id, tenant_id, request_id, attempt_no, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
     route_group_id, revision_id, provider_id, account_id, requested_model, status, started_at, continuation,
-    matched_policy_ids, content_route_source
+    matched_policy_ids, content_route_source, content_route_rule_id, content_route_confidence
 ) VALUES (
     sqlc.arg('attempt_id'), sqlc.arg('tenant_id'), sqlc.arg('request_id'), sqlc.arg('attempt_no'), sqlc.arg('project_id'),
     sqlc.arg('user_id'), sqlc.arg('instance_id'), sqlc.arg('caller_kind'), sqlc.narg('virtual_key_id'), sqlc.arg('target_scope'),
     sqlc.arg('route_group_id'),
     sqlc.arg('revision_id'), sqlc.arg('provider_id'), sqlc.arg('account_id'), sqlc.arg('requested_model'), 'dispatching',
     sqlc.arg('started_at'), sqlc.arg('continuation'),
-    sqlc.arg('matched_policy_ids')::text[], sqlc.arg('content_route_source')
+    sqlc.arg('matched_policy_ids')::text[], sqlc.arg('content_route_source'),
+    sqlc.arg('content_route_rule_id'), sqlc.arg('content_route_confidence')
 );
 
 -- name: FinishLLMAttempt :execrows
@@ -287,6 +291,7 @@ SELECT a.attempt_id, a.request_id, a.attempt_no, a.route_group_id, a.revision_id
        a.provider_id, a.account_id, a.requested_model, a.status, a.error_class, a.status_code,
        a.wrote, a.first_byte_ms, a.latency_ms, a.started_at, a.finished_at, a.backend_trace_id,
        a.continuation, a.matched_policy_ids, a.content_route_source,
+       a.content_route_rule_id, a.content_route_confidence,
        coalesce(rg.name, '')::text AS route_group_name,
        coalesce(p.name, '')::text AS provider_name,
        coalesce(ac.account_label, '')::text AS account_label,

@@ -18,6 +18,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/capability/skillscan"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -435,6 +436,50 @@ func normalizeBuiltinWebSearchRemote(rm *domain.MCPRemote) {
 	}
 }
 
+func scanMcpStdioConfig(st *domain.MCPStdio) skillscan.Report {
+	if st == nil {
+		return skillscan.Report{Status: skillscan.StatusClean, Findings: []skillscan.Finding{}}
+	}
+	envs := make([]skillscan.MCPStdioEnv, 0, len(st.Env))
+	for _, e := range st.Env {
+		envs = append(envs, skillscan.MCPStdioEnv{Name: e.Name, Value: e.Value, SecretID: e.SecretID})
+	}
+	return skillscan.ScanMCPStdio(st.Command, st.Args, envs)
+}
+
+func scanMcpConfig(kind string, cfg domain.MCPConfig) (string, []byte, skillscan.Report) {
+	if kind != "stdio" || cfg.Stdio == nil {
+		rep := skillscan.Report{Status: skillscan.StatusClean, Findings: []skillscan.Finding{}}
+		return skillscan.StatusClean, []byte("{}"), rep
+	}
+	rep := scanMcpStdioConfig(cfg.Stdio)
+	raw, err := json.Marshal(rep)
+	if err != nil {
+		raw = []byte("{}")
+	}
+	return rep.Status, raw, rep
+}
+
+func checkMcpScanBlock(ctx context.Context, q *sqlc.Queries, tenantID string, rep skillscan.Report) error {
+	if rep.Status != skillscan.StatusHigh {
+		return nil
+	}
+	pol, err := loadSecurityPolicy(ctx, q, tenantID)
+	if err != nil {
+		return err
+	}
+	if !pol.BlocksHighRiskStdioMCP() {
+		return nil
+	}
+	return errs.New(errs.CodeMCPScanBlocked, "stdio MCP security scan detected high-risk findings and tenant policy blocks saving high-risk stdio MCP servers").
+		WithDetails(map[string]any{
+			"field":          "stdio",
+			"scan_status":    rep.Status,
+			"score":          rep.Score,
+			"findings_count": len(rep.Findings),
+		})
+}
+
 func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, auditAction string, extraAudit map[string]any) (McpView, error) {
 	mode, err := validMode(in.Mode)
 	if err != nil {
@@ -463,9 +508,13 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 	if err != nil {
 		return McpView{}, err
 	}
+	scanStatus, scanReportJSON, scanRep := scanMcpConfig(in.Kind, cfg)
 	var out McpView
 	err = s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		if err := newEntryChecks(ctx, q, a, in.Scope, in.ProjectID, in.Name, deref(in.Description)); err != nil {
+			return err
+		}
+		if err := checkMcpScanBlock(ctx, q, a.tenantID, scanRep); err != nil {
 			return err
 		}
 		if in.Kind == "remote" && cfg.Remote != nil && cfg.Remote.IsGatewayProxied() {
@@ -480,7 +529,7 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 		r, err := q.CreateMcpServer(ctx, sqlc.CreateMcpServerParams{
 			ID: ids.New(ids.MCPServer), TenantID: a.tenantID, Scope: in.Scope, ProjectID: in.ProjectID, Name: in.Name,
 			Description: deref(in.Description), Kind: in.Kind, Config: raw, SecretIds: secretIDs, ApplicableAgents: agents,
-			CreatedBy: text(a.p.UserID),
+			ScanStatus: scanStatus, ScanReport: scanReportJSON, CreatedBy: text(a.p.UserID),
 		})
 		if isUniqueViolation(err) {
 			return errs.New(errs.CodeConflict, "an MCP server with this name already exists").WithDetails(map[string]any{"field": "name"})
@@ -500,6 +549,9 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 		}
 		out = views[0]
 		params := map[string]any{"scope": r.Scope, "project_id": r.ProjectID, "name": r.Name, "kind": r.Kind, "secret_ids": secretIDs, "mode": out.Mode}
+		if r.Kind == "stdio" {
+			params["scan_status"] = scanStatus
+		}
 		for k, v := range extraAudit {
 			params[k] = v
 		}
@@ -755,7 +807,33 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			if arg.Config, err = json.Marshal(cfg); err != nil {
 				return err
 			}
+			scanStatus, scanReportJSON, scanRep := scanMcpConfig(cur.Kind, cfg)
+			targetStatus := cur.Status
+			if in.Status != nil {
+				targetStatus = *in.Status
+			}
+			if cur.Kind == "stdio" && targetStatus == "active" {
+				if err := checkMcpScanBlock(ctx, q, a.tenantID, scanRep); err != nil {
+					return err
+				}
+			}
+			arg.ScanStatus, arg.ScanReport = text(scanStatus), scanReportJSON
 			arg.SecretIds, changed["config"], changed["secret_ids"] = secretIDs, true, secretIDs
+			if cur.Kind == "stdio" {
+				changed["scan_status"] = scanStatus
+			}
+		} else if cur.Kind == "stdio" && in.Status != nil && *in.Status == "active" && cur.Status != "active" {
+			var curCfg domain.MCPConfig
+			if err := json.Unmarshal(cur.Config, &curCfg); err != nil {
+				return fmt.Errorf("decode existing mcp %s: %w", cur.ID, err)
+			}
+			scanStatus, scanReportJSON, scanRep := scanMcpConfig(cur.Kind, curCfg)
+			if err := checkMcpScanBlock(ctx, q, a.tenantID, scanRep); err != nil {
+				return err
+			}
+			if cur.ScanStatus == "" || cur.ScanStatus == skillscan.StatusPending {
+				arg.ScanStatus, arg.ScanReport = text(scanStatus), scanReportJSON
+			}
 		}
 		if explicitGatewayDowngrade {
 			// 显式降级为 direct 时在事务内放行数据库触发器（该触发器用于防止旧版副本误覆写 gateway_v1）。

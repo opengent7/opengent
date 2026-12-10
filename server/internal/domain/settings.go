@@ -97,6 +97,8 @@ type SecurityPolicy struct {
 	ModelGatewayD129Switches
 	// D-134: Skill 安全扫描发现 high 风险时的处置动作（warn 默认仅告警，block 阻断发布与实例下发）。
 	SkillScanHighAction string `json:"skill_scan_high_action,omitempty"`
+	// D-134: stdio MCP Server 静态安全扫描发现 high 风险时的独立处置动作（warn 默认仅告警，block 阻断保存与实例下发）。
+	MCPStdioScanHighAction string `json:"mcp_stdio_scan_high_action,omitempty"`
 }
 
 const (
@@ -104,7 +106,10 @@ const (
 	SkillScanHighBlock = "block"
 )
 
-var ErrInvalidSkillScanHighAction = errors.New("skill_scan_high_action must be warn or block")
+var (
+	ErrInvalidSkillScanHighAction    = errors.New("skill_scan_high_action must be warn or block")
+	ErrInvalidMCPStdioScanHighAction = errors.New("mcp_stdio_scan_high_action must be warn or block")
+)
 
 func (p SecurityPolicy) EffectiveSkillScanHighAction() string {
 	if p.SkillScanHighAction == SkillScanHighBlock {
@@ -115,6 +120,17 @@ func (p SecurityPolicy) EffectiveSkillScanHighAction() string {
 
 func (p SecurityPolicy) BlocksHighRiskSkills() bool {
 	return p.SkillScanHighAction == SkillScanHighBlock
+}
+
+func (p SecurityPolicy) EffectiveMCPStdioScanHighAction() string {
+	if p.MCPStdioScanHighAction == SkillScanHighBlock {
+		return SkillScanHighBlock
+	}
+	return SkillScanHighWarn
+}
+
+func (p SecurityPolicy) BlocksHighRiskStdioMCP() bool {
+	return p.MCPStdioScanHighAction == SkillScanHighBlock
 }
 
 type InstanceModelSource string
@@ -150,6 +166,7 @@ func DefaultSecurityPolicy() SecurityPolicy {
 		ModelGatewayRoutingDefaults: DefaultModelGatewayRoutingDefaults(),
 		ProviderPolicySwitches:      DefaultProviderPolicySwitches(),
 		SkillScanHighAction:         SkillScanHighWarn,
+		MCPStdioScanHighAction:      SkillScanHighWarn,
 	}
 }
 
@@ -176,6 +193,9 @@ func ParseSecurityPolicy(raw []byte) (SecurityPolicy, error) {
 	p.ProviderPolicySwitches = p.ProviderPolicySwitches.lenient()
 	if p.SkillScanHighAction != SkillScanHighBlock {
 		p.SkillScanHighAction = SkillScanHighWarn
+	}
+	if p.MCPStdioScanHighAction != SkillScanHighBlock {
+		p.MCPStdioScanHighAction = SkillScanHighWarn
 	}
 	return p, nil
 }
@@ -215,6 +235,9 @@ func (p SecurityPolicy) Validate() error {
 	}
 	if p.SkillScanHighAction != "" && p.SkillScanHighAction != SkillScanHighWarn && p.SkillScanHighAction != SkillScanHighBlock {
 		return ErrInvalidSkillScanHighAction
+	}
+	if p.MCPStdioScanHighAction != "" && p.MCPStdioScanHighAction != SkillScanHighWarn && p.MCPStdioScanHighAction != SkillScanHighBlock {
+		return ErrInvalidMCPStdioScanHighAction
 	}
 	return ValidateSandboxLevel(p.MinSandboxLevel)
 }

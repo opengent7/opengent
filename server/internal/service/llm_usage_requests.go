@@ -42,6 +42,10 @@ type LLMUsageRequest struct {
 	VirtualKeyID        string
 	BytesIn             int64
 	BytesOut            int64
+	SessionHash         string
+	SystemBytes         *int64
+	ToolsBytes          *int64
+	MessagesBytes       *int64
 	WebSearchRequests   *int64
 	UsageStatus         string
 	CostUSD             string
@@ -227,6 +231,10 @@ func llmUsageRequest(r sqlc.ListLLMUsageRequestsRow) (LLMUsageRequest, error) {
 		VirtualKeyID:       r.VirtualKeyID.String,
 		BytesIn:            r.BytesIn,
 		BytesOut:           r.BytesOut,
+		SessionHash:        r.SessionHash.String,
+		SystemBytes:        optInt8(r.SystemBytes),
+		ToolsBytes:         optInt8(r.ToolsBytes),
+		MessagesBytes:      optInt8(r.MessagesBytes),
 		WebSearchRequests:  optPositiveInt8(r.WebSearchRequests),
 		UsageStatus:        r.UsageStatus, FirstByteMS: optInt8(r.FirstByteMs), LatencyMS: r.LatencyMs,
 		Status: r.Status, ErrorClass: r.ErrorClass, StatusCode: r.StatusCode, AttemptCount: r.AttemptCount,
@@ -299,6 +307,13 @@ func optInt4(v *int32) pgtype.Int4 {
 		return pgtype.Int4{}
 	}
 	return pgtype.Int4{Int32: *v, Valid: true}
+}
+
+func optInt64Ptr(v *int64) pgtype.Int8 {
+	if v == nil {
+		return pgtype.Int8{}
+	}
+	return pgtype.Int8{Int64: *v, Valid: true}
 }
 
 func optPositiveInt8(v pgtype.Int8) *int64 {
