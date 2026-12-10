@@ -328,22 +328,42 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 
 	var isToolsListReq bool
 	if len(up.DisabledTools) > 0 && r.Method == http.MethodPost && r.Body != nil {
+		if enc := strings.TrimSpace(r.Header.Get("Content-Encoding")); enc != "" && !strings.EqualFold(enc, "identity") {
+			cw := &countingWriter{ResponseWriter: w, status: http.StatusUnsupportedMediaType}
+			http.Error(cw, "compressed MCP request body is not allowed when disabled_tools is enabled", http.StatusUnsupportedMediaType)
+			p.recordMCPRequest(r, up, instanceID, mcpID, start, cw.status, domain.MCPProxyStatusDenied, domain.MCPProxyErrorForbiddenTool, 0, cw.n)
+			return
+		}
 		rawReq, rerr := io.ReadAll(io.LimitReader(r.Body, mcpCallPeekMaxBytes+1))
 		_ = r.Body.Close()
-		if rerr == nil && len(rawReq) <= mcpCallPeekMaxBytes {
-			blocked, blockedID, isList := inspectMCPRequestBody(rawReq, up.DisabledTools)
-			isToolsListReq = isList
-			if blocked {
-				cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
-				writeJSONRPCError(cw, blockedID, -32601, mcpDisabledToolRPCReason)
-				p.recordMCPRequest(r, up, instanceID, mcpID, start, cw.status, domain.MCPProxyStatusDenied, domain.MCPProxyErrorForbiddenTool, int64(len(rawReq)), cw.n)
-				return
-			}
-			r.Body = io.NopCloser(bytes.NewReader(rawReq))
-			r.ContentLength = int64(len(rawReq))
-		} else {
-			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(rawReq), r.Body))
+		if rerr != nil {
+			cw := &countingWriter{ResponseWriter: w, status: http.StatusBadRequest}
+			http.Error(cw, "failed to read MCP request body", http.StatusBadRequest)
+			p.recordMCPRequest(r, up, instanceID, mcpID, start, cw.status, domain.MCPProxyStatusFailed, domain.MCPProxyErrorForbiddenTool, int64(len(rawReq)), cw.n)
+			return
 		}
+		if len(rawReq) > mcpCallPeekMaxBytes {
+			cw := &countingWriter{ResponseWriter: w, status: http.StatusRequestEntityTooLarge}
+			http.Error(cw, "MCP request body exceeds inspection limit", http.StatusRequestEntityTooLarge)
+			p.recordMCPRequest(r, up, instanceID, mcpID, start, cw.status, domain.MCPProxyStatusDenied, domain.MCPProxyErrorForbiddenTool, int64(len(rawReq)), cw.n)
+			return
+		}
+		blocked, blockedID, isList, invalid := inspectMCPRequestBody(rawReq, up.DisabledTools)
+		isToolsListReq = isList
+		if invalid {
+			cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
+			writeJSONRPCError(cw, nil, -32700, "invalid JSON-RPC request")
+			p.recordMCPRequest(r, up, instanceID, mcpID, start, cw.status, domain.MCPProxyStatusDenied, domain.MCPProxyErrorForbiddenTool, int64(len(rawReq)), cw.n)
+			return
+		}
+		if blocked {
+			cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
+			writeJSONRPCError(cw, blockedID, -32601, mcpDisabledToolRPCReason)
+			p.recordMCPRequest(r, up, instanceID, mcpID, start, cw.status, domain.MCPProxyStatusDenied, domain.MCPProxyErrorForbiddenTool, int64(len(rawReq)), cw.n)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(rawReq))
+		r.ContentLength = int64(len(rawReq))
 	}
 
 	cw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
@@ -406,24 +426,32 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 				respCT := resp.Header.Get("Content-Type")
 				if isEventStream(respCT) {
 					decoded, err := decodeSSEBody(resp)
-					if err == nil {
-						resp.Body = newSSEToolsListFilter(decoded, up.DisabledTools)
-						resp.Header.Del("Content-Length")
-						resp.ContentLength = -1
+					if err != nil {
+						return err
 					}
+					resp.Body = newSSEToolsListFilter(decoded, up.DisabledTools)
+					resp.Header.Del("Content-Length")
+					resp.ContentLength = -1
 				} else if isJSONMediaType(respCT) && isToolsListReq {
-					rawResp, rerr := io.ReadAll(io.LimitReader(resp.Body, mcpToolsFilterMaxBytes+1))
-					_ = resp.Body.Close()
-					if rerr == nil && len(rawResp) <= mcpToolsFilterMaxBytes {
-						if filtered, changed := filterMCPToolsListJSON(rawResp, up.DisabledTools); changed {
-							rawResp = filtered
-						}
-						resp.Body = io.NopCloser(bytes.NewReader(rawResp))
-						resp.Header.Del("Content-Length")
-						resp.ContentLength = int64(len(rawResp))
-					} else {
-						resp.Body = io.NopCloser(bytes.NewReader(rawResp))
+					decoded, err := decodeSSEBody(resp)
+					if err != nil {
+						return err
 					}
+					rawResp, rerr := io.ReadAll(io.LimitReader(decoded, mcpToolsFilterMaxBytes+1))
+					_ = decoded.Close()
+					if rerr != nil {
+						return rerr
+					}
+					if len(rawResp) > mcpToolsFilterMaxBytes {
+						return errMCPSSEEventTooLarge
+					}
+					if filtered, changed := filterMCPToolsListJSON(rawResp, up.DisabledTools); changed {
+						rawResp = filtered
+					}
+					resp.Body = io.NopCloser(bytes.NewReader(rawResp))
+					resp.Header.Del("Content-Encoding")
+					resp.Header.Del("Content-Length")
+					resp.ContentLength = int64(len(rawResp))
 				}
 			}
 			resp.Body = &errTrackingReadCloser{

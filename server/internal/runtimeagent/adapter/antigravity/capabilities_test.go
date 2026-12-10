@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
@@ -93,5 +94,38 @@ func TestApplyCapabilitiesMCP(t *testing.T) {
 	}
 	if len(doc.MCPServers) != 3 {
 		t.Fatalf("expected 3 managed servers, got %d", len(doc.MCPServers))
+	}
+}
+
+func TestApplyCapabilitiesInstructionsPathAndLegacyCleanup(t *testing.T) {
+	home := t.TempDir()
+	// Pre-populate legacy ~/.gemini/GEMINI.md with both member text and an old OpenGent managed block.
+	legacyPath := filepath.Join(home, legacyInstrFile)
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	legacySeed := "# User Gemini Notes\n\n<!-- OPENGENT:MANAGED:START -->\nstale managed instruction\n<!-- OPENGENT:MANAGED:END -->\n"
+	if err := os.WriteFile(legacyPath, []byte(legacySeed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := capsync.Env{Home: home, Report: &capsync.Report{}}
+	if err := ApplyCapabilities(context.Background(), env, capsync.Plan{
+		Instructions: []capsync.Instruction{{ID: "ist_1", Name: "policy", Content: "Always cite files."}},
+	}); err != nil {
+		t.Fatalf("ApplyCapabilities: %v", err)
+	}
+	gotNew, err := os.ReadFile(filepath.Join(home, InstructionsFile))
+	if err != nil {
+		t.Fatalf("expected instructions at %s: %v", InstructionsFile, err)
+	}
+	if !strings.Contains(string(gotNew), "Always cite files.") {
+		t.Fatalf("missing instruction in %s: %s", InstructionsFile, string(gotNew))
+	}
+	gotLegacy, err := os.ReadFile(legacyPath)
+	if err != nil {
+		t.Fatalf("legacy file with user notes should remain: %v", err)
+	}
+	if !strings.Contains(string(gotLegacy), "# User Gemini Notes") || strings.Contains(string(gotLegacy), "stale managed instruction") {
+		t.Fatalf("expected legacy managed block stripped while preserving user notes, got:\n%s", string(gotLegacy))
 	}
 }

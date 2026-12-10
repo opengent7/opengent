@@ -170,6 +170,20 @@ func TestModelKeyHeaders(t *testing.T) {
 	if req.URL.Query().Has("key") || req.URL.Query().Get("alt") != "sse" {
 		t.Fatalf("query after strip: %q", req.URL.RawQuery)
 	}
+	// Semicolon, malformed percent-encoding, case variants, and api_key must all be stripped unconditionally.
+	for rawQuery, want := range map[string]string{
+		"alt=sse;key=ogvk.secret":     "alt=sse",
+		"bad=%zz&key=ogvk.secret":     "bad=%zz",
+		"Key=ogvk.secret&alt=sse":     "alt=sse",
+		"api_key=ogvk.secret;alt=sse": "alt=sse",
+	} {
+		qreq := httptest.NewRequest(http.MethodPost, "/m/gemini/v1beta/models/m:generateContent", nil)
+		qreq.URL.RawQuery = rawQuery
+		stripModelKeyQuery(qreq)
+		if qreq.URL.RawQuery != want {
+			t.Fatalf("stripModelKeyQuery(%q) = %q, want %q", rawQuery, qreq.URL.RawQuery, want)
+		}
+	}
 	for _, k := range []string{"X-Opengent-Tenant", "X-OpenGent-Authorization", "Cookie", "X-Forwarded-For", "Proxy-Authorization", "Api-Key", "X-Goog-Api-Key"} {
 		h.Set(k, "v")
 	}

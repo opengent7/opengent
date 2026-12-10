@@ -132,8 +132,51 @@ func specHasExplicitVersion(spec string) bool {
 	return strings.Index(spec, "@") > 0
 }
 
+// isImmutableGitHubRef returns true only when a github: spec pins an exact 40-char hex commit SHA.
+// Unpinned github:owner/repo or branch/tag refs (#main, #v1) are floating and must be tenant-isolated.
+func isImmutableGitHubRef(spec string) bool {
+	if !strings.HasPrefix(spec, "github:") {
+		return false
+	}
+	_, ref, ok := strings.Cut(spec, "#")
+	if !ok || len(ref) != 40 {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		c := ref[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return false
+		}
+	}
+	return true
+}
+
+func isFloatingGitHubSpec(spec string) bool {
+	return strings.HasPrefix(spec, "github:") && !isImmutableGitHubRef(spec)
+}
+
+func pluginSlotDir(storageDir, tenantID, installSpec string) string {
+	if isFloatingGitHubSpec(installSpec) {
+		tid := strings.TrimSpace(tenantID)
+		if tid == "" {
+			tid = "global"
+		}
+		sum := sha256.Sum256([]byte(tid + "\x00" + installSpec))
+		return filepath.Join(storageDir, "pkgs", "t_"+hex.EncodeToString(sum[:12]))
+	}
+	sum := sha256.Sum256([]byte(installSpec))
+	return filepath.Join(storageDir, "pkgs", hex.EncodeToString(sum[:12]))
+}
+
 // InstallPinned 安装插件并按需锁定精确版本、校验全目录树 SHA-256 摘要，防止重启飘逸升级或磁盘篡改。
 func InstallPinned(ctx context.Context, storageDir, spec, pinnedVersion, expectedDigest string, rt Runtime, allowLocal bool) (InstalledPackage, error) {
+	return InstallPinnedForTenant(ctx, storageDir, "", spec, pinnedVersion, expectedDigest, rt, allowLocal)
+}
+
+// InstallPinnedForTenant isolates floating github: specs per tenant so concurrent tenants cannot overwrite
+// each other's slot and trigger ErrDigestMismatch, while still sharing immutable pinned packages.
+func InstallPinnedForTenant(ctx context.Context, storageDir, tenantID, spec, pinnedVersion, expectedDigest string, rt Runtime, allowLocal bool) (InstalledPackage, error) {
 	if allowLocal && strings.HasPrefix(spec, "file:") {
 		dir := strings.TrimPrefix(spec, "file:")
 		pkg, err := inspectInstalledDir(spec, dir)
@@ -156,23 +199,29 @@ func InstallPinned(ctx context.Context, storageDir, spec, pinnedVersion, expecte
 	if storageDir == "" {
 		return InstalledPackage{}, fmt.Errorf("%w: storage directory is required", ErrInstallFailed)
 	}
-	sum := sha256.Sum256([]byte(installSpec))
-	pkgDir := filepath.Join(storageDir, "pkgs", hex.EncodeToString(sum[:12]))
+	floating := isFloatingGitHubSpec(installSpec)
+	pkgDir := pluginSlotDir(storageDir, tenantID, installSpec)
 	unlock := lockInstallSlot(pkgDir)
 	defer unlock()
 
 	// Fast path: if already installed in slot, verify digest without deleting a shared slot in use by other tenants.
-	if targetDir, lerr := locateInstalledModule(pkgDir, validSpec); lerr == nil {
-		if existing, ierr := inspectInstalledDir(validSpec, targetDir); ierr == nil {
-			if expectedDigest != "" {
-				if existing.PackageDigest == expectedDigest {
+	// For floating github: specs with empty expectedDigest (fresh install / explicit Sync), skip cache to fetch latest.
+	if !floating || expectedDigest != "" {
+		if targetDir, lerr := locateInstalledModule(pkgDir, validSpec); lerr == nil {
+			if existing, ierr := inspectInstalledDir(validSpec, targetDir); ierr == nil {
+				if expectedDigest != "" {
+					if existing.PackageDigest == expectedDigest {
+						return existing, nil
+					}
+					return InstalledPackage{}, fmt.Errorf("%w: expected %s, got %s", ErrDigestMismatch, expectedDigest, existing.PackageDigest)
+				} else if pinnedVersion != "" && existing.ResolvedVersion == strings.TrimSpace(pinnedVersion) {
 					return existing, nil
 				}
-				return InstalledPackage{}, fmt.Errorf("%w: expected %s, got %s", ErrDigestMismatch, expectedDigest, existing.PackageDigest)
-			} else if pinnedVersion != "" && existing.ResolvedVersion == strings.TrimSpace(pinnedVersion) {
-				return existing, nil
 			}
 		}
+	} else {
+		// Tenant-isolated floating github: fresh install / Sync: clear old node_modules before reinstalling.
+		_ = os.RemoveAll(filepath.Join(pkgDir, "node_modules"))
 	}
 
 	if err := os.MkdirAll(pkgDir, 0o700); err != nil {

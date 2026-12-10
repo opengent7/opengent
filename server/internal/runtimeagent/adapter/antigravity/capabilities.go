@@ -15,7 +15,8 @@ const (
 	SkillsDir = ".gemini/config/skills"
 	// CLISkillsDir 为 Antigravity CLI 额外扫描的用户 Skill 目录，仅托管模式下同步清理。
 	CLISkillsDir     = ".gemini/antigravity-cli/skills"
-	InstructionsFile = ".gemini/GEMINI.md"
+	InstructionsFile = ".gemini/config/GEMINI.md"
+	legacyInstrFile  = ".gemini/GEMINI.md"
 	SubagentsDir     = ".gemini/agents"
 	// MCPConfig 为 Antigravity 读取用户级 MCP Server 的配置文件。
 	MCPConfig = ".gemini/config/mcp_config.json"
@@ -54,6 +55,8 @@ func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
 	if err := capsync.SyncInstructions(e, InstructionsFile, capsync.For(p.Instructions, Agent)); err != nil {
 		errs = append(errs, fmt.Errorf("antigravity instructions: %w", err))
 	}
+	// Strip any legacy OpenGent-managed block from ~/.gemini/GEMINI.md while preserving member-written text.
+	_ = capsync.SyncInstructions(e, legacyInstrFile, nil)
 	if err := capsync.SyncSubagents(e, SubagentsDir, Agent, capsync.For(p.Subagents, Agent), p.ManagedOnly); err != nil {
 		errs = append(errs, fmt.Errorf("antigravity subagents: %w", err))
 	}

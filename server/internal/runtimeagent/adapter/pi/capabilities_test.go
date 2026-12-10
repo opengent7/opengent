@@ -52,4 +52,15 @@ func TestApplyCapabilitiesMCP(t *testing.T) {
 	if doc.MCPServers["search"]["type"] != "http" || doc.MCPServers["search"]["url"] != "http://127.0.0.1:18080/mcp/mcp_2" {
 		t.Fatalf("unexpected pi remote entry: %#v", doc.MCPServers["search"])
 	}
+
+	// Legacy SSE MCP must be skipped with a warning so Pi 0.99+ does not reject mcp.json.
+	envSSE := capsync.Env{Home: t.TempDir(), Report: &capsync.Report{}}
+	if err := ApplyCapabilities(context.Background(), envSSE, capsync.Plan{
+		MCP: []capsync.MCP{{ID: "mcp_sse", Name: "legacy-sse", Kind: "remote", Transport: "sse", URL: "https://mcp.example.com/sse"}},
+	}); err != nil {
+		t.Fatalf("ApplyCapabilities sse: %v", err)
+	}
+	if len(envSSE.Report.Warnings) == 0 {
+		t.Fatalf("expected warning when skipping legacy SSE MCP for Pi")
+	}
 }

@@ -269,6 +269,8 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	if !p.allow(w, instanceID, proto) {
 		return
 	}
+	stripModelKeyHeaders(r.Header)
+	stripModelKeyQuery(r)
 	start := time.Now()
 	caller, err := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
 	p.dispatchModel(w, r, proto, path, ModelCaller{Upstream: caller, InstanceID: instanceID}, err, start)
@@ -1005,10 +1007,11 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		var spentUSD float64
 		if rec.gateway.Price != nil {
 			if c, cerr := domain.EstimateLLMCost(&rec.gateway.Price.Price, rec.gateway.UsageStatus, domain.LLMTokens{
-				Input:      rec.gateway.InputTokens,
-				Output:     rec.gateway.OutputTokens,
-				CacheRead:  rec.gateway.CacheReadTokens,
-				CacheWrite: rec.gateway.CacheWriteTokens,
+				Input:        rec.gateway.InputTokens,
+				Output:       rec.gateway.OutputTokens,
+				CacheRead:    rec.gateway.CacheReadTokens,
+				CacheWrite:   rec.gateway.CacheWriteTokens,
+				CacheWrite1h: rec.gateway.CacheWrite1hTokens,
 			}); cerr == nil && c.Status == domain.LLMCostEstimated && c.Currency == domain.DefaultCostCurrency {
 				if v, perr := strconv.ParseFloat(c.Amount, 64); perr == nil && v > 0 {
 					spentUSD = v

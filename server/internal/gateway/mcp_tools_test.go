@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
@@ -52,6 +53,16 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 			if r.URL.Query().Get("sse") == "1" {
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"list_issues\",\"description\":\"List issues\"},{\"name\":\"delete_issue\",\"description\":\"Delete issue\"}]}}\n\n")
+				return
+			}
+			if r.URL.Query().Get("gzip") == "1" {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Encoding", "gzip")
+				var buf bytes.Buffer
+				gz := gzip.NewWriter(&buf)
+				_, _ = gz.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"list_issues","description":"List issues"},{"name":"delete_issue","description":"Delete issue"}]}}`))
+				_ = gz.Close()
+				_, _ = w.Write(buf.Bytes())
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -172,5 +183,51 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 	_ = resp.Body.Close()
 	if !strings.Contains(string(rawAllowed), "called list_issues") || upstreamCallCount.Load() != 1 {
 		t.Fatalf("expected allowed tool call to reach upstream, got body=%s calls=%d", rawAllowed, upstreamCallCount.Load())
+	}
+
+	// 7. Gzipped JSON tools/list response is decompressed and disabled tool is stripped.
+	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID+"?gzip=1", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":11,"method":"tools/list","params":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawGz, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || strings.Contains(string(rawGz), "delete_issue") || !strings.Contains(string(rawGz), "list_issues") {
+		t.Fatalf("expected gzip JSON tools/list filtered cleanly, status=%d body=%s", resp.StatusCode, rawGz)
+	}
+
+	// 8. Case-folded / duplicate JSON-RPC keys fail closed with -32700 without touching upstream.
+	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"delete_issue","NAME":"list_issues"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawFold, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !strings.Contains(string(rawFold), "-32700") || upstreamCallCount.Load() != 1 {
+		t.Fatalf("expected -32700 fail-closed for case-folded keys, body=%s calls=%d", rawFold, upstreamCallCount.Load())
+	}
+
+	// 9. Oversized (>1 MiB) request body fails closed with 413 without touching upstream.
+	oversized := `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"delete_issue","pad":"` + strings.Repeat("a", mcpCallPeekMaxBytes+64) + `"}}`
+	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(oversized))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || upstreamCallCount.Load() != 1 {
+		t.Fatalf("expected 413 fail-closed on oversized body, status=%d calls=%d", resp.StatusCode, upstreamCallCount.Load())
+	}
+
+	// 10. Multi-line WHATWG SSE data: event framing filters disabled tools cleanly.
+	multiLineSSE := "event: message\r\n" +
+		"data: {\"jsonrpc\":\"2.0\",\"id\":1,\r\n" +
+		"data: \"result\":{\"tools\":[{\"name\":\"delete_issue\"},{\"name\":\"list_issues\"}]}}\r\n\r\n"
+	filteredReader := newSSEToolsListFilter(io.NopCloser(strings.NewReader(multiLineSSE)), []string{"delete_issue"})
+	gotMulti, err := io.ReadAll(filteredReader)
+	if err != nil {
+		t.Fatalf("read filtered multi-line SSE: %v", err)
+	}
+	if strings.Contains(string(gotMulti), "delete_issue") || !strings.Contains(string(gotMulti), "list_issues") {
+		t.Fatalf("expected multi-line SSE to strip delete_issue and keep list_issues, got: %q", string(gotMulti))
 	}
 }

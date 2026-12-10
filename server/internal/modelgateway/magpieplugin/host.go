@@ -300,7 +300,7 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 		if err != nil {
 			return nil, err
 		}
-		pkg, err := InstallPinned(startCtx, storageDir, tgt.Spec, tgt.PinnedVersion, tgt.ExpectedDigest, rt, m.opt.AllowLocal)
+		pkg, err := InstallPinnedForTenant(startCtx, storageDir, tgt.TenantID, tgt.Spec, tgt.PinnedVersion, tgt.ExpectedDigest, rt, m.opt.AllowLocal)
 		if err != nil {
 			return nil, err
 		}

@@ -85,11 +85,11 @@ func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 		}
 		return s, true
 	case "remote":
-		typ := "http"
 		if m.Transport == "sse" {
-			typ = "sse"
+			e.Report.Warn("mcp %s: pi does not support legacy SSE transport, skipping", m.Name)
+			return nil, false
 		}
-		s := map[string]any{"type": typ, "url": m.URL}
+		s := map[string]any{"type": "http", "url": m.URL}
 		if len(m.Headers) > 0 {
 			h := map[string]any{}
 			for k, v := range m.Headers {

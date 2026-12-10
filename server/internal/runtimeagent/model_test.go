@@ -269,4 +269,36 @@ func TestModelProxyPreservesMCPQuerySemicolonsAndEscapedPaths(t *testing.T) {
 	if s.escapedPath != wantPath || s.rawQuery != wantQuery || s.auth != "" {
 		t.Fatalf("credential endpoint saw %+v, want path=%q query=%q auth=%q", s, wantPath, wantQuery, "")
 	}
+
+	// /m/gemini accepts X-Goog-Api-Key and ?key= placeholder auth and strips both before forwarding.
+	for _, tc := range []struct {
+		name      string
+		target    string
+		googHdr   string
+		wantQuery string
+	}{
+		{name: "header", target: "/m/gemini/v1beta/models/gemini-2.5-pro:generateContent?alt=sse", googHdr: ph, wantQuery: "alt=sse"},
+		{name: "query", target: "/m/gemini/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse;key=" + ph, wantQuery: "alt=sse"},
+	} {
+		greq, err := http.NewRequest(http.MethodPost, a.ModelBaseURL()+tc.target, strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.googHdr != "" {
+			greq.Header.Set("X-Goog-Api-Key", tc.googHdr)
+		}
+		gresp, err := http.DefaultClient.Do(greq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, gresp.Body)
+		_ = gresp.Body.Close()
+		if gresp.StatusCode != http.StatusAccepted {
+			t.Fatalf("%s: status = %d, want 202", tc.name, gresp.StatusCode)
+		}
+		gs := <-got
+		if gs.rawQuery != tc.wantQuery || gs.auth != "" {
+			t.Fatalf("%s: credential endpoint saw %+v, want query=%q auth=%q", tc.name, gs, tc.wantQuery, "")
+		}
+	}
 }

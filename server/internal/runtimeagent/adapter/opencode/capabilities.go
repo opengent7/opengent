@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
@@ -48,18 +49,27 @@ func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
 			servers[m.Name] = s
 			origins[m.Name] = m.Origin()
 			if len(m.DisabledTools) > 0 {
-				srvKey := capsync.NormalizeMCPToolToken(m.Name)
-				for _, tool := range m.DisabledTools {
-					if tok := capsync.NormalizeMCPToolToken(tool); tok != "" {
-						disabledTools[srvKey+"_"+tok] = false
+				if srvKey := capsync.NormalizeMCPToolToken(m.Name); srvKey != "" {
+					for _, tool := range m.DisabledTools {
+						if tok := capsync.NormalizeMCPToolToken(tool); tok != "" {
+							disabledTools[srvKey+"_"+tok] = false
+						}
 					}
 				}
 			}
 		}
 	}
+	ownedTools := make([]string, 0, len(disabledTools))
+	for k := range disabledTools {
+		ownedTools = append(ownedTools, k)
+	}
+	sort.Strings(ownedTools)
 	managed := capsync.Managed{
 		Sections: map[string]map[string]any{"mcp": servers, "tools": disabledTools},
 		Origins:  map[string]map[string]capsync.Origin{"mcp": origins},
+	}
+	if len(ownedTools) > 0 {
+		managed.Owned = map[string][]string{"tools": ownedTools}
 	}
 	if p.ManagedOnly {
 		managed.Only = map[string]string{"mcp": Agent + " mcp"}

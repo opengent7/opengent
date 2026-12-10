@@ -245,9 +245,15 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 		}
 	}
 
+	wantKeys := make([]string, 0, len(want))
+	for fileName := range want {
+		wantKeys = append(wantKeys, fileName)
+	}
+	sort.Strings(wantKeys)
+
 	var managedFiles []string
-	for fileName, it := range want {
-		managedFiles = append(managedFiles, fileName)
+	for _, fileName := range wantKeys {
+		it := want[fileName]
 		var content string
 		var rerr error
 		if agent == "codex" {
@@ -262,6 +268,15 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 		if err := rejectSymlink(p); err != nil {
 			return err
 		}
+		if !managedOnly && !prevSet[fileName] {
+			if _, serr := os.Lstat(p); serr == nil {
+				if e.Report != nil {
+					e.Report.Warn("%s subagent %s: skipping existing unmanaged file %s", agent, it.Name, fileName)
+				}
+				continue
+			}
+		}
+		managedFiles = append(managedFiles, fileName)
 		if cur, rerr := os.ReadFile(p); rerr == nil && string(cur) == content { //nolint:gosec // 实例家目录固定路径且已拒绝软链
 			continue
 		}
@@ -295,11 +310,16 @@ func renderSubagentTOML(a Subagent) (string, error) {
 		Effort                string `toml:"model_reasoning_effort,omitempty"`
 		DeveloperInstructions string `toml:"developer_instructions,multiline"`
 	}
+	effort := strings.TrimSpace(a.Effort)
+	// Codex ReasoningEffort caps at "xhigh"; downgrade Claude Code's "max" cleanly.
+	if effort == "max" {
+		effort = "xhigh"
+	}
 	raw, err := toml.Marshal(codexRoleTOML{
 		Name:                  a.Name,
 		Description:           desc,
 		Model:                 strings.TrimSpace(a.Model),
-		Effort:                strings.TrimSpace(a.Effort),
+		Effort:                effort,
 		DeveloperInstructions: strings.TrimRight(strings.TrimSpace(a.Prompt), "\n") + "\n",
 	})
 	if err != nil {

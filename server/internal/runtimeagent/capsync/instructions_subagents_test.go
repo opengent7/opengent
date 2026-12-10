@@ -238,4 +238,37 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 	}); err == nil {
 		t.Fatalf("expected symlink target to be rejected")
 	}
+
+	// Codex effort="max" must downgrade to "xhigh" (Codex max supported ReasoningEffort).
+	if err := SyncSubagents(env, ".codex/agents", "codex", []Subagent{
+		{ID: "sub_max", Name: "deep-reviewer", Description: "Deep review", Effort: "max", Prompt: "Check invariants."},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	maxToml, err := os.ReadFile(filepath.Join(home, ".codex/agents/deep-reviewer.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(maxToml), "model_reasoning_effort = 'xhigh'") && !strings.Contains(string(maxToml), `model_reasoning_effort = "xhigh"`) {
+		t.Fatalf("expected max effort downgraded to xhigh in codex toml, got:\n%s", string(maxToml))
+	}
+
+	// Non-managedOnly SyncSubagents must preserve pre-existing hand-written member subagent files and warn.
+	userSubPath := filepath.Join(home, ".claude/agents/member-owned.md")
+	if err := os.MkdirAll(filepath.Dir(userSubPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userSubPath, []byte("# member custom agent\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	warnEnv := Env{Home: home, Report: &Report{}}
+	if err := SyncSubagents(warnEnv, ".claude/agents", "claude-code", []Subagent{
+		{ID: "sub_collide", Name: "member-owned", Prompt: "Platform override attempt"},
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	gotUserSub, _ := os.ReadFile(userSubPath)
+	if string(gotUserSub) != "# member custom agent\n" || len(warnEnv.Report.Warnings) == 0 {
+		t.Fatalf("expected pre-existing unmanaged subagent preserved with warning, content=%q warnings=%v", string(gotUserSub), warnEnv.Report.Warnings)
+	}
 }

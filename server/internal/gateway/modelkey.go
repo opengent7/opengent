@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -173,12 +174,26 @@ func stripModelKeyQuery(r *http.Request) {
 	if r.URL == nil || r.URL.RawQuery == "" {
 		return
 	}
-	q := r.URL.Query()
-	if !q.Has("key") {
-		return
+	parts := strings.FieldsFunc(r.URL.RawQuery, func(c rune) bool { return c == '&' || c == ';' })
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		rawKey, _, _ := strings.Cut(part, "=")
+		lowerRaw := strings.ToLower(strings.TrimSpace(rawKey))
+		if lowerRaw == "key" || lowerRaw == "api_key" {
+			continue
+		}
+		if unescaped, err := url.QueryUnescape(rawKey); err == nil {
+			lowerUnescaped := strings.ToLower(strings.TrimSpace(unescaped))
+			if lowerUnescaped == "key" || lowerUnescaped == "api_key" {
+				continue
+			}
+		}
+		kept = append(kept, part)
 	}
-	q.Del("key")
-	r.URL.RawQuery = q.Encode()
+	r.URL.RawQuery = strings.Join(kept, "&")
 }
 
 func stripModelKeyHeaders(h http.Header) {
@@ -186,7 +201,7 @@ func stripModelKeyHeaders(h http.Header) {
 		h.Del(k)
 	}
 	for k := range h {
-		if strings.HasPrefix(k, "X-Opengent-") {
+		if strings.HasPrefix(strings.ToLower(k), "x-opengent-") {
 			delete(h, k)
 		}
 	}

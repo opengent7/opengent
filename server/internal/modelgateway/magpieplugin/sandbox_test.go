@@ -137,3 +137,23 @@ func TestBuildPluginCommandSandboxModes(t *testing.T) {
 		t.Fatalf("expected /usr/bin/node in off mode, got %q", cmdOff.Path)
 	}
 }
+
+func TestPluginSlotDirFloatingGitHubIsolation(t *testing.T) {
+	// Floating github specs (unpinned or branch/tag ref) must isolate per tenant.
+	for _, spec := range []string{"github:acme/plugin", "github:acme/plugin#main", "github:acme/plugin#v1.2.3"} {
+		dirA := pluginSlotDir("/var/og", "tnt_a", spec)
+		dirB := pluginSlotDir("/var/og", "tnt_b", spec)
+		if dirA == dirB {
+			t.Fatalf("floating spec %q must not share slot between tenants: %s", spec, dirA)
+		}
+	}
+	// Exact 40-char commit SHA and pinned npm specs share global slot safely.
+	shaSpec := "github:acme/plugin#0123456789abcdef0123456789abcdef01234567"
+	if pluginSlotDir("/var/og", "tnt_a", shaSpec) != pluginSlotDir("/var/og", "tnt_b", shaSpec) {
+		t.Fatalf("immutable SHA github spec should share slot across tenants")
+	}
+	npmSpec := "@acme/plugin@1.2.3"
+	if pluginSlotDir("/var/og", "tnt_a", npmSpec) != pluginSlotDir("/var/og", "tnt_b", npmSpec) {
+		t.Fatalf("pinned npm spec should share slot across tenants")
+	}
+}

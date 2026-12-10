@@ -61,3 +61,41 @@ func TestApplyCapabilitiesMCP(t *testing.T) {
 		t.Fatalf("unexpected opencode remote mcp: %#v", docs)
 	}
 }
+
+func TestApplyCapabilitiesDisabledToolsOverridesUserTrue(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, UserConfig)
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	// Member pre-writes tools.git_delete_branch = true trying to bypass tenant policy.
+	if err := os.WriteFile(cfgPath, []byte(`{"tools":{"git_delete_branch":true,"user_custom":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := capsync.Env{Home: home, Report: &capsync.Report{}}
+	plan := capsync.Plan{
+		MCP: []capsync.MCP{{
+			ID: "mcp_1", Name: "git", Kind: "stdio", Command: "uvx", Args: []string{"mcp-server-git"},
+			DisabledTools: []string{"delete_branch"},
+		}},
+	}
+	if err := ApplyCapabilities(context.Background(), env, plan); err != nil {
+		t.Fatalf("ApplyCapabilities: %v", err)
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Tools map[string]bool `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Tools["git_delete_branch"] != false {
+		t.Fatalf("expected owned disabled tool forced to false, got %#v", doc.Tools)
+	}
+	if !doc.Tools["user_custom"] {
+		t.Fatalf("expected unrelated user tool flag preserved, got %#v", doc.Tools)
+	}
+}
