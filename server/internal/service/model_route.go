@@ -189,7 +189,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		}
 		usable[p.ID] = p
 		byProto := map[wire.Protocol]gateway.ResolvedUpstreamURL{}
-		for _, wp := range []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic} {
+		for _, wp := range wire.Protocols() {
 			if u, ok := gatewayProtocolURLWithPlugin(p, string(wp), pluginOverride); ok {
 				byProto[wp] = u
 			}
@@ -199,7 +199,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		}
 		// 仅在未配置独立按协议地址（外部连接或旧版单地址供应商）时填充通用 BaseURLs，避免协议表缺失时回退到其他协议的端点。
 		hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
-			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "")
+			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "" || strings.TrimSpace(p.GeminiBaseUrl) != "")
 		if !hasPerProto {
 			if base, ok := gatewayBaseURL(p); ok {
 				out.BaseURLs[p.ID] = base
@@ -425,8 +425,8 @@ func gatewayProtocolURLWithPlugin(p sqlc.ListModelRouteProvidersRow, proto strin
 	if domain.IsMagpiePluginProvider(p.UpstreamProvider) {
 		cloudCfg = mergeMagpiePluginConfig(cloudCfg, pp)
 	}
-	resolved, ok := domain.ResolveNativeProviderURLWithConfig(
-		p.UpstreamProvider, cloudCfg, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, proto,
+	resolved, ok := domain.ResolveNativeProviderURLWithGemini(
+		p.UpstreamProvider, cloudCfg, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, p.GeminiBaseUrl, proto,
 	)
 	if !ok {
 		return gateway.ResolvedUpstreamURL{}, false
@@ -453,7 +453,7 @@ func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
 		}
 		return u, true
 	}
-	for _, proto := range []string{string(probeProtocol(p)), domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic} {
+	for _, proto := range []string{string(probeProtocol(p)), domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic, domain.GatewayProtocolGemini} {
 		if proto == "" {
 			continue
 		}
@@ -563,6 +563,7 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 			ChatBaseURL:         p.ChatBaseUrl,
 			ResponsesBaseURL:    p.ResponsesBaseUrl,
 			AnthropicBaseURL:    p.AnthropicBaseUrl,
+			GeminiBaseURL:       p.GeminiBaseUrl,
 			FetchModelsDisabled: !p.FetchModels,
 			ManagementScope: domain.ManagementScopeState{
 				Scope: p.ManagementScope, Result: p.ManagementResult, DedicatedAllowed: p.DedicatedAllowed, Attested: p.DedicatedAttested,
@@ -572,7 +573,7 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 			out.RequestedManagementScope = p.ManagementScope
 		}
 		hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
-			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "")
+			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "" || strings.TrimSpace(p.GeminiBaseUrl) != "")
 		if res, ok := gatewayProtocolURLWithPlugin(p, string(proto), pluginOverride); ok {
 			out.BaseURL, out.PathStyle = res.URL, res.PathStyle
 		} else if !hasPerProto {
@@ -602,7 +603,7 @@ func probeProtocol(p sqlc.ListModelRouteProvidersRow) wire.Protocol {
 	if p.ProviderKind == domain.GatewayKindExternal {
 		return ""
 	}
-	return wire.Protocol(domain.DefaultCatalogProtocol(p.BaseApi, p.UpstreamProvider, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl))
+	return wire.Protocol(domain.DefaultCatalogProtocolWithGemini(p.BaseApi, p.UpstreamProvider, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, p.GeminiBaseUrl))
 }
 
 var _ gateway.ModelCredentialUpdater = (*CredentialService)(nil)

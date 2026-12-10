@@ -33,6 +33,7 @@ type SimulateRoutingInput struct {
 	HasImages       bool
 	MessageChars    int
 	MatchedKeywords []string
+	PromptText      string
 }
 
 type SimulatedRouteCandidateView struct {
@@ -68,6 +69,7 @@ type SimulateEffectiveOutcomeView struct {
 	EffectiveReasoningEffort string
 	CapMaxTokens             *int
 	PIIMaskingEffective      bool
+	InjectSystemPrompt       *domain.PolicySystemPromptAction
 }
 
 type SimulateRoutingResult struct {
@@ -95,8 +97,8 @@ func (s *ModelGatewayPolicyService) SimulateRouting(ctx context.Context, in Simu
 		return SimulateRoutingResult{}, errs.New(errs.CodeInvalidArgument, "caller_kind must be instance or virtual_key")
 	}
 	proto := strings.TrimSpace(in.Protocol)
-	if proto != domain.GatewayProtocolAnthropic && proto != domain.GatewayProtocolChat && proto != domain.GatewayProtocolResponses {
-		return SimulateRoutingResult{}, errs.New(errs.CodeInvalidArgument, "protocol must be anthropic, chat or responses")
+	if !domain.ValidGatewayProtocol(proto) {
+		return SimulateRoutingResult{}, errs.New(errs.CodeInvalidArgument, "protocol must be anthropic, chat, responses or gemini")
 	}
 	projectID := strings.TrimSpace(in.ProjectID)
 	if projectID != "" && !ids.Valid(ids.Project, projectID) {
@@ -114,6 +116,9 @@ func (s *ModelGatewayPolicyService) SimulateRouting(ctx context.Context, in Simu
 	}
 	if len(in.MatchedKeywords) > 16 {
 		return SimulateRoutingResult{}, errs.New(errs.CodeInvalidArgument, "at most 16 matched_keywords allowed")
+	}
+	if len(in.PromptText) > 16384 {
+		return SimulateRoutingResult{}, errs.New(errs.CodeInvalidArgument, "prompt_text exceeds 16384 bytes")
 	}
 	evalAt := s.clock.Now().UTC()
 	if in.EvaluatedAt != nil && !in.EvaluatedAt.IsZero() {
@@ -210,6 +215,7 @@ func (s *ModelGatewayPolicyService) SimulateRouting(ctx context.Context, in Simu
 			hasImages:          in.HasImages,
 			messageChars:       in.MessageChars,
 			matchedKeywords:    in.MatchedKeywords,
+			promptText:         in.PromptText,
 		})
 		return nil
 	})
@@ -238,6 +244,7 @@ type simulatePipelineArgs struct {
 	hasImages          bool
 	messageChars       int
 	matchedKeywords    []string
+	promptText         string
 }
 
 // simulateRoutingPipeline mirrors gateway/modelgateway.go dispatch precedence exactly:
@@ -259,6 +266,7 @@ func simulateRoutingPipeline(a simulatePipelineArgs) SimulateRoutingResult {
 		HasTools:          a.hasTools,
 		HasImages:         a.hasImages,
 		MessageChars:      a.messageChars,
+		PromptText:        a.promptText,
 		AllowRegex:        a.d129.PolicyRegex,
 		AllowSystemPrompt: a.d129.PolicySystemPrompt,
 	})
@@ -420,6 +428,7 @@ func simulateRoutingPipeline(a simulatePipelineArgs) SimulateRoutingResult {
 		Allowed:             true,
 		CapMaxTokens:        polRes.CapMaxTokens,
 		PIIMaskingEffective: effectivePII,
+		InjectSystemPrompt:  polRes.InjectSystemPrompt,
 	}
 	if len(candidates) > 0 {
 		first := candidates[0]

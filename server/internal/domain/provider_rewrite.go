@@ -138,8 +138,11 @@ func OpenCodeBaseURL(protocol, baseURL string) string {
 // OpenCodeConfigContent 生成不含明文密钥的 OpenCode 内联 JSON 配置（密钥经 {env:OPENGENT_OPENCODE_API_KEY} 引用）。
 func OpenCodeConfigContent(protocol, baseURL string, models []ProviderRewriteModel) string {
 	npmPkg := "@ai-sdk/openai-compatible"
-	if protocol == GatewayProtocolAnthropic {
+	switch protocol {
+	case GatewayProtocolAnthropic:
 		npmPkg = "@ai-sdk/anthropic"
+	case GatewayProtocolGemini:
+		npmPkg = "@ai-sdk/google"
 	}
 	modelDefs := make(map[string]map[string]string, len(models))
 	for _, m := range models {

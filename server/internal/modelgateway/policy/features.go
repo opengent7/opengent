@@ -65,6 +65,10 @@ func ExtractFeatures(proto wire.Protocol, body []byte) (Features, bool) {
 			walkContentValue(val, &f, 0)
 		case proto == wire.Responses && strings.EqualFold(key, "input"):
 			walkResponsesInput(val, &f, 0)
+		case proto == wire.Gemini && (strings.EqualFold(key, "systemInstruction") || strings.EqualFold(key, "system_instruction")):
+			walkGeminiContent(val, &f, 0)
+		case proto == wire.Gemini && strings.EqualFold(key, "contents"):
+			walkGeminiContent(val, &f, 0)
 		}
 	}
 	endTok, err := dec.Token()
@@ -213,6 +217,38 @@ func walkSourceValue(v any, f *Features, depth int) {
 			}
 		case strings.EqualFold(k, "content"):
 			walkContentValue(val, f, depth+1)
+		}
+	}
+}
+
+func walkGeminiContent(v any, f *Features, depth int) {
+	if depth >= maxFeatureWalkDepth || v == nil {
+		return
+	}
+	switch x := v.(type) {
+	case string:
+		f.MessageChars += len(x)
+	case []any:
+		for _, el := range x {
+			walkGeminiContent(el, f, depth+1)
+		}
+	case map[string]any:
+		for k, val := range x {
+			switch {
+			case strings.EqualFold(k, "inlineData"), strings.EqualFold(k, "inline_data"),
+				strings.EqualFold(k, "fileData"), strings.EqualFold(k, "file_data"):
+				if val != nil {
+					f.HasImages = true
+				}
+			case strings.EqualFold(k, "text"):
+				if txt, ok := val.(string); ok {
+					f.MessageChars += len(txt)
+				}
+			case strings.EqualFold(k, "parts"):
+				walkGeminiContent(val, f, depth+1)
+			case strings.EqualFold(k, "functionResponse"), strings.EqualFold(k, "function_response"):
+				walkGeminiContent(val, f, depth+1)
+			}
 		}
 	}
 }

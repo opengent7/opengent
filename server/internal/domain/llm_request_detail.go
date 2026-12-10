@@ -4,6 +4,7 @@ const (
 	LLMClientAnthropic = "anthropic"
 	LLMClientResponses = "responses"
 	LLMClientChat      = "chat"
+	LLMClientGemini    = "gemini"
 )
 
 // 不读请求头与正文，仅按协议推断调用方应用。
@@ -27,7 +28,7 @@ func LLMClientProtocolForPath(protocolPath string) string {
 
 func ValidLLMClientProtocol(p string) bool {
 	switch p {
-	case "", LLMClientAnthropic, LLMClientResponses, LLMClientChat:
+	case "", LLMClientAnthropic, LLMClientResponses, LLMClientChat, LLMClientGemini:
 		return true
 	}
 	return false

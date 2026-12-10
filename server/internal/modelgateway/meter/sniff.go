@@ -331,6 +331,10 @@ func hasASCIIUpper(b []byte) bool {
 // parseJSON validates b as a single JSON object and extracts D-076 metadata in one pass,
 // avoiding reflection-based json.Unmarshal and heap allocations on hot SSE token-delta chunks.
 func (s *Sniffer) parseJSON(b []byte) bool {
+	if s.proto == wire.Gemini {
+		s.parseSlowJSON(b)
+		return true
+	}
 	var fieldBuf [16]wire.TopLevelField
 	fn, overflow, ok := wire.ScanTopLevelFields(b, fieldBuf[:])
 	if !ok {
@@ -425,7 +429,7 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		stopBadType     bool
 	)
 	wantChatContent := s.proto == wire.Chat && s.sse && s.firstContent.IsZero()
-	wantAntDeltaContent := s.proto != wire.Chat && s.proto != wire.Responses && s.sse && s.firstContent.IsZero() && evType.equals("content_block_delta")
+	wantAntDeltaContent := s.proto == wire.Anthropic && s.sse && s.firstContent.IsZero() && evType.equals("content_block_delta")
 
 	if len(rawDelta) > 0 && rawDelta[0] == '{' {
 		var dBuf [8]wire.TopLevelField
@@ -818,6 +822,66 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 				s.u.add(v.Response.Usage.usage())
 			} else if v.Usage != nil {
 				s.u.add(v.Usage.usage())
+			}
+		}
+	case wire.Gemini:
+		type gChunk struct {
+			ResponseID    string  `json:"responseId"`
+			ModelVersion  string  `json:"modelVersion"`
+			UsageMetadata *gUsage `json:"usageMetadata"`
+			Candidates    []struct {
+				FinishReason string `json:"finishReason"`
+				Content      struct {
+					Parts []struct {
+						Text         string          `json:"text"`
+						FunctionCall json.RawMessage `json:"functionCall"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		var v struct {
+			Error    json.RawMessage `json:"error"`
+			Response *gChunk         `json:"response"`
+			gChunk
+		}
+		if json.Unmarshal(b, &v) == nil {
+			if present(v.Error) {
+				s.failed = true
+				s.ended = true
+				return
+			}
+			c := v.gChunk
+			if v.Response != nil {
+				c = *v.Response
+			}
+			s.saw(c.ModelVersion)
+			if c.ResponseID != "" {
+				s.u.add(Usage{ResponseID: c.ResponseID})
+			}
+			for _, cand := range c.Candidates {
+				if s.sse && s.firstContent.IsZero() {
+					for _, pt := range cand.Content.Parts {
+						if pt.Text != "" || present(pt.FunctionCall) {
+							s.firstContent = time.Now()
+							break
+						}
+					}
+				}
+				if cand.FinishReason != "" {
+					s.u.Stop = cand.FinishReason
+					if s.sse {
+						s.ended = true
+						s.final = true
+					}
+				}
+			}
+			if c.UsageMetadata != nil {
+				if s.sse {
+					s.u.add(c.UsageMetadata.streamed(&s.prompt))
+				} else {
+					s.u.add(c.UsageMetadata.usage())
+				}
+				s.metered = true
 			}
 		}
 	default:

@@ -68,6 +68,7 @@ type ModelConnectionProbe struct {
 	ChatBaseURL         string
 	ResponsesBaseURL    string
 	AnthropicBaseURL    string
+	GeminiBaseURL       string
 	FetchModelsDisabled bool
 	Protocol            wire.Protocol
 	AccountID           string
@@ -109,6 +110,8 @@ type ProtocolDetectRequest struct {
 	ResponsesBaseURLCleared bool     `json:"responses_base_url_cleared,omitempty"`
 	AnthropicBaseURL        string   `json:"anthropic_base_url,omitempty"`
 	AnthropicBaseURLCleared bool     `json:"anthropic_base_url_cleared,omitempty"`
+	GeminiBaseURL           string   `json:"gemini_base_url,omitempty"`
+	GeminiBaseURLCleared    bool     `json:"gemini_base_url_cleared,omitempty"`
 	ModelsURL               string   `json:"models_url,omitempty"`
 	ModelsURLCleared        bool     `json:"models_url_cleared,omitempty"`
 	APIKey                  string   `json:"api_key,omitempty"`
@@ -154,6 +157,8 @@ type FetchModelsRequest struct {
 	ResponsesBaseURLCleared bool   `json:"responses_base_url_cleared,omitempty"`
 	AnthropicBaseURL        string `json:"anthropic_base_url,omitempty"`
 	AnthropicBaseURLCleared bool   `json:"anthropic_base_url_cleared,omitempty"`
+	GeminiBaseURL           string `json:"gemini_base_url,omitempty"`
+	GeminiBaseURLCleared    bool   `json:"gemini_base_url_cleared,omitempty"`
 	ModelsURL               string `json:"models_url,omitempty"`
 	ModelsURLCleared        bool   `json:"models_url_cleared,omitempty"`
 	APIKey                  string `json:"api_key,omitempty"`
@@ -510,7 +515,7 @@ func savedURLSetFromProbe(saved *ModelConnectionProbe) domain.SavedProviderURLSe
 		return domain.SavedProviderURLSet{}
 	}
 	legacy := ""
-	if saved.BaseURL != nil && saved.ChatBaseURL == "" && saved.ResponsesBaseURL == "" && saved.AnthropicBaseURL == "" {
+	if saved.BaseURL != nil && saved.ChatBaseURL == "" && saved.ResponsesBaseURL == "" && saved.AnthropicBaseURL == "" && saved.GeminiBaseURL == "" {
 		legacy = saved.BaseURL.String()
 	}
 	return domain.SavedProviderURLSet{
@@ -519,6 +524,7 @@ func savedURLSetFromProbe(saved *ModelConnectionProbe) domain.SavedProviderURLSe
 		ChatBaseURL:      saved.ChatBaseURL,
 		ResponsesBaseURL: saved.ResponsesBaseURL,
 		AnthropicBaseURL: saved.AnthropicBaseURL,
+		GeminiBaseURL:    saved.GeminiBaseURL,
 		ModelsURL:        saved.ModelsURL,
 	}
 }
@@ -652,7 +658,7 @@ func (g *ModelGateway) loadProbeCredential(ctx context.Context, tenantID, provid
 // 仅旧版单 base_url 供应商且本次探测 URL 命中 saved.BaseURL 时返回 Legacy 路径风格。
 func effectiveProbePathStyleForURL(saved *ModelConnectionProbe, target *url.URL) string {
 	if saved == nil || saved.PathStyle != domain.GatewayPathStyleLegacy || saved.BaseURL == nil || target == nil ||
-		strings.TrimSpace(saved.ChatBaseURL) != "" || strings.TrimSpace(saved.ResponsesBaseURL) != "" || strings.TrimSpace(saved.AnthropicBaseURL) != "" {
+		strings.TrimSpace(saved.ChatBaseURL) != "" || strings.TrimSpace(saved.ResponsesBaseURL) != "" || strings.TrimSpace(saved.AnthropicBaseURL) != "" || strings.TrimSpace(saved.GeminiBaseURL) != "" {
 		return domain.GatewayPathStyleVersioned
 	}
 	if strings.EqualFold(target.Scheme, saved.BaseURL.Scheme) &&
@@ -689,17 +695,18 @@ func (g *ModelGateway) resolveProbeCredential(ctx context.Context, tenantID, pro
 }
 
 type probeClearedURLs struct {
-	base, chat, responses, anthropic, models bool
+	base, chat, responses, anthropic, gemini, models bool
 }
 
-func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL string, cleared probeClearedURLs, authHeader string, saved *ModelConnectionProbe) (string, string, string, string, string, string) {
+func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL string, cleared probeClearedURLs, authHeader string, saved *ModelConnectionProbe) (string, string, string, string, string, string, string) {
 	baseURL = strings.TrimSpace(baseURL)
 	chatURL = strings.TrimSpace(chatURL)
 	responsesURL = strings.TrimSpace(responsesURL)
 	anthropicURL = strings.TrimSpace(anthropicURL)
+	geminiURL = strings.TrimSpace(geminiURL)
 	modelsURL = strings.TrimSpace(modelsURL)
 	if saved == nil {
-		return baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader
+		return baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, authHeader
 	}
 	if chatURL == "" && !cleared.chat {
 		chatURL = saved.ChatBaseURL
@@ -710,8 +717,11 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL stri
 	if anthropicURL == "" && !cleared.anthropic {
 		anthropicURL = saved.AnthropicBaseURL
 	}
+	if geminiURL == "" && !cleared.gemini {
+		geminiURL = saved.GeminiBaseURL
+	}
 	// 任一协议槽位或 base_url 被显式清空时，禁止回填 saved.BaseURL，防止已清空协议被重新推导出旧地址。
-	anyProtoCleared := cleared.chat || cleared.responses || cleared.anthropic
+	anyProtoCleared := cleared.chat || cleared.responses || cleared.anthropic || cleared.gemini
 	if baseURL == "" && !cleared.base && !anyProtoCleared && saved.BaseURL != nil {
 		baseURL = saved.BaseURL.String()
 	}
@@ -721,11 +731,11 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL stri
 	if authHeader == "" {
 		authHeader = saved.AuthHeader
 	}
-	return baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader
+	return baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, authHeader
 }
 
-func deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL string, cleared probeClearedURLs) map[wire.Protocol]string {
-	derived := native.DeriveProbeBaseURLs(baseURL, chatURL, responsesURL, anthropicURL)
+func deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL string, cleared probeClearedURLs) map[wire.Protocol]string {
+	derived := native.DeriveProbeBaseURLsWithGemini(baseURL, chatURL, responsesURL, anthropicURL, geminiURL)
 	if cleared.chat && chatURL == "" {
 		delete(derived, wire.Chat)
 	}
@@ -734,6 +744,9 @@ func deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL string, cleare
 	}
 	if cleared.anthropic && anthropicURL == "" {
 		delete(derived, wire.Anthropic)
+	}
+	if cleared.gemini && geminiURL == "" {
+		delete(derived, wire.Gemini)
 	}
 	return derived
 }
@@ -769,9 +782,9 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		if !saved.Active || saved.FetchModelsDisabled {
 			return done(domain.GatewayTestDisabled)
 		}
-		if _, err := domain.ValidateSavedProbeOverrides(
+		if _, err := domain.ValidateSavedProbeOverridesWithGemini(
 			savedURLSetFromProbe(saved),
-			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
+			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
 		); err != nil {
 			return done(domain.GatewayTestBadRequest)
 		}
@@ -782,10 +795,11 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		chat:      req.ChatBaseURLCleared,
 		responses: req.ResponsesBaseURLCleared,
 		anthropic: req.AnthropicBaseURLCleared,
+		gemini:    req.GeminiBaseURLCleared,
 		models:    req.ModelsURLCleared,
 	}
-	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
-		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
+	baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, authHeader := mergeSavedURLs(
+		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
 		cleared, req.AuthHeader, saved,
 	)
 	var parsedModelsURL *url.URL
@@ -796,7 +810,7 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		}
 		parsedModelsURL = u
 	}
-	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, cleared)
+	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, cleared)
 	preferred := wire.Protocol(req.BaseAPI)
 	if preferred == "" && saved != nil && saved.BaseAPI != "" {
 		preferred = wire.Protocol(saved.BaseAPI)
@@ -804,11 +818,13 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	var protoOrder []wire.Protocol
 	switch preferred {
 	case wire.Anthropic:
-		protoOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses}
+		protoOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini}
 	case wire.Responses:
-		protoOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic}
+		protoOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic, wire.Gemini}
+	case wire.Gemini:
+		protoOrder = []wire.Protocol{wire.Gemini, wire.Chat, wire.Responses, wire.Anthropic}
 	default:
-		protoOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
+		protoOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini}
 	}
 	var chosenProto wire.Protocol
 	var chosenURL *url.URL
@@ -837,12 +853,21 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	pathStyle := effectiveProbePathStyleForURL(saved, chosenURL)
 	recorder := newContactRecorder()
 	probePlugin := native.New(native.Options{Client: wrapClientWithContactRecorder(g.probeHTTPClient(), recorder), Clock: p.Clock})
+	var upstreamProvider string
+	var cloudConfig domain.UpstreamCloudConfig
+	if saved != nil {
+		upstreamProvider = saved.UpstreamProvider
+		cloudConfig = saved.CloudConfig
+	}
 	models, err := probePlugin.ListModels(ctx, modelgateway.Upstream{
-		BaseURL:    chosenURL,
-		PathStyle:  pathStyle,
-		ModelsURL:  parsedModelsURL,
-		Protocol:   chosenProto,
-		Credential: cred,
+		TenantID:         req.TenantID,
+		BaseURL:          chosenURL,
+		PathStyle:        pathStyle,
+		ModelsURL:        parsedModelsURL,
+		Protocol:         chosenProto,
+		Credential:       cred,
+		UpstreamProvider: upstreamProvider,
+		CloudConfig:      cloudConfig,
 	})
 	contacted := recorder.list()
 	if err != nil {
@@ -895,9 +920,9 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			return failAll(domain.GatewayTestDisabled)
 		}
 		savedSet := savedURLSetFromProbe(saved)
-		if _, err := domain.ValidateSavedProbeOverrides(
+		if _, err := domain.ValidateSavedProbeOverridesWithGemini(
 			savedSet,
-			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
+			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
 		); err != nil {
 			return failAll(domain.GatewayTestBadRequest)
 		}
@@ -909,13 +934,17 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		chat:      req.ChatBaseURLCleared,
 		responses: req.ResponsesBaseURLCleared,
 		anthropic: req.AnthropicBaseURLCleared,
+		gemini:    req.GeminiBaseURLCleared,
 		models:    req.ModelsURLCleared,
 	}
-	baseURL, chatURL, responsesURL, anthropicURL, modelsURL, authHeader := mergeSavedURLs(
-		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.ModelsURL,
+	baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, authHeader := mergeSavedURLs(
+		req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
 		cleared, req.AuthHeader, saved,
 	)
-	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, cleared)
+	derived := deriveProbeURLs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, cleared)
+	if derived[wire.Gemini] != "" {
+		order = append(order, wire.Gemini)
+	}
 	if len(derived) == 0 {
 		return failAll(domain.GatewayTestNoAddress)
 	}
@@ -964,11 +993,13 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			var listOrder []wire.Protocol
 			switch preferred {
 			case wire.Anthropic:
-				listOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses}
+				listOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini}
 			case wire.Responses:
-				listOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic}
+				listOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic, wire.Gemini}
+			case wire.Gemini:
+				listOrder = []wire.Protocol{wire.Gemini, wire.Chat, wire.Responses, wire.Anthropic}
 			default:
-				listOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
+				listOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini}
 			}
 			var listProto wire.Protocol
 			var listRaw string
@@ -1021,11 +1052,20 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 				Model:      model,
 			}
 		}
+		var upstreamProvider string
+		var cloudConfig domain.UpstreamCloudConfig
+		if saved != nil {
+			upstreamProvider = saved.UpstreamProvider
+			cloudConfig = saved.CloudConfig
+		}
 		r := probePlugin.ProbeProtocol(pctx, modelgateway.Upstream{
-			BaseURL:    u,
-			PathStyle:  effectiveProbePathStyleForURL(saved, u),
-			Protocol:   proto,
-			Credential: cred,
+			TenantID:         req.TenantID,
+			BaseURL:          u,
+			PathStyle:        effectiveProbePathStyleForURL(saved, u),
+			Protocol:         proto,
+			Credential:       cred,
+			UpstreamProvider: upstreamProvider,
+			CloudConfig:      cloudConfig,
 		}, model)
 		item := ProtocolProbeItem{
 			Protocol:         string(proto),
@@ -1138,10 +1178,14 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 const maxAutoProbeCandidates = 4
 
 func defaultProbeModel(proto wire.Protocol) string {
-	if proto == wire.Anthropic {
+	switch proto {
+	case wire.Anthropic:
 		return "claude-3-5-haiku-latest"
+	case wire.Gemini:
+		return "gemini-2.5-flash"
+	default:
+		return "gpt-4o-mini"
 	}
-	return "gpt-4o-mini"
 }
 
 // isModelMismatchProbeFailure reports whether a probe failure could be caused by an aggregator
@@ -1283,6 +1327,8 @@ func isNativeModelForProto(id string, proto wire.Protocol) bool {
 			strings.HasPrefix(low, "codex") || strings.HasPrefix(low, "chatgpt")
 	case wire.Chat:
 		return !strings.HasPrefix(low, "claude")
+	case wire.Gemini:
+		return strings.HasPrefix(low, "gemini")
 	default:
 		return false
 	}

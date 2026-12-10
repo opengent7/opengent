@@ -175,7 +175,7 @@ func (p *CredentialProxy) Clone() *CredentialProxy {
 
 const forbiddenProviderAddress = "model provider address is not allowed: cloud metadata and link-local destinations are blocked; ask a tenant admin to change the provider's base URL"
 
-var placeholderHeaders = []string{"Authorization", "X-Api-Key", "Api-Key", "Proxy-Authorization"}
+var placeholderHeaders = []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Api-Key", "Proxy-Authorization"}
 
 var internalHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "X-OpenGent-Authorization"}
 

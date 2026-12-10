@@ -184,8 +184,14 @@ func (c Contract) RunCallTranslated(t *testing.T) {
 }
 
 func (c Contract) RunStreamEndsWithoutTerminal(t *testing.T) {
-	for _, client := range wire.Protocols() {
-		for _, upstream := range wire.Protocols() {
+	probe := c.New(t)
+	protos := probe.Env.Conn.Manifest().SupportedProtocols
+	if len(protos) == 0 {
+		protos = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses}
+	}
+	probe.Close()
+	for _, client := range protos {
+		for _, upstream := range protos {
 			h := c.New(t)
 			h.Fail(c.BackendModel, StreamFailure{EndWithoutTerminal: true})
 			_, res, err := h.Env.Call(context.Background(), t, client, upstream, true, c.InferenceKey)

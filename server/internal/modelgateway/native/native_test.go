@@ -245,6 +245,9 @@ func TestAuthHeaderChoice(t *testing.T) {
 		{proto: wire.Responses, host: "relay.example.com", choice: "X-API-Key", header: "Authorization", value: "Bearer " + fakeKey, absent: []string{"x-api-key"}},
 		{proto: wire.Chat, host: "relay.example.com", choice: "both", header: "Authorization", value: "Bearer " + fakeKey, absent: []string{"x-api-key"}},
 		{proto: wire.Chat, host: "relay.example.com", choice: "x-goog-api-key", wantErr: modelgateway.ErrorUnsupported},
+		{proto: wire.Gemini, host: "generativelanguage.googleapis.com", header: "x-goog-api-key", value: fakeKey, absent: []string{"Authorization"}},
+		{proto: wire.Gemini, host: "generativelanguage.googleapis.com", choice: "x-goog-api-key", header: "x-goog-api-key", value: fakeKey, absent: []string{"Authorization"}},
+		{proto: wire.Gemini, host: "aiplatform.googleapis.com", choice: "authorization", header: "Authorization", value: "Bearer " + fakeKey, absent: []string{"x-goog-api-key"}},
 		{proto: wire.Chat, host: "relay.example.com", emptyCredentials: true, wantErr: modelgateway.ErrorAuth},
 	} {
 		up := modelgateway.Upstream{BaseURL: &url.URL{Scheme: "https", Host: tc.host}, Protocol: tc.proto, Credential: modelgateway.Credential{Header: tc.choice, Value: fakeKey}}
@@ -468,7 +471,7 @@ func TestUnreachableAndUnsupported(t *testing.T) {
 	for _, req := range []modelgateway.CallRequest{
 		{Upstream: up, Protocol: wire.Anthropic, Path: "v1/messages/count_tokens", Body: body},
 		{Upstream: up, Protocol: wire.Anthropic, Method: http.MethodGet, Path: "v1/messages", Body: body},
-		{Upstream: modelgateway.Upstream{Protocol: "gemini", BaseURL: up.BaseURL}, Path: "v1/x", Body: body},
+		{Upstream: modelgateway.Upstream{Protocol: "unknown_proto", BaseURL: up.BaseURL}, Path: "v1/x", Body: body},
 	} {
 		if _, err := call(context.Background(), t, p, req, rec); !errors.Is(err, modelgateway.ErrUnsupported) {
 			t.Fatalf("%+v: %v", req.Path, err)
@@ -587,7 +590,7 @@ func TestValidateConnectionAndHealth(t *testing.T) {
 func TestManifest(t *testing.T) {
 	m := New(Options{}).Manifest()
 	if m.PluginKey != PluginKey || m.Kind != modelgateway.KindNative || m.ConnectionMode != modelgateway.ConnectionBundled ||
-		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != 3 {
+		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != len(wire.Protocols()) {
 		t.Fatalf("%+v", m)
 	}
 }

@@ -279,7 +279,7 @@ func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Ti
 	partial := false
 	if sp.ExternalConnector {
 		if sp.Conversion == "backend" {
-			protos := []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
+			protos := wire.Protocols()
 			coolingProtos := 0
 			for _, p := range protos {
 				if r, ok := m[scopedKey(who, p)]; consider(CooldownScopeProtocol, p, r, ok) {
@@ -333,7 +333,7 @@ func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain b
 				if t.ExternalConnector {
 					protos := []wire.Protocol{t.Protocol}
 					if t.Conversion == "backend" {
-						protos = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic}
+						protos = wire.Protocols()
 					}
 					for _, p := range protos {
 						if p != "" {

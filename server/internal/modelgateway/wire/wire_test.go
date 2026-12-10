@@ -21,7 +21,8 @@ func TestParseProtocol(t *testing.T) {
 		{"anthropic", Anthropic, true},
 		{"chat", Chat, true},
 		{"responses", Responses, true},
-		{"gemini", "", false},
+		{"gemini", Gemini, true},
+		{"cohere", "", false},
 		{"", "", false},
 		{"Anthropic", "", false},
 	} {
@@ -120,7 +121,7 @@ func TestWriteError(t *testing.T) {
 }
 
 func TestEndsWithEvent(t *testing.T) {
-	for p, want := range map[Protocol]bool{Anthropic: true, Responses: true, Chat: false, "gemini": false} {
+	for p, want := range map[Protocol]bool{Anthropic: true, Responses: true, Gemini: true, Chat: false, "unknown": false} {
 		if p.EndsWithEvent() != want {
 			t.Errorf("%s: %v", p, !want)
 		}

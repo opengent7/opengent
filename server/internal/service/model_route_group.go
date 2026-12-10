@@ -967,8 +967,9 @@ func providerHasProtocolURL(p sqlc.ModelGatewayProvider, proto string) bool {
 	if p.ProviderKind == domain.GatewayKindExternal {
 		return strings.TrimSpace(p.InferenceBaseUrl) != ""
 	}
-	_, ok := domain.ResolveNativeProviderURL(
-		p.UpstreamProvider, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, proto,
+	cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+	_, ok := domain.ResolveNativeProviderURLWithGemini(
+		p.UpstreamProvider, cloudCfg, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, p.GeminiBaseUrl, proto,
 	)
 	return ok
 }

@@ -51,7 +51,7 @@ func TestLLMTokensPerSecond(t *testing.T) {
 			t.Errorf("%s: got %v, %v; want %v, %v", c.name, got, ok, c.want, c.ok)
 		}
 	}
-	if !ValidLLMClientProtocol("") || !ValidLLMClientProtocol(LLMClientChat) || ValidLLMClientProtocol("gemini") {
+	if !ValidLLMClientProtocol("") || !ValidLLMClientProtocol(LLMClientChat) || !ValidLLMClientProtocol(LLMClientGemini) || ValidLLMClientProtocol("cohere") {
 		t.Error("ValidLLMClientProtocol")
 	}
 }

@@ -194,6 +194,7 @@ func TestSnapshotPartialCooldownDrainStabilityUnlimitedInflightAndFutureRPM(t *t
 	extChat := Candidate{Member: 0, ProviderID: "mgw_ext", AccountID: "", BackendModel: "m", Protocol: wire.Chat, ProtocolScope: wire.Chat, Conversion: "backend"}
 	extResp := Candidate{Member: 0, ProviderID: "mgw_ext", AccountID: "", BackendModel: "m", Protocol: wire.Chat, ProtocolScope: wire.Responses, Conversion: "backend"}
 	extAnth := Candidate{Member: 0, ProviderID: "mgw_ext", AccountID: "", BackendModel: "m", Protocol: wire.Chat, ProtocolScope: wire.Anthropic, Conversion: "backend"}
+	extGem := Candidate{Member: 0, ProviderID: "mgw_ext", AccountID: "", BackendModel: "m", Protocol: wire.Chat, ProtocolScope: wire.Gemini, Conversion: "backend"}
 	extSpec := []CandidateHealthSpec{{
 		SnapshotIndex: 0, Usable: true, ProviderID: "mgw_ext", AccountID: "", BackendModel: "m",
 		Protocol: wire.Chat, ExternalConnector: true, Conversion: "backend",
@@ -201,17 +202,22 @@ func TestSnapshotPartialCooldownDrainStabilityUnlimitedInflightAndFutureRPM(t *t
 	s.failedWithScope(extAnth, modelgateway.ErrorAuth, 403, 0, false)
 	sn := s.SnapshotCandidates("mrr_ext", StrategyOrder, extSpec)
 	if sn[0].Cooldown == nil || !sn[0].PartialCooldown {
-		t.Fatalf("1/3 protocol cooling must be partial: %+v", sn[0])
+		t.Fatalf("1/4 protocol cooling must be partial: %+v", sn[0])
 	}
 	s.failedWithScope(extChat, modelgateway.ErrorAuth, 403, 0, false)
 	sn = s.SnapshotCandidates("mrr_ext", StrategyOrder, extSpec)
 	if sn[0].Cooldown == nil || !sn[0].PartialCooldown {
-		t.Fatalf("2/3 protocols cooling must still be partial: %+v", sn[0])
+		t.Fatalf("2/4 protocols cooling must still be partial: %+v", sn[0])
 	}
 	s.failedWithScope(extResp, modelgateway.ErrorAuth, 403, 0, false)
 	sn = s.SnapshotCandidates("mrr_ext", StrategyOrder, extSpec)
+	if sn[0].Cooldown == nil || !sn[0].PartialCooldown {
+		t.Fatalf("3/4 protocols cooling must still be partial: %+v", sn[0])
+	}
+	s.failedWithScope(extGem, modelgateway.ErrorAuth, 403, 0, false)
+	sn = s.SnapshotCandidates("mrr_ext", StrategyOrder, extSpec)
 	if sn[0].Cooldown == nil || sn[0].PartialCooldown {
-		t.Fatalf("3/3 protocols cooling must NOT be partial: %+v", sn[0])
+		t.Fatalf("4/4 protocols cooling must NOT be partial: %+v", sn[0])
 	}
 
 	filteredMembers := []Member{

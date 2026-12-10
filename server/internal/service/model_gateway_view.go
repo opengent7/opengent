@@ -24,6 +24,7 @@ type GatewayProvider struct {
 	ChatBaseURL               string
 	ResponsesBaseURL          string
 	AnthropicBaseURL          string
+	GeminiBaseURL             string
 	ModelsURL                 string
 	AuthHeader                string
 	FetchModels               bool
@@ -64,7 +65,7 @@ func newGatewayProvider(p sqlc.ModelGatewayProvider, inferenceLast4, managementL
 		ID: p.ID, PluginKey: p.PluginKey, PluginVersion: p.PluginVersion, ProviderKind: p.ProviderKind, Name: p.Name,
 		Conversion: p.Conversion, UpstreamProvider: p.UpstreamProvider, UpstreamBaseURL: p.UpstreamBaseUrl, UpstreamConfig: cloudCfg,
 		BaseAPI: p.BaseApi, ChatBaseURL: p.ChatBaseUrl, ResponsesBaseURL: p.ResponsesBaseUrl,
-		AnthropicBaseURL: p.AnthropicBaseUrl, ModelsURL: p.ModelsUrl, AuthHeader: p.AuthHeader, FetchModels: p.FetchModels,
+		AnthropicBaseURL: p.AnthropicBaseUrl, GeminiBaseURL: p.GeminiBaseUrl, ModelsURL: p.ModelsUrl, AuthHeader: p.AuthHeader, FetchModels: p.FetchModels,
 		BackendVersion: p.BackendVersion, InferenceBaseURL: p.InferenceBaseUrl, ManagementBaseURL: p.ManagementBaseUrl,
 		ExternalScopeRef: p.ExternalScopeRef, Status: p.Status, AllowedProjectIDs: p.AllowedProjectIds,
 		ModelSync: p.ModelSync, AutoDisableMissing: p.AutoDisableMissing, DisableOnEmptyList: p.DisableOnEmptyList,

@@ -289,6 +289,54 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 			}
 		}
 
+	case wire.Gemini:
+		inTok := g.Int(10, 4000)
+		cacheRead := g.Int(0, inTok)
+		outTok := g.Int(5, 1000)
+		reasonTok := g.Int(0, 500)
+		stop := proptest.OneOf(g, "STOP", "MAX_TOKENS", "SAFETY")
+
+		deltas := g.Int(1, 4)
+		for range deltas {
+			emit("", fmt.Sprintf(
+				`{"responseId":%q,"modelVersion":%q,"candidates":[{"content":{"role":"model","parts":[{"text":%q}]},"index":0}]}`,
+				respID, served, g.AlphaNum(1, 12),
+			))
+		}
+		switch outcome {
+		case outcomeComplete:
+			emit("", fmt.Sprintf(
+				`{"responseId":%q,"modelVersion":%q,"candidates":[{"content":{"role":"model","parts":[]},"finishReason":%q,"index":0}],"usageMetadata":{"promptTokenCount":%d,"candidatesTokenCount":%d,"cachedContentTokenCount":%d,"thoughtsTokenCount":%d}}`,
+				respID, served, stop, inTok, outTok, cacheRead, reasonTok,
+			))
+			return generatedTranscript{
+				raw:        []byte(b.String()),
+				outcome:    outcome,
+				wantEnded:  true,
+				wantRespID: respID,
+				wantServed: served,
+				wantStop:   stop,
+			}
+		case outcomeTruncated:
+			if g.Bool() {
+				b.WriteString(`data: {"responseId":"cut`)
+			}
+			return generatedTranscript{
+				raw:        []byte(b.String()),
+				outcome:    outcome,
+				wantRespID: respID,
+				wantServed: served,
+			}
+		default: // outcomeError
+			emit("", `{"error":{"code":500,"message":"failed","status":"INTERNAL"}}`)
+			return generatedTranscript{
+				raw:        []byte(b.String()),
+				outcome:    outcome,
+				wantRespID: respID,
+				wantServed: served,
+			}
+		}
+
 	default: // wire.Responses
 		inTok := g.Int(100, 4000)
 		cacheRead := g.Int(0, inTok/2)

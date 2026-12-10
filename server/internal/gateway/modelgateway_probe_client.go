@@ -130,7 +130,7 @@ func (c *ConnectionTestClient) TestModelProvider(ctx context.Context, tenantID, 
 
 func (c *ConnectionTestClient) TestMCPServer(ctx context.Context, tenantID, mcpServerID string) (MCPProbeResult, error) {
 	var out MCPProbeResult
-	err := c.postJSON(ctx, MCPProxyTestPath, MCPProbeRequest{TenantID: tenantID, MCPServerID: mcpServerID}, 4<<10, MCPTestTimeout+5*time.Second, &out)
+	err := c.postJSON(ctx, MCPProxyTestPath, MCPProbeRequest{TenantID: tenantID, MCPServerID: mcpServerID}, 256<<10, MCPTestTimeout+5*time.Second, &out)
 	if errors.Is(err, ErrModelConnectionNotFound) {
 		return MCPProbeResult{}, ErrMCPServerNotFound
 	}

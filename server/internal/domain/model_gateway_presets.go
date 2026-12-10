@@ -16,6 +16,7 @@ type GatewayPresetRegion struct {
 	ChatBaseURL       string
 	ResponsesBaseURL  string
 	AnthropicBaseURL  string
+	GeminiBaseURL     string
 	ModelsURL         string
 	AuthHeader        string
 	FetchModels       bool
@@ -36,6 +37,7 @@ type GatewayPreset struct {
 	ChatBaseURL       string
 	ResponsesBaseURL  string
 	AnthropicBaseURL  string
+	GeminiBaseURL     string
 	ModelsURL         string
 	AuthHeader        string
 	FetchModels       bool
@@ -139,10 +141,11 @@ var builtinGatewayPresets = []GatewayPreset{
 		ShortName:        "Gemini",
 		Category:         PresetCategoryVendor,
 		UpstreamProvider: UpstreamGemini,
-		BaseAPI:          GatewayProtocolChat,
+		BaseAPI:          GatewayProtocolGemini,
 		ChatBaseURL:      "https://generativelanguage.googleapis.com/v1beta/openai",
+		GeminiBaseURL:    "https://generativelanguage.googleapis.com",
 		FetchModels:      true,
-		Note:             "Gemini Developer API",
+		Note:             "Gemini Native & OpenAI-compatible Developer API",
 		WebsiteURL:       "https://aistudio.google.com",
 		KeysURL:          "https://aistudio.google.com/apikey",
 	},
@@ -155,17 +158,44 @@ var builtinGatewayPresets = []GatewayPreset{
 		UpstreamConfig: UpstreamCloudConfig{
 			AWSRegion:   "us-east-1",
 			AWSAuthMode: AWSAuthModeSigV4,
+			AWSAPIMode:  AWSAPIModeInvokeModel,
 		},
 		BaseAPI:          GatewayProtocolAnthropic,
+		ChatBaseURL:      "https://bedrock-runtime.us-east-1.amazonaws.com",
 		AnthropicBaseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
 		FetchModels:      false,
-		Note:             "Enterprise Cloud · SigV4 / Bedrock API Key",
+		Note:             "Enterprise Cloud · InvokeModel / Converse · SigV4 / Bedrock API Key",
 		WebsiteURL:       "https://aws.amazon.com/bedrock",
 		KeysURL:          "https://console.aws.amazon.com/bedrock",
 		RecommendedModels: []string{
 			"us.anthropic.claude-sonnet-4-5-20250929-v1:0",
 			"us.anthropic.claude-opus-4-1-20250805-v1:0",
 			"us.anthropic.claude-haiku-4-5-20251001-v1:0",
+		},
+	},
+	{
+		ID:               "aws-bedrock-mantle",
+		Name:             "AWS Bedrock Mantle",
+		ShortName:        "Bedrock Mantle",
+		Category:         PresetCategoryVendor,
+		UpstreamProvider: UpstreamBedrock,
+		UpstreamConfig: UpstreamCloudConfig{
+			AWSRegion:   "us-east-1",
+			AWSAuthMode: AWSAuthModeSigV4,
+			AWSAPIMode:  AWSAPIModeMantle,
+		},
+		BaseAPI:          GatewayProtocolChat,
+		ChatBaseURL:      "https://bedrock-mantle.us-east-1.api.aws",
+		ResponsesBaseURL: "https://bedrock-mantle.us-east-1.api.aws",
+		AnthropicBaseURL: "https://bedrock-mantle.us-east-1.api.aws",
+		FetchModels:      true,
+		Note:             "Enterprise Cloud · Bedrock Mantle (/v1, /openai/v1, /anthropic) · SigV4 / Bearer",
+		WebsiteURL:       "https://aws.amazon.com/bedrock",
+		KeysURL:          "https://console.aws.amazon.com/bedrock",
+		RecommendedModels: []string{
+			"anthropic.claude-sonnet-4-5-20250929-v1:0",
+			"openai.gpt-oss-120b-1:0",
+			"deepseek.v3-v1:0",
 		},
 	},
 	{
@@ -176,19 +206,23 @@ var builtinGatewayPresets = []GatewayPreset{
 		UpstreamProvider: UpstreamVertex,
 		UpstreamConfig: UpstreamCloudConfig{
 			GCPProjectID: "my-gcp-project",
-			GCPLocation:  "us-east5",
-			GCPPublisher: GCPPublisherAnthropic,
+			GCPLocation:  "global",
+			GCPPublisher: GCPPublisherGoogle,
+			GCPAuthMode:  GCPAuthModeServiceAccount,
 		},
-		BaseAPI:          GatewayProtocolAnthropic,
-		AnthropicBaseURL: "https://us-east5-aiplatform.googleapis.com",
+		BaseAPI:          GatewayProtocolGemini,
+		ChatBaseURL:      "https://aiplatform.googleapis.com",
+		AnthropicBaseURL: "https://aiplatform.googleapis.com",
+		GeminiBaseURL:    "https://aiplatform.googleapis.com",
 		FetchModels:      false,
-		Note:             "Enterprise Cloud · GCP Service Account JSON",
+		Note:             "Enterprise Cloud · Service Account JSON or Express API Key · global / us / eu / regional",
 		WebsiteURL:       "https://cloud.google.com/vertex-ai",
 		KeysURL:          "https://console.cloud.google.com/iam-admin/serviceaccounts",
 		RecommendedModels: []string{
+			"gemini-2.5-pro",
+			"gemini-2.5-flash",
 			"claude-sonnet-4-5@20250929",
 			"claude-opus-4-1@20250805",
-			"claude-haiku-4-5@20251001",
 		},
 	},
 	{

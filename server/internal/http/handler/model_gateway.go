@@ -91,7 +91,7 @@ func (a *API) ListModelGatewayPresets(ctx context.Context, _ gen.ListModelGatewa
 				Category: gen.ModelGatewayPresetCategory(p.Category), UpstreamProvider: gen.ModelGatewayPresetUpstreamProvider(p.UpstreamProvider),
 				UpstreamConfig: upstreamConfigDTO(p.UpstreamConfig),
 				BaseApi:        gen.ModelGatewayPresetBaseApi(p.BaseAPI), ChatBaseUrl: optStr(p.ChatBaseURL),
-				ResponsesBaseUrl: optStr(p.ResponsesBaseURL), AnthropicBaseUrl: optStr(p.AnthropicBaseURL),
+				ResponsesBaseUrl: optStr(p.ResponsesBaseURL), AnthropicBaseUrl: optStr(p.AnthropicBaseURL), GeminiBaseUrl: optStr(p.GeminiBaseURL),
 				ModelsUrl: optStr(p.ModelsURL), FetchModels: p.FetchModels, Note: optStr(p.Note),
 				WebsiteUrl: optStr(p.WebsiteURL), KeysUrl: optStr(p.KeysURL),
 				AuthHeader:        optEnum[gen.ModelGatewayPresetAuthHeader](p.AuthHeader),
@@ -100,7 +100,7 @@ func (a *API) ListModelGatewayPresets(ctx context.Context, _ gen.ListModelGatewa
 				Regions: optSlice(mapSlice(p.Regions, func(r domain.GatewayPresetRegion) gen.ModelGatewayPresetRegion {
 					return gen.ModelGatewayPresetRegion{
 						Id: r.ID, Name: r.Name, ChatBaseUrl: optStr(r.ChatBaseURL), ResponsesBaseUrl: optStr(r.ResponsesBaseURL),
-						AnthropicBaseUrl: optStr(r.AnthropicBaseURL), ModelsUrl: optStr(r.ModelsURL), FetchModels: r.FetchModels,
+						AnthropicBaseUrl: optStr(r.AnthropicBaseURL), GeminiBaseUrl: optStr(r.GeminiBaseURL), ModelsUrl: optStr(r.ModelsURL), FetchModels: r.FetchModels,
 						WebsiteUrl: optStr(r.WebsiteURL), KeysUrl: optStr(r.KeysURL),
 						AuthHeader:        optEnum[gen.ModelGatewayPresetRegionAuthHeader](r.AuthHeader),
 						RecommendedModels: optSliceClone(r.RecommendedModels),
@@ -145,7 +145,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 			PluginKey: string(b.PluginKey), Conversion: strPtr(b.Conversion), UpstreamProvider: enumStr(b.UpstreamProvider), Name: &b.Name,
 			UpstreamBaseURL: b.UpstreamBaseUrl, UpstreamConfig: upstreamConfigFromDTO(b.UpstreamConfig),
 			BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl,
-			ResponsesBaseURL: b.ResponsesBaseUrl, AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl,
+			ResponsesBaseURL: b.ResponsesBaseUrl, AnthropicBaseURL: b.AnthropicBaseUrl, GeminiBaseURL: b.GeminiBaseUrl, ModelsURL: b.ModelsUrl,
 			AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels, Accounts: accounts, Models: models,
 			BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
 			InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
@@ -178,7 +178,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 			Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl,
 			UpstreamConfig: upstreamConfigFromDTO(b.UpstreamConfig),
 			BaseAPI:        strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl, ResponsesBaseURL: b.ResponsesBaseUrl,
-			AnthropicBaseURL: b.AnthropicBaseUrl, ModelsURL: b.ModelsUrl, AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels,
+			AnthropicBaseURL: b.AnthropicBaseUrl, GeminiBaseURL: b.GeminiBaseUrl, ModelsURL: b.ModelsUrl, AuthHeader: strPtr(b.AuthHeader), FetchModels: b.FetchModels,
 			BackendVersion: b.BackendVersion, InferenceBaseURL: b.InferenceBaseUrl,
 			InferenceAPIKey: b.InferenceApiKey, ManagementBaseURL: b.ManagementBaseUrl, ManagementAPIKey: b.ManagementApiKey,
 			ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
@@ -245,28 +245,31 @@ func trimmedOptStr(p *string) (string, bool) {
 	return s, s == ""
 }
 
-func fetchModelsRequest(providerID, baseURL, chatURL, responsesURL, anthropicURL, modelsURL, apiKey *string, baseAPI, authHeader string) gateway.FetchModelsRequest {
+func fetchModelsRequest(providerID, baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, apiKey *string, baseAPI, authHeader string) gateway.FetchModelsRequest {
 	base, baseCleared := trimmedOptStr(baseURL)
 	chat, chatCleared := trimmedOptStr(chatURL)
 	resp, respCleared := trimmedOptStr(responsesURL)
 	anth, anthCleared := trimmedOptStr(anthropicURL)
+	gem, gemCleared := trimmedOptStr(geminiURL)
 	mods, modsCleared := trimmedOptStr(modelsURL)
 	return gateway.FetchModelsRequest{
 		ProviderID: deref(providerID), BaseURL: base, BaseURLCleared: baseCleared, BaseAPI: baseAPI,
 		ChatBaseURL: chat, ChatBaseURLCleared: chatCleared, ResponsesBaseURL: resp, ResponsesBaseURLCleared: respCleared,
-		AnthropicBaseURL: anth, AnthropicBaseURLCleared: anthCleared, ModelsURL: mods, ModelsURLCleared: modsCleared,
+		AnthropicBaseURL: anth, AnthropicBaseURLCleared: anthCleared, GeminiBaseURL: gem, GeminiBaseURLCleared: gemCleared,
+		ModelsURL: mods, ModelsURLCleared: modsCleared,
 		APIKey: deref(apiKey), AuthHeader: authHeader,
 	}
 }
 
 func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectModelGatewayProtocolsRequestObject) (gen.DetectModelGatewayProtocolsResponseObject, error) {
 	res, err := requireBody(req.Body, func(b *gen.DetectModelGatewayProtocolsRequest) (gateway.ProtocolDetectResult, error) {
-		f := fetchModelsRequest(b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.ModelsUrl, b.ApiKey, enumStr(b.BaseApi), enumStr(b.AuthHeader))
+		f := fetchModelsRequest(b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.GeminiBaseUrl, b.ModelsUrl, b.ApiKey, enumStr(b.BaseApi), enumStr(b.AuthHeader))
 		return a.ModelGateway.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
 			ProviderID: f.ProviderID, BaseURL: f.BaseURL, BaseURLCleared: f.BaseURLCleared, BaseAPI: f.BaseAPI,
 			ChatBaseURL: f.ChatBaseURL, ChatBaseURLCleared: f.ChatBaseURLCleared,
 			ResponsesBaseURL: f.ResponsesBaseURL, ResponsesBaseURLCleared: f.ResponsesBaseURLCleared,
 			AnthropicBaseURL: f.AnthropicBaseURL, AnthropicBaseURLCleared: f.AnthropicBaseURLCleared,
+			GeminiBaseURL: f.GeminiBaseURL, GeminiBaseURLCleared: f.GeminiBaseURLCleared,
 			ModelsURL: f.ModelsURL, ModelsURLCleared: f.ModelsURLCleared, APIKey: f.APIKey, AuthHeader: f.AuthHeader,
 			Model: deref(b.Model), Models: slices.Clone(deref(b.Models)), PerModel: deref(b.PerModel),
 			FetchModelsDisabled: b.FetchModels != nil && !*b.FetchModels,
@@ -296,7 +299,7 @@ func protocolProbeItemsDTO(items []gateway.ProtocolProbeItem) []gen.ProtocolProb
 func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.FetchModelGatewayUpstreamModelsRequestObject) (gen.FetchModelGatewayUpstreamModelsResponseObject, error) {
 	res, err := requireBody(req.Body, func(b *gen.FetchModelGatewayUpstreamModelsRequest) (gateway.ModelDiscoveryResult, error) {
 		return a.ModelGateway.FetchUpstreamModels(ctx, fetchModelsRequest(
-			b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.ModelsUrl, b.ApiKey, enumStr(b.BaseApi), enumStr(b.AuthHeader),
+			b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.GeminiBaseUrl, b.ModelsUrl, b.ApiKey, enumStr(b.BaseApi), enumStr(b.AuthHeader),
 		))
 	})
 	if err != nil {
@@ -479,7 +482,7 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		PluginVersion: p.PluginVersion, Name: p.Name, Conversion: gen.ModelGatewayProviderConversion(p.Conversion), UpstreamProvider: gen.ModelGatewayProviderUpstreamProvider(p.UpstreamProvider),
 		UpstreamBaseUrl: p.UpstreamBaseURL, UpstreamConfig: upstreamConfigDTO(p.UpstreamConfig), BaseApi: ptr(gen.ModelGatewayProviderBaseApi(p.BaseAPI)),
 		ChatBaseUrl: optStr(p.ChatBaseURL), ResponsesBaseUrl: optStr(p.ResponsesBaseURL),
-		AnthropicBaseUrl: optStr(p.AnthropicBaseURL), ModelsUrl: optStr(p.ModelsURL),
+		AnthropicBaseUrl: optStr(p.AnthropicBaseURL), GeminiBaseUrl: optStr(p.GeminiBaseURL), ModelsUrl: optStr(p.ModelsURL),
 		AuthHeader: ptr(gen.ModelGatewayProviderAuthHeader(p.AuthHeader)), FetchModels: ptr(p.FetchModels),
 		BackendVersion: p.BackendVersion, InferenceBaseUrl: p.InferenceBaseURL,
 		InferenceKeyLast4: p.InferenceKeyLast4, ManagementBaseUrl: p.ManagementBaseURL, ManagementKeyLast4: p.ManagementKeyLast4,
@@ -519,9 +522,11 @@ func upstreamConfigFromDTO(in *gen.ModelGatewayUpstreamConfig) *domain.UpstreamC
 	return &domain.UpstreamCloudConfig{
 		AWSRegion:        deref(in.AwsRegion),
 		AWSAuthMode:      enumStr(in.AwsAuthMode),
+		AWSAPIMode:       enumStr(in.AwsApiMode),
 		GCPProjectID:     deref(in.GcpProjectId),
 		GCPLocation:      deref(in.GcpLocation),
 		GCPPublisher:     enumStr(in.GcpPublisher),
+		GCPAuthMode:      enumStr(in.GcpAuthMode),
 		AzureAPIVersion:  deref(in.AzureApiVersion),
 		AzureDeployment:  deref(in.AzureDeployment),
 		PluginID:         deref(in.PluginId),
@@ -547,9 +552,11 @@ func upstreamConfigDTO(c domain.UpstreamCloudConfig) *gen.ModelGatewayUpstreamCo
 	return &gen.ModelGatewayUpstreamConfig{
 		AwsRegion:        optStr(c.AWSRegion),
 		AwsAuthMode:      optEnum[gen.ModelGatewayUpstreamConfigAwsAuthMode](c.AWSAuthMode),
+		AwsApiMode:       optEnum[gen.ModelGatewayUpstreamConfigAwsApiMode](c.AWSAPIMode),
 		GcpProjectId:     optStr(c.GCPProjectID),
 		GcpLocation:      optStr(c.GCPLocation),
 		GcpPublisher:     optEnum[gen.ModelGatewayUpstreamConfigGcpPublisher](c.GCPPublisher),
+		GcpAuthMode:      optEnum[gen.ModelGatewayUpstreamConfigGcpAuthMode](c.GCPAuthMode),
 		AzureApiVersion:  optStr(c.AzureAPIVersion),
 		AzureDeployment:  optStr(c.AzureDeployment),
 		PluginId:         optStr(c.PluginID),

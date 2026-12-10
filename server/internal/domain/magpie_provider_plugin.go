@@ -211,6 +211,8 @@ func InferProtocolFromPluginNPM(npm string) string {
 	switch {
 	case strings.Contains(s, "anthropic"):
 		return GatewayProtocolAnthropic
+	case strings.Contains(s, "google"):
+		return GatewayProtocolGemini
 	case s == "@ai-sdk/openai":
 		return GatewayProtocolResponses
 	default:

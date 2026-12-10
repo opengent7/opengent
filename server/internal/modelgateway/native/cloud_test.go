@@ -346,6 +346,419 @@ func TestScrubErrorDetailRedactsSecretsAndRespectsFlag(t *testing.T) {
 	_ = time.Second
 }
 
+func TestBedrockConverseNonStreamAndStream(t *testing.T) {
+	t.Run("non-stream chat to converse and back", func(t *testing.T) {
+		var gotPath, gotAuth string
+		var gotReq map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			gotAuth = r.Header.Get("Authorization")
+			_ = json.NewDecoder(r.Body).Decode(&gotReq)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"output":{"message":{"role":"assistant","content":[
+					{"reasoningContent":{"reasoningText":{"text":"thinking"}}},
+					{"text":"hello from nova"},
+					{"toolUse":{"toolUseId":"call_1","name":"get_weather","input":{"city":"Tokyo"}}}
+				]}},
+				"stopReason":"tool_use",
+				"usage":{"inputTokens":20,"outputTokens":10,"cacheReadInputTokens":5}
+			}`))
+		}))
+		defer srv.Close()
+
+		base, _ := url.Parse(srv.URL)
+		p := New(Options{Client: srv.Client(), Clock: clock.Real{}})
+		rec := httptest.NewRecorder()
+		res, err := p.Call(context.Background(), modelgateway.CallRequest{
+			Protocol: wire.Chat,
+			Method:   http.MethodPost,
+			Path:     "v1/chat/completions",
+			Body:     []byte(`{"model":"amazon.nova-pro-v1:0","max_tokens":128,"messages":[{"role":"system","content":"be brief"},{"role":"user","content":"weather?"}],"tools":[{"type":"function","function":{"name":"get_weather","description":"weather","parameters":{"type":"object"}}}],"tool_choice":"auto"}`),
+			Upstream: modelgateway.Upstream{
+				BaseURL:          base,
+				Protocol:         wire.Chat,
+				Model:            "amazon.nova-pro-v1:0",
+				UpstreamProvider: domain.UpstreamBedrock,
+				CloudConfig: domain.UpstreamCloudConfig{
+					AWSRegion:   "us-east-1",
+					AWSAuthMode: domain.AWSAuthModeBearer,
+					AWSAPIMode:  domain.AWSAPIModeConverse,
+				},
+				Credential: modelgateway.Credential{Value: "bedrock-bearer-key"},
+			},
+		}, rec)
+		if err != nil {
+			t.Fatalf("Bedrock Converse call failed: %v", err)
+		}
+		if gotPath != "/model/amazon.nova-pro-v1:0/converse" {
+			t.Fatalf("unexpected Converse path: %q", gotPath)
+		}
+		if gotAuth != "Bearer bedrock-bearer-key" {
+			t.Fatalf("unexpected auth header: %q", gotAuth)
+		}
+		if gotReq["system"] == nil || gotReq["toolConfig"] == nil || gotReq["inferenceConfig"] == nil {
+			t.Fatalf("expected system, toolConfig, inferenceConfig in Converse body: %+v", gotReq)
+		}
+		var chatResp map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &chatResp); err != nil {
+			t.Fatalf("invalid chat response JSON: %v (%s)", err, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"hello from nova"`) || !strings.Contains(rec.Body.String(), `"tool_calls"`) || !strings.Contains(rec.Body.String(), `"reasoning_content":"thinking"`) {
+			t.Fatalf("unexpected adapted Chat response: %s", rec.Body.String())
+		}
+		if res.Usage.Input != 20 || res.Usage.CacheRead != 5 || res.Usage.Output != 10 {
+			t.Fatalf("unexpected usage: %+v", res.Usage)
+		}
+	})
+
+	t.Run("streaming converse-stream eventstream to chat SSE", func(t *testing.T) {
+		var gotPath string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotPath = r.URL.Path
+			w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+			_, _ = w.Write(buildEventStreamFrame(t, "event", "messageStart", []byte(`{"role":"assistant"}`)))
+			_, _ = w.Write(buildEventStreamFrame(t, "event", "contentBlockDelta", []byte(`{"contentBlockIndex":0,"delta":{"reasoningContent":{"text":"plan"}}}`)))
+			_, _ = w.Write(buildEventStreamFrame(t, "event", "contentBlockDelta", []byte(`{"contentBlockIndex":0,"delta":{"text":"hi"}}`)))
+			_, _ = w.Write(buildEventStreamFrame(t, "event", "contentBlockStart", []byte(`{"contentBlockIndex":1,"start":{"toolUse":{"toolUseId":"t1","name":"search"}}}`)))
+			_, _ = w.Write(buildEventStreamFrame(t, "event", "contentBlockDelta", []byte(`{"contentBlockIndex":1,"delta":{"toolUse":{"input":"{\"q\":\"go\"}"}}}`)))
+			_, _ = w.Write(buildEventStreamFrame(t, "event", "messageStop", []byte(`{"stopReason":"tool_use"}`)))
+			_, _ = w.Write(buildEventStreamFrame(t, "event", "metadata", []byte(`{"usage":{"inputTokens":15,"outputTokens":7,"cacheReadInputTokens":3}}`)))
+		}))
+		defer srv.Close()
+
+		base, _ := url.Parse(srv.URL)
+		p := New(Options{Client: srv.Client(), Clock: clock.Real{}})
+		rec := httptest.NewRecorder()
+		res, err := p.Call(context.Background(), modelgateway.CallRequest{
+			Protocol: wire.Chat,
+			Method:   http.MethodPost,
+			Path:     "v1/chat/completions",
+			Meta:     meter.RequestMeta{Stream: true},
+			Body:     []byte(`{"model":"amazon.nova-pro-v1:0","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+			Upstream: modelgateway.Upstream{
+				BaseURL:          base,
+				Protocol:         wire.Chat,
+				Model:            "amazon.nova-pro-v1:0",
+				UpstreamProvider: domain.UpstreamBedrock,
+				CloudConfig: domain.UpstreamCloudConfig{
+					AWSRegion:   "us-east-1",
+					AWSAuthMode: domain.AWSAuthModeBearer,
+					AWSAPIMode:  domain.AWSAPIModeConverse,
+				},
+				Credential: modelgateway.Credential{Value: "bedrock-bearer-key"},
+			},
+		}, rec)
+		if err != nil {
+			t.Fatalf("Bedrock ConverseStream call failed: %v", err)
+		}
+		if gotPath != "/model/amazon.nova-pro-v1:0/converse-stream" {
+			t.Fatalf("unexpected ConverseStream path: %q", gotPath)
+		}
+		out := rec.Body.String()
+		if !strings.Contains(out, `"content":"hi"`) || !strings.Contains(out, `"reasoning_content":"plan"`) || !strings.Contains(out, `"name":"search"`) || !strings.Contains(out, "data: [DONE]") {
+			t.Fatalf("unexpected ConverseStream SSE output: %s", out)
+		}
+		if res.Usage.Input != 15 || res.Usage.CacheRead != 3 || res.Usage.Output != 7 {
+			t.Fatalf("unexpected streamed usage: %+v", res.Usage)
+		}
+	})
+}
+
+func TestBedrockMantleRoutingAndWrongRouteRetry(t *testing.T) {
+	var paths []string
+	var auths []string
+	var lastBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		auths = append(auths, r.Header.Get("Authorization"))
+		_ = json.NewDecoder(r.Body).Decode(&lastBody)
+		if r.URL.Path == "/v1/chat/completions" && lastBody["model"] == "custom.reroute-model" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"model custom.reroute-model isn't supported on this route"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/anthropic/v1/messages" {
+			_, _ = w.Write([]byte(`{"id":"msg_m","type":"message","role":"assistant","content":[{"type":"text","text":"mantle claude"}],"usage":{"input_tokens":4,"output_tokens":2}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-m","object":"chat.completion","choices":[{"message":{"role":"assistant","content":"mantle ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":6,"completion_tokens":3}}`))
+	}))
+	defer srv.Close()
+
+	base, _ := url.Parse(srv.URL)
+	p := New(Options{Client: srv.Client(), Clock: clock.Real{}})
+	sigv4Cred := `{"access_key_id":"AKIAIOSFODNN7EXAMPLE","secret_access_key":"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}`
+
+	// 1. Closed OpenAI GPT model goes directly to /openai/v1 with bedrock-mantle SigV4 and max_completion_tokens rewrite.
+	rec := httptest.NewRecorder()
+	_, err := p.Call(context.Background(), modelgateway.CallRequest{
+		Protocol: wire.Chat,
+		Method:   http.MethodPost,
+		Path:     "v1/chat/completions",
+		Body:     []byte(`{"model":"global.openai.gpt-5","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`),
+		Upstream: modelgateway.Upstream{
+			BaseURL:          base,
+			Protocol:         wire.Chat,
+			Model:            "global.openai.gpt-5",
+			UpstreamProvider: domain.UpstreamBedrock,
+			CloudConfig: domain.UpstreamCloudConfig{
+				AWSRegion:   "us-east-1",
+				AWSAuthMode: domain.AWSAuthModeSigV4,
+				AWSAPIMode:  domain.AWSAPIModeMantle,
+			},
+			Credential: modelgateway.Credential{Value: sigv4Cred},
+		},
+	}, rec)
+	if err != nil {
+		t.Fatalf("Mantle GPT call failed: %v", err)
+	}
+	if len(paths) != 1 || paths[0] != "/openai/v1/chat/completions" {
+		t.Fatalf("expected /openai/v1/chat/completions, got %v", paths)
+	}
+	if !strings.Contains(auths[0], "/bedrock-mantle/aws4_request") || strings.Contains(auths[0], "content-type") {
+		t.Fatalf("expected bedrock-mantle SigV4 without content-type, got %q", auths[0])
+	}
+	if _, hasOld := lastBody["max_tokens"]; hasOld {
+		t.Fatalf("expected max_tokens rewritten to max_completion_tokens: %+v", lastBody)
+	}
+	if lastBody["max_completion_tokens"] == nil {
+		t.Fatalf("expected max_completion_tokens in Mantle chat body: %+v", lastBody)
+	}
+
+	// 2. Wrong-route 4xx retries once at alternate prefix and caches the learned prefix for subsequent calls.
+	paths = nil
+	for i := 0; i < 2; i++ {
+		rec = httptest.NewRecorder()
+		_, err = p.Call(context.Background(), modelgateway.CallRequest{
+			Protocol: wire.Chat,
+			Method:   http.MethodPost,
+			Path:     "v1/chat/completions",
+			Body:     []byte(`{"model":"custom.reroute-model","messages":[{"role":"user","content":"hi"}]}`),
+			Upstream: modelgateway.Upstream{
+				BaseURL:          base,
+				Protocol:         wire.Chat,
+				Model:            "custom.reroute-model",
+				UpstreamProvider: domain.UpstreamBedrock,
+				CloudConfig: domain.UpstreamCloudConfig{
+					AWSRegion:   "us-east-1",
+					AWSAuthMode: domain.AWSAuthModeBearer,
+					AWSAPIMode:  domain.AWSAPIModeMantle,
+				},
+				Credential: modelgateway.Credential{Value: "mantle-key"},
+			},
+		}, rec)
+		if err != nil {
+			t.Fatalf("Mantle reroute call %d failed: %v", i, err)
+		}
+	}
+	if len(paths) != 3 || paths[0] != "/v1/chat/completions" || paths[1] != "/openai/v1/chat/completions" || paths[2] != "/openai/v1/chat/completions" {
+		t.Fatalf("expected [/v1 -> /openai/v1] then cached [/openai/v1], got %v", paths)
+	}
+
+	// 3. Anthropic on Mantle goes to /anthropic/v1/messages and strips metadata.
+	paths = nil
+	rec = httptest.NewRecorder()
+	_, err = p.Call(context.Background(), modelgateway.CallRequest{
+		Protocol: wire.Anthropic,
+		Method:   http.MethodPost,
+		Path:     "v1/messages",
+		Body:     []byte(`{"model":"anthropic.claude-sonnet-4-5-20250929-v1:0","max_tokens":64,"metadata":{"user_id":"u1"},"messages":[{"role":"user","content":"hi"}]}`),
+		Upstream: modelgateway.Upstream{
+			BaseURL:          base,
+			Protocol:         wire.Anthropic,
+			Model:            "anthropic.claude-sonnet-4-5-20250929-v1:0",
+			UpstreamProvider: domain.UpstreamBedrock,
+			CloudConfig: domain.UpstreamCloudConfig{
+				AWSRegion:   "us-east-1",
+				AWSAuthMode: domain.AWSAuthModeBearer,
+				AWSAPIMode:  domain.AWSAPIModeMantle,
+			},
+			Credential: modelgateway.Credential{Value: "mantle-key"},
+		},
+	}, rec)
+	if err != nil {
+		t.Fatalf("Mantle Anthropic call failed: %v", err)
+	}
+	if len(paths) != 1 || paths[0] != "/anthropic/v1/messages" {
+		t.Fatalf("expected /anthropic/v1/messages, got %v", paths)
+	}
+	if _, hasMeta := lastBody["metadata"]; hasMeta {
+		t.Fatalf("expected metadata stripped on Mantle Anthropic: %+v", lastBody)
+	}
+}
+
+func TestVertexExpressModeMultiRegionAndNativeGemini(t *testing.T) {
+	if got := domain.VertexHost("global"); got != "aiplatform.googleapis.com" {
+		t.Fatalf("global host = %q", got)
+	}
+	if got := domain.VertexHost("us"); got != "aiplatform.us.rep.googleapis.com" {
+		t.Fatalf("us multi-region host = %q", got)
+	}
+	if got := domain.VertexHost("eu"); got != "aiplatform.eu.rep.googleapis.com" {
+		t.Fatalf("eu multi-region host = %q", got)
+	}
+	if got := domain.VertexHost("us-east5"); got != "us-east5-aiplatform.googleapis.com" {
+		t.Fatalf("regional host = %q", got)
+	}
+
+	var gotPath, gotQuery, gotGoogKey string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		gotGoogKey = r.Header.Get("x-goog-api-key")
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hello vertex\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":9,\"candidatesTokenCount\":4}}\n\n"))
+	}))
+	defer srv.Close()
+
+	base, _ := url.Parse(srv.URL)
+	p := New(Options{Client: srv.Client(), Clock: clock.Real{}})
+	rec := httptest.NewRecorder()
+	res, err := p.Call(context.Background(), modelgateway.CallRequest{
+		Protocol: wire.Gemini,
+		Method:   http.MethodPost,
+		Path:     "v1beta/models/gemini-2.5-flash:streamGenerateContent",
+		Query:    "alt=sse",
+		Meta:     meter.RequestMeta{Model: "gemini-2.5-flash", Stream: true},
+		Body:     []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`),
+		Upstream: modelgateway.Upstream{
+			BaseURL:          base,
+			Protocol:         wire.Gemini,
+			Model:            "gemini-2.5-flash",
+			UpstreamProvider: domain.UpstreamVertex,
+			CloudConfig: domain.UpstreamCloudConfig{
+				GCPLocation:  "global",
+				GCPPublisher: domain.GCPPublisherGoogle,
+				GCPAuthMode:  domain.GCPAuthModeAPIKey,
+			},
+			Credential: modelgateway.Credential{Value: "AIza-express-test-key"},
+		},
+	}, rec)
+	if err != nil {
+		t.Fatalf("Vertex Express Mode call failed: %v", err)
+	}
+	if gotPath != "/v1/publishers/google/models/gemini-2.5-flash:streamGenerateContent" || gotQuery != "alt=sse" {
+		t.Fatalf("unexpected Express Mode URL: %s?%s", gotPath, gotQuery)
+	}
+	if gotGoogKey != "AIza-express-test-key" {
+		t.Fatalf("expected x-goog-api-key header, got %q", gotGoogKey)
+	}
+	if res.Usage.Input != 9 || res.Usage.Output != 4 {
+		t.Fatalf("unexpected Gemini usage: %+v", res.Usage)
+	}
+
+	// Vertex Anthropic count_tokens must route to count-tokens:rawPredict and preserve "model" in body.
+	var ctPath string
+	var ctBody map[string]any
+	ctSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&ctBody)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"input_tokens":12}`))
+	}))
+	defer ctSrv.Close()
+	ctBase, _ := url.Parse(ctSrv.URL)
+	recCT := httptest.NewRecorder()
+	_, err = p.Call(context.Background(), modelgateway.CallRequest{
+		Protocol: wire.Anthropic,
+		Method:   http.MethodPost,
+		Path:     "v1/messages/count_tokens",
+		Body:     []byte(`{"model":"claude-sonnet-4-5@20250929","messages":[{"role":"user","content":"hi"}]}`),
+		Upstream: modelgateway.Upstream{
+			BaseURL:          ctBase,
+			Protocol:         wire.Anthropic,
+			Model:            "claude-sonnet-4-5@20250929",
+			UpstreamProvider: domain.UpstreamVertex,
+			CloudConfig: domain.UpstreamCloudConfig{
+				GCPProjectID: "demo-proj",
+				GCPLocation:  "us-east5",
+				GCPPublisher: domain.GCPPublisherAnthropic,
+				GCPAuthMode:  domain.GCPAuthModeAPIKey,
+			},
+			Credential: modelgateway.Credential{Header: HeaderAuthorization, Value: "ya29.test-token"},
+		},
+	}, recCT)
+	if err != nil {
+		t.Fatalf("Vertex count_tokens call failed: %v", err)
+	}
+	if ctPath != "/v1/projects/demo-proj/locations/us-east5/publishers/anthropic/models/count-tokens:rawPredict" {
+		t.Fatalf("unexpected count_tokens path: %q", ctPath)
+	}
+	if ctBody["model"] != "claude-sonnet-4-5@20250929" {
+		t.Fatalf("expected model preserved in count_tokens body, got %+v", ctBody)
+	}
+}
+
+func TestNativeGeminiListModelsAndCrossProtocol(t *testing.T) {
+	var gotListPath, gotListKey string
+	var gotGenPath, gotGenQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			gotListPath = r.URL.Path
+			gotListKey = r.Header.Get("x-goog-api-key")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"models":[
+				{"name":"models/gemini-2.5-pro","displayName":"Gemini 2.5 Pro","inputTokenLimit":1048576,"supportedGenerationMethods":["generateContent"]},
+				{"name":"models/text-embedding-004","displayName":"Embed","inputTokenLimit":2048,"supportedGenerationMethods":["embedContent"]}
+			]}`))
+			return
+		}
+		gotGenPath = r.URL.Path
+		gotGenQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"translated gemini\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":11,\"candidatesTokenCount\":5}}\n\n"))
+	}))
+	defer srv.Close()
+
+	base, _ := url.Parse(srv.URL)
+	p := New(Options{Client: srv.Client(), Clock: clock.Real{}})
+	models, err := p.ListModels(context.Background(), modelgateway.Upstream{
+		BaseURL:    base,
+		PathStyle:  domain.GatewayPathStyleVersioned,
+		Protocol:   wire.Gemini,
+		Credential: modelgateway.Credential{Value: "AIza-dev-key"},
+	})
+	if err != nil {
+		t.Fatalf("Gemini ListModels failed: %v", err)
+	}
+	if gotListPath != "/v1beta/models" || gotListKey != "AIza-dev-key" {
+		t.Fatalf("unexpected ListModels request: path=%q key=%q", gotListPath, gotListKey)
+	}
+	if len(models) != 1 || models[0].ID != "gemini-2.5-pro" || models[0].ContextTokens == nil || *models[0].ContextTokens != 1048576 {
+		t.Fatalf("unexpected Gemini models list: %+v", models)
+	}
+
+	// Cross-protocol: OpenAI Chat client -> Native Gemini upstream.
+	rec := httptest.NewRecorder()
+	res, err := p.Call(context.Background(), modelgateway.CallRequest{
+		Protocol: wire.Chat,
+		Method:   http.MethodPost,
+		Path:     "v1/chat/completions",
+		Meta:     meter.RequestMeta{Model: "gemini-2.5-pro", Stream: false},
+		Body:     []byte(`{"model":"gemini-2.5-pro","stream":false,"messages":[{"role":"user","content":"hi"}]}`),
+		Upstream: modelgateway.Upstream{
+			BaseURL:    base,
+			PathStyle:  domain.GatewayPathStyleVersioned,
+			Protocol:   wire.Gemini,
+			Model:      "gemini-2.5-pro",
+			Credential: modelgateway.Credential{Value: "AIza-dev-key"},
+		},
+	}, rec)
+	if err != nil {
+		t.Fatalf("Chat -> Gemini translation failed: %v", err)
+	}
+	if gotGenPath != "/v1beta/models/gemini-2.5-pro:streamGenerateContent" || gotGenQuery != "alt=sse" {
+		t.Fatalf("unexpected translated Gemini upstream URL: %s?%s", gotGenPath, gotGenQuery)
+	}
+	if !strings.Contains(rec.Body.String(), `"translated gemini"`) || res.Usage.Input != 11 || res.Usage.Output != 5 {
+		t.Fatalf("unexpected Chat<-Gemini result: body=%s usage=%+v", rec.Body.String(), res.Usage)
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

@@ -216,9 +216,34 @@ func (u rUsage) usage() Usage {
 	return out
 }
 
+type gUsage struct {
+	PromptTokenCount        int `json:"promptTokenCount"`
+	CandidatesTokenCount    int `json:"candidatesTokenCount"`
+	CachedContentTokenCount int `json:"cachedContentTokenCount"`
+	ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
+	TotalTokenCount         int `json:"totalTokenCount"`
+}
+
+func (u gUsage) usage() Usage {
+	return Usage{
+		Input:     max(u.PromptTokenCount-u.CachedContentTokenCount, 0),
+		Output:    u.CandidatesTokenCount + u.ThoughtsTokenCount,
+		CacheRead: u.CachedContentTokenCount,
+		Reasoning: u.ThoughtsTokenCount,
+	}
+}
+
+func (u gUsage) streamed(p *promptCount) Usage {
+	return p.fit(Usage{
+		Output:    u.CandidatesTokenCount + u.ThoughtsTokenCount,
+		CacheRead: u.CachedContentTokenCount,
+		Reasoning: u.ThoughtsTokenCount,
+	}, u.PromptTokenCount)
+}
+
 // Intentionally ignores Responses status/incomplete_details (outside metadata allow-list).
 func upstreamStop(b []byte) string {
-	if !bytes.Contains(b, []byte(`stop_reason"`)) && !bytes.Contains(b, []byte(`finish_reason"`)) {
+	if !bytes.Contains(b, []byte(`stop_reason"`)) && !bytes.Contains(b, []byte(`finish_reason"`)) && !bytes.Contains(b, []byte(`finishReason"`)) {
 		return ""
 	}
 	var v struct {
@@ -229,6 +254,9 @@ func upstreamStop(b []byte) string {
 		Choices []struct {
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
+		Candidates []struct {
+			FinishReason string `json:"finishReason"`
+		} `json:"candidates"`
 	}
 	if json.Unmarshal(b, &v) != nil {
 		return ""
@@ -240,6 +268,11 @@ func upstreamStop(b []byte) string {
 		return v.StopReason
 	}
 	for _, c := range v.Choices {
+		if c.FinishReason != "" {
+			return c.FinishReason
+		}
+	}
+	for _, c := range v.Candidates {
 		if c.FinishReason != "" {
 			return c.FinishReason
 		}

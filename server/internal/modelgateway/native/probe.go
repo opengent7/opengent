@@ -129,7 +129,12 @@ func (p *Plugin) probeOnce(ctx context.Context, up modelgateway.Upstream, model 
 		return out, probeRetryHints{}
 	}
 	start := p.clock.Now()
-	resp, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), "", nil, nil, body, opts.stream)
+	probeUp := up
+	if probeUp.Model == "" {
+		probeUp.Model = model
+	}
+	probePath, probeQuery := translate.UpstreamPathAndQuery(up.Protocol, model, opts.stream, "")
+	resp, err := p.send(ctx, http.MethodPost, probeUp, probePath, probeQuery, nil, nil, body, opts.stream)
 	if err != nil {
 		out.ErrorClass = probeErrorClass(ctx, err)
 		return out, probeRetryHints{}
@@ -246,6 +251,18 @@ func minimalProbeBody(proto wire.Protocol, model string, opts probeBodyOpts) ([]
 			"stream":     opts.stream,
 			"messages":   []map[string]string{{"role": "user", "content": "hi"}},
 		})
+	case wire.Gemini:
+		return json.Marshal(map[string]any{
+			"contents": []map[string]any{
+				{
+					"role":  "user",
+					"parts": []map[string]string{{"text": "hi"}},
+				},
+			},
+			"generationConfig": map[string]any{
+				"maxOutputTokens": 16,
+			},
+		})
 	default:
 		return nil, modelgateway.ErrUnsupported
 	}
@@ -301,10 +318,11 @@ func validateProtocolSSE(proto wire.Protocol, r io.Reader, retryAfter string, cl
 			return false, string(pe.Class), pe.StatusCode
 		}
 		var ev struct {
-			Type     string          `json:"type"`
-			Object   string          `json:"object"`
-			Choices  json.RawMessage `json:"choices"`
-			Response struct {
+			Type       string          `json:"type"`
+			Object     string          `json:"object"`
+			Choices    json.RawMessage `json:"choices"`
+			Candidates json.RawMessage `json:"candidates"`
+			Response   struct {
 				Error json.RawMessage `json:"error"`
 			} `json:"response"`
 		}
@@ -336,6 +354,10 @@ func validateProtocolSSE(proto wire.Protocol, r io.Reader, retryAfter string, cl
 			}
 		case wire.Anthropic:
 			if ev.Type == "message_start" || ev.Type == "content_block_start" || ev.Type == "content_block_delta" || ev.Type == "message_delta" {
+				return true, "", 0
+			}
+		case wire.Gemini:
+			if len(bytes.TrimSpace(ev.Candidates)) > 0 {
 				return true, "", 0
 			}
 		}
@@ -387,6 +409,8 @@ func looksLikeProtocolReply(proto wire.Protocol, raw []byte) bool {
 		return isArray("output") || strVal("object") == "response"
 	case wire.Anthropic:
 		return strVal("type") == "message" || (isArray("content") && strVal("role") == "assistant")
+	case wire.Gemini:
+		return isArray("candidates")
 	}
 	return false
 }
@@ -408,11 +432,20 @@ func siblingProbeBase(base *url.URL, proto wire.Protocol) (*url.URL, bool) {
 			u.Path = strings.TrimSuffix(p, "/v1")
 			return &u, true
 		}
+	case wire.Gemini:
+		if strings.HasSuffix(p, "/v1beta") {
+			u.Path = strings.TrimSuffix(p, "/v1beta")
+			return &u, true
+		}
 	}
 	return nil, false
 }
 
 func DeriveProbeBaseURLs(typedBase, chatURL, responsesURL, anthropicURL string) map[wire.Protocol]string {
+	return DeriveProbeBaseURLsWithGemini(typedBase, chatURL, responsesURL, anthropicURL, "")
+}
+
+func DeriveProbeBaseURLsWithGemini(typedBase, chatURL, responsesURL, anthropicURL, geminiURL string) map[wire.Protocol]string {
 	out := map[wire.Protocol]string{}
 	base := strings.TrimRight(strings.TrimSpace(typedBase), "/")
 	if chatURL = strings.TrimRight(strings.TrimSpace(chatURL), "/"); chatURL != "" {
@@ -429,6 +462,9 @@ func DeriveProbeBaseURLs(typedBase, chatURL, responsesURL, anthropicURL string) 
 		out[wire.Anthropic] = anthropicURL
 	} else if base != "" {
 		out[wire.Anthropic] = defaultAnthropicRoot(base)
+	}
+	if geminiURL = strings.TrimRight(strings.TrimSpace(geminiURL), "/"); geminiURL != "" {
+		out[wire.Gemini] = geminiURL
 	}
 	return out
 }

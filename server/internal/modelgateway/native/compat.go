@@ -21,6 +21,10 @@ func scanTopObject(body []byte, backing []wire.TopLevelField) (wire.TopLevelObje
 }
 
 func compatBody(proto wire.Protocol, body []byte, model string, stream bool) []byte {
+	// Gemini carries model & stream in the URL path; never inject "model" into Gemini JSON bodies.
+	if proto == wire.Gemini {
+		return body
+	}
 	needStreamOpts := proto == wire.Chat && stream
 	if model == "" && !needStreamOpts {
 		return body

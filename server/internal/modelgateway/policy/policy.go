@@ -652,6 +652,8 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 	}
 
 	switch proto {
+	case wire.Gemini:
+		return capGeminiMaxOutputTokens(body, capTokens)
 	case wire.Responses:
 		info := analyzeFoldedField(obj, "max_output_tokens", capTokens)
 		switch {
@@ -868,4 +870,53 @@ func reorderByProviders(cands []route.Candidate, preferredProviderIDs []string) 
 		return ra - rb
 	})
 	return out
+}
+
+func capGeminiMaxOutputTokens(body []byte, capTokens int) ([]byte, bool) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var root map[string]any
+	if err := dec.Decode(&root); err != nil || root == nil {
+		return body, false
+	}
+	var gc map[string]any
+	gcKey := "generationConfig"
+	for k, v := range root {
+		if strings.EqualFold(k, "generationConfig") || strings.EqualFold(k, "generation_config") {
+			if m, ok := v.(map[string]any); ok {
+				gc = m
+				gcKey = k
+			}
+			if k != gcKey {
+				delete(root, k)
+			}
+		}
+	}
+	if gc == nil {
+		gc = map[string]any{}
+		root[gcKey] = gc
+	}
+	needCap := true
+	for k, v := range gc {
+		if !strings.EqualFold(k, "maxOutputTokens") && !strings.EqualFold(k, "max_output_tokens") {
+			continue
+		}
+		if num, ok := v.(json.Number); ok {
+			if n, err := num.Int64(); err == nil && n > 0 && n <= int64(capTokens) {
+				needCap = false
+			}
+		}
+		delete(gc, k)
+	}
+	if !needCap {
+		return body, false
+	}
+	gc["maxOutputTokens"] = capTokens
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(root) != nil {
+		return body, false
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
 }

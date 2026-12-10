@@ -1,7 +1,7 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-12-04（Phase 1 + Phase 2 + Phase 3 上游同步与 D-122 边界；此前 2026-11-04 上游同步）
+> 最后核对：2026-12-10（Wave 1/2/3 Magpie 功能对齐：云供应商 Bedrock InvokeModel/Converse/Mantle、Vertex Express/多区域、Azure、原生 Gemini 协议、D-129/D-134 治理与沙箱化 Magpie 供应商插件）
 > 关联代码：server/internal/modelgateway/
 
 `server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/archive/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单与迭代边界见 D-076、D-078、D-122。

@@ -574,6 +574,14 @@ func (rw *ResponseWriter) emitSyntheticDelta(key streamKey, tmpl []byte, text st
 		}
 	case wire.Responses:
 		m["delta"] = text
+	case wire.Gemini:
+		m["candidates"] = []any{map[string]any{
+			"content": map[string]any{
+				"role":  "model",
+				"parts": []any{map[string]any{"text": text}},
+			},
+			"index": key.idx,
+		}}
 	}
 	return encodeJSON(m)
 }
@@ -754,6 +762,72 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 			}
 			return nil, false, scope
 		}
+	case wire.Gemini:
+		cands, ok := m["candidates"].([]any)
+		if !ok || len(cands) == 0 {
+			return nil, false, flushScope{}
+		}
+		changed := false
+		var scope flushScope
+		for i, rawCand := range cands {
+			cand, ok := rawCand.(map[string]any)
+			if !ok {
+				continue
+			}
+			if fr, _ := cand["finishReason"].(string); fr != "" {
+				scope.all = true
+			}
+			content, ok := cand["content"].(map[string]any)
+			if !ok {
+				continue
+			}
+			parts, ok := content["parts"].([]any)
+			if !ok {
+				continue
+			}
+			candIdx := jsonInt(cand["index"], i)
+			kept := parts[:0]
+			for _, rawPart := range parts {
+				part, ok := rawPart.(map[string]any)
+				if !ok {
+					kept = append(kept, rawPart)
+					continue
+				}
+				if th, _ := part["thought"].(bool); th {
+					kept = append(kept, part)
+					continue
+				}
+				if txt, ok := part["text"].(string); ok && txt != "" {
+					hs := rw.getStream(streamKey{kind: streamText, idx: candIdx})
+					rw.recordTemplate(hs, payload)
+					out := hs.rep.push(txt)
+					if out != txt {
+						changed = true
+					}
+					if out == "" {
+						// Held back waiting for split placeholder suffix.
+						if _, hasSig := part["thoughtSignature"]; !hasSig {
+							continue
+						}
+					}
+					part["text"] = out
+				}
+				if fc, ok := part["functionCall"].(map[string]any); ok {
+					if args, hasArgs := fc["args"]; hasArgs {
+						if restored, c := restoreJSONValues(args, rw.sess); c {
+							fc["args"] = restored
+							changed = true
+						}
+					}
+				}
+				kept = append(kept, part)
+			}
+			content["parts"] = kept
+		}
+		if changed {
+			return encodeJSON(m), true, scope
+		}
+		return nil, false, scope
 	}
 	return nil, false, flushScope{}
 }

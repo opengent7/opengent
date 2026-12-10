@@ -85,18 +85,20 @@ func requireMagpieProviderPluginsD129(ctx context.Context, q *sqlc.Queries, tena
 		return err
 	}
 	if !plat.AllowProviderPlugins {
-		return errs.New(errs.CodePermissionDenied, "magpie provider plugins are disabled at platform level (enable allow_provider_plugins under D-129 platform model gateway settings)")
+		return errs.New(errs.CodeProviderPluginNotAllowed, "magpie provider plugins are disabled at platform level (enable allow_provider_plugins under D-129 platform model gateway settings)").
+			WithDetails(map[string]any{"reason": "platform_disabled"})
 	}
 	if spec != "" && !domain.MagpiePluginSpecAllowed(spec, plat.ProviderPluginAllowedSpecs) {
-		return errs.New(errs.CodePermissionDenied, "this provider plugin spec is not in the platform provider_plugin_allowed_specs allowlist").
-			WithDetails(map[string]any{"field": "spec"})
+		return errs.New(errs.CodeProviderPluginNotAllowed, "this provider plugin spec is not in the platform provider_plugin_allowed_specs allowlist").
+			WithDetails(map[string]any{"field": "spec", "reason": "allowlist"})
 	}
 	pol, err := loadSecurityPolicy(ctx, q, tenantID)
 	if err != nil {
 		return err
 	}
 	if !pol.ModelGatewayProviderPlugins {
-		return errs.New(errs.CodePermissionDenied, "magpie provider plugins are disabled for this tenant (enable model_gateway_provider_plugins in Model Gateway settings)")
+		return errs.New(errs.CodeProviderPluginNotAllowed, "magpie provider plugins are disabled for this tenant (enable model_gateway_provider_plugins in Model Gateway settings)").
+			WithDetails(map[string]any{"reason": "tenant_disabled"})
 	}
 	return nil
 }
@@ -279,7 +281,8 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 		return domain.MagpieProviderPlugin{}, gatewayCallError(err)
 	}
 	if !gwRes.OK || gwRes.Result == nil {
-		return domain.MagpieProviderPlugin{}, errs.New(errs.CodeInvalidState, scrubPluginErrMsg(gwRes.Error, "plugin installation failed"))
+		return domain.MagpieProviderPlugin{}, errs.New(errs.CodeInvalidState, scrubPluginErrMsg(gwRes.Error, "plugin installation failed")).
+			WithDetails(map[string]any{"reason": "plugin_install_failed"})
 	}
 	desc := gwRes.Result
 	now := time.Now().UTC()
@@ -487,7 +490,8 @@ func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id strin
 			return err
 		}
 		if cnt > 0 {
-			return errs.New(errs.CodeInvalidState, fmt.Sprintf("%d model gateway provider(s) still reference this plugin; remove them first", cnt))
+			return errs.New(errs.CodeInvalidState, fmt.Sprintf("%d model gateway provider(s) still reference this plugin; remove them first", cnt)).
+				WithDetails(map[string]any{"reason": "plugin_in_use", "providers": cnt})
 		}
 		if _, err := q.DeleteTenantProviderPlugin(ctx, sqlc.DeleteTenantProviderPluginParams{TenantID: tid, ID: id}); err != nil {
 			return err
@@ -518,7 +522,8 @@ func (s *ModelGatewayProviderPluginService) StartOAuth(ctx context.Context, id s
 		}
 		cur = mapProviderPluginRow(row)
 		if cur.Status == domain.ProviderPluginStatusDisabled {
-			return errs.New(errs.CodeInvalidState, "provider plugin is disabled")
+			return errs.New(errs.CodeInvalidState, "provider plugin is disabled").
+				WithDetails(map[string]any{"reason": "plugin_disabled"})
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "startModelGatewayProviderPluginOAuth", ResourceType: "model_gateway_provider_plugin", ResourceID: id,
@@ -544,7 +549,8 @@ func (s *ModelGatewayProviderPluginService) StartOAuth(ctx context.Context, id s
 		return magpieplugin.OAuthStartResult{}, gatewayCallError(err)
 	}
 	if !res.OK {
-		return magpieplugin.OAuthStartResult{}, errs.New(errs.CodeInvalidState, scrubPluginErrMsg(res.Error, "oauth authorization failed"))
+		return magpieplugin.OAuthStartResult{}, errs.New(errs.CodeInvalidState, scrubPluginErrMsg(res.Error, "oauth authorization failed")).
+			WithDetails(map[string]any{"reason": "plugin_oauth_failed"})
 	}
 	res.URL = safeHTTPSWebsite(res.URL)
 	return res, nil
@@ -602,7 +608,8 @@ func (s *ModelGatewayProviderPluginService) FinishOAuth(ctx context.Context, id 
 		return nil, gatewayCallError(err)
 	}
 	if !cb.OK || len(cb.Auth) == 0 {
-		return nil, errs.New(errs.CodeInvalidState, scrubPluginErrMsg(cb.Error, "oauth callback failed"))
+		return nil, errs.New(errs.CodeInvalidState, scrubPluginErrMsg(cb.Error, "oauth callback failed")).
+			WithDetails(map[string]any{"reason": "plugin_oauth_failed"})
 	}
 	label := strings.TrimSpace(in.AccountLabel)
 	if label == "" {
@@ -668,7 +675,8 @@ func (s *ModelGatewayProviderPluginService) AddAPIKeyAccount(ctx context.Context
 			return nil, gatewayCallError(err)
 		}
 		if !res.OK || len(res.Auth) == 0 {
-			return nil, errs.New(errs.CodeInvalidState, scrubPluginErrMsg(res.Error, "api key validation failed"))
+			return nil, errs.New(errs.CodeInvalidState, scrubPluginErrMsg(res.Error, "api key validation failed")).
+				WithDetails(map[string]any{"reason": "plugin_apikey_failed"})
 		}
 		authRaw, accID = res.Auth, res.AccountID
 	} else {
@@ -744,7 +752,8 @@ func (s *ModelGatewayProviderPluginService) CreateProviderFromPlugin(ctx context
 		return nil, err
 	}
 	if plugin.Status == domain.ProviderPluginStatusDisabled {
-		return nil, errs.New(errs.CodeInvalidState, "provider plugin is disabled")
+		return nil, errs.New(errs.CodeInvalidState, "provider plugin is disabled").
+			WithDetails(map[string]any{"reason": "plugin_disabled"})
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {

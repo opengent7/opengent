@@ -179,6 +179,9 @@ type awsSigV4Creds struct {
 func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway.Upstream, rest, query string,
 	in, extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
+	if isBedrockMantle(up) {
+		return p.sendBedrockMantle(ctx, method, up, rest, query, in, extra, body, stream)
+	}
 	region := strings.TrimSpace(up.CloudConfig.AWSRegion)
 	if region == "" {
 		region = "us-east-1"
@@ -199,7 +202,7 @@ func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway
 			u.RawQuery = "byInferenceType=ON_DEMAND"
 			target = &u
 		}
-		res, err := p.doBedrockHTTP(ctx, http.MethodGet, target, region, up, extra, nil, false)
+		res, err := p.doBedrockHTTP(ctx, http.MethodGet, target, region, "bedrock", up, in, extra, nil, "application/json")
 		if err != nil {
 			return nil, err
 		}
@@ -232,6 +235,9 @@ func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway
 		return res, nil
 	}
 
+	if up.CloudConfig.AWSAPIMode == domain.AWSAPIModeConverse || up.Protocol == wire.Chat {
+		return p.sendBedrockConverse(ctx, up, query, extra, body, stream)
+	}
 	if up.Protocol != wire.Anthropic {
 		return nil, modelgateway.ErrUnsupported
 	}
@@ -251,8 +257,10 @@ func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway
 		base = url.URL{Scheme: "https", Host: "bedrock-runtime." + region + ".amazonaws.com"}
 	}
 	action := "invoke"
+	accept := "application/json"
 	if stream {
 		action = "invoke-with-response-stream"
+		accept = "application/vnd.amazon.eventstream"
 	}
 	prefixPath := strings.TrimRight(base.Path, "/")
 	prefixEscaped := strings.TrimRight(base.EscapedPath(), "/")
@@ -261,7 +269,7 @@ func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway
 	base.RawQuery = query
 	base.Fragment, base.User = "", nil
 
-	res, err := p.doBedrockHTTP(ctx, http.MethodPost, &base, region, up, extra, bedrockBody, stream)
+	res, err := p.doBedrockHTTP(ctx, http.MethodPost, &base, region, "bedrock", up, in, extra, bedrockBody, accept)
 	if err != nil {
 		return nil, err
 	}
@@ -274,8 +282,8 @@ func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway
 	return res, nil
 }
 
-func (p *Plugin) doBedrockHTTP(ctx context.Context, method string, target *url.URL, region string,
-	up modelgateway.Upstream, extra http.Header, body []byte, stream bool,
+func (p *Plugin) doBedrockHTTP(ctx context.Context, method string, target *url.URL, region, service string,
+	up modelgateway.Upstream, in, extra http.Header, body []byte, accept string,
 ) (*http.Response, error) {
 	var rd io.Reader
 	if body != nil {
@@ -288,8 +296,8 @@ func (p *Plugin) doBedrockHTTP(ctx context.Context, method string, target *url.U
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if stream {
-		req.Header.Set("Accept", "application/vnd.amazon.eventstream")
+	if accept != "" {
+		req.Header.Set("Accept", accept)
 	} else {
 		req.Header.Set("Accept", "application/json")
 	}
@@ -297,19 +305,41 @@ func (p *Plugin) doBedrockHTTP(ctx context.Context, method string, target *url.U
 		req.Header[http.CanonicalHeaderKey(k)] = append([]string(nil), v...)
 	}
 	req.Header.Set("User-Agent", p.agent)
+	if service == "bedrock-mantle" && up.Protocol == wire.Anthropic {
+		v := ""
+		if in != nil {
+			v = in.Get("anthropic-version")
+			if beta := in.Values("anthropic-beta"); len(beta) > 0 {
+				req.Header["Anthropic-Beta"] = append([]string(nil), beta...)
+			}
+		}
+		if v == "" {
+			v = defaultAnthropicVersion
+		}
+		req.Header.Set("anthropic-version", v)
+	}
 
 	credVal := strings.TrimSpace(up.Credential.Value)
 	if credVal == "" {
 		return nil, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 	}
 	if up.CloudConfig.AWSAuthMode == domain.AWSAuthModeBearer || !strings.HasPrefix(credVal, "{") {
-		req.Header.Set("Authorization", "Bearer "+credVal)
+		if service == "bedrock-mantle" && up.Protocol == wire.Anthropic {
+			hdr := strings.ToLower(strings.TrimSpace(up.Credential.Header))
+			if hdr == HeaderAuthorization || hdr == "bearer" {
+				req.Header.Set("Authorization", "Bearer "+credVal)
+			} else {
+				req.Header.Set("x-api-key", credVal)
+			}
+		} else {
+			req.Header.Set("Authorization", "Bearer "+credVal)
+		}
 	} else {
 		var creds awsSigV4Creds
 		if err := json.Unmarshal([]byte(credVal), &creds); err != nil || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
 			return nil, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 		}
-		signAWSV4(req, body, creds, region, "bedrock", p.clock.Now().UTC())
+		signAWSV4(req, body, creds, region, service, p.clock.Now().UTC())
 	}
 
 	res, err := p.client.Do(req)
@@ -372,8 +402,10 @@ func signAWSV4(req *http.Request, body []byte, creds awsSigV4Creds, region, serv
 		"x-amz-content-sha256": payloadHash,
 		"x-amz-date":           amzDate,
 	}
-	if ct := req.Header.Get("Content-Type"); ct != "" {
-		hdrMap["content-type"] = strings.TrimSpace(ct)
+	if service != "bedrock-mantle" {
+		if ct := req.Header.Get("Content-Type"); ct != "" {
+			hdrMap["content-type"] = strings.TrimSpace(ct)
+		}
 	}
 	if creds.SessionToken != "" {
 		hdrMap["x-amz-security-token"] = creds.SessionToken
@@ -646,74 +678,183 @@ func (p *Plugin) sendVertex(ctx context.Context, method string, up modelgateway.
 	in, extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
 	projectID := strings.TrimSpace(up.CloudConfig.GCPProjectID)
-	location := strings.TrimSpace(up.CloudConfig.GCPLocation)
+	location := strings.ToLower(strings.TrimSpace(up.CloudConfig.GCPLocation))
 	publisher := strings.TrimSpace(up.CloudConfig.GCPPublisher)
-	if publisher == "" {
-		publisher = domain.GCPPublisherAnthropic
+	if location == "" {
+		location = "global"
 	}
-	if projectID == "" || location == "" {
+	credTrimmed := strings.TrimSpace(up.Credential.Value)
+	if credTrimmed == "" {
+		return nil, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
+	}
+	useAPIKey := up.CloudConfig.GCPAuthMode == domain.GCPAuthModeAPIKey || !strings.HasPrefix(credTrimmed, "{")
+	if publisher == "" {
+		if useAPIKey || up.Protocol == wire.Gemini {
+			publisher = domain.GCPPublisherGoogle
+		} else {
+			publisher = domain.GCPPublisherAnthropic
+		}
+	}
+	if !useAPIKey && projectID == "" {
 		return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 	}
-	accessToken, err := p.vertexAccessToken(ctx, up.TenantID, up.Credential.Value)
-	if err != nil {
-		return nil, err
+
+	var cred modelgateway.Credential
+	if useAPIKey {
+		hdr := strings.ToLower(strings.TrimSpace(up.Credential.Header))
+		if hdr == HeaderAuthorization || hdr == "bearer" {
+			cred = modelgateway.Credential{Header: HeaderAuthorization, Value: credTrimmed}
+		} else {
+			cred = modelgateway.Credential{Header: HeaderXGoogAPIKey, Value: credTrimmed}
+		}
+	} else {
+		accessToken, err := p.vertexAccessToken(ctx, up.TenantID, credTrimmed)
+		if err != nil {
+			return nil, err
+		}
+		cred = modelgateway.Credential{Header: HeaderAuthorization, Value: accessToken}
 	}
 
 	var base url.URL
 	if up.BaseURL != nil {
 		base = *up.BaseURL
-	} else if location == "global" {
-		base = url.URL{Scheme: "https", Host: "aiplatform.googleapis.com"}
 	} else {
-		base = url.URL{Scheme: "https", Host: location + "-aiplatform.googleapis.com"}
+		base = url.URL{Scheme: "https", Host: domain.VertexHost(location)}
 	}
 	base.RawPath, base.Fragment, base.User = "", "", nil
 	prefix := strings.TrimRight(base.Path, "/")
+	for _, suf := range []string{"/v1beta1", "/v1"} {
+		if strings.HasSuffix(prefix, suf) {
+			prefix = strings.TrimSuffix(prefix, suf)
+			break
+		}
+	}
 	cleanRest := strings.Trim(rest, "/")
 
-	// Health / ValidateConnection probe on Vertex verifies OAuth2 token acquisition cleanly.
+	// Health / ValidateConnection probe on Vertex verifies OAuth2 token or API key cleanly.
 	if method == http.MethodGet && strings.HasSuffix(cleanRest, "models") {
-		base.Path = fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/%s/models", prefix, url.PathEscape(projectID), url.PathEscape(location), url.PathEscape(publisher))
+		if projectID == "" {
+			base.Path = prefix + "/v1/publishers/google/models"
+		} else {
+			base.Path = fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/%s/models",
+				prefix, url.PathEscape(projectID), url.PathEscape(location), url.PathEscape(publisher))
+		}
 		base.RawQuery = query
 		vxUp := up
-		vxUp.Credential = modelgateway.Credential{Header: HeaderAuthorization, Value: accessToken}
+		vxUp.Credential = cred
+		if cred.Header == HeaderXGoogAPIKey {
+			vxUp.Protocol = wire.Gemini
+		}
 		return p.sendDirect(ctx, http.MethodGet, vxUp, &base, in, extra, nil, false)
 	}
 
 	var sendBody []byte
+	rawQuery := query
 	switch up.Protocol {
-	case wire.Anthropic:
+	case wire.Gemini:
+		pathModel, pathAction, hasAction := wire.ParseGeminiAction(cleanRest)
 		modelID := strings.TrimSpace(up.Model)
 		if modelID == "" {
+			modelID = pathModel
+		}
+		if modelID == "" {
+			return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+		}
+		action := pathAction
+		if !hasAction || action == "" {
+			if stream {
+				action = "streamGenerateContent"
+			} else {
+				action = "generateContent"
+			}
+		}
+		sendBody = stripVertexGeminiFields(body)
+		if projectID == "" {
+			// Vertex Express Mode (API key without project_id): /v1/publishers/google/models/{model}:{action}
+			base.Path = fmt.Sprintf("%s/v1/publishers/google/models/%s:%s", prefix, url.PathEscape(modelID), action)
+		} else {
+			base.Path = fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/google/models/%s:%s",
+				prefix, url.PathEscape(projectID), url.PathEscape(location), url.PathEscape(modelID), action)
+		}
+		if action == "streamGenerateContent" {
+			q, _ := url.ParseQuery(rawQuery)
+			if q == nil {
+				q = url.Values{}
+			}
+			if q.Get("alt") == "" {
+				q.Set("alt", "sse")
+			}
+			rawQuery = q.Encode()
+		}
+	case wire.Anthropic:
+		if projectID == "" {
 			return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 		}
 		var root map[string]json.RawMessage
 		if err := json.Unmarshal(body, &root); err != nil {
 			return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 		}
-		delete(root, "model")
-		root["anthropic_version"], _ = json.Marshal(vertexAnthropicVersion)
-		if stream {
-			root["stream"] = json.RawMessage("true")
+		if _, hasVer := root["anthropic_version"]; !hasVer {
+			root["anthropic_version"], _ = json.Marshal(vertexAnthropicVersion)
 		}
-		sendBody, _ = json.Marshal(root)
-		suffix := ":rawPredict"
-		if stream {
-			suffix = ":streamRawPredict"
+		if strings.HasSuffix(cleanRest, "count_tokens") {
+			// Vertex Anthropic count-tokens keeps "model" in body and posts to count-tokens:rawPredict.
+			sendBody, _ = json.Marshal(root)
+			base.Path = fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/anthropic/models/count-tokens:rawPredict",
+				prefix, url.PathEscape(projectID), url.PathEscape(location))
+		} else {
+			modelID := strings.TrimSpace(up.Model)
+			if modelID == "" {
+				modelID = extractJSONStringField(body, "model")
+			}
+			if modelID == "" {
+				return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+			}
+			delete(root, "model")
+			if stream {
+				root["stream"] = json.RawMessage("true")
+			}
+			sendBody, _ = json.Marshal(root)
+			suffix := ":rawPredict"
+			if stream {
+				suffix = ":streamRawPredict"
+			}
+			base.Path = fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/anthropic/models/%s%s",
+				prefix, url.PathEscape(projectID), url.PathEscape(location), url.PathEscape(modelID), suffix)
 		}
-		base.Path = fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/anthropic/models/%s%s",
-			prefix, url.PathEscape(projectID), url.PathEscape(location), url.PathEscape(modelID), suffix)
 	case wire.Chat:
+		if projectID == "" {
+			return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+		}
 		sendBody = body
 		base.Path = fmt.Sprintf("%s/v1beta1/projects/%s/locations/%s/endpoints/openapi/chat/completions",
 			prefix, url.PathEscape(projectID), url.PathEscape(location))
 	default:
 		return nil, modelgateway.ErrUnsupported
 	}
-	base.RawQuery = query
+	base.RawQuery = rawQuery
 	vxUp := up
-	vxUp.Credential = modelgateway.Credential{Header: HeaderAuthorization, Value: accessToken}
+	vxUp.Credential = cred
 	return p.sendDirect(ctx, http.MethodPost, vxUp, &base, in, extra, sendBody, stream)
+}
+
+func stripVertexGeminiFields(body []byte) []byte {
+	var root map[string]json.RawMessage
+	if json.Unmarshal(body, &root) != nil {
+		return body
+	}
+	_, hasModel := root["model"]
+	_, hasStream := root["stream"]
+	if !hasModel && !hasStream {
+		return body
+	}
+	delete(root, "model")
+	delete(root, "stream")
+	out, err := json.Marshal(root)
+	if err != nil {
+		return body
+	}
+	return out
 }
 
 func allowedVertexTokenURI(raw string) bool {

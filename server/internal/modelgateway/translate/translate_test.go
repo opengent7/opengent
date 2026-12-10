@@ -59,6 +59,12 @@ var clientRequests = map[wire.Protocol]string{
 		{"type":"function_call_output","call_id":"call_1","output":"SECRET_TOOL_OUTPUT"}],
 		"tools":[{"type":"function","name":"read_file","description":"SECRET_DESC","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}],
 		"tool_choice":"auto"}`,
+	wire.Gemini: `{"model":"client-model","stream":true,"systemInstruction":{"parts":[{"text":"SECRET_SYSTEM"}]},"generationConfig":{"maxOutputTokens":512},"contents":[
+		{"role":"user","parts":[{"text":"SECRET_QUESTION"}]},
+		{"role":"model","parts":[{"functionCall":{"id":"call_1","name":"read_file","args":{"path":"SECRET_PATH"}}}]},
+		{"role":"user","parts":[{"functionResponse":{"id":"call_1","name":"read_file","response":{"output":"SECRET_TOOL_OUTPUT"}}}]}],
+		"tools":[{"functionDeclarations":[{"name":"read_file","description":"SECRET_DESC","parametersJsonSchema":{"type":"object","properties":{"path":{"type":"string"}}}}]}],
+		"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}`,
 }
 
 type shape struct {
@@ -120,8 +126,14 @@ func TestBuildRequestAcrossProtocols(t *testing.T) {
 					t.Fatal(err)
 				}
 				got := shapeOf(t, up, built)
-				if fmt.Sprint(got) != fmt.Sprint(want) {
-					t.Fatalf("built %s request reads as %+v, want %+v\n%s", up, got, want, built)
+				wantShape := want
+				if up == wire.Gemini {
+					// Gemini carries model & stream in the URL path, never in JSON body.
+					wantShape.model = ""
+					wantShape.stream = false
+				}
+				if fmt.Sprint(got) != fmt.Sprint(wantShape) {
+					t.Fatalf("built %s request reads as %+v, want %+v\n%s", up, got, wantShape, built)
 				}
 				if up == wire.Chat && !bytes.Contains(built, []byte(`"include_usage":true`)) {
 					t.Fatalf("a streamed Chat request must ask for usage: %s", built)
@@ -143,8 +155,15 @@ func TestSupported(t *testing.T) {
 		{wire.Anthropic, wire.Responses, true},
 		{wire.Responses, wire.Anthropic, true},
 		{wire.Chat, wire.Chat, false},
-		{"gemini", wire.Chat, false},
-		{wire.Chat, "gemini", false},
+		{wire.Gemini, wire.Chat, true},
+		{wire.Chat, wire.Gemini, true},
+		{wire.Gemini, wire.Anthropic, true},
+		{wire.Anthropic, wire.Gemini, true},
+		{wire.Gemini, wire.Responses, true},
+		{wire.Responses, wire.Gemini, true},
+		{wire.Gemini, wire.Gemini, false},
+		{"cohere", wire.Chat, false},
+		{wire.Chat, "cohere", false},
 	} {
 		if got := Supported(tc.client, tc.up); got != tc.want {
 			t.Errorf("Supported(%s, %s) = %v", tc.client, tc.up, got)
@@ -186,6 +205,10 @@ var upstreamReplies = map[wire.Protocol]string{
 		"event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{\\\"path\\\":\\\"SECRET_ARG\\\"}\"}\n\n" +
 		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"toolu_9\",\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"SECRET_ARG\\\"}\"}}\n\n" +
 		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_up\",\"status\":\"completed\",\"usage\":{\"input_tokens\":120,\"output_tokens\":42,\"input_tokens_details\":{\"cached_tokens\":20}}}}\n\n",
+	wire.Gemini: "data: {\"responseId\":\"gem_up\",\"modelVersion\":\"served-model\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"SECRET_THOUGHT\",\"thought\":true}]},\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":120,\"cachedContentTokenCount\":20}}\n\n" +
+		"data: {\"responseId\":\"gem_up\",\"modelVersion\":\"served-model\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"SECRET_\"}]},\"index\":0}]}\n\n" +
+		"data: {\"responseId\":\"gem_up\",\"modelVersion\":\"served-model\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ANSWER\"}]},\"index\":0}]}\n\n" +
+		"data: {\"responseId\":\"gem_up\",\"modelVersion\":\"served-model\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"toolu_9\",\"name\":\"read_file\",\"args\":{\"path\":\"SECRET_ARG\"}}}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":120,\"candidatesTokenCount\":42,\"cachedContentTokenCount\":20}}\n\n",
 }
 
 func reread(t *testing.T, p wire.Protocol, sse string) Result {
@@ -223,6 +246,12 @@ func TestStreamAcrossProtocols(t *testing.T) {
 		{wire.Chat, wire.Responses},
 		{wire.Anthropic, wire.Responses},
 		{wire.Responses, wire.Anthropic},
+		{wire.Gemini, wire.Anthropic},
+		{wire.Anthropic, wire.Gemini},
+		{wire.Gemini, wire.Chat},
+		{wire.Chat, wire.Gemini},
+		{wire.Gemini, wire.Responses},
+		{wire.Responses, wire.Gemini},
 	} {
 		name := string(tc.client) + "<-" + string(tc.up)
 		r, err := ParseRequest(tc.client, []byte(clientRequests[tc.client]))
@@ -261,7 +290,12 @@ func TestStreamAcrossProtocols(t *testing.T) {
 					t.Fatalf("reply lacks %s: %s", s, body)
 				}
 			}
-			stop := map[wire.Protocol]string{wire.Chat: `"finish_reason":"tool_calls"`, wire.Anthropic: `"stop_reason":"tool_use"`, wire.Responses: `"type":"function_call"`}[tc.client]
+			stop := map[wire.Protocol]string{
+				wire.Chat:      `"finish_reason":"tool_calls"`,
+				wire.Anthropic: `"stop_reason":"tool_use"`,
+				wire.Responses: `"type":"function_call"`,
+				wire.Gemini:    `"finishReason":"STOP"`,
+			}[tc.client]
 			if !bytes.Contains(body, []byte(stop)) {
 				t.Fatalf("reply lacks %s: %s", stop, body)
 			}
@@ -278,6 +312,7 @@ func TestStreamUpstreamErrorEvent(t *testing.T) {
 			"data: {\"error\":{\"message\":\"SECRET_ERROR_TEXT\",\"type\":\"SECRET_TYPE\",\"code\":\"SECRET_CODE\"}}\n\n",
 		wire.Responses: "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r\"}}\n\n" +
 			"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"r\",\"error\":{\"code\":\"SECRET_CODE\",\"message\":\"SECRET_ERROR_TEXT\"}}}\n\n",
+		wire.Gemini: "data: {\"error\":{\"code\":500,\"message\":\"SECRET_ERROR_TEXT\",\"status\":\"INTERNAL\"}}\n\n",
 	}
 	for _, up := range wire.Protocols() {
 		for _, client := range wire.Protocols() {
@@ -392,8 +427,8 @@ func TestParseErrorsCarryNoContent(t *testing.T) {
 			}
 		}
 	}
-	if _, err := ParseRequest("gemini", []byte(`{}`)); !errorsIs(err, ErrUnsupported) {
-		t.Fatalf("gemini: %v", err)
+	if _, err := ParseRequest("cohere", []byte(`{}`)); !errorsIs(err, ErrUnsupported) {
+		t.Fatalf("cohere: %v", err)
 	}
 }
 

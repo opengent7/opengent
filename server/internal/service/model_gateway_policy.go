@@ -386,8 +386,8 @@ func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePol
 	if proto == "" {
 		proto = domain.GatewayProtocolAnthropic
 	}
-	if proto != domain.GatewayProtocolAnthropic && proto != domain.GatewayProtocolChat && proto != domain.GatewayProtocolResponses {
-		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "protocol must be anthropic, chat or responses")
+	if !domain.ValidGatewayProtocol(proto) {
+		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "protocol must be anthropic, chat, responses or gemini")
 	}
 	projectID := strings.TrimSpace(in.ProjectID)
 	if projectID != "" && !ids.Valid(ids.Project, projectID) {

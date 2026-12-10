@@ -60,7 +60,7 @@ func ExtractPromptText(proto wire.Protocol, body []byte, maxBytes int) string {
 		case '{':
 			var obj map[string]json.RawMessage
 			if json.Unmarshal(raw, &obj) == nil {
-				for _, key := range []string{"text", "content", "input"} {
+				for _, key := range []string{"text", "content", "input", "parts"} {
 					if v, ok := obj[key]; ok {
 						collectContent(v)
 					}
@@ -82,6 +82,12 @@ func ExtractPromptText(proto wire.Protocol, body []byte, maxBytes int) string {
 		}
 		if input, ok := root["input"]; ok {
 			collectContent(input)
+		}
+	case wire.Gemini:
+		for _, k := range []string{"systemInstruction", "system_instruction", "contents"} {
+			if v, ok := root[k]; ok {
+				collectContent(v)
+			}
 		}
 	default:
 		if msgs, ok := root["messages"]; ok {
@@ -107,6 +113,8 @@ func ApplySystemPrompt(proto wire.Protocol, body []byte, action *domain.PolicySy
 		applyResponsesSystem(root, action)
 	case wire.Chat:
 		applyChatSystem(root, action)
+	case wire.Gemini:
+		applyGeminiSystem(root, action)
 	default:
 		return body, false
 	}
@@ -226,4 +234,47 @@ func applyChatSystem(root map[string]json.RawMessage, action *domain.PolicySyste
 	msgs = append([]json.RawMessage{sysMsg}, msgs...)
 	encoded, _ := json.Marshal(msgs)
 	root["messages"] = encoded
+}
+
+func applyGeminiSystem(root map[string]json.RawMessage, action *domain.PolicySystemPromptAction) {
+	key := "systemInstruction"
+	raw, exists := root[key]
+	if !exists {
+		if snakeRaw, ok := root["system_instruction"]; ok {
+			raw, exists = snakeRaw, true
+			delete(root, "system_instruction")
+		}
+	}
+	var existing string
+	if exists {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			if trimmed[0] == '"' {
+				_ = json.Unmarshal(trimmed, &existing)
+			} else {
+				var c struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				}
+				if json.Unmarshal(trimmed, &c) == nil {
+					var sb strings.Builder
+					for _, p := range c.Parts {
+						if p.Text != "" {
+							if sb.Len() > 0 {
+								sb.WriteString("\n\n")
+							}
+							sb.WriteString(p.Text)
+						}
+					}
+					existing = sb.String()
+				}
+			}
+		}
+	}
+	merged := mergeSystemText(existing, action.Content, action.Mode)
+	encoded, _ := json.Marshal(map[string]any{
+		"parts": []map[string]string{{"text": merged}},
+	})
+	root[key] = encoded
 }

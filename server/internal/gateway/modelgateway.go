@@ -413,7 +413,16 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	meta, err := meter.ReadRequestMeta(body)
-	if err != nil || meta.Model == "" {
+	if proto == wire.Gemini {
+		pathModel, pathAction, ok := wire.ParseGeminiAction(path)
+		if err != nil || !ok || pathModel == "" {
+			fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
+				"the request must be a JSON object naming a model")
+			return
+		}
+		meta.Model = pathModel
+		meta.Stream = pathAction == "streamGenerateContent"
+	} else if err != nil || meta.Model == "" {
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
 			"the request must be a JSON object naming a model")
 		return
@@ -555,7 +564,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeContinuationRevoked, continuationRevokedMessage)
 		return
 	}
-	isInferencePath := strings.Trim(path, "/") == translate.Path(proto)
+	isInferencePath := translate.IsInferencePath(proto, path)
 	policyModelSlug := rt.ModelSlug
 	if policyModelSlug == "" {
 		policyModelSlug = meta.Model

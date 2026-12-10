@@ -333,7 +333,7 @@ func isInferencePath(proto wire.Protocol, method, path string) bool {
 	if method != "" && method != http.MethodPost {
 		return false
 	}
-	return strings.Trim(path, "/") == translate.Path(proto)
+	return translate.IsInferencePath(proto, path)
 }
 
 // Fail-open (returns false) for non-JSON or unrecognized shapes to avoid rejecting valid non-standard replies.
@@ -441,6 +441,38 @@ func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 					return false
 				}
 				if part.Type != "output_text" || strings.TrimSpace(part.Text) != "" {
+					return false
+				}
+			}
+		}
+		return true
+	case wire.Gemini:
+		var v struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text                string          `json:"text"`
+						FunctionCall        json.RawMessage `json:"functionCall"`
+						InlineData          json.RawMessage `json:"inlineData"`
+						FileData            json.RawMessage `json:"fileData"`
+						ExecutableCode      json.RawMessage `json:"executableCode"`
+						CodeExecutionResult json.RawMessage `json:"codeExecutionResult"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if json.Unmarshal(trimmed, &v) != nil {
+			return false
+		}
+		if len(v.Candidates) == 0 {
+			return true
+		}
+		for _, c := range v.Candidates {
+			for _, pt := range c.Content.Parts {
+				if strings.TrimSpace(pt.Text) != "" ||
+					hasJSONValue(pt.FunctionCall) || hasJSONValue(pt.InlineData) ||
+					hasJSONValue(pt.FileData) || hasJSONValue(pt.ExecutableCode) ||
+					hasJSONValue(pt.CodeExecutionResult) {
 					return false
 				}
 			}

@@ -58,6 +58,7 @@ type Plugin struct {
 	headers      func(modelgateway.CallRequest) http.Header
 	trace        string
 	vertexTokens vertexTokenCache
+	mantleRoutes mantleRouteCache
 	magpie       MagpiePluginRunner
 }
 
@@ -124,6 +125,8 @@ func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]mo
 	)
 	if up.ModelsURL != nil {
 		res, err = p.sendDirect(ctx, http.MethodGet, up, up.ModelsURL, nil, nil, nil, false)
+	} else if up.Protocol == wire.Gemini {
+		res, err = p.send(ctx, http.MethodGet, up, "v1beta/models", query, nil, nil, nil, false)
 	} else {
 		res, err = p.send(ctx, http.MethodGet, up, "v1/models", query, nil, nil, nil, false)
 	}
@@ -147,15 +150,21 @@ func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]mo
 			SupportsResponses  *bool           `json:"supportsResponses"`
 			Capabilities       json.RawMessage `json:"capabilities"`
 		} `json:"data"`
+		Models []struct {
+			Name                       string   `json:"name"`
+			DisplayName                string   `json:"displayName"`
+			InputTokenLimit            int64    `json:"inputTokenLimit"`
+			SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+		} `json:"models"`
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, maxModelsBody)).Decode(&payload); err != nil || payload.Data == nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxModelsBody)).Decode(&payload); err != nil || (payload.Data == nil && payload.Models == nil) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, context.DeadlineExceeded)
 		}
 		return nil, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
 	}
-	seen := make(map[string]bool, len(payload.Data))
-	models := make([]modelgateway.UpstreamModel, 0, len(payload.Data))
+	seen := make(map[string]bool, len(payload.Data)+len(payload.Models))
+	models := make([]modelgateway.UpstreamModel, 0, len(payload.Data)+len(payload.Models))
 	for _, item := range payload.Data {
 		id := strings.TrimSpace(item.ID)
 		if !modelText(id, maxModelIDLen) || seen[id] {
@@ -178,6 +187,28 @@ func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]mo
 		}
 		models = append(models, m)
 	}
+	for _, item := range payload.Models {
+		id := strings.TrimPrefix(strings.TrimSpace(item.Name), "models/")
+		if !modelText(id, maxModelIDLen) || seen[id] {
+			continue
+		}
+		if len(item.SupportedGenerationMethods) > 0 && !slices.Contains(item.SupportedGenerationMethods, "generateContent") {
+			continue
+		}
+		seen[id] = true
+		m := modelgateway.UpstreamModel{
+			ID:                 id,
+			SupportedProtocols: []wire.Protocol{wire.Gemini},
+		}
+		name := strings.TrimSpace(item.DisplayName)
+		if modelText(name, maxModelNameLen) && name != id {
+			m.DisplayName = name
+		}
+		if n := item.InputTokenLimit; n > 0 && n <= 100_000_000 {
+			m.ContextTokens = &n
+		}
+		models = append(models, m)
+	}
 	return models, nil
 }
 
@@ -197,6 +228,8 @@ func parseSupportedProtocols(endpoints, apis []string, rawCaps json.RawMessage, 
 			add(wire.Responses)
 		case s == "anthropic" || s == "messages" || strings.HasSuffix(s, "/messages"):
 			add(wire.Anthropic)
+		case s == "gemini" || strings.Contains(s, "generatecontent"):
+			add(wire.Gemini)
 		}
 	}
 	if len(rawCaps) > 0 && rawCaps[0] == '{' {
@@ -264,6 +297,25 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	if method == "" {
 		method = http.MethodPost
 	}
+	reqPath := req.Path
+	reqQuery := req.Query
+	if up.Protocol == wire.Gemini && method == http.MethodPost {
+		if _, action, ok := wire.ParseGeminiAction(reqPath); ok {
+			if up.Model != "" {
+				reqPath = "v1beta/models/" + url.PathEscape(up.Model) + ":" + action
+			}
+			if action == "streamGenerateContent" {
+				q, _ := url.ParseQuery(reqQuery)
+				if q == nil {
+					q = url.Values{}
+				}
+				if q.Get("alt") == "" {
+					q.Set("alt", "sse")
+				}
+				reqQuery = q.Encode()
+			}
+		}
+	}
 	var body []byte
 	if method != http.MethodGet && method != http.MethodHead {
 		body = compatBody(up.Protocol, req.Body, up.Model, req.Meta.Stream)
@@ -276,7 +328,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
 		defer gate.stop()
 	}
-	res, err := p.send(ctx, method, up, req.Path, req.Query, req.Header, p.extra(req), body, req.Meta.Stream)
+	res, err := p.send(ctx, method, up, reqPath, reqQuery, req.Header, p.extra(req), body, req.Meta.Stream)
 	if err != nil {
 		if gate.expired() {
 			return modelgateway.CallResult{}, slowStartError(0)
@@ -427,12 +479,18 @@ handleOK:
 func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req modelgateway.CallRequest, w http.ResponseWriter) (result modelgateway.CallResult, rerr error) {
 	up := req.Upstream
 	if !translate.Supported(client, up.Protocol) || (req.Method != "" && req.Method != http.MethodPost) ||
-		strings.Trim(req.Path, "/") != translate.Path(client) {
+		!translate.IsInferencePath(client, req.Path) {
 		return modelgateway.CallResult{}, modelgateway.ErrUnsupported
 	}
 	ir, err := translate.ParseRequest(client, req.Body)
 	if err != nil {
 		return modelgateway.CallResult{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
+	}
+	if client == wire.Gemini {
+		if ir.Model == "" {
+			ir.Model = req.Meta.Model
+		}
+		ir.Stream = req.Meta.Stream
 	}
 	stream := ir.Stream
 	ir.Stream = true // a whole reply is collected from the stream, one decoder for both
@@ -458,8 +516,9 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 		gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
 		defer gate.stop()
 	}
+	upPath, upQuery := translate.UpstreamPathAndQuery(up.Protocol, model, true, req.Query)
 	// the client's own anthropic-* headers are for its protocol, not the upstream's
-	res, err := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), body, true)
+	res, err := p.send(ctx, http.MethodPost, up, upPath, upQuery, nil, p.extra(req), body, true)
 	// Do not clear(body): RoundTripper may still read body/GetBody after returning headers.
 	if err != nil {
 		if gate.expired() {
@@ -481,7 +540,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 					gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
 					defer gate.stop()
 				}
-				res, err = p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), adapted, true)
+				res, err = p.send(ctx, http.MethodPost, up, upPath, upQuery, nil, p.extra(req), adapted, true)
 				if err != nil {
 					if gate.expired() {
 						return modelgateway.CallResult{}, slowStartError(0)
@@ -582,7 +641,7 @@ handleTranslatedOK:
 				if berr != nil {
 					return nil, berr
 				}
-				contRes, serr := p.send(ctx, http.MethodPost, up, translate.Path(up.Protocol), req.Query, nil, p.extra(req), contBody, true)
+				contRes, serr := p.send(ctx, http.MethodPost, up, upPath, upQuery, nil, p.extra(req), contBody, true)
 				if serr != nil {
 					return nil, serr
 				}
@@ -783,6 +842,10 @@ func joinEndpoint(base *url.URL, proto wire.Protocol, pathStyle, rest, query str
 		if prefix != "" && strings.HasPrefix(rest, "v1/") {
 			rest = strings.TrimPrefix(rest, "v1/")
 		}
+	case wire.Gemini:
+		if strings.HasSuffix(prefix, "/v1beta") && (rest == "v1beta" || strings.HasPrefix(rest, "v1beta/")) {
+			prefix = strings.TrimSuffix(prefix, "/v1beta")
+		}
 	default:
 		if strings.HasSuffix(prefix, "/v1") && (rest == "v1" || strings.HasPrefix(rest, "v1/")) {
 			prefix = strings.TrimSuffix(prefix, "/v1")
@@ -807,6 +870,8 @@ func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
 	prefix := strings.TrimSuffix(base.Path, "/")
 	if strings.HasSuffix(prefix, "/v1") && (rest == "v1" || strings.HasPrefix(rest, "v1/")) {
 		prefix = strings.TrimSuffix(prefix, "/v1")
+	} else if strings.HasSuffix(prefix, "/v1beta") && (rest == "v1beta" || strings.HasPrefix(rest, "v1beta/")) {
+		prefix = strings.TrimSuffix(prefix, "/v1beta")
 	}
 	u.Path = prefix + "/" + rest
 	u.RawPath, u.RawQuery, u.Fragment, u.User = "", query, "", nil
@@ -854,6 +919,8 @@ func writeLoopErrorEvent(w http.ResponseWriter, proto wire.Protocol) {
 		payload = "\n\ndata: {\"error\":{\"type\":\"api_error\",\"message\":\"" + loopDetectedMessage + "\"}}\n\n"
 	case wire.Responses:
 		payload = "\n\nevent: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"" + loopDetectedMessage + "\"}}}\n\n"
+	case wire.Gemini:
+		payload = "\n\ndata: {\"error\":{\"code\":500,\"status\":\"INTERNAL\",\"message\":\"" + loopDetectedMessage + "\"}}\n\n"
 	default:
 		payload = "\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"" + loopDetectedMessage + "\"}}\n\n"
 	}
@@ -899,7 +966,11 @@ func (p *Plugin) probeModels(ctx context.Context, up modelgateway.Upstream) (int
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.probe)
 	defer cancel()
-	res, err := p.send(ctx, http.MethodGet, up, "v1/models", "", nil, nil, nil, false)
+	path := "v1/models"
+	if up.Protocol == wire.Gemini {
+		path = "v1beta/models"
+	}
+	res, err := p.send(ctx, http.MethodGet, up, path, "", nil, nil, nil, false)
 	if err != nil {
 		return 0, err
 	}

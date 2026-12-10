@@ -246,14 +246,14 @@ func normalizePolicyConditions(in ModelGatewayPolicyConditions) (ModelGatewayPol
 		}
 	}
 	if len(in.Protocols) > 0 {
-		if len(in.Protocols) > 3 {
-			return ModelGatewayPolicyConditions{}, policyErr("conditions.protocols", "must have at most 3 entries")
+		if len(in.Protocols) > 4 {
+			return ModelGatewayPolicyConditions{}, policyErr("conditions.protocols", "must have at most 4 entries")
 		}
 		out.Protocols = make([]string, 0, len(in.Protocols))
 		for _, pr := range in.Protocols {
 			pr = strings.TrimSpace(pr)
-			if pr != GatewayProtocolAnthropic && pr != GatewayProtocolChat && pr != GatewayProtocolResponses {
-				return ModelGatewayPolicyConditions{}, policyErr("conditions.protocols", "must contain only anthropic, chat or responses")
+			if !ValidGatewayProtocol(pr) {
+				return ModelGatewayPolicyConditions{}, policyErr("conditions.protocols", "must contain only anthropic, chat, responses or gemini")
 			}
 			if !slices.Contains(out.Protocols, pr) {
 				out.Protocols = append(out.Protocols, pr)

@@ -283,7 +283,7 @@ func (s *ModelGatewayService) ListUpstreamModels(ctx context.Context, id string)
 
 func (s *ModelGatewayService) prepareTransientProbe(
 	ctx context.Context, providerID, apiKey string,
-	baseURL, chatURL, responsesURL, anthropicURL, modelsURL *string,
+	baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL *string,
 	baseAPI, authHeader string, cost int, nativeErrMsg string, requireFetchModels bool,
 	extraCheck func() error,
 ) (store.Scope, ModelProbeClient, error) {
@@ -298,7 +298,7 @@ func (s *ModelGatewayService) prepareTransientProbe(
 	if prober == nil {
 		return store.Scope{}, nil, errGatewayTestUnavailable
 	}
-	if err := validateProbeInputs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL, baseAPI, authHeader, apiKey); err != nil {
+	if err := validateProbeInputs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, baseAPI, authHeader, apiKey); err != nil {
 		return store.Scope{}, nil, err
 	}
 	if extraCheck != nil {
@@ -331,8 +331,8 @@ func (s *ModelGatewayService) prepareTransientProbe(
 			if prov.Status != domain.GatewayStatusActive {
 				return errs.New(errs.CodeInvalidState, "the provider is disabled; enable it or provide a transient api_key")
 			}
-			if _, err := domain.ValidateSavedProbeOverrides(
-				savedProviderURLSet(prov), *baseURL, *chatURL, *responsesURL, *anthropicURL, *modelsURL,
+			if _, err := domain.ValidateSavedProbeOverridesWithGemini(
+				savedProviderURLSet(prov), *baseURL, *chatURL, *responsesURL, *anthropicURL, *geminiURL, *modelsURL,
 			); err != nil {
 				return gatewayFieldErr(err)
 			}
@@ -352,7 +352,7 @@ func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.P
 	}
 	scope, prober, err := s.prepareTransientProbe(
 		ctx, req.ProviderID, req.APIKey,
-		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.ModelsURL,
+		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.GeminiBaseURL, &req.ModelsURL,
 		req.BaseAPI, req.AuthHeader, cost,
 		"protocol detection is only supported for opengent native providers", false,
 		func() error {
@@ -398,7 +398,7 @@ func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.P
 func (s *ModelGatewayService) FetchUpstreamModels(ctx context.Context, req gateway.FetchModelsRequest) (gateway.ModelDiscoveryResult, error) {
 	scope, prober, err := s.prepareTransientProbe(
 		ctx, req.ProviderID, req.APIKey,
-		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.ModelsURL,
+		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.GeminiBaseURL, &req.ModelsURL,
 		req.BaseAPI, req.AuthHeader, 1,
 		"transient model fetch is only supported for opengent native providers", true, nil,
 	)
@@ -425,10 +425,10 @@ func (s *ModelGatewayService) FetchUpstreamModels(ctx context.Context, req gatew
 	return out, nil
 }
 
-func validateProbeInputs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL *string, baseAPI, authHeader, apiKey string) error {
+func validateProbeInputs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL *string, baseAPI, authHeader, apiKey string) error {
 	for field, ptr := range map[string]*string{
 		"base_url": baseURL, "chat_base_url": chatURL, "responses_base_url": responsesURL,
-		"anthropic_base_url": anthropicURL, "models_url": modelsURL,
+		"anthropic_base_url": anthropicURL, "gemini_base_url": geminiURL, "models_url": modelsURL,
 	} {
 		if ptr == nil || strings.TrimSpace(*ptr) == "" {
 			continue
@@ -440,12 +440,12 @@ func validateProbeInputs(baseURL, chatURL, responsesURL, anthropicURL, modelsURL
 		*ptr = norm
 	}
 	if baseAPI != "" && !domain.ValidGatewayProtocol(baseAPI) {
-		return invalidArgument("base_api", errors.New("must be anthropic, chat or responses"))
+		return invalidArgument("base_api", errors.New("must be anthropic, chat, responses or gemini"))
 	}
 	switch authHeader {
-	case "", domain.GatewayAuthHeaderXAPIKey, domain.GatewayAuthHeaderBearer, domain.GatewayAuthHeaderBoth:
+	case "", domain.GatewayAuthHeaderXAPIKey, domain.GatewayAuthHeaderXGoogAPIKey, domain.GatewayAuthHeaderBearer, domain.GatewayAuthHeaderAPIKey, domain.GatewayAuthHeaderBoth:
 	default:
-		return invalidArgument("auth_header", errors.New("must be empty, x-api-key, bearer or both"))
+		return invalidArgument("auth_header", errors.New("must be empty, x-api-key, x-goog-api-key, bearer, api-key or both"))
 	}
 	if apiKey != "" {
 		if err := domain.ValidateAPIKey(apiKey); err != nil {
@@ -466,6 +466,7 @@ func savedProviderURLSet(p sqlc.ModelGatewayProvider) domain.SavedProviderURLSet
 		ChatBaseURL:      p.ChatBaseUrl,
 		ResponsesBaseURL: p.ResponsesBaseUrl,
 		AnthropicBaseURL: p.AnthropicBaseUrl,
+		GeminiBaseURL:    p.GeminiBaseUrl,
 		ModelsURL:        p.ModelsUrl,
 	}
 }
@@ -657,6 +658,7 @@ type GatewayProviderInput struct {
 	ChatBaseURL                 *string
 	ResponsesBaseURL            *string
 	AnthropicBaseURL            *string
+	GeminiBaseURL               *string
 	ModelsURL                   *string
 	AuthHeader                  *string
 	FetchModels                 *bool
@@ -779,6 +781,7 @@ func applyProviderInput(spec *domain.GatewayProviderSpec, in GatewayProviderInpu
 	assign(&spec.ChatBaseURL, in.ChatBaseURL)
 	assign(&spec.ResponsesBaseURL, in.ResponsesBaseURL)
 	assign(&spec.AnthropicBaseURL, in.AnthropicBaseURL)
+	assign(&spec.GeminiBaseURL, in.GeminiBaseURL)
 	assign(&spec.ModelsURL, in.ModelsURL)
 	assign(&spec.AuthHeader, in.AuthHeader)
 	assign(&spec.BackendVersion, in.BackendVersion)
@@ -1062,7 +1065,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			if err != nil {
 				return nil, invalidArgument(field+".price", err)
 			}
-			hint := providerMetaHint(spec.UpstreamProvider, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL)
+			hint := providerMetaHint(spec.UpstreamProvider, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, spec.GeminiBaseURL)
 			ms, pr, prRaw, prSrc := enrichCatalogFromModelsDev(ms, hint, pr, prRaw, false)
 			initModels = append(initModels, initModel{spec: ms, enabled: en, price: pr, priceRaw: prRaw, priceSource: prSrc})
 		}
@@ -1150,7 +1153,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			ID: id, TenantID: tenantID, PluginKey: spec.PluginKey, ProviderKind: kind, Name: spec.Name,
 			UpstreamProvider: spec.UpstreamProvider, UpstreamBaseUrl: spec.UpstreamBaseURL, UpstreamConfig: spec.UpstreamConfig.JSON(),
 			BaseApi: spec.BaseAPI, ChatBaseUrl: spec.ChatBaseURL, ResponsesBaseUrl: spec.ResponsesBaseURL,
-			AnthropicBaseUrl: spec.AnthropicBaseURL, ModelsUrl: spec.ModelsURL, AuthHeader: spec.AuthHeader,
+			AnthropicBaseUrl: spec.AnthropicBaseURL, GeminiBaseUrl: spec.GeminiBaseURL, ModelsUrl: spec.ModelsURL, AuthHeader: spec.AuthHeader,
 			FetchModels: fetchModels, BackendVersion: spec.BackendVersion,
 			InferenceBaseUrl: spec.InferenceBaseURL, InferenceSecretID: inferenceSecret, ManagementBaseUrl: spec.ManagementBaseURL,
 			ManagementSecretID: managementSecret, ExternalScopeRef: spec.ExternalScopeRef, Status: status,
@@ -1186,7 +1189,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			Params: map[string]any{
 				"plugin_key": spec.PluginKey, "provider_kind": kind, "conversion": spec.Conversion, "name": spec.Name, "upstream_provider": spec.UpstreamProvider,
 				"upstream_host": auditURLHost(spec.UpstreamBaseURL), "base_api": spec.BaseAPI, "chat_host": auditURLHost(spec.ChatBaseURL),
-				"responses_host": auditURLHost(spec.ResponsesBaseURL), "anthropic_host": auditURLHost(spec.AnthropicBaseURL), "models_host": auditURLHost(spec.ModelsURL),
+				"responses_host": auditURLHost(spec.ResponsesBaseURL), "anthropic_host": auditURLHost(spec.AnthropicBaseURL), "gemini_host": auditURLHost(spec.GeminiBaseURL), "models_host": auditURLHost(spec.ModelsURL),
 				"auth_header": spec.AuthHeader, "fetch_models": fetchModels, "accounts_created": len(initAccounts), "models_created": len(initModels),
 				"inference_host":  auditURLHost(spec.InferenceBaseURL),
 				"management_host": auditURLHost(spec.ManagementBaseURL), "external_scope_ref": spec.ExternalScopeRef, "status": status,
@@ -1248,21 +1251,21 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			PluginKey: cur.PluginKey, Name: cur.Name, Conversion: cur.Conversion, UpstreamProvider: cur.UpstreamProvider, UpstreamBaseURL: cur.UpstreamBaseUrl,
 			UpstreamConfig: curCloudCfg,
 			BaseAPI:        cur.BaseApi, ChatBaseURL: cur.ChatBaseUrl, ResponsesBaseURL: cur.ResponsesBaseUrl,
-			AnthropicBaseURL: cur.AnthropicBaseUrl, ModelsURL: cur.ModelsUrl, AuthHeader: cur.AuthHeader,
+			AnthropicBaseURL: cur.AnthropicBaseUrl, GeminiBaseURL: cur.GeminiBaseUrl, ModelsURL: cur.ModelsUrl, AuthHeader: cur.AuthHeader,
 			BackendVersion: cur.BackendVersion, ExternalScopeRef: cur.ExternalScopeRef, InferenceBaseURL: cur.InferenceBaseUrl,
 			ManagementBaseURL: cur.ManagementBaseUrl, HasInferenceKey: cur.InferenceSecretID.Valid || in.InferenceAPIKey != nil,
 			HasManagementKey: (cur.ManagementSecretID.Valid && !removeManagement) || in.ManagementAPIKey != nil,
 		}
 		applyProviderInput(&spec, in)
-		perProtocolUpdated := in.ChatBaseURL != nil || in.ResponsesBaseURL != nil || in.AnthropicBaseURL != nil
-		hadPerProtocol := cur.ChatBaseUrl != "" || cur.ResponsesBaseUrl != "" || cur.AnthropicBaseUrl != ""
+		perProtocolUpdated := in.ChatBaseURL != nil || in.ResponsesBaseURL != nil || in.AnthropicBaseURL != nil || in.GeminiBaseURL != nil
+		hadPerProtocol := cur.ChatBaseUrl != "" || cur.ResponsesBaseUrl != "" || cur.AnthropicBaseUrl != "" || cur.GeminiBaseUrl != ""
 		// 按协议模式下清空或替换按协议基址且未传 upstream_base_url 时，同步清空旧兼容地址以防静默回退。
 		if perProtocolUpdated && hadPerProtocol && in.UpstreamBaseURL == nil {
 			if !spec.HasProtocolBaseURLs() {
 				spec.UpstreamBaseURL = ""
 			} else {
 				curSpec := domain.GatewayProviderSpec{
-					BaseAPI: cur.BaseApi, ChatBaseURL: cur.ChatBaseUrl, ResponsesBaseURL: cur.ResponsesBaseUrl, AnthropicBaseURL: cur.AnthropicBaseUrl,
+					BaseAPI: cur.BaseApi, ChatBaseURL: cur.ChatBaseUrl, ResponsesBaseURL: cur.ResponsesBaseUrl, AnthropicBaseURL: cur.AnthropicBaseUrl, GeminiBaseURL: cur.GeminiBaseUrl,
 				}
 				if cur.UpstreamBaseUrl == curSpec.PrimaryLegacyURL() {
 					spec.UpstreamBaseURL = ""
@@ -1398,6 +1401,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			"chat_host":          {auditURLHost(cur.ChatBaseUrl), auditURLHost(spec.ChatBaseURL)},
 			"responses_host":     {auditURLHost(cur.ResponsesBaseUrl), auditURLHost(spec.ResponsesBaseURL)},
 			"anthropic_host":     {auditURLHost(cur.AnthropicBaseUrl), auditURLHost(spec.AnthropicBaseURL)},
+			"gemini_host":        {auditURLHost(cur.GeminiBaseUrl), auditURLHost(spec.GeminiBaseURL)},
 			"models_host":        {auditURLHost(cur.ModelsUrl), auditURLHost(spec.ModelsURL)},
 			"auth_header":        {cur.AuthHeader, spec.AuthHeader},
 			"backend_version":    {cur.BackendVersion, spec.BackendVersion},
@@ -1412,6 +1416,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		}
 		if cur.UpstreamBaseUrl != spec.UpstreamBaseURL || cur.ChatBaseUrl != spec.ChatBaseURL ||
 			cur.ResponsesBaseUrl != spec.ResponsesBaseURL || cur.AnthropicBaseUrl != spec.AnthropicBaseURL ||
+			cur.GeminiBaseUrl != spec.GeminiBaseURL ||
 			cur.ModelsUrl != spec.ModelsURL || cur.InferenceBaseUrl != spec.InferenceBaseURL ||
 			cur.ManagementBaseUrl != spec.ManagementBaseURL {
 			changed["endpoints_changed"] = true
@@ -1455,7 +1460,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			TenantID: tenantID, ID: id, Name: spec.Name, Conversion: spec.Conversion, UpstreamBaseUrl: spec.UpstreamBaseURL,
 			UpstreamConfig: spec.UpstreamConfig.JSON(),
 			BaseApi:        spec.BaseAPI, ChatBaseUrl: spec.ChatBaseURL, ResponsesBaseUrl: spec.ResponsesBaseURL,
-			AnthropicBaseUrl: spec.AnthropicBaseURL, ModelsUrl: spec.ModelsURL, AuthHeader: spec.AuthHeader,
+			AnthropicBaseUrl: spec.AnthropicBaseURL, GeminiBaseUrl: spec.GeminiBaseURL, ModelsUrl: spec.ModelsURL, AuthHeader: spec.AuthHeader,
 			FetchModels: fetchModels, BackendVersion: spec.BackendVersion,
 			InferenceBaseUrl: spec.InferenceBaseURL, InferenceSecretID: inferenceSecret, ManagementBaseUrl: spec.ManagementBaseURL,
 			ManagementSecretID: managementSecret, ExternalScopeRef: spec.ExternalScopeRef, Status: status, AllowedProjectIds: allowed,
@@ -1525,6 +1530,7 @@ func providerBackendChanged(cur sqlc.ModelGatewayProvider, spec domain.GatewayPr
 		ChatBaseURL:      spec.ChatBaseURL,
 		ResponsesBaseURL: spec.ResponsesBaseURL,
 		AnthropicBaseURL: spec.AnthropicBaseURL,
+		GeminiBaseURL:    spec.GeminiBaseURL,
 		ModelsURL:        spec.ModelsURL,
 	}
 	primary, hasSinglePrimary := curSet.PrimaryConfiguredURL()
@@ -1535,12 +1541,13 @@ func providerBackendChanged(cur sqlc.ModelGatewayProvider, spec domain.GatewayPr
 		return hasSinglePrimary && domain.SameOriginAndPrefix(newVal, primary)
 	}
 	isLegacyToPerProtocolMigration := cur.UpstreamBaseUrl != "" &&
-		cur.ChatBaseUrl == "" && cur.ResponsesBaseUrl == "" && cur.AnthropicBaseUrl == "" &&
+		cur.ChatBaseUrl == "" && cur.ResponsesBaseUrl == "" && cur.AnthropicBaseUrl == "" && cur.GeminiBaseUrl == "" &&
 		spec.HasProtocolBaseURLs()
 
-	for _, proto := range []string{domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic} {
-		oldEff, _ := domain.ResolveNativeProviderURL(cur.UpstreamProvider, cur.UpstreamBaseUrl, cur.ChatBaseUrl, cur.ResponsesBaseUrl, cur.AnthropicBaseUrl, proto)
-		newEff, _ := domain.ResolveNativeProviderURL(spec.UpstreamProvider, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, proto)
+	curCloud, _ := domain.ParseUpstreamCloudConfig(cur.UpstreamConfig)
+	for _, proto := range []string{domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic, domain.GatewayProtocolGemini} {
+		oldEff, _ := domain.ResolveNativeProviderURLWithGemini(cur.UpstreamProvider, curCloud, cur.UpstreamBaseUrl, cur.ChatBaseUrl, cur.ResponsesBaseUrl, cur.AnthropicBaseUrl, cur.GeminiBaseUrl, proto)
+		newEff, _ := domain.ResolveNativeProviderURLWithGemini(spec.UpstreamProvider, spec.UpstreamConfig, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, spec.GeminiBaseURL, proto)
 		if sameNativeWireEndpoint(oldEff, newEff, proto) {
 			continue
 		}
@@ -2147,7 +2154,7 @@ func (s *ModelGatewayService) CreateCatalogEntry(ctx context.Context, providerID
 		if spec, err = spec.Normalize(p.ProviderKind); err != nil {
 			return gatewayFieldErr(err)
 		}
-		hint := providerMetaHint(p.UpstreamProvider, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl)
+		hint := providerMetaHint(p.UpstreamProvider, p.UpstreamBaseUrl, p.ChatBaseUrl, p.ResponsesBaseUrl, p.AnthropicBaseUrl, p.GeminiBaseUrl)
 		var prSrc string
 		spec, price, priceRaw, prSrc = enrichCatalogFromModelsDev(spec, hint, price, priceRaw, false)
 		out, err = s.insertCatalogEntryTx(ctx, q, tenantID, userID, providerID, spec, enabled, price, priceRaw, prSrc, true)

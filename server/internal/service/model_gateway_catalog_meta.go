@@ -36,7 +36,7 @@ func (s *ModelGatewayService) LookupCatalogMetadata(ctx context.Context, backend
 	}
 	hint := strings.TrimSpace(providerHint)
 	if strings.HasPrefix(hint, "http://") || strings.HasPrefix(hint, "https://") {
-		hint = providerMetaHint("", hint, "", "", "")
+		hint = providerMetaHint("", hint, "", "", "", "")
 	}
 	var out CatalogMetadataView
 	err := s.manage(ctx, func(_ *sqlc.Queries, _, _ string) error {
@@ -91,8 +91,8 @@ func modelMetaToPrice(meta modelmeta.Meta) (domain.ModelPrice, bool) {
 	return p, true
 }
 
-func providerMetaHint(upstreamProvider, upstreamBaseURL, chatURL, respURL, anthURL string) string {
-	for _, raw := range []string{chatURL, respURL, anthURL, upstreamBaseURL} {
+func providerMetaHint(upstreamProvider, upstreamBaseURL, chatURL, respURL, anthURL, geminiURL string) string {
+	for _, raw := range []string{chatURL, respURL, anthURL, geminiURL, upstreamBaseURL} {
 		if raw == "" {
 			continue
 		}

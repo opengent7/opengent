@@ -50,8 +50,29 @@ func Path(p wire.Protocol) string {
 		return "v1/chat/completions"
 	case wire.Responses:
 		return "v1/responses"
+	case wire.Gemini:
+		return "v1beta/models"
 	}
 	return "v1/messages"
+}
+
+// IsInferencePath reports whether path is the primary model inference endpoint for protocol p
+// (as opposed to auxiliary endpoints such as count_tokens / countTokens / compact).
+func IsInferencePath(p wire.Protocol, path string) bool {
+	clean := strings.Trim(path, "/")
+	if p == wire.Gemini {
+		_, action, ok := wire.ParseGeminiAction(clean)
+		return ok && (action == "generateContent" || action == "streamGenerateContent")
+	}
+	return clean == Path(p)
+}
+
+// UpstreamPathAndQuery resolves the upstream path and query for a target protocol, model, and stream mode.
+func UpstreamPathAndQuery(p wire.Protocol, model string, stream bool, baseQuery string) (string, string) {
+	if p == wire.Gemini {
+		return GeminiUpstreamPathAndQuery(model, stream, baseQuery)
+	}
+	return Path(p), baseQuery
 }
 
 func ParseRequest(p wire.Protocol, body []byte) (*Request, error) {
@@ -62,6 +83,8 @@ func ParseRequest(p wire.Protocol, body []byte) (*Request, error) {
 		return parseChat(body)
 	case wire.Responses:
 		return parseResponses(body)
+	case wire.Gemini:
+		return parseGemini(body)
 	}
 	return nil, ErrUnsupported
 }
@@ -74,6 +97,8 @@ func BuildRequest(p wire.Protocol, r *Request, model, host string) ([]byte, erro
 		return buildChat(r, model, host, false), nil
 	case wire.Responses:
 		return buildResponses(r, model, host, false), nil
+	case wire.Gemini:
+		return buildGemini(r, model), nil
 	}
 	return nil, ErrUnsupported
 }
@@ -97,13 +122,21 @@ type streamEncoder interface {
 }
 
 func encoderFor(p wire.Protocol, w *wire.SSEWriter, r *Request, clk clock.Clock) streamEncoder {
+	var model string
+	var named map[string]nsTool
+	if r != nil {
+		model = r.Model
+		named = r.Namespaced
+	}
 	switch p {
 	case wire.Chat:
-		return &chatEncoder{w: w, clk: clk, model: r.Model}
+		return &chatEncoder{w: w, clk: clk, model: model}
 	case wire.Responses:
-		return &responsesEncoder{w: w, clk: clk, model: r.Model, named: r.Namespaced}
+		return &responsesEncoder{w: w, clk: clk, model: model, named: named}
+	case wire.Gemini:
+		return &geminiEncoder{w: w, model: model}
 	}
-	return &anthropicEncoder{w: w, model: r.Model}
+	return &anthropicEncoder{w: w, model: model}
 }
 
 func decoderFor(p wire.Protocol) func(data string, emit func(Event)) error {
@@ -114,6 +147,9 @@ func decoderFor(p wire.Protocol) func(data string, emit func(Event)) error {
 	case wire.Responses:
 		d := &responsesDecoder{}
 		return d.decode
+	case wire.Gemini:
+		d := &geminiDecoder{}
+		return d.decode
 	}
 	return newAnthropicDecoder().decode
 }
@@ -121,6 +157,9 @@ func decoderFor(p wire.Protocol) func(data string, emit func(Event)) error {
 func upstreamEnds(p wire.Protocol, data string) bool {
 	if p == wire.Chat {
 		return strings.TrimSpace(data) == "[DONE]"
+	}
+	if p == wire.Gemini {
+		return geminiChunkEnds(data)
 	}
 	if !strings.Contains(data, `"type"`) {
 		return false
@@ -138,9 +177,9 @@ func upstreamEnds(p wire.Protocol, data string) bool {
 	return false
 }
 
-// 仅 Chat 允许以 stop_reason 判结束；Anthropic 须等 message_stop、Responses 须等终止 response.* 事件。
+// 仅 Chat 与 Gemini 允许以 stop_reason/finishReason 判结束；Anthropic 须等 message_stop、Responses 须等终止 response.* 事件。
 func stopEnds(upstream wire.Protocol) bool {
-	return !upstream.EndsWithEvent()
+	return upstream == wire.Chat || upstream == wire.Gemini
 }
 
 func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.ResponseWriter, opt Options) (Outcome, error) {
@@ -291,6 +330,8 @@ func Collect(client, upstream wire.Protocol, r *Request, body io.Reader, opt Opt
 		return renderChat(res, r.Model, opt.Clock), out, nil
 	case wire.Responses:
 		return renderResponses(res, r.Model, r.Namespaced, opt.Clock), out, nil
+	case wire.Gemini:
+		return renderGemini(res, r.Model), out, nil
 	}
 	return renderAnthropic(res, r.Model), out, nil
 }

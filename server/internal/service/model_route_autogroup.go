@@ -328,14 +328,16 @@ func canonicalAutoGroupKey(backendModel, modelSlug string) string {
 }
 
 func bestAutoGroupProtocol(e sqlc.ListEnabledCatalogEntriesForAutoGroupsRow) string {
-	// Prefer native protocol affinity: anthropic for claude*, responses for gpt*/o1/o3/o4, otherwise chat -> anthropic -> responses.
+	// Prefer native protocol affinity: anthropic for claude*, responses for gpt*/o1/o3/o4, gemini for gemini*, otherwise chat -> responses -> anthropic -> gemini.
 	low := strings.ToLower(e.BackendModel)
-	order := []string{domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic}
+	order := []string{domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic, domain.GatewayProtocolGemini}
 	switch {
 	case strings.Contains(low, "claude"):
-		order = []string{domain.GatewayProtocolAnthropic, domain.GatewayProtocolChat, domain.GatewayProtocolResponses}
+		order = []string{domain.GatewayProtocolAnthropic, domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolGemini}
+	case strings.Contains(low, "gemini"):
+		order = []string{domain.GatewayProtocolGemini, domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic}
 	case strings.HasPrefix(low, "gpt-") || strings.HasPrefix(low, "o1") || strings.HasPrefix(low, "o3") || strings.HasPrefix(low, "o4"):
-		order = []string{domain.GatewayProtocolResponses, domain.GatewayProtocolChat, domain.GatewayProtocolAnthropic}
+		order = []string{domain.GatewayProtocolResponses, domain.GatewayProtocolChat, domain.GatewayProtocolAnthropic, domain.GatewayProtocolGemini}
 	}
 	for _, want := range order {
 		if !slices.Contains(e.Protocols, want) {
@@ -347,8 +349,8 @@ func bestAutoGroupProtocol(e sqlc.ListEnabledCatalogEntriesForAutoGroupsRow) str
 			}
 			continue
 		}
-		if _, ok := domain.ResolveNativeProviderURL(
-			e.UpstreamProvider, e.UpstreamBaseUrl, e.ChatBaseUrl, e.ResponsesBaseUrl, e.AnthropicBaseUrl, want,
+		if _, ok := domain.ResolveNativeProviderURLWithGemini(
+			e.UpstreamProvider, domain.UpstreamCloudConfig{}, e.UpstreamBaseUrl, e.ChatBaseUrl, e.ResponsesBaseUrl, e.AnthropicBaseUrl, e.GeminiBaseUrl, want,
 		); ok {
 			return want
 		}

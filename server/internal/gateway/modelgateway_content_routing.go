@@ -136,11 +136,12 @@ func (g *ModelGateway) runDecisionModel(
 	start := time.Now()
 	rec := newBufferResponseWriter(maxDecisionReplyBytes, cancel)
 	reqID := ids.New(ids.ModelRequest)
+	decPath, decQuery := translate.UpstreamPathAndQuery(dt.Protocol, dt.BackendModel, false, "")
 	res, callErr := plugin.Call(dctx, modelgateway.CallRequest{
 		Upstream: modelgateway.Upstream{
 			BaseURL: dt.BaseURL, PathStyle: dt.PathStyle, Protocol: dt.Protocol, Model: dt.BackendModel, Credential: cred,
 		},
-		Protocol: dt.Protocol, Method: http.MethodPost, Path: translate.Path(dt.Protocol),
+		Protocol: dt.Protocol, Method: http.MethodPost, Path: decPath, Query: decQuery,
 		Body: promptBody, Meta: meter.RequestMeta{Model: dt.BackendModel, Stream: false},
 		RequestID: reqID,
 	}, rec)

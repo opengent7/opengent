@@ -110,6 +110,7 @@ func (a *API) SimulateModelGatewayRouting(ctx context.Context, req gen.SimulateM
 			HasImages:       deref(b.HasImages),
 			MessageChars:    deref(b.MessageChars),
 			MatchedKeywords: slices.Clone(deref(b.MatchedKeywords)),
+			PromptText:      deref(b.PromptText),
 		})
 	})
 	if err != nil {
@@ -132,6 +133,7 @@ func (a *API) SimulateModelGatewayRouting(ctx context.Context, req gen.SimulateM
 		DeniedByPolicyName:       optStr(res.PolicyStage.Result.DeniedByPolicyName),
 		SetReasoningEffort:       optEnum[gen.ModelGatewayPolicyEffort](res.PolicyStage.Result.SetReasoningEffort),
 		PreferProviderIds:        optSliceClone(res.PolicyStage.Result.PreferProviderIDs),
+		InjectSystemPrompt:       policySystemPromptDTO(res.PolicyStage.Result.InjectSystemPrompt),
 		Matched:                  matched,
 	}
 	candidates := mapSlice(res.CandidateOrder, func(c service.SimulatedRouteCandidateView) gen.SimulatedRouteCandidate {
@@ -174,6 +176,7 @@ func (a *API) SimulateModelGatewayRouting(ctx context.Context, req gen.SimulateM
 			EffectiveReasoningEffort: optStr(res.EffectiveOutcome.EffectiveReasoningEffort),
 			CapMaxTokens:             res.EffectiveOutcome.CapMaxTokens,
 			PiiMaskingEffective:      res.EffectiveOutcome.PIIMaskingEffective,
+			InjectSystemPrompt:       policySystemPromptDTO(res.EffectiveOutcome.InjectSystemPrompt),
 		},
 		Overrides: nonNil(res.Overrides),
 	}, nil
@@ -194,6 +197,7 @@ func (a *API) EvaluateModelGatewayPolicies(ctx context.Context, req gen.Evaluate
 			ModelSlug: deref(b.ModelSlug), Protocol: enumStr(b.Protocol), Stream: deref(b.Stream),
 			RequestBytes: deref(b.RequestBytes), EvaluatedAt: b.EvaluatedAt,
 			HasTools: deref(b.HasTools), HasImages: deref(b.HasImages), MessageChars: deref(b.MessageChars),
+			PromptText: deref(b.PromptText),
 		})
 	})
 	if err != nil {
@@ -212,6 +216,7 @@ func (a *API) EvaluateModelGatewayPolicies(ctx context.Context, req gen.Evaluate
 		DeniedByPolicyId: optStr(res.Result.DeniedByPolicyID), DeniedByPolicyName: optStr(res.Result.DeniedByPolicyName),
 		SetReasoningEffort: optEnum[gen.ModelGatewayPolicyEffort](res.Result.SetReasoningEffort),
 		PreferProviderIds:  optSliceClone(res.Result.PreferProviderIDs),
+		InjectSystemPrompt: policySystemPromptDTO(res.Result.InjectSystemPrompt),
 		Matched:            matched,
 	}, nil
 }
@@ -271,17 +276,22 @@ func policyConditionsDTO(c domain.ModelGatewayPolicyConditions) gen.ModelGateway
 	return out
 }
 
+func policySystemPromptDTO(sp *domain.PolicySystemPromptAction) *gen.ModelGatewayPolicySystemPrompt {
+	if sp == nil {
+		return nil
+	}
+	return &gen.ModelGatewayPolicySystemPrompt{
+		Mode:    gen.ModelGatewayPolicySystemPromptMode(sp.Mode),
+		Content: sp.Content,
+	}
+}
+
 func policyActionsDTO(a domain.ModelGatewayPolicyActions) gen.ModelGatewayPolicyActions {
 	out := gen.ModelGatewayPolicyActions{
 		CapMaxTokens: a.CapMaxTokens, Deny: optBool(a.Deny),
 		SetReasoningEffort: optEnum[gen.ModelGatewayPolicyEffort](a.SetReasoningEffort),
 		PreferProviderIds:  optSliceClone(a.PreferProviderIDs), RequirePiiRedaction: optBool(a.RequirePIIRedaction),
-	}
-	if a.InjectSystemPrompt != nil {
-		out.InjectSystemPrompt = &gen.ModelGatewayPolicySystemPrompt{
-			Mode:    gen.ModelGatewayPolicySystemPromptMode(a.InjectSystemPrompt.Mode),
-			Content: a.InjectSystemPrompt.Content,
-		}
+		InjectSystemPrompt: policySystemPromptDTO(a.InjectSystemPrompt),
 	}
 	return out
 }
