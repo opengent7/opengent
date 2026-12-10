@@ -61,12 +61,20 @@ jobs:
           registry: registry.cn-hangzhou.aliyuncs.com
           username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
           password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
-      # 一次 bake 构建全部组件：只加载一次构建上下文，公共阶段（Admin Web、setcap、Chart）共享，各镜像并行构建与推送。
+      # 一次 bake 构建全部组件：只加载一次构建上下文，公共阶段（Admin Web、用户 Web、setcap、Chart）共享，各镜像并行构建与推送。
       - name: Build and push
         env:
           VERSION: ${{ steps.version.outputs.version }}
           COMMIT: ${{ github.sha }}
-        run: docker buildx bake -f deploy/docker/docker-bake.hcl --push
+        run: |
+          t3_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
+          [ -n "$t3_rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
+          t3_artifact="${NAMESPACE}/t3code:${t3_rev}"
+          if ! docker buildx imagetools inspect "$t3_artifact" >/dev/null 2>&1; then
+            echo "missing t3code artifact image $t3_artifact; run make t3-runtime && make t3-publish before pushing the t3code gitlink" >&2
+            exit 1
+          fi
+          T3_ARTIFACT="$t3_artifact" docker buildx bake -f deploy/docker/docker-bake.hcl --push
       # 每个提交的构建可能并行完成；只在本提交仍是 main 最新提交时移动 latest，避免旧提交覆盖新提交。
       - name: Tag latest
         if: github.ref == 'refs/heads/main'
@@ -86,19 +94,30 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 20
       - name: Decide whether to build Runtime
         id: check
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           if [ "${GITHUB_REF_TYPE}" = tag ] || [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if ! git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+          base_ref="HEAD~1"
+          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              base_ref="$BEFORE_SHA"
+            else
+              # Push spans beyond shallow history or force-pushed; build conservatively.
+              echo "build=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif ! git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only HEAD~1 HEAD | grep -Eq '^(runtime/|t3code$|server/cmd/(og-init|runtime-agent)/|server/internal/(oginit|runtimeagent)/|server/internal/domain/runtime_manifest\.go$|scripts/(build-runtime-multiarch|fetch-t3-runtime|t3-version)\.sh$)'; then
+          if git diff --name-only "$base_ref" HEAD | grep -Eq '^(runtime/|t3code$|server/cmd/(og-init|runtime-agent)/|server/internal/(oginit|runtimeagent)/|server/internal/domain/runtime_manifest\.go$|scripts/(build-runtime-multiarch|fetch-t3-runtime|t3-version)\.sh$)'; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
@@ -148,8 +167,20 @@ jobs:
           esac
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "Published Runtime image: $ref"
+      - name: Check auto-register credentials
+        id: register-gate
+        if: steps.check.outputs.build == 'true'
+        env:
+          OPENGENT_BASE_URL: ${{ secrets.OPENGENT_BASE_URL }}
+          OPENGENT_PLATFORM_TOKEN: ${{ secrets.OPENGENT_PLATFORM_TOKEN }}
+        run: |
+          if [ -n "$OPENGENT_BASE_URL" ] && [ -n "$OPENGENT_PLATFORM_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Auto-register Runtime on platform (optional)
-        if: steps.check.outputs.build == 'true' && secrets.OPENGENT_BASE_URL != '' && secrets.OPENGENT_PLATFORM_TOKEN != ''
+        if: steps.register-gate.outputs.enabled == 'true'
         env:
           OPENGENT_BASE_URL: ${{ secrets.OPENGENT_BASE_URL }}
           OPENGENT_PLATFORM_TOKEN: ${{ secrets.OPENGENT_PLATFORM_TOKEN }}

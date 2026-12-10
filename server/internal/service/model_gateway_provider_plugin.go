@@ -492,6 +492,9 @@ func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id strin
 		return withGatewayAction(ctx, s.store, authz.ModelGatewayManage, fn)
 	}
 	if err := run(func(q *sqlc.Queries, tid, uid string) error {
+		if err := q.LockTenantModelRouteAutoGroups(ctx, tid); err != nil {
+			return err
+		}
 		row, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: id})
 		if err != nil {
 			return notFoundOr(err, "model gateway provider plugin")

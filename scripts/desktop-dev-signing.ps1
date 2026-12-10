@@ -8,7 +8,8 @@ param(
     [ValidateSet('Init', 'Build')]
     [string]$Action = 'Build',
     [ValidateSet('x64', 'arm64')]
-    [string]$Arch = 'x64'
+    [string]$Arch = 'x64',
+    [switch]$AllowDirty
 )
 
 $ErrorActionPreference = 'Stop'
@@ -102,9 +103,86 @@ if ($Action -eq 'Init') {
 
 $null = Get-Command node -ErrorAction Stop
 $null = Get-Command pnpm -ErrorAction Stop
+$null = Get-Command git -ErrorAction Stop
 # Parse `node -v` instead of `node -p`: Windows PowerShell 5.1 strips inner double quotes from native arguments.
 $nodeVersion = & node -v
 if ($LASTEXITCODE -ne 0 -or ($nodeVersion.TrimStart('v') -split '\.')[0] -ne '26') { throw 'Use Node.js 26 before building.' }
+
+function Invoke-GitCapture {
+    param([Parameter(Mandatory = $true)][string[]]$GitArgs)
+    $prevPref = $ErrorActionPreference
+    try {
+        # Windows PowerShell 5.1 turns native stderr output into a terminating NativeCommandError when
+        # $ErrorActionPreference is 'Stop' and 2> is redirected; temporarily use 'Continue' and check $LASTEXITCODE.
+        $ErrorActionPreference = 'Continue'
+        $out = & git @GitArgs 2>&1
+        $code = $LASTEXITCODE
+        $stdoutLines = @()
+        $stderrLines = @()
+        if ($null -ne $out) {
+            foreach ($item in @($out)) {
+                if ($item -is [System.Management.Automation.ErrorRecord]) {
+                    $stderrLines += $item.ToString()
+                } else {
+                    $stdoutLines += $item.ToString()
+                }
+            }
+        }
+        return [pscustomobject]@{
+            ExitCode  = $code
+            Text      = ($stdoutLines -join "`n").Trim()
+            ErrorText = ($stderrLines -join "`n").Trim()
+            Lines     = $stdoutLines
+        }
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+}
+
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$t3Dir = [IO.Path]::GetFullPath((Join-Path $repoRoot 't3code'))
+if (-not (Test-Path -LiteralPath $t3Dir)) {
+    throw "t3code directory at $t3Dir does not exist."
+}
+$topRes = Invoke-GitCapture -GitArgs @('-C', $t3Dir, 'rev-parse', '--show-toplevel')
+if ($topRes.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($topRes.Text)) {
+    throw "t3code directory at $t3Dir is not a valid git checkout: $($topRes.Text)"
+}
+$normalizedTop = [IO.Path]::GetFullPath($topRes.Text).TrimEnd('\', '/')
+$normalizedT3Dir = $t3Dir.TrimEnd('\', '/')
+if (-not [string]::Equals($normalizedTop, $normalizedT3Dir, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "t3code submodule is not initialized (expected worktree at $normalizedT3Dir, got $normalizedTop)."
+}
+$shaRes = Invoke-GitCapture -GitArgs @('-C', $t3Dir, 'rev-parse', 'HEAD^{commit}')
+if ($shaRes.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($shaRes.Text)) {
+    throw "Cannot resolve t3code HEAD commit: $($shaRes.Text)"
+}
+$t3Sha = $shaRes.Text
+$mainRes = Invoke-GitCapture -GitArgs @('-C', $repoRoot, 'rev-parse', 'HEAD^{commit}')
+$mainSha = if ($mainRes.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($mainRes.Text)) { $mainRes.Text } else { 'standalone-t3code' }
+$statusRes = Invoke-GitCapture -GitArgs @('-C', $t3Dir, 'status', '--porcelain')
+if ($statusRes.ExitCode -ne 0) {
+    throw "Failed to inspect t3code git status: $($statusRes.Text)"
+}
+$isDirty = -not [string]::IsNullOrWhiteSpace($statusRes.Text)
+
+if (-not $AllowDirty) {
+    if ($isDirty) {
+        throw "t3code working tree has uncommitted changes:`n$($statusRes.Text)`nCommit and push to opengent7/t3code main first, or pass -AllowDirty for local debugging only."
+    }
+    $fetchRes = Invoke-GitCapture -GitArgs @('-C', $t3Dir, 'fetch', '-q', 'origin', 'main')
+    if ($fetchRes.ExitCode -ne 0) {
+        throw "Failed to fetch origin/main in t3code ($($fetchRes.ErrorText)). Verify network/remote access, or pass -AllowDirty for local debugging only."
+    }
+    $ancRes = Invoke-GitCapture -GitArgs @('-C', $t3Dir, 'merge-base', '--is-ancestor', $t3Sha, 'FETCH_HEAD')
+    if ($ancRes.ExitCode -ne 0) {
+        throw "t3code HEAD ($t3Sha) is not pushed to origin/main. Push first, or pass -AllowDirty for local debugging only."
+    }
+} else {
+    Write-Warning "Building with -AllowDirty: package must NOT be distributed as an official release (t3code=$t3Sha, dirty=$isDirty)."
+}
+Write-Host "==> Packaging OpenGent Windows ($Arch): t3code=$t3Sha dirty=$isDirty opengent=$mainSha"
+
 Initialize-SigningMaterials
 $password = [IO.File]::ReadAllText($passwordPath).Trim()
 if ([string]::IsNullOrEmpty($password)) { throw 'The signing password is empty.' }
@@ -130,6 +208,19 @@ try {
     }
     & pnpm "dist:desktop:win:$Arch" --signed
     if ($LASTEXITCODE -ne 0) { throw "Windows $Arch packaging failed (exit $LASTEXITCODE)." }
+    $releaseDir = Join-Path $t3Dir 'release'
+    if (Test-Path -LiteralPath $releaseDir) {
+        $sourceStamp = @(
+            "t3code_commit=$t3Sha$(if ($isDirty) { '-dirty' } else { '' })"
+            "opengent_commit=$mainSha"
+            "arch=$Arch"
+            "allow_dirty=$($AllowDirty.IsPresent)"
+            "built_at=$([DateTime]::UtcNow.ToString('o'))"
+        ) -join "`n"
+        [IO.File]::WriteAllText((Join-Path $releaseDir "SOURCE-$Arch.txt"), "$sourceStamp`n", [Text.Encoding]::ASCII)
+        [IO.File]::WriteAllText((Join-Path $releaseDir 'SOURCE.txt'), "$sourceStamp`n", [Text.Encoding]::ASCII)
+    }
+    Write-Host "==> Finished OpenGent Windows ($Arch): t3code=$t3Sha$(if ($isDirty) { '-dirty' } else { '' }) opengent=$mainSha"
 } finally {
     foreach ($key in $previous.Keys) {
         [Environment]::SetEnvironmentVariable($key, $previous[$key], 'Process')

@@ -7,6 +7,7 @@
 #   scripts/desktop-dev-signing.sh export-windows   从 signing.p12 导出 signing.pfx 与 signing.cer
 #   scripts/desktop-dev-signing.sh import-macos     将已有 signing.p12 导入独立钥匙串
 #   scripts/desktop-dev-signing.sh checksums DIR    为 Linux 包生成并签名 SHA256SUMS
+#   scripts/desktop-dev-signing.sh preflight        校验 t3code 工作区干净、已推送且 SDK 副本已同步
 #
 # 材料存放于 OPENGENT_DEV_SIGNING_DIR（默认 ~/.opengent-dev-signing，0700），不触碰登录钥匙串或 ~/.gnupg；私钥与口令不得入库或输出日志。
 set -euo pipefail
@@ -136,8 +137,16 @@ case "${1:-}" in
   export-windows) export_windows ;;
   import-macos) import_macos ;;
   checksums) checksums "${2:-}" ;;
+  preflight)
+    root=$(cd "$(dirname "$0")/.." && pwd)
+    if [ "${OPENGENT_ALLOW_DIRTY:-}" = "1" ]; then
+      "$root/scripts/t3code-preflight.sh"
+    else
+      "$root/scripts/t3code-preflight.sh" --require-clean --require-pushed --require-sdk-sync
+    fi
+    ;;
   *)
-    sed -n '2,11p' "$0" >&2
+    sed -n '2,12p' "$0" >&2
     exit 2
     ;;
 esac

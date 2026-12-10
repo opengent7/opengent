@@ -6,6 +6,15 @@ cd "$(dirname "$0")/.."
 # shellcheck source=scripts/t3-version.sh
 . scripts/t3-version.sh
 repo=${T3_ARTIFACT_REPO:-registry.cn-hangzhou.aliyuncs.com/opengent/t3code}
+
+if [ "${T3_PUBLISH_FORCE:-}" = "1" ]; then
+  echo "WARNING: T3_PUBLISH_FORCE=1 set — bypassing t3code push and SDK sync preflight checks!" >&2
+elif [ "${T3_PUBLISH_SKIP_SDK_CHECK:-}" = "1" ]; then
+  echo "NOTE: T3_PUBLISH_SKIP_SDK_CHECK=1 set — skipping pnpm SDK build comparison while enforcing pushed HEAD check." >&2
+  ./scripts/t3code-preflight.sh --require-pushed
+else
+  ./scripts/t3code-preflight.sh --require-pushed --require-sdk-sync
+fi
 resolve_t3_version HEAD
 
 mkdir -p runtime/.build

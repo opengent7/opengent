@@ -515,6 +515,50 @@ func (q *Queries) FindModelCatalogEntry(ctx context.Context, arg FindModelCatalo
 	return i, err
 }
 
+const findModelCatalogEntryForShare = `-- name: FindModelCatalogEntryForShare :one
+SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at, price_source FROM model_catalog_entries
+WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4
+FOR SHARE
+`
+
+type FindModelCatalogEntryForShareParams struct {
+	TenantID        string
+	ProviderID      string
+	BackendModel    string
+	BackendRouteRef string
+}
+
+func (q *Queries) FindModelCatalogEntryForShare(ctx context.Context, arg FindModelCatalogEntryForShareParams) (ModelCatalogEntry, error) {
+	row := q.db.QueryRow(ctx, findModelCatalogEntryForShare,
+		arg.TenantID,
+		arg.ProviderID,
+		arg.BackendModel,
+		arg.BackendRouteRef,
+	)
+	var i ModelCatalogEntry
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProviderID,
+		&i.BackendModel,
+		&i.BackendRouteRef,
+		&i.ModelSlug,
+		&i.DisplayName,
+		&i.Protocols,
+		&i.ContextTokens,
+		&i.PriceSnapshot,
+		&i.Source,
+		&i.Enabled,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DisabledReason,
+		&i.DisabledAt,
+		&i.PriceSource,
+	)
+	return i, err
+}
+
 const getModelCatalogEntry = `-- name: GetModelCatalogEntry :one
 SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at, price_source FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AND id = $3
 `
@@ -663,6 +707,79 @@ type GetModelGatewayProviderParams struct {
 
 func (q *Queries) GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayProvider, arg.TenantID, arg.ID)
+	var i ModelGatewayProvider
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.PluginKey,
+		&i.PluginVersion,
+		&i.ProviderKind,
+		&i.Name,
+		&i.UpstreamProvider,
+		&i.UpstreamBaseUrl,
+		&i.BackendVersion,
+		&i.InferenceBaseUrl,
+		&i.InferenceSecretID,
+		&i.ManagementBaseUrl,
+		&i.ManagementSecretID,
+		&i.ExternalScopeRef,
+		&i.Status,
+		&i.AllowedProjectIds,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Conversion,
+		&i.ModelSync,
+		&i.AutoDisableMissing,
+		&i.LastSyncedAt,
+		&i.LastSyncResult,
+		&i.LastSyncModels,
+		&i.LastSyncModelsAt,
+		&i.LastSyncTruncated,
+		&i.DisableOnEmptyList,
+		&i.NotifyEmail,
+		&i.EffortRounding,
+		&i.ManagementScope,
+		&i.ManagementIdentity,
+		&i.ManagementCheckedAt,
+		&i.ManagementResult,
+		&i.DedicatedAttestedBy,
+		&i.DedicatedAttestedAt,
+		&i.ManagementBackendKey,
+		&i.InferenceHostKey,
+		&i.ManagementHostKey,
+		&i.ManagementGrants,
+		&i.ReconcileQuotaPerUnit,
+		&i.ReconcileScope,
+		&i.RotationDeleteOriginalKey,
+		&i.SingleUpstreamAccount,
+		&i.BackendCostsSyncedAt,
+		&i.BaseApi,
+		&i.ChatBaseUrl,
+		&i.ResponsesBaseUrl,
+		&i.AnthropicBaseUrl,
+		&i.ModelsUrl,
+		&i.AuthHeader,
+		&i.FetchModels,
+		&i.PriceRate,
+		&i.CountFree,
+		&i.UpstreamConfig,
+		&i.GeminiBaseUrl,
+	)
+	return i, err
+}
+
+const getModelGatewayProviderForShare = `-- name: GetModelGatewayProviderForShare :one
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR SHARE
+`
+
+type GetModelGatewayProviderForShareParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetModelGatewayProviderForShare(ctx context.Context, arg GetModelGatewayProviderForShareParams) (ModelGatewayProvider, error) {
+	row := q.db.QueryRow(ctx, getModelGatewayProviderForShare, arg.TenantID, arg.ID)
 	var i ModelGatewayProvider
 	err := row.Scan(
 		&i.ID,

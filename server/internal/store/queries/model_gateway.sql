@@ -11,6 +11,9 @@ SELECT * FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2;
 -- name: GetModelGatewayProviderForUpdate :one
 SELECT * FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
+-- name: GetModelGatewayProviderForShare :one
+SELECT * FROM model_gateway_providers WHERE tenant_id = $1 AND id = $2 FOR SHARE;
+
 -- name: CreateModelGatewayProvider :one
 INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider,
                                      upstream_base_url, upstream_config, base_api, chat_base_url, responses_base_url, anthropic_base_url, gemini_base_url,
@@ -198,6 +201,11 @@ SELECT * FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AN
 -- name: FindModelCatalogEntry :one
 SELECT * FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4;
+
+-- name: FindModelCatalogEntryForShare :one
+SELECT * FROM model_catalog_entries
+WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4
+FOR SHARE;
 
 -- name: CreateModelCatalogEntry :one
 INSERT INTO model_catalog_entries (id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name,

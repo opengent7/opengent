@@ -88,7 +88,12 @@ func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Que
 }
 
 func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
-	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.RouteGroupManage, fn); err != nil {
+	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.RouteGroupManage, func(q *sqlc.Queries, tenantID, userID string) error {
+		if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
+			return err
+		}
+		return fn(q, tenantID, userID)
+	}); err != nil {
 		if isLockNotAvailable(err) {
 			return fmt.Errorf("model route group: %w", errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err))
 		}
@@ -100,6 +105,9 @@ func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Que
 // 仅 fn 返回 needsSync=true 时推送实例同步，避免纯策略/权重调整抖动全部沙箱。
 func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) (bool, error)) error {
 	if err := withTenantTx(ctx, s.store, authz.RouteGroupManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		if err := q.LockTenantModelRouteAutoGroups(ctx, sc.TenantID); err != nil {
+			return err
+		}
 		needsSync, err := fn(q, sc.TenantID, sc.UserID)
 		if err != nil {
 			return err
@@ -126,7 +134,7 @@ func routeGroupLockKey(tenantID, id string) string {
 
 func isLockNotAvailable(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
+	return errors.As(err, &pgErr) && (pgErr.Code == "55P03" || pgErr.Code == "40P01")
 }
 
 func routeGroupLockTimeoutMS(ctx context.Context, base time.Duration) int32 {
@@ -245,15 +253,16 @@ func revisionView(r sqlc.ModelRouteRevision) (*RouteRevision, error) {
 }
 
 // 缺失或跨租户连接统一按 INVALID_ARGUMENT 处理，不泄露跨租户存在性。
+// 以 FOR SHARE 锁住关联供应商与目录条目行，防止并发改址/删减协议级联（model_route_cascade.go）发生写偏斜。
 func lookupCatalog(ctx context.Context, q *sqlc.Queries, tenantID string, m domain.RouteMember) (sqlc.ModelGatewayProvider, *sqlc.ModelCatalogEntry, error) {
-	p, err := q.GetModelGatewayProvider(ctx, sqlc.GetModelGatewayProviderParams{TenantID: tenantID, ID: m.ProviderID})
+	p, err := q.GetModelGatewayProviderForShare(ctx, sqlc.GetModelGatewayProviderForShareParams{TenantID: tenantID, ID: m.ProviderID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, nil, nil
 	}
 	if err != nil {
 		return p, nil, err
 	}
-	e, err := q.FindModelCatalogEntry(ctx, sqlc.FindModelCatalogEntryParams{
+	e, err := q.FindModelCatalogEntryForShare(ctx, sqlc.FindModelCatalogEntryForShareParams{
 		TenantID: tenantID, ProviderID: m.ProviderID, BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

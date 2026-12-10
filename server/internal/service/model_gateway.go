@@ -573,7 +573,16 @@ func (s *ModelGatewayService) manage(ctx context.Context, fn func(q *sqlc.Querie
 }
 
 func (s *ModelGatewayService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
-	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.ModelGatewayManage, fn); err != nil {
+	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, userID string) error {
+		// Enforce single per-tenant lock order: tenant route/auto-group advisory lock -> provider/catalog rows -> route groups.
+		if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
+			return err
+		}
+		return fn(q, tenantID, userID)
+	}); err != nil {
+		if isLockNotAvailable(err) {
+			return fmt.Errorf("model gateway: %w", errs.Wrap(errs.CodeUnavailable, "model gateway configuration is busy; retry shortly", err))
+		}
 		return fmt.Errorf("model gateway: %w", err)
 	}
 	return nil

@@ -1,8 +1,8 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-12-08（v0.1.15 发布同步工具链版本 Node 26.14.0 / pnpm 12.26.0）。此前 2026-12-02（基线提交 13de2009；同步当前 Windows 打包步骤的 pnpm 12 与交叉构建示例的 Node 26.13.1）。此前 2026-11-26（附带的 WSL runtime 必须是同一提交的 OpenGent CLI 归档，D-113）。此前 2026-11-19（Windows 构建与 `desktop-dev-signing.ps1` 改为 Node.js 26；基线：主仓库 `d4df4ed6`、镜像 `22ffebfdcb`，即 t3code#80；修复 macOS launcher UUID 冲突与签名流程，局域网授权仍需安装后实测）。此前 2026-11-13（v0.1.7 三平台产物、更新源登记与下载验证完成）。此前 2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087）
-> 关联代码：server/internal/gateway/downloads.go、server/internal/app/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts、t3code/scripts/lib/opengent-mac-after-pack.ts、t3code/scripts/lib/opengent-mac-uuid.ts、t3code/scripts/lib/opengent-nsis.nsh
+> 最后核对：2026-12-10（增加打包前防脏树与已推送门禁 `scripts/t3code-preflight.sh` / `-AllowDirty` 及构建溯源 `SOURCE.txt`）。此前 2026-12-08（v0.1.15 发布同步工具链版本 Node 26.14.0 / pnpm 12.26.0）。此前 2026-12-02（基线提交 13de2009；同步当前 Windows 打包步骤的 pnpm 12 与交叉构建示例的 Node 26.13.1）。此前 2026-11-26（附带的 WSL runtime 必须是同一提交的 OpenGent CLI 归档，D-113）。此前 2026-11-19（Windows 构建与 `desktop-dev-signing.ps1` 改为 Node.js 26；基线：主仓库 `d4df4ed6`、镜像 `22ffebfdcb`，即 t3code#80；修复 macOS launcher UUID 冲突与签名流程，局域网授权仍需安装后实测）。此前 2026-11-13（v0.1.7 三平台产物、更新源登记与下载验证完成）。此前 2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087）
+> 关联代码：server/internal/gateway/downloads.go、server/internal/app/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/t3code-preflight.sh、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts、t3code/scripts/lib/opengent-mac-after-pack.ts、t3code/scripts/lib/opengent-mac-uuid.ts、t3code/scripts/lib/opengent-nsis.nsh
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，当前决策见 D-087；D-037 保留为历史记录。
 
@@ -52,6 +52,7 @@ scripts/desktop-dev-signing.sh init      # 一次：生成自签代码签名证�
 ## macOS：自签名构建
 
 ```bash
+scripts/desktop-dev-signing.sh preflight       # 确认 t3code 工作区干净、HEAD 已推送至 origin/main 且 SDK 副本已同步
 scripts/desktop-dev-signing.sh unlock
 eval "$(scripts/desktop-dev-signing.sh env)"   # OPENGENT_MAC_SIGN_IDENTITY / OPENGENT_MAC_SIGN_KEYCHAIN
 cd t3code && OPENGENT_REMOTE=1 pnpm dist:desktop:dmg:arm64
@@ -141,7 +142,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/desktop-dev-signing.
 
 首次执行会在 `OPENGENT_DEV_SIGNING_DIR`（默认用户目录的 `.opengent-dev-signing`）生成 `CodeSigningCert` 自签证书，导出 PFX、公共证书和随机密码，并限制凭据 ACL；已有材料则复用，不轮换身份、不添加系统信任。若需复用 macOS/Linux 已有证书，先执行 `scripts/desktop-dev-signing.sh export-windows`，再安全传递 `signing.pfx`、`signing.cer`、`p12-password` 到 Windows 的材料目录。不要复制 macOS 钥匙串，不要将任何凭据放进仓库。
 
-脚本通过环境变量设置 `OPENGENT_REMOTE=1`、`OPENGENT_WINDOWS_DEV_SIGNING=1`、`CSC_LINK`、`CSC_KEY_PASSWORD`，执行 `pnpm dist:desktop:win:<arch> --signed`，结束后恢复原环境。该显式自签名路径使用 SHA-256 Authenticode 并要求签名成功；缺少凭据会失败，不会退回未签名包。没有开发标记的 `--signed` 仍走上游 Azure Trusted Signing。helper 不把密码写入 pnpm 参数或 staged 配置；electron-builder 的标准 SignTool 后端仍会通过子进程参数传递密码。示例 `-ExecutionPolicy Bypass` 只作用于本次 PowerShell 进程，不修改持久执行策略；组织组策略仍优先。
+脚本在打包前默认校验 `t3code` 工作区干净且 `HEAD` 已推送至 `origin/main`（严禁从含未提交改动的脏工作区打正式发布包；仅本地联调可显式传 `-AllowDirty`），随后通过环境变量设置 `OPENGENT_REMOTE=1`、`OPENGENT_WINDOWS_DEV_SIGNING=1`、`CSC_LINK`、`CSC_KEY_PASSWORD`，执行 `pnpm dist:desktop:win:<arch> --signed`，并在 `t3code/release/SOURCE.txt` 记录 `t3code` 与主仓库提交 SHA 及脏标记，结束后恢复原环境。该显式自签名路径使用 SHA-256 Authenticode 并要求签名成功；缺少凭据会失败，不会退回未签名包。没有开发标记的 `--signed` 仍走上游 Azure Trusted Signing。helper 不把密码写入 pnpm 参数或 staged 配置；electron-builder 的标准 SignTool 后端仍会通过子进程参数传递密码。示例 `-ExecutionPolicy Bypass` 只作用于本次 PowerShell 进程，不修改持久执行策略；组织组策略仍优先。
 
 NSIS 使用专用 include 注册 `opengent://`，按每用户/全机安装作用域写 `Software\Classes\opengent`，启动命令为 `"<安装目录>\OpenGent.exe" "%1"`。卸载只移除仍指向当前安装目录的注册，更新过程保留；单独设置 electron-builder 顶层 `protocols` 不足以给 NSIS 注册协议。
 

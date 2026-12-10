@@ -1,0 +1,538 @@
+package server_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// GitHub Actions context availability rules per official documentation:
+// https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/accessing-contextual-information-about-workflow-runs
+var (
+	jobIfAllowedContexts  = []string{"github", "needs", "vars", "inputs"}
+	stepIfAllowedContexts = []string{"github", "needs", "strategy", "matrix", "job", "runner", "env", "vars", "steps", "inputs"}
+	allKnownContexts      = []string{"github", "needs", "strategy", "matrix", "job", "jobs", "runner", "env", "vars", "secrets", "steps", "inputs"}
+
+	ghaBuiltinFuncs = map[string]bool{
+		"contains": true, "startsWith": true, "endsWith": true, "format": true,
+		"join": true, "toJSON": true, "fromJSON": true, "hashFiles": true,
+		"success": true, "always": true, "cancelled": true, "failure": true,
+		"true": true, "false": true, "null": true,
+		// Logical keywords if written in word form (though GHA uses && || !):
+	}
+
+	identChainRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*`)
+)
+
+func TestGitHubWorkflowsStaticValidity(t *testing.T) {
+	workflowDir := filepath.Join("..", ".github", "workflows")
+	entries, err := os.ReadDir(workflowDir)
+	if err != nil {
+		t.Fatalf("read workflows directory %s: %v", workflowDir, err)
+	}
+	checked := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		ext := filepath.Ext(entry.Name())
+		if ext != ".yml" && ext != ".yaml" {
+			continue
+		}
+		checked++
+		path := filepath.Join(workflowDir, entry.Name())
+		t.Run(entry.Name(), func(t *testing.T) {
+			raw, rerr := os.ReadFile(path)
+			if rerr != nil {
+				t.Fatalf("read %s: %v", path, rerr)
+			}
+			if verrs := validateWorkflowYAML(entry.Name(), raw); len(verrs) > 0 {
+				for _, verr := range verrs {
+					t.Error(verr)
+				}
+			}
+		})
+	}
+	if checked == 0 {
+		t.Fatalf("no workflow files found in %s", workflowDir)
+	}
+}
+
+func TestWorkflowValidatorCatchesInvalidContextsAndRefs(t *testing.T) {
+	cases := []struct {
+		name    string
+		yaml    string
+		wantSub string
+	}{
+		{
+			name: "secrets in step if (PR 531 regression)",
+			yaml: `
+name: bad-step-if
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: register
+        if: secrets.OPENGENT_BASE_URL != ''
+        run: echo hi
+`,
+			wantSub: `context "secrets" is not allowed in jobs.build.steps[0].if`,
+		},
+		{
+			name: "secrets and env in job if",
+			yaml: `
+name: bad-job-if
+on: push
+jobs:
+  build:
+    if: env.FOO == 'bar'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+`,
+			wantSub: `context "env" is not allowed in jobs.build.if`,
+		},
+		{
+			name: "step output referenced before step is declared",
+			yaml: `
+name: bad-step-ref
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - if: steps.later.outputs.ok == 'true'
+        run: echo hi
+      - id: later
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+`,
+			wantSub: `unknown or forward-referenced step id "later"`,
+		},
+		{
+			name: "needs output from undeclared job dependency",
+			yaml: `
+name: bad-needs-ref
+on: push
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      go: "true"
+    steps:
+      - run: echo hi
+  build:
+    runs-on: ubuntu-latest
+    if: needs.prep.outputs.go == 'true'
+    steps:
+      - run: echo hi
+`,
+			wantSub: `references needs.prep without declaring "prep" in job needs`,
+		},
+		{
+			name: "unclosed expression braces",
+			yaml: `
+name: unclosed
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ github.sha "
+`,
+			wantSub: "unclosed ${{ expression",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := validateWorkflowYAML("test.yml", []byte(tc.yaml))
+			if len(errs) == 0 {
+				t.Fatalf("expected error containing %q, got none", tc.wantSub)
+			}
+			joined := strings.Join(errs, "\n")
+			if !strings.Contains(joined, tc.wantSub) {
+				t.Fatalf("expected error containing %q, got:\n%s", tc.wantSub, joined)
+			}
+		})
+	}
+}
+
+type workflowDoc struct {
+	Name        string                 `yaml:"name"`
+	On          any                    `yaml:"on"`
+	Env         map[string]string      `yaml:"env"`
+	Concurrency any                    `yaml:"concurrency"`
+	Jobs        map[string]workflowJob `yaml:"jobs"`
+}
+
+type workflowJob struct {
+	If          string            `yaml:"if"`
+	Needs       any               `yaml:"needs"`
+	RunsOn      any               `yaml:"runs-on"`
+	Uses        string            `yaml:"uses"`
+	Env         map[string]string `yaml:"env"`
+	Outputs     map[string]string `yaml:"outputs"`
+	Concurrency any               `yaml:"concurrency"`
+	Strategy    any               `yaml:"strategy"`
+	Steps       []workflowStep    `yaml:"steps"`
+}
+
+type workflowStep struct {
+	ID   string            `yaml:"id"`
+	Name string            `yaml:"name"`
+	If   string            `yaml:"if"`
+	Uses string            `yaml:"uses"`
+	Run  string            `yaml:"run"`
+	Env  map[string]string `yaml:"env"`
+	With map[string]any    `yaml:"with"`
+}
+
+func validateWorkflowYAML(file string, raw []byte) []string {
+	var root yaml.Node
+	if err := yaml.Unmarshal(raw, &root); err != nil {
+		return []string{fmt.Sprintf("%s: invalid YAML: %v", file, err)}
+	}
+	var doc workflowDoc
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return []string{fmt.Sprintf("%s: decode workflow structure: %v", file, err)}
+	}
+
+	var errs []string
+	if doc.On == nil {
+		errs = append(errs, fmt.Sprintf("%s: missing top-level 'on' trigger", file))
+	}
+	if len(doc.Jobs) == 0 {
+		errs = append(errs, fmt.Sprintf("%s: workflow declares no jobs", file))
+		return errs
+	}
+
+	// Scan all scalar strings in the YAML AST for balanced ${{ ... }} expressions.
+	checkYAMLNodeExpressions(file, &root, &errs)
+
+	jobOutputs := make(map[string]map[string]bool, len(doc.Jobs))
+	jobNeeds := make(map[string][]string, len(doc.Jobs))
+	for jobID, job := range doc.Jobs {
+		outs := make(map[string]bool, len(job.Outputs))
+		for k := range job.Outputs {
+			outs[k] = true
+		}
+		jobOutputs[jobID] = outs
+
+		needs, nerr := parseJobNeeds(job.Needs)
+		if nerr != nil {
+			errs = append(errs, fmt.Sprintf("%s: jobs.%s.needs: %v", file, jobID, nerr))
+		}
+		for _, dep := range needs {
+			if _, ok := doc.Jobs[dep]; !ok {
+				errs = append(errs, fmt.Sprintf("%s: jobs.%s.needs references unknown job %q", file, jobID, dep))
+			}
+			if dep == jobID {
+				errs = append(errs, fmt.Sprintf("%s: jobs.%s.needs references itself", file, jobID))
+			}
+		}
+		jobNeeds[jobID] = needs
+	}
+
+	// Detect cycles in job dependencies.
+	for jobID := range doc.Jobs {
+		if hasNeedsCycle(jobID, jobNeeds, map[string]int{}) {
+			errs = append(errs, fmt.Sprintf("%s: jobs.%s is part of a dependency cycle", file, jobID))
+		}
+	}
+
+	for jobID, job := range doc.Jobs {
+		needsSet := make(map[string]bool, len(jobNeeds[jobID]))
+		for _, dep := range jobNeeds[jobID] {
+			needsSet[dep] = true
+		}
+
+		if strings.TrimSpace(job.If) != "" {
+			loc := fmt.Sprintf("jobs.%s.if", jobID)
+			for _, expr := range extractIfExpressions(job.If) {
+				validateExpression(file, loc, expr, jobIfAllowedContexts, nil, needsSet, jobOutputs, &errs)
+			}
+		}
+		for k, v := range job.Env {
+			// Job-level env cannot reference 'steps' (steps have not run yet).
+			jobEnvContexts := []string{"github", "needs", "strategy", "matrix", "vars", "secrets", "inputs"}
+			for _, expr := range extractBracedExpressions(v) {
+				validateExpression(file, fmt.Sprintf("jobs.%s.env.%s", jobID, k), expr, jobEnvContexts, nil, needsSet, jobOutputs, &errs)
+			}
+		}
+
+		seenStepIDs := map[string]bool{}
+		for idx, step := range job.Steps {
+			stepLoc := fmt.Sprintf("jobs.%s.steps[%d]", jobID, idx)
+			if strings.TrimSpace(step.If) != "" {
+				for _, expr := range extractIfExpressions(step.If) {
+					validateExpression(file, stepLoc+".if", expr, stepIfAllowedContexts, seenStepIDs, needsSet, jobOutputs, &errs)
+				}
+			}
+			for k, v := range step.Env {
+				for _, expr := range extractBracedExpressions(v) {
+					validateExpression(file, fmt.Sprintf("%s.env.%s", stepLoc, k), expr, allKnownContexts, seenStepIDs, needsSet, jobOutputs, &errs)
+				}
+			}
+			for k, v := range step.With {
+				if s, ok := v.(string); ok {
+					for _, expr := range extractBracedExpressions(s) {
+						validateExpression(file, fmt.Sprintf("%s.with.%s", stepLoc, k), expr, allKnownContexts, seenStepIDs, needsSet, jobOutputs, &errs)
+					}
+				}
+			}
+			for _, expr := range extractBracedExpressions(step.Run) {
+				validateExpression(file, stepLoc+".run", expr, allKnownContexts, seenStepIDs, needsSet, jobOutputs, &errs)
+			}
+			if step.ID != "" {
+				if seenStepIDs[step.ID] {
+					errs = append(errs, fmt.Sprintf("%s: %s declares duplicate step id %q", file, stepLoc, step.ID))
+				}
+				seenStepIDs[step.ID] = true
+			}
+		}
+
+		for k, v := range job.Outputs {
+			for _, expr := range extractBracedExpressions(v) {
+				validateExpression(file, fmt.Sprintf("jobs.%s.outputs.%s", jobID, k), expr, allKnownContexts, seenStepIDs, needsSet, jobOutputs, &errs)
+			}
+		}
+	}
+
+	return errs
+}
+
+func parseJobNeeds(v any) ([]string, error) {
+	if v == nil {
+		return nil, nil
+	}
+	switch val := v.(type) {
+	case string:
+		if strings.TrimSpace(val) == "" {
+			return nil, nil
+		}
+		return []string{val}, nil
+	case []any:
+		out := make([]string, 0, len(val))
+		for _, item := range val {
+			s, ok := item.(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				return nil, fmt.Errorf("invalid needs item %v", item)
+			}
+			out = append(out, s)
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("unexpected needs type %T", v)
+	}
+}
+
+func hasNeedsCycle(cur string, adj map[string][]string, state map[string]int) bool {
+	switch state[cur] {
+	case 1:
+		return true
+	case 2:
+		return false
+	}
+	state[cur] = 1
+	for _, next := range adj[cur] {
+		if hasNeedsCycle(next, adj, state) {
+			return true
+		}
+	}
+	state[cur] = 2
+	return false
+}
+
+func checkYAMLNodeExpressions(file string, node *yaml.Node, errs *[]string) {
+	if node == nil {
+		return
+	}
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!str" && strings.Contains(node.Value, "${{") {
+		if err := verifyBalancedBracedExpressions(node.Value); err != nil {
+			*errs = append(*errs, fmt.Sprintf("%s:%d: %v", file, node.Line, err))
+		}
+	}
+	for _, child := range node.Content {
+		checkYAMLNodeExpressions(file, child, errs)
+	}
+}
+
+func verifyBalancedBracedExpressions(s string) error {
+	rest := s
+	for {
+		start := strings.Index(rest, "${{")
+		if start < 0 {
+			return nil
+		}
+		body := rest[start+3:]
+		end, err := findExpressionClose(body)
+		if err != nil {
+			return err
+		}
+		inner := strings.TrimSpace(body[:end])
+		if inner == "" {
+			return fmt.Errorf("empty ${{ }} expression")
+		}
+		rest = body[end+2:]
+	}
+}
+
+func findExpressionClose(s string) (int, error) {
+	inSingleQuote := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\'' {
+			if inSingleQuote && i+1 < len(s) && s[i+1] == '\'' {
+				i++ // escaped single quote ''
+				continue
+			}
+			inSingleQuote = !inSingleQuote
+			continue
+		}
+		if !inSingleQuote && i+1 < len(s) && s[i] == '}' && s[i+1] == '}' {
+			return i, nil
+		}
+	}
+	return -1, fmt.Errorf("unclosed ${{ expression")
+}
+
+func extractBracedExpressions(s string) []string {
+	var out []string
+	rest := s
+	for {
+		start := strings.Index(rest, "${{")
+		if start < 0 {
+			return out
+		}
+		body := rest[start+3:]
+		end, err := findExpressionClose(body)
+		if err != nil {
+			return out
+		}
+		out = append(out, strings.TrimSpace(body[:end]))
+		rest = body[end+2:]
+	}
+}
+
+func extractIfExpressions(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.Contains(trimmed, "${{") {
+		return extractBracedExpressions(trimmed)
+	}
+	return []string{trimmed}
+}
+
+// stripSingleQuotedLiterals removes '...' string literals from a GitHub Actions expression
+// so identifiers inside string literals are not mistaken for context references.
+func stripSingleQuotedLiterals(expr string) (string, error) {
+	var b strings.Builder
+	inQuote := false
+	parenDepth := 0
+	for i := 0; i < len(expr); i++ {
+		ch := expr[i]
+		if ch == '\'' {
+			if inQuote && i+1 < len(expr) && expr[i+1] == '\'' {
+				i++
+				continue
+			}
+			inQuote = !inQuote
+			b.WriteByte(' ')
+			continue
+		}
+		if inQuote {
+			continue
+		}
+		switch ch {
+		case '(':
+			parenDepth++
+		case ')':
+			parenDepth--
+			if parenDepth < 0 {
+				return "", fmt.Errorf("unbalanced ')' in expression %q", expr)
+			}
+		}
+		b.WriteByte(ch)
+	}
+	if inQuote {
+		return "", fmt.Errorf("unclosed single quote in expression %q", expr)
+	}
+	if parenDepth != 0 {
+		return "", fmt.Errorf("unbalanced '(' in expression %q", expr)
+	}
+	return b.String(), nil
+}
+
+func validateExpression(
+	file, loc, expr string,
+	allowedContexts []string,
+	seenStepIDs map[string]bool,
+	needsSet map[string]bool,
+	jobOutputs map[string]map[string]bool,
+	errs *[]string,
+) {
+	cleaned, err := stripSingleQuotedLiterals(expr)
+	if err != nil {
+		*errs = append(*errs, fmt.Sprintf("%s: %s: %v", file, loc, err))
+		return
+	}
+
+	matches := identChainRe.FindAllStringIndex(cleaned, -1)
+	for _, span := range matches {
+		chain := cleaned[span[0]:span[1]]
+		// Ignore property chains immediately preceded by '.' or ']' (e.g. fromJSON(...).foo).
+		if span[0] > 0 && (cleaned[span[0]-1] == '.' || cleaned[span[0]-1] == ']') {
+			continue
+		}
+		parts := strings.Split(chain, ".")
+		rawRoot := parts[0]
+		root := strings.ToLower(rawRoot)
+
+		// Built-in function call or boolean/null literal.
+		afterIdx := span[1]
+		for afterIdx < len(cleaned) && cleaned[afterIdx] == ' ' {
+			afterIdx++
+		}
+		if len(parts) == 1 && (ghaBuiltinFuncs[rawRoot] || ghaBuiltinFuncs[root] || (afterIdx < len(cleaned) && cleaned[afterIdx] == '(')) {
+			if !ghaBuiltinFuncs[rawRoot] && !ghaBuiltinFuncs[root] {
+				*errs = append(*errs, fmt.Sprintf("%s: %s: unknown function %q in expression %q", file, loc, rawRoot, expr))
+			}
+			continue
+		}
+
+		if !slices.Contains(allKnownContexts, root) {
+			*errs = append(*errs, fmt.Sprintf("%s: %s: unknown context or identifier %q in expression %q", file, loc, root, expr))
+			continue
+		}
+		if !slices.Contains(allowedContexts, root) {
+			*errs = append(*errs, fmt.Sprintf("%s: %s: context %q is not allowed in %s (expression: %s)", file, loc, root, loc, expr))
+			continue
+		}
+
+		if root == "steps" && seenStepIDs != nil && len(parts) >= 2 {
+			stepID := parts[1]
+			if !seenStepIDs[stepID] {
+				*errs = append(*errs, fmt.Sprintf("%s: %s: unknown or forward-referenced step id %q in %q", file, loc, stepID, chain))
+			}
+		}
+
+		if root == "needs" && needsSet != nil && len(parts) >= 2 {
+			depJob := parts[1]
+			if !needsSet[depJob] {
+				*errs = append(*errs, fmt.Sprintf("%s: %s: expression %q references needs.%s without declaring %q in job needs", file, loc, chain, depJob, depJob))
+				continue
+			}
+			if len(parts) >= 4 && parts[2] == "outputs" {
+				outKey := parts[3]
+				if outs, ok := jobOutputs[depJob]; ok && !outs[outKey] {
+					*errs = append(*errs, fmt.Sprintf("%s: %s: job %q does not declare output %q (referenced via %q)", file, loc, depJob, outKey, chain))
+				}
+			}
+		}
+	}
+}

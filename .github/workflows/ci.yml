@@ -34,7 +34,7 @@ jobs:
         if: github.event_name == 'pull_request'
         with:
           filters: |
-            ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
+            ci: &ci [".github/workflows/**", "scripts/ci/**", "Makefile"]
             js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
             go: [*ci, "server/**", "sdk/go/**", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
             web: [*ci, *js, "admin-web/**", "sdk/typescript/**"]

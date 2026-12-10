@@ -6,7 +6,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
 
 # 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
 SQLC ?= go tool sqlc
@@ -146,10 +146,11 @@ sdk-go: ## Go SDK：vet、golangci-lint（沿用 server 的配置）、单元测
 sdk-python: ## Python SDK：ruff、pyright、pytest（Python 3.10）；设置 OPENGENT_CONTRACT_STATE 时运行契约测试
 	cd sdk/python && uv sync --frozen --python 3.10 && uv run ruff check && uv run ruff format --check && uv run pyright && uv run pytest -q
 
-lint: ## 静态检查：golangci-lint + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性 + 文档链接
+lint: ## 静态检查：golangci-lint + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性 + 文档链接（装有 actionlint 时一并检查工作流）
 	cd $(SERVER_DIR) && go tool golangci-lint run ./...
 	$(WEB) typecheck && pnpm -C admin-web lint && pnpm -C admin-web fmt:check $(NO_PNPM)
 	@if command -v node >/dev/null 2>&1; then node scripts/check-doc-links.mjs; else echo "node 不可用，跳过文档链接检查"; fi
+	@if command -v actionlint >/dev/null 2>&1; then actionlint .github/workflows/*.yml; fi
 
 fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
@@ -166,6 +167,9 @@ t3-fetch: ## 按主仓库记录的 t3code 提交拉取制品镜像，取出归�
 
 t3code-sdk: ## 把 sdk/typescript 的构建产物同步到 t3code/packages/opengent-sdk（CHECK=1 只检查）
 	./scripts/sync-t3code-sdk.sh $(if $(CHECK),--check,)
+
+check-t3-sync: ## 校验 t3code 子模块干净、已推送、SDK 副本一致、主仓 gitlink 对齐且对应 t3code:<rev> 制品镜像已发布
+	./scripts/t3code-preflight.sh --require-clean --require-pushed --require-sdk-sync --require-gitlink-match --require-artifact
 
 RUNTIME_IMAGE ?= opengent/runtime:$(VERSION)
 RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo amd64)

@@ -229,6 +229,10 @@ func detachFromRouteGroupsTx(
 	matchMember func(domain.RouteMember) bool,
 	matchDecision func(*domain.DecisionModelConfig) bool,
 ) ([]DetachedRouteGroup, error) {
+	// Deterministic lock order matching ReconcileAutoGroups: auto-group lock -> scan -> sorted group IDs.
+	if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
+		return nil, err
+	}
 	groups, err := q.ListAllModelRouteGroups(ctx, tenantID)
 	if err != nil {
 		return nil, err
@@ -254,11 +258,6 @@ func detachFromRouteGroupsTx(
 	}
 	if len(candidateIDs) == 0 {
 		return nil, nil
-	}
-
-	// Deterministic lock order matching ReconcileAutoGroups: auto-group lock -> sorted group IDs.
-	if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
-		return nil, err
 	}
 	slices.SortFunc(candidateIDs, cmp.Compare)
 

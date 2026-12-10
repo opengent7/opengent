@@ -305,6 +305,7 @@ type Querier interface {
 	// scope: platform 定期把超时的 SSH 安装标为失败。
 	FailStaleSSHInstalls(ctx context.Context, before pgtype.Timestamptz) error
 	FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error)
+	FindModelCatalogEntryForShare(ctx context.Context, arg FindModelCatalogEntryForShareParams) (ModelCatalogEntry, error)
 	// image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。
 	FinishImageBuild(ctx context.Context, arg FinishImageBuildParams) (CustomImageBuild, error)
 	// 允许从 dispatching 或已被崩溃扫描标为 unknown 转为终态，已是终态的不再改写。
@@ -411,6 +412,7 @@ type Querier interface {
 	GetModelGatewayPolicyForUpdate(ctx context.Context, arg GetModelGatewayPolicyForUpdateParams) (ModelGatewayPolicy, error)
 	GetModelGatewayProbeBucketForUpdate(ctx context.Context, tenantID string) (GetModelGatewayProbeBucketForUpdateRow, error)
 	GetModelGatewayProvider(ctx context.Context, arg GetModelGatewayProviderParams) (ModelGatewayProvider, error)
+	GetModelGatewayProviderForShare(ctx context.Context, arg GetModelGatewayProviderForShareParams) (ModelGatewayProvider, error)
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)
 	GetModelGatewaySecretLast4(ctx context.Context, arg GetModelGatewaySecretLast4Params) (string, error)
 	GetModelGatewaySettings(ctx context.Context) ([]byte, error)

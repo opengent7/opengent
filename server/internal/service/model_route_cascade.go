@@ -301,6 +301,10 @@ func rewriteRouteGroupsTx(
 		nextMembers []domain.RouteMember, membersChanged bool, nextCR *domain.ContentRoutingPolicy, crChanged bool, manualPickDisabled bool,
 	),
 ) ([]DetachedRouteGroup, error) {
+	// Acquire the tenant auto-group lock before scanning so concurrent cascades/reconciliations serialize cleanly.
+	if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
+		return nil, err
+	}
 	groups, err := q.ListAllModelRouteGroups(ctx, tenantID)
 	if err != nil {
 		return nil, err
@@ -325,10 +329,6 @@ func rewriteRouteGroupsTx(
 	}
 	if len(candidateIDs) == 0 {
 		return nil, nil
-	}
-
-	if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
-		return nil, err
 	}
 	slices.SortFunc(candidateIDs, cmp.Compare)
 

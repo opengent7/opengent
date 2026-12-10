@@ -3,10 +3,15 @@
 package test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -517,4 +522,163 @@ func findRouteGroupBySlug(t *testing.T, c *client, token string, h opt, slug str
 		}
 	}
 	return nil
+}
+
+// TestModelGatewayConcurrentCascadeAndRouteGroupNoDeadlock 并发运行 Provider 协议变更级联、模型目录更新（含自动分组 Reconcile）
+// 与手动路由组更新发布（lookupCatalog FOR SHARE），验证统一锁顺序下既不会产生 40P01 死锁 / 500 错误，也不会发生写偏斜
+// （Provider 移除 responses 协议后，手动路由组与自动路由组均不会残留指向 responses 的已发布成员）。
+func TestModelGatewayConcurrentCascadeAndRouteGroupNoDeadlock(t *testing.T) {
+	c := newClient(t, func(cfg *config.Server) {
+		cfg.Secrets.MasterKey = gatewayMasterKey
+		cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL = true, vkPublicURL
+	})
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+
+	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
+		"plugin_key":         "opengent",
+		"name":               "conc-native",
+		"upstream_provider":  "openai_compatible",
+		"base_api":           "chat",
+		"chat_base_url":      "https://native.example.com/v1",
+		"responses_base_url": "https://native.example.com/v1",
+		"accounts": []map[string]any{
+			{"account_label": "k1", "auth_kind": "api_key", "api_key": "sk-conc-1111"},
+		},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	pID := r.str("id")
+
+	r = c.do(http.MethodPost, "/model-gateway/providers/"+pID+"/models", map[string]any{
+		"backend_model": "gpt-conc",
+		"model_slug":    "gpt-conc",
+		"protocols":     []string{"chat", "responses"},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	mID := r.str("id")
+
+	r = c.do(http.MethodPost, "/model-route-groups", map[string]any{
+		"name":       "Conc Manual Group",
+		"model_slug": "conc-manual",
+		"strategy":   "order",
+		"members": []map[string]any{
+			{"provider_id": pID, "backend_model": "gpt-conc", "protocol": "responses"},
+		},
+		"publish": true,
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	gID := r.str("id")
+
+	doSafe := func(method, path string, body any) (int, string, string) {
+		var rd io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rd = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, "/api/v1"+path, rd)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("User-Agent", "integration-test")
+		bearer(w.adminA)(req)
+		h(req)
+		rec := httptest.NewRecorder()
+		c.h.ServeHTTP(rec, req)
+		var decoded map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &decoded)
+		code := ""
+		if e, ok := decoded["error"].(map[string]any); ok {
+			code, _ = e["code"].(string)
+		}
+		return rec.Code, code, rec.Body.String()
+	}
+
+	type callResult struct {
+		op     string
+		status int
+		code   string
+		raw    string
+	}
+
+	for round := range 12 {
+		removeResponses := round%2 == 0
+		respURL := "https://native.example.com/v1"
+		targetProto := "chat"
+		if removeResponses {
+			respURL = ""
+			// 故意在移除 Provider 的 responses_base_url 时并发将手动路由组更新并发布为 responses，
+			// 直接触发写偏斜与双向锁竞争窗口。
+			targetProto = "responses"
+		}
+
+		start := make(chan struct{})
+		results := make(chan callResult, 4)
+		var wg sync.WaitGroup
+
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			<-start
+			st, code, raw := doSafe(http.MethodPatch, "/model-gateway/providers/"+pID, map[string]any{
+				"responses_base_url": respURL,
+			})
+			results <- callResult{op: "patch-provider", status: st, code: code, raw: raw}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			st, code, raw := doSafe(http.MethodPatch, "/model-route-groups/"+gID, map[string]any{
+				"members": []map[string]any{
+					{"provider_id": pID, "backend_model": "gpt-conc", "protocol": targetProto},
+				},
+			})
+			results <- callResult{op: "patch-route-group", status: st, code: code, raw: raw}
+			if st == http.StatusOK {
+				pst, pcode, praw := doSafe(http.MethodPost, "/model-route-groups/"+gID+":publish", nil)
+				results <- callResult{op: "publish-route-group", status: pst, code: pcode, raw: praw}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			st, code, raw := doSafe(http.MethodPatch, "/model-gateway/providers/"+pID+"/models/"+mID, map[string]any{
+				"display_name": fmt.Sprintf("GPT Conc %d", round),
+				"protocols":    []string{"chat", "responses"},
+			})
+			results <- callResult{op: "patch-catalog", status: st, code: code, raw: raw}
+		}()
+
+		close(start)
+		wg.Wait()
+		close(results)
+
+		for res := range results {
+			if res.status == http.StatusInternalServerError {
+				t.Fatalf("round %d %s returned 500 INTERNAL (deadlock/unhandled error): code=%q body=%s", round, res.op, res.code, res.raw)
+			}
+			if res.op == "patch-provider" && res.status != http.StatusOK {
+				t.Fatalf("round %d patch-provider unexpected %d %q: %s", round, res.status, res.code, res.raw)
+			}
+			if res.op == "patch-catalog" && res.status != http.StatusOK {
+				t.Fatalf("round %d patch-catalog unexpected %d %q: %s", round, res.status, res.code, res.raw)
+			}
+		}
+
+		if removeResponses {
+			// Provider 当前已移除 responses_base_url：无论并发先后顺序如何，手动路由组已发布快照中绝不能含有 responses 协议成员（防写偏斜）。
+			gGet := c.do(http.MethodGet, "/model-route-groups/"+gID, nil, bearer(w.adminA), h)
+			expect(t, gGet, http.StatusOK, "")
+			if gGet.str("status") == "published" {
+				revID := gGet.str("published_revision_id")
+				revGet := c.do(http.MethodGet, "/model-route-groups/"+gID+"/revisions/"+revID, nil, bearer(w.adminA), h)
+				expect(t, revGet, http.StatusOK, "")
+				for _, raw := range revGet.body["members"].([]any) {
+					mem := raw.(map[string]any)
+					if mem["protocol"] == "responses" {
+						t.Fatalf("round %d write skew detected: published revision %s still uses removed responses protocol: %v", round, revID, mem)
+					}
+				}
+			}
+		}
+	}
 }

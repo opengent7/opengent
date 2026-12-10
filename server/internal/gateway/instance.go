@@ -559,8 +559,10 @@ func (p *instanceProxy) corsHeaders(h http.Header, origin string) {
 	h.Add("Vary", "Origin")
 }
 
-const preflightAllowedHeaders = "Authorization, Content-Type, DPoP, " + AuthorizationHeader +
-	", X-Requested-With, X-T3-Orchestration-Protocol, traceparent, tracestate, b3"
+// Must stay a superset of T3 Runtime's browserApiCorsAllowedHeaders (t3code/apps/server/src/httpCors.ts)
+// plus OpenGent's X-OpenGent-Authorization header, because Gateway answers instance OPTIONS preflights directly.
+const preflightAllowedHeaders = "Authorization, Content-Type, Content-Encoding, DPoP, If-None-Match, If-Modified-Since, " +
+	AuthorizationHeader + ", X-Requested-With, X-T3-Orchestration-Protocol, traceparent, tracestate, b3"
 
 func (p *instanceProxy) preflight(w http.ResponseWriter, _ *http.Request, origin string) {
 	if !p.originAllowed(origin) {

@@ -211,6 +211,9 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 	)
 	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		mails = nil
+		if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
+			return err
+		}
 		p, err := loadGatewayProvider(ctx, q, tenantID, id, true)
 		if err != nil {
 			return err

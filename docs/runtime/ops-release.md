@@ -45,7 +45,7 @@ git push origin v0.1.7 sdk/go/v0.1.7
 在一台能访问镜像仓库的机器上先构建推送 Runtime 镜像并回填 Helm / Compose 启动引导摘要（确保发布提交和 Chart 携带新 Runtime digest），再打标签与推送平台镜像：
 
 1. Runtime 镜像与启动引导回填（D-131）：`make t3-fetch` 拉取当前 `t3code` 提交的双架构归档后，执行 `make runtime-image-multiarch VERSION=v0.1.7 PUSH=1 UPDATE_BOOTSTRAP=1`（需要直接向线上平台登记时追加 `REGISTER=1`，需配置 `OPENGENT_BASE_URL` 与 `OPENGENT_PLATFORM_TOKEN` / `OGCTL_TOKEN_FILE`）；确认 `deploy/helm/opengent/values.yaml` 的 `runtime.bootstrapImageRef` 与 `deploy/compose/.env.example` 已更新为新 digest 后并入发布提交并打标签。
-2. 平台镜像：`VERSION=v0.1.7 COMMIT=$(git rev-parse HEAD) scripts/build-image-binaries.sh amd64 arm64`，再用支持多架构的 buildx 构建器执行 `VERSION=v0.1.7 COMMIT=… docker buildx bake -f deploy/docker/docker-bake.hcl --push`（阿里云仓库拒绝 OCI 证明清单时加 `--provenance=false --sbom=false`）。登录凭据不写入文件。
+2. 平台镜像：`VERSION=v0.1.7 COMMIT=$(git rev-parse HEAD) scripts/build-image-binaries.sh amd64 arm64`，再用支持多架构的 buildx 构建器执行 `VERSION=v0.1.7 COMMIT=… T3_ARTIFACT="registry.cn-hangzhou.aliyuncs.com/opengent/t3code:$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')" docker buildx bake -f deploy/docker/docker-bake.hcl --push`（务必传入 `T3_ARTIFACT` 以将用户 Web 打包进 `gateway` 镜像；阿里云仓库拒绝 OCI 证明清单时加 `--provenance=false --sbom=false`）。登录凭据不写入文件。
 3. Chart：`scripts/package-charts.sh v0.1.7 .build/charts`，`gh release create v0.1.7 --title "OpenGent v0.1.7" --notes-file <发布说明>`，`gh release upload v0.1.7 .build/charts/*`。
 4. 桌面端：按 `ops-desktop-release.md` 构建与签名，上传到发布页或下载地址，再经 `POST /api/v1/desktop-releases` 在平台登记。
 

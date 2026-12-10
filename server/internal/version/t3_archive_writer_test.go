@@ -90,7 +90,7 @@ func TestT3ArchiveWriterCancellationAndAtomicSwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scriptNames := []string{"t3-version.sh", "fetch-t3-runtime.sh", "build-t3-runtime.sh", "build-runtime-multiarch.sh", "publish-t3-runtime.sh"}
+	scriptNames := []string{"t3-version.sh", "t3code-preflight.sh", "fetch-t3-runtime.sh", "build-t3-runtime.sh", "build-runtime-multiarch.sh", "publish-t3-runtime.sh"}
 	scriptContents := make(map[string][]byte, len(scriptNames))
 	for _, name := range scriptNames {
 		raw, err := os.ReadFile(filepath.Join(repoRoot, "scripts", name))
@@ -263,7 +263,10 @@ sys.exit(1)
 			t.Fatal(err)
 		}
 		baseEnv := append([]string{}, os.Environ()...)
-		baseEnv = append(baseEnv, "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		baseEnv = append(baseEnv,
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"T3_PUBLISH_FORCE=1",
+		)
 		return &archiveFixture{
 			dir:           tmp,
 			pyHookDir:     pyHookDir,
@@ -879,6 +882,51 @@ sys.exit(1)
 		}
 		if _, err := os.Stat(fx.invokedMarker); err != nil {
 			t.Fatalf("expected publish-t3-runtime.sh to invoke docker for valid archives: %v", err)
+		}
+	})
+
+	t.Run("publish-rejects-unpushed-t3code-without-force", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		originBare := filepath.Join(t.TempDir(), "origin.git")
+		localT3 := filepath.Join(fx.dir, "t3code")
+		for _, args := range [][]string{
+			{"init", "--bare", "-b", "main", originBare},
+			{"init", "-b", "main", localT3},
+			{"-C", localT3, "config", "user.email", "test@example.com"},
+			{"-C", localT3, "config", "user.name", "Test"},
+			{"-C", localT3, "commit", "--allow-empty", "-m", "pushed-base"},
+			{"-C", localT3, "remote", "add", "origin", originBare},
+			{"-C", localT3, "push", "-q", "origin", "main"},
+			{"-C", localT3, "commit", "--allow-empty", "-m", "unpushed-head"},
+		} {
+			cmd := exec.Command("git", args...) //nolint:gosec // 测试临时 Git 仓库固定参数
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v (%s)", args, err, out)
+			}
+		}
+		shaOut, err := exec.Command("git", "-C", localT3, "rev-parse", "HEAD").Output() //nolint:gosec // 测试临时目录
+		if err != nil {
+			t.Fatal(err)
+		}
+		unpushedRev := strings.TrimSpace(string(shaOut))[:10]
+		fx.seedPublishArchive(t, unpushedRev, "0.1.7-og-"+unpushedRev)
+		envWithoutForce := make([]string, 0, len(fx.baseEnv))
+		for _, kv := range fx.baseEnv {
+			if !strings.HasPrefix(kv, "T3_PUBLISH_FORCE=") {
+				envWithoutForce = append(envWithoutForce, kv)
+			}
+		}
+		unpushedPublish := exec.Command("bash", "scripts/publish-t3-runtime.sh")
+		unpushedPublish.Dir = fx.dir
+		unpushedPublish.Env = append(envWithoutForce, "T3_PUBLISH_SKIP_SDK_CHECK=1")
+		if out, err := unpushedPublish.CombinedOutput(); err == nil {
+			t.Fatalf("publish-t3-runtime.sh unexpectedly succeeded on unpushed t3code commit: %s", out)
+		} else if !strings.Contains(string(out), "is not merged/pushed into origin/main") {
+			t.Fatalf("expected specific unpushed rejection message, got: %s", out)
+		}
+		if _, err := os.Stat(fx.invokedMarker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("publish-t3-runtime.sh invoked docker despite unpushed t3code commit")
 		}
 	})
 }

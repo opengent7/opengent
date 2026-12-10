@@ -35,6 +35,11 @@ for chart in opengent opengent-operator; do
     if helm template t "$root/deploy/helm/$chart" --set runtime.bootstrapImageRef= --set runtime.bootstrapManifestFile=/etc/opengent/runtime.json >/dev/null 2>&1; then
       echo "runtime.bootstrapManifestFile without runtime.bootstrapImageRef must fail" >&2; exit 1
     fi
+    # Gateway 默认 CORS 白名单必须保留桌面端 Origin（t3code://app），防止桌面端登录恢复或实例预检 403。
+    gw_tpl=$(helm template t "$root/deploy/helm/$chart" -s templates/gateway.yaml)
+    if ! grep -q 't3code://app' <<<"$gw_tpl"; then
+      echo "gateway default OPENGENT_HTTP__ALLOWED_ORIGINS must include t3code://app" >&2; exit 1
+    fi
   fi
   helm package "$root/deploy/helm/$chart" --version "$chart_version" --app-version "$version" -d "$out" >/dev/null
 done
