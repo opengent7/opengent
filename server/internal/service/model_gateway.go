@@ -367,12 +367,11 @@ func (s *ModelGatewayService) prepareTransientProbe(
 				if !domain.IsCloudUpstreamProvider(prov.UpstreamProvider) {
 					return gatewayFieldErr(err)
 				}
-				primary, hasPrimary := savedSet.PrimaryConfiguredURL()
 				for _, u := range []string{*baseURL, *chatURL, *responsesURL, *anthropicURL, *geminiURL, *modelsURL} {
 					if strings.TrimSpace(u) == "" {
 						continue
 					}
-					if !domain.IsAllowedSavedCloudProbeURL(prov.UpstreamProvider, u, primary, hasPrimary) {
+					if !domain.IsAllowedSavedCloudProbeURL(prov.UpstreamProvider, u, savedSet) {
 						return gatewayFieldErr(err)
 					}
 				}

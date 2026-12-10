@@ -271,47 +271,58 @@ func unwrapStdioCommand(command string, args []string) (string, []string, []stri
 
 func unwrapEnv(args []string, envAssigns []string) (string, []string, []string, bool) {
 	work := append([]string(nil), args...)
+	endOfOpts := false
+	splits := 0
 	for i := 0; i < len(work); {
 		a := strings.TrimSpace(work[i])
 		if a == "" {
 			i++
 			continue
 		}
-		if a == "--" {
-			i++
-			if i < len(work) {
-				return strings.TrimSpace(work[i]), work[i+1:], envAssigns, true
+		if !endOfOpts {
+			if a == "--" {
+				endOfOpts = true
+				i++
+				continue
 			}
-			return "", nil, envAssigns, false
-		}
-		if a == "-S" || a == "--split-string" {
-			if i+1 < len(work) {
-				toks := splitShellLikeTokens(work[i+1])
-				work = append(toks, work[i+2:]...)
+			if a == "-S" || a == "--split-string" {
+				if i+1 < len(work) && splits < 8 {
+					splits++
+					toks := splitShellLikeTokens(work[i+1])
+					work = append(toks, work[i+2:]...)
+					i = 0
+					continue
+				}
+				return "", nil, envAssigns, false
+			}
+			if strings.HasPrefix(a, "--split-string=") {
+				if splits >= 8 {
+					return "", nil, envAssigns, false
+				}
+				splits++
+				toks := splitShellLikeTokens(strings.TrimPrefix(a, "--split-string="))
+				work = append(toks, work[i+1:]...)
 				i = 0
 				continue
 			}
-			return "", nil, envAssigns, false
-		}
-		if strings.HasPrefix(a, "--split-string=") {
-			toks := splitShellLikeTokens(strings.TrimPrefix(a, "--split-string="))
-			work = append(toks, work[i+1:]...)
-			i = 0
-			continue
-		}
-		if strings.HasPrefix(a, "-S") && len(a) > 2 {
-			toks := splitShellLikeTokens(a[2:])
-			work = append(toks, work[i+1:]...)
-			i = 0
-			continue
-		}
-		if a == "-u" || a == "--unset" || a == "-C" || a == "--chdir" || a == "--default-signal" || a == "--ignore-signal" || a == "--block-signal" {
-			i += 2
-			continue
-		}
-		if strings.HasPrefix(a, "-") {
-			i++
-			continue
+			if strings.HasPrefix(a, "-S") && len(a) > 2 {
+				if splits >= 8 {
+					return "", nil, envAssigns, false
+				}
+				splits++
+				toks := splitShellLikeTokens(a[2:])
+				work = append(toks, work[i+1:]...)
+				i = 0
+				continue
+			}
+			if a == "-u" || a == "--unset" || a == "-C" || a == "--chdir" || a == "--default-signal" || a == "--ignore-signal" || a == "--block-signal" {
+				i += 2
+				continue
+			}
+			if strings.HasPrefix(a, "-") {
+				i++
+				continue
+			}
 		}
 		if strings.Contains(a, "=") && !strings.HasPrefix(a, "=") {
 			envAssigns = append(envAssigns, a)
@@ -328,26 +339,27 @@ func unwrapSudo(args []string, envAssigns []string) (string, []string, []string,
 		"-u": true, "--user": true, "-g": true, "--group": true,
 		"-C": true, "-h": true, "-p": true, "-r": true, "-t": true, "-T": true, "-D": true, "-R": true, "-U": true,
 	}
+	endOfOpts := false
 	for i := 0; i < len(args); {
 		a := strings.TrimSpace(args[i])
 		if a == "" {
 			i++
 			continue
 		}
-		if a == "--" {
-			i++
-			if i < len(args) {
-				return strings.TrimSpace(args[i]), args[i+1:], envAssigns, true
+		if !endOfOpts {
+			if a == "--" {
+				endOfOpts = true
+				i++
+				continue
 			}
-			return "", nil, envAssigns, false
-		}
-		if takesVal[a] {
-			i += 2
-			continue
-		}
-		if strings.HasPrefix(a, "-") {
-			i++
-			continue
+			if takesVal[a] {
+				i += 2
+				continue
+			}
+			if strings.HasPrefix(a, "-") {
+				i++
+				continue
+			}
 		}
 		if strings.Contains(a, "=") && !strings.HasPrefix(a, "=") {
 			envAssigns = append(envAssigns, a)

@@ -197,6 +197,9 @@ func scanJSONArrayElements(raw []byte, fn func(elem []byte)) bool {
 		if inStr || depth != 0 {
 			return false
 		}
+		if len(bytes.TrimSpace(s[start:i])) == 0 {
+			return false
+		}
 		fn(s[start:i])
 		if i < n && s[i] == ',' {
 			i++
@@ -244,10 +247,12 @@ func isChatSystemRole(item []byte, backing []wire.TopLevelField) bool {
 			trimmed := bytes.TrimSpace(inner)
 			return bytes.EqualFold(trimmed, []byte("system")) || bytes.EqualFold(trimmed, []byte("developer"))
 		}
-		var role string
-		if json.Unmarshal(val, &role) == nil {
-			r := strings.ToLower(strings.TrimSpace(role))
-			return r == "system" || r == "developer"
+		if len(val) <= 64 {
+			var role string
+			if json.Unmarshal(val, &role) == nil {
+				r := strings.ToLower(strings.TrimSpace(role))
+				return r == "system" || r == "developer"
+			}
 		}
 	}
 	return false

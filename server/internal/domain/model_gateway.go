@@ -508,6 +508,9 @@ func IsOfficialCloudHost(upstreamProvider, rawURL string) bool {
 	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil {
 		return false
 	}
+	if port := u.Port(); port != "" && port != "443" {
+		return false
+	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	if host == "" {
 		return false
@@ -528,16 +531,24 @@ func IsOfficialCloudHost(upstreamProvider, rawURL string) bool {
 
 // IsAllowedSavedCloudProbeURL checks whether rawURL may reuse saved credentials of a cloud provider during
 // transient probe calls. Bedrock and Vertex credentials are account/IAM-scoped and may switch official cloud
-// regions/modes, whereas Azure API keys are resource-scoped and must stay on the exact saved resource host.
-func IsAllowedSavedCloudProbeURL(upstreamProvider, rawURL, savedPrimary string, hasSavedPrimary bool) bool {
-	if hasSavedPrimary && SameOriginAndPrefix(rawURL, savedPrimary) {
+// regions/modes, whereas Azure API keys are resource-scoped and must stay on a saved resource host.
+func IsAllowedSavedCloudProbeURL(upstreamProvider, rawURL string, saved SavedProviderURLSet) bool {
+	if primary, hasPrimary := saved.PrimaryConfiguredURL(); hasPrimary && SameOriginAndPrefix(rawURL, primary) {
 		return true
 	}
 	if !IsCloudUpstreamProvider(upstreamProvider) {
 		return false
 	}
 	if upstreamProvider == UpstreamAzure {
-		return hasSavedPrimary && sameHTTPSHostAndPort(rawURL, savedPrimary)
+		for _, candidate := range []string{saved.ChatBaseURL, saved.ResponsesBaseURL, saved.AnthropicBaseURL, saved.GeminiBaseURL, saved.UpstreamBaseURL} {
+			if strings.TrimSpace(candidate) == "" {
+				continue
+			}
+			if sameHTTPSHostAndPort(rawURL, candidate) {
+				return true
+			}
+		}
+		return false
 	}
 	return IsOfficialCloudHost(upstreamProvider, rawURL)
 }

@@ -374,10 +374,12 @@ func TestIsOfficialCloudHostAndSavedCloudProbeURL(t *testing.T) {
 		{UpstreamBedrock, "https://bedrock-runtime-fips.us-gov-west-1.amazonaws.com", true},
 		{UpstreamBedrock, "https://bedrock-runtime.cn-north-1.amazonaws.com.cn", true},
 		{UpstreamBedrock, "https://bedrock-mantle.us-east-1.api.aws", true},
+		{UpstreamBedrock, "https://bedrock-runtime.us-east-1.amazonaws.com:8443", false},
 		{UpstreamBedrock, "https://bedrock-runtime.evil.sub.amazonaws.com", false},
 		{UpstreamBedrock, "https://bedrock..amazonaws.com", false},
 		{UpstreamBedrock, "https://bedrock-runtime.us-east-1.amazonaws.com.evil.com", false},
 		{UpstreamVertex, "https://aiplatform.googleapis.com", true},
+		{UpstreamVertex, "https://aiplatform.googleapis.com:8443", false},
 		{UpstreamVertex, "https://us-central1-aiplatform.googleapis.com", true},
 		{UpstreamVertex, "https://aiplatform.us-central1.rep.googleapis.com", true},
 		{UpstreamVertex, "https://evil.sub-aiplatform.googleapis.com", false},
@@ -389,15 +391,37 @@ func TestIsOfficialCloudHostAndSavedCloudProbeURL(t *testing.T) {
 		}
 	}
 
-	// Azure saved credentials must stay bound to the exact saved resource host, not another tenant/attacker Azure resource.
-	if !IsAllowedSavedCloudProbeURL(UpstreamAzure, "https://corp.openai.azure.com/openai/v1", "https://corp.openai.azure.com/openai/deployments/gpt4", true) {
+	// Azure saved credentials must stay bound to a saved resource host, not another tenant/attacker Azure resource.
+	azureSingle := SavedProviderURLSet{UpstreamProvider: UpstreamAzure, UpstreamBaseURL: "https://corp.openai.azure.com/openai/deployments/gpt4"}
+	if !IsAllowedSavedCloudProbeURL(UpstreamAzure, "https://corp.openai.azure.com/openai/v1", azureSingle) {
 		t.Fatal("expected Azure same-host path override to be allowed")
 	}
-	if IsAllowedSavedCloudProbeURL(UpstreamAzure, "https://attacker.openai.azure.com/openai/v1", "https://corp.openai.azure.com/openai/v1", true) {
+	if IsAllowedSavedCloudProbeURL(UpstreamAzure, "https://attacker.openai.azure.com/openai/v1", azureSingle) {
 		t.Fatal("Azure saved credentials must NOT be redirected to a different Azure resource host")
 	}
-	// Bedrock & Vertex saved credentials may switch across official cloud regions/modes.
-	if !IsAllowedSavedCloudProbeURL(UpstreamBedrock, "https://bedrock-mantle.us-west-2.api.aws", "https://bedrock-runtime.us-east-1.amazonaws.com", true) {
+	// Multi-prefix Azure saved provider on the same host should still allow same-host probes and block others.
+	azureMultiPrefix := SavedProviderURLSet{
+		UpstreamProvider: UpstreamAzure,
+		ChatBaseURL:      "https://corp.openai.azure.com/openai/deployments/gpt4",
+		ResponsesBaseURL: "https://corp.openai.azure.com/openai/v1",
+	}
+	if !IsAllowedSavedCloudProbeURL(UpstreamAzure, "https://corp.openai.azure.com/openai/models", azureMultiPrefix) {
+		t.Fatal("expected multi-prefix Azure same-host probe to be allowed")
+	}
+	if IsAllowedSavedCloudProbeURL(UpstreamAzure, "https://attacker.openai.azure.com/openai/models", azureMultiPrefix) {
+		t.Fatal("multi-prefix Azure must NOT allow another Azure resource host")
+	}
+	// Empty Azure saved URL set must fail closed.
+	if IsAllowedSavedCloudProbeURL(UpstreamAzure, "https://corp.openai.azure.com/openai/v1", SavedProviderURLSet{UpstreamProvider: UpstreamAzure}) {
+		t.Fatal("empty Azure saved URL set must fail closed")
+	}
+	// Bedrock & Vertex saved credentials may switch across official cloud regions/modes, even without an explicit saved BaseURL,
+	// while still rejecting non-official hosts.
+	bedrockCloudOnly := SavedProviderURLSet{UpstreamProvider: UpstreamBedrock}
+	if !IsAllowedSavedCloudProbeURL(UpstreamBedrock, "https://bedrock-mantle.us-west-2.api.aws", bedrockCloudOnly) {
 		t.Fatal("expected Bedrock official region/mode switch to be allowed")
+	}
+	if IsAllowedSavedCloudProbeURL(UpstreamBedrock, "https://attacker.example/v1", bedrockCloudOnly) {
+		t.Fatal("Bedrock without saved BaseURL must still block arbitrary non-official hosts")
 	}
 }

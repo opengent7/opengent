@@ -121,6 +121,11 @@ func TestMeasureContextSegmentsAcrossProtocols(t *testing.T) {
 	if csys == nil || *csys != wantSys || ctools == nil || *ctools != 0 || cmsg == nil || *cmsg != wantMsg {
 		t.Fatalf("chat split bytes = (%v,%v,%v), want (%d,0,%d)", csys, ctools, cmsg, wantSys, wantMsg)
 	}
+
+	// Malformed array with empty comma slot falls back to raw length in messages_bytes.
+	if s, m := splitChatMessageBytes([]byte(`[{"role":"system"}, ,{"role":"user"}]`)); s != 0 || m != int64(len(`[{"role":"system"}, ,{"role":"user"}]`)) {
+		t.Fatalf("malformed array split = (%d,%d), want fallback to raw length", s, m)
+	}
 }
 
 type captureUsageSink struct {
