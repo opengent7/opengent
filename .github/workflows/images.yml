@@ -1,6 +1,8 @@
-# 平台组件镜像（server、gateway、node、egress、operator、relay）发布到阿里云镜像仓库，每个组件一个仓库 {命名空间}/{组件}：
+# 平台组件镜像（server、gateway、node、egress、operator、relay）与实例 Runtime 镜像（runtime）发布到阿里云镜像仓库，每个组件一个仓库 {命名空间}/{组件}：
 # Operator Chart 打包在 Gateway 镜像中（/install/opengent-operator.tgz）；阿里云个人版仓库不接受 Helm 的 OCI 制品。
 #   main 上的提交：{短提交号}，仍是 main 最新提交时同时更新 latest；标签 v*：{标签}。
+#   runtime 任务在标签 v*、手动触发或改动 runtime/t3code/og-init/runtime-agent 时执行，推送多架构 index；
+#   配置 OPENGENT_BASE_URL 与 OPENGENT_PLATFORM_TOKEN Secrets 时自动调用 ogctl 幂等登记（D-131）。
 # 版本号同时注入二进制（version.Version），Node Agent 默认拉取同版本的出站代理镜像 egress:{版本}。
 # 阿里云仓库不接受 BuildKit 的证明清单（application/vnd.oci.empty.v1+json），构建时关闭 provenance / SBOM。
 # 发布凭据只保存在仓库 Secrets：ALIYUN_REGISTRY_USERNAME、ALIYUN_REGISTRY_PASSWORD。
@@ -77,3 +79,81 @@ jobs:
           for c in server gateway node egress operator relay; do
             docker buildx imagetools create -t "${NAMESPACE}/${c}:latest" "${NAMESPACE}/${c}:${VERSION}"
           done
+
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Decide whether to build Runtime
+        id: check
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ] || [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only HEAD~1 HEAD | grep -Eq '^(runtime/|t3code$|server/cmd/(og-init|runtime-agent)/|server/internal/(oginit|runtimeagent)/|server/internal/domain/runtime_manifest\.go$|scripts/(build-runtime-multiarch|fetch-t3-runtime|t3-version)\.sh$)'; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Version
+        id: version
+        if: steps.check.outputs.build == 'true'
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-go@v7
+        if: steps.check.outputs.build == 'true'
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            scripts/build-runtime-multiarch.sh
+      - uses: docker/setup-qemu-action@v4
+        if: steps.check.outputs.build == 'true'
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v4
+        if: steps.check.outputs.build == 'true'
+      - uses: docker/login-action@v4
+        if: steps.check.outputs.build == 'true'
+        with:
+          registry: registry.cn-hangzhou.aliyuncs.com
+          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
+          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      - name: Fetch verified T3 runtime archive
+        if: steps.check.outputs.build == 'true'
+        run: make t3-fetch
+      - name: Build and push multi-arch Runtime image
+        id: push
+        if: steps.check.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RUNTIME_PUBLISH_IMAGE: ${{ env.NAMESPACE }}/runtime:${{ steps.version.outputs.version }}
+        run: |
+          ref=$(make runtime-image-multiarch VERSION="$VERSION" PUSH=1 | tail -n 1)
+          case "$ref" in
+            *@sha256:*) ;;
+            *) echo "unexpected runtime ref: $ref" >&2; exit 1 ;;
+          esac
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Published Runtime image: $ref"
+      - name: Auto-register Runtime on platform (optional)
+        if: steps.check.outputs.build == 'true' && secrets.OPENGENT_BASE_URL != '' && secrets.OPENGENT_PLATFORM_TOKEN != ''
+        env:
+          OPENGENT_BASE_URL: ${{ secrets.OPENGENT_BASE_URL }}
+          OPENGENT_PLATFORM_TOKEN: ${{ secrets.OPENGENT_PLATFORM_TOKEN }}
+          RUNTIME_REF: ${{ steps.push.outputs.ref }}
+        run: |
+          make ogctl
+          ./bin/ogctl platform runtime register --from-image "$RUNTIME_REF"

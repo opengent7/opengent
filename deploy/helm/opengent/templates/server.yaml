@@ -107,6 +107,7 @@ spec:
             {{- include "opengent.objectstoreEnv" . | nindent 12 }}
             {{- include "opengent.modelGatewayEnv" (dict "root" . "full" false) | nindent 12 }}
             {{- include "opengent.registryEnv" . | nindent 12 }}
+            {{- include "opengent.runtimeEnv" . | nindent 12 }}
           ports:
             - name: api
               containerPort: 8081

@@ -1,8 +1,8 @@
 # 版本与发布
 
 > 状态：有效
-> 最后核对：2026-12-06（D-126：补充 `gateway_v1` 远程 MCP 回滚切流前跨租户检查及 `instance_capability_restart_v1` / `capability_drain_holders` 排空要求）。此前 2026-12-03（基线提交 13de2009；补充 Go SDK 参数演进检查与 v0.1.12 发布说明不兼容变更勘误）。此前 2026-12-02（同步环境 ID 三种 SDK 可选兼容与 `environmentIdApplied` 判定、滚动升级顺序及 `instance_operation_v2` 回滚排空要求）。此前 2026-12-01（增加环境 ID 发布命令）。此前 2026-11-19（发布前检查加入 `make test-race`，`govulncheck` 改为 `make vuln`，D-105）。此前 2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
-> 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、deploy/docker/docker-bake.hcl、scripts/build-image-binaries.sh、scripts/package-charts.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、server/internal/service/environment_id_rollout.go、server/internal/lifecycle/queue.go、server/internal/tools/apicompat/main.go、server/internal/tools/gensdk/main.go、sdk/go/resources.gen.go、sdk/go/version.go、sdk/python/pyproject.toml、sdk/typescript/package.json、deploy/helm/*/Chart.yaml
+> 最后核对：2026-12-10（补齐 Runtime 多架构镜像随发布自动构建、启动引导摘要回填与 `ogctl` 自动登记闭环，D-131）。此前 2026-12-06（D-126：补充 `gateway_v1` 远程 MCP 回滚切流前跨租户检查及 `instance_capability_restart_v1` / `capability_drain_holders` 排空要求）。此前 2026-12-03（基线提交 13de2009；补充 Go SDK 参数演进检查与 v0.1.12 发布说明不兼容变更勘误）。此前 2026-12-02（同步环境 ID 三种 SDK 可选兼容与 `environmentIdApplied` 判定、滚动升级顺序及 `instance_operation_v2` 回滚排空要求）。此前 2026-12-01（增加环境 ID 发布命令）。此前 2026-11-19（发布前检查加入 `make test-race`，`govulncheck` 改为 `make vuln`，D-105）。此前 2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
+> 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、deploy/docker/docker-bake.hcl、deploy/helm/opengent/values.yaml、deploy/compose/.env.example、scripts/build-image-binaries.sh、scripts/package-charts.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、server/cmd/ogctl/ops_runtime.go、server/internal/service/environment_id_rollout.go、server/internal/lifecycle/queue.go、server/internal/tools/apicompat/main.go、server/internal/tools/gensdk/main.go、sdk/go/resources.gen.go、sdk/go/version.go、sdk/python/pyproject.toml、sdk/typescript/package.json、deploy/helm/*/Chart.yaml
 
 ## 版本号
 
@@ -38,15 +38,16 @@ git tag sdk/go/v0.1.7 <发布提交>
 git push origin v0.1.7 sdk/go/v0.1.7
 ```
 
-`images` 工作流构建并推送两种架构的镜像（标签 `v0.1.7`），`charts` 工作流打包两个 Chart 并创建 GitHub Release `v0.1.7`。
+`images` 工作流构建并推送两种架构的平台镜像与 Runtime 镜像（标签 `v0.1.7`；配置 `OPENGENT_BASE_URL` / `OPENGENT_PLATFORM_TOKEN` 时同步调用 `ogctl platform runtime register --from-image` 幂等登记），`charts` 工作流打包两个 Chart 并创建 GitHub Release `v0.1.7`。
 
 ### 手动发布（Actions 不可用时）
 
-打标签与推送同上，然后在一台能访问镜像仓库的机器上：
+在一台能访问镜像仓库的机器上先构建推送 Runtime 镜像并回填 Helm / Compose 启动引导摘要（确保发布提交和 Chart 携带新 Runtime digest），再打标签与推送平台镜像：
 
-1. 镜像：`VERSION=v0.1.7 COMMIT=$(git rev-parse HEAD) scripts/build-image-binaries.sh amd64 arm64`，再用 `docker-container` 驱动的 buildx 构建器执行 `VERSION=v0.1.7 COMMIT=… docker buildx bake -f deploy/docker/docker-bake.hcl --push`（阿里云仓库拒绝 OCI 证明清单时加 `--provenance=false --sbom=false`）。登录凭据不写入文件。
-2. Chart：`scripts/package-charts.sh v0.1.7 .build/charts`，`gh release create v0.1.7 --title "OpenGent v0.1.7" --notes-file <发布说明>`，`gh release upload v0.1.7 .build/charts/*`。
-3. 桌面端：按 `ops-desktop-release.md` 构建与签名，上传到发布页或下载地址，再经 `POST /api/v1/desktop-releases` 在平台登记。
+1. Runtime 镜像与启动引导回填（D-131）：`make t3-fetch` 拉取当前 `t3code` 提交的双架构归档后，执行 `make runtime-image-multiarch VERSION=v0.1.7 PUSH=1 UPDATE_BOOTSTRAP=1`（需要直接向线上平台登记时追加 `REGISTER=1`，需配置 `OPENGENT_BASE_URL` 与 `OPENGENT_PLATFORM_TOKEN` / `OGCTL_TOKEN_FILE`）；确认 `deploy/helm/opengent/values.yaml` 的 `runtime.bootstrapImageRef` 与 `deploy/compose/.env.example` 已更新为新 digest 后并入发布提交并打标签。
+2. 平台镜像：`VERSION=v0.1.7 COMMIT=$(git rev-parse HEAD) scripts/build-image-binaries.sh amd64 arm64`，再用支持多架构的 buildx 构建器执行 `VERSION=v0.1.7 COMMIT=… docker buildx bake -f deploy/docker/docker-bake.hcl --push`（阿里云仓库拒绝 OCI 证明清单时加 `--provenance=false --sbom=false`）。登录凭据不写入文件。
+3. Chart：`scripts/package-charts.sh v0.1.7 .build/charts`，`gh release create v0.1.7 --title "OpenGent v0.1.7" --notes-file <发布说明>`，`gh release upload v0.1.7 .build/charts/*`。
+4. 桌面端：按 `ops-desktop-release.md` 构建与签名，上传到发布页或下载地址，再经 `POST /api/v1/desktop-releases` 在平台登记。
 
 Python 与 TypeScript SDK 发布到 PyPI / npm 只在 CI 中进行（AGENTS.md §7），Actions 不可用时这一步顺延，源码与 Go SDK 标签照常发布。
 

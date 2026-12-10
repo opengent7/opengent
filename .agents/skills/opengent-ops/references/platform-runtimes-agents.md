@@ -8,27 +8,37 @@
 
 ### 标准上线 Runbook（登记 → 校验 → 发布 → 灰度 → 全量/默认）
 
-1. **查看当前版本与灰度状态**：
+1. **查看当前版本、灰度与自动登记策略**：
    ```bash
    ./bin/ogctl platform call listRuntimes
    ./bin/ogctl platform call listRuntimeRollouts --all-pages
+   ./bin/ogctl platform call getRuntimeRegistrationSettings
    ```
-2. **登记新 Runtime 版本**（镜像引用须带不可变 `@sha256:...` digest）：
+2. **从镜像自描述自动登记新 Runtime 版本（D-131，推荐）**（镜像引用须带不可变 `@sha256:...` digest，控制面自动读取 OCI Labels 中的版本号、T3 版本、`features` 与预装 CLI 清单，并按策略自动发起验证）：
    ```bash
-   ./bin/ogctl platform describe createRuntime
-   ./bin/ogctl platform call createRuntime -d @runtime.json --dry-run
-   ./bin/ogctl platform call createRuntime -d @runtime.json
+   ./bin/ogctl platform runtime register \
+     --from-image registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:<64位十六进制> --dry-run
+   ./bin/ogctl platform runtime register \
+     --from-image registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:<64位十六进制>
    ```
-3. **触发验证并检查验证结果**：
+   - 离线或无法直连镜像仓库时，可传入镜像内的 `/opt/opengent/runtime.json` 副本：`--manifest-file ./runtime.json`；
+   - 兼容无 OCI Labels 的历史旧镜像时，再回退手工登记 `./bin/ogctl platform call createRuntime -d @runtime.json`。
+3. **可选：开启验证通过自动发布并设为默认（单租户/私有化）**：
    ```bash
-   ./bin/ogctl platform call verifyRuntime -p runtime_version=v0.1.12
-   ./bin/ogctl platform call listRuntimeVerifications -p runtime_version=v0.1.12 --all-pages
+   ./bin/ogctl platform describe updateRuntimeRegistrationSettings
+   ./bin/ogctl platform call updateRuntimeRegistrationSettings \
+     -d '{"auto_verify_on_register":true,"auto_promote":"on_verified"}' --dry-run
    ```
-4. **发布为可用版本**：
+4. **查看或手动触发验证结果**（`auto_verify_on_register=true` 且已配置验证项目时登记后已自动触发）：
    ```bash
-   ./bin/ogctl platform call publishRuntime -p runtime_version=v0.1.12
+   ./bin/ogctl platform call listRuntimeVerifications -p runtime_version=v0.1.15 --all-pages
+   ./bin/ogctl platform call verifyRuntime -p runtime_version=v0.1.15
    ```
-5. **创建灰度发布（Rollout）并逐步推进**：
+5. **发布为可用版本**（`auto_promote=manual` 时）：
+   ```bash
+   ./bin/ogctl platform call publishRuntime -p runtime_version=v0.1.15
+   ```
+6. **创建灰度发布（Rollout）并逐步推进**：
    ```bash
    ./bin/ogctl platform describe createRuntimeRollout
    ./bin/ogctl platform call createRuntimeRollout -d @rollout.json --dry-run
@@ -43,11 +53,11 @@
    ./bin/ogctl platform call promoteRuntimeRollout -p rollout=rlo_... -d '{"canary_percent":50}' --dry-run
    ./bin/ogctl platform call cancelRuntimeRollout -p rollout=rlo_... --dry-run
    ```
-6. **设为默认 / 弃用 / 紧急拉黑（高危，需 `--yes`）**：
+7. **设为默认 / 弃用 / 紧急拉黑（高危，需 `--yes`）**：
    ```bash
-   ./bin/ogctl platform call setDefaultRuntime -p runtime_version=v0.1.12 --dry-run
-   ./bin/ogctl platform call deprecateRuntime -p runtime_version=v0.1.10 --dry-run
-   ./bin/ogctl platform call blockRuntime -p runtime_version=v0.1.9 -d '{"reason":"CVE-XXXX"}' --dry-run
+   ./bin/ogctl platform call setDefaultRuntime -p runtime_version=v0.1.15 --dry-run
+   ./bin/ogctl platform call deprecateRuntime -p runtime_version=v0.1.13 --dry-run
+   ./bin/ogctl platform call blockRuntime -p runtime_version=v0.1.12 -d '{"reason":"CVE-XXXX"}' --dry-run
    ```
 
 ---

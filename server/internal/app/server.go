@@ -45,6 +45,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
@@ -106,6 +107,9 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	go built.K8sAPI.Run(ctx)
 	go built.SandboxRenewer.Run(ctx)
 	go reapplyEgressOnStartup(ctx, built.Targets, logger)
+	if built.retryRuntimeBootstrap != nil {
+		go built.retryRuntimeBootstrap(ctx)
+	}
 	srv := &http.Server{
 		Addr:              cfg.HTTP.Addr,
 		Handler:           built.Handler,
@@ -164,28 +168,29 @@ func reapplyEgressOnStartup(ctx context.Context, targets *service.TargetService,
 }
 
 type Server struct {
-	TenantDomains        *service.TenantDomainService
-	Handler              http.Handler
-	Nodes                *service.NodeService
-	InstanceTunnels      *service.InstanceTunnelService
-	CA                   *pki.CA
-	Lifecycle            *Lifecycle
-	Egress               *service.EgressService
-	Targets              *service.TargetService
-	K8sAPI               *service.K8sAPIRunner
-	SandboxRenewer       *service.SandboxRenewer
-	SandboxSessions      *service.SandboxSessionService
-	Bus                  *pubsub.Postgres
-	DB                   *store.Store
-	Reclaim              *service.ReclaimService
-	BreakGlass           *service.BreakGlassService
-	TenantDeletion       *service.TenantDeletionService
-	SnapshotSchedule     *service.SnapshotScheduleService
-	ModelSync            *service.ModelGatewayService
-	ModelProviders       *service.ModelProviderService
-	RuntimeRollouts      *service.RuntimeRolloutService
-	RuntimeVerifications *service.RuntimeVerificationService
-	Registry             *service.RegistryService
+	TenantDomains         *service.TenantDomainService
+	Handler               http.Handler
+	Nodes                 *service.NodeService
+	InstanceTunnels       *service.InstanceTunnelService
+	CA                    *pki.CA
+	Lifecycle             *Lifecycle
+	Egress                *service.EgressService
+	Targets               *service.TargetService
+	K8sAPI                *service.K8sAPIRunner
+	SandboxRenewer        *service.SandboxRenewer
+	SandboxSessions       *service.SandboxSessionService
+	Bus                   *pubsub.Postgres
+	DB                    *store.Store
+	Reclaim               *service.ReclaimService
+	BreakGlass            *service.BreakGlassService
+	TenantDeletion        *service.TenantDeletionService
+	SnapshotSchedule      *service.SnapshotScheduleService
+	ModelSync             *service.ModelGatewayService
+	ModelProviders        *service.ModelProviderService
+	RuntimeRollouts       *service.RuntimeRolloutService
+	RuntimeVerifications  *service.RuntimeVerificationService
+	Registry              *service.RegistryService
+	retryRuntimeBootstrap func(context.Context)
 }
 
 const eventPruneInterval = 10 * time.Minute
@@ -601,7 +606,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	runtimeVerifications.SetRuntimePublishedHook(onRuntimePublished)
 	catalog.SetRuntimeAutoVerifier(runtimeVerifications.StartIfConfigured)
 	lc.Controller.SetRuntimeVerificationSweeper(runtimeVerifications)
-	if err := bootstrapRuntime(ctx, cfg.Runtime, catalog, logger.With("component", "runtime-bootstrap")); err != nil {
+	retryBootstrap, err := bootstrapRuntime(ctx, cfg.Runtime, catalog, logger.With("component", "runtime-bootstrap"))
+	if err != nil {
 		return nil, err
 	}
 	sso := service.NewSSOService(db, rec, box, authSvc,
@@ -773,7 +779,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions}, nil
+	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap}, nil
 }
 
 func buildModelGateway(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, *gateway.ConnectionTestClient, error) {
@@ -1060,23 +1066,55 @@ func (rs usageRollers) RollupUsage(ctx context.Context, now time.Time) error {
 	return errors.Join(errs...)
 }
 
-func bootstrapRuntime(ctx context.Context, cfg config.RuntimeConfig, catalog *service.CatalogService, logger *slog.Logger) error {
-	if strings.TrimSpace(cfg.BootstrapImageRef) == "" {
-		return nil
+var bootstrapRuntimeRetryDelays = []time.Duration{
+	15 * time.Second,
+	30 * time.Second,
+	time.Minute,
+	2 * time.Minute,
+	5 * time.Minute,
+	10 * time.Minute,
+}
+
+func isPermanentBootstrapError(err error) bool {
+	if err == nil {
+		return false
 	}
-	bootCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	res, err := catalog.BootstrapRuntime(bootCtx, service.BootstrapRuntimeInput{
+	switch errs.From(err).Code {
+	case errs.CodeInvalidArgument, errs.CodeAddressNotAllowed, errs.CodeConflict:
+		return true
+	default:
+		return false
+	}
+}
+
+func bootstrapRuntime(ctx context.Context, cfg config.RuntimeConfig, catalog *service.CatalogService, logger *slog.Logger) (func(context.Context), error) {
+	if strings.TrimSpace(cfg.BootstrapImageRef) == "" {
+		return nil, nil
+	}
+	input := service.BootstrapRuntimeInput{
 		Image:        cfg.BootstrapImageRef,
 		ManifestFile: cfg.BootstrapManifestFile,
-	})
+	}
+	bootCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	res, err := catalog.BootstrapRuntime(bootCtx, input)
+	cancel()
 	if err != nil {
 		// 显式指定本地清单文件时属于部署期配置错误，启动即阻断；远端镜像仓库不可达时仅告警，避免阻断已有实例控制面启动。
 		if strings.TrimSpace(cfg.BootstrapManifestFile) != "" {
-			return fmt.Errorf("bootstrap runtime %s: %w", cfg.BootstrapImageRef, err)
+			return nil, fmt.Errorf("bootstrap runtime %s: %w", cfg.BootstrapImageRef, err)
 		}
-		logger.ErrorContext(ctx, "bootstrap runtime registration failed; continuing startup", "image", cfg.BootstrapImageRef, "error", err)
-		return nil
+		if isPermanentBootstrapError(err) {
+			logger.ErrorContext(ctx, "bootstrap runtime registration failed permanently; continuing startup without retry", "image", cfg.BootstrapImageRef, "error", err)
+			return nil, nil
+		}
+		logger.WarnContext(ctx, "bootstrap runtime registration failed on startup; scheduling background retries", "image", cfg.BootstrapImageRef, "error", err)
+		return func(runCtx context.Context) {
+			retryBootstrapRuntime(runCtx, bootstrapRuntimeRetryDelays, cfg.BootstrapImageRef, func(attemptCtx context.Context) (service.RegisterRuntimeResult, error) {
+				callCtx, callCancel := context.WithTimeout(attemptCtx, 30*time.Second)
+				defer callCancel()
+				return catalog.BootstrapRuntime(callCtx, input)
+			}, logger)
+		}, nil
 	}
 	logger.InfoContext(ctx, "bootstrapped runtime version",
 		"runtime_version_id", res.Runtime.ID,
@@ -1084,7 +1122,45 @@ func bootstrapRuntime(ctx context.Context, cfg config.RuntimeConfig, catalog *se
 		"created", res.Created,
 		"verification_id", res.VerificationID,
 	)
-	return nil
+	return nil, nil
+}
+
+func retryBootstrapRuntime(
+	ctx context.Context,
+	delays []time.Duration,
+	imageRef string,
+	attempt func(context.Context) (service.RegisterRuntimeResult, error),
+	logger *slog.Logger,
+) {
+	for i, delay := range delays {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		res, err := attempt(ctx)
+		if err == nil {
+			logger.InfoContext(ctx, "bootstrapped runtime version after retry",
+				"attempt", i+1,
+				"runtime_version_id", res.Runtime.ID,
+				"version", res.Runtime.Version,
+				"created", res.Created,
+				"verification_id", res.VerificationID,
+			)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if isPermanentBootstrapError(err) {
+			logger.ErrorContext(ctx, "bootstrap runtime retry failed permanently; stopping retries", "attempt", i+1, "image", imageRef, "error", err)
+			return
+		}
+		logger.WarnContext(ctx, "bootstrap runtime retry failed", "attempt", i+1, "image", imageRef, "error", err)
+	}
+	logger.ErrorContext(ctx, "bootstrap runtime registration exhausted retries", "image", imageRef)
 }
 
 func buildRegistry(cfg *config.Server, db *store.Store, box *secret.Box, rec *audit.Recorder, clk clock.Clock,

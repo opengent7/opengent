@@ -194,7 +194,20 @@ with open(` + strconvQuote(invokedMarker) + `, "a", encoding="utf-8") as fp:
     fp.write("1\n")
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "buildx" and len(sys.argv) > 2 and sys.argv[2] == "inspect":
-    print("Driver: docker-container")
+    print("Driver: " + os.environ.get("MOCK_BUILDX_DRIVER", "docker-container"))
+    sys.exit(0)
+if cmd == "info":
+    print(os.environ.get("MOCK_DOCKER_DRIVER_STATUS", ""))
+    sys.exit(0)
+if cmd == "buildx" and len(sys.argv) > 2 and sys.argv[2] == "build":
+    meta_file = ""
+    for idx, arg in enumerate(sys.argv):
+        if arg == "--metadata-file" and idx + 1 < len(sys.argv):
+            meta_file = sys.argv[idx + 1]
+    digest = os.environ.get("MOCK_PUSH_DIGEST", "")
+    if meta_file and digest:
+        with open(meta_file, "w", encoding="utf-8") as mf:
+            mf.write(f'{{"containerimage.digest": "{digest}"}}\n')
     sys.exit(0)
 if cmd == "pull" or cmd == "build" or cmd == "push":
     sys.exit(0)
@@ -599,6 +612,120 @@ sys.exit(1)
 		dirtyPushCmd.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev)
 		if out, err := dirtyPushCmd.CombinedOutput(); err == nil {
 			t.Fatalf("expected dirty runtime version with --push to be rejected, got: %s", out)
+		}
+	})
+
+	t.Run("runtime-post-push-automation", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.addRuntimeBuildStubs(t)
+		fx.linkT3Repo(t, sharedT3Repo)
+
+		releaseFetch := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
+		releaseFetch.Dir = fx.dir
+		releaseFetch.Env = append(append([]string{}, fx.baseEnv...),
+			"T3_REV="+shortRev,
+			"MOCK_COMMIT_LABEL="+fullSHA,
+			"MOCK_ARCHIVE_VER=1.2.3",
+		)
+		if out, err := releaseFetch.CombinedOutput(); err != nil {
+			t.Fatalf("fetch release archive failed: %v (%s)", err, out)
+		}
+
+		// docker 驱动缺少 containerd snapshotter 应拒绝；启用 containerd snapshotter 应放行。
+		noSnap := exec.Command("bash", "scripts/build-runtime-multiarch.sh", "--image", "registry.example.com/opengent/runtime:v0.1.15", "--runtime-version", "v0.1.15", "--dry-run")
+		noSnap.Dir = fx.dir
+		noSnap.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev, "MOCK_BUILDX_DRIVER=docker")
+		if out, err := noSnap.CombinedOutput(); err == nil {
+			t.Fatalf("expected docker driver without containerd snapshotter to fail, got: %s", out)
+		}
+
+		withSnap := exec.Command("bash", "scripts/build-runtime-multiarch.sh", "--image", "registry.example.com/opengent/runtime:v0.1.15", "--runtime-version", "v0.1.15", "--dry-run")
+		withSnap.Dir = fx.dir
+		withSnap.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev, "MOCK_BUILDX_DRIVER=docker", "MOCK_DOCKER_DRIVER_STATUS=[[driver-type io.containerd.snapshotter.v1]]")
+		if out, err := withSnap.CombinedOutput(); err != nil {
+			t.Fatalf("expected docker driver with containerd snapshotter to succeed: %v (%s)", err, out)
+		}
+
+		// --update-bootstrap 与 --register 均要求 --push。
+		for _, flag := range []string{"--update-bootstrap", "--register"} {
+			bad := exec.Command("bash", "scripts/build-runtime-multiarch.sh", "--image", "registry.example.com/opengent/runtime:v0.1.15", "--runtime-version", "v0.1.15", flag, "--dry-run")
+			bad.Dir = fx.dir
+			bad.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev)
+			if out, err := bad.CombinedOutput(); err == nil {
+				t.Fatalf("expected %s without --push to fail, got: %s", flag, out)
+			}
+		}
+
+		// 准备 Helm values.yaml、Compose .env.example 与 mock ogctl。
+		helmDir := filepath.Join(fx.dir, "deploy", "helm", "opengent")
+		composeDir := filepath.Join(fx.dir, "deploy", "compose")
+		for _, d := range []string{helmDir, composeDir} {
+			if err := os.MkdirAll(d, 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+		helmFile := filepath.Join(helmDir, "values.yaml")
+		composeFile := filepath.Join(composeDir, ".env.example")
+		if err := os.WriteFile(helmFile, []byte("runtime:\n  bootstrapImageRef: \"\"\n  bootstrapManifestFile: \"\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(composeFile, []byte("# OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF=old\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ogctlLog := filepath.Join(fx.dir, "ogctl-args.txt")
+		mockOgctl := filepath.Join(fx.dir, "bin", "ogctl")
+		ogctlScript := "#!/usr/bin/env python3\nimport sys\nwith open(" + strconvQuote(ogctlLog) + ", 'w', encoding='utf-8') as f:\n    f.write(' '.join(sys.argv[1:]))\nprint('{\"created\":true}')\n"
+		if err := os.WriteFile(mockOgctl, []byte(ogctlScript), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(mockOgctl, 0o700); err != nil { //nolint:gosec // 测试 mock 可执行脚本仅当前用户可读写执行
+			t.Fatal(err)
+		}
+		tokenFile := filepath.Join(fx.dir, "platform.token")
+		if err := os.WriteFile(tokenFile, []byte("ogt_test\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		const digest = "sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+		const wantRef = "registry.example.com/opengent/runtime@" + digest
+
+		pushCmd := exec.Command("bash", "scripts/build-runtime-multiarch.sh",
+			"--image", "registry.example.com/opengent/runtime:v0.1.15",
+			"--runtime-version", "v0.1.15",
+			"--push", "--update-bootstrap", "--register", "--no-auto-verify", "--token-file", tokenFile)
+		pushCmd.Dir = fx.dir
+		pushCmd.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev, "MOCK_PUSH_DIGEST="+digest)
+		var stdout, stderr strings.Builder
+		pushCmd.Stdout = &stdout
+		pushCmd.Stderr = &stderr
+		if err := pushCmd.Run(); err != nil {
+			t.Fatalf("push+update-bootstrap+register failed: %v (stdout=%q stderr=%q)", err, stdout.String(), stderr.String())
+		}
+		if got := strings.TrimSpace(stdout.String()); got != wantRef {
+			t.Fatalf("stdout = %q, want %q (stderr=%q)", got, wantRef, stderr.String())
+		}
+		helmRaw, err := os.ReadFile(helmFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(helmRaw), `bootstrapImageRef: "`+wantRef+`"`) {
+			t.Fatalf("values.yaml not updated: %s", helmRaw)
+		}
+		composeRaw, err := os.ReadFile(composeFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(composeRaw), "# OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF="+wantRef) {
+			t.Fatalf(".env.example not updated: %s", composeRaw)
+		}
+		ogctlArgs, err := os.ReadFile(ogctlLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantArgs := "platform runtime register --from-image " + wantRef + " --no-auto-verify --token-file " + tokenFile
+		if got := strings.TrimSpace(string(ogctlArgs)); got != wantArgs {
+			t.Fatalf("ogctl args = %q, want %q", got, wantArgs)
 		}
 	})
 

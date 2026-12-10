@@ -194,12 +194,19 @@ runtime-image-push: runtime-image ## 构建 Runtime 镜像并推送到本地仓�
 	docker push -q $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) >/dev/null
 	@docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) | grep '^$(RUNTIME_REGISTRY)/'
 
-# 需 docker-container buildx builder（RUNTIME_BUILDER）与双架构归档（make t3-fetch）；DRY_RUN=1 仅打印命令。
+# 需开启 containerd 镜像存储（如 OrbStack）或 docker-container buildx builder（RUNTIME_BUILDER）与双架构归档（make t3-fetch）；DRY_RUN=1 仅打印命令。
 comma := ,
 RUNTIME_PLATFORMS ?= linux/amd64,linux/arm64
 RUNTIME_PUBLISH_IMAGE ?= registry.cn-hangzhou.aliyuncs.com/opengent/runtime:$(VERSION)
 RUNTIME_BUILDER ?=
-runtime-image-multiarch: ## buildx 构建 linux/amd64 + linux/arm64 Runtime 镜像；PUSH=1 推送多架构 index 到 RUNTIME_PUBLISH_IMAGE（默认阿里云仓库）并输出 digest 引用
+UPDATE_BOOTSTRAP ?=
+REGISTER ?=
+NO_AUTO_VERIFY ?=
+OGCTL_TOKEN_FILE ?=
+runtime-image-multiarch: ## buildx 构建 linux/amd64 + linux/arm64 Runtime 镜像；PUSH=1 推送到阿里云并输出 digest；UPDATE_BOOTSTRAP=1 同步回填 Helm/Compose 引导摘要；REGISTER=1 推送后经 ogctl 自动登记
 	$(call runtime_binaries,$(subst linux/,,$(subst $(comma), ,$(RUNTIME_PLATFORMS))))
 	RUNTIME_BUILD_ARGS='$(RUNTIME_BUILD_ARGS)' ./scripts/build-runtime-multiarch.sh --image $(RUNTIME_PUBLISH_IMAGE) --runtime-version $(VERSION) --platforms $(RUNTIME_PLATFORMS) \
-		$(if $(RUNTIME_BUILDER),--builder $(RUNTIME_BUILDER)) $(if $(filter 1,$(PUSH)),--push) $(if $(filter 1,$(DRY_RUN)),--dry-run)
+		$(if $(RUNTIME_BUILDER),--builder $(RUNTIME_BUILDER)) $(if $(filter 1,$(PUSH)),--push) \
+		$(if $(filter 1,$(UPDATE_BOOTSTRAP)),--update-bootstrap) $(if $(filter 1,$(REGISTER)),--register) \
+		$(if $(filter 1,$(NO_AUTO_VERIFY)),--no-auto-verify) $(if $(OGCTL_TOKEN_FILE),--token-file $(OGCTL_TOKEN_FILE)) \
+		$(if $(filter 1,$(DRY_RUN)),--dry-run)

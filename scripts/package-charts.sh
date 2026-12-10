@@ -26,6 +26,15 @@ for chart in opengent opengent-operator; do
     if helm template t "$root/deploy/helm/$chart" --set "$relay_peer" >/dev/null 2>&1; then
       echo "gateway.relay.peers without spkiSha256 must fail" >&2; exit 1
     fi
+    # Runtime 启动引导配置校验（D-131）：必须使用固定 digest，且 manifest 文件依赖 bootstrapImageRef。
+    helm lint "$root/deploy/helm/$chart" --namespace opengent-system \
+      --set runtime.bootstrapImageRef= >/dev/null
+    if helm template t "$root/deploy/helm/$chart" --set runtime.bootstrapImageRef=registry.example.com/opengent/runtime:v0.1.15 >/dev/null 2>&1; then
+      echo "tag-only runtime.bootstrapImageRef must fail" >&2; exit 1
+    fi
+    if helm template t "$root/deploy/helm/$chart" --set runtime.bootstrapImageRef= --set runtime.bootstrapManifestFile=/etc/opengent/runtime.json >/dev/null 2>&1; then
+      echo "runtime.bootstrapManifestFile without runtime.bootstrapImageRef must fail" >&2; exit 1
+    fi
   fi
   helm package "$root/deploy/helm/$chart" --version "$chart_version" --app-version "$version" -d "$out" >/dev/null
 done

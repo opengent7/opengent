@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # 用 buildx 构建多架构 Runtime 镜像（make runtime-image-multiarch 调用；双架构二进制由 make 交叉编译到 runtime/.build/linux-<arch>/）。
 #
-#   scripts/build-runtime-multiarch.sh --image REPO:TAG [--runtime-version VER] [--platforms linux/amd64,linux/arm64] [--builder NAME] [--push] [--dry-run]
+#   scripts/build-runtime-multiarch.sh --image REPO:TAG [--runtime-version VER] [--platforms linux/amd64,linux/arm64] [--builder NAME] [--push] [--update-bootstrap] [--register] [--no-auto-verify] [--token-file FILE] [--dry-run]
 #
 # 默认只构建验证；--push 推送多架构 index 并输出 REPO@sha256:<digest>；--dry-run 仅校验并打印命令。
+# --update-bootstrap（需 --push）同步回填 Helm values.yaml 与 Compose .env.example 中的启动引导摘要；
+# --register（需 --push）在推送后立即调用 ogctl platform runtime register --from-image 幂等登记到平台。
 # 额外构建参数取自 RUNTIME_BUILD_ARGS。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/t3-version.sh
 . scripts/t3-version.sh
 
-IMAGE="" RUNTIME_VERSION="${RUNTIME_VERSION:-}" PLATFORMS="linux/amd64,linux/arm64" BUILDER="${BUILDX_BUILDER:-}" PUSH=0 DRY_RUN=0
+IMAGE="" RUNTIME_VERSION="${RUNTIME_VERSION:-}" PLATFORMS="linux/amd64,linux/arm64" BUILDER="${BUILDX_BUILDER:-}" PUSH=0 DRY_RUN=0 UPDATE_BOOTSTRAP=0 REGISTER=0 NO_AUTO_VERIFY=0 TOKEN_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) IMAGE=$2; shift 2 ;;
@@ -18,14 +20,54 @@ while [ $# -gt 0 ]; do
     --platforms) PLATFORMS=$2; shift 2 ;;
     --builder) BUILDER=$2; shift 2 ;;
     --push) PUSH=1; shift ;;
+    --update-bootstrap) UPDATE_BOOTSTRAP=1; shift ;;
+    --register) REGISTER=1; shift ;;
+    --no-auto-verify) NO_AUTO_VERIFY=1; shift ;;
+    --token-file) TOKEN_FILE=$2; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
-    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 [ -n "$IMAGE" ] || { echo "--image is required" >&2; exit 2; }
 case "$IMAGE" in *@*) echo "--image must be REPO:TAG (the digest is printed after the push)" >&2; exit 2 ;; esac
 case "${IMAGE##*/}" in *:*) ;; *) echo "--image must include a tag (REPO:TAG)" >&2; exit 2 ;; esac
+if [ "$UPDATE_BOOTSTRAP" = 1 ] && [ "$PUSH" != 1 ]; then
+  echo "--update-bootstrap requires --push" >&2; exit 2
+fi
+if [ "$REGISTER" = 1 ] && [ "$PUSH" != 1 ]; then
+  echo "--register requires --push" >&2; exit 2
+fi
+if { [ "$NO_AUTO_VERIFY" = 1 ] || [ -n "$TOKEN_FILE" ]; } && [ "$REGISTER" != 1 ]; then
+  echo "--no-auto-verify and --token-file require --register" >&2; exit 2
+fi
+
+ogctl_bin=""
+if [ "$REGISTER" = 1 ]; then
+  if [ -n "${OGCTL_BIN:-}" ]; then
+    ogctl_bin=$OGCTL_BIN
+  elif [ -x ./bin/ogctl ]; then
+    ogctl_bin=./bin/ogctl
+  elif command -v ogctl >/dev/null 2>&1; then
+    ogctl_bin=$(command -v ogctl)
+  fi
+  if [ "$DRY_RUN" != 1 ]; then
+    if [ -z "$ogctl_bin" ] || [ ! -x "$ogctl_bin" ]; then
+      echo "--register requires an executable ogctl binary (run make ogctl or set OGCTL_BIN)" >&2; exit 1
+    fi
+    if [ -z "$TOKEN_FILE" ] && [ -z "${OPENGENT_PLATFORM_TOKEN:-}" ]; then
+      echo "--register requires OPENGENT_PLATFORM_TOKEN or --token-file" >&2; exit 1
+    fi
+  fi
+fi
+
+bootstrap_helm="deploy/helm/opengent/values.yaml"
+bootstrap_compose="deploy/compose/.env.example"
+if [ "$UPDATE_BOOTSTRAP" = 1 ] && [ "$DRY_RUN" != 1 ]; then
+  for f in "$bootstrap_helm" "$bootstrap_compose"; do
+    [ -f "$f" ] || { echo "--update-bootstrap missing target file $f" >&2; exit 1; }
+  done
+fi
 
 # 校验双架构二进制与当前 t3code 归档，防止 Dockerfile 退回无平台改动的上游 npm 包或选错提交。
 rev=${T3_REV:-$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')}
@@ -198,17 +240,24 @@ for staged_cli in "$context_dir/.build/t3-archive"/t3-*-linux-*.tar.gz; do
 done
 shopt -u nullglob
 
-# docker 驱动无法构建多架构 index，需 docker-container 驱动的 builder。
+# docker 驱动在开启 containerd 镜像存储（io.containerd.snapshotter.v1，如 OrbStack）时支持多架构 index；
+# 否则需 docker-container 驱动的 builder。
 builder_args=()
 [ -z "$BUILDER" ] || builder_args=(--builder "$BUILDER")
 driver=$(docker buildx inspect ${builder_args[@]+"${builder_args[@]}"} 2>/dev/null | awk '$1 == "Driver:" { print $2; exit }')
 if [ "$driver" = docker ]; then
-  cat >&2 <<'EOF'
-the selected buildx builder uses the "docker" driver, which cannot build a multi-platform index. Create one, e.g.:
+  snapshotter=$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)
+  case "$snapshotter" in
+    *io.containerd.snapshotter.v1*) ;;
+    *)
+      cat >&2 <<'EOF'
+the selected buildx builder uses the "docker" driver without the containerd image store, which cannot build a multi-platform index. Create one, e.g.:
   docker buildx create --name og-multiarch --driver docker-container [--driver-opt env.https_proxy=http://proxy.orb.internal:8305]
 and pass RUNTIME_BUILDER=og-multiarch (remove it afterwards with docker buildx rm og-multiarch).
 EOF
-  exit 1
+      exit 1
+      ;;
+  esac
 fi
 
 t3_manifest_version=$(cat "$work/t3-version")
@@ -244,13 +293,62 @@ cmd+=("$context_dir")
 if [ "$DRY_RUN" = 1 ]; then
   echo "builder driver: ${driver:-unknown}; t3code: $rev"
   printf '%q ' "${cmd[@]}"; echo
+  if [ "$UPDATE_BOOTSTRAP" = 1 ]; then
+    echo "post-push: update bootstrap image ref in $bootstrap_helm and $bootstrap_compose"
+  fi
+  if [ "$REGISTER" = 1 ]; then
+    reg_preview=("${ogctl_bin:-./bin/ogctl}" platform runtime register --from-image "${IMAGE%:*}@sha256:<digest>")
+    [ "$NO_AUTO_VERIFY" != 1 ] || reg_preview+=(--no-auto-verify)
+    [ -z "$TOKEN_FILE" ] || reg_preview+=(--token-file "$TOKEN_FILE")
+    printf 'post-push: '; printf '%q ' "${reg_preview[@]}"; echo
+  fi
   exit 0
 fi
 "${cmd[@]}"
 if [ "$PUSH" = 1 ]; then
   digest=$(sed -n 's/.*"containerimage.digest": *"\(sha256:[0-9a-f]*\)".*/\1/p' "$work/metadata.json" | head -n 1)
   [ -n "$digest" ] || { echo "push finished but the index digest is missing from the build metadata" >&2; exit 1; }
-  echo "${IMAGE%:*}@$digest"
+  pushed_ref="${IMAGE%:*}@$digest"
+  if [ "$UPDATE_BOOTSTRAP" = 1 ]; then
+    python3 - "$pushed_ref" "$bootstrap_helm" "$bootstrap_compose" <<'PY'
+import os, re, sys
+
+ref, helm_path, compose_path = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def replace_exact(path, pattern, repl, desc):
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    dst, count = re.subn(pattern, repl, src, count=0, flags=re.MULTILINE)
+    if count != 1:
+        sys.stderr.write(f"expected exactly 1 {desc} entry in {path}, found {count}\n")
+        sys.exit(1)
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(dst)
+    os.replace(tmp, path)
+
+replace_exact(
+    helm_path,
+    r'^(  bootstrapImageRef:\s*)"[^"]*"$',
+    lambda m: f'{m.group(1)}"{ref}"',
+    "runtime.bootstrapImageRef",
+)
+replace_exact(
+    compose_path,
+    r'^((?:#\s*)?OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF=).*$',
+    lambda m: f'{m.group(1)}{ref}',
+    "OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF",
+)
+PY
+    echo "updated bootstrap image ref in $bootstrap_helm and $bootstrap_compose" >&2
+  fi
+  if [ "$REGISTER" = 1 ]; then
+    reg_cmd=("$ogctl_bin" platform runtime register --from-image "$pushed_ref")
+    [ "$NO_AUTO_VERIFY" != 1 ] || reg_cmd+=(--no-auto-verify)
+    [ -z "$TOKEN_FILE" ] || reg_cmd+=(--token-file "$TOKEN_FILE")
+    "${reg_cmd[@]}" >&2
+  fi
+  echo "$pushed_ref"
 else
   echo "built $PLATFORMS without pushing (add PUSH=1 to publish the index)"
 fi
