@@ -238,13 +238,18 @@ func (m *savedProbeMock) ModelCredentialAtVersion(_ context.Context, _, _, _ str
 	return modelgateway.Credential{Value: m.credValue}, nil
 }
 
-func TestSavedCredentialDestinationBinding(t *testing.T) {
-	outboundHits := 0
-	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+func TestSavedCredentialProbeGuardsAndOverride(t *testing.T) {
+	var outboundHits int
+	editedUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		outboundHits++
-		w.WriteHeader(http.StatusOK)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = w.Write([]byte(`{"data":[{"id":"gpt-5-mini"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"ok","choices":[{"message":{"content":"ok"}}]}`))
 	}))
-	defer attacker.Close()
+	defer editedUpstream.Close()
 
 	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
 	if err != nil {
@@ -257,7 +262,7 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 	cpLeaf, _ := x509.ParseCertificate(cpCert.Certificate[0])
 
 	mock := &savedProbeMock{
-		credValue: "sk-SAVED-SECRET-NEVER-LEAK",
+		credValue: "sk-SAVED-SECRET-REUSED-FOR-EDITED-URL",
 		probe: ModelConnectionProbe{
 			PluginKey:   "opengent",
 			Active:      true,
@@ -270,7 +275,7 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		ModelGateway: &ModelGateway{
 			Routes:             mock,
 			Connections:        mock,
-			ProbeClient:        attacker.Client(),
+			ProbeClient:        editedUpstream.Client(),
 			AllowLoopbackProbe: true,
 		},
 	}
@@ -283,40 +288,47 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		return rec
 	}
 
+	// D-136: editing Base URL / models_url on an active saved provider can probe the new URL using saved credentials.
 	r1 := post(FetchModelsPath, FetchModelsRequest{
 		TenantID:   "tnt_1",
 		ProviderID: "mgw_saved",
-		ModelsURL:  attacker.URL + "/v1/models",
+		ModelsURL:  editedUpstream.URL + "/v1/models",
 	})
 	if r1.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", r1.Code, r1.Body.String())
 	}
 	var fRes ModelDiscoveryResult
 	_ = json.Unmarshal(r1.Body.Bytes(), &fRes)
-	if fRes.ErrorClass != "bad_request" {
-		t.Fatalf("expected bad_request error_class, got %+v", fRes)
+	if fRes.ErrorClass != "" || len(fRes.Models) != 1 || fRes.Models[0].ID != "gpt-5-mini" {
+		t.Fatalf("expected saved credential fetch against edited models_url to succeed, got %+v", fRes)
 	}
 
 	r2 := post(DetectProtocolsPath, ProtocolDetectRequest{
 		TenantID:    "tnt_1",
 		ProviderID:  "mgw_saved",
-		ChatBaseURL: attacker.URL + "/v1",
+		ChatBaseURL: editedUpstream.URL + "/v1",
+		Model:       "gpt-5-mini",
 	})
 	if r2.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", r2.Code, r2.Body.String())
 	}
 	var dRes ProtocolDetectResult
 	_ = json.Unmarshal(r2.Body.Bytes(), &dRes)
+	var chatOK bool
 	for _, it := range dRes.Results {
-		if it.OK || it.ErrorClass != "bad_request" {
-			t.Fatalf("expected all bad_request on foreign override, got %+v", dRes.Results)
+		if it.Protocol == "chat" && it.OK {
+			chatOK = true
 		}
+	}
+	if !chatOK {
+		t.Fatalf("expected chat protocol probe on edited URL with saved credential to succeed, got %+v", dRes.Results)
 	}
 
 	if r3 := post(FetchModelsPath, FetchModelsRequest{TenantID: "tnt_other", ProviderID: "mgw_saved"}); r3.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for cross-tenant provider_id, got %d", r3.Code)
 	}
 
+	prevCredLoads, prevHits := mock.credLoads, outboundHits
 	mock.probe.FetchModelsDisabled = true
 	r4 := post(FetchModelsPath, FetchModelsRequest{TenantID: "tnt_1", ProviderID: "mgw_saved"})
 	var fDisabled ModelDiscoveryResult
@@ -337,24 +349,25 @@ func TestSavedCredentialDestinationBinding(t *testing.T) {
 		t.Fatalf("saved ConnectionTestPath with fetch_models=false must return unsupported without catalog GET, got %+v", tDisabled)
 	}
 
-	if mock.credLoads != 0 || outboundHits != 0 {
-		t.Fatalf("SECURITY VIOLATION: credLoads=%d outboundHits=%d, want 0/0", mock.credLoads, outboundHits)
+	if mock.credLoads != prevCredLoads || outboundHits != prevHits {
+		t.Fatalf("disabled/unsupported probes must not load cred or hit upstream: credLoads=%d->%d hits=%d->%d", prevCredLoads, mock.credLoads, prevHits, outboundHits)
 	}
 
+	strictHits := outboundHits
 	strictProxy := &CredentialProxy{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ModelGateway: &ModelGateway{
 			Routes:      probeTestRouteResolver{},
-			ProbeClient: attacker.Client(),
+			ProbeClient: editedUpstream.Client(),
 		},
 	}
-	raw, _ := json.Marshal(FetchModelsRequest{TenantID: "tnt_1", BaseURL: attacker.URL + "/v1", APIKey: "sk-temp"}) //nolint:gosec // synthetic test fixture key
+	raw, _ := json.Marshal(FetchModelsRequest{TenantID: "tnt_1", BaseURL: editedUpstream.URL + "/v1", APIKey: "sk-temp"}) //nolint:gosec // synthetic test fixture key
 	req := httptest.NewRequest(http.MethodPost, FetchModelsPath, bytes.NewReader(raw))
 	req.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{cpLeaf}}}
 	rec := httptest.NewRecorder()
 	strictProxy.ServeHTTP(rec, req)
-	if outboundHits != 0 {
-		t.Fatalf("ProbeClient without AllowLoopbackProbe dialed loopback: hits=%d", outboundHits)
+	if outboundHits != strictHits {
+		t.Fatalf("ProbeClient without AllowLoopbackProbe dialed loopback: hits=%d->%d", strictHits, outboundHits)
 	}
 
 	rebindLookup := func(_ context.Context, host string) ([]netip.Addr, error) {

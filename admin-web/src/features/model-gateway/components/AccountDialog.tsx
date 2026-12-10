@@ -180,7 +180,11 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
         })
         .then((updated) => ({ account: updated, count: 1 }));
     },
-    invalidate: [modelGatewayKeys.accounts(tenant, providerId)],
+    invalidate: [
+      modelGatewayKeys.accounts(tenant, providerId),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
     success: (result) =>
       mode === "edit"
         ? t("modelGateway:accounts.updated")

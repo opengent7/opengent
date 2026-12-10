@@ -67,6 +67,8 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
     invalidate: [
       modelGatewayKeys.models(tenant, provider.id),
       modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
       modelGatewayKeys.globalHealth(tenant),
     ],
     success: (_res, vars) =>

@@ -99,6 +99,11 @@ func TestModelGatewayProvidersAndAccounts(t *testing.T) {
 	if r.str("management_key_last4") != "" || r.str("management_base_url") != "" || r.str("inference_key_last4") != "1111" {
 		t.Fatalf("remove management: %v", r.body)
 	}
+	r = c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{"inference_base_url": "https://cpa-new.example.com/v1"}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.str("inference_base_url") != "https://cpa-new.example.com/v1" || r.str("inference_key_last4") != "1111" {
+		t.Fatalf("update external inference_base_url without rotating key: %v", r.body)
+	}
 
 	acct := map[string]any{"account_label": "研发主 Key", "auth_kind": "api_key", "api_key": upstreamKey}
 	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+nativeID+"/accounts", acct, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
@@ -196,12 +201,17 @@ func TestModelGatewayProvidersAndAccounts(t *testing.T) {
 			t.Fatalf("logs contain %s", k)
 		}
 	}
-	for action, id := range map[string]string{
-		"createModelGatewayProvider": extID, "updateModelGatewayProvider": extID, "createModelGatewayAccount": acctID,
-		"updateModelGatewayAccount": acctID,
+	for action, want := range map[string]struct {
+		id    string
+		count int
+	}{
+		"createModelGatewayProvider": {extID, 1},
+		"updateModelGatewayProvider": {extID, 2},
+		"createModelGatewayAccount":  {acctID, 1},
+		"updateModelGatewayAccount":  {acctID, 4},
 	} {
-		if want := map[bool]int{true: 4, false: 1}[action == "updateModelGatewayAccount"]; auditCount(t, action, id, "success") != want {
-			t.Fatalf("%s must be audited", action)
+		if got := auditCount(t, action, want.id, "success"); got != want.count {
+			t.Fatalf("%s must be audited %d times, got %d", action, want.count, got)
 		}
 	}
 
@@ -283,7 +293,21 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	if ms := r.body["members"].([]any); len(ms) != 2 || ms[0].(map[string]any)["provider_id"] != pA || ms[0].(map[string]any)["plugin_key"] != "opengent" {
 		t.Fatalf("revision 1 must keep its snapshot: %v", r.body)
 	}
-	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pA, map[string]any{"upstream_base_url": "https://other.example.com"}, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
+	// Magpie-aligned Base URL editing (D-136): updating Base URL on a provider referenced by a published
+	// route group succeeds directly and preserves saved accounts/credentials.
+	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+pA+"/accounts", map[string]any{
+		"account_label": "primary-key", "auth_kind": "api_key", "api_key": "sk-ant-PRIMARY-KEEP-1234",
+	}, bearer(w.adminA), h), http.StatusCreated, "")
+	rURLUpdate := c.do(http.MethodPatch, "/model-gateway/providers/"+pA, map[string]any{"upstream_base_url": "https://other.example.com"}, bearer(w.adminA), h)
+	expect(t, rURLUpdate, http.StatusOK, "")
+	if rURLUpdate.str("upstream_base_url") != "https://other.example.com" {
+		t.Fatalf("updated upstream_base_url = %q, want https://other.example.com", rURLUpdate.str("upstream_base_url"))
+	}
+	acctsAfterURLUpdate := c.do(http.MethodGet, "/model-gateway/providers/"+pA+"/accounts", nil, bearer(w.adminA), h)
+	expect(t, acctsAfterURLUpdate, http.StatusOK, "")
+	if len(items(acctsAfterURLUpdate)) != 1 || items(acctsAfterURLUpdate)[0]["credential_last4"] != "1234" {
+		t.Fatalf("updating Base URL on referenced provider must preserve saved accounts, got %v", acctsAfterURLUpdate.body)
+	}
 
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pB, map[string]any{"status": "disabled"}, bearer(w.adminA), h), http.StatusOK, "")
 	r = c.do(http.MethodPost, "/model-route-groups/"+gid+":publish", map[string]any{"expected_version": 3}, bearer(w.adminA), h)
@@ -422,11 +446,12 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 		t.Fatalf("revisions must be immutable, got %v", err)
 	}
 
-	expect(t, c.do(http.MethodDelete, "/model-route-groups/"+gid, nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 	r = c.do(http.MethodPatch, "/model-route-groups/"+gid, map[string]any{"status": "disabled"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":publish", map[string]any{"expected_version": r.body["draft_version"]}, bearer(w.adminA), h),
 		http.StatusConflict, "INVALID_STATE")
+	// D-137: 已发布的路由组无需先停用即可直接删除。
+	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+gid, map[string]any{"status": "published"}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodDelete, "/model-route-groups/"+gid, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	for _, a := range []string{"createModelRouteGroup", "updateModelRouteGroup", "publishModelRouteGroup", "deleteModelRouteGroup"} {
 		if auditCount(t, a, gid, "success") == 0 {

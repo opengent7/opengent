@@ -7,11 +7,13 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
+import { ProviderDialog } from "~/features/config/components/ProviderDialog";
 import { ProvidersPage } from "~/features/config/components/ProvidersPage";
 import { i18n } from "~/i18n";
 
@@ -244,5 +246,44 @@ describe("config/ProvidersPage legacy notices", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText(i18n.t("visibilitySwitches:providerTests.title"))).toBeVisible();
+  });
+
+  it("allows editing type and base_url on a legacy provider without re-entering API key", async () => {
+    const user = userEvent.setup();
+    accessRef.current = tenantAdminAccess;
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    const update = vi
+      .spyOn(api.modelProviders, "update")
+      .mockResolvedValue({ ...OPENAI_PROVIDER, type: "anthropic" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ProviderDialog
+          tenant="acme"
+          initial={OPENAI_PROVIDER}
+          usedTypes={["openai"]}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    const anthropicBtn = dialog.getByRole("button", { name: "Anthropic" });
+    expect(anthropicBtn).toBeEnabled();
+    await user.click(anthropicBtn);
+
+    const urlInput = dialog.getByLabelText("Base URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://relay.example.com/anthropic");
+
+    await user.click(dialog.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0]).toEqual({
+      path: { provider: OPENAI_PROVIDER.id },
+      body: expect.objectContaining({
+        type: "anthropic",
+        base_url: "https://relay.example.com/anthropic",
+        api_key: undefined,
+      }),
+    });
   });
 });

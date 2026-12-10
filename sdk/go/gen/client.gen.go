@@ -10533,6 +10533,33 @@ func (e UpdateModelGatewayProviderRequestModelSync) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelGatewayProviderRequestPluginKey.
+const (
+	UpdateModelGatewayProviderRequestPluginKeyCliproxyapi UpdateModelGatewayProviderRequestPluginKey = "cliproxyapi"
+	UpdateModelGatewayProviderRequestPluginKeyLitellm     UpdateModelGatewayProviderRequestPluginKey = "litellm"
+	UpdateModelGatewayProviderRequestPluginKeyNewApi      UpdateModelGatewayProviderRequestPluginKey = "new-api"
+	UpdateModelGatewayProviderRequestPluginKeyOpengent    UpdateModelGatewayProviderRequestPluginKey = "opengent"
+	UpdateModelGatewayProviderRequestPluginKeySub2api     UpdateModelGatewayProviderRequestPluginKey = "sub2api"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestPluginKey enum.
+func (e UpdateModelGatewayProviderRequestPluginKey) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestPluginKeyCliproxyapi:
+		return true
+	case UpdateModelGatewayProviderRequestPluginKeyLitellm:
+		return true
+	case UpdateModelGatewayProviderRequestPluginKeyNewApi:
+		return true
+	case UpdateModelGatewayProviderRequestPluginKeyOpengent:
+		return true
+	case UpdateModelGatewayProviderRequestPluginKeySub2api:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelGatewayProviderRequestReconcileScope.
 const (
 	UpdateModelGatewayProviderRequestReconcileScopeBackendUser  UpdateModelGatewayProviderRequestReconcileScope = "backend_user"
@@ -10569,6 +10596,42 @@ func (e UpdateModelGatewayProviderRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelGatewayProviderRequestUpstreamProvider.
+const (
+	UpdateModelGatewayProviderRequestUpstreamProviderAnthropic        UpdateModelGatewayProviderRequestUpstreamProvider = "anthropic"
+	UpdateModelGatewayProviderRequestUpstreamProviderAzure            UpdateModelGatewayProviderRequestUpstreamProvider = "azure"
+	UpdateModelGatewayProviderRequestUpstreamProviderBedrock          UpdateModelGatewayProviderRequestUpstreamProvider = "bedrock"
+	UpdateModelGatewayProviderRequestUpstreamProviderGemini           UpdateModelGatewayProviderRequestUpstreamProvider = "gemini"
+	UpdateModelGatewayProviderRequestUpstreamProviderMagpiePlugin     UpdateModelGatewayProviderRequestUpstreamProvider = "magpie_plugin"
+	UpdateModelGatewayProviderRequestUpstreamProviderOpenai           UpdateModelGatewayProviderRequestUpstreamProvider = "openai"
+	UpdateModelGatewayProviderRequestUpstreamProviderOpenaiCompatible UpdateModelGatewayProviderRequestUpstreamProvider = "openai_compatible"
+	UpdateModelGatewayProviderRequestUpstreamProviderVertex           UpdateModelGatewayProviderRequestUpstreamProvider = "vertex"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestUpstreamProvider enum.
+func (e UpdateModelGatewayProviderRequestUpstreamProvider) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestUpstreamProviderAnthropic:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderAzure:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderBedrock:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderGemini:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderMagpiePlugin:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderOpenai:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderOpenaiCompatible:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderVertex:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelProviderRequestCredentialMode.
 const (
 	UpdateModelProviderRequestCredentialModeDirect     UpdateModelProviderRequestCredentialMode = "direct"
@@ -10581,6 +10644,24 @@ func (e UpdateModelProviderRequestCredentialMode) Valid() bool {
 	case UpdateModelProviderRequestCredentialModeDirect:
 		return true
 	case UpdateModelProviderRequestCredentialModeSubstitute:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateModelProviderRequestType.
+const (
+	UpdateModelProviderRequestTypeAnthropic UpdateModelProviderRequestType = "anthropic"
+	UpdateModelProviderRequestTypeOpenai    UpdateModelProviderRequestType = "openai"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelProviderRequestType enum.
+func (e UpdateModelProviderRequestType) Valid() bool {
+	switch e {
+	case UpdateModelProviderRequestTypeAnthropic:
+		return true
+	case UpdateModelProviderRequestTypeOpenai:
 		return true
 	default:
 		return false
@@ -22068,6 +22149,12 @@ type UpdateMemberRequestStatus string
 
 // UpdateModelCatalogEntryRequest defines model for UpdateModelCatalogEntryRequest.
 type UpdateModelCatalogEntryRequest struct {
+	// BackendModel 后端模型名；修改后自动同步更新引用该条目的路由组成员与发布版本
+	BackendModel *string `json:"backend_model,omitempty"`
+
+	// BackendRouteRef 外部连接的后端路由/分组引用（自有连接必须为空）；修改后自动同步更新引用该条目的路由组
+	BackendRouteRef *string `json:"backend_route_ref,omitempty"`
+
 	// ClearPrice 为 true 时删除价格（之后的请求不计价）；不能与 `price` 同时提供
 	ClearPrice    *bool   `json:"clear_price,omitempty"`
 	ContextTokens *int64  `json:"context_tokens,omitempty"`
@@ -22189,6 +22276,9 @@ type UpdateModelGatewayProviderRequest struct {
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	NotifyEmail *bool `json:"notify_email,omitempty"`
 
+	// PluginKey 外部连接可在外部插件间切换（不支持自有与外部互切）；省略时保持不变
+	PluginKey *UpdateModelGatewayProviderRequestPluginKey `json:"plugin_key,omitempty"`
+
 	// PriceRate 供应商价格倍率（0–100，默认 1）；省略时新建为 1、修改时不变
 	PriceRate *float64 `json:"price_rate,omitempty"`
 
@@ -22213,6 +22303,9 @@ type UpdateModelGatewayProviderRequest struct {
 
 	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
 	UpstreamConfig *ModelGatewayUpstreamConfig `json:"upstream_config,omitempty"`
+
+	// UpstreamProvider 自有类型上游分类；省略时保持不变
+	UpstreamProvider *UpdateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
 
 // UpdateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124）
@@ -22239,11 +22332,17 @@ type UpdateModelGatewayProviderRequestManagementScope string
 // UpdateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
 type UpdateModelGatewayProviderRequestModelSync string
 
+// UpdateModelGatewayProviderRequestPluginKey 外部连接可在外部插件间切换（不支持自有与外部互切）；省略时保持不变
+type UpdateModelGatewayProviderRequestPluginKey string
+
 // UpdateModelGatewayProviderRequestReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
 type UpdateModelGatewayProviderRequestReconcileScope string
 
 // UpdateModelGatewayProviderRequestStatus defines model for UpdateModelGatewayProviderRequest.Status.
 type UpdateModelGatewayProviderRequestStatus string
+
+// UpdateModelGatewayProviderRequestUpstreamProvider 自有类型上游分类；省略时保持不变
+type UpdateModelGatewayProviderRequestUpstreamProvider string
 
 // UpdateModelProviderRequest `api_key` 轮换当前引用的密钥；`secret_id` 改为引用另一个租户级 `api_key` 密钥
 type UpdateModelProviderRequest struct {
@@ -22257,11 +22356,15 @@ type UpdateModelProviderRequest struct {
 	Models         *[]ProviderModel                          `json:"models,omitempty"`
 	Name           *string                                   `json:"name,omitempty"`
 	SecretId       *string                                   `json:"secret_id,omitempty"`
+	Type           *UpdateModelProviderRequestType           `json:"type,omitempty"`
 }
 
 // UpdateModelProviderRequestCredentialMode 凭据使用方式（需求文档 §6.5，D-057）：`substitute`（默认）实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入
 // 真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
 type UpdateModelProviderRequestCredentialMode string
+
+// UpdateModelProviderRequestType defines model for UpdateModelProviderRequest.Type.
+type UpdateModelProviderRequestType string
 
 // UpdateModelRouteGroupRequest defines model for UpdateModelRouteGroupRequest.
 type UpdateModelRouteGroupRequest struct {
@@ -29927,7 +30030,7 @@ type ClientInterface interface {
 
 	// DeleteModelGatewayProviderPlugin 卸载 Magpie 供应商插件
 	//
-	// 租户管理员。若仍有模型网关供应商引用该插件则返回 412，需先删除绑定供应商。写审计 `deleteModelGatewayProviderPlugin`。.
+	// 租户管理员。若仍有模型网关供应商引用该插件，将在同一事务内自动解绑关联路由组、清理策略引用与供应商凭据并删除对应供应商，随后触发自动路由组调和与运行中实例同步（D-137）。写审计 `deleteModelGatewayProviderPlugin`。.
 	//
 	// Corresponds with DELETE /model-gateway/provider-plugins/{plugin} (the `DeleteModelGatewayProviderPlugin` operationId).
 	DeleteModelGatewayProviderPlugin(ctx context.Context, plugin string, params *DeleteModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -30085,13 +30188,14 @@ type ClientInterface interface {
 
 	// UpdateModelGatewayProviderWithBody 修改模型网关供应商配置或外部连接
 	//
-	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+	// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
-	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
+	// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+	// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
+	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
 	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
@@ -30101,13 +30205,14 @@ type ClientInterface interface {
 
 	// UpdateModelGatewayProvider 修改模型网关供应商配置或外部连接
 	//
-	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+	// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
-	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
+	// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+	// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
+	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
 	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
@@ -30315,7 +30420,7 @@ type ClientInterface interface {
 
 	// UpdateModelCatalogEntryWithBody 修改模型目录条目
 	//
-	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。支持修改 `backend_model`、`backend_route_ref`、`model_slug`、`display_name`、`protocols`、`context_tokens`、`enabled` 与价格；修改后在同一事务内自动联动更新引用该条目的路由组成员、决策模型与已发布版本并触发自动路由组调和及实例同步（D-137）。`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -30324,7 +30429,7 @@ type ClientInterface interface {
 
 	// UpdateModelCatalogEntry 修改模型目录条目
 	//
-	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。支持修改 `backend_model`、`backend_route_ref`、`model_slug`、`display_name`、`protocols`、`context_tokens`、`enabled` 与价格；修改后在同一事务内自动联动更新引用该条目的路由组成员、决策模型与已发布版本并触发自动路由组调和及实例同步（D-137）。`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -30642,7 +30747,7 @@ type ClientInterface interface {
 
 	// UpdateModelProviderWithBody 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -30651,7 +30756,7 @@ type ClientInterface interface {
 
 	// UpdateModelProvider 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -30704,7 +30809,7 @@ type ClientInterface interface {
 
 	// DeleteModelRouteGroup 删除路由组
 	//
-	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。支持直接删除草稿、已发布或已停用的路由组（无需先停用），同时删除其成员、发布版本与会话续接绑定，清理关联策略规则与虚拟 Key 中的引用并向运行中实例同步生效（D-137）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。.
 	//
 	// Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
 	DeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -38987,7 +39092,7 @@ func (c *Client) ListModelGatewayProviderPluginCatalog(ctx context.Context, para
 
 // DeleteModelGatewayProviderPlugin 卸载 Magpie 供应商插件
 //
-// 租户管理员。若仍有模型网关供应商引用该插件则返回 412，需先删除绑定供应商。写审计 `deleteModelGatewayProviderPlugin`。.
+// 租户管理员。若仍有模型网关供应商引用该插件，将在同一事务内自动解绑关联路由组、清理策略引用与供应商凭据并删除对应供应商，随后触发自动路由组调和与运行中实例同步（D-137）。写审计 `deleteModelGatewayProviderPlugin`。.
 //
 // Corresponds with DELETE /model-gateway/provider-plugins/{plugin} (the `DeleteModelGatewayProviderPlugin` operationId).
 func (c *Client) DeleteModelGatewayProviderPlugin(ctx context.Context, plugin string, params *DeleteModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -39325,13 +39430,14 @@ func (c *Client) GetModelGatewayProvider(ctx context.Context, provider ModelGate
 
 // UpdateModelGatewayProviderWithBody 修改模型网关供应商配置或外部连接
 //
-// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 // `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
-// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
+// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
+// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
 // `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
@@ -39351,13 +39457,14 @@ func (c *Client) UpdateModelGatewayProviderWithBody(ctx context.Context, provide
 
 // UpdateModelGatewayProvider 修改模型网关供应商配置或外部连接
 //
-// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 // `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
-// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
+// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
+// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
 // `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
@@ -39765,7 +39872,7 @@ func (c *Client) GetModelCatalogEntry(ctx context.Context, provider ModelGateway
 
 // UpdateModelCatalogEntryWithBody 修改模型目录条目
 //
-// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。支持修改 `backend_model`、`backend_route_ref`、`model_slug`、`display_name`、`protocols`、`context_tokens`、`enabled` 与价格；修改后在同一事务内自动联动更新引用该条目的路由组成员、决策模型与已发布版本并触发自动路由组调和及实例同步（D-137）。`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
 //
 // Takes any type of body and a specified content type.
 //
@@ -39784,7 +39891,7 @@ func (c *Client) UpdateModelCatalogEntryWithBody(ctx context.Context, provider M
 
 // UpdateModelCatalogEntry 修改模型目录条目
 //
-// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。支持修改 `backend_model`、`backend_route_ref`、`model_slug`、`display_name`、`protocols`、`context_tokens`、`enabled` 与价格；修改后在同一事务内自动联动更新引用该条目的路由组成员、决策模型与已发布版本并触发自动路由组调和及实例同步（D-137）。`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -40404,7 +40511,7 @@ func (c *Client) GetModelProvider(ctx context.Context, provider string, params *
 
 // UpdateModelProviderWithBody 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Takes any type of body and a specified content type.
 //
@@ -40423,7 +40530,7 @@ func (c *Client) UpdateModelProviderWithBody(ctx context.Context, provider strin
 
 // UpdateModelProvider 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -40526,7 +40633,7 @@ func (c *Client) CreateModelRouteGroup(ctx context.Context, params *CreateModelR
 
 // DeleteModelRouteGroup 删除路由组
 //
-// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。支持直接删除草稿、已发布或已停用的路由组（无需先停用），同时删除其成员、发布版本与会话续接绑定，清理关联策略规则与虚拟 Key 中的引用并向运行中实例同步生效（D-137）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。.
 //
 // Corresponds with DELETE /model-route-groups/{route_group} (the `DeleteModelRouteGroup` operationId).
 func (c *Client) DeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *DeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -78329,7 +78436,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteModelGatewayProviderPluginWithResponse 卸载 Magpie 供应商插件
 	//
-	// 租户管理员。若仍有模型网关供应商引用该插件则返回 412，需先删除绑定供应商。写审计 `deleteModelGatewayProviderPlugin`。.
+	// 租户管理员。若仍有模型网关供应商引用该插件，将在同一事务内自动解绑关联路由组、清理策略引用与供应商凭据并删除对应供应商，随后触发自动路由组调和与运行中实例同步（D-137）。写审计 `deleteModelGatewayProviderPlugin`。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -78499,13 +78606,14 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelGatewayProviderWithBodyWithResponse 修改模型网关供应商配置或外部连接
 	//
-	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+	// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
-	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
+	// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+	// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
+	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
 	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -78515,13 +78623,14 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelGatewayProviderWithResponse 修改模型网关供应商配置或外部连接
 	//
-	// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+	// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-	// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-	// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
-	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-	// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
+	// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+	// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
+	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
 	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -78755,7 +78864,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelCatalogEntryWithBodyWithResponse 修改模型目录条目
 	//
-	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。支持修改 `backend_model`、`backend_route_ref`、`model_slug`、`display_name`、`protocols`、`context_tokens`、`enabled` 与价格；修改后在同一事务内自动联动更新引用该条目的路由组成员、决策模型与已发布版本并触发自动路由组调和及实例同步（D-137）。`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -78764,7 +78873,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelCatalogEntryWithResponse 修改模型目录条目
 	//
-	// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+	// 租户管理员。支持修改 `backend_model`、`backend_route_ref`、`model_slug`、`display_name`、`protocols`、`context_tokens`、`enabled` 与价格；修改后在同一事务内自动联动更新引用该条目的路由组成员、决策模型与已发布版本并触发自动路由组调和及实例同步（D-137）。`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -79108,7 +79217,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelProviderWithBodyWithResponse 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -79117,7 +79226,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelProviderWithResponse 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -79174,7 +79283,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteModelRouteGroupWithResponse 删除路由组
 	//
-	// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。支持直接删除草稿、已发布或已停用的路由组（无需先停用），同时删除其成员、发布版本与会话续接绑定，清理关联策略规则与虚拟 Key 中的引用并向运行中实例同步生效（D-137）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -97825,6 +97934,8 @@ type UpdateModelCatalogEntryResp struct {
 	JSON403 *Error
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -97850,6 +97961,11 @@ func (r UpdateModelCatalogEntryResp) GetJSON403() *Error {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r UpdateModelCatalogEntryResp) GetJSON404() *Error {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateModelCatalogEntryResp) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetBody returns the raw response body bytes
@@ -118715,7 +118831,7 @@ func (c *ClientWithResponses) ListModelGatewayProviderPluginCatalogWithResponse(
 
 // DeleteModelGatewayProviderPluginWithResponse 卸载 Magpie 供应商插件
 //
-// 租户管理员。若仍有模型网关供应商引用该插件则返回 412，需先删除绑定供应商。写审计 `deleteModelGatewayProviderPlugin`。.
+// 租户管理员。若仍有模型网关供应商引用该插件，将在同一事务内自动解绑关联路由组、清理策略引用与供应商凭据并删除对应供应商，随后触发自动路由组调和与运行中实例同步（D-137）。写审计 `deleteModelGatewayProviderPlugin`。.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -118993,13 +119109,14 @@ func (c *ClientWithResponses) GetModelGatewayProviderWithResponse(ctx context.Co
 
 // UpdateModelGatewayProviderWithBodyWithResponse 修改模型网关供应商配置或外部连接
 //
-// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 // `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
-// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
+// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
+// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
 // `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -119015,13 +119132,14 @@ func (c *ClientWithResponses) UpdateModelGatewayProviderWithBodyWithResponse(ctx
 
 // UpdateModelGatewayProviderWithResponse 修改模型网关供应商配置或外部连接
 //
-// 租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 // `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-// 被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-// 指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
-// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-// （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
+// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
+// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
 // `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -119375,7 +119493,7 @@ func (c *ClientWithResponses) GetModelCatalogEntryWithResponse(ctx context.Conte
 
 // UpdateModelCatalogEntryWithBodyWithResponse 修改模型目录条目
 //
-// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。支持修改 `backend_model`、`backend_route_ref`、`model_slug`、`display_name`、`protocols`、`context_tokens`、`enabled` 与价格；修改后在同一事务内自动联动更新引用该条目的路由组成员、决策模型与已发布版本并触发自动路由组调和及实例同步（D-137）。`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -119390,7 +119508,7 @@ func (c *ClientWithResponses) UpdateModelCatalogEntryWithBodyWithResponse(ctx co
 
 // UpdateModelCatalogEntryWithResponse 修改模型目录条目
 //
-// 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。.
+// 租户管理员。支持修改 `backend_model`、`backend_route_ref`、`model_slug`、`display_name`、`protocols`、`context_tokens`、`enabled` 与价格；修改后在同一事务内自动联动更新引用该条目的路由组成员、决策模型与已发布版本并触发自动路由组调和及实例同步（D-137）。`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -119924,7 +120042,7 @@ func (c *ClientWithResponses) GetModelProviderWithResponse(ctx context.Context, 
 
 // UpdateModelProviderWithBodyWithResponse 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -119939,7 +120057,7 @@ func (c *ClientWithResponses) UpdateModelProviderWithBodyWithResponse(ctx contex
 
 // UpdateModelProviderWithResponse 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -120026,7 +120144,7 @@ func (c *ClientWithResponses) CreateModelRouteGroupWithResponse(ctx context.Cont
 
 // DeleteModelRouteGroupWithResponse 删除路由组
 //
-// 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。支持直接删除草稿、已发布或已停用的路由组（无需先停用），同时删除其成员、发布版本与会话续接绑定，清理关联策略规则与虚拟 Key 中的引用并向运行中实例同步生效（D-137）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -137395,6 +137513,13 @@ func ParseUpdateModelCatalogEntryResp(rsp *http.Response) (*UpdateModelCatalogEn
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 

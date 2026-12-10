@@ -34,6 +34,7 @@ import { RouteGroupEditorSheet } from "~/features/model-gateway/components/Route
 import { RouteGroupHealthPanel } from "~/features/model-gateway/components/RouteGroupHealthPanel";
 import { RouteGroupProjectsCard } from "~/features/model-gateway/components/RouteGroupProjectsCard";
 import { RouteMemberTable } from "~/features/model-gateway/components/RouteMemberTable";
+import { modelKeyKeys } from "~/features/model-keys/api";
 import { gatewayErrorMessage, isVersionConflict } from "~/features/model-gateway/errors";
 import { isSinkableStrategy } from "~/features/model-gateway/modelFamilies";
 import { ROUTE_GROUP_TABS, type RouteGroupTab } from "~/features/model-gateway/search";
@@ -174,7 +175,12 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
   });
   const remove = useApiMutation({
     mutationFn: () => api.modelRouteGroups.delete({ path: { route_group: g.id } }),
-    invalidate: [modelGatewayKeys.routeGroups(tenant)],
+    invalidate: [
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+      modelGatewayKeys.policies(tenant),
+      modelKeyKeys.tenantAll(tenant),
+    ],
     success: t("modelGateway:routeGroups.deleted"),
     error: (err) => gatewayErrorMessage(err, "routeGroupDelete"),
     onSuccess: () =>

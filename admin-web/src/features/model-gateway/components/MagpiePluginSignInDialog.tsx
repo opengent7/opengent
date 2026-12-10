@@ -128,6 +128,8 @@ function SignInBody({
       }),
     invalidate: [
       modelGatewayKeys.providers(tenant),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
       ...(providerId ? [modelGatewayKeys.accounts(tenant, providerId)] : []),
     ],
     success: (acc) => t("modelGateway:magpiePlugins.signIn.saved", { label: acc.account_label }),
@@ -148,6 +150,8 @@ function SignInBody({
       }),
     invalidate: [
       modelGatewayKeys.providers(tenant),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
       ...(providerId ? [modelGatewayKeys.accounts(tenant, providerId)] : []),
     ],
     success: (acc) => t("modelGateway:magpiePlugins.signIn.saved", { label: acc.account_label }),

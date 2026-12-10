@@ -68,6 +68,9 @@ export function DeleteProviderDialog({
     invalidate: [
       modelGatewayKeys.providers(tenant),
       modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
+      modelGatewayKeys.policies(tenant),
       modelGatewayKeys.globalHealth(tenant),
     ],
     success: (res, vars) => {

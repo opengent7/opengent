@@ -570,6 +570,7 @@ type Querier interface {
 	LatestModelUsageHour(ctx context.Context, tenantID string) (pgtype.Timestamptz, error)
 	LatestSSHInstallFingerprint(ctx context.Context, arg LatestSSHInstallFingerprintParams) (string, error)
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
+	ListActiveModelVirtualKeysWithBindingsForUpdate(ctx context.Context, tenantID string) ([]ModelVirtualKey, error)
 	ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error)
 	// scope: platform 平台策略收紧时列出所有活跃非系统租户以便立即触发运行中实例同步。
 	ListActiveTenantIDs(ctx context.Context) ([]string, error)
@@ -586,6 +587,7 @@ type Querier interface {
 	ListAllAgentVersions(ctx context.Context) ([]AgentVersion, error)
 	// scope: platform DrainV2Only 回滚排空副本持续扫描未清理的条件排空持有者（含尚未到期的预写记录，用于到期时及时补调度释放，D-126）。
 	ListAllCapabilityDrainHoldersScope(ctx context.Context) ([]ListAllCapabilityDrainHoldersScopeRow, error)
+	ListAllModelGatewayPoliciesForUpdate(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	ListAllModelRouteGroups(ctx context.Context, tenantID string) ([]ModelRouteGroup, error)
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
 	// scope: platform Runtime 发布后扫描开启自动重建的已发布镜像。
@@ -750,6 +752,7 @@ type Querier interface {
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]ListProjectsForMemberPageRow, error)
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error)
 	ListProviderEnableRequests(ctx context.Context, arg ListProviderEnableRequestsParams) ([]ProviderEnableRequest, error)
+	ListProvidersUsingMagpiePlugin(ctx context.Context, arg ListProvidersUsingMagpiePluginParams) ([]ModelGatewayProvider, error)
 	// scope: platform 镜像回收任务扫描超过保留宽限期的未引用构建产物。
 	ListPrunableImageBuilds(ctx context.Context, arg ListPrunableImageBuildsParams) ([]ListPrunableImageBuildsRow, error)
 	// scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
@@ -955,7 +958,6 @@ type Querier interface {
 	ModelCatalogEntryInUse(ctx context.Context, arg ModelCatalogEntryInUseParams) (bool, error)
 	// scope: platform 校验外部后端地址是否已由其他租户登记。
 	ModelGatewayBackendSharedAcrossTenants(ctx context.Context, arg ModelGatewayBackendSharedAcrossTenantsParams) (bool, error)
-	ModelGatewayProviderInUse(ctx context.Context, arg ModelGatewayProviderInUseParams) (bool, error)
 	// 失败切换的尝试用量（terminal=false）仅计入尝试数、Token 与费用，不重复增加请求数。
 	ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeriodParams) ([]ModelUsageForPeriodRow, error)
 	NextAgentPluginVersion(ctx context.Context, arg NextAgentPluginVersionParams) (int32, error)
@@ -1247,6 +1249,7 @@ type Querier interface {
 	UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error)
 	UpdateModelRouteGroupDraft(ctx context.Context, arg UpdateModelRouteGroupDraftParams) (ModelRouteGroup, error)
 	UpdateModelVirtualKey(ctx context.Context, arg UpdateModelVirtualKeyParams) (ModelVirtualKey, error)
+	UpdateModelVirtualKeyBindings(ctx context.Context, arg UpdateModelVirtualKeyBindingsParams) error
 	// 调用方已由认证节点 ID 解析租户，并持有心跳更新取得的节点行锁。
 	UpdateNodeFirewallHealth(ctx context.Context, arg UpdateNodeFirewallHealthParams) error
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。

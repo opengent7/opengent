@@ -178,7 +178,7 @@ function MagpieProviderPluginsPanel({
         path: { plugin: plugin.id },
         body: {},
       }),
-    invalidate: [modelGatewayKeys.providers(tenant)],
+    invalidate: [modelGatewayKeys.providers(tenant), modelGatewayKeys.routeGroups(tenant)],
     success: (p) =>
       t("modelGateway:magpiePlugins.installed.providerCreated", {
         name: p.name,
@@ -191,6 +191,12 @@ function MagpieProviderPluginsPanel({
     invalidate: [
       modelGatewayKeys.providerPlugins(tenant),
       modelGatewayKeys.providerPluginCatalog(tenant, catalogSearch),
+      modelGatewayKeys.providers(tenant),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
+      modelGatewayKeys.policies(tenant),
+      modelGatewayKeys.globalHealth(tenant),
     ],
     success: (_, plugin) =>
       t("modelGateway:magpiePlugins.installed.uninstalled", {

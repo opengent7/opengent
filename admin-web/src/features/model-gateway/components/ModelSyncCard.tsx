@@ -60,6 +60,10 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
     invalidate: [
       modelGatewayKeys.models(tenant, provider.id),
       modelGatewayKeys.provider(tenant, provider.id),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
+      modelGatewayKeys.globalHealth(tenant),
     ],
     success: (_res, entry) => t("modelGateway:modelSync.reenabled", { model: entry.model_slug }),
     error: (err) => gatewayErrorMessage(err, "modelSave"),
@@ -96,6 +100,8 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: modelGatewayKeys.models(tenant, provider.id) }),
         queryClient.invalidateQueries({ queryKey: modelGatewayKeys.provider(tenant, provider.id) }),
+        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroups(tenant) }),
+        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.globalHealth(tenant) }),
       ]);
       toast.add({
         type: failed === 0 ? "success" : added > 0 ? "warning" : "error",
@@ -119,6 +125,9 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
       modelGatewayKeys.provider(tenant, provider.id),
       modelGatewayKeys.providers(tenant),
       modelGatewayKeys.models(tenant, provider.id),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.globalHealth(tenant),
     ],
     error: (err) => gatewayErrorMessage(err, "modelSync"),
     onSuccess: (r) => {

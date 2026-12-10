@@ -33,12 +33,15 @@ type ModelProviderService struct {
 	audit          *audit.Recorder
 	box            *secret.Box
 	gatewayEnabled bool
+	instanceSync   CapabilitySyncer
 	tester         ModelProviderTester
 	testInterval   time.Duration
 	probeLimiter   ProbeLimiter
 	probeLimitOnce sync.Once
 	logger         *slog.Logger
 }
+
+func (s *ModelProviderService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
 // 控制面仅传供应商 ID，真实 Key 仅在 Gateway 侧使用，不跨进程传递。
 type ModelProviderTester interface {
@@ -179,6 +182,13 @@ func (s *ModelProviderService) manage(ctx context.Context, fn func(q *sqlc.Queri
 	return nil
 }
 
+func (s *ModelProviderService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
+	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.ModelProviderManage, fn); err != nil {
+		return fmt.Errorf("model provider: %w", err)
+	}
+	return nil
+}
+
 func (s *ModelProviderService) List(ctx context.Context) ([]*ModelProvider, error) {
 	var out []*ModelProvider
 	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
@@ -214,6 +224,7 @@ func (s *ModelProviderService) Get(ctx context.Context, id string) (*ModelProvid
 
 type ModelProviderInput struct {
 	Type              string
+	TypePtr           *string
 	Name              *string
 	BaseURL           *string
 	APIKey            *string
@@ -354,7 +365,7 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 		return nil, err
 	}
 	var out *ModelProvider
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		allowed := []string{}
 		if in.AllowedProjectIDs != nil {
 			if allowed, err = checkAllowedProjects(ctx, q, tenantID, *in.AllowedProjectIDs); err != nil {
@@ -381,12 +392,6 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 		var secretID string
 		var key []byte
 		if in.SecretID != nil {
-			for _, e := range existing {
-				if e.SecretID.Valid && e.SecretID.String == *in.SecretID && (e.BaseUrl != n.baseURL || e.Type != in.Type) {
-					return errs.New(errs.CodeConflict, "secret is already used by another model provider with a different target").
-						WithDetails(map[string]any{"field": "secret_id"})
-				}
-			}
 			sec, err := apiKeySecret(ctx, q, tenantID, *in.SecretID)
 			if err != nil {
 				return err
@@ -430,29 +435,41 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 }
 
 func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelProviderInput) (*ModelProvider, error) {
+	if in.TypePtr != nil {
+		if err := domain.ValidateModelProviderType(*in.TypePtr); err != nil {
+			return nil, invalidArgument("type", err)
+		}
+	}
 	n, err := normalizeProvider(in, false)
 	if err != nil {
 		return nil, err
 	}
 	var out *ModelProvider
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tenantID, ID: id})
 		if err != nil {
 			return notFoundOr(err, "model provider")
 		}
 		arg := sqlc.UpdateModelProviderParams{TenantID: tenantID, ID: id, Models: n.models}
 		changed := map[string]any{}
+		nextType := cur.Type
+		if in.TypePtr != nil && *in.TypePtr != cur.Type {
+			others, err := q.ListModelProviders(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			for _, e := range others {
+				if e.ID != cur.ID && e.Type == *in.TypePtr {
+					return errs.New(errs.CodeConflict, "a model provider of this type already exists").WithDetails(map[string]any{"field": "type"})
+				}
+			}
+			nextType = *in.TypePtr
+			arg.Type, changed["type"] = text(nextType), nextType
+		}
 		if in.Name != nil {
 			arg.Name, changed["name"] = text(n.name), n.name
 		}
 		if in.BaseURL != nil {
-			if n.baseURL != cur.BaseUrl {
-				reusingSameSecret := in.SecretID != nil && cur.SecretID.Valid && *in.SecretID == cur.SecretID.String
-				if (in.APIKey == nil && in.SecretID == nil) || reusingSameSecret {
-					return errs.New(errs.CodeConflict, "changing base_url requires providing a new api_key or a different secret_id").
-						WithDetails(map[string]any{"field": "base_url"})
-				}
-			}
 			arg.BaseUrl, changed["base_url"] = text(n.baseURL), n.baseURL
 		}
 		if n.models != nil {
@@ -473,20 +490,6 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		}
 		switch {
 		case in.SecretID != nil:
-			nextBaseURL := cur.BaseUrl
-			if in.BaseURL != nil {
-				nextBaseURL = n.baseURL
-			}
-			others, err := q.ListModelProviders(ctx, tenantID)
-			if err != nil {
-				return err
-			}
-			for _, e := range others {
-				if e.ID != cur.ID && e.SecretID.Valid && e.SecretID.String == *in.SecretID && (e.BaseUrl != nextBaseURL || e.Type != cur.Type) {
-					return errs.New(errs.CodeConflict, "secret is already used by another model provider with a different target").
-						WithDetails(map[string]any{"field": "secret_id"})
-				}
-			}
 			sec, err := apiKeySecret(ctx, q, tenantID, *in.SecretID)
 			if err != nil {
 				return err
@@ -508,7 +511,7 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 			}
 			changed["api_key_changed"] = true
 		case in.APIKey != nil:
-			secretID, err := s.newProviderKey(ctx, q, tenantID, userID, cur.Type, *in.APIKey)
+			secretID, err := s.newProviderKey(ctx, q, tenantID, userID, nextType, *in.APIKey)
 			if err != nil {
 				return err
 			}
@@ -521,7 +524,7 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		}
 		p, err := q.UpdateModelProvider(ctx, arg)
 		if err != nil {
-			return err
+			return conflictOr(err, "a model provider of this type already exists", "type")
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelProvider", ResourceType: "model_provider", ResourceID: p.ID, Params: changed,
@@ -536,7 +539,7 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 
 // 删除供应商时保留其引用的密钥，由管理员按需在密钥列表中撤销。
 func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
-	return s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		n, err := q.DeleteModelProvider(ctx, sqlc.DeleteModelProviderParams{TenantID: tenantID, ID: id})
 		if err != nil {
 			return err

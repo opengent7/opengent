@@ -73,14 +73,20 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
     mutationFn: () => {
       const body = {
         name: name.trim(),
-        base_url: baseURL || undefined,
+        base_url: initial ? baseURL : baseURL || undefined,
         models: cleaned,
         allowed_project_ids: projects,
         api_key: apiKey || undefined,
         credential_mode: mode,
       };
       return initial
-        ? api.modelProviders.update({ path: { provider: initial.id }, body })
+        ? api.modelProviders.update({
+            path: { provider: initial.id },
+            body: {
+              ...body,
+              type: type !== initial.type ? type : undefined,
+            },
+          })
         : api.modelProviders.create({ body: { ...body, type } });
     },
     invalidate: [configKeys.providers(tenant), configKeys.secrets(tenant)],
@@ -110,12 +116,15 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                 variant="outline"
                 size="sm"
                 aria-label={t("config:providers.fields.type")}
-                disabled={Boolean(initial)}
                 value={[type]}
                 onValueChange={(v) => v[0] && setType(v[0] as (typeof TYPES)[number])}
               >
                 {TYPES.map((x) => (
-                  <ToggleGroupItem key={x} value={x} disabled={!initial && usedTypes.includes(x)}>
+                  <ToggleGroupItem
+                    key={x}
+                    value={x}
+                    disabled={usedTypes.includes(x) && x !== initial?.type}
+                  >
                     {t(`config:providers.types.${x}`)}
                   </ToggleGroupItem>
                 ))}

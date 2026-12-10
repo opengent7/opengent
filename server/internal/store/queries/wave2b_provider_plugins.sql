@@ -85,3 +85,12 @@ FROM model_gateway_providers
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND upstream_provider = 'magpie_plugin'
   AND upstream_config->>'plugin_id' = sqlc.arg('plugin_id')::text;
+
+-- name: ListProvidersUsingMagpiePlugin :many
+SELECT *
+FROM model_gateway_providers
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND upstream_provider = 'magpie_plugin'
+  AND upstream_config->>'plugin_id' = sqlc.arg('plugin_id')::text
+ORDER BY id
+FOR UPDATE;

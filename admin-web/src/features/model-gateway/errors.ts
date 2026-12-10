@@ -41,19 +41,6 @@ export function gatewayErrorMessage(err: unknown, context: GatewayErrorContext):
       });
     }
   }
-  if (context === "providerSave" && err.code === "CONFLICT") {
-    const field = typeof err.details.field === "string" ? err.details.field : "";
-    const fieldKeyMap: Record<string, string> = {
-      name: "CONFLICT_NAME",
-      inference_base_url: "CONFLICT_BACKEND",
-      inference_api_key: "CONFLICT_INFERENCE_KEY",
-      management_api_key: "CONFLICT_MANAGEMENT_KEY",
-    };
-    const subKey = fieldKeyMap[field];
-    if (subKey && i18n.exists(`modelGateway:errors.providerSave.${subKey}`)) {
-      return i18n.t(`modelGateway:errors.providerSave.${subKey}` as never);
-    }
-  }
   if (context === "routeHealth" && isResetOutcomeUnknown(err)) {
     return i18n.t("modelGateway:errors.routeHealth.OUTCOME_UNKNOWN");
   }

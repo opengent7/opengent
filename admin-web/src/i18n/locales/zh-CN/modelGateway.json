@@ -531,8 +531,8 @@
     "emptyDescription": "添加后端模型并设置对外模型名与支持的协议。",
     "deleteTitle": "删除模型",
     "deleteDescription": "将从模型目录中删除 {name}；若仍有路由组引用该模型，将自动移除对应成员并重新发布或停用受影响的路由组。",
-    "backendHelp": "上游或外部平台中的模型名，创建后不能修改。",
-    "routeRefHelp": "外部平台中的分组或通道，创建后不能修改；留空使用默认分组。",
+    "backendHelp": "上游或外部平台中的模型名；修改后将自动同步更新引用该条目的路由组并重新发布。",
+    "routeRefHelp": "外部平台中的分组或通道，留空使用默认分组；修改后将自动同步更新引用该条目的路由组并重新发布。",
     "contextHelp": "单位为 Token；留空表示未知。",
     "unpriced": "未定价",
     "priceSourceCatalog": "models.dev",
@@ -596,11 +596,11 @@
     "dialogDescription": "路由组把一个对外模型名映射到有序的后端成员。新建后是草稿，添加成员并发布后才生效。",
     "slugHelp": "成员选择模型时看到的名称，在租户内唯一。",
     "renameWarningTitle": "正在使用的会话需要重新选择模型",
-    "renameWarning": "这个路由组已发布，保存后新的模型名立即生效，旧名 {slug} 立即不可用：运行中实例的模型列表随之更新，已选择 {slug} 的会话下一次调用模型会失败，需要在模型选择器中重新选择。需要平滑切换时，先新建一个路由组并发布，再停用这个。",
+    "renameWarning": "这个路由组已发布，保存后新的模型名立即生效（策略与模型 API Key 中精确匹配的旧名会自动同步更新），旧名 {slug} 立即不可用：运行中实例的模型列表随之更新，已选择 {slug} 的会话下一次调用模型会失败，需要在模型选择器中重新选择。需要平滑切换时，先新建一个路由组并发布，再停用这个。",
     "empty": "还没有路由组",
     "emptyDescription": "新建路由组，为对外模型名配置有序的后端成员。",
     "deleteTitle": "删除路由组",
-    "deleteDescription": "将删除 {name} 及其成员与全部发布版本。已发布的路由组要先停用。",
+    "deleteDescription": "将删除 {name} 及其成员与全部发布版本，并自动清理策略与模型 API Key 中对该路由组的引用（已发布的路由组也可直接删除）。",
     "neverPublished": "未发布",
     "unpublishedChanges": "有未发布的修改",
     "version": "v{n}",
@@ -708,11 +708,8 @@
   },
   "errors": {
     "providerSave": {
-      "CONFLICT": "名称已被占用；或该连接正被路由组引用，不能修改地址或隔离范围（请新建连接）。",
-      "CONFLICT_NAME": "该名称已被占用，请更换一个名称。",
-      "CONFLICT_BACKEND": "该连接正被路由组引用，不能修改上游地址或隔离范围（如需指向新后端，请新建连接）。",
-      "CONFLICT_INFERENCE_KEY": "修改推理地址时必须同时提供新的推理凭据。",
-      "CONFLICT_MANAGEMENT_KEY": "修改管理地址时必须同时提供新的管理凭据。",
+      "CONFLICT": "该名称已被占用，请更换一个名称。",
+      "OPERATION_IN_PROGRESS": "该连接有推理 Key 轮换正在进行，请等待完成后再修改地址或推理凭据。",
       "INVALID_ARGUMENT": "输入不符合要求。地址不能指向回环、链路本地或云元数据地址；管理地址与管理凭据要同时提供。",
       "UNAVAILABLE": "平台未配置密钥主密钥，暂时不能保存凭据。",
       "MODEL_GATEWAY_PLUGIN_DISABLED": "该插件没有在本租户启用。请先在“模型网关插件”中启用，再新建或修改它的连接。",
@@ -756,14 +753,14 @@
       "RATE_LIMITED": "探测过于频繁，请稍后再试。",
       "ADDRESS_NOT_ALLOWED": "该地址属于云元数据、链路本地或保留网段，出于安全策略禁止探测。",
       "INVALID_STATE": "该连接当前已停用；请先启用，或提供临时 API Key 再探测。",
-      "INVALID_ARGUMENT": "地址或参数不符合要求。请填写合法的 http(s) 地址（禁止回环地址）；如果修改了已保存连接的地址，请同时提供临时 API Key。"
+      "INVALID_ARGUMENT": "地址或参数不符合要求。请填写合法的 http(s) 地址（禁止回环、链路本地或云元数据地址）。"
     },
     "upstreamModels": {
       "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法获取上游模型。",
       "RATE_LIMITED": "拉取模型过于频繁，请稍后再试。",
       "ADDRESS_NOT_ALLOWED": "该地址属于云元数据、链路本地或保留网段，出于安全策略禁止访问。",
       "INVALID_STATE": "该连接已停用或未开启自动拉取模型列表；请先启用相关设置，或提供临时 API Key。",
-      "INVALID_ARGUMENT": "地址或参数不符合要求。请检查上游地址是否为合法的 http(s) 地址；如果修改了已保存连接的地址，请先保存或提供临时 API Key。"
+      "INVALID_ARGUMENT": "地址或参数不符合要求。请检查上游地址是否为合法的 http(s) 地址（禁止回环、链路本地或云元数据地址）。"
     },
     "modelSync": {
       "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法同步。"
@@ -1773,7 +1770,7 @@
       "uninstall": "卸载",
       "uninstalled": "已卸载插件 {name}",
       "uninstallTitle": "卸载 {name}？",
-      "uninstallDescription": "将从本租户移除该插件登记；若仍有供应商引用该插件需先删除对应供应商。",
+      "uninstallDescription": "将从本租户移除该插件登记，并自动删除仍引用该插件的供应商及其在路由组与策略中的关联成员。",
       "status": {
         "installed": "已安装",
         "ready": "就绪",

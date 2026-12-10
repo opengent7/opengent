@@ -176,6 +176,7 @@ func (a *API) GetModelGatewayProvider(ctx context.Context, req gen.GetModelGatew
 func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateModelGatewayProviderRequestObject) (gen.UpdateModelGatewayProviderResponseObject, error) {
 	p, err := requireBody(req.Body, func(b *gen.UpdateModelGatewayProviderRequest) (*service.GatewayProvider, error) {
 		return a.ModelGateway.UpdateProvider(ctx, req.Provider, service.GatewayProviderInput{
+			PluginKey: enumStr(b.PluginKey), UpstreamProvider: enumStr(b.UpstreamProvider),
 			Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl,
 			UpstreamConfig: upstreamConfigFromDTO(b.UpstreamConfig),
 			BaseAPI:        strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl, ResponsesBaseURL: b.ResponsesBaseUrl,
@@ -473,6 +474,7 @@ func (a *API) GetModelCatalogEntry(ctx context.Context, req gen.GetModelCatalogE
 func (a *API) UpdateModelCatalogEntry(ctx context.Context, req gen.UpdateModelCatalogEntryRequestObject) (gen.UpdateModelCatalogEntryResponseObject, error) {
 	e, err := requireBody(req.Body, func(b *gen.UpdateModelCatalogEntryRequest) (service.CatalogEntryView, error) {
 		return a.ModelGateway.UpdateCatalogEntry(ctx, req.Provider, req.Model, service.CatalogEntryInput{
+			NewBackendModel: b.BackendModel, NewBackendRouteRef: b.BackendRouteRef,
 			ModelSlug: b.ModelSlug, DisplayName: b.DisplayName, ContextTokens: b.ContextTokens, Enabled: b.Enabled,
 			Protocols: strsPtr(b.Protocols), Price: modelPriceIn(b.Price), ClearPrice: deref(b.ClearPrice),
 		})

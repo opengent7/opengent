@@ -224,6 +224,98 @@ func (q *Queries) GetTenantProviderPluginBySpec(ctx context.Context, arg GetTena
 	return i, err
 }
 
+const listProvidersUsingMagpiePlugin = `-- name: ListProvidersUsingMagpiePlugin :many
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url
+FROM model_gateway_providers
+WHERE tenant_id = $1
+  AND upstream_provider = 'magpie_plugin'
+  AND upstream_config->>'plugin_id' = $2::text
+ORDER BY id
+FOR UPDATE
+`
+
+type ListProvidersUsingMagpiePluginParams struct {
+	TenantID string
+	PluginID string
+}
+
+func (q *Queries) ListProvidersUsingMagpiePlugin(ctx context.Context, arg ListProvidersUsingMagpiePluginParams) ([]ModelGatewayProvider, error) {
+	rows, err := q.db.Query(ctx, listProvidersUsingMagpiePlugin, arg.TenantID, arg.PluginID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelGatewayProvider{}
+	for rows.Next() {
+		var i ModelGatewayProvider
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.PluginKey,
+			&i.PluginVersion,
+			&i.ProviderKind,
+			&i.Name,
+			&i.UpstreamProvider,
+			&i.UpstreamBaseUrl,
+			&i.BackendVersion,
+			&i.InferenceBaseUrl,
+			&i.InferenceSecretID,
+			&i.ManagementBaseUrl,
+			&i.ManagementSecretID,
+			&i.ExternalScopeRef,
+			&i.Status,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Conversion,
+			&i.ModelSync,
+			&i.AutoDisableMissing,
+			&i.LastSyncedAt,
+			&i.LastSyncResult,
+			&i.LastSyncModels,
+			&i.LastSyncModelsAt,
+			&i.LastSyncTruncated,
+			&i.DisableOnEmptyList,
+			&i.NotifyEmail,
+			&i.EffortRounding,
+			&i.ManagementScope,
+			&i.ManagementIdentity,
+			&i.ManagementCheckedAt,
+			&i.ManagementResult,
+			&i.DedicatedAttestedBy,
+			&i.DedicatedAttestedAt,
+			&i.ManagementBackendKey,
+			&i.InferenceHostKey,
+			&i.ManagementHostKey,
+			&i.ManagementGrants,
+			&i.ReconcileQuotaPerUnit,
+			&i.ReconcileScope,
+			&i.RotationDeleteOriginalKey,
+			&i.SingleUpstreamAccount,
+			&i.BackendCostsSyncedAt,
+			&i.BaseApi,
+			&i.ChatBaseUrl,
+			&i.ResponsesBaseUrl,
+			&i.AnthropicBaseUrl,
+			&i.ModelsUrl,
+			&i.AuthHeader,
+			&i.FetchModels,
+			&i.PriceRate,
+			&i.CountFree,
+			&i.UpstreamConfig,
+			&i.GeminiBaseUrl,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenantProviderPlugins = `-- name: ListTenantProviderPlugins :many
 SELECT id, tenant_id, spec, package_name, resolved_version, package_digest,
        provider_id, display_name, website, default_npm, default_api_url,

@@ -9322,7 +9322,7 @@ paths:
       operationId: updateModelProvider
       tags: [model-providers]
       summary: 修改模型供应商
-      description: 租户管理员。省略的字段不修改；`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`INVALID_STATE`、`UNAVAILABLE`。
+      description: 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -9844,13 +9844,14 @@ paths:
       tags: [model-gateway]
       summary: 修改模型网关供应商配置或外部连接
       description: |
-        租户管理员。省略的字段不修改；`plugin_key` 与 `upstream_provider` 不能修改。`inference_api_key` / `management_api_key` 轮换对应凭据
+        租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
         （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
         `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-        被路由组草稿或当前发布版本引用时不能修改 `upstream_base_url`、`inference_base_url`、`external_scope_ref`（不能用原 ID
-        指向另一个后端），应新建连接。插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
-        `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`
-        （`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+        支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
+        修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+        插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
+        `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
+        或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
         `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -10964,7 +10965,7 @@ paths:
       operationId: updateModelCatalogEntry
       tags: [model-gateway]
       summary: 修改模型目录条目
-      description: 租户管理员。`backend_model` 与 `backend_route_ref` 是条目的身份，不能修改；`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      description: 租户管理员。支持修改 `backend_model`、`backend_route_ref`、`model_slug`、`display_name`、`protocols`、`context_tokens`、`enabled` 与价格；修改后在同一事务内自动联动更新引用该条目的路由组成员、决策模型与已发布版本并触发自动路由组调和及实例同步（D-137）。`context_tokens` 为 0 表示未知；`price` 整体替换价格，`clear_price` 删除价格（只影响之后的请求，已记录的用量保留当时的价格快照）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -11001,6 +11002,8 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
         "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteModelCatalogEntry
@@ -11500,7 +11503,7 @@ paths:
       operationId: deleteModelGatewayProviderPlugin
       tags: [model-gateway-plugins]
       summary: 卸载 Magpie 供应商插件
-      description: 租户管理员。若仍有模型网关供应商引用该插件则返回 412，需先删除绑定供应商。写审计 `deleteModelGatewayProviderPlugin`。
+      description: 租户管理员。若仍有模型网关供应商引用该插件，将在同一事务内自动解绑关联路由组、清理策略引用与供应商凭据并删除对应供应商，随后触发自动路由组调和与运行中实例同步（D-137）。写审计 `deleteModelGatewayProviderPlugin`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       responses:
@@ -12743,7 +12746,7 @@ paths:
       operationId: deleteModelRouteGroup
       tags: [model-route-groups]
       summary: 删除路由组
-      description: 租户管理员。同时删除其成员与发布版本；已发布的路由组要先停用（`INVALID_STATE`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+      description: 租户管理员。支持直接删除草稿、已发布或已停用的路由组（无需先停用），同时删除其成员、发布版本与会话续接绑定，清理关联策略规则与虚拟 Key 中的引用并向运行中实例同步生效（D-137）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       responses:
@@ -30287,6 +30290,10 @@ components:
     UpdateModelGatewayProviderRequest:
       type: object
       properties:
+        plugin_key:
+          type: string
+          enum: [opengent, cliproxyapi, new-api, sub2api, litellm]
+          description: 外部连接可在外部插件间切换（不支持自有与外部互切）；省略时保持不变
         conversion:
           type: string
           enum: [opengent, backend]
@@ -30294,6 +30301,10 @@ components:
         name:
           type: string
           maxLength: 100
+        upstream_provider:
+          type: string
+          enum: [anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure, magpie_plugin]
+          description: 自有类型上游分类；省略时保持不变
         upstream_base_url:
           type: string
           maxLength: 512
@@ -30893,6 +30904,14 @@ components:
     UpdateModelCatalogEntryRequest:
       type: object
       properties:
+        backend_model:
+          type: string
+          maxLength: 256
+          description: 后端模型名；修改后自动同步更新引用该条目的路由组成员与发布版本
+        backend_route_ref:
+          type: string
+          maxLength: 256
+          description: 外部连接的后端路由/分组引用（自有连接必须为空）；修改后自动同步更新引用该条目的路由组
         model_slug:
           type: string
           maxLength: 128
@@ -31773,6 +31792,9 @@ components:
       type: object
       description: "`api_key` 轮换当前引用的密钥；`secret_id` 改为引用另一个租户级 `api_key` 密钥"
       properties:
+        type:
+          type: string
+          enum: [anthropic, openai]
         name:
           type: string
           maxLength: 100

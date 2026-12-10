@@ -780,6 +780,18 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 		if err != nil {
 			return false, routeGroupConflict(err)
 		}
+		if in.ModelSlug != nil && n.slug != cur.ModelSlug {
+			policiesRenamed, keysRenamed, rerr := renameRouteGroupSlugReferencesTx(ctx, q, s.audit, tenantID, cur.ModelSlug, n.slug)
+			if rerr != nil {
+				return false, rerr
+			}
+			if policiesRenamed > 0 {
+				changed["policies_slug_updated"] = policiesRenamed
+			}
+			if keysRenamed > 0 {
+				changed["virtual_keys_slug_updated"] = keysRenamed
+			}
+		}
 		if in.Publish {
 			changed["publish"] = true
 		}
@@ -815,15 +827,23 @@ func (s *ModelRouteGroupService) Delete(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if err := domain.CanDeleteRouteGroup(cur.Status); err != nil {
-			return errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(map[string]any{"status": cur.Status})
+		policiesCleaned, keysCleaned, err := cleanupReferencesForDeletedRouteGroupTx(ctx, q, s.audit, tenantID, id)
+		if err != nil {
+			return err
 		}
 		if _, err := q.DeleteModelRouteGroup(ctx, sqlc.DeleteModelRouteGroupParams{TenantID: tenantID, ID: id}); err != nil {
 			return err
 		}
+		params := map[string]any{"name": cur.Name, "model_slug": cur.ModelSlug, "status": cur.Status}
+		if policiesCleaned > 0 {
+			params["policies_cleaned"] = policiesCleaned
+		}
+		if keysCleaned > 0 {
+			params["virtual_keys_cleaned"] = keysCleaned
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "deleteModelRouteGroup", ResourceType: "model_route_group", ResourceID: id,
-			Params: map[string]any{"name": cur.Name, "model_slug": cur.ModelSlug},
+			Params: params,
 		})
 	})
 }

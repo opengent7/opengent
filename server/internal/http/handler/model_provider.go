@@ -83,7 +83,8 @@ func (a *API) GetModelProvider(ctx context.Context, req gen.GetModelProviderRequ
 func (a *API) UpdateModelProvider(ctx context.Context, req gen.UpdateModelProviderRequestObject) (gen.UpdateModelProviderResponseObject, error) {
 	p, err := requireBody(req.Body, func(b *gen.UpdateModelProviderRequest) (*service.ModelProvider, error) {
 		in := service.ModelProviderInput{
-			Name: b.Name, BaseURL: b.BaseUrl, APIKey: b.ApiKey, SecretID: b.SecretId, AllowedProjectIDs: b.AllowedProjectIds,
+			TypePtr: (*string)(b.Type),
+			Name:    b.Name, BaseURL: b.BaseUrl, APIKey: b.ApiKey, SecretID: b.SecretId, AllowedProjectIDs: b.AllowedProjectIds,
 			CredentialMode: (*string)(b.CredentialMode),
 		}
 		if b.Models != nil {

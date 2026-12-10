@@ -22,8 +22,10 @@ RETURNING *;
 
 -- name: UpdateModelGatewayProvider :one
 UPDATE model_gateway_providers
-SET name = sqlc.arg('name'),
+SET plugin_key = sqlc.arg('plugin_key'),
+    name = sqlc.arg('name'),
     conversion = sqlc.arg('conversion'),
+    upstream_provider = sqlc.arg('upstream_provider'),
     upstream_base_url = sqlc.arg('upstream_base_url'),
     upstream_config = sqlc.arg('upstream_config'),
     base_api = sqlc.arg('base_api'),
@@ -129,17 +131,6 @@ SET window_start = EXCLUDED.window_start,
     updated_at = EXCLUDED.updated_at
 WHERE model_gateway_probe_buckets.tenant_id = $1;
 
--- name: ModelGatewayProviderInUse :one
-SELECT EXISTS (
-    SELECT 1 FROM model_route_members m WHERE m.tenant_id = sqlc.arg('tenant_id') AND m.provider_id = sqlc.arg('provider_id')
-    UNION ALL
-    SELECT 1 FROM model_route_groups g
-    JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
-    WHERE g.tenant_id = sqlc.arg('tenant_id')
-      AND g.status = 'published'
-      AND r.members_snapshot @> jsonb_build_array(jsonb_build_object('provider_id', sqlc.arg('provider_id')::text))
-);
-
 -- name: CreateModelGatewaySecret :one
 INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description,
                      value_enc, last4, allowed_project_ids, created_by, purpose)
@@ -216,7 +207,9 @@ RETURNING *;
 
 -- name: UpdateModelCatalogEntry :one
 UPDATE model_catalog_entries
-SET model_slug = sqlc.arg('model_slug'),
+SET backend_model = sqlc.arg('backend_model'),
+    backend_route_ref = sqlc.arg('backend_route_ref'),
+    model_slug = sqlc.arg('model_slug'),
     display_name = sqlc.arg('display_name'),
     protocols = sqlc.arg('protocols')::text[],
     context_tokens = sqlc.narg('context_tokens'),

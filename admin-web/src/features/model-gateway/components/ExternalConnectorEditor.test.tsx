@@ -119,7 +119,7 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
   const key = dialog.getByLabelText("推理凭据");
   expect(key).toHaveValue("");
   expect(key).toHaveAttribute("placeholder", "留空保持不变（末 4 位 e-key）");
-  expect(dialog.getByRole("combobox", { name: "类型" })).toHaveAttribute("data-disabled");
+  expect(dialog.getByRole("combobox", { name: "类型" })).not.toHaveAttribute("data-disabled");
 
   await user.clear(dialog.getByLabelText("名称"));
   await user.type(dialog.getByLabelText("名称"), "CLIProxy 生产");
@@ -128,6 +128,7 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
     expect(update).toHaveBeenCalledWith({
       path: { provider: EXTERNAL.id },
       body: {
+        plugin_key: undefined,
         name: "CLIProxy 生产",
         conversion: undefined,
         status: "active",
@@ -144,6 +145,25 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
         external_scope_ref: undefined,
       },
     }),
+  );
+});
+
+it("allows switching plugin_key when editing an external connector", async () => {
+  const user = userEvent.setup();
+  const { update } = setup(EXTERNAL);
+  const dialog = within(await screen.findByRole("dialog"));
+
+  await user.click(dialog.getByRole("combobox", { name: "类型" }));
+  await user.click(await screen.findByRole("option", { name: "LiteLLM Proxy" }));
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { provider: EXTERNAL.id },
+        body: expect.objectContaining({ plugin_key: "litellm" }),
+      }),
+    ),
   );
 });
 
@@ -235,19 +255,15 @@ it("blocks saving when the selected external plugin is disabled and offers one-c
   await waitFor(() => expect(dialog.getByRole("button", { name: "保存" })).toBeEnabled());
 });
 
-it("explains a referenced connection conflict by error code", async () => {
+it("explains a name conflict by error code", async () => {
   const user = userEvent.setup();
   const { update, onClose } = setup(EXTERNAL);
-  update.mockRejectedValue(new OpenGentApiError(409, "CONFLICT", "conflict"));
+  update.mockRejectedValue(new OpenGentApiError(409, "CONFLICT", "conflict", { field: "name" }));
   const dialog = within(await screen.findByRole("dialog"));
-  await user.clear(dialog.getByLabelText("推理地址"));
-  await user.type(dialog.getByLabelText("推理地址"), "https://other.example.com");
+  await user.clear(dialog.getByLabelText("名称"));
+  await user.type(dialog.getByLabelText("名称"), "Existing Connector");
   await user.click(dialog.getByRole("button", { name: "保存" }));
-  expect(
-    await dialog.findByText(
-      "名称已被占用；或该连接正被路由组引用，不能修改地址或隔离范围（请新建连接）。",
-    ),
-  ).toBeVisible();
+  expect(await dialog.findByText("该名称已被占用，请更换一个名称。")).toBeVisible();
   expect(onClose).not.toHaveBeenCalled();
 });
 

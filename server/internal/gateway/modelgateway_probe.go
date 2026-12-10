@@ -514,25 +514,6 @@ func wrapClientWithContactRecorder(base *http.Client, rec *contactRecorder) *htt
 	return &clone
 }
 
-func savedURLSetFromProbe(saved *ModelConnectionProbe) domain.SavedProviderURLSet {
-	if saved == nil {
-		return domain.SavedProviderURLSet{}
-	}
-	legacy := ""
-	if saved.BaseURL != nil && saved.ChatBaseURL == "" && saved.ResponsesBaseURL == "" && saved.AnthropicBaseURL == "" && saved.GeminiBaseURL == "" {
-		legacy = saved.BaseURL.String()
-	}
-	return domain.SavedProviderURLSet{
-		UpstreamProvider: saved.UpstreamProvider,
-		UpstreamBaseURL:  legacy,
-		ChatBaseURL:      saved.ChatBaseURL,
-		ResponsesBaseURL: saved.ResponsesBaseURL,
-		AnthropicBaseURL: saved.AnthropicBaseURL,
-		GeminiBaseURL:    saved.GeminiBaseURL,
-		ModelsURL:        saved.ModelsURL,
-	}
-}
-
 func (g *ModelGateway) probeTimeout() time.Duration {
 	if g.TestTimeout > DefaultProtocolDetectTimeout {
 		return g.TestTimeout
@@ -809,38 +790,6 @@ func resolveProbeCloudConfig(saved *ModelConnectionProbe, reqProvider string, re
 	return up, cfg, true
 }
 
-func probeSavedURLAllowed(upstreamProvider, rawURL string, savedSet domain.SavedProviderURLSet) bool {
-	if domain.IsCloudUpstreamProvider(upstreamProvider) {
-		return domain.IsAllowedSavedCloudProbeURL(upstreamProvider, rawURL, savedSet)
-	}
-	primary, hasPrimary := savedSet.PrimaryConfiguredURL()
-	if !hasPrimary {
-		return true
-	}
-	return domain.SameOriginAndPrefix(rawURL, primary)
-}
-
-func validateSavedProbeRequestOverrides(saved *ModelConnectionProbe, upstreamProvider string, baseURL, chatURL, respURL, anthURL, gemURL, modelsURL string) bool {
-	savedSet := savedURLSetFromProbe(saved)
-	if _, err := domain.ValidateSavedProbeOverridesWithGemini(
-		savedSet, baseURL, chatURL, respURL, anthURL, gemURL, modelsURL,
-	); err == nil {
-		return true
-	}
-	if !domain.IsCloudUpstreamProvider(upstreamProvider) {
-		return false
-	}
-	for _, u := range []string{baseURL, chatURL, respURL, anthURL, gemURL, modelsURL} {
-		if strings.TrimSpace(u) == "" {
-			continue
-		}
-		if !domain.IsAllowedSavedCloudProbeURL(upstreamProvider, u, savedSet) {
-			return false
-		}
-	}
-	return true
-}
-
 func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialProxy, req FetchModelsRequest, transientKey []byte, saved *ModelConnectionProbe) ModelDiscoveryResult {
 	done := func(class string) ModelDiscoveryResult {
 		return ModelDiscoveryResult{Models: []modelgateway.UpstreamModel{}, ErrorClass: class, CheckedAt: p.now().UTC()}
@@ -853,16 +802,9 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		return done(domain.GatewayTestBadRequest)
 	}
 
-	// 解密已保存凭据前须先校验启用态与目标地址绑定，防凭据外发到第三方主机。
 	if saved != nil && len(transientKey) == 0 {
 		if !saved.Active || (saved.FetchModelsDisabled && !domain.IsCloudUpstreamProvider(saved.UpstreamProvider)) {
 			return done(domain.GatewayTestDisabled)
-		}
-		if !validateSavedProbeRequestOverrides(
-			saved, upstreamProvider,
-			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
-		) {
-			return done(domain.GatewayTestBadRequest)
 		}
 	}
 
@@ -925,11 +867,6 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	}
 	if chosenURL == nil {
 		return done(domain.GatewayTestNoAddress)
-	}
-	if saved != nil && len(transientKey) == 0 {
-		if !probeSavedURLAllowed(upstreamProvider, chosenURL.String(), savedURLSetFromProbe(saved)) {
-			return done(domain.GatewayTestBadRequest)
-		}
 	}
 
 	cred, credErr := g.resolveProbeCredential(ctx, req.TenantID, req.ProviderID, authHeader, transientKey, saved)
@@ -999,17 +936,9 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		return failAll(domain.GatewayTestBadRequest)
 	}
 
-	var savedSet domain.SavedProviderURLSet
 	if saved != nil && len(transientKey) == 0 {
 		if !saved.Active {
 			return failAll(domain.GatewayTestDisabled)
-		}
-		savedSet = savedURLSetFromProbe(saved)
-		if !validateSavedProbeRequestOverrides(
-			saved, upstreamProvider,
-			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
-		) {
-			return failAll(domain.GatewayTestBadRequest)
 		}
 	}
 
@@ -1095,22 +1024,20 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			}
 			if listRaw != "" {
 				if u, ok := g.validateProbeURL(listRaw); ok {
-					if saved == nil || len(transientKey) > 0 || probeSavedURLAllowed(upstreamProvider, u.String(), savedSet) {
-						listCtx, listCancel := context.WithTimeout(ctx, 5*time.Second)
-						if models, err := probePlugin.ListModels(listCtx, modelgateway.Upstream{
-							TenantID:         req.TenantID,
-							BaseURL:          u,
-							PathStyle:        effectiveProbePathStyleForURL(saved, u),
-							ModelsURL:        parsedModelsURL,
-							Protocol:         listProto,
-							Credential:       cred,
-							UpstreamProvider: upstreamProvider,
-							CloudConfig:      cloudConfig,
-						}); err == nil && len(models) > 0 {
-							candidatePool = models
-						}
-						listCancel()
+					listCtx, listCancel := context.WithTimeout(ctx, 5*time.Second)
+					if models, err := probePlugin.ListModels(listCtx, modelgateway.Upstream{
+						TenantID:         req.TenantID,
+						BaseURL:          u,
+						PathStyle:        effectiveProbePathStyleForURL(saved, u),
+						ModelsURL:        parsedModelsURL,
+						Protocol:         listProto,
+						Credential:       cred,
+						UpstreamProvider: upstreamProvider,
+						CloudConfig:      cloudConfig,
+					}); err == nil && len(models) > 0 {
+						candidatePool = models
 					}
+					listCancel()
 				}
 			}
 		}
@@ -1131,15 +1058,6 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 				BaseURL:    rawBase,
 				OK:         false,
 				ErrorClass: class,
-				Model:      model,
-			}
-		}
-		if saved != nil && len(transientKey) == 0 && !probeSavedURLAllowed(upstreamProvider, u.String(), savedSet) {
-			return ProtocolProbeItem{
-				Protocol:   string(proto),
-				BaseURL:    rawBase,
-				OK:         false,
-				ErrorClass: domain.GatewayTestBadRequest,
 				Model:      model,
 			}
 		}

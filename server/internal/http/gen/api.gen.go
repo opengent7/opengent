@@ -10535,6 +10535,33 @@ func (e UpdateModelGatewayProviderRequestModelSync) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelGatewayProviderRequestPluginKey.
+const (
+	UpdateModelGatewayProviderRequestPluginKeyCliproxyapi UpdateModelGatewayProviderRequestPluginKey = "cliproxyapi"
+	UpdateModelGatewayProviderRequestPluginKeyLitellm     UpdateModelGatewayProviderRequestPluginKey = "litellm"
+	UpdateModelGatewayProviderRequestPluginKeyNewApi      UpdateModelGatewayProviderRequestPluginKey = "new-api"
+	UpdateModelGatewayProviderRequestPluginKeyOpengent    UpdateModelGatewayProviderRequestPluginKey = "opengent"
+	UpdateModelGatewayProviderRequestPluginKeySub2api     UpdateModelGatewayProviderRequestPluginKey = "sub2api"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestPluginKey enum.
+func (e UpdateModelGatewayProviderRequestPluginKey) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestPluginKeyCliproxyapi:
+		return true
+	case UpdateModelGatewayProviderRequestPluginKeyLitellm:
+		return true
+	case UpdateModelGatewayProviderRequestPluginKeyNewApi:
+		return true
+	case UpdateModelGatewayProviderRequestPluginKeyOpengent:
+		return true
+	case UpdateModelGatewayProviderRequestPluginKeySub2api:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelGatewayProviderRequestReconcileScope.
 const (
 	UpdateModelGatewayProviderRequestReconcileScopeBackendUser  UpdateModelGatewayProviderRequestReconcileScope = "backend_user"
@@ -10571,6 +10598,42 @@ func (e UpdateModelGatewayProviderRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateModelGatewayProviderRequestUpstreamProvider.
+const (
+	UpdateModelGatewayProviderRequestUpstreamProviderAnthropic        UpdateModelGatewayProviderRequestUpstreamProvider = "anthropic"
+	UpdateModelGatewayProviderRequestUpstreamProviderAzure            UpdateModelGatewayProviderRequestUpstreamProvider = "azure"
+	UpdateModelGatewayProviderRequestUpstreamProviderBedrock          UpdateModelGatewayProviderRequestUpstreamProvider = "bedrock"
+	UpdateModelGatewayProviderRequestUpstreamProviderGemini           UpdateModelGatewayProviderRequestUpstreamProvider = "gemini"
+	UpdateModelGatewayProviderRequestUpstreamProviderMagpiePlugin     UpdateModelGatewayProviderRequestUpstreamProvider = "magpie_plugin"
+	UpdateModelGatewayProviderRequestUpstreamProviderOpenai           UpdateModelGatewayProviderRequestUpstreamProvider = "openai"
+	UpdateModelGatewayProviderRequestUpstreamProviderOpenaiCompatible UpdateModelGatewayProviderRequestUpstreamProvider = "openai_compatible"
+	UpdateModelGatewayProviderRequestUpstreamProviderVertex           UpdateModelGatewayProviderRequestUpstreamProvider = "vertex"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelGatewayProviderRequestUpstreamProvider enum.
+func (e UpdateModelGatewayProviderRequestUpstreamProvider) Valid() bool {
+	switch e {
+	case UpdateModelGatewayProviderRequestUpstreamProviderAnthropic:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderAzure:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderBedrock:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderGemini:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderMagpiePlugin:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderOpenai:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderOpenaiCompatible:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderVertex:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateModelProviderRequestCredentialMode.
 const (
 	UpdateModelProviderRequestCredentialModeDirect     UpdateModelProviderRequestCredentialMode = "direct"
@@ -10583,6 +10646,24 @@ func (e UpdateModelProviderRequestCredentialMode) Valid() bool {
 	case UpdateModelProviderRequestCredentialModeDirect:
 		return true
 	case UpdateModelProviderRequestCredentialModeSubstitute:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateModelProviderRequestType.
+const (
+	UpdateModelProviderRequestTypeAnthropic UpdateModelProviderRequestType = "anthropic"
+	UpdateModelProviderRequestTypeOpenai    UpdateModelProviderRequestType = "openai"
+)
+
+// Valid indicates whether the value is a known member of the UpdateModelProviderRequestType enum.
+func (e UpdateModelProviderRequestType) Valid() bool {
+	switch e {
+	case UpdateModelProviderRequestTypeAnthropic:
+		return true
+	case UpdateModelProviderRequestTypeOpenai:
 		return true
 	default:
 		return false
@@ -22060,6 +22141,12 @@ type UpdateMemberRequestStatus string
 
 // UpdateModelCatalogEntryRequest defines model for UpdateModelCatalogEntryRequest.
 type UpdateModelCatalogEntryRequest struct {
+	// BackendModel 后端模型名；修改后自动同步更新引用该条目的路由组成员与发布版本
+	BackendModel *string `json:"backend_model,omitempty"`
+
+	// BackendRouteRef 外部连接的后端路由/分组引用（自有连接必须为空）；修改后自动同步更新引用该条目的路由组
+	BackendRouteRef *string `json:"backend_route_ref,omitempty"`
+
 	// ClearPrice 为 true 时删除价格（之后的请求不计价）；不能与 `price` 同时提供
 	ClearPrice    *bool   `json:"clear_price,omitempty"`
 	ContextTokens *int64  `json:"context_tokens,omitempty"`
@@ -22181,6 +22268,9 @@ type UpdateModelGatewayProviderRequest struct {
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	NotifyEmail *bool `json:"notify_email,omitempty"`
 
+	// PluginKey 外部连接可在外部插件间切换（不支持自有与外部互切）；省略时保持不变
+	PluginKey *UpdateModelGatewayProviderRequestPluginKey `json:"plugin_key,omitempty"`
+
 	// PriceRate 供应商价格倍率（0–100，默认 1）；省略时新建为 1、修改时不变
 	PriceRate *float64 `json:"price_rate,omitempty"`
 
@@ -22205,6 +22295,9 @@ type UpdateModelGatewayProviderRequest struct {
 
 	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
 	UpstreamConfig *ModelGatewayUpstreamConfig `json:"upstream_config,omitempty"`
+
+	// UpstreamProvider 自有类型上游分类；省略时保持不变
+	UpstreamProvider *UpdateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
 
 // UpdateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124）
@@ -22231,11 +22324,17 @@ type UpdateModelGatewayProviderRequestManagementScope string
 // UpdateModelGatewayProviderRequestModelSync 是否定期同步上游模型列表
 type UpdateModelGatewayProviderRequestModelSync string
 
+// UpdateModelGatewayProviderRequestPluginKey 外部连接可在外部插件间切换（不支持自有与外部互切）；省略时保持不变
+type UpdateModelGatewayProviderRequestPluginKey string
+
 // UpdateModelGatewayProviderRequestReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
 type UpdateModelGatewayProviderRequestReconcileScope string
 
 // UpdateModelGatewayProviderRequestStatus defines model for UpdateModelGatewayProviderRequest.Status.
 type UpdateModelGatewayProviderRequestStatus string
+
+// UpdateModelGatewayProviderRequestUpstreamProvider 自有类型上游分类；省略时保持不变
+type UpdateModelGatewayProviderRequestUpstreamProvider string
 
 // UpdateModelProviderRequest `api_key` 轮换当前引用的密钥；`secret_id` 改为引用另一个租户级 `api_key` 密钥
 type UpdateModelProviderRequest struct {
@@ -22249,11 +22348,15 @@ type UpdateModelProviderRequest struct {
 	Models         *[]ProviderModel                          `json:"models,omitempty"`
 	Name           *string                                   `json:"name,omitempty"`
 	SecretId       *string                                   `json:"secret_id,omitempty"`
+	Type           *UpdateModelProviderRequestType           `json:"type,omitempty"`
 }
 
 // UpdateModelProviderRequestCredentialMode 凭据使用方式（需求文档 §6.5，D-057）：`substitute`（默认）实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入
 // 真实 Key；`direct` 把 Key 注入实例（兼容选项，租户安全策略不允许直接注入时不能选择；不能做用户隔离的执行目标上仍只用代换）。
 type UpdateModelProviderRequestCredentialMode string
+
+// UpdateModelProviderRequestType defines model for UpdateModelProviderRequest.Type.
+type UpdateModelProviderRequestType string
 
 // UpdateModelRouteGroupRequest defines model for UpdateModelRouteGroupRequest.
 type UpdateModelRouteGroupRequest struct {

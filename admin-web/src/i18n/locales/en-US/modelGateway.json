@@ -531,8 +531,8 @@
     "emptyDescription": "Add a backend model and set its public model name and supported protocols.",
     "deleteTitle": "Delete model",
     "deleteDescription": "This removes {name} from the model catalog. Any route groups referencing it will have those members detached automatically (republished if other members remain, or disabled otherwise).",
-    "backendHelp": "The model name on the upstream or external platform; cannot be changed later.",
-    "routeRefHelp": "The group or channel on the external platform; cannot be changed later. Leave empty for the default group.",
+    "backendHelp": "The model name on the upstream or external platform. Updating it automatically updates and republishes referencing route groups.",
+    "routeRefHelp": "The group or channel on the external platform (leave empty for the default group). Updating it automatically updates and republishes referencing route groups.",
     "contextHelp": "In tokens; leave empty if unknown.",
     "unpriced": "Unpriced",
     "priceSourceCatalog": "models.dev",
@@ -596,11 +596,11 @@
     "dialogDescription": "A route group maps a public model name to ordered backend members. It starts as a draft and takes effect after you add members and publish.",
     "slugHelp": "The name members see when choosing a model; unique within the tenant.",
     "renameWarningTitle": "Sessions in use must pick the model again",
-    "renameWarning": "This route group is published. The new model name takes effect as soon as you save and the old name {slug} stops working right away: running instances' model lists are updated, and sessions that selected {slug} fail on their next model call until the model is picked again in the model selector. To switch over smoothly, create and publish a new route group first, then disable this one.",
+    "renameWarning": "This route group is published. The new model name takes effect as soon as you save (exact slug references in policies and model API keys are renamed automatically), and the old name {slug} stops working right away: running instances' model lists are updated, and sessions that selected {slug} fail on their next model call until the model is picked again in the model selector. To switch over smoothly, create and publish a new route group first, then disable this one.",
     "empty": "No route groups yet",
     "emptyDescription": "Create a route group to give a public model name ordered backend members.",
     "deleteTitle": "Delete route group",
-    "deleteDescription": "This deletes {name} with its members and all revisions. A published route group must be disabled first.",
+    "deleteDescription": "This deletes {name} with its members and all revisions, and automatically cleans up referencing policies and model API keys (published route groups can be deleted directly).",
     "neverPublished": "Not published",
     "unpublishedChanges": "Unpublished changes",
     "version": "v{n}",
@@ -708,11 +708,8 @@
   },
   "errors": {
     "providerSave": {
-      "CONFLICT": "The name is taken, or the connection is referenced by a route group and its URL or isolation scope cannot change (create a new connection instead).",
-      "CONFLICT_NAME": "This name is already taken. Choose another name.",
-      "CONFLICT_BACKEND": "This connection is referenced by a route group, so its upstream URL or isolation scope cannot change (create a new connection instead).",
-      "CONFLICT_INFERENCE_KEY": "Changing the inference URL requires providing a new inference credential.",
-      "CONFLICT_MANAGEMENT_KEY": "Changing the management URL requires providing a new management credential.",
+      "CONFLICT": "This name is already taken. Choose another name.",
+      "OPERATION_IN_PROGRESS": "An inference key rotation of this connection is in progress. Wait for it to finish before changing its URLs or inference credential.",
       "INVALID_ARGUMENT": "Invalid input. Loopback, link-local and cloud metadata addresses are not allowed; provide the management URL and credential together.",
       "UNAVAILABLE": "The platform has no secret master key configured, so credentials cannot be saved right now.",
       "MODEL_GATEWAY_PLUGIN_DISABLED": "This plugin is not enabled for this tenant. Enable it under Model gateway plugins before creating or changing its connections.",
@@ -756,14 +753,14 @@
       "RATE_LIMITED": "Too many probe requests; please wait a moment and try again.",
       "ADDRESS_NOT_ALLOWED": "This address points to cloud metadata, link-local, or reserved space and is blocked.",
       "INVALID_STATE": "This connection is disabled. Enable it or provide a transient API key to probe.",
-      "INVALID_ARGUMENT": "Invalid URL or parameters. Enter a valid http(s) URL (loopback is not allowed); if you changed a saved endpoint, provide a transient API key."
+      "INVALID_ARGUMENT": "Invalid URL or parameters. Enter a valid http(s) URL (loopback, link-local, and cloud metadata addresses are not allowed)."
     },
     "upstreamModels": {
       "UNAVAILABLE": "The model gateway isn't enabled in this deployment, or the Gateway is temporarily unreachable, so upstream models can't be fetched.",
       "RATE_LIMITED": "Too many model fetch requests; please wait a moment and try again.",
       "ADDRESS_NOT_ALLOWED": "This address points to cloud metadata, link-local, or reserved space and is blocked.",
       "INVALID_STATE": "This connection is disabled or upstream model fetching is turned off. Enable it or provide a transient API key.",
-      "INVALID_ARGUMENT": "Invalid URL or parameters. Check that the upstream URL is a valid http(s) URL; if you changed a saved endpoint, save first or provide a transient API key."
+      "INVALID_ARGUMENT": "Invalid URL or parameters. Check that the upstream URL is a valid http(s) URL (loopback, link-local, and cloud metadata addresses are not allowed)."
     },
     "modelSync": {
       "UNAVAILABLE": "The model gateway is not enabled for this deployment or the Gateway is unreachable, so the models cannot be synced."
@@ -1773,7 +1770,7 @@
       "uninstall": "Uninstall",
       "uninstalled": "Uninstalled plugin {name}",
       "uninstallTitle": "Uninstall {name}?",
-      "uninstallDescription": "Removes this plugin registration from the tenant. Providers referencing this plugin must be deleted first.",
+      "uninstallDescription": "Removes this plugin registration from the tenant and automatically removes any providers backed by it along with their route group and policy references.",
       "status": {
         "installed": "Installed",
         "ready": "Ready",

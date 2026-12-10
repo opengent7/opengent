@@ -681,21 +681,23 @@ func (q *Queries) SetModelProviderSecret(ctx context.Context, arg SetModelProvid
 
 const updateModelProvider = `-- name: UpdateModelProvider :one
 UPDATE model_providers
-SET name = coalesce($1, name),
-    base_url = coalesce($2, base_url),
-    secret_id = coalesce($3, secret_id),
-    allowed_project_ids = coalesce($4::text[], allowed_project_ids),
-    models = coalesce($5, models),
-    api_key_enc = coalesce($6, api_key_enc),
-    api_key_last4 = coalesce($7, api_key_last4),
-    credential_mode = coalesce($8, credential_mode),
+SET type = coalesce($1, type),
+    name = coalesce($2, name),
+    base_url = coalesce($3, base_url),
+    secret_id = coalesce($4, secret_id),
+    allowed_project_ids = coalesce($5::text[], allowed_project_ids),
+    models = coalesce($6, models),
+    api_key_enc = coalesce($7, api_key_enc),
+    api_key_last4 = coalesce($8, api_key_last4),
+    credential_mode = coalesce($9, credential_mode),
     last_test_ok = NULL, last_test_error_class = '', last_test_latency_ms = 0, last_test_automatic = false, last_tested_at = NULL,
     updated_at = now()
-WHERE tenant_id = $9 AND id = $10
+WHERE tenant_id = $10 AND id = $11
 RETURNING id, tenant_id, type, name, base_url, api_key_enc, api_key_last4, models, created_by, created_at, updated_at, secret_id, allowed_project_ids, credential_mode, last_test_ok, last_test_error_class, last_test_latency_ms, last_test_automatic, last_tested_at
 `
 
 type UpdateModelProviderParams struct {
+	Type              pgtype.Text
 	Name              pgtype.Text
 	BaseUrl           pgtype.Text
 	SecretID          pgtype.Text
@@ -710,6 +712,7 @@ type UpdateModelProviderParams struct {
 
 func (q *Queries) UpdateModelProvider(ctx context.Context, arg UpdateModelProviderParams) (ModelProvider, error) {
 	row := q.db.QueryRow(ctx, updateModelProvider,
+		arg.Type,
 		arg.Name,
 		arg.BaseUrl,
 		arg.SecretID,

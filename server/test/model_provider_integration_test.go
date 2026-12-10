@@ -57,8 +57,21 @@ func TestModelProviders(t *testing.T) {
 	if r.str("api_key_last4") != "wxyz" || len(r.body["models"].([]any)) != 2 {
 		t.Fatalf("rotate: %v", r.body)
 	}
-	// H3: 不更换凭据直接篡改 base_url 须拒绝，防凭据外泄至第三方地址。
-	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"base_url": "https://evil.example.com/anthropic"}, bearer(w.adminA), h), http.StatusConflict, "CONFLICT")
+	// D-137: 允许直接修改 base_url 与 type 而无需重复填写 api_key，保留已有凭据并记录审计。
+	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"base_url": "https://relay2.example.com/anthropic"}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.str("base_url") != "https://relay2.example.com/anthropic" || r.str("api_key_last4") != "wxyz" {
+		t.Fatalf("base_url update must preserve key: %v", r.body)
+	}
+	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"type": "openai"}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.str("type") != "openai" || r.str("api_key_last4") != "wxyz" {
+		t.Fatalf("type switch must preserve key: %v", r.body)
+	}
+	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{
+		"type": "anthropic", "base_url": "https://llm.example.com/anthropic",
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"name": "x"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
@@ -91,10 +104,11 @@ func TestModelProviders(t *testing.T) {
 	if auditCount(t, "useModelProviderKeys", inst, "success") != 1 {
 		t.Fatal("key use must be audited")
 	}
-	for _, a := range []string{"createModelProvider", "updateModelProvider"} {
-		if auditCount(t, a, id, "success") != 1 {
-			t.Fatalf("%s must be audited", a)
-		}
+	if auditCount(t, "createModelProvider", id, "success") != 1 {
+		t.Fatal("createModelProvider must be audited")
+	}
+	if auditCount(t, "updateModelProvider", id, "success") != 4 {
+		t.Fatalf("updateModelProvider must be audited 4 times, got %d", auditCount(t, "updateModelProvider", id, "success"))
 	}
 	if n := auditParamsContaining(t, "sk-"); n != 0 {
 		t.Fatalf("audit params contain api keys (%d rows)", n)
