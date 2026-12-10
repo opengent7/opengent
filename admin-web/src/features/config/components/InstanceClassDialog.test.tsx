@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import { api } from "~/api/client";
+import { api, ApiError } from "~/api/client";
 import { InstanceClassDialog } from "~/features/config/components/InstanceClassDialog";
 
 afterEach(() => vi.restoreAllMocks());
@@ -143,4 +143,27 @@ it("counts only ready targets matching the selected allowed_target_types for non
 
   await user.click(dialog.getByRole("checkbox", { name: "Kubernetes" }));
   expect(await dialog.findByText(/当前有 1 台就绪的机器支持 gvisor/)).toBeVisible();
+});
+
+it("displays server error inline inside the dialog when saving fails", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.instanceClasses, "create").mockRejectedValue(
+    new ApiError(409, "CONFLICT", "duplicate key", {}, "req_icl_409"),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <InstanceClassDialog tenant="acme" initial={null} onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.type(dialog.getByLabelText("名称"), "QA Class");
+  await user.type(dialog.getByLabelText("标识"), "qa-class-1c1g");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+
+  expect(await dialog.findByText(/req_icl_409/)).toBeVisible();
 });

@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -157,6 +158,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
         </DialogHeader>
         <form onSubmit={form.handleSubmit((v) => scopeValid && save.mutate(v))} noValidate>
           <FieldGroup>
+            {save.error ? <ErrorAlert error={save.error} /> : null}
             <div className="grid grid-cols-2 gap-3">
               <Field data-invalid={Boolean(errors.name)}>
                 <FieldLabel htmlFor="class-name">{t("config:classes.fields.name")}</FieldLabel>
