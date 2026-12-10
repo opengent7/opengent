@@ -189,7 +189,7 @@ func (a *API) EvaluateModelGatewayPolicies(ctx context.Context, req gen.Evaluate
 				WithDetails(map[string]any{"field": "caller_kind"})
 		}
 		if b.Protocol != nil && strings.TrimSpace(string(*b.Protocol)) == "" {
-			return service.EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "protocol must be anthropic, chat or responses").
+			return service.EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "protocol must be anthropic, chat, responses or gemini").
 				WithDetails(map[string]any{"field": "protocol"})
 		}
 		return a.ModelGatewayPolicies.Evaluate(ctx, service.EvaluatePolicyInput{

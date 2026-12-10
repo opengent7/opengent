@@ -40,6 +40,7 @@ describe("MagpieProviderPluginsDrawerButton", () => {
           description: "Copilot plugin",
           website: "https://github.com/features/copilot",
           installed: false,
+          allowed: true,
         },
         {
           spec: "@magpie-community/xss",
@@ -50,6 +51,7 @@ describe("MagpieProviderPluginsDrawerButton", () => {
           description: "Bad javascript URL",
           website: "javascript:alert(1)",
           installed: false,
+          allowed: false,
         },
         {
           spec: "@magpie-community/http",
@@ -60,6 +62,7 @@ describe("MagpieProviderPluginsDrawerButton", () => {
           description: "Insecure http URL",
           website: "http://example.com/plugin",
           installed: false,
+          allowed: false,
         },
       ],
     });

@@ -533,6 +533,14 @@ function MagpieProviderPluginsPanel({
                                 {item.stars}
                               </span>
                             ) : null}
+                            {!item.installed && !item.allowed ? (
+                              <Badge
+                                variant="outline"
+                                className="text-[11px] text-muted-foreground"
+                              >
+                                {t("modelGateway:magpiePlugins.catalog.notAllowed")}
+                              </Badge>
+                            ) : null}
                             {safeWebsite ? (
                               <a
                                 href={safeWebsite}
@@ -564,7 +572,12 @@ function MagpieProviderPluginsPanel({
                             type="button"
                             size="sm"
                             variant="outline"
-                            disabled={!d129Effective || installMutation.isPending}
+                            disabled={!d129Effective || !item.allowed || installMutation.isPending}
+                            title={
+                              !item.allowed
+                                ? t("modelGateway:magpiePlugins.catalog.notAllowedHint")
+                                : undefined
+                            }
                             onClick={() => installMutation.mutate(item.spec)}
                           >
                             <DownloadIcon data-icon="inline-start" />

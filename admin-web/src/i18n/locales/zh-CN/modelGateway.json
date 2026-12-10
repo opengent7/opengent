@@ -1751,6 +1751,8 @@
       "searchPlaceholder": "搜索 Magpie 社区供应商插件…",
       "offlineNotice": "当前展示内置精选清单（远端 Magpie 插件目录暂不可达）。",
       "installed": "已安装",
+      "notAllowed": "白名单未放行",
+      "notAllowedHint": "平台白名单尚未放行该插件包，请超级管理员在「平台设置 → 模型网关」中添加后安装。",
       "website": "官网",
       "empty": "未找到匹配的供应商插件。"
     },

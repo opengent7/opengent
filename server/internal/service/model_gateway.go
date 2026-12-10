@@ -283,6 +283,7 @@ func (s *ModelGatewayService) ListUpstreamModels(ctx context.Context, id string)
 
 func (s *ModelGatewayService) prepareTransientProbe(
 	ctx context.Context, providerID, apiKey string,
+	upstreamProvider *string, upstreamConfig *domain.UpstreamCloudConfig,
 	baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL *string,
 	baseAPI, authHeader string, cost int, nativeErrMsg string, requireFetchModels bool,
 	extraCheck func() error,
@@ -300,6 +301,20 @@ func (s *ModelGatewayService) prepareTransientProbe(
 	}
 	if err := validateProbeInputs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, baseAPI, authHeader, apiKey); err != nil {
 		return store.Scope{}, nil, err
+	}
+	reqUp := ""
+	if upstreamProvider != nil {
+		reqUp = strings.TrimSpace(*upstreamProvider)
+		*upstreamProvider = reqUp
+	}
+	if providerID == "" && (reqUp != "" || (upstreamConfig != nil && !upstreamConfig.IsEmpty())) {
+		if upstreamConfig != nil {
+			norm, nerr := upstreamConfig.Normalize(reqUp)
+			if nerr != nil {
+				return store.Scope{}, nil, gatewayFieldErr(nerr)
+			}
+			*upstreamConfig = norm
+		}
 	}
 	if extraCheck != nil {
 		if err := extraCheck(); err != nil {
@@ -324,17 +339,44 @@ func (s *ModelGatewayService) prepareTransientProbe(
 		if prov.ProviderKind != domain.GatewayKindNative {
 			return invalidArgument("provider_id", errors.New(nativeErrMsg))
 		}
-		if requireFetchModels && !prov.FetchModels {
+		if requireFetchModels && !prov.FetchModels && !domain.IsCloudUpstreamProvider(prov.UpstreamProvider) {
 			return errs.New(errs.CodeInvalidState, "upstream model fetching is disabled for this provider")
+		}
+		effUp := reqUp
+		if effUp == "" {
+			effUp = prov.UpstreamProvider
+		}
+		if upstreamConfig != nil && !upstreamConfig.IsEmpty() {
+			norm, nerr := upstreamConfig.Normalize(effUp)
+			if nerr != nil {
+				return gatewayFieldErr(nerr)
+			}
+			*upstreamConfig = norm
 		}
 		if apiKey == "" {
 			if prov.Status != domain.GatewayStatusActive {
 				return errs.New(errs.CodeInvalidState, "the provider is disabled; enable it or provide a transient api_key")
 			}
+			if reqUp != "" && reqUp != prov.UpstreamProvider {
+				return invalidArgument("upstream_provider", errors.New("cannot override upstream_provider while reusing saved credentials; provide a transient api_key"))
+			}
+			savedSet := savedProviderURLSet(prov)
 			if _, err := domain.ValidateSavedProbeOverridesWithGemini(
-				savedProviderURLSet(prov), *baseURL, *chatURL, *responsesURL, *anthropicURL, *geminiURL, *modelsURL,
+				savedSet, *baseURL, *chatURL, *responsesURL, *anthropicURL, *geminiURL, *modelsURL,
 			); err != nil {
-				return gatewayFieldErr(err)
+				if !domain.IsCloudUpstreamProvider(prov.UpstreamProvider) {
+					return gatewayFieldErr(err)
+				}
+				primary, hasPrimary := savedSet.PrimaryConfiguredURL()
+				for _, u := range []string{*baseURL, *chatURL, *responsesURL, *anthropicURL, *geminiURL, *modelsURL} {
+					if strings.TrimSpace(u) == "" {
+						continue
+					}
+					sameSaved := hasPrimary && domain.SameOriginAndPrefix(u, primary)
+					if !sameSaved && !domain.IsOfficialCloudHost(prov.UpstreamProvider, u) {
+						return gatewayFieldErr(err)
+					}
+				}
 			}
 		}
 		return nil
@@ -352,6 +394,7 @@ func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.P
 	}
 	scope, prober, err := s.prepareTransientProbe(
 		ctx, req.ProviderID, req.APIKey,
+		&req.UpstreamProvider, &req.UpstreamConfig,
 		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.GeminiBaseURL, &req.ModelsURL,
 		req.BaseAPI, req.AuthHeader, cost,
 		"protocol detection is only supported for opengent native providers", false,
@@ -398,6 +441,7 @@ func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.P
 func (s *ModelGatewayService) FetchUpstreamModels(ctx context.Context, req gateway.FetchModelsRequest) (gateway.ModelDiscoveryResult, error) {
 	scope, prober, err := s.prepareTransientProbe(
 		ctx, req.ProviderID, req.APIKey,
+		&req.UpstreamProvider, &req.UpstreamConfig,
 		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.GeminiBaseURL, &req.ModelsURL,
 		req.BaseAPI, req.AuthHeader, 1,
 		"transient model fetch is only supported for opengent native providers", true, nil,

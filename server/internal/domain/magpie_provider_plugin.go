@@ -313,6 +313,7 @@ type MagpiePluginCatalogEntry struct {
 	Version     string `json:"version,omitempty"`
 	Website     string `json:"website,omitempty"`
 	Installed   bool   `json:"installed"`
+	Allowed     bool   `json:"allowed"`
 	PluginID    string `json:"plugin_id,omitempty"`
 }
 

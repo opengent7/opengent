@@ -132,7 +132,7 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 	}
 	tokens := func(n int64) pgtype.Int8 { return pgtype.Int8{Int64: n, Valid: usage != domain.LLMUsageUnknown} }
 	cost, err := estimateCost(u.Price, usage, domain.LLMTokens{
-		Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheWrite: u.CacheWriteTokens,
+		Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheWrite: u.CacheWriteTokens, CacheWrite1h: u.CacheWrite1hTokens,
 	})
 	if err != nil {
 		return err
@@ -346,7 +346,7 @@ func llmCost(e gateway.ModelRequestEvent, usage string) (eventCost, error) {
 		return eventCost{}, nil
 	}
 	return estimateCost(e.Price, usage, domain.LLMTokens{
-		Input: e.InputTokens, Output: e.OutputTokens, CacheRead: e.CacheReadTokens, CacheWrite: e.CacheWriteTokens,
+		Input: e.InputTokens, Output: e.OutputTokens, CacheRead: e.CacheReadTokens, CacheWrite: e.CacheWriteTokens, CacheWrite1h: e.CacheWrite1hTokens,
 	})
 }
 

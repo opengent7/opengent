@@ -353,6 +353,7 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		rawType, rawError, rawID, rawModel, rawStopReason []byte
 		rawDelta, rawChoices, rawUsage                    []byte
 		rawContentBlock, rawMessage, rawResponse          []byte
+		rawStatus, rawIncompleteDetails, rawOutput        []byte
 	)
 	for i := range fields {
 		f := &fields[i]
@@ -385,6 +386,12 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			rawMessage = val
 		case "response":
 			rawResponse = val
+		case "status":
+			rawStatus = val
+		case "incomplete_details":
+			rawIncompleteDetails = val
+		case "output":
+			rawOutput = val
 		default:
 			if hasASCIIUpper(k) {
 				s.parseSlowJSON(b)
@@ -631,18 +638,39 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		if !idOK || !modelOK {
 			return true
 		}
-		var respID, respModel string
+		var respID, respModel, respStop string
 		var respUsage *rUsage
 		if len(rawResponse) > 0 && !bytes.Equal(rawResponse, nullLiteral) {
 			var resp struct {
-				ID    string  `json:"id"`
-				Model string  `json:"model"`
-				Usage *rUsage `json:"usage"`
+				ID                string                      `json:"id"`
+				Model             string                      `json:"model"`
+				Status            string                      `json:"status"`
+				IncompleteDetails *responsesIncompleteDetails `json:"incomplete_details"`
+				Output            []responsesOutputType       `json:"output"`
+				Usage             *rUsage                     `json:"usage"`
 			}
 			if json.Unmarshal(rawResponse, &resp) != nil {
 				return true
 			}
 			respID, respModel, respUsage = resp.ID, resp.Model, resp.Usage
+			respStop = responsesStopReason(resp.Status, resp.IncompleteDetails, resp.Output)
+		} else if len(rawStatus) > 0 && !bytes.Equal(rawStatus, nullLiteral) {
+			if stVal, ok := decodeRawStr(rawStatus); ok && !stVal.empty() {
+				var inc *responsesIncompleteDetails
+				if len(rawIncompleteDetails) > 0 && !bytes.Equal(rawIncompleteDetails, nullLiteral) {
+					var parsed responsesIncompleteDetails
+					if json.Unmarshal(rawIncompleteDetails, &parsed) == nil {
+						inc = &parsed
+					}
+				}
+				var out []responsesOutputType
+				if len(rawOutput) > 0 && !bytes.Equal(rawOutput, nullLiteral) {
+					_ = json.Unmarshal(rawOutput, &out)
+				}
+				var stStr string
+				stVal.assignTo(&stStr)
+				respStop = responsesStopReason(stStr, inc, out)
+			}
 		}
 		var ru *rUsage
 		if len(rawUsage) > 0 && !bytes.Equal(rawUsage, nullLiteral) {
@@ -659,6 +687,9 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			idVal.assignTo(&s.u.ResponseID)
 		} else if evType.hasPrefix("response.") && respID != "" {
 			s.u.ResponseID = respID
+		}
+		if respStop != "" {
+			s.u.Stop = respStop
 		}
 		s.saw(respModel)
 		modelVal.assignTo(&s.served)
@@ -797,14 +828,20 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 		}
 	case wire.Responses:
 		var v struct {
-			ID       string  `json:"id"`
-			Type     string  `json:"type"`
-			Model    string  `json:"model"`
-			Usage    *rUsage `json:"usage"`
-			Response struct {
-				ID    string  `json:"id"`
-				Model string  `json:"model"`
-				Usage *rUsage `json:"usage"`
+			ID                string                      `json:"id"`
+			Type              string                      `json:"type"`
+			Model             string                      `json:"model"`
+			Status            string                      `json:"status"`
+			IncompleteDetails *responsesIncompleteDetails `json:"incomplete_details"`
+			Output            []responsesOutputType       `json:"output"`
+			Usage             *rUsage                     `json:"usage"`
+			Response          struct {
+				ID                string                      `json:"id"`
+				Model             string                      `json:"model"`
+				Status            string                      `json:"status"`
+				IncompleteDetails *responsesIncompleteDetails `json:"incomplete_details"`
+				Output            []responsesOutputType       `json:"output"`
+				Usage             *rUsage                     `json:"usage"`
 			} `json:"response"`
 		}
 		if json.Unmarshal(b, &v) == nil {
@@ -815,6 +852,11 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 				s.u.add(Usage{ResponseID: v.ID})
 			} else if strings.HasPrefix(v.Type, "response.") {
 				s.u.add(Usage{ResponseID: v.Response.ID})
+			}
+			if st := responsesStopReason(v.Response.Status, v.Response.IncompleteDetails, v.Response.Output); st != "" {
+				s.u.Stop = st
+			} else if st := responsesStopReason(v.Status, v.IncompleteDetails, v.Output); st != "" {
+				s.u.Stop = st
 			}
 			s.saw(v.Response.Model)
 			s.saw(v.Model)

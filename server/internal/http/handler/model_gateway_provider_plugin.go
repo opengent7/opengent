@@ -37,6 +37,7 @@ func (a *API) ListModelGatewayProviderPluginCatalog(ctx context.Context, req gen
 				Version:     optStr(it.Version),
 				Website:     optStr(it.Website),
 				Installed:   it.Installed,
+				Allowed:     it.Allowed,
 				PluginId:    optStr(it.PluginID),
 			}
 		}),

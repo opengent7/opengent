@@ -493,6 +493,35 @@ func OfficialCloudProviderURL(upstreamProvider string, cfg UpstreamCloudConfig) 
 	return ResolvedProviderURL{}, false
 }
 
+// IsOfficialCloudHost reports whether rawURL's HTTPS host belongs to the official cloud domain for upstreamProvider.
+// Used to prevent saved cloud credentials from being redirected to arbitrary hosts during transient probes.
+func IsOfficialCloudHost(upstreamProvider, rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" {
+		return false
+	}
+	switch upstreamProvider {
+	case UpstreamBedrock:
+		return (strings.HasPrefix(host, "bedrock-runtime.") && strings.HasSuffix(host, ".amazonaws.com")) ||
+			(strings.HasPrefix(host, "bedrock.") && strings.HasSuffix(host, ".amazonaws.com")) ||
+			(strings.HasPrefix(host, "bedrock-mantle.") && strings.HasSuffix(host, ".api.aws"))
+	case UpstreamVertex:
+		return host == "aiplatform.googleapis.com" ||
+			strings.HasSuffix(host, "-aiplatform.googleapis.com") ||
+			(strings.HasPrefix(host, "aiplatform.") && strings.HasSuffix(host, ".rep.googleapis.com"))
+	case UpstreamAzure:
+		return strings.HasSuffix(host, ".openai.azure.com") ||
+			strings.HasSuffix(host, ".cognitiveservices.azure.com") ||
+			strings.HasSuffix(host, ".services.ai.azure.com")
+	default:
+		return false
+	}
+}
+
 // 一旦配置任一协议独立基址即严禁回退 legacy 或官方地址，防止将未配协议的密钥发往第三方或官方域名。
 func ResolveNativeProviderURL(upstreamProvider, legacyBase, chatBase, responsesBase, anthropicBase, protocol string) (ResolvedProviderURL, bool) {
 	return ResolveNativeProviderURLWithGemini(upstreamProvider, UpstreamCloudConfig{}, legacyBase, chatBase, responsesBase, anthropicBase, "", protocol)

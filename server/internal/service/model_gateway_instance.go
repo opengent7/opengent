@@ -21,6 +21,9 @@ import (
 
 var instanceGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses, adapter.GatewayChat}
 
+// 虚拟 Key 可直接调用包含原生 Gemini 在内的全部模型网关协议。
+var virtualKeyGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses, adapter.GatewayChat, domain.GatewayProtocolGemini}
+
 // 仅含内置 Agent 协议；ACP(chat) 只在租户启用并经 ACPDelivery 时才判定告警。
 var instanceBuiltinGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses}
 
@@ -164,6 +167,10 @@ func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 
 // 可用性判定须与 CredentialService.ResolveModelRoute 一致（只读元数据，不读凭据）。
 func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) (instanceGatewayRoutes, error) {
+	return listProjectGatewayRoutesForProtocols(ctx, q, tenantID, projectID, instanceGatewayProtocols)
+}
+
+func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, protocols []string) (instanceGatewayRoutes, error) {
 	out := instanceGatewayRoutes{Models: map[string][]adapter.Model{}, RouteGroupBySlug: map[string]string{}}
 	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
 	if err != nil {
@@ -218,7 +225,7 @@ func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, pr
 	}
 	for _, g := range allowed {
 		served := false
-		for _, proto := range instanceGatewayProtocols {
+		for _, proto := range protocols {
 			client := wire.Protocol(proto)
 			if !slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
 				p, ok := providerByID[m.ProviderID]

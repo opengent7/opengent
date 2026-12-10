@@ -563,6 +563,18 @@ class DetectModelGatewayProtocolsRequestBaseApi(_StrEnum):
     GEMINI = "gemini"
 
 
+class DetectModelGatewayProtocolsRequestUpstreamProvider(_StrEnum):
+    VALUE_0 = ""
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    GEMINI = "gemini"
+    OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
+    VERTEX = "vertex"
+    AZURE = "azure"
+    MAGPIE_PLUGIN = "magpie_plugin"
+
+
 class EffectiveLifecyclePolicySourcesAdditionalProperty(_StrEnum):
     PLATFORM = "platform"
     TENANT = "tenant"
@@ -710,6 +722,18 @@ class FetchModelGatewayUpstreamModelsRequestBaseApi(_StrEnum):
     RESPONSES = "responses"
     ANTHROPIC = "anthropic"
     GEMINI = "gemini"
+
+
+class FetchModelGatewayUpstreamModelsRequestUpstreamProvider(_StrEnum):
+    VALUE_0 = ""
+    ANTHROPIC = "anthropic"
+    OPENAI = "openai"
+    GEMINI = "gemini"
+    OPENAI_COMPATIBLE = "openai_compatible"
+    BEDROCK = "bedrock"
+    VERTEX = "vertex"
+    AZURE = "azure"
+    MAGPIE_PLUGIN = "magpie_plugin"
 
 
 class GatewayProtocol(_StrEnum):
@@ -4673,6 +4697,8 @@ class DesktopReleaseList(_ExtraModel[Any]):
 @define
 class DetectModelGatewayProtocolsRequest(_ExtraModel[Any]):
     provider_id: Unset | str = UNSET
+    upstream_provider: Unset | DetectModelGatewayProtocolsRequestUpstreamProvider = UNSET
+    upstream_config: Unset | ModelGatewayUpstreamConfig = UNSET
     base_url: Unset | str = UNSET
     base_api: Unset | DetectModelGatewayProtocolsRequestBaseApi = UNSET
     chat_base_url: Unset | str = UNSET
@@ -4924,6 +4950,8 @@ class FetchAgentArtifactsRequest(_ExtraModel[Any]):
 @define
 class FetchModelGatewayUpstreamModelsRequest(_ExtraModel[Any]):
     provider_id: Unset | str = UNSET
+    upstream_provider: Unset | FetchModelGatewayUpstreamModelsRequestUpstreamProvider = UNSET
+    upstream_config: Unset | ModelGatewayUpstreamConfig = UNSET
     base_url: Unset | str = UNSET
     base_api: Unset | FetchModelGatewayUpstreamModelsRequestBaseApi = UNSET
     chat_base_url: Unset | str = UNSET
@@ -6779,6 +6807,7 @@ class ModelGatewayProviderPluginCatalogEntry(_ExtraModel[Any]):
     name: str
     description: str
     installed: bool
+    allowed: bool
     provider_id: Unset | str = UNSET
     stars: Unset | int = UNSET
     version: Unset | str = UNSET
@@ -7139,6 +7168,7 @@ class ModelPrice(_ExtraModel[Any]):
     currency: Unset | ModelPriceCurrency = UNSET
     cache_read_per_mtok: Unset | str = UNSET
     cache_write_per_mtok: Unset | str = UNSET
+    cache_write_1h_per_mtok: Unset | str = UNSET
 
 
 @define
@@ -10063,6 +10093,7 @@ __all__ = [
     "DetectModelGatewayProtocolsRequest",
     "DetectModelGatewayProtocolsRequestAuthHeader",
     "DetectModelGatewayProtocolsRequestBaseApi",
+    "DetectModelGatewayProtocolsRequestUpstreamProvider",
     "DetectModelGatewayProtocolsResponse",
     "EffectiveLifecyclePolicy",
     "EffectiveLifecyclePolicyMemberIdleTimeout",
@@ -10104,6 +10135,7 @@ __all__ = [
     "FetchModelGatewayUpstreamModelsRequest",
     "FetchModelGatewayUpstreamModelsRequestAuthHeader",
     "FetchModelGatewayUpstreamModelsRequestBaseApi",
+    "FetchModelGatewayUpstreamModelsRequestUpstreamProvider",
     "FinishProviderPluginOAuthRequest",
     "GatewayProtocol",
     "GatewayTicket",

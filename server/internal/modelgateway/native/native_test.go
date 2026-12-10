@@ -162,7 +162,7 @@ func TestPassthroughSameProtocol(t *testing.T) {
 		{
 			wire.Responses, "v1/responses", `{"model":"client-model","stream":true,"input":"SECRET_PROMPT"}`, true,
 			"text/event-stream", responsesSSE,
-			meter.Usage{Input: 40, Output: 7, CacheRead: 10, Served: "gpt-5-served", ResponseID: "resp_FAKE"},
+			meter.Usage{Input: 40, Output: 7, CacheRead: 10, Served: "gpt-5-served", ResponseID: "resp_FAKE", Stop: "end_turn"},
 		},
 		{
 			wire.Responses, "v1/responses", `{"model":"client-model","input":"SECRET_PROMPT"}`, false,

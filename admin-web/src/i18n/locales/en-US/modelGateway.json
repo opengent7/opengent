@@ -1751,6 +1751,8 @@
       "searchPlaceholder": "Search Magpie community provider plugins…",
       "offlineNotice": "Showing curated offline catalog (remote Magpie registry unavailable).",
       "installed": "Installed",
+      "notAllowed": "Not allowlisted",
+      "notAllowedHint": "Not on the platform Magpie provider plugin allowlist. Ask a super admin to approve this spec in Platform Settings → Model Gateway.",
       "website": "Website",
       "empty": "No matching provider plugins found."
     },

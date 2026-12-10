@@ -426,7 +426,7 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 	n := func(v int64) string { return strconv.FormatInt(v, 10) }
 	header := []string{
 		r.GroupBy, "label", "request_count", "failed_count", "denied_count", "aborted_count", "usage_reported_count",
-		"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "avg_latency_ms", "attempt_count",
+		"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_write_1h_tokens", "reasoning_tokens", "avg_latency_ms", "attempt_count",
 	}
 	if r.GroupBy == LLMGroupModel {
 		header = append([]string{r.GroupBy, "label", "requested_model", "served_model"}, header[2:]...)
@@ -444,7 +444,7 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 		m := row.Metrics
 		line := []string{
 			csvSafe(row.Key), csvSafe(row.Label), n(m.RequestCount), n(m.FailedCount), n(m.DeniedCount), n(m.AbortedCount),
-			n(m.UsageReportedCount), n(m.InputTokens), n(m.OutputTokens), n(m.CacheReadTokens), n(m.CacheWriteTokens),
+			n(m.UsageReportedCount), n(m.InputTokens), n(m.OutputTokens), n(m.CacheReadTokens), n(m.CacheWriteTokens), n(m.CacheWrite1hTokens), n(m.ReasoningTokens),
 			strconv.FormatFloat(m.AvgLatencyMS(), 'f', 1, 64), n(m.AttemptCount),
 		}
 		if r.GroupBy == LLMGroupModel {

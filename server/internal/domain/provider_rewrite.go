@@ -126,11 +126,21 @@ func QwenCodeACPModelID(slug, authMethodID string) string {
 	return "$runtime|" + authMethodID + "|" + slug + "(" + authMethodID + ")"
 }
 
-// OpenCodeBaseURL 适配 @ai-sdk/anthropic（自动拼 /messages 而非 /v1/messages）与 @ai-sdk/openai-compatible（/v1/chat/completions）。
+// OpenCodeBaseURL 适配 @ai-sdk/anthropic（自动拼 /messages 而非 /v1/messages）、@ai-sdk/google（/v1beta/models/...）与 @ai-sdk/openai-compatible（/v1/chat/completions）。
 func OpenCodeBaseURL(protocol, baseURL string) string {
 	trimmed := strings.TrimRight(baseURL, "/")
-	if protocol == GatewayProtocolAnthropic && trimmed != "" && !strings.HasSuffix(trimmed, "/v1") {
-		return trimmed + "/v1"
+	if trimmed == "" {
+		return ""
+	}
+	switch protocol {
+	case GatewayProtocolAnthropic:
+		if !strings.HasSuffix(trimmed, "/v1") {
+			return trimmed + "/v1"
+		}
+	case GatewayProtocolGemini:
+		if !strings.HasSuffix(trimmed, "/v1beta") && !strings.HasSuffix(trimmed, "/v1") {
+			return trimmed + "/v1beta"
+		}
 	}
 	return trimmed
 }

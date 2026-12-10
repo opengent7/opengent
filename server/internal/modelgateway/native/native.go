@@ -188,7 +188,12 @@ func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]mo
 		models = append(models, m)
 	}
 	for _, item := range payload.Models {
-		id := strings.TrimPrefix(strings.TrimSpace(item.Name), "models/")
+		id := strings.TrimSpace(item.Name)
+		if idx := strings.LastIndex(id, "/models/"); idx >= 0 {
+			id = id[idx+len("/models/"):]
+		} else {
+			id = strings.TrimPrefix(id, "models/")
+		}
 		if !modelText(id, maxModelIDLen) || seen[id] {
 			continue
 		}

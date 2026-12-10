@@ -241,7 +241,40 @@ func (u gUsage) streamed(p *promptCount) Usage {
 	}, u.PromptTokenCount)
 }
 
-// Intentionally ignores Responses status/incomplete_details (outside metadata allow-list).
+type responsesOutputType struct {
+	Type string `json:"type"`
+}
+
+type responsesIncompleteDetails struct {
+	Reason string `json:"reason"`
+}
+
+// responsesStopReason maps OpenAI Responses terminal status/incomplete_details strictly through a 4-constant
+// static allow-list so zero free-text upstream content can ever enter ledger stop_reason (D-076).
+func responsesStopReason(status string, inc *responsesIncompleteDetails, output []responsesOutputType) string {
+	switch status {
+	case "completed":
+		for _, item := range output {
+			if item.Type == "function_call" {
+				return "tool_calls"
+			}
+		}
+		return "end_turn"
+	case "incomplete":
+		if inc == nil {
+			return ""
+		}
+		switch inc.Reason {
+		case "max_output_tokens":
+			return "max_output_tokens"
+		case "content_filter":
+			return "content_filter"
+		}
+	}
+	return ""
+}
+
+// upstreamStop extracts stop_reason / finish_reason / finishReason for Anthropic, Chat, and Gemini payloads.
 func upstreamStop(b []byte) string {
 	if !bytes.Contains(b, []byte(`stop_reason"`)) && !bytes.Contains(b, []byte(`finish_reason"`)) && !bytes.Contains(b, []byte(`finishReason"`)) {
 		return ""

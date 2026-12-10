@@ -99,27 +99,29 @@ type ModelDiscoveryResult struct {
 }
 
 type ProtocolDetectRequest struct {
-	TenantID                string   `json:"tenant_id"`
-	ProviderID              string   `json:"provider_id,omitempty"`
-	BaseURL                 string   `json:"base_url,omitempty"`
-	BaseURLCleared          bool     `json:"base_url_cleared,omitempty"`
-	BaseAPI                 string   `json:"base_api,omitempty"`
-	ChatBaseURL             string   `json:"chat_base_url,omitempty"`
-	ChatBaseURLCleared      bool     `json:"chat_base_url_cleared,omitempty"`
-	ResponsesBaseURL        string   `json:"responses_base_url,omitempty"`
-	ResponsesBaseURLCleared bool     `json:"responses_base_url_cleared,omitempty"`
-	AnthropicBaseURL        string   `json:"anthropic_base_url,omitempty"`
-	AnthropicBaseURLCleared bool     `json:"anthropic_base_url_cleared,omitempty"`
-	GeminiBaseURL           string   `json:"gemini_base_url,omitempty"`
-	GeminiBaseURLCleared    bool     `json:"gemini_base_url_cleared,omitempty"`
-	ModelsURL               string   `json:"models_url,omitempty"`
-	ModelsURLCleared        bool     `json:"models_url_cleared,omitempty"`
-	APIKey                  string   `json:"api_key,omitempty"`
-	AuthHeader              string   `json:"auth_header,omitempty"`
-	Model                   string   `json:"model,omitempty"`
-	Models                  []string `json:"models,omitempty"`
-	PerModel                bool     `json:"per_model,omitempty"`
-	FetchModelsDisabled     bool     `json:"fetch_models_disabled,omitempty"`
+	TenantID                string                     `json:"tenant_id"`
+	ProviderID              string                     `json:"provider_id,omitempty"`
+	UpstreamProvider        string                     `json:"upstream_provider,omitempty"`
+	UpstreamConfig          domain.UpstreamCloudConfig `json:"upstream_config,omitempty"`
+	BaseURL                 string                     `json:"base_url,omitempty"`
+	BaseURLCleared          bool                       `json:"base_url_cleared,omitempty"`
+	BaseAPI                 string                     `json:"base_api,omitempty"`
+	ChatBaseURL             string                     `json:"chat_base_url,omitempty"`
+	ChatBaseURLCleared      bool                       `json:"chat_base_url_cleared,omitempty"`
+	ResponsesBaseURL        string                     `json:"responses_base_url,omitempty"`
+	ResponsesBaseURLCleared bool                       `json:"responses_base_url_cleared,omitempty"`
+	AnthropicBaseURL        string                     `json:"anthropic_base_url,omitempty"`
+	AnthropicBaseURLCleared bool                       `json:"anthropic_base_url_cleared,omitempty"`
+	GeminiBaseURL           string                     `json:"gemini_base_url,omitempty"`
+	GeminiBaseURLCleared    bool                       `json:"gemini_base_url_cleared,omitempty"`
+	ModelsURL               string                     `json:"models_url,omitempty"`
+	ModelsURLCleared        bool                       `json:"models_url_cleared,omitempty"`
+	APIKey                  string                     `json:"api_key,omitempty"`
+	AuthHeader              string                     `json:"auth_header,omitempty"`
+	Model                   string                     `json:"model,omitempty"`
+	Models                  []string                   `json:"models,omitempty"`
+	PerModel                bool                       `json:"per_model,omitempty"`
+	FetchModelsDisabled     bool                       `json:"fetch_models_disabled,omitempty"`
 }
 
 type ProtocolProbeItem struct {
@@ -146,23 +148,25 @@ type ProtocolDetectResult struct {
 }
 
 type FetchModelsRequest struct {
-	TenantID                string `json:"tenant_id"`
-	ProviderID              string `json:"provider_id,omitempty"`
-	BaseURL                 string `json:"base_url,omitempty"`
-	BaseURLCleared          bool   `json:"base_url_cleared,omitempty"`
-	BaseAPI                 string `json:"base_api,omitempty"`
-	ChatBaseURL             string `json:"chat_base_url,omitempty"`
-	ChatBaseURLCleared      bool   `json:"chat_base_url_cleared,omitempty"`
-	ResponsesBaseURL        string `json:"responses_base_url,omitempty"`
-	ResponsesBaseURLCleared bool   `json:"responses_base_url_cleared,omitempty"`
-	AnthropicBaseURL        string `json:"anthropic_base_url,omitempty"`
-	AnthropicBaseURLCleared bool   `json:"anthropic_base_url_cleared,omitempty"`
-	GeminiBaseURL           string `json:"gemini_base_url,omitempty"`
-	GeminiBaseURLCleared    bool   `json:"gemini_base_url_cleared,omitempty"`
-	ModelsURL               string `json:"models_url,omitempty"`
-	ModelsURLCleared        bool   `json:"models_url_cleared,omitempty"`
-	APIKey                  string `json:"api_key,omitempty"`
-	AuthHeader              string `json:"auth_header,omitempty"`
+	TenantID                string                     `json:"tenant_id"`
+	ProviderID              string                     `json:"provider_id,omitempty"`
+	UpstreamProvider        string                     `json:"upstream_provider,omitempty"`
+	UpstreamConfig          domain.UpstreamCloudConfig `json:"upstream_config,omitempty"`
+	BaseURL                 string                     `json:"base_url,omitempty"`
+	BaseURLCleared          bool                       `json:"base_url_cleared,omitempty"`
+	BaseAPI                 string                     `json:"base_api,omitempty"`
+	ChatBaseURL             string                     `json:"chat_base_url,omitempty"`
+	ChatBaseURLCleared      bool                       `json:"chat_base_url_cleared,omitempty"`
+	ResponsesBaseURL        string                     `json:"responses_base_url,omitempty"`
+	ResponsesBaseURLCleared bool                       `json:"responses_base_url_cleared,omitempty"`
+	AnthropicBaseURL        string                     `json:"anthropic_base_url,omitempty"`
+	AnthropicBaseURLCleared bool                       `json:"anthropic_base_url_cleared,omitempty"`
+	GeminiBaseURL           string                     `json:"gemini_base_url,omitempty"`
+	GeminiBaseURLCleared    bool                       `json:"gemini_base_url_cleared,omitempty"`
+	ModelsURL               string                     `json:"models_url,omitempty"`
+	ModelsURLCleared        bool                       `json:"models_url_cleared,omitempty"`
+	APIKey                  string                     `json:"api_key,omitempty"`
+	AuthHeader              string                     `json:"auth_header,omitempty"`
 }
 
 // 用于区分“连接不存在”与“Gateway 未开启模型网关”的普通 404。
@@ -248,7 +252,7 @@ func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, r
 	switch {
 	case !probe.Active:
 		return done(domain.GatewayTestDisabled)
-	case !probe.External && probe.FetchModelsDisabled:
+	case !probe.External && probe.FetchModelsDisabled && !domain.IsCloudUpstreamProvider(probe.UpstreamProvider):
 		return done(domain.GatewayTestUnsupported)
 	case !ok:
 		return done(domain.GatewayTestPluginUnavailable)
@@ -320,7 +324,7 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 	switch {
 	case !probe.Active:
 		return done(domain.GatewayTestDisabled)
-	case !probe.External && probe.FetchModelsDisabled:
+	case !probe.External && probe.FetchModelsDisabled && !domain.IsCloudUpstreamProvider(probe.UpstreamProvider):
 		return done(domain.GatewayTestUnsupported)
 	case !ok:
 		return done(domain.GatewayTestPluginUnavailable)
@@ -770,6 +774,76 @@ func (g *ModelGateway) validateProbeURL(raw string) (*url.URL, bool) {
 	return u, true
 }
 
+func resolveProbeCloudConfig(saved *ModelConnectionProbe, reqProvider string, reqCfg domain.UpstreamCloudConfig, hasTransientKey bool) (string, domain.UpstreamCloudConfig, bool) {
+	reqProvider = strings.TrimSpace(reqProvider)
+	if saved != nil && !hasTransientKey {
+		if reqProvider != "" && reqProvider != saved.UpstreamProvider {
+			return "", domain.UpstreamCloudConfig{}, false
+		}
+		up := saved.UpstreamProvider
+		cfg := saved.CloudConfig
+		if !reqCfg.IsEmpty() {
+			norm, err := reqCfg.Normalize(up)
+			if err != nil {
+				return "", domain.UpstreamCloudConfig{}, false
+			}
+			cfg = norm
+		}
+		return up, cfg, true
+	}
+	up := reqProvider
+	if up == "" && saved != nil {
+		up = saved.UpstreamProvider
+	}
+	cfg := reqCfg
+	if cfg.IsEmpty() && saved != nil && up == saved.UpstreamProvider {
+		cfg = saved.CloudConfig
+	}
+	if !cfg.IsEmpty() || domain.IsCloudUpstreamProvider(up) {
+		norm, err := cfg.Normalize(up)
+		if err != nil {
+			return "", domain.UpstreamCloudConfig{}, false
+		}
+		cfg = norm
+	}
+	return up, cfg, true
+}
+
+func probeSavedURLAllowed(upstreamProvider, rawURL, savedPrimary string, hasSavedPrimary bool) bool {
+	if !hasSavedPrimary {
+		return true
+	}
+	if domain.SameOriginAndPrefix(rawURL, savedPrimary) {
+		return true
+	}
+	if domain.IsCloudUpstreamProvider(upstreamProvider) && domain.IsOfficialCloudHost(upstreamProvider, rawURL) {
+		return true
+	}
+	return false
+}
+
+func validateSavedProbeRequestOverrides(saved *ModelConnectionProbe, upstreamProvider string, baseURL, chatURL, respURL, anthURL, gemURL, modelsURL string) bool {
+	savedSet := savedURLSetFromProbe(saved)
+	if _, err := domain.ValidateSavedProbeOverridesWithGemini(
+		savedSet, baseURL, chatURL, respURL, anthURL, gemURL, modelsURL,
+	); err == nil {
+		return true
+	}
+	if !domain.IsCloudUpstreamProvider(upstreamProvider) {
+		return false
+	}
+	primary, hasPrimary := savedSet.PrimaryConfiguredURL()
+	for _, u := range []string{baseURL, chatURL, respURL, anthURL, gemURL, modelsURL} {
+		if strings.TrimSpace(u) == "" {
+			continue
+		}
+		if !probeSavedURLAllowed(upstreamProvider, u, primary, hasPrimary) {
+			return false
+		}
+	}
+	return true
+}
+
 func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialProxy, req FetchModelsRequest, transientKey []byte, saved *ModelConnectionProbe) ModelDiscoveryResult {
 	done := func(class string) ModelDiscoveryResult {
 		return ModelDiscoveryResult{Models: []modelgateway.UpstreamModel{}, ErrorClass: class, CheckedAt: p.now().UTC()}
@@ -777,15 +851,20 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	ctx, cancel := context.WithTimeout(ctx, g.testTimeout())
 	defer cancel()
 
+	upstreamProvider, cloudConfig, cloudOK := resolveProbeCloudConfig(saved, req.UpstreamProvider, req.UpstreamConfig, len(transientKey) > 0)
+	if !cloudOK {
+		return done(domain.GatewayTestBadRequest)
+	}
+
 	// 解密已保存凭据前须先校验启用态与目标地址绑定，防凭据外发到第三方主机。
 	if saved != nil && len(transientKey) == 0 {
-		if !saved.Active || saved.FetchModelsDisabled {
+		if !saved.Active || (saved.FetchModelsDisabled && !domain.IsCloudUpstreamProvider(saved.UpstreamProvider)) {
 			return done(domain.GatewayTestDisabled)
 		}
-		if _, err := domain.ValidateSavedProbeOverridesWithGemini(
-			savedURLSetFromProbe(saved),
+		if !validateSavedProbeRequestOverrides(
+			saved, upstreamProvider,
 			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
-		); err != nil {
+		) {
 			return done(domain.GatewayTestBadRequest)
 		}
 	}
@@ -837,10 +916,22 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		}
 	}
 	if chosenURL == nil {
+		if off, ok := domain.OfficialCloudProviderURL(upstreamProvider, cloudConfig); ok {
+			if u, valid := g.validateProbeURL(off.Raw); valid {
+				chosenProto = preferred
+				if chosenProto == "" {
+					chosenProto = protoOrder[0]
+				}
+				chosenURL = u
+			}
+		}
+	}
+	if chosenURL == nil {
 		return done(domain.GatewayTestNoAddress)
 	}
 	if saved != nil && len(transientKey) == 0 {
-		if primary, ok := savedURLSetFromProbe(saved).PrimaryConfiguredURL(); ok && !domain.SameOriginAndPrefix(chosenURL.String(), primary) {
+		primary, hasPrimary := savedURLSetFromProbe(saved).PrimaryConfiguredURL()
+		if !probeSavedURLAllowed(upstreamProvider, chosenURL.String(), primary, hasPrimary) {
 			return done(domain.GatewayTestBadRequest)
 		}
 	}
@@ -853,12 +944,6 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	pathStyle := effectiveProbePathStyleForURL(saved, chosenURL)
 	recorder := newContactRecorder()
 	probePlugin := native.New(native.Options{Client: wrapClientWithContactRecorder(g.probeHTTPClient(), recorder), Clock: p.Clock})
-	var upstreamProvider string
-	var cloudConfig domain.UpstreamCloudConfig
-	if saved != nil {
-		upstreamProvider = saved.UpstreamProvider
-		cloudConfig = saved.CloudConfig
-	}
 	models, err := probePlugin.ListModels(ctx, modelgateway.Upstream{
 		TenantID:         req.TenantID,
 		BaseURL:          chosenURL,
@@ -913,6 +998,11 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		return out
 	}
 
+	upstreamProvider, cloudConfig, cloudOK := resolveProbeCloudConfig(saved, req.UpstreamProvider, req.UpstreamConfig, len(transientKey) > 0)
+	if !cloudOK {
+		return failAll(domain.GatewayTestBadRequest)
+	}
+
 	var savedPrimary string
 	var hasSavedPrimary bool
 	if saved != nil && len(transientKey) == 0 {
@@ -920,10 +1010,10 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			return failAll(domain.GatewayTestDisabled)
 		}
 		savedSet := savedURLSetFromProbe(saved)
-		if _, err := domain.ValidateSavedProbeOverridesWithGemini(
-			savedSet,
+		if !validateSavedProbeRequestOverrides(
+			saved, upstreamProvider,
 			req.BaseURL, req.ChatBaseURL, req.ResponsesBaseURL, req.AnthropicBaseURL, req.GeminiBaseURL, req.ModelsURL,
-		); err != nil {
+		) {
 			return failAll(domain.GatewayTestBadRequest)
 		}
 		savedPrimary, hasSavedPrimary = savedSet.PrimaryConfiguredURL()
@@ -1011,10 +1101,17 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			}
 			if listRaw != "" {
 				if u, ok := g.validateProbeURL(listRaw); ok {
-					if saved == nil || len(transientKey) > 0 || !hasSavedPrimary || domain.SameOriginAndPrefix(u.String(), savedPrimary) {
+					if saved == nil || len(transientKey) > 0 || probeSavedURLAllowed(upstreamProvider, u.String(), savedPrimary, hasSavedPrimary) {
 						listCtx, listCancel := context.WithTimeout(ctx, 5*time.Second)
 						if models, err := probePlugin.ListModels(listCtx, modelgateway.Upstream{
-							BaseURL: u, PathStyle: effectiveProbePathStyleForURL(saved, u), ModelsURL: parsedModelsURL, Protocol: listProto, Credential: cred,
+							TenantID:         req.TenantID,
+							BaseURL:          u,
+							PathStyle:        effectiveProbePathStyleForURL(saved, u),
+							ModelsURL:        parsedModelsURL,
+							Protocol:         listProto,
+							Credential:       cred,
+							UpstreamProvider: upstreamProvider,
+							CloudConfig:      cloudConfig,
 						}); err == nil && len(models) > 0 {
 							candidatePool = models
 						}
@@ -1043,7 +1140,7 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 				Model:      model,
 			}
 		}
-		if saved != nil && len(transientKey) == 0 && hasSavedPrimary && !domain.SameOriginAndPrefix(u.String(), savedPrimary) {
+		if saved != nil && len(transientKey) == 0 && !probeSavedURLAllowed(upstreamProvider, u.String(), savedPrimary, hasSavedPrimary) {
 			return ProtocolProbeItem{
 				Protocol:   string(proto),
 				BaseURL:    rawBase,
@@ -1051,12 +1148,6 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 				ErrorClass: domain.GatewayTestBadRequest,
 				Model:      model,
 			}
-		}
-		var upstreamProvider string
-		var cloudConfig domain.UpstreamCloudConfig
-		if saved != nil {
-			upstreamProvider = saved.UpstreamProvider
-			cloudConfig = saved.CloudConfig
 		}
 		r := probePlugin.ProbeProtocol(pctx, modelgateway.Upstream{
 			TenantID:         req.TenantID,

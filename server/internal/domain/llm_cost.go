@@ -33,11 +33,12 @@ var (
 
 // 每百万 Token 定点价；缺缓存价时含缓存请求记 unpriced 不猜价；四类 Token 互不包含（缓存已从输入扣除）。
 type ModelPrice struct {
-	Currency          string `json:"currency"`
-	InputPerMTok      string `json:"input_per_mtok"`
-	OutputPerMTok     string `json:"output_per_mtok"`
-	CacheReadPerMTok  string `json:"cache_read_per_mtok,omitempty"`
-	CacheWritePerMTok string `json:"cache_write_per_mtok,omitempty"`
+	Currency            string `json:"currency"`
+	InputPerMTok        string `json:"input_per_mtok"`
+	OutputPerMTok       string `json:"output_per_mtok"`
+	CacheReadPerMTok    string `json:"cache_read_per_mtok,omitempty"`
+	CacheWritePerMTok   string `json:"cache_write_per_mtok,omitempty"`
+	CacheWrite1hPerMTok string `json:"cache_write_1h_per_mtok,omitempty"`
 }
 
 func (p ModelPrice) Normalize() (ModelPrice, error) {
@@ -59,6 +60,9 @@ func (p ModelPrice) Normalize() (ModelPrice, error) {
 		return p, err
 	}
 	if p.CacheWritePerMTok, err = normalizePrice("price.cache_write_per_mtok", p.CacheWritePerMTok, false); err != nil {
+		return p, err
+	}
+	if p.CacheWrite1hPerMTok, err = normalizePrice("price.cache_write_1h_per_mtok", p.CacheWrite1hPerMTok, false); err != nil {
 		return p, err
 	}
 	return p, nil
@@ -96,6 +100,8 @@ func FormatDecimal(r *big.Rat, scale int) string {
 
 type LLMTokens struct {
 	Input, Output, CacheRead, CacheWrite int64
+	// CacheWrite1h is a subset of CacheWrite billed at the 1h tier when configured.
+	CacheWrite1h int64
 }
 
 // unpriced 时 Source / Currency / Amount 必须全为空。
@@ -110,17 +116,30 @@ func EstimateLLMCost(price *ModelPrice, usageStatus string, t LLMTokens) (LLMCos
 	if price == nil || (usageStatus != LLMUsageComplete && usageStatus != LLMUsagePartial) {
 		return unpriced, nil
 	}
-	if t.Input < 0 || t.Output < 0 || t.CacheRead < 0 || t.CacheWrite < 0 {
+	if t.Input < 0 || t.Output < 0 || t.CacheRead < 0 || t.CacheWrite < 0 || t.CacheWrite1h < 0 || t.CacheWrite1h > t.CacheWrite {
 		return unpriced, ErrInvalidLLMRequest
 	}
-	if (t.CacheRead > 0 && price.CacheReadPerMTok == "") || (t.CacheWrite > 0 && price.CacheWritePerMTok == "") {
+	cacheWrite5m := t.CacheWrite - t.CacheWrite1h
+	effWrite1h := price.CacheWrite1hPerMTok
+	if effWrite1h == "" {
+		effWrite1h = price.CacheWritePerMTok
+	}
+	if (t.CacheRead > 0 && price.CacheReadPerMTok == "") ||
+		(cacheWrite5m > 0 && price.CacheWritePerMTok == "") ||
+		(t.CacheWrite1h > 0 && effWrite1h == "") {
 		return unpriced, nil
 	}
 	total := new(big.Rat)
 	for _, part := range []struct {
 		n     int64
 		price string
-	}{{t.Input, price.InputPerMTok}, {t.Output, price.OutputPerMTok}, {t.CacheRead, price.CacheReadPerMTok}, {t.CacheWrite, price.CacheWritePerMTok}} {
+	}{
+		{t.Input, price.InputPerMTok},
+		{t.Output, price.OutputPerMTok},
+		{t.CacheRead, price.CacheReadPerMTok},
+		{cacheWrite5m, price.CacheWritePerMTok},
+		{t.CacheWrite1h, effWrite1h},
+	} {
 		if part.n == 0 {
 			continue
 		}
@@ -149,11 +168,12 @@ func ValidateProviderPriceRate(rate float64) error {
 
 func ZeroModelPrice() ModelPrice {
 	return ModelPrice{
-		Currency:          DefaultCostCurrency,
-		InputPerMTok:      "0",
-		OutputPerMTok:     "0",
-		CacheReadPerMTok:  "0",
-		CacheWritePerMTok: "0",
+		Currency:            DefaultCostCurrency,
+		InputPerMTok:        "0",
+		OutputPerMTok:       "0",
+		CacheReadPerMTok:    "0",
+		CacheWritePerMTok:   "0",
+		CacheWrite1hPerMTok: "0",
 	}
 }
 
@@ -168,6 +188,7 @@ func (p ModelPrice) Scale(rate float64, countFree bool) ModelPrice {
 		out.OutputPerMTok = "0"
 		out.CacheReadPerMTok = "0"
 		out.CacheWritePerMTok = "0"
+		out.CacheWrite1hPerMTok = "0"
 		return out
 	}
 	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 || rate == 1 {
@@ -192,10 +213,11 @@ func (p ModelPrice) Scale(rate float64, countFree bool) ModelPrice {
 		return FormatDecimal(r, MaxPriceScale)
 	}
 	return ModelPrice{
-		Currency:          p.Currency,
-		InputPerMTok:      scaleField(p.InputPerMTok),
-		OutputPerMTok:     scaleField(p.OutputPerMTok),
-		CacheReadPerMTok:  scaleField(p.CacheReadPerMTok),
-		CacheWritePerMTok: scaleField(p.CacheWritePerMTok),
+		Currency:            p.Currency,
+		InputPerMTok:        scaleField(p.InputPerMTok),
+		OutputPerMTok:       scaleField(p.OutputPerMTok),
+		CacheReadPerMTok:    scaleField(p.CacheReadPerMTok),
+		CacheWritePerMTok:   scaleField(p.CacheWritePerMTok),
+		CacheWrite1hPerMTok: scaleField(p.CacheWrite1hPerMTok),
 	}
 }

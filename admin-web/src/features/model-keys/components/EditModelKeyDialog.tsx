@@ -21,6 +21,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import {
   type ModelVirtualKey,
   myModelKeyModelsQuery,
@@ -55,6 +56,7 @@ export function buildUpdateModelKeyBody(input: UpdateModelKeyInput, includeInsta
 type EditModelKeyDialogProps = {
   tenant: string;
   modelKey: ModelVirtualKey;
+  scope?: "mine" | "tenant";
   allowInstancePicker?: boolean;
   onSave: (input: UpdateModelKeyInput) => Promise<void>;
   onClose: () => void;
@@ -93,6 +95,7 @@ function parseNonNegativeInt(raw: string, max: number): number | null {
 export function EditModelKeyDialog({
   tenant,
   modelKey,
+  scope = "mine",
   allowInstancePicker = false,
   onSave,
   onClose,
@@ -146,28 +149,58 @@ export function EditModelKeyDialog({
   const currentPatternsRaw = useWatch({ control: form.control, name: "model_patterns" });
   const selectedRouteGroupIds = useWatch({ control: form.control, name: "route_group_ids" });
 
-  const modelsQuery = useQuery({
+  const isTenantAdminScope = scope === "tenant";
+  const myModelsQuery = useQuery({
     ...myModelKeyModelsQuery(tenant, modelKey.project_id),
+    enabled: !isTenantAdminScope,
+    retry: false,
+  });
+  const tenantRouteGroupsQuery = useQuery({
+    ...allRouteGroupsQuery(tenant),
+    enabled: isTenantAdminScope,
     retry: false,
   });
   const instancesQuery = useQuery({
     ...myProjectInstancesQuery(tenant, modelKey.project_id),
-    enabled: allowInstancePicker,
+    enabled: allowInstancePicker && !isTenantAdminScope,
     retry: false,
   });
 
   const uniqueModels = new Map<string, { slug: string; name?: string }>();
   const uniqueRouteGroups = new Map<string, { id: string; slug: string; name?: string }>();
-  for (const item of modelsQuery.data?.items ?? []) {
-    if (!uniqueModels.has(item.slug)) {
-      uniqueModels.set(item.slug, { slug: item.slug, name: item.name });
+  if (isTenantAdminScope) {
+    for (const group of tenantRouteGroupsQuery.data ?? []) {
+      if (group.status !== "published") continue;
+      if (
+        group.allowed_project_ids &&
+        group.allowed_project_ids.length > 0 &&
+        !group.allowed_project_ids.includes(modelKey.project_id)
+      ) {
+        continue;
+      }
+      if (!uniqueModels.has(group.model_slug)) {
+        uniqueModels.set(group.model_slug, { slug: group.model_slug, name: group.name });
+      }
+      if (!uniqueRouteGroups.has(group.id)) {
+        uniqueRouteGroups.set(group.id, {
+          id: group.id,
+          slug: group.model_slug,
+          name: group.name,
+        });
+      }
     }
-    if (item.route_group_id && !uniqueRouteGroups.has(item.route_group_id)) {
-      uniqueRouteGroups.set(item.route_group_id, {
-        id: item.route_group_id,
-        slug: item.slug,
-        name: item.name,
-      });
+  } else {
+    for (const item of myModelsQuery.data?.items ?? []) {
+      if (!uniqueModels.has(item.slug)) {
+        uniqueModels.set(item.slug, { slug: item.slug, name: item.name });
+      }
+      if (item.route_group_id && !uniqueRouteGroups.has(item.route_group_id)) {
+        uniqueRouteGroups.set(item.route_group_id, {
+          id: item.route_group_id,
+          slug: item.slug,
+          name: item.name,
+        });
+      }
     }
   }
   for (const existingId of modelKey.route_group_ids) {

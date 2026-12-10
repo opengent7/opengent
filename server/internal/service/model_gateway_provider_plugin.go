@@ -155,6 +155,7 @@ type ProviderPluginCatalogResponse struct {
 func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, query string) (ProviderPluginCatalogResponse, error) {
 	var resp ProviderPluginCatalogResponse
 	var installedBySpec map[string]string
+	var allowedSpecs []string
 	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, _ string) error {
 		plat, err := modelGatewaySettings(ctx, q)
 		if err != nil {
@@ -167,6 +168,7 @@ func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, que
 		resp.D129Platform = plat.AllowProviderPlugins
 		resp.D129Tenant = pol.ModelGatewayProviderPlugins
 		resp.D129Effective = plat.AllowProviderPlugins && pol.ModelGatewayProviderPlugins
+		allowedSpecs = append([]string(nil), plat.ProviderPluginAllowedSpecs...)
 		rows, err := q.ListTenantProviderPlugins(ctx, tenantID)
 		if err != nil {
 			return err
@@ -182,6 +184,7 @@ func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, que
 	}
 	items, remote := s.catalog.List(ctx, query)
 	for i := range items {
+		items[i].Allowed = domain.MagpiePluginSpecAllowed(items[i].Spec, allowedSpecs)
 		if id, ok := installedBySpec[items[i].Spec]; ok {
 			items[i].Installed = true
 			items[i].PluginID = id

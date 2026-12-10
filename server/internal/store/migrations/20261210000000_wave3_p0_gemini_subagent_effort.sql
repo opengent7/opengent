@@ -49,6 +49,7 @@ SET protocols = CASE
 END
 WHERE 'gemini' = ANY(protocols);
 DELETE FROM model_route_members WHERE protocol = 'gemini';
+UPDATE llm_usage_events SET client_protocol = NULL WHERE client_protocol = 'gemini';
 SELECT set_config('app.platform_scope', '', true);
 
 ALTER TABLE tenant_providers

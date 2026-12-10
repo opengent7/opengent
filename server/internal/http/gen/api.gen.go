@@ -2030,6 +2030,45 @@ func (e DetectModelGatewayProtocolsRequestBaseApi) Valid() bool {
 	}
 }
 
+// Defines values for DetectModelGatewayProtocolsRequestUpstreamProvider.
+const (
+	DetectModelGatewayProtocolsRequestUpstreamProviderAnthropic        DetectModelGatewayProtocolsRequestUpstreamProvider = "anthropic"
+	DetectModelGatewayProtocolsRequestUpstreamProviderAzure            DetectModelGatewayProtocolsRequestUpstreamProvider = "azure"
+	DetectModelGatewayProtocolsRequestUpstreamProviderBedrock          DetectModelGatewayProtocolsRequestUpstreamProvider = "bedrock"
+	DetectModelGatewayProtocolsRequestUpstreamProviderEmpty            DetectModelGatewayProtocolsRequestUpstreamProvider = ""
+	DetectModelGatewayProtocolsRequestUpstreamProviderGemini           DetectModelGatewayProtocolsRequestUpstreamProvider = "gemini"
+	DetectModelGatewayProtocolsRequestUpstreamProviderMagpiePlugin     DetectModelGatewayProtocolsRequestUpstreamProvider = "magpie_plugin"
+	DetectModelGatewayProtocolsRequestUpstreamProviderOpenai           DetectModelGatewayProtocolsRequestUpstreamProvider = "openai"
+	DetectModelGatewayProtocolsRequestUpstreamProviderOpenaiCompatible DetectModelGatewayProtocolsRequestUpstreamProvider = "openai_compatible"
+	DetectModelGatewayProtocolsRequestUpstreamProviderVertex           DetectModelGatewayProtocolsRequestUpstreamProvider = "vertex"
+)
+
+// Valid indicates whether the value is a known member of the DetectModelGatewayProtocolsRequestUpstreamProvider enum.
+func (e DetectModelGatewayProtocolsRequestUpstreamProvider) Valid() bool {
+	switch e {
+	case DetectModelGatewayProtocolsRequestUpstreamProviderAnthropic:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderAzure:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderBedrock:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderEmpty:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderGemini:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderMagpiePlugin:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderOpenai:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderOpenaiCompatible:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderVertex:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EffectiveLifecyclePolicySources.
 const (
 	EffectiveLifecyclePolicySourcesInstance      EffectiveLifecyclePolicySources = "instance"
@@ -2303,6 +2342,45 @@ func (e FetchModelGatewayUpstreamModelsRequestBaseApi) Valid() bool {
 	case FetchModelGatewayUpstreamModelsRequestBaseApiGemini:
 		return true
 	case FetchModelGatewayUpstreamModelsRequestBaseApiResponses:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FetchModelGatewayUpstreamModelsRequestUpstreamProvider.
+const (
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderAnthropic        FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "anthropic"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderAzure            FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "azure"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderBedrock          FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "bedrock"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderEmpty            FetchModelGatewayUpstreamModelsRequestUpstreamProvider = ""
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderGemini           FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "gemini"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderMagpiePlugin     FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "magpie_plugin"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderOpenai           FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "openai"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderOpenaiCompatible FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "openai_compatible"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderVertex           FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "vertex"
+)
+
+// Valid indicates whether the value is a known member of the FetchModelGatewayUpstreamModelsRequestUpstreamProvider enum.
+func (e FetchModelGatewayUpstreamModelsRequestUpstreamProvider) Valid() bool {
+	switch e {
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderAnthropic:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderAzure:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderBedrock:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderEmpty:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderGemini:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderMagpiePlugin:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderOpenai:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderOpenaiCompatible:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderVertex:
 		return true
 	default:
 		return false
@@ -14001,6 +14079,10 @@ type DetectModelGatewayProtocolsRequest struct {
 	// ProviderId 可选：已保存的自有供应商 ID；省略 `api_key` 或对应地址时复用已保存配置
 	ProviderId       *string `json:"provider_id,omitempty"`
 	ResponsesBaseUrl *string `json:"responses_base_url,omitempty"`
+
+	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+	UpstreamConfig   *ModelGatewayUpstreamConfig                         `json:"upstream_config,omitempty"`
+	UpstreamProvider *DetectModelGatewayProtocolsRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
 
 // DetectModelGatewayProtocolsRequestAuthHeader defines model for DetectModelGatewayProtocolsRequest.AuthHeader.
@@ -14008,6 +14090,9 @@ type DetectModelGatewayProtocolsRequestAuthHeader string
 
 // DetectModelGatewayProtocolsRequestBaseApi defines model for DetectModelGatewayProtocolsRequest.BaseApi.
 type DetectModelGatewayProtocolsRequestBaseApi string
+
+// DetectModelGatewayProtocolsRequestUpstreamProvider defines model for DetectModelGatewayProtocolsRequest.UpstreamProvider.
+type DetectModelGatewayProtocolsRequestUpstreamProvider string
 
 // DetectModelGatewayProtocolsResponse defines model for DetectModelGatewayProtocolsResponse.
 type DetectModelGatewayProtocolsResponse struct {
@@ -14339,6 +14424,10 @@ type FetchModelGatewayUpstreamModelsRequest struct {
 	ModelsUrl        *string                                           `json:"models_url,omitempty"`
 	ProviderId       *string                                           `json:"provider_id,omitempty"`
 	ResponsesBaseUrl *string                                           `json:"responses_base_url,omitempty"`
+
+	// UpstreamConfig 企业云模型供应商（AWS Bedrock / GCP Vertex AI / Azure OpenAI）的结构化非敏感上游配置。
+	UpstreamConfig   *ModelGatewayUpstreamConfig                             `json:"upstream_config,omitempty"`
+	UpstreamProvider *FetchModelGatewayUpstreamModelsRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
 
 // FetchModelGatewayUpstreamModelsRequestAuthHeader defines model for FetchModelGatewayUpstreamModelsRequest.AuthHeader.
@@ -14346,6 +14435,9 @@ type FetchModelGatewayUpstreamModelsRequestAuthHeader string
 
 // FetchModelGatewayUpstreamModelsRequestBaseApi defines model for FetchModelGatewayUpstreamModelsRequest.BaseApi.
 type FetchModelGatewayUpstreamModelsRequestBaseApi string
+
+// FetchModelGatewayUpstreamModelsRequestUpstreamProvider defines model for FetchModelGatewayUpstreamModelsRequest.UpstreamProvider.
+type FetchModelGatewayUpstreamModelsRequestUpstreamProvider string
 
 // FinishProviderPluginOAuthRequest defines model for FinishProviderPluginOAuthRequest.
 type FinishProviderPluginOAuthRequest struct {
@@ -17303,6 +17395,8 @@ type ModelGatewayProviderPluginCatalog struct {
 
 // ModelGatewayProviderPluginCatalogEntry defines model for ModelGatewayProviderPluginCatalogEntry.
 type ModelGatewayProviderPluginCatalogEntry struct {
+	// Allowed 当前平台 Magpie 供应商插件白名单是否放行该插件包
+	Allowed     bool    `json:"allowed"`
 	Description string  `json:"description"`
 	Installed   bool    `json:"installed"`
 	Name        string  `json:"name"`
@@ -17879,8 +17973,11 @@ type ModelKeyModelList struct {
 // ModelPrice 模型目录条目的价格（每百万 Token，十进制字符串，最多 10 位小数）。用于估算 LLM 用量的内部成本，不是供应商账单。四类 Token
 // 互不包含；缓存读写价格可省略，省略时有对应缓存 Token 的请求不计价（`unpriced`），不按输入价格猜测。
 type ModelPrice struct {
-	CacheReadPerMtok  *string `json:"cache_read_per_mtok,omitempty"`
-	CacheWritePerMtok *string `json:"cache_write_per_mtok,omitempty"`
+	CacheReadPerMtok *string `json:"cache_read_per_mtok,omitempty"`
+
+	// CacheWrite1hPerMtok 可选：Anthropic 1 小时持久缓存写入单价；省略时 1h 写入量回退按 `cache_write_per_mtok` 计费
+	CacheWrite1hPerMtok *string `json:"cache_write_1h_per_mtok,omitempty"`
+	CacheWritePerMtok   *string `json:"cache_write_per_mtok,omitempty"`
 
 	// Currency 估算费用统一使用美元；省略时为 `USD`
 	Currency      *ModelPriceCurrency `json:"currency,omitempty"`

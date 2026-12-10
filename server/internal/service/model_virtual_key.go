@@ -170,11 +170,11 @@ func (s *ModelVirtualKeyService) ListMineModels(ctx context.Context, projectID s
 		if role == "" {
 			return errs.NotFound("project")
 		}
-		routes, err := listProjectGatewayRoutes(ctx, q, tenantID, projectID)
+		routes, err := listProjectGatewayRoutesForProtocols(ctx, q, tenantID, projectID, virtualKeyGatewayProtocols)
 		if err != nil {
 			return err
 		}
-		for _, proto := range instanceGatewayProtocols {
+		for _, proto := range virtualKeyGatewayProtocols {
 			for _, m := range routes.Models[proto] {
 				out = append(out, ModelKeyModel{
 					Protocol: proto, Slug: m.Slug, Name: m.Name,

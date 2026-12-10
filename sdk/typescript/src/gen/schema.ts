@@ -13277,6 +13277,11 @@ export interface components {
       cache_read_per_mtok?: string;
       /** @example 3.75 */
       cache_write_per_mtok?: string;
+      /**
+       * @description 可选：Anthropic 1 小时持久缓存写入单价；省略时 1h 写入量回退按 `cache_write_per_mtok` 计费
+       * @example 6
+       */
+      cache_write_1h_per_mtok?: string;
     };
     /**
      * @description 一组 LLM 请求的合计。Token 来自报告了用量的请求（`usage_reported_count` 条）与失败切换中被替换、报告了用量的上游尝试
@@ -15784,6 +15789,8 @@ export interface components {
       version?: string;
       website?: string;
       installed: boolean;
+      /** @description 当前平台 Magpie 供应商插件白名单是否放行该插件包 */
+      allowed: boolean;
       plugin_id?: string;
     };
     ModelGatewayProviderPluginCatalog: {
@@ -16116,6 +16123,18 @@ export interface components {
     DetectModelGatewayProtocolsRequest: {
       /** @description 可选：已保存的自有供应商 ID；省略 `api_key` 或对应地址时复用已保存配置 */
       provider_id?: string;
+      /** @enum {string} */
+      upstream_provider?:
+        | ""
+        | "anthropic"
+        | "openai"
+        | "gemini"
+        | "openai_compatible"
+        | "bedrock"
+        | "vertex"
+        | "azure"
+        | "magpie_plugin";
+      upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       /** @description 编辑器当前输入的主 Base URL；将按协议自动推导各协议探测地址 */
       base_url?: string;
       /** @enum {string} */
@@ -16170,6 +16189,18 @@ export interface components {
     /** @description 保存前或按当前表单拉取上游模型目录的请求（D-124）。 */
     FetchModelGatewayUpstreamModelsRequest: {
       provider_id?: string;
+      /** @enum {string} */
+      upstream_provider?:
+        | ""
+        | "anthropic"
+        | "openai"
+        | "gemini"
+        | "openai_compatible"
+        | "bedrock"
+        | "vertex"
+        | "azure"
+        | "magpie_plugin";
+      upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       base_url?: string;
       /** @enum {string} */
       base_api?: "" | "chat" | "responses" | "anthropic" | "gemini";

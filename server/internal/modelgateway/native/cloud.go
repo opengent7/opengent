@@ -235,7 +235,7 @@ func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway
 		return res, nil
 	}
 
-	if up.CloudConfig.AWSAPIMode == domain.AWSAPIModeConverse || up.Protocol == wire.Chat {
+	if up.Protocol == wire.Chat {
 		return p.sendBedrockConverse(ctx, up, query, extra, body, stream)
 	}
 	if up.Protocol != wire.Anthropic {
@@ -746,6 +746,10 @@ func (p *Plugin) sendVertex(ctx context.Context, method string, up modelgateway.
 			vxUp.Protocol = wire.Gemini
 		}
 		return p.sendDirect(ctx, http.MethodGet, vxUp, &base, in, extra, nil, false)
+	}
+
+	if useAPIKey && cred.Header == HeaderXGoogAPIKey && up.Protocol != wire.Gemini {
+		return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 	}
 
 	var sendBody []byte

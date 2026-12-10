@@ -11306,6 +11306,7 @@ paths:
                     provider_id: github-copilot
                     stars: 120
                     installed: false
+                    allowed: false
                 remote_loaded: true
                 d129_platform_enabled: false
                 d129_tenant_enabled: false
@@ -26645,6 +26646,11 @@ components:
           type: string
           pattern: "^[0-9]{1,7}(\\.[0-9]{1,10})?$"
           example: "3.75"
+        cache_write_1h_per_mtok:
+          type: string
+          description: 可选：Anthropic 1 小时持久缓存写入单价；省略时 1h 写入量回退按 `cache_write_per_mtok` 计费
+          pattern: "^[0-9]{1,7}(\\.[0-9]{1,10})?$"
+          example: "6"
     LlmUsageMetrics:
       type: object
       description: |
@@ -29952,7 +29958,7 @@ components:
           type: boolean
     ModelGatewayProviderPluginCatalogEntry:
       type: object
-      required: [spec, package, repo, name, description, installed]
+      required: [spec, package, repo, name, description, installed, allowed]
       properties:
         spec:
           type: string
@@ -29974,6 +29980,9 @@ components:
           type: string
         installed:
           type: boolean
+        allowed:
+          type: boolean
+          description: 当前平台 Magpie 供应商插件白名单是否放行该插件包
         plugin_id:
           type: string
     ModelGatewayProviderPluginCatalog:
@@ -30478,6 +30487,11 @@ components:
           type: string
           maxLength: 64
           description: 可选：已保存的自有供应商 ID；省略 `api_key` 或对应地址时复用已保存配置
+        upstream_provider:
+          type: string
+          enum: ["", anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure, magpie_plugin]
+        upstream_config:
+          $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_url:
           type: string
           maxLength: 512
@@ -30583,6 +30597,11 @@ components:
         provider_id:
           type: string
           maxLength: 64
+        upstream_provider:
+          type: string
+          enum: ["", anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure, magpie_plugin]
+        upstream_config:
+          $ref: "#/components/schemas/ModelGatewayUpstreamConfig"
         base_url:
           type: string
           maxLength: 512

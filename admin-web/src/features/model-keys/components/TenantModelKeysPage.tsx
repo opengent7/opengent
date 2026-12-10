@@ -151,6 +151,7 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
         <EditModelKeyDialog
           tenant={tenant}
           modelKey={editing}
+          scope="tenant"
           onClose={() => setEditing(null)}
           onSave={async (input) => {
             await api.modelVirtualKeys.update({

@@ -74,6 +74,7 @@ func (a *API) LookupModelGatewayCatalogMetadata(ctx context.Context, req gen.Loo
 		out.Price = &gen.ModelPrice{
 			Currency: ptr(gen.ModelPriceCurrency(p.Currency)), InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
 			CacheReadPerMtok: optStr(p.CacheReadPerMTok), CacheWritePerMtok: optStr(p.CacheWritePerMTok),
+			CacheWrite1hPerMtok: optStr(p.CacheWrite1hPerMTok),
 		}
 	}
 	return gen.LookupModelGatewayCatalogMetadata200JSONResponse(out), nil
@@ -245,15 +246,23 @@ func trimmedOptStr(p *string) (string, bool) {
 	return s, s == ""
 }
 
-func fetchModelsRequest(providerID, baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, apiKey *string, baseAPI, authHeader string) gateway.FetchModelsRequest {
+func fetchModelsRequest(
+	providerID, baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, apiKey *string,
+	baseAPI, authHeader, upstreamProvider string, upstreamConfig *gen.ModelGatewayUpstreamConfig,
+) gateway.FetchModelsRequest {
 	base, baseCleared := trimmedOptStr(baseURL)
 	chat, chatCleared := trimmedOptStr(chatURL)
 	resp, respCleared := trimmedOptStr(responsesURL)
 	anth, anthCleared := trimmedOptStr(anthropicURL)
 	gem, gemCleared := trimmedOptStr(geminiURL)
 	mods, modsCleared := trimmedOptStr(modelsURL)
+	var cfg domain.UpstreamCloudConfig
+	if parsed := upstreamConfigFromDTO(upstreamConfig); parsed != nil {
+		cfg = *parsed
+	}
 	return gateway.FetchModelsRequest{
-		ProviderID: deref(providerID), BaseURL: base, BaseURLCleared: baseCleared, BaseAPI: baseAPI,
+		ProviderID: deref(providerID), UpstreamProvider: upstreamProvider, UpstreamConfig: cfg,
+		BaseURL: base, BaseURLCleared: baseCleared, BaseAPI: baseAPI,
 		ChatBaseURL: chat, ChatBaseURLCleared: chatCleared, ResponsesBaseURL: resp, ResponsesBaseURLCleared: respCleared,
 		AnthropicBaseURL: anth, AnthropicBaseURLCleared: anthCleared, GeminiBaseURL: gem, GeminiBaseURLCleared: gemCleared,
 		ModelsURL: mods, ModelsURLCleared: modsCleared,
@@ -263,9 +272,13 @@ func fetchModelsRequest(providerID, baseURL, chatURL, responsesURL, anthropicURL
 
 func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectModelGatewayProtocolsRequestObject) (gen.DetectModelGatewayProtocolsResponseObject, error) {
 	res, err := requireBody(req.Body, func(b *gen.DetectModelGatewayProtocolsRequest) (gateway.ProtocolDetectResult, error) {
-		f := fetchModelsRequest(b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.GeminiBaseUrl, b.ModelsUrl, b.ApiKey, enumStr(b.BaseApi), enumStr(b.AuthHeader))
+		f := fetchModelsRequest(
+			b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.GeminiBaseUrl, b.ModelsUrl, b.ApiKey,
+			enumStr(b.BaseApi), enumStr(b.AuthHeader), enumStr(b.UpstreamProvider), b.UpstreamConfig,
+		)
 		return a.ModelGateway.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
-			ProviderID: f.ProviderID, BaseURL: f.BaseURL, BaseURLCleared: f.BaseURLCleared, BaseAPI: f.BaseAPI,
+			ProviderID: f.ProviderID, UpstreamProvider: f.UpstreamProvider, UpstreamConfig: f.UpstreamConfig,
+			BaseURL: f.BaseURL, BaseURLCleared: f.BaseURLCleared, BaseAPI: f.BaseAPI,
 			ChatBaseURL: f.ChatBaseURL, ChatBaseURLCleared: f.ChatBaseURLCleared,
 			ResponsesBaseURL: f.ResponsesBaseURL, ResponsesBaseURLCleared: f.ResponsesBaseURLCleared,
 			AnthropicBaseURL: f.AnthropicBaseURL, AnthropicBaseURLCleared: f.AnthropicBaseURLCleared,
@@ -299,7 +312,8 @@ func protocolProbeItemsDTO(items []gateway.ProtocolProbeItem) []gen.ProtocolProb
 func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.FetchModelGatewayUpstreamModelsRequestObject) (gen.FetchModelGatewayUpstreamModelsResponseObject, error) {
 	res, err := requireBody(req.Body, func(b *gen.FetchModelGatewayUpstreamModelsRequest) (gateway.ModelDiscoveryResult, error) {
 		return a.ModelGateway.FetchUpstreamModels(ctx, fetchModelsRequest(
-			b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.GeminiBaseUrl, b.ModelsUrl, b.ApiKey, enumStr(b.BaseApi), enumStr(b.AuthHeader),
+			b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.GeminiBaseUrl, b.ModelsUrl, b.ApiKey,
+			enumStr(b.BaseApi), enumStr(b.AuthHeader), enumStr(b.UpstreamProvider), b.UpstreamConfig,
 		))
 	})
 	if err != nil {
@@ -606,6 +620,7 @@ func catalogEntryDTO(e service.CatalogEntryView) gen.ModelCatalogEntry {
 		out.Price = &gen.ModelPrice{
 			Currency: ptr(gen.ModelPriceCurrency(p.Currency)), InputPerMtok: p.InputPerMTok, OutputPerMtok: p.OutputPerMTok,
 			CacheReadPerMtok: optStr(p.CacheReadPerMTok), CacheWritePerMtok: optStr(p.CacheWritePerMTok),
+			CacheWrite1hPerMtok: optStr(p.CacheWrite1hPerMTok),
 		}
 	}
 	return out
@@ -618,6 +633,7 @@ func modelPriceIn(p *gen.ModelPrice) *domain.ModelPrice {
 	return &domain.ModelPrice{
 		Currency: enumStr(p.Currency), InputPerMTok: p.InputPerMtok, OutputPerMTok: p.OutputPerMtok,
 		CacheReadPerMTok: deref(p.CacheReadPerMtok), CacheWritePerMTok: deref(p.CacheWritePerMtok),
+		CacheWrite1hPerMTok: deref(p.CacheWrite1hPerMtok),
 	}
 }
 

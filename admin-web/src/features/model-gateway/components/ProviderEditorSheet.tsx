@@ -157,6 +157,35 @@ function vertexHostForLocation(loc: string): string {
   return `${clean}-aiplatform.googleapis.com`;
 }
 
+function isStandardBedrockUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return (
+      (host.startsWith("bedrock-runtime.") && host.endsWith(".amazonaws.com")) ||
+      (host.startsWith("bedrock-mantle.") && host.endsWith(".api.aws"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isStandardVertexUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return (
+      host === "aiplatform.googleapis.com" ||
+      host.endsWith("-aiplatform.googleapis.com") ||
+      (host.startsWith("aiplatform.") && host.endsWith(".rep.googleapis.com"))
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function runAutoPublishRoutes(opts: {
   created: GatewayProvider;
   targets: AutoPublishModelTarget[];
@@ -538,6 +567,8 @@ function NativeProviderEditor({
 
   const probeConfigSig = [
     baseApi,
+    effectiveCloudProvider ?? "",
+    JSON.stringify(upstreamConfig),
     chatBaseUrl.trim(),
     responsesBaseUrl.trim(),
     anthropicBaseUrl.trim(),
@@ -568,6 +599,8 @@ function NativeProviderEditor({
       return api.modelGateway.detectProtocols({
         body: {
           provider_id: initial?.id,
+          upstream_provider: effectiveCloudProvider || undefined,
+          upstream_config: isCloudProvider ? upstreamConfig : undefined,
           base_url: sendProbeUrls ? probeUrlField(probeBaseUrl, initialAnyBaseUrl) : undefined,
           base_api: probeTarget.protocol,
           chat_base_url: sendProbeUrls
@@ -630,6 +663,8 @@ function NativeProviderEditor({
       return api.modelGateway.fetchUpstreamModels({
         body: {
           provider_id: initial?.id,
+          upstream_provider: effectiveCloudProvider || undefined,
+          upstream_config: isCloudProvider ? upstreamConfig : undefined,
           base_url: sendProbeUrls ? probeUrlField(vars.baseUrl, initialAnyBaseUrl) : undefined,
           base_api: vars.protocol,
           chat_base_url: sendProbeUrls
@@ -1268,12 +1303,22 @@ function NativeProviderEditor({
                             const region = e.target.value.trim();
                             const apiMode = upstreamConfig.aws_api_mode || "invoke_model";
                             setUpstreamConfig({ ...upstreamConfig, aws_region: region });
-                            if (!editing && region) {
+                            const canSync =
+                              !editing ||
+                              (isStandardBedrockUrl(chatBaseUrl) &&
+                                isStandardBedrockUrl(responsesBaseUrl) &&
+                                isStandardBedrockUrl(anthropicBaseUrl));
+                            if (canSync && region) {
                               if (apiMode === "mantle") {
                                 const url = `https://bedrock-mantle.${region}.api.aws`;
                                 setChatBaseUrl(url);
                                 setResponsesBaseUrl(url);
                                 setAnthropicBaseUrl(url);
+                              } else if (apiMode === "converse") {
+                                const url = `https://bedrock-runtime.${region}.amazonaws.com`;
+                                setChatBaseUrl(url);
+                                setResponsesBaseUrl("");
+                                setAnthropicBaseUrl("");
                               } else {
                                 const url = `https://bedrock-runtime.${region}.amazonaws.com`;
                                 setChatBaseUrl(url);
@@ -1318,7 +1363,12 @@ function NativeProviderEditor({
                             | undefined;
                           if (!next) return;
                           setUpstreamConfig({ ...upstreamConfig, aws_api_mode: next });
-                          if (!editing) {
+                          const canSync =
+                            !editing ||
+                            (isStandardBedrockUrl(chatBaseUrl) &&
+                              isStandardBedrockUrl(responsesBaseUrl) &&
+                              isStandardBedrockUrl(anthropicBaseUrl));
+                          if (canSync) {
                             const region = upstreamConfig.aws_region?.trim() || "us-east-1";
                             if (next === "mantle") {
                               const url = `https://bedrock-mantle.${region}.api.aws`;
@@ -1326,12 +1376,18 @@ function NativeProviderEditor({
                               setResponsesBaseUrl(url);
                               setAnthropicBaseUrl(url);
                               setBaseApi("chat");
+                            } else if (next === "converse") {
+                              const url = `https://bedrock-runtime.${region}.amazonaws.com`;
+                              setChatBaseUrl(url);
+                              setResponsesBaseUrl("");
+                              setAnthropicBaseUrl("");
+                              setBaseApi("chat");
                             } else {
                               const url = `https://bedrock-runtime.${region}.amazonaws.com`;
                               setChatBaseUrl(url);
                               setResponsesBaseUrl("");
                               setAnthropicBaseUrl(url);
-                              setBaseApi(next === "converse" ? "chat" : "anthropic");
+                              setBaseApi("anthropic");
                             }
                           }
                         }}
@@ -1369,10 +1425,22 @@ function NativeProviderEditor({
                               ? { gcp_location: "global" }
                               : {}),
                           });
-                          if (!editing && next === "api_key") {
+                          const canSync =
+                            !editing ||
+                            (isStandardVertexUrl(geminiBaseUrl) &&
+                              isStandardVertexUrl(anthropicBaseUrl) &&
+                              isStandardVertexUrl(chatBaseUrl));
+                          if (canSync && next === "api_key") {
                             const url = `https://${vertexHostForLocation(upstreamConfig.gcp_location || "global")}`;
                             setGeminiBaseUrl(url);
+                            setChatBaseUrl("");
+                            setAnthropicBaseUrl("");
                             setBaseApi("gemini");
+                          } else if (canSync && next === "service_account") {
+                            const url = `https://${vertexHostForLocation(upstreamConfig.gcp_location || "global")}`;
+                            setGeminiBaseUrl(url);
+                            setAnthropicBaseUrl(url);
+                            setChatBaseUrl(url);
                           }
                         }}
                         variant="outline"
@@ -1422,11 +1490,21 @@ function NativeProviderEditor({
                           onChange={(e) => {
                             const loc = e.target.value.trim();
                             setUpstreamConfig({ ...upstreamConfig, gcp_location: loc });
-                            if (!editing && loc) {
+                            const canSync =
+                              !editing ||
+                              (isStandardVertexUrl(geminiBaseUrl) &&
+                                isStandardVertexUrl(anthropicBaseUrl) &&
+                                isStandardVertexUrl(chatBaseUrl));
+                            if (canSync && loc) {
                               const url = `https://${vertexHostForLocation(loc)}`;
                               setGeminiBaseUrl(url);
-                              setAnthropicBaseUrl(url);
-                              setChatBaseUrl(url);
+                              if (upstreamConfig.gcp_auth_mode === "api_key") {
+                                setAnthropicBaseUrl("");
+                                setChatBaseUrl("");
+                              } else {
+                                setAnthropicBaseUrl(url);
+                                setChatBaseUrl(url);
+                              }
                             }
                           }}
                         />
