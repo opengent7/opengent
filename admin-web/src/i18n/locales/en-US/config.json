@@ -221,6 +221,7 @@
   "secrets": {
     "tab": "Tenant secrets",
     "create": "New secret",
+    "searchPlaceholder": "Search by name, variable, or file…",
     "edit": "Edit {name}",
     "writeOnly": "Secret values are write-only; only the last 4 characters are shown after saving.",
     "created": "Secret created",

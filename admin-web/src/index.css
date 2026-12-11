@@ -97,7 +97,8 @@
   --success: oklch(0.696 0.17 162.48);
   --success-foreground: oklch(0.508 0.118 165.612);
   --warning: oklch(0.769 0.188 70.08);
-  --warning-foreground: oklch(0.555 0.163 48.998);
+  /* 略深于 amber-700，确保在 bg-warning/15 浅黄底色上满足 WCAG AA 4.5:1 对比度。 */
+  --warning-foreground: oklch(0.5 0.163 48.998);
   --border: oklch(0.928 0 0);
   --input: oklch(0.89 0 0);
   --ring: var(--primary);

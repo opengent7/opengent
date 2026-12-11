@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -148,6 +150,18 @@ type CredentialProxy struct {
 
 	mcpRLAuditMu sync.Mutex
 	mcpRLAudit   map[string]time.Time
+
+	errLogOnce sync.Once
+	errLog     *log.Logger
+}
+
+func (p *CredentialProxy) proxyErrorLog() *log.Logger {
+	p.errLogOnce.Do(func() {
+		if p.Logger != nil {
+			p.errLog = slog.NewLogLogger(p.Logger.Handler(), slog.LevelDebug)
+		}
+	})
+	return p.errLog
 }
 
 // Clone 复制可复用配置（不复制内部锁状态），供公网 ModelKeyEntry 共享后端配置。
@@ -182,6 +196,8 @@ const forbiddenProviderAddress = "model provider address is not allowed: cloud m
 var placeholderHeaders = []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Api-Key", "Proxy-Authorization"}
 
 var internalHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "X-OpenGent-Authorization"}
+
+var strippedProxyHeaders = append(slices.Clone(placeholderHeaders), internalHeaders...)
 
 func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
@@ -247,6 +263,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == ProviderPluginAPIKeyPath {
 		p.serveProviderPluginAPIKey(w, r, leaf)
+		return
+	}
+	if r.URL.Path == ProviderPluginEvictPath {
+		p.serveProviderPluginEvict(w, r, leaf)
 		return
 	}
 	instanceID, err := pki.InstanceIDFromCertificate(leaf)
@@ -319,7 +339,7 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			u.RawQuery = cleanedQuery
 			pr.Out.URL = &u
 			pr.Out.Host = target.Host
-			for _, h := range append(placeholderHeaders, internalHeaders...) {
+			for _, h := range strippedProxyHeaders {
 				pr.Out.Header.Del(h)
 			}
 			if up.Bearer {
@@ -347,7 +367,7 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"instance_id", instanceID, "provider_id", providerID, "host", target.Host, "error", sanitizeProxyError(err))
 			w.WriteHeader(http.StatusBadGateway)
 		},
-		ErrorLog: slog.NewLogLogger(p.Logger.Handler(), slog.LevelDebug),
+		ErrorLog: p.proxyErrorLog(),
 	}
 	body := &countingReader{ReadCloser: r.Body}
 	r.Body = body

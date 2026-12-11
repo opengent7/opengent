@@ -9,6 +9,7 @@ import type { z } from "zod";
 
 import { setCurrentTenant } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { platformKeys } from "~/features/platform/api";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
@@ -23,17 +24,19 @@ import {
 } from "~/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { meKeys } from "~/features/auth/api";
 import { useCancelTenantDeletion, useDeleteTenant } from "~/features/settings/api";
 import { deleteTenantSchema, deletionRemainingDays } from "~/features/settings/schema";
 import { tenantKeys } from "~/features/tenants/api";
-import { formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type TenantDangerCardProps = { tenant: components["schemas"]["Tenant"] };
 
 export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
   const { t } = useTranslation("settings");
+  const { formatDateTime } = useTimeZoneFormats();
   const [open, setOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const cancel = useCancelTenantDeletion(tenant, t("danger.cancelSuccess"));
@@ -51,7 +54,14 @@ export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
           </CardDescription>
         </CardHeader>
         <CardFooter className="justify-end">
-          <Button onClick={() => setCancelOpen(true)}>{t("danger.cancel")}</Button>
+          <Button
+            onClick={() => {
+              cancel.reset();
+              setCancelOpen(true);
+            }}
+          >
+            {t("danger.cancel")}
+          </Button>
         </CardFooter>
         <ConfirmDialog
           open={cancelOpen}
@@ -129,9 +139,12 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
               <Textarea id="delete-reason" maxLength={500} {...form.register("reason")} />
             </Field>
             <Field>
-              <FieldLabel htmlFor="delete-slug">
-                {t("common:confirm.typeToConfirm", { name: tenant.slug })}
-              </FieldLabel>
+              <div className="flex items-center justify-between gap-2">
+                <FieldLabel htmlFor="delete-slug">
+                  {t("common:confirm.typeToConfirm", { name: tenant.slug })}
+                </FieldLabel>
+                <CopyButton value={tenant.slug} label={tenant.slug} />
+              </div>
               <Input id="delete-slug" autoComplete="off" {...form.register("confirm_slug")} />
             </Field>
             {remove.error ? <ErrorAlert error={remove.error} /> : null}
@@ -144,6 +157,7 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
                 variant="destructive"
                 disabled={!form.formState.isValid || remove.isPending}
               >
+                {remove.isPending ? <Spinner data-icon="inline-start" /> : null}
                 {t("settings:danger.delete")}
               </Button>
             </DialogFooter>

@@ -120,21 +120,49 @@ func (s *UsageService) RollupPeriod(ctx context.Context, start time.Time) (int, 
 	return n, nil
 }
 
-func PruneUsage(ctx context.Context, s Store, now time.Time) (int64, error) {
-	var n int64
-	err := s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		a, err := q.PruneUsageEvents(ctx, ts(now.Add(-UsageEventRetention)))
-		if err != nil {
-			return err
+const (
+	pruneBatchLimit = 5000
+	maxPruneBatches = 20
+)
+
+// pruneBatched executes a LIMIT-bounded DELETE query in separate short transactions until fewer
+// than pruneBatchLimit rows are deleted (or maxPruneBatches is reached), avoiding long table locks.
+func pruneBatched(ctx context.Context, s Store, scope store.Scope, step func(q *sqlc.Queries) (int64, error)) (int64, error) {
+	var total int64
+	for range maxPruneBatches {
+		if ctx.Err() != nil {
+			return total, ctx.Err()
 		}
-		b, err := q.PruneUsageRecords(ctx, ts(now.Add(-UsageRecordRetention)))
-		n = a + b
-		return err
+		var n int64
+		if err := s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			var err error
+			n, err = step(q)
+			return err
+		}); err != nil {
+			return total, err
+		}
+		total += n
+		if n < pruneBatchLimit {
+			break
+		}
+	}
+	return total, nil
+}
+
+func PruneUsage(ctx context.Context, s Store, now time.Time) (int64, error) {
+	a, err := pruneBatched(ctx, s, store.Scope{Platform: true}, func(q *sqlc.Queries) (int64, error) {
+		return q.PruneUsageEvents(ctx, ts(now.Add(-UsageEventRetention)))
 	})
 	if err != nil {
-		return 0, fmt.Errorf("prune usage: %w", err)
+		return a, fmt.Errorf("prune usage: %w", err)
 	}
-	return n, nil
+	b, err := pruneBatched(ctx, s, store.Scope{Platform: true}, func(q *sqlc.Queries) (int64, error) {
+		return q.PruneUsageRecords(ctx, ts(now.Add(-UsageRecordRetention)))
+	})
+	if err != nil {
+		return a + b, fmt.Errorf("prune usage: %w", err)
+	}
+	return a + b, nil
 }
 
 type DailyUsage struct {

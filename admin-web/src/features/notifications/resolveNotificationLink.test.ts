@@ -24,6 +24,7 @@ describe("resolveNotificationLink", () => {
     });
     expect(resolveNotificationLink(make({ type: "runtime_rollout.paused" }), slugs)).toEqual({
       to: "/platform/runtimes",
+      search: { tab: "rollouts" },
     });
   });
 
@@ -46,14 +47,15 @@ describe("resolveNotificationLink", () => {
       resolveNotificationLink(
         make({
           tenant_id: "tnt_acme",
-          type: "break_glass.requested",
+          type: "break_glass.break_glass_approval_requested",
           data: { instance_id: "ins_1", grant_id: "grt_1" },
         }),
         slugs,
       ),
     ).toEqual({
-      to: "/t/$tenantSlug/instances/$instanceId",
-      params: { tenantSlug: "acme", instanceId: "ins_1" },
+      to: "/break-glass/$grantId",
+      params: { grantId: "grt_1" },
+      search: { tenant: "tnt_acme" },
     });
 
     expect(
@@ -82,6 +84,14 @@ describe("resolveNotificationLink", () => {
     });
 
     expect(
+      resolveNotificationLink(make({ tenant_id: "tnt_acme", type: "egress.blocked" }), slugs),
+    ).toEqual({
+      to: "/t/$tenantSlug/config/egress",
+      params: { tenantSlug: "acme" },
+      search: { tab: "blocks" },
+    });
+
+    expect(
       resolveNotificationLink(
         make({ tenant_id: "tnt_acme", type: "provider.request.created" }),
         slugs,
@@ -94,12 +104,67 @@ describe("resolveNotificationLink", () => {
 
     expect(
       resolveNotificationLink(
+        make({
+          tenant_id: "tnt_acme",
+          type: "model_gateway.catalog_auto_disabled",
+          data: { provider_id: "prv_1" },
+        }),
+        slugs,
+      ),
+    ).toEqual({
+      to: "/t/$tenantSlug/config/model-gateway/$providerId",
+      params: { tenantSlug: "acme", providerId: "prv_1" },
+    });
+
+    expect(
+      resolveNotificationLink(
         make({ tenant_id: "tnt_acme", type: "model_gateway.catalog_auto_disabled" }),
         slugs,
       ),
     ).toEqual({
       to: "/t/$tenantSlug/config/model-gateway",
       params: { tenantSlug: "acme" },
+    });
+  });
+
+  it("avoids bouncing non-tenant-admin users into tenant-admin-only routes", () => {
+    const nonAdmin = { canManageTenant: () => false };
+    expect(
+      resolveNotificationLink(
+        make({ tenant_id: "tnt_acme", type: "egress.request.decided" }),
+        slugs,
+        nonAdmin,
+      ),
+    ).toBeNull();
+    expect(
+      resolveNotificationLink(
+        make({ tenant_id: "tnt_acme", type: "provider.request.decided" }),
+        slugs,
+        nonAdmin,
+      ),
+    ).toBeNull();
+    expect(
+      resolveNotificationLink(
+        make({ tenant_id: "tnt_acme", type: "member.joined" }),
+        slugs,
+        nonAdmin,
+      ),
+    ).toBeNull();
+    // Break-glass approval page remains accessible to instance owners regardless of tenant role.
+    expect(
+      resolveNotificationLink(
+        make({
+          tenant_id: "tnt_acme",
+          type: "break_glass.break_glass_approval_requested",
+          data: { instance_id: "ins_1", grant_id: "grt_1" },
+        }),
+        slugs,
+        nonAdmin,
+      ),
+    ).toEqual({
+      to: "/break-glass/$grantId",
+      params: { grantId: "grt_1" },
+      search: { tenant: "tnt_acme" },
     });
   });
 

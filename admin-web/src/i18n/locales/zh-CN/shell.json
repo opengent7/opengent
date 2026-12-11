@@ -52,11 +52,21 @@
   },
   "userMenu": {
     "open": "用户菜单",
+    "profile": "个人资料",
     "timeZone": "时区",
     "changePassword": "修改密码",
     "apiTokens": "API Token",
     "modelKeys": "模型 API Key",
-    "myLlmUsage": "我的模型用量"
+    "myLlmUsage": "我的模型用量",
+    "sessions": "登录设备"
+  },
+  "profile": {
+    "title": "个人资料",
+    "description": "修改你在控制台与审计日志中的显示名称。",
+    "name": "显示名称",
+    "email": "邮箱",
+    "nameInvalid": "请输入 1–100 个字符。",
+    "saved": "个人资料已更新"
   },
   "timeZone": {
     "title": "个人时区",

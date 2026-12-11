@@ -234,8 +234,8 @@ test.describe("machines", () => {
     await expect(page.getByText("http://10.0.0.12:80").first()).toBeVisible();
     await expect(page.getByText(/registryUsername \/ registryPassword/)).toBeVisible();
     await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toBeChecked();
-    await expect(page.getByRole("button", { name: "平台原生" })).toBeDisabled();
-    await expect(page.getByText("该沙箱驱动不能下发原生网络策略，只能经平台出站。")).toBeVisible();
+    await expect(page.getByRole("button", { name: "平台原生" })).toHaveCount(0);
+    await expect(page.getByText("经平台", { exact: true })).toBeVisible();
     const template = page
       .getByRole("listitem")
       .filter({ hasText: "registry.example.com/opengent/runtime:1.0.0" });
@@ -279,8 +279,8 @@ test.describe("machines", () => {
     await expect(page.getByText(/Perplexity SPACE 不支持私有仓库认证/)).toBeVisible();
     await expect(page.getByText("目标设置", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "平台原生" })).toBeDisabled();
-    await expect(page.getByText("该沙箱驱动不能下发原生网络策略，只能经平台出站。")).toBeVisible();
+    await expect(page.getByRole("button", { name: "平台原生" })).toHaveCount(0);
+    await expect(page.getByText("经平台", { exact: true })).toBeVisible();
   });
 
   test("switches an E2B target to platform-native egress after reviewing the losses", async ({
@@ -331,6 +331,7 @@ test.describe("machines", () => {
     await page.goto("./t/acme/targets/tgt_main");
     await page.getByRole("button", { name: "worker-1 的操作" }).click();
     await page.getByRole("menuitem", { name: "封锁" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "封锁" }).click();
     await expect(page.getByRole("row", { name: /worker-1/ }).getByText("已封锁")).toBeVisible();
 
     await page.getByRole("tab", { name: "可见范围" }).click();
@@ -418,6 +419,7 @@ test.describe("instances", () => {
     await page.getByRole("checkbox", { name: "选择本页全部" }).click();
     await expect(page.getByText("已选 3 个")).toBeVisible();
     await page.getByRole("button", { name: "停止 (2)" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "停止（2 台）" }).click();
     await expect
       .poll(() => state.instances.map((i) => i.state))
       .toEqual(["stopped", "stopped", "stopped"]);
@@ -433,7 +435,8 @@ test.describe("instances", () => {
     await expect(toolbar.getByRole("button", { name: "停止" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /进入|打开实例|连接/ })).toHaveCount(0);
 
-    await toolbar.getByRole("button", { name: "立即删除" }).click();
+    await toolbar.getByRole("button", { name: "更多操作" }).click();
+    await page.getByRole("menuitem", { name: "立即删除" }).click();
     const dialog = page.getByRole("alertdialog");
     await expect(dialog.getByRole("button", { name: "立即删除" })).toBeDisabled();
     await dialog.getByLabel("输入 bob-old 以确认").fill("bob-old");
@@ -490,10 +493,9 @@ test.describe("instances", () => {
 
   test("project tabs show the project's machines and instances", async ({ page }) => {
     await mockApi(page, { persona: "tenantAdmin" });
-    await page.goto("./t/acme/projects/prj_api?tab=instances");
+    await page.goto("./t/acme/projects/prj_api?tab=compute");
     await expect(page.getByRole("link", { name: "carol-api" })).toBeVisible();
     await expect(page.getByRole("link", { name: "bob-dev" })).toHaveCount(0);
-    await page.getByRole("tab", { name: "可用机器" }).click();
-    await expect(page.getByRole("link", { name: "main" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "main" }).last()).toBeVisible();
   });
 });

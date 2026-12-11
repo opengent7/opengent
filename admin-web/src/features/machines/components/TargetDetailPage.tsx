@@ -1,11 +1,12 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronLeftIcon, PlusIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -90,25 +91,17 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
-        <Button
-          variant="link"
-          className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-          nativeButton={false}
-          render={
-            managePool ? (
-              <Link to="/platform/pool" />
-            ) : (
-              <Link to="/t/$tenantSlug/targets" params={{ tenantSlug: tenant }} />
-            )
-          }
-        >
-          <ChevronLeftIcon data-icon="inline-start" />
-          {managePool ? t("nav:items.pool") : t("nav:items.targets")}
-        </Button>
+        {managePool ? (
+          <BackLink to="/platform/pool">{t("nav:items.pool")}</BackLink>
+        ) : (
+          <BackLink to="/t/$tenantSlug/targets" params={{ tenantSlug: tenant }}>
+            {t("nav:items.targets")}
+          </BackLink>
+        )}
         {query.isPending ? (
           <Skeleton className="h-7 w-48" />
         ) : query.isError ? (
-          <ErrorAlert error={query.error} />
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-semibold tracking-tight">{query.data.name}</h1>
@@ -185,14 +178,15 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
           </TabsContent>
           {managePool ? null : (
             <TabsContent value="access" className="pt-4">
-              <AccessCard tenant={tenant} target={query.data} />
+              <AccessCard key={query.data.id} tenant={tenant} target={query.data} />
             </TabsContent>
           )}
           <TabsContent value="settings" className="pt-4">
             <SettingsCard
+              key={query.data.id}
               tenant={tenant}
               target={query.data}
-              hasNodes={(nodes.data?.items.length ?? 0) > 0}
+              hasNodes={nodes.data ? nodes.data.items.length > 0 : query.data.nodes_total > 0}
               pool={managePool}
               onDeleted={() => void backToList()}
             />
@@ -201,6 +195,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
       ) : null}
       {query.data && !readOnly ? (
         <ConnectTargetWizard
+          key={query.data.id}
           tenant={tenant}
           pool={managePool}
           open={addNode}
@@ -229,7 +224,13 @@ function PoolTargetCard({ target }: PoolTargetCardProps) {
     },
     {
       label: t("pool.effectiveSandbox"),
-      value: <span className="font-mono">{poolSandboxLevel(target.min_sandbox_level)}</span>,
+      value: (
+        <span>
+          {t(`sandboxLevels.${poolSandboxLevel(target.min_sandbox_level)}`, {
+            defaultValue: poolSandboxLevel(target.min_sandbox_level),
+          })}
+        </span>
+      ),
     },
   ];
   return (
@@ -326,7 +327,11 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
         <CardHeader>
           <CardTitle>{t("machines:tabs.settings")}</CardTitle>
           <CardDescription>
-            {t("machines:settingsDescription", { level: target.min_sandbox_level })}
+            {t("machines:settingsDescription", {
+              level: t(`machines:sandboxLevels.${target.min_sandbox_level}`, {
+                defaultValue: target.min_sandbox_level,
+              }),
+            })}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -346,7 +351,10 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
                 <OptionSelect
                   label={t("machines:fields.minSandbox")}
                   value={level}
-                  options={sandboxLevelOptions.map((x) => ({ value: x, label: x }))}
+                  options={sandboxLevelOptions.map((x) => ({
+                    value: x,
+                    label: t(`machines:sandboxLevels.${x}`, { defaultValue: x }),
+                  }))}
                   onChange={(v) => {
                     if (v === "standard" || v === "gvisor" || v === "kata") setLevel(v);
                   }}
@@ -384,7 +392,7 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
         </CardFooter>
       </Card>
       {superAdmin && (target.type === "docker" || target.type === "kubernetes") ? (
-        <BuilderCard tenant={tenant} target={target} pool={pool} />
+        <BuilderCard key={target.id} tenant={tenant} target={target} pool={pool} />
       ) : null}
       <Card className="ring-destructive/40">
         <CardHeader>

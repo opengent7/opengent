@@ -7,6 +7,7 @@ test.describe("visibility, log and provider test switches", () => {
   test("tenant admin hides tenant egress rules and machines from members", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/settings?tab=security");
+    await page.getByTestId("security-advanced-section").getByRole("button").first().click();
     const egress = page.getByRole("switch", { name: "对成员隐藏租户级出站规则" });
     const machines = page.getByRole("switch", { name: "只对项目成员显示机器" });
     await expect(egress).not.toBeChecked();
@@ -22,7 +23,7 @@ test.describe("visibility, log and provider test switches", () => {
   test("super admin turns on log redaction", async ({ page }) => {
     await mockApi(page, { persona: "superAdmin" });
     const state = await mockVisibilitySwitches(page);
-    await page.goto("./platform/settings");
+    await page.goto("./platform/settings?tab=security");
     const card = page.locator("[data-slot=card]").filter({ hasText: "实例日志" });
     const toggle = card.getByRole("switch", { name: "替换日志中的 Key 与令牌" });
     await expect(toggle).not.toBeChecked();

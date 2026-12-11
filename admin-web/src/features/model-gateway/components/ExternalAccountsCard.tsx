@@ -28,12 +28,13 @@ import {
   modelGatewayKeys,
   providerCapabilitiesQuery,
 } from "~/features/model-gateway/api";
-import { formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type ExternalAccountsCardProps = { tenant: string; provider: GatewayProvider };
 
 export function ExternalAccountsCard({ tenant, provider }: ExternalAccountsCardProps) {
   const { t } = useTranslation("modelGateway");
+  const { formatDateTime } = useTimeZoneFormats();
   const qc = useQueryClient();
   const caps = useQuery(providerCapabilitiesQuery(tenant, provider.id));
   const capability = caps.data?.items.find((c) => c.capability === "accounts.read");

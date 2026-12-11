@@ -483,8 +483,16 @@ func (s *ModelGatewayProviderPluginService) Update(ctx context.Context, id strin
 	return out, nil
 }
 
+type magpiePluginEvictor interface {
+	EvictProviderPlugin(ctx context.Context, req gateway.ProviderPluginEvictRequest) error
+}
+
 func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id string) error {
-	var removedProviders int
+	var (
+		removedProviders int
+		evictTenantID    string
+		evictSpec        string
+	)
 	run := func(fn func(q *sqlc.Queries, tid, uid string) error) error {
 		if s.mg != nil {
 			return s.mg.change(ctx, fn)
@@ -499,6 +507,7 @@ func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id strin
 		if err != nil {
 			return notFoundOr(err, "model gateway provider plugin")
 		}
+		evictTenantID, evictSpec = tid, row.Spec
 		provs, err := q.ListProvidersUsingMagpiePlugin(ctx, sqlc.ListProvidersUsingMagpiePluginParams{
 			TenantID: tid, PluginID: id,
 		})
@@ -530,6 +539,16 @@ func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id strin
 		})
 	}); err != nil {
 		return err
+	}
+	if evictTenantID != "" && evictSpec != "" {
+		if evictor, ok := s.runtime.(magpiePluginEvictor); ok && evictor != nil {
+			evictCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = evictor.EvictProviderPlugin(evictCtx, gateway.ProviderPluginEvictRequest{
+				TenantID: evictTenantID,
+				Spec:     evictSpec,
+			})
+			cancel()
+		}
 	}
 	if removedProviders > 0 && s.mg != nil {
 		s.mg.reconcileAutoGroupsBestEffort(ctx)

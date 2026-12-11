@@ -117,5 +117,8 @@
     "member_disabled": "成员已停用",
     "project_archived": "项目已归档",
     "scope_reduced": "服务账号权限已收窄"
-  }
+  },
+  "viewRequests": "请求记录",
+  "noTenantTitle": "尚未加入任何租户",
+  "noTenantDescription": "加入租户后即可在此管理个人模型 API Key。"
 }

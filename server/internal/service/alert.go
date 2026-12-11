@@ -577,13 +577,9 @@ func (s *AlertService) ListDeliveries(ctx context.Context, channelID string, lim
 
 // PruneAlertDeliveries deletes alert delivery history older than the retention horizon.
 func PruneAlertDeliveries(ctx context.Context, s Store, now time.Time) (int64, error) {
-	var n int64
-	err := s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		n, err = q.PruneAlertDeliveries(ctx, ts(now.Add(-alertDeliveryRetain)))
-		return err
+	return pruneBatched(ctx, s, store.Scope{Platform: true}, func(q *sqlc.Queries) (int64, error) {
+		return q.PruneAlertDeliveries(ctx, ts(now.Add(-alertDeliveryRetain)))
 	})
-	return n, err
 }
 
 func alertDedupKey(tenantID string, payload notify.AlertPayload) string {

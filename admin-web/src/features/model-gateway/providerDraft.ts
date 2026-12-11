@@ -284,16 +284,173 @@ export function isCloudUpstreamProvider(
   return up === "bedrock" || up === "vertex" || up === "azure";
 }
 
+type DraftUrlKey = keyof DraftUrls;
+
+const ALL_DRAFT_URL_KEYS: readonly DraftUrlKey[] = [
+  "chat",
+  "responses",
+  "anthropic",
+  "gemini",
+  "models",
+];
+
+type ParsedHttpUrl = {
+  origin: string;
+  cleanPath: string;
+  rootPath: string;
+  exact: string;
+  root: string;
+  search: string;
+  hash: string;
+};
+
+const TRAILING_VERSION_RE = /\/v\d+(?:(?:alpha|beta)\d*)?$/i;
+const LEADING_VERSION_SEG_RE = /^\/v\d+(?:(?:alpha|beta)\d*)?(?:\/|$)/i;
+
+function parseHttpUrl(raw: string): ParsedHttpUrl | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (
+      !u.hostname ||
+      u.hostname === "." ||
+      u.hostname.startsWith(".") ||
+      u.hostname.endsWith(".")
+    ) {
+      return null;
+    }
+    const cleanPath = u.pathname.replace(/\/+$/, "");
+    const rootPath = cleanPath.replace(TRAILING_VERSION_RE, "");
+    return {
+      origin: u.origin,
+      cleanPath,
+      rootPath,
+      exact: `${u.origin}${cleanPath}`,
+      root: `${u.origin}${rootPath}`,
+      search: u.search,
+      hash: u.hash,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function isValidBaseSyncUrl(raw: string): boolean {
+  return parseHttpUrl(raw) !== null;
+}
+
+function isRootPreferredEndpoint(kind: DraftUrlKey): boolean {
+  return kind === "anthropic" || kind === "gemini";
+}
+
+function rewriteDependentUrl(
+  siblingRaw: string,
+  oldBase: ParsedHttpUrl,
+  newBase: ParsedHttpUrl,
+  baseApi: Protocol,
+  targetKind: DraftUrlKey,
+): string {
+  const sib = parseHttpUrl(siblingRaw);
+  if (!sib) return siblingRaw;
+  const tail = `${sib.search}${sib.hash}`;
+
+  // 1. Sibling matched the old Base URL exactly (e.g. responses === chat, or Azure/Bedrock same URL).
+  if (sib.exact === oldBase.exact) {
+    if (
+      !isRootPreferredEndpoint(baseApi) &&
+      isRootPreferredEndpoint(targetKind) &&
+      oldBase.exact === oldBase.root
+    ) {
+      return `${newBase.root}${tail}`;
+    }
+    return `${newBase.exact}${tail}`;
+  }
+
+  // 2. Sibling is a sub-path under oldBase.exact (e.g. models = <oldBase>/models, or chat = <oldAnthropic>/v1).
+  if (sib.exact.startsWith(`${oldBase.exact}/`)) {
+    const rest = sib.exact.slice(oldBase.exact.length);
+    const prefix =
+      newBase.exact !== newBase.root && LEADING_VERSION_SEG_RE.test(rest)
+        ? newBase.root
+        : newBase.exact;
+    return `${prefix}${rest}${tail}`;
+  }
+
+  // 3. Sibling matched oldBase.root or is a sub-path under oldBase.root (e.g. anthropic = https://a.com or /anthropic, gemini = /v1beta).
+  if (sib.exact === oldBase.root) {
+    return `${newBase.root}${tail}`;
+  }
+  if (sib.exact.startsWith(`${oldBase.root}/`)) {
+    const rest = sib.exact.slice(oldBase.root.length);
+    return `${newBase.root}${rest}${tail}`;
+  }
+
+  // 4. Same origin as oldBase with a different top-level path (e.g. DashScope /compatible-mode/v1 vs /apps/anthropic).
+  if (sib.origin === oldBase.origin) {
+    let addedPrefix = "";
+    if (
+      oldBase.cleanPath !== "" &&
+      newBase.cleanPath.endsWith(oldBase.cleanPath) &&
+      newBase.cleanPath.length > oldBase.cleanPath.length
+    ) {
+      const candidate = newBase.cleanPath.slice(
+        0,
+        newBase.cleanPath.length - oldBase.cleanPath.length,
+      );
+      if (candidate.startsWith("/") && !candidate.endsWith("/")) {
+        addedPrefix = candidate;
+      }
+    }
+    return `${newBase.origin}${addedPrefix}${sib.cleanPath}${tail}`;
+  }
+
+  // 5. Sibling had a different origin (e.g. stale endpoint left from an earlier edit).
+  if (newBase.root !== oldBase.root) {
+    const hasNewRootPrefix =
+      newBase.rootPath !== "" &&
+      (sib.cleanPath === newBase.rootPath || sib.cleanPath.startsWith(`${newBase.rootPath}/`));
+    const base = hasNewRootPrefix ? newBase.origin : newBase.root;
+    return `${base}${sib.cleanPath}${tail}`;
+  }
+  return siblingRaw;
+}
+
+export function cascadeUrlsFromBaseChange(
+  currentUrls: DraftUrls,
+  syncBaseline: DraftUrls,
+  baseApi: Protocol,
+  nextVal: string,
+): DraftUrls {
+  const nextUrls: DraftUrls = { ...currentUrls, [baseApi]: nextVal };
+  const oldBase = parseHttpUrl(syncBaseline[baseApi]);
+  const newBase = parseHttpUrl(nextVal);
+  if (!oldBase || !newBase) {
+    return nextUrls;
+  }
+  for (const key of ALL_DRAFT_URL_KEYS) {
+    if (key === baseApi) continue;
+    const baseSibling = syncBaseline[key];
+    if (!baseSibling.trim()) continue;
+    nextUrls[key] = rewriteDependentUrl(baseSibling, oldBase, newBase, baseApi, key);
+  }
+  return nextUrls;
+}
+
 export function transitionProtocolUrl(
   state: ProviderDraftState,
   proto: Protocol,
   val: string,
+  opts?: { syncBaseline?: DraftUrls },
 ): { state: ProviderDraftState; wasPreset: boolean; clearedKeys: boolean } {
   const wasPreset = Boolean(state.selectedPresetId);
-  const nextUrls: DraftUrls = {
-    ...state.urls,
-    [proto]: val,
-  };
+  const nextUrls: DraftUrls = opts?.syncBaseline
+    ? cascadeUrlsFromBaseChange(state.urls, opts.syncBaseline, proto, val)
+    : {
+        ...state.urls,
+        [proto]: val,
+      };
   // Preserve enterprise cloud upstream_provider (bedrock/vertex/azure) when editing custom/placeholder endpoints
   // (e.g. replacing Azure's https://my-resource.openai.azure.com); clear official providers so removing URLs never falls back.
   const nextUpstreamProvider = isCloudUpstreamProvider(state.upstreamProvider)

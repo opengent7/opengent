@@ -1,5 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useMutation } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -19,6 +20,7 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { tenantHeaders } from "~/features/machines/api";
+import { isPoolTenant } from "~/features/machines/pool";
 
 type Result = components["schemas"]["EgressReapply"];
 type Status = components["schemas"]["EgressReapplyItem"]["status"];
@@ -87,7 +89,17 @@ export function EgressReapplyCard({ tenant, targetId }: EgressReapplyCardProps) 
                   {result.items.map((it) => (
                     <TableRow key={it.instance_id}>
                       <TableCell>
-                        <span className="font-medium">{it.name}</span>{" "}
+                        {isPoolTenant(tenant) ? (
+                          <span className="font-medium">{it.name}</span>
+                        ) : (
+                          <Link
+                            to="/t/$tenantSlug/instances/$instanceId"
+                            params={{ tenantSlug: tenant, instanceId: it.instance_id }}
+                            className="font-medium hover:underline"
+                          >
+                            {it.name}
+                          </Link>
+                        )}{" "}
                         <span className="font-mono text-xs text-muted-foreground">
                           {it.instance_id}
                         </span>

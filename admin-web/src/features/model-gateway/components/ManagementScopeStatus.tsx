@@ -7,7 +7,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { type GatewayProvider, modelGatewayKeys } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 const PROBE_STATES = new Set([
   "pending",
@@ -24,6 +24,7 @@ type ManagementScopeStatusProps = { tenant: string; provider: GatewayProvider };
 
 export function ManagementScopeStatus({ tenant, provider: p }: ManagementScopeStatusProps) {
   const { t } = useTranslation("modelGateway");
+  const { formatDateTime } = useTimeZoneFormats();
   const recheck = useApiMutation({
     mutationFn: () => api.modelGateway.checkProviderManagement({ path: { provider: p.id } }),
     invalidate: [modelGatewayKeys.provider(tenant, p.id), modelGatewayKeys.providers(tenant)],

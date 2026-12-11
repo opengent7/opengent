@@ -526,43 +526,41 @@ func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64,
 		return 0, err
 	}
 	var total int64
+	evBefore := ts(now.Add(-UsageEventRetention))
+	recBefore := ts(now.Add(-UsageRecordRetention))
+	nowTS := ts(now)
 	for _, tenantID := range tenants {
-		var n int64
-		err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-			a, err := q.PruneModelUsageEvents(ctx, sqlc.PruneModelUsageEventsParams{TenantID: tenantID, Before: ts(now.Add(-UsageEventRetention))})
-			if err != nil {
-				return err
-			}
-			b, err := q.PruneModelUsageHourly(ctx, sqlc.PruneModelUsageHourlyParams{TenantID: tenantID, Before: ts(now.Add(-UsageRecordRetention))})
-			if err != nil {
-				return err
-			}
-			c, err := q.PruneLLMAttempts(ctx, sqlc.PruneLLMAttemptsParams{TenantID: tenantID, Before: ts(now.Add(-UsageEventRetention))})
-			if err != nil {
-				return err
-			}
-			au, err := q.PruneLLMAttemptUsageEvents(ctx, sqlc.PruneLLMAttemptUsageEventsParams{TenantID: tenantID, Before: ts(now.Add(-UsageEventRetention))})
-			if err != nil {
-				return err
-			}
-			c += au
-			bc, err := q.PruneLLMBackendCosts(ctx, sqlc.PruneLLMBackendCostsParams{TenantID: tenantID, Before: ts(now.Add(-UsageEventRetention))})
-			if err != nil {
-				return err
-			}
-			c += bc
-			d, err := q.PruneModelContinuationBindings(ctx, sqlc.PruneModelContinuationBindingsParams{TenantID: tenantID, Before: ts(now)})
-			if err != nil {
-				return err
-			}
-			p, err := q.PruneExpiredLLMRequestPayloads(ctx, sqlc.PruneExpiredLLMRequestPayloadsParams{TenantID: tenantID, Now: ts(now)})
-			n = a + b + c + d + p
-			return err
-		})
-		if err != nil {
-			return total, fmt.Errorf("prune model usage for tenant %s: %w", tenantID, err)
+		sc := store.Scope{TenantID: tenantID}
+		steps := []func(q *sqlc.Queries) (int64, error){
+			func(q *sqlc.Queries) (int64, error) {
+				return q.PruneModelUsageEvents(ctx, sqlc.PruneModelUsageEventsParams{TenantID: tenantID, Before: evBefore})
+			},
+			func(q *sqlc.Queries) (int64, error) {
+				return q.PruneModelUsageHourly(ctx, sqlc.PruneModelUsageHourlyParams{TenantID: tenantID, Before: recBefore})
+			},
+			func(q *sqlc.Queries) (int64, error) {
+				return q.PruneLLMAttempts(ctx, sqlc.PruneLLMAttemptsParams{TenantID: tenantID, Before: evBefore})
+			},
+			func(q *sqlc.Queries) (int64, error) {
+				return q.PruneLLMAttemptUsageEvents(ctx, sqlc.PruneLLMAttemptUsageEventsParams{TenantID: tenantID, Before: evBefore})
+			},
+			func(q *sqlc.Queries) (int64, error) {
+				return q.PruneLLMBackendCosts(ctx, sqlc.PruneLLMBackendCostsParams{TenantID: tenantID, Before: evBefore})
+			},
+			func(q *sqlc.Queries) (int64, error) {
+				return q.PruneModelContinuationBindings(ctx, sqlc.PruneModelContinuationBindingsParams{TenantID: tenantID, Before: nowTS})
+			},
+			func(q *sqlc.Queries) (int64, error) {
+				return q.PruneExpiredLLMRequestPayloads(ctx, sqlc.PruneExpiredLLMRequestPayloadsParams{TenantID: tenantID, Now: nowTS})
+			},
 		}
-		total += n
+		for _, step := range steps {
+			n, err := pruneBatched(ctx, s.store, sc, step)
+			total += n
+			if err != nil {
+				return total, fmt.Errorf("prune model usage for tenant %s: %w", tenantID, err)
+			}
+		}
 	}
 	return total, nil
 }

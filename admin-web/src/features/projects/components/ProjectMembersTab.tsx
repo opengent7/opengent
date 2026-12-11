@@ -44,7 +44,7 @@ export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
   );
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
-  const invalidate = [projectKeys.members(tenant, project.id)];
+  const invalidate = [projectKeys.members(tenant, project.id), projectKeys.list(tenant)];
   const setRole = useApiMutation({
     mutationFn: (v: { user: string; role: Role }) =>
       api.projects.updateMember({
@@ -69,7 +69,9 @@ export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
       cell: ({ row }) => (
         <div className="flex flex-col">
           <span className="font-medium">{row.original.name || row.original.email}</span>
-          <span className="text-muted-foreground">{row.original.email}</span>
+          {row.original.name ? (
+            <span className="text-muted-foreground">{row.original.email}</span>
+          ) : null}
         </div>
       ),
     },
@@ -80,6 +82,7 @@ export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
         <Select<Role>
           value={row.original.role}
           items={roleItems}
+          disabled={setRole.isPending}
           onValueChange={(v) => {
             if (v && v !== row.original.role)
               setRole.mutate({ user: row.original.user_id, role: v });

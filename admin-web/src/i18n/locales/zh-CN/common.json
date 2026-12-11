@@ -5,11 +5,20 @@
   },
   "appearance": {
     "mode": "明暗模式",
+    "color": "主题色",
     "language": "语言",
     "modes": {
       "light": "浅色",
       "dark": "深色",
       "system": "跟随系统"
+    },
+    "colors": {
+      "zinc": "石墨（默认）",
+      "slate": "岩灰",
+      "blue": "晴蓝",
+      "violet": "暮紫",
+      "green": "森绿",
+      "orange": "琥珀"
     }
   },
   "locales": {
@@ -87,10 +96,12 @@
       }
     },
     "unexpected": "页面出错了",
-    "network": "无法连接到服务器，请检查网络后重试。"
+    "network": "无法连接到服务器，请检查网络后重试。",
+    "permissionRedirect": "当前角色无权访问该页面，已为你跳转到可访问的页面。"
   },
   "actions": {
     "retry": "重试",
+    "refresh": "刷新",
     "backHome": "返回首页",
     "cancel": "取消",
     "close": "关闭",
@@ -98,6 +109,9 @@
     "save": "保存",
     "copy": "复制",
     "copied": "已复制",
+    "copyFailed": "复制失败，请手动选中复制。",
+    "clear": "清空",
+    "resetFilters": "重置筛选",
     "done": "完成",
     "create": "创建",
     "edit": "编辑",
@@ -117,6 +131,8 @@
     "prev": "上一页",
     "next": "下一页",
     "loadFailed": "加载失败",
+    "noMatch": "没有匹配的结果",
+    "noMatchDescription": "尝试调整筛选条件或清空搜索。",
     "actions": "操作"
   },
   "confirm": {

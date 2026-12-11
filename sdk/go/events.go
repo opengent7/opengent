@@ -44,7 +44,7 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 		initialDelay := min(o.MaxRetryDelay, 500*time.Millisecond)
 		lastID, delay := o.LastEventID, initialDelay
 		backoff := func() bool {
-			if sleep(ctx, delay) != nil {
+			if sleep(ctx, jitterDuration(delay)) != nil {
 				return false
 			}
 			delay += min(delay, o.MaxRetryDelay-delay)

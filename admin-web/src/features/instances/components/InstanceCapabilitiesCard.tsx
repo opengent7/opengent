@@ -87,7 +87,7 @@ export function InstanceCapabilitiesCard({
             <Skeleton className="h-10" />
           </div>
         ) : query.isError ? (
-          <ErrorAlert error={query.error} />
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : items.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("capabilities.empty")}</p>
         ) : (

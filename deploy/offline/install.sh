@@ -13,7 +13,24 @@ VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$HERE/manifest.json" | he
 
 verify() {
   echo "==> verifying checksums"
-  (cd "$HERE" && sha256sum --quiet -c SHA256SUMS)
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$HERE" && sha256sum --quiet -c SHA256SUMS)
+  else
+    (cd "$HERE" && shasum -a 256 -q -c SHA256SUMS)
+  fi
+}
+
+sed_escape() {
+  printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'
+}
+
+set_env_kv() {
+  local file=$1 key=$2 val=$3 tmp
+  tmp=$(mktemp)
+  local esc
+  esc=$(sed_escape "$val")
+  sed -e "s|^${key}=.*|${key}=${esc}|" "$file" > "$tmp"
+  mv "$tmp" "$file"
 }
 
 load_images() {
@@ -43,20 +60,22 @@ compose() {
   cp "$HERE/compose/docker-compose.yml" "$dir/docker-compose.yml"
   if [ ! -f "$dir/.env" ]; then
     echo "==> writing $dir/.env (new keys; keep this file secret and backed up)"
-    umask 077
-    sed -e "s|^OPENGENT_AUTH__SIGNING_KEY=.*|OPENGENT_AUTH__SIGNING_KEY=$(random_key)|" \
-        -e "s|^OPENGENT_SECRETS__MASTER_KEY=.*|OPENGENT_SECRETS__MASTER_KEY=$(random_key)|" \
-        -e "s|^OPENGENT_DB_PASSWORD=.*|OPENGENT_DB_PASSWORD=$(random_key | tr -d '/+=' | head -c 24)|" \
-        -e "s|^OPENGENT_IMAGE_TAG=.*|OPENGENT_IMAGE_TAG=$VERSION|" \
-        -e "s|^OPENGENT_HTTP_BIND=.*|OPENGENT_HTTP_BIND=$http_bind|" \
-        "$HERE/compose/.env.example" > "$dir/.env"
-    if [ -n "$public_url" ]; then
-      sed -i -e "s|^OPENGENT_PUBLIC_URL=.*|OPENGENT_PUBLIC_URL=$public_url|" \
-             -e "s|^OPENGENT_PUBLIC_SCHEME=.*|OPENGENT_PUBLIC_SCHEME=${public_url%%:*}|" "$dir/.env"
-    fi
+    (
+      umask 077
+      sed -e "s|^OPENGENT_AUTH__SIGNING_KEY=.*|OPENGENT_AUTH__SIGNING_KEY=$(sed_escape "$(random_key)")|" \
+          -e "s|^OPENGENT_SECRETS__MASTER_KEY=.*|OPENGENT_SECRETS__MASTER_KEY=$(sed_escape "$(random_key)")|" \
+          -e "s|^OPENGENT_DB_PASSWORD=.*|OPENGENT_DB_PASSWORD=$(random_key | tr -d '/+=' | head -c 24)|" \
+          -e "s|^OPENGENT_IMAGE_TAG=.*|OPENGENT_IMAGE_TAG=$(sed_escape "$VERSION")|" \
+          -e "s|^OPENGENT_HTTP_BIND=.*|OPENGENT_HTTP_BIND=$(sed_escape "$http_bind")|" \
+          "$HERE/compose/.env.example" > "$dir/.env"
+      if [ -n "$public_url" ]; then
+        set_env_kv "$dir/.env" "OPENGENT_PUBLIC_URL" "$public_url"
+        set_env_kv "$dir/.env" "OPENGENT_PUBLIC_SCHEME" "${public_url%%:*}"
+      fi
+    )
   else
     echo "==> keeping the existing $dir/.env; setting OPENGENT_IMAGE_TAG=$VERSION"
-    sed -i "s|^OPENGENT_IMAGE_TAG=.*|OPENGENT_IMAGE_TAG=$VERSION|" "$dir/.env"
+    set_env_kv "$dir/.env" "OPENGENT_IMAGE_TAG" "$VERSION"
   fi
   echo "==> starting the platform"
   (cd "$dir" && docker compose --env-file .env up -d --no-build --pull never)
@@ -65,7 +84,15 @@ compose() {
   port=$(sed -n 's/^OPENGENT_REGISTRY_PORT=//p' "$dir/.env" | head -1)
   port=${port:-5000}
   echo "==> pushing the Runtime and egress images to the platform registry (127.0.0.1:$port)"
-  for _ in $(seq 30); do curl -fsS "http://127.0.0.1:$port/v2/" >/dev/null 2>&1 && break; sleep 2; done
+  local reg_ready=0
+  for _ in $(seq 30); do
+    if curl -fsS "http://127.0.0.1:$port/v2/" >/dev/null 2>&1; then
+      reg_ready=1
+      break
+    fi
+    sleep 2
+  done
+  [ "$reg_ready" -eq 1 ] || { echo "local registry 127.0.0.1:$port did not become ready within 60s" >&2; exit 1; }
   local runtime_ref egress_ref
   docker tag "opengent/runtime:$VERSION" "127.0.0.1:$port/opengent/runtime:$VERSION"
   docker push -q "127.0.0.1:$port/opengent/runtime:$VERSION" >/dev/null
@@ -103,11 +130,29 @@ push() {
   verify
   load_images
   echo "==> pushing images to $registry"
-  for c in server gateway node egress operator runtime; do
+  for c in server gateway node egress operator relay runtime; do
+    if ! docker image inspect "opengent/$c:$VERSION" >/dev/null 2>&1; then
+      continue
+    fi
     docker tag "opengent/$c:$VERSION" "$registry/$c:$VERSION"
     docker push -q "$registry/$c:$VERSION" >/dev/null
     echo "  $registry/$c:$VERSION"
   done
+  local third_line
+  third_line=$(sed -n 's/.*"third_party_images": *\[\(.*\)\].*/\1/p' "$HERE/manifest.json" | head -1)
+  if [ -n "$third_line" ]; then
+    local img
+    while IFS= read -r img; do
+      [ -n "$img" ] || continue
+      local base_no_digest="${img%%@*}"
+      local leaf="${base_no_digest##*/}"
+      case "$leaf" in *:*) ;; *) leaf="${leaf}:latest" ;; esac
+      local dst="$registry/third-party/$leaf"
+      docker tag "$img" "$dst"
+      docker push -q "$dst" >/dev/null
+      echo "  $dst (from $img)"
+    done < <(printf '%s' "$third_line" | tr ',' '\n' | sed -E 's/^[[:space:]]*"([^"]+)"[[:space:]]*$/\1/')
+  fi
   cat <<MSG
 
 Install with Helm from the bundled charts (see docs/runtime/ops-deploy-helm.md):

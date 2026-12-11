@@ -71,22 +71,30 @@ func TestStreamEventsReconnectBackoff(t *testing.T) {
 				if len(calls) != 5 {
 					t.Fatalf("requests = %d, want 5", len(calls))
 				}
-				wantGaps := []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
+				baseGaps := []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
 				if tt.wantGaps != nil {
-					wantGaps = tt.wantGaps
+					baseGaps = tt.wantGaps
+				}
+				minGaps := make([]time.Duration, len(baseGaps))
+				maxGaps := make([]time.Duration, len(baseGaps))
+				for i, d := range baseGaps {
+					minGaps[i] = d / 2
+					maxGaps[i] = d
 				}
 				if tt.healthy {
 					gap := tt.hold
 					if gap < 500*time.Millisecond {
 						gap += 500 * time.Millisecond
 					}
-					wantGaps[2], wantGaps[3] = gap, 500*time.Millisecond
+					minGaps[2], maxGaps[2] = gap, gap
+					minGaps[3], maxGaps[3] = 250*time.Millisecond, 500*time.Millisecond
 				} else {
-					wantGaps[2] += tt.hold
+					minGaps[2] += tt.hold
+					maxGaps[2] += tt.hold
 				}
-				for i, want := range wantGaps {
-					if got := calls[i+1].Sub(calls[i]); got != want {
-						t.Errorf("reconnect %d delay = %s, want %s", i+1, got, want)
+				for i := range baseGaps {
+					if got := calls[i+1].Sub(calls[i]); got < minGaps[i] || got > maxGaps[i] {
+						t.Errorf("reconnect %d delay = %s, want [%s, %s]", i+1, got, minGaps[i], maxGaps[i])
 					}
 				}
 			})

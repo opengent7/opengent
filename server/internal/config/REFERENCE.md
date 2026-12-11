@@ -227,6 +227,9 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_MODEL_GATEWAY__PLUGIN_STORAGE_DIR` | `model_gateway.plugin_storage_dir` | 字符串 | — | PluginStorageDir 是 Gateway 存放已安装 Magpie / OpenCode v1 供应商插件包的隔离目录；为空时使用系统临时目录子路径。 |
 | `OPENGENT_MODEL_GATEWAY__PLUGIN_CATALOG_URL` | `model_gateway.plugin_catalog_url` | 字符串 | — | PluginCatalogURL 是 Magpie 社区供应商插件目录地址（与 ServerModelGateway 同名变量）；设为 "off" 禁用远端目录。 |
 | `OPENGENT_MODEL_GATEWAY__PLUGIN_SANDBOX_MODE` | `model_gateway.plugin_sandbox_mode` | 字符串 | `auto` | PluginSandboxMode 控制 Magpie / OpenCode v1 供应商插件子进程的 OS 级沙箱隔离（D-134）：auto（默认，Linux 下启用 --unshare-all 空网络命名空间与受控 Unix Socket 出站代理，生产模式缺失可用 bwrap 时默认拒绝启动，仅非生产环境告警降级）、bwrap（强制模式，任意环境下必须存在可用 bwrap，否则拒绝启动）、off（显式关闭 OS 沙箱）。 |
+| `OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS` | `model_gateway.block_private_upstreams` | 布尔 | `false` | BlockPrivateUpstreams 开启后禁止模型网关（/m/、/p/、外部连接器与保存前探测）访问 RFC1918/CGNAT/ULA 等私网地址，防止多租户 SaaS 中租户探测或代理平台 VPC/K8s 内网服务。 |
+| `OPENGENT_MODEL_GATEWAY__ALLOWED_PRIVATE_UPSTREAMS` | `model_gateway.allowed_private_upstreams` | 列表 | — | AllowedPrivateUpstreams 是 BlockPrivateUpstreams=true 时的私网放行白名单（逗号分隔的 CIDR、IP、主机名或 http(s) URL）；平台自带的 BundledSub2APIURLs 会自动加入放行名单，云元数据、链路本地与回环地址永不放行。 |
+| `OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS` | `model_gateway.bundled_sub2api_urls` | 列表 | — | BundledSub2APIURLs 与 ServerModelGateway 读取同一环境变量（OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS），在 BlockPrivateUpstreams=true 时自动豁免平台自带 Sub2API 地址。 |
 | `OPENGENT_RELAY__PEERS` | `relay.peers` | []config.RelayPeer | — | Peers 是要连接的中继。 |
 | `OPENGENT_RELAY__CONNECTIONS_PER_PEER` | `relay.connections_per_peer` | 数字 | `2` | ConnectionsPerPeer 是每个副本到每个中继的连接数，默认 2。 |
 | `OPENGENT_RELAY__MAX_STREAMS` | `relay.max_streams` | 数字 | `2048` | MaxStreams 是每条连接同时承载的数据流上限，默认 2048；超出时拒绝新的沙箱连接。 |

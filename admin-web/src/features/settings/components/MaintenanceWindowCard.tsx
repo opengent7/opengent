@@ -5,6 +5,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import type { z } from "zod";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
 import {
@@ -24,6 +25,7 @@ import {
   FieldLegend,
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useSaveMaintenanceWindow } from "~/features/settings/api";
@@ -123,6 +125,7 @@ export function MaintenanceWindowCard({ tenant }: MaintenanceWindowCardProps) {
               </Field>
             </>
           ) : null}
+          {save.error ? <ErrorAlert error={save.error} /> : null}
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end">
@@ -130,6 +133,7 @@ export function MaintenanceWindowCard({ tenant }: MaintenanceWindowCardProps) {
           disabled={!dirty || save.isPending || (enabled && !form.formState.isValid)}
           onClick={() => void submit()}
         >
+          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}
         </Button>
       </CardFooter>

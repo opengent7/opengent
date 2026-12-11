@@ -1,11 +1,12 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRightIcon, CheckIcon, CopyIcon } from "lucide-react";
+import { ArrowRightIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "~/api/client";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -18,7 +19,6 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
-import { toast } from "~/components/ui/toast";
 import { llmRequestAttemptsQuery, llmRequestPayloadQuery } from "~/features/usage/api";
 import { formatCurrency, formatDuration } from "~/features/usage/format";
 import { formatBytes, formatNumber } from "~/lib/format";
@@ -40,7 +40,6 @@ export function RequestDiagnosticsDrawer({
 }: RequestDiagnosticsDrawerProps) {
   const { t, i18n } = useTranslation(["llmUsage", "status"]);
   const locale = i18n.language;
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [loadedPayloadFor, setLoadedPayloadFor] = useState<string | null>(null);
   const payloadEnabled = Boolean(request && loadedPayloadFor === request.request_id);
 
@@ -52,17 +51,6 @@ export function RequestDiagnosticsDrawer({
     ...llmRequestPayloadQuery(tenantId, request?.request_id ?? ""),
     enabled: payloadEnabled,
   });
-
-  const handleCopyTrace = async (traceId: string) => {
-    try {
-      await navigator.clipboard.writeText(traceId);
-      setCopiedId(traceId);
-      toast.add({ type: "success", title: t("llmUsage:requests.diagnostics.traceCopied") });
-      window.setTimeout(() => setCopiedId((prev) => (prev === traceId ? null : prev)), 1500);
-    } catch {
-      // Clipboard unavailable in headless environments.
-    }
-  };
 
   return (
     <Sheet open={request !== null} onOpenChange={(o) => !o && onClose()}>
@@ -121,10 +109,23 @@ export function RequestDiagnosticsDrawer({
                   </span>
                 ) : null}
                 {request.virtual_key_id ? (
-                  <span className="font-mono">
+                  <span className="inline-flex items-center gap-1 font-mono">
                     {t("llmUsage:requests.diagnostics.virtualKey", { id: request.virtual_key_id })}
+                    <CopyButton
+                      value={request.virtual_key_id}
+                      label={request.virtual_key_id}
+                      className="size-4"
+                    />
                   </span>
                 ) : null}
+                <span className="inline-flex items-center gap-1 font-mono">
+                  {t("llmUsage:requests.diagnostics.requestId", { id: request.request_id })}
+                  <CopyButton
+                    value={request.request_id}
+                    label={request.request_id}
+                    className="size-4"
+                  />
+                </span>
                 {request.session_hash ? (
                   <span className="font-mono">
                     {t("llmUsage:requests.diagnostics.sessionHash", { hash: request.session_hash })}
@@ -153,7 +154,7 @@ export function RequestDiagnosticsDrawer({
               <Skeleton className="h-24 rounded-lg" />
             </div>
           ) : query.isError ? (
-            <ErrorAlert error={query.error} />
+            <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
           ) : (query.data?.items.length ?? 0) === 0 ? (
             <p className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">
               {t("llmUsage:requests.diagnostics.empty")}
@@ -208,9 +209,20 @@ export function RequestDiagnosticsDrawer({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-                    <span className="font-medium text-foreground">
-                      {attempt.provider_name || attempt.provider_id}
-                    </span>
+                    {attempt.provider_id ? (
+                      <Link
+                        to="/t/$tenantSlug/config/model-gateway/$providerId"
+                        params={{ tenantSlug, providerId: attempt.provider_id }}
+                        onClick={onClose}
+                        className="font-medium text-foreground hover:text-primary hover:underline"
+                      >
+                        {attempt.provider_name || attempt.provider_id}
+                      </Link>
+                    ) : (
+                      <span className="font-medium text-foreground">
+                        {attempt.provider_name || attempt.provider_id}
+                      </span>
+                    )}
                     {attempt.account_label || attempt.account_id ? (
                       <span>· {attempt.account_label || attempt.account_id}</span>
                     ) : null}
@@ -328,20 +340,15 @@ export function RequestDiagnosticsDrawer({
                       <span className="truncate font-mono text-[11px] text-muted-foreground">
                         {t("llmUsage:requests.diagnostics.traceId")}: {attempt.backend_trace_id}
                       </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
+                      <CopyButton
+                        value={attempt.backend_trace_id}
+                        label={t("llmUsage:requests.diagnostics.traceId")}
+                        textLabel={t("llmUsage:requests.diagnostics.copyTrace")}
+                        successToast={t("llmUsage:requests.diagnostics.traceCopied")}
+                        showLabel
                         size="sm"
-                        className="h-6 shrink-0 px-2 text-xs"
-                        onClick={() => void handleCopyTrace(attempt.backend_trace_id!)}
-                      >
-                        {copiedId === attempt.backend_trace_id ? (
-                          <CheckIcon data-icon="inline-start" />
-                        ) : (
-                          <CopyIcon data-icon="inline-start" />
-                        )}
-                        {t("llmUsage:requests.diagnostics.copyTrace")}
-                      </Button>
+                        className="h-6 px-2 text-xs"
+                      />
                     </div>
                   ) : null}
                 </div>
@@ -376,7 +383,10 @@ export function RequestDiagnosticsDrawer({
                       {t("llmUsage:requests.diagnostics.payloadEmpty")}
                     </p>
                   ) : (
-                    <ErrorAlert error={payloadQuery.error} />
+                    <ErrorAlert
+                      error={payloadQuery.error}
+                      onRetry={() => void payloadQuery.refetch()}
+                    />
                   )
                 ) : payloadQuery.data ? (
                   <div className="flex flex-col gap-3 text-xs">

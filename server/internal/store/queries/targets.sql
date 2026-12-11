@@ -476,3 +476,58 @@ SELECT id, tenant_id, node_settings_hash FROM target_nodes WHERE last_heartbeat_
 
 -- name: SetNodeSettingsHash :exec
 UPDATE target_nodes SET node_settings_hash = $3 WHERE tenant_id = $1 AND id = $2;
+
+-- name: ListTargetNodesByTargets :many
+SELECT * FROM target_nodes
+WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[])
+ORDER BY target_id, created_at, id;
+
+-- name: ListTargetK8sCredentialsByTargets :many
+SELECT * FROM target_k8s_credentials
+WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);
+
+-- name: ListTargetAssignmentsByTargets :many
+SELECT target_id, project_id FROM target_project_assignments
+WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[])
+ORDER BY target_id, project_id;
+
+-- name: ListTargetSandboxConfigsByTargets :many
+SELECT * FROM target_sandbox_configs
+WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);
+
+-- name: ListSandboxTemplatesByTargets :many
+SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at
+FROM (
+    SELECT t.*, row_number() OVER (PARTITION BY t.target_id ORDER BY t.updated_at DESC) AS rn
+    FROM sandbox_templates t
+    WHERE t.tenant_id = sqlc.arg('tenant_id') AND t.target_id = ANY(sqlc.arg('target_ids')::text[])
+) ranked
+WHERE rn <= 50
+ORDER BY target_id, updated_at DESC;
+
+-- name: CountTargetInstancesByTargets :many
+SELECT target_id::text AS target_id, count(*)::bigint AS total
+FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND target_id = ANY(sqlc.arg('target_ids')::text[])
+  AND state = ANY(sqlc.arg('states')::text[])
+GROUP BY target_id;
+
+-- name: CountTargetInstancesOnOtherEntryByTargets :many
+SELECT i.target_id::text AS target_id, count(*)::bigint AS total
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.tenant_id = sqlc.arg('tenant_id')
+  AND i.target_id = ANY(sqlc.arg('target_ids')::text[])
+  AND i.platform_entry IS NOT NULL
+  AND i.platform_entry <> c.platform_entry
+  AND i.state NOT IN ('archived', 'purged')
+GROUP BY i.target_id;
+
+-- name: CountTargetPlatformEgressPendingByTargets :many
+SELECT target_id, count(*)::bigint AS total
+FROM instance_platform_egress
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND target_id = ANY(sqlc.arg('target_ids')::text[])
+  AND pending_digest <> ''
+GROUP BY target_id;

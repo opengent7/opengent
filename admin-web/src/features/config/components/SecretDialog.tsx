@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -22,6 +23,7 @@ import { configKeys } from "~/features/config/api";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Secret = components["schemas"]["Secret"];
 type SecretType = Secret["type"];
@@ -105,8 +107,17 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
   const allowLegacyApiKey = Boolean(initial?.type === "api_key") || !gatewayEnabled;
   const types: SecretType[] =
     scope === "tenant" && allowLegacyApiKey ? ["env", "file", "api_key"] : ["env", "file"];
+  const dirty =
+    type !== (initial?.type ?? "env") ||
+    name !== (initial?.name ?? "") ||
+    envName !== (initial?.env_name ?? "") ||
+    fileName !== (initial?.file_name ?? "") ||
+    value !== "" ||
+    description !== (initial?.description ?? "") ||
+    JSON.stringify(projects) !== JSON.stringify(initial?.allowed_project_ids ?? []);
+  const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -215,7 +226,7 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -230,6 +241,7 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

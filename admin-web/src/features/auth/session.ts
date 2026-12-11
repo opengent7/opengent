@@ -1,6 +1,7 @@
 import { OpenGentApiError } from "@opengent/sdk";
 
 import { api } from "~/api/client";
+import { useShellStore } from "~/features/shell/store";
 
 type TokenResponse = { access_token: string; must_change_password: boolean };
 
@@ -61,6 +62,7 @@ export async function signOut(): Promise<void> {
     await api.auth.logout({ body: {} });
   } finally {
     api.session.accessToken = undefined;
+    useShellStore.getState().clearNavigationHistory();
   }
 }
 

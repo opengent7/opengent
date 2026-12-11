@@ -13,6 +13,7 @@ import {
   TENANT_NAV,
   visibleNav,
 } from "~/features/shell/nav";
+import { usePlatformPendingCounts, useTenantPendingCounts } from "~/features/shell/pending";
 import { tenantQuery } from "~/features/tenants/api";
 import { cn } from "~/lib/utils";
 
@@ -42,6 +43,17 @@ export function SectionTabs() {
   const tabs = platform ? platformTabs : tenantTabs;
   const params = platform ? {} : { tenantSlug: access?.tenant.slug };
   const activeKey = tabs.find((tab) => isNavTabActive(tab, params, pathname))?.key;
+
+  const tenantPending = useTenantPendingCounts(
+    !platform && tabs.some((tab) => tab.key === "customImages") ? access : null,
+  );
+  const platformPending = usePlatformPendingCounts(
+    platform && tabs.some((tab) => tab.key === "signupRequests"),
+  );
+  const tabBadges: Record<string, number> = {
+    customImages: tenantPending.customImages,
+    signupRequests: platformPending.signupRequests,
+  };
 
   useEffect(() => {
     const el = navRef.current;
@@ -90,22 +102,39 @@ export function SectionTabs() {
       >
         {tabs.map((tab) => {
           const active = isNavTabActive(tab, params, pathname);
+          const badgeCount = tabBadges[tab.key] ?? 0;
+          const label = t(`nav:items.${tab.key}` as never);
           const linkClass = cn(
             "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 pt-1 pb-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
             active
               ? "border-foreground font-medium text-foreground"
               : "border-transparent text-muted-foreground hover:text-foreground",
           );
+          const badge =
+            badgeCount > 0 ? (
+              <span
+                aria-hidden="true"
+                className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-warning-foreground tabular-nums"
+              >
+                {badgeCount > 99 ? "99+" : badgeCount}
+              </span>
+            ) : null;
           return platform ? (
             <Link
               key={tab.key}
               data-tab-key={tab.key}
               to={tab.to as (typeof platformTabs)[number]["to"]}
               aria-current={active ? "page" : undefined}
+              aria-label={
+                badgeCount > 0
+                  ? t("shell:sidebar.pendingTooltip", { label, count: badgeCount })
+                  : undefined
+              }
               className={linkClass}
             >
               <tab.icon className="size-4" />
-              {t(`nav:items.${tab.key}` as never)}
+              {label}
+              {badge}
             </Link>
           ) : (
             <Link
@@ -114,10 +143,16 @@ export function SectionTabs() {
               to={tab.to as (typeof tenantTabs)[number]["to"]}
               params={{ tenantSlug: access!.tenant.slug }}
               aria-current={active ? "page" : undefined}
+              aria-label={
+                badgeCount > 0
+                  ? t("shell:sidebar.pendingTooltip", { label, count: badgeCount })
+                  : undefined
+              }
               className={linkClass}
             >
               <tab.icon className="size-4" />
-              {t(`nav:items.${tab.key}` as never)}
+              {label}
+              {badge}
             </Link>
           );
         })}

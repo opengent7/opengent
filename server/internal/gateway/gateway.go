@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -215,6 +217,8 @@ func apiCORS(allowed []string, next http.Handler) http.Handler {
 // 丢弃客户端伪造的 X-Forwarded-* 后重写，控制面仅信任 Gateway 转发头。
 func apiProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 256
+	transport.MaxIdleConnsPerHost = 100
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	return &httputil.ReverseProxy{
 		Transport: transport,
@@ -236,6 +240,8 @@ func apiProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
 // 镜像层流式转发不限超时，且保留客户端 Host 以使仓库相对上传地址指向 Gateway。
 func registryProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 256
+	transport.MaxIdleConnsPerHost = 100
 	return &httputil.ReverseProxy{
 		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -319,38 +325,96 @@ func (o Options) static() (http.Handler, bool, error) {
 }
 
 func spa(root http.Dir) http.Handler {
-	fs := http.FileServer(root)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rel := r.URL.Path
+		if rel == "/" || rel == "" {
+			w.Header().Set("Cache-Control", "no-cache")
+			serveStaticFile(w, r, root, "/index.html")
+			return
+		}
+		if serveStaticFile(w, r, root, rel) {
+			return
+		}
 		// 缺失的构建资源返回 404，避免回退成 index.html。
-		file := r.URL.Path != "/" && isFile(root, r.URL.Path)
-		if !file && strings.HasPrefix(r.URL.Path, "/assets/") {
+		if strings.HasPrefix(rel, "/assets/") {
 			http.NotFound(w, r)
 			return
 		}
-		if !file {
-			w.Header().Set("Cache-Control", "no-cache")
-			r2 := r.Clone(r.Context())
-			r2.URL.Path = "/"
-			fs.ServeHTTP(w, r2)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/assets/") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			w.Header().Set("Cache-Control", "no-cache")
-		}
-		fs.ServeHTTP(w, r)
+		w.Header().Set("Cache-Control", "no-cache")
+		serveStaticFile(w, r, root, "/index.html")
 	})
 }
 
-func isFile(root http.Dir, name string) bool {
-	f, err := root.Open(name)
+func setStaticCacheControl(w http.ResponseWriter, rel string) {
+	if strings.HasPrefix(rel, "/assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+}
+
+func serveStaticFile(w http.ResponseWriter, r *http.Request, root http.Dir, rel string) bool {
+	// 非 Range 请求优先尝试预压缩 .br / .gz 副本（单次 Open+Stat，零 CPU 开销）。
+	if r.Header.Get("Range") == "" && !strings.HasSuffix(rel, ".br") && !strings.HasSuffix(rel, ".gz") {
+		ae := r.Header.Get("Accept-Encoding")
+		for _, enc := range []struct{ name, ext string }{{"br", ".br"}, {"gzip", ".gz"}} {
+			if !acceptsEncoding(ae, enc.name) {
+				continue
+			}
+			f, err := root.Open(rel + enc.ext)
+			if err != nil {
+				continue
+			}
+			st, serr := f.Stat()
+			if serr != nil || st.IsDir() {
+				_ = f.Close()
+				continue
+			}
+			setStaticCacheControl(w, rel)
+			if ct := mime.TypeByExtension(filepath.Ext(rel)); ct != "" {
+				w.Header().Set("Content-Type", ct)
+			}
+			w.Header().Set("Content-Encoding", enc.name)
+			w.Header().Add("Vary", "Accept-Encoding")
+			http.ServeContent(w, r, filepath.Base(rel), st.ModTime(), f)
+			_ = f.Close()
+			return true
+		}
+	}
+	f, err := root.Open(rel)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
-	return err == nil && !st.IsDir()
+	if err != nil || st.IsDir() {
+		return false
+	}
+	setStaticCacheControl(w, rel)
+	w.Header().Add("Vary", "Accept-Encoding")
+	http.ServeContent(w, r, filepath.Base(rel), st.ModTime(), f)
+	return true
+}
+
+func acceptsEncoding(header, target string) bool {
+	for part := range strings.SplitSeq(header, ",") {
+		enc, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(enc), target) {
+			continue
+		}
+		for param := range strings.SplitSeq(params, ";") {
+			k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
+				continue
+			}
+			q, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if err == nil && q <= 0 {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func securityHeaders(h http.Header) {

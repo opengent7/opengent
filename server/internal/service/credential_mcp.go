@@ -339,14 +339,11 @@ func (s *CredentialService) RecordMCPProxyRequest(ctx context.Context, ev gatewa
 }
 
 func PruneMCPProxyRequests(ctx context.Context, s Store, now time.Time) (int64, error) {
-	var n int64
-	err := s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		n, err = q.PruneMcpProxyRequests(ctx, ts(now.Add(-MCPProxyRequestRetention)))
-		return err
+	n, err := pruneBatched(ctx, s, store.Scope{Platform: true}, func(q *sqlc.Queries) (int64, error) {
+		return q.PruneMcpProxyRequests(ctx, ts(now.Add(-MCPProxyRequestRetention)))
 	})
 	if err != nil {
-		return 0, fmt.Errorf("prune mcp proxy requests: %w", err)
+		return n, fmt.Errorf("prune mcp proxy requests: %w", err)
 	}
 	return n, nil
 }
@@ -359,19 +356,41 @@ func parseRemoteMCPURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
+func loadSecretsByIDs(ctx context.Context, q *sqlc.Queries, tenantID string, vals []domain.MCPValue) (map[string]sqlc.Secret, error) {
+	ids := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if v.SecretID != "" && !slices.Contains(ids, v.SecretID) {
+			ids = append(ids, v.SecretID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListSecretsByIDs(ctx, sqlc.ListSecretsByIDsParams{TenantID: tenantID, Ids: ids})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]sqlc.Secret, len(rows))
+	for _, s := range rows {
+		out[s.ID] = s
+	}
+	return out, nil
+}
+
 func (s *CredentialService) resolveMCPHeadersForProject(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, vals []domain.MCPValue) ([]gateway.MCPHeader, error) {
+	secretsByID, err := loadSecretsByIDs(ctx, q, tenantID, vals)
+	if err != nil {
+		return nil, fmt.Errorf("load mcp secrets: %w", err)
+	}
 	out := make([]gateway.MCPHeader, 0, len(vals))
 	for _, v := range vals {
 		if v.SecretID == "" {
 			out = append(out, gateway.MCPHeader{Name: v.Name, Value: v.Value})
 			continue
 		}
-		sec, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: tenantID, ID: v.SecretID})
-		if errors.Is(err, pgx.ErrNoRows) {
+		sec, ok := secretsByID[v.SecretID]
+		if !ok {
 			return nil, gateway.ErrCredentialDenied
-		}
-		if err != nil {
-			return nil, fmt.Errorf("load mcp secret %s: %w", v.SecretID, err)
 		}
 		usable := sec.Type != domain.SecretTypeAPIKey &&
 			(sec.Scope == domain.SecretScopeTenant && domain.ProjectAllowed(sec.AllowedProjectIds, projectID) ||
@@ -383,33 +402,53 @@ func (s *CredentialService) resolveMCPHeadersForProject(ctx context.Context, q *
 		if err != nil {
 			return nil, fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
 		}
-		out = append(out, gateway.MCPHeader{Name: v.Name, Value: v.Prefix + string(plain)})
+		val := v.Prefix + string(plain)
+		clear(plain)
+		out = append(out, gateway.MCPHeader{Name: v.Name, Value: val})
 	}
 	return out, nil
 }
 
 func (s *CredentialService) resolveMCPHeadersForScope(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID string, vals []domain.MCPValue) ([]gateway.MCPHeader, error) {
+	secretsByID, err := loadSecretsByIDs(ctx, q, tenantID, vals)
+	if err != nil {
+		return nil, fmt.Errorf("load mcp secrets: %w", err)
+	}
 	out := make([]gateway.MCPHeader, 0, len(vals))
 	for _, v := range vals {
 		if v.SecretID == "" {
 			out = append(out, gateway.MCPHeader{Name: v.Name, Value: v.Value})
 			continue
 		}
-		sec, err := referencedSecret(ctx, q, tenantID, scope, projectID, v.SecretID)
-		if err != nil {
-			var apiErr *errs.Error
-			if errors.As(err, &apiErr) && apiErr.Code == errs.CodeInvalidArgument {
-				return nil, gateway.ErrMCPMissingSecret
-			}
-			return nil, err
+		sec, ok := secretsByID[v.SecretID]
+		if !ok || !referencedSecretAllowed(sec, scope, projectID) {
+			return nil, gateway.ErrMCPMissingSecret
 		}
 		plain, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
 		if err != nil {
 			return nil, fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
 		}
-		out = append(out, gateway.MCPHeader{Name: v.Name, Value: v.Prefix + string(plain)})
+		val := v.Prefix + string(plain)
+		clear(plain)
+		out = append(out, gateway.MCPHeader{Name: v.Name, Value: val})
 	}
 	return out, nil
+}
+
+func referencedSecretAllowed(sec sqlc.Secret, scope, projectID string) bool {
+	if !domain.SecretSelectable(sec.Purpose) || sec.Type == domain.SecretTypeAPIKey {
+		return false
+	}
+	switch {
+	case sec.Scope == domain.SecretScopeTenant && scope == "tenant" && len(sec.AllowedProjectIds) == 0:
+		return true
+	case sec.Scope == domain.SecretScopeTenant && scope == "project" && domain.ProjectAllowed(sec.AllowedProjectIds, projectID):
+		return true
+	case sec.Scope == domain.SecretScopeProject && scope == "project" && sec.ProjectID == projectID:
+		return true
+	default:
+		return false
+	}
 }
 
 type mcpOAuthRefreshPlan struct {

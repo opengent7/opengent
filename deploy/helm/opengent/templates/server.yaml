@@ -90,16 +90,18 @@ spec:
               value: {{ .Values.mail.from | quote }}
             - name: OPENGENT_MAIL__USERNAME
               value: {{ .Values.mail.username | quote }}
-            {{- if .Values.mail.password }}
+            {{- if and .Values.mail.password .Values.secrets.existingSecret }}
+            {{- fail "mail.password must not be set alongside secrets.existingSecret (store SMTP password in the existingSecret key 'mail-password' instead of plaintext PodSpec env)" }}
+            {{- end }}
+            {{- if or .Values.mail.password .Values.secrets.existingSecret }}
             - name: OPENGENT_MAIL__PASSWORD
-              {{- if not .Values.secrets.existingSecret }}
               valueFrom:
                 secretKeyRef:
                   name: {{ include "opengent.secretName" . }}
                   key: mail-password
-              {{- else }}
-              value: {{ .Values.mail.password | quote }}
-              {{- end }}
+                  {{- if .Values.secrets.existingSecret }}
+                  optional: true
+                  {{- end }}
             {{- end }}
             - name: OPENGENT_MAIL__REQUIRE_TLS
               value: {{ .Values.mail.requireTLS | quote }}
@@ -120,10 +122,16 @@ spec:
             periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /api/v1/healthz
+              path: /api/v1/livez
               port: api
             initialDelaySeconds: 30
             periodSeconds: 15
+          {{- if gt (int .Values.server.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.server.preStopSleepSeconds | int }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -142,6 +150,7 @@ spec:
               mountPath: /etc/opengent/registry
               readOnly: true
             {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.server.terminationGracePeriodSeconds | default 30 }}
       volumes:
         - name: ca
           secret:
@@ -159,6 +168,14 @@ spec:
       {{- end }}
       {{- with .Values.server.tolerations }}
       tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.topologySpreadConstraints }}
+      topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
       {{- end }}
 ---

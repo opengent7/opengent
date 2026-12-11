@@ -50,6 +50,7 @@ import { toast } from "~/components/ui/toast";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { alertChannelsQuery, alertDeliveriesQuery, settingsKeys } from "~/features/settings/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type AlertChannel = components["schemas"]["AlertChannel"];
@@ -114,7 +115,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
   const deliveries = useQuery(alertDeliveriesQuery(tenant));
   const [editing, setEditing] = useState<AlertChannel | "new" | null>(null);
   const [deleting, setDeleting] = useState<AlertChannel | null>(null);
-  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
 
   const remove = useApiMutation({
     mutationFn: (ch: AlertChannel) => api.tenants.deleteAlertChannel({ path: { channel: ch.id } }),
@@ -125,7 +126,12 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
 
   const testChannel = useMutation({
     mutationFn: (ch: AlertChannel) => api.tenants.testAlertChannel({ path: { channel: ch.id } }),
-    onMutate: (ch) => setTestingId(ch.id),
+    onMutate: (ch) =>
+      setTestingIds((prev) => {
+        const next = new Set(prev);
+        next.add(ch.id);
+        return next;
+      }),
     onSuccess: (res, ch) => {
       void qc.invalidateQueries({ queryKey: settingsKeys.alertDeliveries(tenant) });
       if (res.ok) {
@@ -146,7 +152,12 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
       }
     },
     onError: (err) => toast.add({ type: "error", title: errorMessage(err) }),
-    onSettled: () => setTestingId(null),
+    onSettled: (_data, _err, ch) =>
+      setTestingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(ch.id);
+        return next;
+      }),
   });
 
   const items = channels.data?.items ?? [];
@@ -169,11 +180,12 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
           </CardAction>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
-          {channels.error ? <ErrorAlert error={channels.error} /> : null}
           {channels.isPending ? (
             <div className="flex justify-center py-6">
               <Spinner />
             </div>
+          ) : channels.isError ? (
+            <ErrorAlert error={channels.error} onRetry={() => void channels.refetch()} />
           ) : items.length === 0 ? (
             <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
               <p className="font-medium text-foreground">{t("settings:alerts.empty")}</p>
@@ -254,10 +266,14 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                             size="icon-sm"
                             variant="ghost"
                             aria-label={t("settings:alerts.test")}
-                            disabled={testingId === ch.id}
+                            disabled={testingIds.has(ch.id)}
                             onClick={() => testChannel.mutate(ch)}
                           >
-                            {testingId === ch.id ? <Spinner /> : <SendIcon className="size-3.5" />}
+                            {testingIds.has(ch.id) ? (
+                              <Spinner />
+                            ) : (
+                              <SendIcon className="size-3.5" />
+                            )}
                           </Button>
                           <Button
                             size="icon-sm"
@@ -448,9 +464,21 @@ function AlertChannelDialog({
   const toggleEvent = (ev: AlertEventType, checked: boolean) => {
     setEvents((prev) => (checked ? [...prev, ev] : prev.filter((x) => x !== ev)));
   };
+  const dirty =
+    name !== (initial?.name ?? "") ||
+    channelType !== (initial?.channel_type ?? "webhook") ||
+    enabled !== (initial?.enabled ?? true) ||
+    url !== "" ||
+    secret !== "" ||
+    clearSecret ||
+    headersText !== "" ||
+    clearHeaders ||
+    recipientsText !== (initial?.recipients ?? []).join(", ") ||
+    JSON.stringify(events) !== JSON.stringify(initial?.events ?? []);
+  const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -617,7 +645,7 @@ function AlertChannelDialog({
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="outline" disabled={save.isPending} onClick={onClose}>
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -632,6 +660,7 @@ function AlertChannelDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

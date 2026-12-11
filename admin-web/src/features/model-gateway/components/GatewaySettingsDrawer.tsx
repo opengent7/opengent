@@ -1,8 +1,8 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRightIcon, SlidersHorizontalIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -24,7 +24,10 @@ import {
 } from "~/components/ui/sheet";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
+import { meKeys } from "~/features/auth/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { modelGatewayKeys } from "~/features/model-gateway/api";
+import { modelKeyKeys } from "~/features/model-keys/api";
 import {
   CONTINUATION_MISMATCH_DEFAULT,
   ContinuationMismatchField,
@@ -43,6 +46,7 @@ import {
 import { withSwitchDefaults } from "~/features/settings/components/RuntimeSwitchesFields";
 import { tenantKeys, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Policy = components["schemas"]["TenantSecurityPolicy"];
 
@@ -116,9 +120,19 @@ export function GatewaySettingsDrawer({
 }: GatewaySettingsDrawerProps) {
   const navigate = useNavigate();
   const detail = useQuery({ ...tenantQuery(tenant), enabled: open });
+  const [formState, setFormState] = useState({ dirty: false, saving: false });
+  const closeNow = () => {
+    setFormState({ dirty: false, saving: false });
+    onOpenChange(false);
+  };
+  const guard = useDirtyGuard({
+    dirty: formState.dirty,
+    blocked: formState.saving,
+    onClose: closeNow,
+  });
   if (!open) return null;
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={guard.onOpenChange}>
       <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-xl">
         {detail.data ? (
           <GatewaySettingsForm
@@ -126,9 +140,15 @@ export function GatewaySettingsDrawer({
             tenant={tenant}
             policy={detail.data.security_policy}
             focusSection={focusSection}
-            onClose={() => onOpenChange(false)}
+            onClose={closeNow}
+            onRequestClose={guard.requestClose}
+            onDirtyChange={(dirty, saving) =>
+              setFormState((prev) =>
+                prev.dirty === dirty && prev.saving === saving ? prev : { dirty, saving },
+              )
+            }
             onOpenPii={() => {
-              onOpenChange(false);
+              closeNow();
               void navigate({
                 to: "/t/$tenantSlug/config/model-gateway-policies",
                 params: { tenantSlug: tenant },
@@ -138,7 +158,7 @@ export function GatewaySettingsDrawer({
           />
         ) : detail.isError ? (
           <div className="p-6">
-            <ErrorAlert error={detail.error} />
+            <ErrorAlert error={detail.error} onRetry={() => void detail.refetch()} />
           </div>
         ) : (
           <div className="flex flex-1 items-center justify-center p-6">
@@ -146,6 +166,7 @@ export function GatewaySettingsDrawer({
           </div>
         )}
       </SheetContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Sheet>
   );
 }
@@ -164,15 +185,20 @@ export function GatewaySettingsForm({
   policy,
   focusSection,
   onClose,
+  onRequestClose,
+  onDirtyChange,
   onOpenPii,
 }: {
   tenant: string;
   policy: Policy;
   focusSection?: GatewaySettingsSection;
   onClose: () => void;
+  onRequestClose?: () => void;
+  onDirtyChange?: (dirty: boolean, saving: boolean) => void;
   onOpenPii?: () => void;
 }) {
   const { t } = useTranslation(["modelGateway", "settings", "gatewaySwitches", "common"]);
+  const queryClient = useQueryClient();
   const baseDefaults = withSwitchDefaults(policy);
   const [p, setP] = useState<Policy>({
     ...policy,
@@ -202,11 +228,12 @@ export function GatewaySettingsForm({
   const [confirmLeavePii, setConfirmLeavePii] = useState(false);
 
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
+  const savedTTL = policy.model_virtual_key_max_ttl_days ?? 90;
   const dirty =
     modelKeySwitchesDirty(keySwitches, policy) ||
     p.instance_model_gateway !== (policy.instance_model_gateway ?? true) ||
     p.allow_model_virtual_keys !== (policy.allow_model_virtual_keys ?? false) ||
-    Number(maxTTL) !== (policy.model_virtual_key_max_ttl_days ?? 90) ||
+    (Boolean(p.allow_model_virtual_keys) && Number(maxTTL) !== savedTTL) ||
     p.continuation_model_mismatch !==
       (policy.continuation_model_mismatch ?? CONTINUATION_MISMATCH_DEFAULT) ||
     p.model_gateway_restart_changes !==
@@ -230,7 +257,8 @@ export function GatewaySettingsForm({
         ...policy,
         instance_model_gateway: p.instance_model_gateway,
         allow_model_virtual_keys: p.allow_model_virtual_keys,
-        model_virtual_key_max_ttl_days: Number(maxTTL),
+        model_virtual_key_max_ttl_days:
+          p.allow_model_virtual_keys && maxTTLValid ? Number(maxTTL) : savedTTL,
         continuation_model_mismatch: p.continuation_model_mismatch,
         model_gateway_restart_changes: p.model_gateway_restart_changes,
         record_backend_cost: p.record_backend_cost,
@@ -250,10 +278,26 @@ export function GatewaySettingsForm({
       };
       return api.tenants.setSecurityPolicy({ path: { tenant }, body });
     },
-    invalidate: [tenantKeys.detail(tenant)],
+    invalidate: [
+      tenantKeys.detail(tenant),
+      modelKeyKeys.tenantAll(tenant),
+      modelGatewayKeys.providerPlugins(tenant),
+    ],
     success: t("settings:saved"),
-    onSuccess: () => onClose(),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        predicate: (q) =>
+          q.queryKey[0] === meKeys.all[0] &&
+          q.queryKey[2] === "model-keys" &&
+          q.queryKey[3] === tenant,
+      });
+      onClose();
+    },
   });
+
+  useEffect(() => {
+    onDirtyChange?.(dirty, save.isPending);
+  }, [dirty, save.isPending, onDirtyChange]);
 
   const highlight = (section: GatewaySettingsSection) =>
     focusSection === section
@@ -567,7 +611,12 @@ export function GatewaySettingsForm({
       </div>
 
       <SheetFooter className="flex-row justify-end gap-2 border-t">
-        <Button type="button" variant="outline" onClick={onClose} disabled={save.isPending}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onRequestClose ?? onClose}
+          disabled={save.isPending}
+        >
           {t("common:actions.cancel")}
         </Button>
         <Button

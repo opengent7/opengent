@@ -113,7 +113,7 @@ it("explains UNAVAILABLE when the model gateway cannot fetch the models", async 
       expect.objectContaining({
         type: "error",
         title: "部署未开启模型网关，或 Gateway 暂时不可达，无法获取上游模型。",
-        description: "request_id: req_1",
+        description: "请求 ID：req_1",
       }),
     ),
   );

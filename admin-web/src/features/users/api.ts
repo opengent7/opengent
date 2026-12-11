@@ -5,17 +5,20 @@ import { tenantKeys } from "~/features/tenants/api";
 
 export const userKeys = {
   members: (tenant: string) => [...tenantKeys.all(tenant), "members"] as const,
-  memberPage: (tenant: string, cursor: string | undefined) =>
-    [...userKeys.members(tenant), "page", cursor ?? ""] as const,
+  memberPage: (tenant: string, cursor: string | undefined, q?: string) =>
+    [...userKeys.members(tenant), "page", cursor ?? "", q ?? ""] as const,
   allMembers: (tenant: string) => [...userKeys.members(tenant), "all"] as const,
   invitations: (tenant: string) => [...tenantKeys.all(tenant), "invitations"] as const,
 };
 
-export const membersPageQuery = (tenant: string, cursor: string | undefined) =>
+export const membersPageQuery = (tenant: string, cursor: string | undefined, q?: string) =>
   queryOptions({
-    queryKey: userKeys.memberPage(tenant, cursor),
+    queryKey: userKeys.memberPage(tenant, cursor, q),
     queryFn: () =>
-      api.members.listTenant({ path: { tenant }, query: { page_size: 50, page_token: cursor } }),
+      api.members.listTenant({
+        path: { tenant },
+        query: { page_size: 50, page_token: cursor, ...(q ? { q } : {}) },
+      }),
     placeholderData: keepPreviousData,
   });
 

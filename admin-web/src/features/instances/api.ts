@@ -25,7 +25,7 @@ const pollWhileTransitional = (states: string[]) =>
 export const instancesQuery = (tenant: string, f: InstanceFilters) =>
   queryOptions({
     queryKey: instanceKeys.list(tenant, f),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.instances.list({
         query: {
           scope: "tenant",
@@ -37,6 +37,7 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
           target_id: f.target,
           q: f.q || undefined,
         },
+        signal,
       }),
     placeholderData: keepPreviousData,
     refetchInterval: (q) => pollWhileTransitional((q.state.data?.items ?? []).map((i) => i.state)),
@@ -45,7 +46,8 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
 export const instanceSnapshotsQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "snapshots"] as const,
-    queryFn: () => api.snapshots.listInstance({ path: { instance: id }, query: { page_size: 50 } }),
+    queryFn: ({ signal }) =>
+      api.snapshots.listInstance({ path: { instance: id }, query: { page_size: 50 }, signal }),
     refetchInterval: (q) =>
       (q.state.data?.items ?? []).some((s) =>
         ["pending", "uploading", "deleting"].includes(s.status),
@@ -57,7 +59,7 @@ export const instanceSnapshotsQuery = (tenant: string, id: string) =>
 export const instanceQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: instanceKeys.detail(tenant, id),
-    queryFn: () => api.instances.get({ path: { instance: id } }),
+    queryFn: ({ signal }) => api.instances.get({ path: { instance: id }, signal }),
     refetchInterval: (q) => pollWhileTransitional(q.state.data ? [q.state.data.state] : []),
   });
 
@@ -70,20 +72,23 @@ export const instanceRuntimesQuery = (tenantId: string) =>
 export const instanceOperationsQuery = (tenant: string, id: string, transitional: boolean) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "operations"] as const,
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       api.instances.listOperations({
         path: { instance: id },
         query: { page_size: 20, page_token: pageParam },
+        signal,
       }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
-    refetchInterval: transitional ? 3000 : false,
+    // 仅在停留在首页时 3s 轮询，已翻多页时降频避免每 3s 串行重拉 K 页。
+    refetchInterval: (q) =>
+      !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
   });
 
 export const instanceEventsQuery = (tenant: string, id: string, transitional: boolean) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "events"] as const,
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       api.instances.listEvents({
         path: { instance: id },
         query: {
@@ -91,17 +96,20 @@ export const instanceEventsQuery = (tenant: string, id: string, transitional: bo
           page_size: 20,
           page_token: pageParam,
         },
+        signal,
       }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
-    refetchInterval: transitional ? 3000 : false,
+    refetchInterval: (q) =>
+      !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
   });
 
 /** 读取会写审计日志，调用方须仅在用户主动请求时启用查询。 */
 export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>
   queryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "logs", tail] as const,
-    queryFn: () => api.instances.getLogs({ path: { instance: id }, query: { tail } }),
+    queryFn: ({ signal }) =>
+      api.instances.getLogs({ path: { instance: id }, query: { tail }, signal }),
     staleTime: Infinity,
     gcTime: 0,
   });
@@ -109,9 +117,10 @@ export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>
 export const instanceCapabilitiesQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "capabilities"] as const,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.capabilities.listInstance({
         path: { instance: id },
         headers: { "X-OpenGent-Tenant": tenant },
+        signal,
       }),
   });

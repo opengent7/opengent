@@ -88,9 +88,36 @@ it("shows the release list and saves or clears each channel independently", asyn
   );
 });
 
-it("shows an empty state", async () => {
+it("shows an empty state and registers a new desktop release", async () => {
   vi.spyOn(api.desktopReleases, "list").mockResolvedValue({ items: [] });
   vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({ items: [] });
+  const createSpy = vi
+    .spyOn(api.desktopReleases, "create")
+    .mockResolvedValue({ id: "drl_new" } as never);
+  const user = userEvent.setup();
   setup();
   expect(await screen.findByText("暂无桌面端版本")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "登记版本" }));
+  const dialog = await screen.findByRole("dialog");
+  await user.type(within(dialog).getByLabelText("版本"), "1.4.0");
+  await user.type(within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
+  await user.type(within(dialog).getByLabelText("文件名"), "OpenGent-1.4.0-arm64.dmg");
+  await user.type(within(dialog).getByLabelText("文件大小（字节）"), "204800");
+  await user.type(within(dialog).getByLabelText("SHA-512（Base64）"), "AAAA==");
+  await user.click(within(dialog).getByRole("button", { name: "登记版本" }));
+
+  await waitFor(() =>
+    expect(createSpy).toHaveBeenCalledWith({
+      body: {
+        version: "1.4.0",
+        channel: "stable",
+        platform: "mac",
+        arch: "arm64",
+        sha256: "b".repeat(64),
+        staging_percentage: 100,
+        files: [{ name: "OpenGent-1.4.0-arm64.dmg", size: 204800, sha512: "AAAA==" }],
+      },
+    }),
+  );
 });

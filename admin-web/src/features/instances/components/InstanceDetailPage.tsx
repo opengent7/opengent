@@ -1,9 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeftIcon, InfoIcon, MoreHorizontalIcon, PinIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { InfoIcon, MoreHorizontalIcon, PinIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { api } from "~/api/client";
+import { BackLink } from "~/components/BackLink";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -29,11 +33,12 @@ import {
   useImageNames,
 } from "~/features/custom-images/components/InstanceImage";
 import { canRun, type InstanceAction } from "~/features/instances/actions";
-import { instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
+import { instanceKeys, instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
 import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
 import { InstanceLogsCard } from "~/features/instances/components/InstanceLogsCard";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
+import { RenameInstanceDialog } from "~/features/instances/components/RenameInstanceDialog";
 import {
   InstanceEgressWarningAlert,
   SandboxUpgradePendingAlert,
@@ -44,6 +49,7 @@ import { targetsQuery } from "~/features/machines/api";
 import { useMemberNames } from "~/features/projects/api";
 import { useCurrentAccess, useCurrentTenant, useMe } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 
@@ -81,49 +87,45 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const members = useMemberNames(tenant, [query.data?.owner_id]);
   const targets = useQuery(targetsQuery(tenant));
   const ui = useInstanceActionUI(tenant, currentTenant?.id);
+  const [renaming, setRenaming] = useState(false);
+  const [revokingSessions, setRevokingSessions] = useState(false);
+  const revokeSessions = useApiMutation({
+    mutationFn: () => api.instances.revokeSessions({ path: { instance: instanceId } }),
+    invalidate: [instanceKeys.detail(tenant, instanceId), instanceKeys.all(tenant)],
+    success: (res) =>
+      res.status === "revoked"
+        ? t("instances:actions.revokeSessions.revoked", {
+            name: query.data?.name ?? instanceId,
+            count: res.revoked_count ?? 0,
+          })
+        : t("instances:actions.revokeSessions.pending", {
+            name: query.data?.name ?? instanceId,
+          }),
+  });
   const runtimes = useQuery(instanceRuntimesQuery(currentTenant?.id ?? tenant));
   const imageName = useImageNames(tenant, query.data ? involvesCustomImage(query.data) : false);
 
   const canViewInstances = useCan("instances.view");
+  const canViewMachines = useCan("machines.view");
   const loadedProject = query.data
     ? projects.data?.find((p) => p.id === query.data.project_id)
     : undefined;
   const back = canViewInstances ? (
-    <Button
-      variant="link"
-      className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-      nativeButton={false}
-      render={<Link to="/t/$tenantSlug/instances" params={{ tenantSlug: tenant }} />}
-    >
-      <ChevronLeftIcon data-icon="inline-start" />
+    <BackLink to="/t/$tenantSlug/instances" params={{ tenantSlug: tenant }}>
       {t("nav:items.instances")}
-    </Button>
+    </BackLink>
   ) : query.data?.project_id ? (
-    <Button
-      variant="link"
-      className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-      nativeButton={false}
-      render={
-        <Link
-          to="/t/$tenantSlug/projects/$projectId"
-          params={{ tenantSlug: tenant, projectId: query.data.project_id }}
-          search={{ tab: "compute" }}
-        />
-      }
+    <BackLink
+      to="/t/$tenantSlug/projects/$projectId"
+      params={{ tenantSlug: tenant, projectId: query.data.project_id }}
+      search={{ tab: "compute" }}
     >
-      <ChevronLeftIcon data-icon="inline-start" />
       {loadedProject?.name ?? t("nav:items.projects")}
-    </Button>
+    </BackLink>
   ) : (
-    <Button
-      variant="link"
-      className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-      nativeButton={false}
-      render={<Link to="/t/$tenantSlug/projects" params={{ tenantSlug: tenant }} />}
-    >
-      <ChevronLeftIcon data-icon="inline-start" />
+    <BackLink to="/t/$tenantSlug/projects" params={{ tenantSlug: tenant }}>
       {t("nav:items.projects")}
-    </Button>
+    </BackLink>
   );
   if (query.isPending) {
     return (
@@ -138,7 +140,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
     return (
       <div className="flex flex-col gap-4">
         {back}
-        <ErrorAlert error={query.error} />
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       </div>
     );
   }
@@ -166,11 +168,16 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
       canRun(s, a, admin, tenantAdmin),
     ),
   ];
+  const canRename = s !== "deleting" && s !== "purged" && (admin || me.user.id === inst.owner_id);
+  const canRevokeSessions = s !== "purged" && (admin || me.user.id === inst.owner_id);
   const destructiveOverflowActions: InstanceAction[] = (["delete", "forceDelete"] as const).filter(
     (a) => canRun(s, a, admin, tenantAdmin),
   );
   const hasOverflowActions =
-    adminOverflowActions.length > 0 || destructiveOverflowActions.length > 0;
+    canRename ||
+    adminOverflowActions.length > 0 ||
+    canRevokeSessions ||
+    destructiveOverflowActions.length > 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -185,7 +192,10 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               {t("instances:pinned")}
             </Badge>
           ) : null}
-          <span className="font-mono text-xs text-muted-foreground">{inst.id}</span>
+          <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
+            {inst.id}
+            <CopyButton value={inst.id} label={inst.id} />
+          </span>
         </div>
       </div>
       <div
@@ -215,8 +225,13 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               {t("common:actions.more")}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-44">
-              {adminOverflowActions.length > 0 ? (
+              {canRename || adminOverflowActions.length > 0 ? (
                 <DropdownMenuGroup>
+                  {canRename ? (
+                    <DropdownMenuItem onClick={() => setRenaming(true)}>
+                      {t("instances:actions.rename.label")}
+                    </DropdownMenuItem>
+                  ) : null}
                   {adminOverflowActions.map((a) => (
                     <DropdownMenuItem key={a} onClick={() => ui.request(a, inst)}>
                       {t(`instances:actions.${a}.label`)}
@@ -224,11 +239,21 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
                   ))}
                 </DropdownMenuGroup>
               ) : null}
-              {adminOverflowActions.length > 0 && destructiveOverflowActions.length > 0 ? (
+              {(canRename || adminOverflowActions.length > 0) &&
+              (canRevokeSessions || destructiveOverflowActions.length > 0) ? (
                 <DropdownMenuSeparator />
               ) : null}
-              {destructiveOverflowActions.length > 0 ? (
+              {canRevokeSessions || destructiveOverflowActions.length > 0 ? (
                 <DropdownMenuGroup>
+                  {canRevokeSessions ? (
+                    <DropdownMenuItem
+                      variant="destructive"
+                      disabled={revokeSessions.isPending}
+                      onClick={() => setRevokingSessions(true)}
+                    >
+                      {t("instances:actions.revokeSessions.label")}
+                    </DropdownMenuItem>
+                  ) : null}
                   {destructiveOverflowActions.map((a) => (
                     <DropdownMenuItem
                       key={a}
@@ -334,7 +359,11 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               </Row>
               <Row label={t("instances:fields.owner")}>
                 {owner ? (
-                  `${owner.name || owner.email} · ${owner.email}`
+                  owner.name ? (
+                    `${owner.name} · ${owner.email}`
+                  ) : (
+                    owner.email
+                  )
                 ) : members.query.isPending ? (
                   <Skeleton className="h-4 w-36" />
                 ) : (
@@ -371,13 +400,17 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               <Row label={t("instances:fields.resources")}>{formatResources(inst.resources)}</Row>
               <Row label={t("instances:fields.target")}>
                 {target ? (
-                  <Link
-                    to="/t/$tenantSlug/targets/$targetId"
-                    params={{ tenantSlug: tenant, targetId: target.id }}
-                    className="hover:underline"
-                  >
-                    {target.name}
-                  </Link>
+                  canViewMachines ? (
+                    <Link
+                      to="/t/$tenantSlug/targets/$targetId"
+                      params={{ tenantSlug: tenant, targetId: target.id }}
+                      className="hover:underline"
+                    >
+                      {target.name}
+                    </Link>
+                  ) : (
+                    target.name
+                  )
                 ) : (
                   (inst.target_id ?? "—")
                 )}
@@ -443,12 +476,13 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         isOwner={me.user.id === inst.owner_id}
       />
       <InstanceSnapshotsCard
+        key={`snapshots:${inst.id}`}
         tenant={tenant}
         instance={inst}
         onRebuildFrom={(snap) => ui.request("rebuild", inst, { snapshotId: snap.id })}
       />
-      <InstanceActivityCard tenant={tenant} instance={inst} />
-      <InstanceLogsCard tenant={tenant} instance={inst} />
+      <InstanceActivityCard key={`activity:${inst.id}`} tenant={tenant} instance={inst} />
+      <InstanceLogsCard key={`logs:${inst.id}`} tenant={tenant} instance={inst} />
       {currentTenant ? (
         <InstanceBreakGlassCard
           key={`${currentTenant.id}:${inst.id}`}
@@ -459,6 +493,22 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         />
       ) : null}
       {ui.dialog}
+      {renaming ? (
+        <RenameInstanceDialog tenant={tenant} instance={inst} onClose={() => setRenaming(false)} />
+      ) : null}
+      <ConfirmDialog
+        open={revokingSessions}
+        onOpenChange={setRevokingSessions}
+        title={t("instances:actions.revokeSessions.title", { name: inst.name })}
+        description={t(
+          s === "running"
+            ? "instances:actions.revokeSessions.descriptionRunning"
+            : "instances:actions.revokeSessions.descriptionStopped",
+        )}
+        confirmLabel={t("instances:actions.revokeSessions.label")}
+        destructive
+        onConfirm={() => revokeSessions.mutateAsync()}
+      />
     </div>
   );
 }

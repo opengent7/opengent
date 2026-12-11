@@ -1318,8 +1318,9 @@ func (q *Queries) ModelUsageForPeriod(ctx context.Context, arg ModelUsageForPeri
 }
 
 const pruneExpiredLLMRequestPayloads = `-- name: PruneExpiredLLMRequestPayloads :execrows
-DELETE FROM llm_request_payloads
-WHERE tenant_id = $1 AND expires_at <= $2
+DELETE FROM llm_request_payloads t
+WHERE t.tenant_id = $1
+  AND t.ctid IN (SELECT sub.ctid FROM llm_request_payloads sub WHERE sub.tenant_id = $1 AND sub.expires_at <= $2 LIMIT 5000)
 `
 
 type PruneExpiredLLMRequestPayloadsParams struct {
@@ -1336,7 +1337,8 @@ func (q *Queries) PruneExpiredLLMRequestPayloads(ctx context.Context, arg PruneE
 }
 
 const pruneLLMAttemptUsageEvents = `-- name: PruneLLMAttemptUsageEvents :execrows
-DELETE FROM llm_attempt_usage_events WHERE tenant_id = $1 AND occurred_at < $2
+DELETE FROM llm_attempt_usage_events t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_attempt_usage_events sub WHERE sub.tenant_id = $1 AND sub.occurred_at < $2 LIMIT 5000)
 `
 
 type PruneLLMAttemptUsageEventsParams struct {
@@ -1353,7 +1355,8 @@ func (q *Queries) PruneLLMAttemptUsageEvents(ctx context.Context, arg PruneLLMAt
 }
 
 const pruneLLMAttempts = `-- name: PruneLLMAttempts :execrows
-DELETE FROM llm_attempts WHERE tenant_id = $1 AND started_at < $2
+DELETE FROM llm_attempts t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_attempts sub WHERE sub.tenant_id = $1 AND sub.started_at < $2 LIMIT 5000)
 `
 
 type PruneLLMAttemptsParams struct {
@@ -1370,7 +1373,8 @@ func (q *Queries) PruneLLMAttempts(ctx context.Context, arg PruneLLMAttemptsPara
 }
 
 const pruneModelUsageEvents = `-- name: PruneModelUsageEvents :execrows
-DELETE FROM llm_usage_events WHERE tenant_id = $1 AND occurred_at < $2
+DELETE FROM llm_usage_events t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_usage_events sub WHERE sub.tenant_id = $1 AND sub.occurred_at < $2 LIMIT 5000)
 `
 
 type PruneModelUsageEventsParams struct {
@@ -1387,7 +1391,8 @@ func (q *Queries) PruneModelUsageEvents(ctx context.Context, arg PruneModelUsage
 }
 
 const pruneModelUsageHourly = `-- name: PruneModelUsageHourly :execrows
-DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start < $2
+DELETE FROM llm_usage_hourly t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_usage_hourly sub WHERE sub.tenant_id = $1 AND sub.period_start < $2 LIMIT 5000)
 `
 
 type PruneModelUsageHourlyParams struct {

@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/operatorapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/imagebuild"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
@@ -30,7 +30,7 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		logger.Info("starting", "version", version.Version, "commit", version.Commit)
-		if err := app.RunOperator(ctx, cfg, logger); err != nil {
+		if err := operatorapp.RunOperator(ctx, cfg, logger); err != nil {
 			logger.Error("operator exited", "error", err)
 			os.Exit(1)
 		}

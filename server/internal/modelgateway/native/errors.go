@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -25,7 +26,15 @@ const (
 	maxErrorDetailLen = 1024
 )
 
-var secretScrubRE = regexp.MustCompile(`(?i)(?:sk-[a-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|og_[a-z0-9_-]{12,}|ogvk\.[A-Za-z0-9._-]{12,}|og-ph-[0-9a-f]{16,}|ya29\.[0-9A-Za-z._-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:bearer|basic)\s+[A-Za-z0-9._+/=-]{12,}|[?&;](?:key|api_key|access_token)=[^\s&;"',}]+|(?:x-api-key|api-key|api_key|authorization|x-goog-api-key|x-amz-security-token|aws_secret_access_key|secret_access_key)\s*[:=]\s*[^\s"',}]+|\-{5}BEGIN [A-Z ]*PRIVATE KEY\-{5}[\s\S]*?\-{5}END [A-Z ]*PRIVATE KEY\-{5})`)
+// 补充 domain.RedactLines 刻意保留或未覆盖的模式（占位符 og-ph-、ogps2.、ya29.、查询串密钥与非标准云请求头）。
+var secretScrubExtraRE = regexp.MustCompile(`(?i)(?:og-ph-[0-9a-f]{16,}|ogps2\.[A-Za-z0-9._-]{12,}|ya29\.[A-Za-z0-9._-]{16,}|sk-[a-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|og(?:t|r|i|n|s|sa|v)_[A-Za-z0-9_-]{12,}|ogvk\.[A-Za-z0-9._-]{12,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|[?&;](?:key|api_key|access_token|client_secret|refresh_token)=[^\s&;"',}]+|(?:x-api-key|api-key|api_key|authorization|x-goog-api-key|x-amz-security-token|aws_secret_access_key|secret_access_key|client_secret|refresh_token|access_token|password)["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?[^\s"',}\[]+)`)
+
+func scrubSecretsText(text string) string {
+	lines := strings.Split(text, "\n")
+	domain.RedactLines(lines)
+	text = strings.Join(lines, "\n")
+	return secretScrubExtraRE.ReplaceAllString(text, domain.RedactedMarker)
+}
 
 // ScrubPreview 对请求/响应正文执行凭据清洗并按字节截断，仅供 D-129 双层开启正文留存时使用。
 // 先多读一段 lookahead 缓冲区清洗凭据后再截断，避免密钥跨截断边界时残留半截明文。
@@ -46,7 +55,7 @@ func ScrubPreview(raw []byte, maxBytes int) (string, bool) {
 	for !utf8.ValidString(text) && len(text) > 0 {
 		text = text[:len(text)-1]
 	}
-	text = secretScrubRE.ReplaceAllString(text, "[REDACTED]")
+	text = scrubSecretsText(text)
 	if len(text) > maxBytes {
 		truncated = true
 		text = text[:maxBytes]
@@ -68,7 +77,7 @@ func ScrubErrorDetail(body []byte) string {
 	if text == "" {
 		return ""
 	}
-	text = secretScrubRE.ReplaceAllString(text, "[REDACTED]")
+	text = scrubSecretsText(text)
 	if len(text) > maxErrorDetailLen {
 		text = text[:maxErrorDetailLen]
 		for !utf8.ValidString(text) && len(text) > 0 {

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -21,6 +22,7 @@ import { POOL_TENANT } from "~/features/machines/api";
 import { platformKeys, plansQuery } from "~/features/platform/api";
 import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Target = components["schemas"]["Target"];
 type GrantKind = "tenant" | "plan";
@@ -55,15 +57,17 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
     onSuccess: onClose,
   });
   const loadError = kind === "tenant" ? null : plans.error;
+  const dirty = Boolean(assignee) || targetId !== (defaultTargetId ?? targets[0]?.id);
+  const guard = useDirtyGuard({ dirty, blocked: create.isPending, onClose });
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("platform:pool.grants.addTitle")}</DialogTitle>
         </DialogHeader>
         {error ? <ErrorAlert error={error} /> : null}
-        {loadError ? <ErrorAlert error={loadError} /> : null}
+        {loadError ? <ErrorAlert error={loadError} onRetry={() => void plans.refetch()} /> : null}
         <FieldGroup>
           <Field>
             <FieldLabel>{t("platform:pool.grants.target")}</FieldLabel>
@@ -117,7 +121,7 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={create.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -132,6 +136,7 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

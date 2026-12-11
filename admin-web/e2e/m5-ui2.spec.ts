@@ -54,7 +54,7 @@ test("signup uses the current English UI locale", async ({ page }) => {
 test("tenant plan selection is hidden when no plans are available", async ({ page }) => {
   await mockApi(page, { persona: "tenantAdmin" });
   await page.goto("./t/acme/settings?tab=plan");
-  await expect(page.getByText("套餐与用量", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "套餐与配额" })).toBeVisible();
   await expect(page.getByText("可自选套餐", { exact: true })).toHaveCount(0);
 });
 
@@ -100,7 +100,7 @@ test("signup requests approval and optional rejection reason with status filter"
     })),
   );
   await page.goto("./platform/signup-requests");
-  await expect(page.getByRole("link", { name: "注册申请", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^注册申请/ })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "申请状态" })).toContainText("待平台审批");
   await page
     .getByRole("row")
@@ -116,7 +116,7 @@ test("signup requests approval and optional rejection reason with status filter"
     .getByRole("button", { name: "拒绝", exact: true })
     .click();
   await page.getByRole("dialog").getByRole("button", { name: "拒绝", exact: true }).click();
-  await expect(page.getByText("没有匹配的注册申请", { exact: true })).toBeVisible();
+  await expect(page.getByText("没有匹配的结果", { exact: true })).toBeVisible();
   expect(api.signupRequests[1]?.status).toBe("rejected");
   await page.getByRole("combobox", { name: "申请状态" }).click();
   await page.getByRole("option", { name: "全部状态", exact: true }).click();
@@ -155,7 +155,7 @@ test("platform plan editor saves self-service switch", async ({ page }) => {
 
 test("runtime verification settings use tenant, project and user selects", async ({ page }) => {
   const api = await mockApi(page, { persona: "superAdmin" });
-  await page.goto("./platform/settings");
+  await page.goto("./platform/runtimes?tab=policy");
   const card = page
     .locator('[data-slot="card"]')
     .filter({ has: page.getByText("Runtime 验证", { exact: true }) });
@@ -208,7 +208,7 @@ test("runtime verification reports and forced default require reason", async ({ 
 
 test("runtime rollout gate supports force and reason", async ({ page }) => {
   const api = await mockApi(page, { persona: "superAdmin", runtimeGate: true });
-  await page.goto("./platform/runtimes");
+  await page.goto("./platform/runtimes?tab=rollouts");
   await page.getByRole("button", { name: "创建发布计划", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "创建发布计划", exact: true });
   await dialog.getByRole("button", { name: "创建发布计划", exact: true }).click();
@@ -234,6 +234,10 @@ test("a passed runtime verification allows setting default without force", async
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "0.4.0 的操作" }).click();
   await page.getByRole("menuitem", { name: "设为默认", exact: true }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "设为默认", exact: true })
+    .click();
   await expect.poll(() => api.runtimes[1]!.is_default).toBe(true);
   expect(api.writes.find((w) => w.key === "POST /runtimes/0.4.0:set-default")?.body).toEqual({
     force: false,

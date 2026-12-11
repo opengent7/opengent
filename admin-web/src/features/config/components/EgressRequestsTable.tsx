@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -31,6 +32,7 @@ import { useMemberNames } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 
@@ -244,8 +246,13 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
     success: kind === "approve" ? t("config:egress.approved") : t("config:egress.rejected"),
     onSuccess: onClose,
   });
+  const dirty =
+    kind === "reject"
+      ? reason.trim() !== ""
+      : target !== original || portsText !== req.ports.join(", ") || toTenant;
+  const guard = useDirtyGuard({ dirty, blocked: decide.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -287,6 +294,7 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
                   value={portsText}
                   onChange={(e) => setPortsText(e.target.value)}
                 />
+                {ports === null ? <FieldError>{t("config:egress.invalidPorts")}</FieldError> : null}
               </Field>
               <Field orientation="horizontal">
                 <Switch id="approve-tenant" checked={toTenant} onCheckedChange={setToTenant} />
@@ -307,7 +315,7 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
           )}
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={decide.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -323,6 +331,7 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

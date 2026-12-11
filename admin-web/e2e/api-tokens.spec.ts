@@ -54,7 +54,7 @@ test("creates a project service account and shows generated and rotated keys onl
   const rotate = page.getByRole("dialog", { name: "Rotate key", exact: true });
   await rotate.getByLabel("Name", { exact: true }).fill("Replacement");
   await expect(rotate.getByLabel("Overlap (hours)")).toHaveValue("24");
-  await rotate.getByRole("button", { name: "Create", exact: true }).click();
+  await rotate.getByRole("button", { name: "Rotate", exact: true }).click();
   await expect(once.getByLabel("Token", { exact: true })).toHaveValue(
     "ogk_test_only_shown_once_0002",
   );
@@ -64,8 +64,9 @@ test("creates a project service account and shows generated and rotated keys onl
     body: { name: "Replacement", expires_in_days: 90, rotate_from: "tok_1", overlap_hours: 24 },
   });
 
+  await expect(page).toHaveURL(/account=sa_1/);
   await page.reload();
-  await page.getByRole("button", { name: "Release bot", exact: true }).click();
+  await expect(detail).toBeVisible();
   await expect(detail.getByRole("row", { name: /Production/ })).toContainText("ogk_test…0001");
   await expect(detail.getByRole("row", { name: /Replacement/ })).toContainText("ogk_test…0002");
   await expect(page.getByLabel("Token", { exact: true })).toHaveCount(0);

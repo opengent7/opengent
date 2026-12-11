@@ -95,7 +95,12 @@ export function UsagePage({ access, search, onSearch }: UsagePageProps) {
     />
   );
   return view === "llm" ? (
-    <LlmUsagePage access={access} search={search} onSearch={onSearch} tabs={tabs} />
+    <LlmUsagePage
+      access={access}
+      search={canResources ? search : { ...search, view: "llm" }}
+      onSearch={onSearch}
+      tabs={tabs}
+    />
   ) : (
     <ResourceUsagePage access={access} search={search} onSearch={onSearch} tabs={tabs} />
   );

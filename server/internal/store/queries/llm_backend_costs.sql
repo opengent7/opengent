@@ -53,7 +53,8 @@ GROUP BY c.provider_id, c.raw_unit
 ORDER BY c.provider_id, c.raw_unit;
 
 -- name: PruneLLMBackendCosts :execrows
-DELETE FROM llm_backend_costs WHERE tenant_id = $1 AND started_at < sqlc.arg('before');
+DELETE FROM llm_backend_costs t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_backend_costs sub WHERE sub.tenant_id = $1 AND sub.started_at < sqlc.arg('before') LIMIT 5000);
 
 -- name: ListDueBackendCostProviders :many
 -- scope: platform 周期任务扫描到期的外部模型后端成本同步连接。

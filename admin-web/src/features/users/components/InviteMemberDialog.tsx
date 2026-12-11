@@ -6,6 +6,8 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -35,9 +37,11 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Spinner } from "~/components/ui/spinner";
+import { projectKeys } from "~/features/projects/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { userKeys } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 const ROLES = ["member", "tenant_admin", "auditor"] as const;
 
@@ -63,7 +67,7 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
   });
   const invite = useApiMutation({
     mutationFn: (v: Values) => api.members.inviteTenant({ path: { tenant }, body: v }),
-    invalidate: [userKeys.members(tenant), userKeys.invitations(tenant)],
+    invalidate: [userKeys.members(tenant), userKeys.invitations(tenant), projectKeys.list(tenant)],
     success: (r) => {
       if (r.status === "invited" && !r.email_sent) return undefined;
       return r.status === "joined" ? t("users:invite.joined") : t("users:invite.invited");
@@ -80,16 +84,22 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
   function close(next: boolean) {
     if (!next) {
       form.reset();
+      invite.reset();
       setDeliveryFailed(false);
     }
     onOpenChange(next);
   }
 
-  const { errors } = form.formState;
+  const { errors, isDirty } = form.formState;
+  const guard = useDirtyGuard({
+    dirty: isDirty && !deliveryFailed,
+    blocked: invite.isPending,
+    onClose: () => close(false),
+  });
   const role = useWatch({ control: form.control, name: "role" });
   const activeProjects = (projects.data ?? []).filter((p) => p.status === "active");
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog open={open} onOpenChange={(next) => (next ? close(true) : guard.onOpenChange(false))}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("users:invite.title")}</DialogTitle>
@@ -107,6 +117,7 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
         ) : (
           <form onSubmit={form.handleSubmit((v) => invite.mutate(v))} noValidate>
             <FieldGroup>
+              {invite.error ? <ErrorAlert error={invite.error} /> : null}
               <Field data-invalid={Boolean(errors.email)}>
                 <FieldLabel htmlFor="invite-email">{t("users:fields.email")}</FieldLabel>
                 <Input
@@ -194,7 +205,12 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
                 </FieldSet>
               ) : null}
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => close(false)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={invite.isPending}
+                  onClick={guard.requestClose}
+                >
                   {t("common:actions.cancel")}
                 </Button>
                 <Button type="submit" disabled={invite.isPending}>
@@ -206,6 +222,7 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
           </form>
         )}
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

@@ -145,8 +145,8 @@ func TestRetryBackoffDoesNotOverflow(t *testing.T) {
 	if err == nil || calls != 3 {
 		t.Fatalf("requests = %d, error = %v, want 3 attempts and an error", calls, err)
 	}
-	if elapsed := time.Since(started); elapsed < 20*time.Millisecond {
-		t.Fatalf("backoff elapsed = %s, want at least 20ms", elapsed)
+	if elapsed := time.Since(started); elapsed < 10*time.Millisecond {
+		t.Fatalf("backoff elapsed = %s, want at least 10ms", elapsed)
 	}
 }
 

@@ -1,0 +1,3 @@
+# 排除用户 Web 归档与系统临时文件，减少本地构建上下文上传体积（用户 Web 由 Gateway 镜像独立提供）。
+.DS_Store
+.build/t3-archive/t3-web-opengent-*.tar.gz

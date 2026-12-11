@@ -31,7 +31,7 @@ export function HelpTip({
         closeDelay={100}
         aria-label={label ?? t("actions.helpTip")}
         className={cn(
-          "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-hidden",
+          "-m-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-hidden",
           className,
         )}
       >

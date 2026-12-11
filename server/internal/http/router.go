@@ -73,7 +73,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	if err != nil {
 		return nil, err
 	}
-	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError))
+	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError), gzipJSON())
 
 	ops, err := loadOperations()
 	if err != nil {
@@ -141,6 +141,9 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		ResponseErrorHandlerFunc: func(c *gin.Context, err error) {
 			writeError(c, logger, errs.Wrap(errs.CodeInternal, "internal error", err))
 		},
+	})
+	engine.GET(BaseURL+"/livez", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 	gen.RegisterHandlersWithOptions(engine, strict, gen.GinServerOptions{
 		BaseURL: BaseURL,

@@ -78,6 +78,7 @@ type InstanceOptions struct {
 	MCP                          MCPAuthorizer
 	Streams                      StreamOpener
 	ClientCert                   tls.Certificate
+	GetClientCertificate         func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 	AllowedOrigins               []string
 	PublicScheme                 string
 	MaxWebSockets                int
@@ -283,9 +284,14 @@ func (p *instanceProxy) revokeRuntimeSessions(route Route) {
 
 	go func(current Route) {
 		for {
-			client := &runtimeagent.Client{Cert: p.o.ClientCert, Dial: func(ctx context.Context) (net.Conn, error) {
-				return p.o.Streams.OpenStream(ctx, current.tunnelKey(), current.InstanceID, runtimeagent.ControlPort)
-			}}
+			client := &runtimeagent.Client{
+				Cert:                 p.o.ClientCert,
+				GetClientCertificate: p.o.GetClientCertificate,
+				ReuseConnections:     true,
+				Dial: func(ctx context.Context) (net.Conn, error) {
+					return p.o.Streams.OpenStream(ctx, current.tunnelKey(), current.InstanceID, runtimeagent.ControlPort)
+				},
+			}
 			ok := false
 			for attempt := 1; attempt <= 3; attempt++ {
 				ctx, cancel := context.WithTimeout(context.Background(), runtimeSessionRevokeTimeout)
@@ -301,6 +307,7 @@ func (p *instanceProxy) revokeRuntimeSessions(route Route) {
 					time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
 				}
 			}
+			client.Close()
 			if !ok {
 				p.o.Logger.Error("runtime sessions could not be revoked", "instance_id", current.InstanceID)
 			}
@@ -542,10 +549,16 @@ func (p *instanceProxy) dial(ctx context.Context, _, _ string) (net.Conn, error)
 	if err != nil {
 		return nil, fmt.Errorf("open instance forwarding stream: %w", err)
 	}
-	tc := tls.Client(raw, &tls.Config{
-		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{p.o.ClientCert},
+	tlsCfg := &tls.Config{
+		MinVersion:         tls.VersionTLS13,
 		InsecureSkipVerify: true, //nolint:gosec // D-020：实例身份由隧道路径保证
-	})
+	}
+	if p.o.GetClientCertificate != nil {
+		tlsCfg.GetClientCertificate = p.o.GetClientCertificate
+	} else {
+		tlsCfg.Certificates = []tls.Certificate{p.o.ClientCert}
+	}
+	tc := tls.Client(raw, tlsCfg)
 	if err := tc.HandshakeContext(octx); err != nil {
 		_ = raw.Close()
 		return nil, fmt.Errorf("handshake instance forwarding stream: %w", err)

@@ -63,7 +63,12 @@ it("shows why the operation waits and cancels it", async () => {
   setup();
   expect(await screen.findByText(/等待容量：没有放得下实例的节点/)).toBeVisible();
   expect(screen.getByText(waiting.waiting_message ?? "")).toBeVisible();
+  expect(screen.getByRole("link", { name: "返回实例详情" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "取消等待" }));
+  const confirmDialog = await screen.findByRole("alertdialog");
+  const confirmButtons = screen.getAllByRole("button", { name: "取消等待" });
+  expect(confirmDialog).toBeVisible();
+  await user.click(confirmButtons.at(-1)!);
   expect(cancel).toHaveBeenCalledWith({ path: { operation: "op_1" } });
   expect(await screen.findByText("正在取消…")).toBeVisible();
   expect(screen.queryByRole("button", { name: "取消等待" })).toBeNull();

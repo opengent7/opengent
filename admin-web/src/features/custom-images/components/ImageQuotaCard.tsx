@@ -25,7 +25,7 @@ export function ImageQuotaCard({ tenant }: ImageQuotaCardProps) {
         {query.isPending ? (
           <Skeleton className="h-24" aria-busy="true" />
         ) : query.isError ? (
-          <ErrorAlert error={query.error} />
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : img ? (
           <>
             <dl className="grid grid-cols-[10rem_1fr] items-center gap-x-4 gap-y-3 text-xs">

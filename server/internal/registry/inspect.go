@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -40,6 +41,15 @@ type InspectOptions struct {
 	Timeout              time.Duration
 }
 
+var (
+	sharedPrivateInspectTransport = sync.OnceValue(func() http.RoundTripper {
+		return egress.GuardDNSNoLoopbackTransport(nil, nil)
+	})
+	sharedPublicInspectTransport = sync.OnceValue(func() http.RoundTripper {
+		return egress.GuardPublicTransport(nil, nil)
+	})
+)
+
 // FetchRuntimeManifest 仅拉取镜像 Manifest / Config 元数据（不下载镜像层），校验并返回 io.opengent.runtime.* 自描述清单。
 func FetchRuntimeManifest(ctx context.Context, imageRef string, opts InspectOptions) (domain.RuntimeManifest, error) {
 	imageRef = strings.TrimSpace(imageRef)
@@ -69,10 +79,10 @@ func FetchRuntimeManifest(ctx context.Context, imageRef string, opts InspectOpti
 	tr := opts.Transport
 	if tr == nil {
 		if allowPrivate {
-			tr = egress.GuardDNSNoLoopbackTransport(nil, nil)
+			tr = sharedPrivateInspectTransport()
 		} else {
 			// 默认拒绝私网、回环与云元数据地址（AGENTS.md SSRF 红线）；仅显式白名单/内置仓库放行内网。
-			tr = egress.GuardPublicTransport(nil, nil)
+			tr = sharedPublicInspectTransport()
 		}
 	}
 	tr = &limitedBodyTransport{base: tr, limit: maxInspectResponseBytes}

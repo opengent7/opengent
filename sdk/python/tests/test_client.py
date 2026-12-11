@@ -719,3 +719,21 @@ def test_query_header_cookie_and_path_encoding() -> None:
 
     c.instances.get("ins/with space")
     assert seen[-1].url.raw_path == b"/api/v1/instances/ins%2Fwith%20space"
+
+
+def test_transient_refresh_failure_preserves_access_token() -> None:
+    def handler(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/api/v1/auth/refresh":
+            return httpx.Response(503, json={"error": {"code": "UNAVAILABLE", "message": "rolling restart"}})
+        return httpx.Response(401, json={"error": {"code": "UNAUTHENTICATED", "message": "expired"}})
+
+    c = Client(
+        "https://og.test",
+        access_token="keep-me",
+        refresh_token="rt",
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(APIError):
+        c.projects.list()
+    assert c._state.access_token == "keep-me"
+    c.close()

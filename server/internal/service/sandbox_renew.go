@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -29,6 +30,12 @@ func NewSandboxRenewer(s Store, drivers []string, renew func(context.Context, pr
 	return &SandboxRenewer{store: s, drivers: drivers, renew: renew, logger: logger}
 }
 
+type tryAdvisoryLocker interface {
+	TryWithAdvisoryLock(ctx context.Context, lockKey string, fn func() error) (bool, error)
+}
+
+const sandboxRenewConcurrency = 8
+
 func (r *SandboxRenewer) Run(ctx context.Context) {
 	if len(r.drivers) == 0 {
 		return
@@ -39,8 +46,17 @@ func (r *SandboxRenewer) Run(ctx context.Context) {
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	locker, hasLocker := r.store.(tryAdvisoryLocker)
 	for {
-		if err := r.RenewOnce(ctx); err != nil && ctx.Err() == nil {
+		var err error
+		if hasLocker {
+			_, err = locker.TryWithAdvisoryLock(ctx, "opengent.bg.sandbox_renew", func() error {
+				return r.RenewOnce(ctx)
+			})
+		} else {
+			err = r.RenewOnce(ctx)
+		}
+		if err != nil && ctx.Err() == nil {
 			r.logger.WarnContext(ctx, "list sandbox instances to renew", "error", err)
 		}
 		select {
@@ -96,47 +112,57 @@ func (r *SandboxRenewer) RenewOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var g errgroup.Group
+	g.SetLimit(sandboxRenewConcurrency)
 	for _, row := range rows {
-		rctx, cancel := context.WithTimeout(ctx, time.Minute)
-		var (
-			snap    sqlc.AgentInstance
-			missing bool
-		)
-		if serr := r.store.WithScope(rctx, store.Scope{TenantID: row.TenantID}, func(q *sqlc.Queries) error {
-			var gerr error
-			snap, gerr = q.GetInstance(rctx, sqlc.GetInstanceParams{TenantID: row.TenantID, ID: row.ID})
-			if errors.Is(gerr, pgx.ErrNoRows) {
-				missing = true
-				return nil
-			}
-			return gerr
-		}); serr != nil {
-			cancel()
-			r.logger.WarnContext(ctx, "load sandbox instance before renew", "instance_id", row.ID, "tenant_id", row.TenantID, "error", serr)
-			continue
+		if ctx.Err() != nil {
+			break
 		}
-		if missing || snap.State != string(domain.StateRunning) {
-			cancel()
-			continue
-		}
-		fence := sandboxRunFenceFrom(snap)
-		err := r.renew(rctx, provider.Instance{ID: row.ID, TenantID: row.TenantID, TargetID: row.TargetID})
-		if errors.Is(err, sandbox.ErrSandboxPaused) {
-			changed, _, herr := markSandboxHibernatedFenced(rctx, r.store, row.TenantID, row.ID, &fence)
-			cancel()
-			if herr != nil {
-				r.logger.WarnContext(ctx, "sync paused sandbox to hibernated", "instance_id", row.ID, "tenant_id", row.TenantID, "target_id", row.TargetID, "error", herr)
-			} else if changed {
-				r.logger.InfoContext(ctx, "sandbox paused externally; synced instance to hibernated", "instance_id", row.ID, "tenant_id", row.TenantID, "target_id", row.TargetID)
-			}
-			continue
-		}
-		cancel()
-		if err != nil {
-			r.logger.WarnContext(ctx, "renew sandbox", "instance_id", row.ID, "tenant_id", row.TenantID, "target_id", row.TargetID, "error", err)
-		}
+		g.Go(func() error {
+			r.renewRow(ctx, row)
+			return nil
+		})
 	}
+	_ = g.Wait()
 	return nil
+}
+
+func (r *SandboxRenewer) renewRow(ctx context.Context, row sqlc.ListRenewableSandboxInstancesRow) {
+	rctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	var (
+		snap    sqlc.AgentInstance
+		missing bool
+	)
+	if serr := r.store.WithScope(rctx, store.Scope{TenantID: row.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var gerr error
+		snap, gerr = q.GetInstance(rctx, sqlc.GetInstanceParams{TenantID: row.TenantID, ID: row.ID})
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			missing = true
+			return nil
+		}
+		return gerr
+	}); serr != nil {
+		r.logger.WarnContext(ctx, "load sandbox instance before renew", "instance_id", row.ID, "tenant_id", row.TenantID, "error", serr)
+		return
+	}
+	if missing || snap.State != string(domain.StateRunning) {
+		return
+	}
+	fence := sandboxRunFenceFrom(snap)
+	err := r.renew(rctx, provider.Instance{ID: row.ID, TenantID: row.TenantID, TargetID: row.TargetID})
+	if errors.Is(err, sandbox.ErrSandboxPaused) {
+		changed, _, herr := markSandboxHibernatedFenced(rctx, r.store, row.TenantID, row.ID, &fence)
+		if herr != nil {
+			r.logger.WarnContext(ctx, "sync paused sandbox to hibernated", "instance_id", row.ID, "tenant_id", row.TenantID, "target_id", row.TargetID, "error", herr)
+		} else if changed {
+			r.logger.InfoContext(ctx, "sandbox paused externally; synced instance to hibernated", "instance_id", row.ID, "tenant_id", row.TenantID, "target_id", row.TargetID)
+		}
+		return
+	}
+	if err != nil {
+		r.logger.WarnContext(ctx, "renew sandbox", "instance_id", row.ID, "tenant_id", row.TenantID, "target_id", row.TargetID, "error", err)
+	}
 }
 
 func markSandboxHibernated(ctx context.Context, s Store, tenantID, instanceID string, expectedRevision ...int64) (bool, string, error) {

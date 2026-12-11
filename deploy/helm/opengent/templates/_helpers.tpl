@@ -27,17 +27,20 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ .Values.ca.existingSecret | default (printf "%s-ca" (include "opengent.fullname" .)) }}
 {{- end -}}
 
-{{/* 数据库连接串的来源：existingSecret 的 database-url，或本 Chart 管理的 Secret（含自带 PG 或外部 url）。 */}}
+{{/* 数据库连接串的来源：始终经 Secret 挂载（existingSecret 的 database-url，或本 Chart 管理的 Secret），绝不以明文 value 注入 PodSpec。 */}}
 {{- define "opengent.databaseURLEnv" -}}
-- name: OPENGENT_DATABASE__URL
 {{- if and .Values.database.url .Values.secrets.existingSecret }}
-  value: {{ .Values.database.url | quote }}
-{{- else }}
+{{- fail "database.url must not be set alongside secrets.existingSecret (store the connection string in the existingSecret key 'database-url' instead of plaintext PodSpec env)" }}
+{{- end }}
+- name: OPENGENT_DATABASE__URL
   valueFrom:
     secretKeyRef:
       name: {{ include "opengent.secretName" . }}
       key: database-url
-{{- end }}
+{{- end -}}
+
+{{- define "opengent.objectstoreSecretName" -}}
+{{ .Values.objectstore.existingSecret | default (printf "%s-objectstore" (include "opengent.fullname" .)) }}
 {{- end -}}
 
 {{/* server 与 gateway 共用的环境变量。 */}}
@@ -122,12 +125,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 - name: OPENGENT_OBJECTSTORE__ACCESS_KEY
   valueFrom:
     secretKeyRef:
-      name: {{ (include "opengent.fullname" .) }}-objectstore
+      name: {{ include "opengent.objectstoreSecretName" . }}
       key: access-key
 - name: OPENGENT_OBJECTSTORE__SECRET_KEY
   valueFrom:
     secretKeyRef:
-      name: {{ (include "opengent.fullname" .) }}-objectstore
+      name: {{ include "opengent.objectstoreSecretName" . }}
       key: secret-key
 {{- end }}
 {{- end }}
@@ -199,6 +202,16 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if gt (int $mg.metricsPort) 0 }}
 - name: OPENGENT_MODEL_GATEWAY__METRICS_LISTEN_ADDR
   value: 0.0.0.0:{{ $mg.metricsPort | int }}
+{{- end }}
+{{- with $mg.pluginSandboxMode }}
+- name: OPENGENT_MODEL_GATEWAY__PLUGIN_SANDBOX_MODE
+  value: {{ . | quote }}
+{{- end }}
+- name: OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS
+  value: {{ ($mg.blockPrivateUpstreams | default false) | toString | quote }}
+{{- with $mg.allowedPrivateUpstreams }}
+- name: OPENGENT_MODEL_GATEWAY__ALLOWED_PRIVATE_UPSTREAMS
+  value: {{ join "," . | quote }}
 {{- end }}
 {{- end }}
 {{- end -}}

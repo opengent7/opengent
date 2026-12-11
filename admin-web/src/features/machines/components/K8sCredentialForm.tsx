@@ -1,11 +1,12 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon, CircleAlertIcon, CopyIcon, TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -83,7 +84,6 @@ type K8sCredentialFieldsProps = {
 
 export function K8sCredentialFields({ rbac, value, onChange, disabled }: K8sCredentialFieldsProps) {
   const { t } = useTranslation(["machines", "common"]);
-  const [copied, setCopied] = useState(false);
   const set = (patch: Partial<K8sCredentialInputState>) => onChange({ ...value, ...patch });
   return (
     <FieldGroup>
@@ -115,23 +115,13 @@ export function K8sCredentialFields({ rbac, value, onChange, disabled }: K8sCred
               className="font-mono text-xs"
             />
             <FieldDescription>{t("machines:k8sApi.rbacHelp")}</FieldDescription>
-            <Button
+            <CopyButton
+              value={rbac.data?.manifest ?? ""}
+              showLabel
               variant="outline"
               size="sm"
               className="self-start"
-              onClick={() =>
-                void navigator.clipboard
-                  .writeText(rbac.data?.manifest ?? "")
-                  .then(() => setCopied(true))
-              }
-            >
-              {copied ? (
-                <CheckIcon data-icon="inline-start" />
-              ) : (
-                <CopyIcon data-icon="inline-start" />
-              )}
-              {copied ? t("common:actions.copied") : t("common:actions.copy")}
-            </Button>
+            />
           </>
         )}
       </Field>

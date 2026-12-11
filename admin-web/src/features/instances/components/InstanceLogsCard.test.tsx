@@ -47,7 +47,9 @@ it("loads the logs only on request and can refresh them", async () => {
   await user.click(screen.getByRole("button", { name: "查看日志" }));
   expect(await screen.findByText(/runtime ready/)).toBeVisible();
   expect(screen.getByText(/显示最近 2 行/)).toBeVisible();
-  expect(call).toHaveBeenCalledWith({ path: { instance: "ins_1" }, query: { tail: 200 } });
+  expect(call).toHaveBeenCalledWith(
+    expect.objectContaining({ path: { instance: "ins_1" }, query: { tail: 200 } }),
+  );
   await user.click(screen.getByRole("button", { name: "刷新" }));
   expect(call).toHaveBeenCalledTimes(2);
 });

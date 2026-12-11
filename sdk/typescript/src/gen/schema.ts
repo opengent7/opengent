@@ -17440,7 +17440,6 @@ export interface components {
       description?: string;
       stdio?: components["schemas"]["McpStdio"];
       remote?: components["schemas"]["McpRemote"];
-      disabled_tools?: string[];
       applicable_agents?: components["schemas"]["AgentKind"][];
       /** @enum {string} */
       status?: "active" | "disabled" | "blocked";
@@ -17454,6 +17453,7 @@ export interface components {
        * @enum {string}
        */
       delivery_mode?: "direct";
+      disabled_tools?: string[];
     };
     UpdateMcpServerConfigRequest: {
       description?: string;
@@ -33823,8 +33823,6 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
-        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
       cookie?: never;

@@ -100,13 +100,14 @@ test.describe("configuration", () => {
     expect(state.providers[0]?.credential_mode).toBe("direct");
 
     await page.goto("./t/acme/settings?tab=security");
+    await page.getByRole("button", { name: "高阶隔离与兼容选项" }).click();
     await page.getByRole("switch", { name: "允许直接注入模型 Key" }).click();
     await page.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("有供应商仍在直接注入 Key")).toBeVisible();
     await page.goto("./t/acme/config/model-providers");
 
-    await page.getByRole("tab", { name: "租户级密钥" }).click();
-    await expect(page).toHaveURL(/tab=secrets/);
+    await page.locator("main").getByRole("link", { name: "环境密钥" }).click();
+    await expect(page).toHaveURL(/\/config\/secrets$/);
     await page.getByRole("button", { name: "新建密钥" }).first().click();
     await dialog.getByLabel("名称").fill("github");
     await dialog.getByLabel("环境变量名").fill("gh_token");

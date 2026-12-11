@@ -4,8 +4,9 @@
 image:
   registry: registry.cn-hangzhou.aliyuncs.com/opengent
   repository: operator
-  # 为空时使用 Chart appVersion。
+  # 为空时使用 Chart appVersion；设置 digest（sha256:...）时按摘要固定镜像。
   tag: ""
+  digest: ""
   pullPolicy: IfNotPresent
   pullSecrets: []
 
@@ -13,6 +14,8 @@ image:
 egress:
   enabled: true
   repository: egress
+  digest: ""
+  priorityClassName: ""
   resources:
     requests:
       cpu: 20m
@@ -68,3 +71,9 @@ resources:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+pdb:
+  enabled: true
+  minAvailable: 1
+metricsService:
+  enabled: true
+  port: 8080

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
@@ -47,7 +48,7 @@ export function ProjectModelKeysCard({ tenant, project }: { tenant: string; proj
       <CardHeader>
         <CardTitle>{t("gatewaySwitches:project.title")}</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-col gap-4">
         <Field>
           <div className="flex items-center gap-1.5">
             <FieldLabel>{label}</FieldLabel>
@@ -74,6 +75,7 @@ export function ProjectModelKeysCard({ tenant, project }: { tenant: string; proj
             }}
           />
         </Field>
+        {save.error ? <ErrorAlert error={save.error} /> : null}
       </CardContent>
       {canEdit ? (
         <CardFooter className="justify-end">

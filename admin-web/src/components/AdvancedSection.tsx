@@ -23,8 +23,13 @@ export function AdvancedSection({
   testId,
   children,
 }: AdvancedSectionProps) {
-  const [open, setOpen] = useState(defaultOpen);
-  const expanded = open || forceOpen;
+  const [open, setOpen] = useState(defaultOpen || forceOpen);
+  const [prevForceOpen, setPrevForceOpen] = useState(forceOpen);
+  if (forceOpen !== prevForceOpen) {
+    setPrevForceOpen(forceOpen);
+    if (forceOpen) setOpen(true);
+  }
+  const expanded = open;
   return (
     <div className="flex flex-col gap-3 border-t pt-4" data-testid={testId}>
       <div className="flex flex-col gap-1">

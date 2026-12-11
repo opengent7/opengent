@@ -56,9 +56,22 @@ PY
 
 verify_t3_archive_contents "$work/t3-archive" "$t3_version" "$t3_rev"
 
+if [ "${T3_PUBLISH_FORCE:-}" != "1" ] && [ "${T3_PUBLISH_OVERWRITE:-}" != "1" ]; then
+  if docker buildx imagetools inspect "$repo:$t3_rev" >/dev/null 2>&1 || docker manifest inspect "$repo:$t3_rev" >/dev/null 2>&1; then
+    echo "already published $repo:$t3_rev (set T3_PUBLISH_OVERWRITE=1 to push again)"
+    exit 0
+  fi
+fi
+
 printf '%s\n' "$t3_rev" > "$work/t3-archive/.t3code-rev"
 printf '%s\n' "$t3_version" > "$work/t3-archive/.t3code-version"
-printf 'FROM scratch\nCOPY t3-archive/ /t3-archive/\n' > "$work/Dockerfile"
+# 拆分为用户 Web、arm64 CLI、x64 CLI 三层：Docker push 三路并发上传（提速约 2.5–3 倍），且 Gateway 构建按需只拉 Web 层。
+cat > "$work/Dockerfile" <<'EOF'
+FROM scratch
+COPY t3-archive/.t3code-rev t3-archive/.t3code-version t3-archive/t3-web-opengent-*.tar.gz /t3-archive/
+COPY t3-archive/t3-*-linux-arm64.tar.gz /t3-archive/
+COPY t3-archive/t3-*-linux-x64.tar.gz /t3-archive/
+EOF
 # 阿里云仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。
 docker build -q --provenance=false --sbom=false --label "org.opengent.t3code.commit=$t3_sha" -t "$repo:$t3_rev" "$work" >/dev/null
 docker push -q "$repo:$t3_rev"

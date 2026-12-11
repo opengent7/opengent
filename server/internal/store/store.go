@@ -257,6 +257,43 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, lockKey string, fn func(ru
 	return fn(&sessionTxRunner{conn: conn})
 }
 
+// TryWithAdvisoryLock attempts a non-blocking session-level PostgreSQL advisory lock so
+// periodic background jobs execute on at most one control-plane replica at a time.
+// Returns acquired=false without error when another replica currently holds the lock.
+func (s *Store) TryWithAdvisoryLock(ctx context.Context, lockKey string, fn func() error) (bool, error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return false, fmt.Errorf("acquire advisory lock conn: %w", err)
+	}
+	closeOnRelease := false
+	defer func() {
+		if closeOnRelease {
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = conn.Conn().Close(cctx)
+			cancel()
+		}
+		conn.Release()
+	}()
+	var acquired bool
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1::text, 0))", lockKey).Scan(&acquired); err != nil {
+		closeOnRelease = true
+		return false, fmt.Errorf("try advisory lock %s: %w", lockKey, err)
+	}
+	if !acquired {
+		return false, nil
+	}
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var unlocked bool
+		uerr := conn.QueryRow(uctx, "SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", lockKey).Scan(&unlocked)
+		if uerr != nil || !unlocked {
+			closeOnRelease = true
+		}
+	}()
+	return true, fn()
+}
+
 func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	return runScopeTx(ctx, s.pool, scope, fn)
 }

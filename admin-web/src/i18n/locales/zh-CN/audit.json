@@ -19,6 +19,13 @@
   "allResults": "全部结果",
   "system": "系统",
   "clear": "清除筛选",
+  "export": {
+    "button": "导出",
+    "csv": "导出 CSV",
+    "json": "导出 JSON",
+    "done": "已导出 {count} 条审计记录",
+    "truncated": "已导出前 {count} 条审计记录（达到单次导出上限，可缩小筛选范围后分段导出）"
+  },
   "actionPlaceholder": "筛选动作…",
   "actionEmpty": "没有匹配的动作",
   "resourcePlaceholder": "资源类型",

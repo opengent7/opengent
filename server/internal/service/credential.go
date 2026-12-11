@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/http"
 	"net/url"
 	"slices"
@@ -33,12 +34,13 @@ type CredentialService struct {
 	failedPlugins   []string
 	oauthHTTPClient *http.Client
 	oauthRefreshSF  singleflight.Group
-	credLocks       sync.Map // account key -> *sync.Mutex (serializes rotated token writes without dropping newer payloads)
+	credLocks       [64]sync.Mutex // 固定 64 分片互斥锁，序列化轮换凭据写入且避免 sync.Map 只增不删
 }
 
 func (s *CredentialService) lockAccountCred(key string) func() {
-	v, _ := s.credLocks.LoadOrStore(key, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	mu := &s.credLocks[h.Sum32()%uint32(len(s.credLocks))]
 	mu.Lock()
 	return mu.Unlock
 }
@@ -96,6 +98,7 @@ func (s *CredentialService) providerUpstream(p sqlc.GetModelProviderWithKeyRow) 
 	if err != nil {
 		return gateway.Upstream{}, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
 	}
+	defer clear(key)
 	raw := p.BaseUrl
 	if raw == "" {
 		raw = officialBaseURLs[p.Type]
@@ -137,13 +140,9 @@ func (s *CredentialService) ResolveCaller(ctx context.Context, instanceID, certS
 
 func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certSerial string) (gateway.Upstream, sqlc.GetInstanceCredentialIdentityRow, error) {
 	var inst sqlc.GetInstanceCredentialIdentityRow
-	var onPool bool
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
-		if inst, err = q.GetInstanceCredentialIdentity(ctx, instanceID); err != nil || !inst.TargetID.Valid {
-			return err
-		}
-		onPool, err = q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		inst, err = q.GetInstanceCredentialIdentity(ctx, instanceID)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -153,7 +152,7 @@ func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certS
 		return gateway.Upstream{}, inst, fmt.Errorf("load instance %s: %w", instanceID, err)
 	}
 	meta := gateway.Upstream{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: inst.OwnerID, TargetScope: domain.LLMTargetTenant}
-	if onPool {
+	if inst.OnPool {
 		meta.TargetScope = domain.LLMTargetPlatform
 	}
 	if inst.TunnelCertSerial == "" || inst.TunnelCertSerial != certSerial ||

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -18,6 +19,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { configKeys } from "~/features/config/api";
 import { classifyTarget, parsePorts } from "~/features/config/egress";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type EgressRequestDialogProps = {
@@ -63,8 +65,14 @@ export function EgressRequestDialog({
     success: t("config:egress.requested"),
     onSuccess: onClose,
   });
+  const dirty =
+    target !== (initialTarget ?? "") ||
+    portsText !== (initialPorts ?? "") ||
+    expires !== "" ||
+    reason !== "";
+  const guard = useDirtyGuard({ dirty, blocked: submit.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("config:egress.request")}</DialogTitle>
@@ -93,6 +101,7 @@ export function EgressRequestDialog({
                 value={portsText}
                 onChange={(e) => setPortsText(e.target.value)}
               />
+              {ports === null ? <FieldError>{t("config:egress.invalidPorts")}</FieldError> : null}
             </Field>
             <Field data-invalid={invalidExpires}>
               <FieldLabel htmlFor="request-expires">{t("config:egress.fields.expires")}</FieldLabel>
@@ -122,7 +131,7 @@ export function EgressRequestDialog({
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={submit.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -137,6 +146,7 @@ export function EgressRequestDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

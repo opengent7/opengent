@@ -20,7 +20,13 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
+import { useCan } from "~/features/access/useCan";
 import {
   InstanceImage,
   involvesCustomImage,
@@ -37,6 +43,7 @@ import { useMemberNames } from "~/features/projects/api";
 import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { formatRelative } from "~/lib/format";
 import { STATUS_STYLES } from "~/lib/status";
 
@@ -59,6 +66,8 @@ export function InstancesTable({
   fixedProject,
 }: InstancesTableProps) {
   const { t } = useTranslation(["instances", "common", "status"]);
+  const canViewProjects = useCan("projects.view");
+  const canViewMachines = useCan("machines.view");
   const f = fixedProject ? { ...filters, project: fixedProject } : filters;
   const query = useQuery(instancesQuery(tenant, f));
   const projects = useQuery(tenantProjectsQuery(tenant));
@@ -80,6 +89,7 @@ export function InstancesTable({
     setSelection({});
     onFiltersChange({ ...filters, ...patch, cursor: undefined });
   };
+  const qFilter = useSyncedDebouncedFilter(filters.q, (q) => set({ q }));
   const pagination = useCursorPage(
     filters.cursor,
     (cursor) => onFiltersChange({ ...filters, cursor }),
@@ -141,7 +151,18 @@ export function InstancesTable({
             id: "project",
             header: t("instances:fields.project"),
             meta: { label: t("instances:fields.project") },
-            cell: ({ row }) => projectName(row.original.project_id),
+            cell: ({ row }) =>
+              canViewProjects ? (
+                <Link
+                  to="/t/$tenantSlug/projects/$projectId"
+                  params={{ tenantSlug: tenant, projectId: row.original.project_id }}
+                  className="hover:underline"
+                >
+                  {projectName(row.original.project_id)}
+                </Link>
+              ) : (
+                projectName(row.original.project_id)
+              ),
           } satisfies ColumnDef<Instance>,
         ]),
     {
@@ -164,9 +185,18 @@ export function InstancesTable({
       id: "target",
       header: t("instances:fields.target"),
       meta: { label: t("instances:fields.target") },
-      cell: ({ row }) => (
-        <span className="text-muted-foreground">{targetName(row.original.target_id)}</span>
-      ),
+      cell: ({ row }) =>
+        canViewMachines && row.original.target_id ? (
+          <Link
+            to="/t/$tenantSlug/targets/$targetId"
+            params={{ tenantSlug: tenant, targetId: row.original.target_id }}
+            className="text-muted-foreground hover:text-foreground hover:underline"
+          >
+            {targetName(row.original.target_id)}
+          </Link>
+        ) : (
+          <span className="text-muted-foreground">{targetName(row.original.target_id)}</span>
+        ),
     },
     {
       id: "class",
@@ -268,6 +298,7 @@ export function InstancesTable({
     return parts.join(" ");
   };
   const filtered = Boolean(
+    qFilter.text.trim() ||
     filters.q ||
     filters.owner ||
     filters.target ||
@@ -306,12 +337,23 @@ export function InstancesTable({
           <InputGroupInput
             placeholder={t("instances:search")}
             aria-label={t("instances:search")}
-            value={filters.q ?? ""}
-            onChange={(e) => set({ q: e.target.value || undefined })}
+            value={qFilter.text}
+            onChange={(e) => qFilter.onChange(e.target.value)}
           />
           <InputGroupAddon>
             <SearchIcon />
           </InputGroupAddon>
+          {qFilter.text ? (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                size="icon-xs"
+                aria-label={t("common:actions.clear")}
+                onClick={qFilter.clear}
+              >
+                <XIcon />
+              </InputGroupButton>
+            </InputGroupAddon>
+          ) : null}
         </InputGroup>
         {fixedProject ? null : (
           <FilterSelect
@@ -373,15 +415,16 @@ export function InstancesTable({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() =>
+            onClick={() => {
+              qFilter.clear();
               set({
                 q: undefined,
                 owner: undefined,
                 target: undefined,
                 state: undefined,
                 project: undefined,
-              })
-            }
+              });
+            }}
           >
             <XIcon data-icon="inline-start" />
             {t("instances:filters.clear")}
@@ -396,6 +439,7 @@ export function InstancesTable({
         columns={columns}
         data={query.data?.items}
         isPending={query.isPending}
+        isRefreshing={query.isFetching && !query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(i) => i.id}

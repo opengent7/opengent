@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -29,6 +28,9 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 
 	"github.com/opengent7/opengent/server/internal/agentartifact"
+	appshutdown "github.com/opengent7/opengent/server/internal/app/apphttp"
+	"github.com/opengent7/opengent/server/internal/app/apppki"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/auth/idp"
@@ -106,7 +108,7 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	go pruneEvents(ctx, built.DB, logger)
 	go built.K8sAPI.Run(ctx)
 	go built.SandboxRenewer.Run(ctx)
-	go reapplyEgressOnStartup(ctx, built.Targets, logger)
+	go reapplyEgressOnStartup(ctx, built.DB, built.Targets, logger)
 	if built.retryRuntimeBootstrap != nil {
 		go built.retryRuntimeBootstrap(ctx)
 	}
@@ -114,6 +116,7 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 		Addr:              cfg.HTTP.Addr,
 		Handler:           built.Handler,
 		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
+		IdleTimeout:       120 * time.Second,
 	}
 	errCh := make(chan error, 1)
 	go func() {
@@ -151,18 +154,21 @@ func waitServerShutdown(ctx context.Context, srv *http.Server, timeout time.Dura
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
-	return errors.Join(runErr, shutdownHTTP(shutdownCtx, srv))
+	return errors.Join(runErr, appshutdown.ShutdownHTTP(shutdownCtx, srv))
 }
 
 const egressReapplyDelay = time.Minute
 
-func reapplyEgressOnStartup(ctx context.Context, targets *service.TargetService, logger *slog.Logger) {
+func reapplyEgressOnStartup(ctx context.Context, db *store.Store, targets *service.TargetService, logger *slog.Logger) {
 	select {
 	case <-ctx.Done():
 		return
 	case <-time.After(egressReapplyDelay):
 	}
-	if err := targets.ReapplyEgressOnStartup(ctx); err != nil && ctx.Err() == nil {
+	_, err := db.TryWithAdvisoryLock(ctx, "opengent.bg.reapply_egress_startup", func() error {
+		return targets.ReapplyEgressOnStartup(ctx)
+	})
+	if err != nil && ctx.Err() == nil {
 		logger.WarnContext(ctx, "reapply sandbox egress rules on startup", "error", err)
 	}
 }
@@ -204,41 +210,47 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := service.PruneRequestState(ctx, db, clock.Real{}.Now()); err != nil {
-				logger.WarnContext(ctx, "prune request state", "error", err)
-			}
-			if n, err := service.PruneEvents(ctx, db, clock.Real{}.Now()); err != nil {
-				logger.WarnContext(ctx, "prune instance events", "error", err)
-			} else if n > 0 {
-				logger.DebugContext(ctx, "pruned instance events", "count", n)
-			}
-			if n, err := service.PruneUsage(ctx, db, clock.Real{}.Now()); err != nil {
-				logger.WarnContext(ctx, "prune usage", "error", err)
-			} else if n > 0 {
-				logger.DebugContext(ctx, "pruned usage", "count", n)
-			}
-			if n, err := llmUsage.PruneUsage(ctx, clock.Real{}.Now()); err != nil {
-				logger.WarnContext(ctx, "prune model usage", "error", err)
-			} else if n > 0 {
-				logger.DebugContext(ctx, "pruned model usage", "count", n)
-			}
-			if n, err := service.PruneEgressBlocks(ctx, db, clock.Real{}.Now()); err != nil {
-				logger.WarnContext(ctx, "prune egress blocks", "error", err)
-			} else if n > 0 {
-				logger.DebugContext(ctx, "pruned egress blocks", "count", n)
-			}
-			if n, err := service.PruneMCPProxyRequests(ctx, db, clock.Real{}.Now()); err != nil {
-				logger.WarnContext(ctx, "prune mcp proxy requests", "error", err)
-			} else if n > 0 {
-				logger.DebugContext(ctx, "pruned mcp proxy requests", "count", n)
-			}
-			if err := service.PruneExpiredMCPOAuthStates(ctx, db); err != nil {
-				logger.WarnContext(ctx, "prune expired mcp oauth states", "error", err)
-			}
-			if n, err := service.PruneAlertDeliveries(ctx, db, clock.Real{}.Now()); err != nil {
-				logger.WarnContext(ctx, "prune alert deliveries", "error", err)
-			} else if n > 0 {
-				logger.DebugContext(ctx, "pruned alert deliveries", "count", n)
+			_, lockErr := db.TryWithAdvisoryLock(ctx, "opengent.bg.prune_events", func() error {
+				if err := service.PruneRequestState(ctx, db, clock.Real{}.Now()); err != nil {
+					logger.WarnContext(ctx, "prune request state", "error", err)
+				}
+				if n, err := service.PruneEvents(ctx, db, clock.Real{}.Now()); err != nil {
+					logger.WarnContext(ctx, "prune instance events", "error", err)
+				} else if n > 0 {
+					logger.DebugContext(ctx, "pruned instance events", "count", n)
+				}
+				if n, err := service.PruneUsage(ctx, db, clock.Real{}.Now()); err != nil {
+					logger.WarnContext(ctx, "prune usage", "error", err)
+				} else if n > 0 {
+					logger.DebugContext(ctx, "pruned usage", "count", n)
+				}
+				if n, err := llmUsage.PruneUsage(ctx, clock.Real{}.Now()); err != nil {
+					logger.WarnContext(ctx, "prune model usage", "error", err)
+				} else if n > 0 {
+					logger.DebugContext(ctx, "pruned model usage", "count", n)
+				}
+				if n, err := service.PruneEgressBlocks(ctx, db, clock.Real{}.Now()); err != nil {
+					logger.WarnContext(ctx, "prune egress blocks", "error", err)
+				} else if n > 0 {
+					logger.DebugContext(ctx, "pruned egress blocks", "count", n)
+				}
+				if n, err := service.PruneMCPProxyRequests(ctx, db, clock.Real{}.Now()); err != nil {
+					logger.WarnContext(ctx, "prune mcp proxy requests", "error", err)
+				} else if n > 0 {
+					logger.DebugContext(ctx, "pruned mcp proxy requests", "count", n)
+				}
+				if err := service.PruneExpiredMCPOAuthStates(ctx, db); err != nil {
+					logger.WarnContext(ctx, "prune expired mcp oauth states", "error", err)
+				}
+				if n, err := service.PruneAlertDeliveries(ctx, db, clock.Real{}.Now()); err != nil {
+					logger.WarnContext(ctx, "prune alert deliveries", "error", err)
+				} else if n > 0 {
+					logger.DebugContext(ctx, "pruned alert deliveries", "count", n)
+				}
+				return nil
+			})
+			if lockErr != nil && ctx.Err() == nil {
+				logger.WarnContext(ctx, "acquire prune events advisory lock", "error", lockErr)
 			}
 		}
 	}
@@ -326,7 +338,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	} else {
 		logger.WarnContext(ctx, "secrets.master_key is not set; storing secrets (e.g. tenant SSO client secrets) is disabled")
 	}
-	ca, err := loadCA(cfg, logger)
+	ca, err := apppki.LoadCA(cfg, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -368,13 +380,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	providers := service.NewModelProviderService(db, rec, box).WithModelGateway(cfg.ModelGateway.Enabled)
 	var credClient *gateway.ConnectionTestClient
-	// 供应商与远程 MCP 的 :test 复用 Gateway 代换监听内部端点，与 model_gateway 开关无关。
+	// 供应商、远程 MCP 与模型网关的内部探测统一复用同一个动态证书 ConnectionTestClient。
 	if cfg.Tunnel.CredentialAddr != "" && ca != nil {
-		cert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, 90*24*time.Hour)
+		dynCert, err := pki.NewDynamicPlatformClientCert(ca, gateway.ControlPlaneComponent, 90*24*time.Hour)
 		if err != nil {
 			return nil, err
 		}
-		credClient = gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca)
+		credClient = gateway.NewDynamicConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, dynCert, ca)
 		providers.WithTester(credClient)
 	}
 	if n, err := providers.MigrateLegacyKeys(ctx); err != nil {
@@ -438,7 +450,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return cfg, err
 	}
 	instanceTunnels := service.NewInstanceTunnelService(db, clk, install, logger.With("component", "instance-tunnel"))
-	modelGateway, gwClient, err := buildModelGateway(cfg, db, ca, rec, box, logger)
+	modelGateway, gwClient, err := buildModelGateway(cfg, db, credClient, rec, box, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +458,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 	}
-	logPluginIntegrityFailures(logger, pluginCatalog)
+	gatewayapp.LogPluginIntegrityFailures(logger, pluginCatalog)
 	pluginIntegrityFailures := catalog.IntegrityFailures(pluginCatalog)
 	modelGateway.WithPluginIntegrityFailures(pluginIntegrityFailures).WithPluginCatalog(pluginCatalog).
 		WithBundledBackends(cfg.ModelGateway.BundledSub2APIURLs)
@@ -783,18 +795,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap}, nil
 }
 
-func buildModelGateway(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, *gateway.ConnectionTestClient, error) {
+func buildModelGateway(cfg *config.Server, db *store.Store, credClient *gateway.ConnectionTestClient, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, *gateway.ConnectionTestClient, error) {
 	s := service.NewModelGatewayService(db, rec, box).WithProbeLimiter(service.NewPGProbeLimiter(db, clock.Real{}))
 	if !cfg.ModelGateway.Enabled {
 		return s, nil, nil
 	}
-	if cfg.Tunnel.CredentialAddr != "" && ca != nil {
-		cert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, 90*24*time.Hour)
-		if err != nil {
-			return nil, nil, err
-		}
-		client := gateway.NewConnectionTestClient(cfg.Tunnel.CredentialAddr, cfg.Tunnel.ServerName, cert, ca)
-		return s.WithConnectionTester(client).WithManagementReader(client), client, nil
+	if credClient != nil {
+		return s.WithConnectionTester(credClient).WithManagementReader(credClient), credClient, nil
 	}
 	logger.Warn("model gateway connection tests are unavailable: tunnel.credential_addr or the platform CA is not configured")
 	return s, nil, nil
@@ -820,14 +827,19 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 		ScheduleTimeout: cfg.Lifecycle.ScheduleTimeout, IdleCheckInterval: cfg.Lifecycle.IdleCheckInterval,
 	}
 	if ca != nil {
-		cert, err := ca.IssuePlatformClient("control-plane", 90*24*time.Hour)
+		dynCert, err := pki.NewDynamicPlatformClientCert(ca, "control-plane", 90*24*time.Hour)
 		if err != nil {
 			return nil, err
 		}
-		opts.PlatformCert = cert
+		initialCert, err := dynCert.Certificate()
+		if err != nil {
+			return nil, err
+		}
+		opts.PlatformCert = *initialCert
+		opts.GetPlatformClientCert = dynCert.GetClientCertificate
 		opts.PlatformCAPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate().Raw}))
 		if cfg.Tunnel.ControlAddr != "" {
-			client, err := tunnel.NewControlClient(cfg.Tunnel.ControlAddr, cfg.Tunnel.ServerName, cert, ca)
+			client, err := tunnel.NewDynamicControlClient(cfg.Tunnel.ControlAddr, cfg.Tunnel.ServerName, dynCert, ca)
 			if err != nil {
 				return nil, err
 			}
@@ -923,7 +935,7 @@ func serveEnrollment(cfg *config.Server, built *Server, logger *slog.Logger) (fu
 	if built.CA == nil {
 		return nil, nil, errors.New("node enrollment requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
-	cert, err := built.CA.IssueServer([]string{cfg.Tunnel.ServerName}, 90*24*time.Hour)
+	dynCert, err := pki.NewDynamicServerCert(built.CA, []string{cfg.Tunnel.ServerName}, 90*24*time.Hour)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -931,42 +943,12 @@ func serveEnrollment(cfg *config.Server, built *Server, logger *slog.Logger) (fu
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen %s: %w", cfg.Tunnel.EnrollListenAddr, err)
 	}
-	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}})))
+	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: dynCert.GetCertificate})))
 	tunnelv1.RegisterEnrollmentServiceServer(gs, &tunnel.EnrollmentServer{
 		CA: built.CA, Redeemer: built.Nodes, Instances: built.InstanceTunnels, CertTTL: cfg.Tunnel.NodeCertTTL, Logger: logger,
 	})
-	stop, errc := serveGRPC(gs, lis, "node enrollment", logger)
+	stop, errc := gatewayapp.ServeGRPC(gs, lis, "node enrollment", logger)
 	return stop, errc, nil
-}
-
-// 节点 Connect 长流不响应 GracefulStop GOAWAY，超时后须强制停止。
-var grpcStopGrace = 5 * time.Second
-
-func serveGRPC(gs *grpc.Server, lis net.Listener, name string, logger *slog.Logger) (func(), <-chan error) {
-	errc := make(chan error, 1)
-	var stopped atomic.Bool
-	go func() {
-		logger.Info(name+" listening", "addr", lis.Addr().String())
-		err := gs.Serve(lis)
-		if stopped.Load() {
-			return
-		}
-		if err == nil {
-			err = errors.New("server stopped unexpectedly")
-		}
-		errc <- err
-	}()
-	return func() {
-		stopped.Store(true)
-		done := make(chan struct{})
-		go func() { gs.GracefulStop(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(grpcStopGrace):
-			gs.Stop()
-			<-done
-		}
-	}, errc
 }
 
 // 初始密码仅写 0600 文件或 development 日志，production 严禁输出日志。

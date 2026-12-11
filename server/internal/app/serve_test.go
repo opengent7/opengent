@@ -11,6 +11,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 )
 
 var quietLogger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -20,7 +22,7 @@ func TestServeGRPCReportsUnexpectedExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop, errc := serveGRPC(grpc.NewServer(), lis, "test", quietLogger)
+	stop, errc := gatewayapp.ServeGRPC(grpc.NewServer(), lis, "test", quietLogger)
 	defer stop()
 	_ = lis.Close()
 	select {
@@ -38,7 +40,7 @@ func TestServeGRPCStopIsNotAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop, errc := serveGRPC(grpc.NewServer(), lis, "test", quietLogger)
+	stop, errc := gatewayapp.ServeGRPC(grpc.NewServer(), lis, "test", quietLogger)
 	time.Sleep(20 * time.Millisecond)
 	stop()
 	select {
@@ -49,9 +51,9 @@ func TestServeGRPCStopIsNotAnError(t *testing.T) {
 }
 
 func TestServeGRPCStopIsBoundedWithOpenStreams(t *testing.T) {
-	old := grpcStopGrace
-	grpcStopGrace = 50 * time.Millisecond
-	t.Cleanup(func() { grpcStopGrace = old })
+	old := gatewayapp.GRPCStopGrace
+	gatewayapp.GRPCStopGrace = 50 * time.Millisecond
+	t.Cleanup(func() { gatewayapp.GRPCStopGrace = old })
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -59,7 +61,7 @@ func TestServeGRPCStopIsBoundedWithOpenStreams(t *testing.T) {
 	}
 	gs := grpc.NewServer()
 	healthpb.RegisterHealthServer(gs, health.NewServer())
-	stop, _ := serveGRPC(gs, lis, "test", quietLogger)
+	stop, _ := gatewayapp.ServeGRPC(gs, lis, "test", quietLogger)
 	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +78,7 @@ func TestServeGRPCStopIsBoundedWithOpenStreams(t *testing.T) {
 	go func() { stop(); close(stopped) }()
 	select {
 	case <-stopped:
-	case <-time.After(grpcStopGrace + 5*time.Second):
+	case <-time.After(gatewayapp.GRPCStopGrace + 5*time.Second):
 		t.Fatal("stop blocked on an open stream")
 	}
 }

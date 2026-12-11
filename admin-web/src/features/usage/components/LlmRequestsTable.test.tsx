@@ -208,8 +208,10 @@ it("syncs member, model and status filters and the cursor to the URL", async () 
     expect.objectContaining({ llm_view: "requests", req_cursor: "c2" }),
   );
   fireEvent.change(screen.getByLabelText("模型筛选"), { target: { value: "gpt-5" } });
-  expect(onSearch).toHaveBeenLastCalledWith(
-    expect.objectContaining({ llm_model: "gpt-5", req_cursor: undefined, llm_user: "usr_1" }),
+  await waitFor(() =>
+    expect(onSearch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ llm_model: "gpt-5", req_cursor: undefined, llm_user: "usr_1" }),
+    ),
   );
   await user.click(screen.getByRole("combobox", { name: "状态筛选" }));
   await user.click(await screen.findByRole("option", { name: "已拒绝" }));

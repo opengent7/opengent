@@ -12,5 +12,5 @@ export const SYSTEM_SETTINGS_TABS = [
 ] as const;
 export type SystemSettingsTab = (typeof SYSTEM_SETTINGS_TABS)[number];
 
-export const RUNTIME_TABS = ["versions", "rollouts", "policy"] as const;
+export const RUNTIME_TABS = ["versions", "rollouts", "cli-overrides", "policy"] as const;
 export type RuntimeTab = (typeof RUNTIME_TABS)[number];

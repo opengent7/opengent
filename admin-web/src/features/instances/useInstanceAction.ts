@@ -87,7 +87,7 @@ async function callInstanceAction(
 }
 
 export function useInstanceAction(tenant: string) {
-  const { t } = useTranslation("instances");
+  const { t, i18n } = useTranslation("instances");
   const queryClient = useQueryClient();
   const router = useRouter();
   const refresh = () => invalidateInstanceViews(queryClient, tenant);
@@ -105,7 +105,7 @@ export function useInstanceAction(tenant: string) {
       toast.add({
         type: "error",
         title: errorMessage(err),
-        description: id ? `request_id: ${id}` : undefined,
+        description: id ? i18n.t("common:errors.requestId", { id }) : undefined,
       });
       throw err;
     } finally {
@@ -146,50 +146,54 @@ export function useInstanceAction(tenant: string) {
           }),
       },
     });
-    try {
-      await waitForOperation(api, op.id, { intervalMs: 1500 });
-      toast.update(progress, {
-        type: "success",
-        title: t(`actions.${action}.done`, { name: inst.name }),
-        timeout: 5000,
-      });
-    } catch (err) {
-      if (
-        action === "rebuild" &&
-        err instanceof OpenGentOperationError &&
-        err.code === SNAPSHOT_FALLBACK_NOT_CONFIRMED
-      ) {
+    // 202 受理后在后台轮询操作进度，不阻塞确认弹窗关闭；4xx/5xx 已在上方抛回弹窗。
+    void (async () => {
+      try {
+        await waitForOperation(api, op.id, { intervalMs: 1500 });
         toast.update(progress, {
-          type: "warning",
-          title: t("rebuildFallback.failed", { name: inst.name }),
-          description: t("rebuildFallback.description", { name: inst.name }),
-          timeout: 0,
-          actionProps: {
-            children: t("rebuildFallback.confirm"),
-            onClick: () =>
-              void run("rebuild", inst, { ...opts, confirmSnapshotFallback: true }).catch(
-                () => undefined,
-              ),
-          },
+          type: "success",
+          title: t(`actions.${action}.done`, { name: inst.name }),
+          timeout: 5000,
         });
-        return;
+      } catch (err) {
+        if (
+          action === "rebuild" &&
+          err instanceof OpenGentOperationError &&
+          err.code === SNAPSHOT_FALLBACK_NOT_CONFIRMED
+        ) {
+          toast.update(progress, {
+            type: "warning",
+            title: t("rebuildFallback.failed", { name: inst.name }),
+            description: t("rebuildFallback.description", { name: inst.name }),
+            timeout: 0,
+            actionProps: {
+              children: t("rebuildFallback.confirm"),
+              onClick: () =>
+                void run("rebuild", inst, { ...opts, confirmSnapshotFallback: true }).catch(
+                  () => undefined,
+                ),
+            },
+          });
+          return;
+        }
+        const detail = err instanceof OpenGentOperationError ? err.message : errorMessage(err);
+        toast.update(progress, {
+          type: "error",
+          title: t(`actions.${action}.failed`, { name: inst.name }),
+          description: detail,
+          timeout: 0,
+        });
+      } finally {
+        void refresh();
       }
-      const detail = err instanceof OpenGentOperationError ? err.message : errorMessage(err);
-      toast.update(progress, {
-        type: "error",
-        title: t(`actions.${action}.failed`, { name: inst.name }),
-        description: detail,
-        timeout: 0,
-      });
-    } finally {
-      void refresh();
-    }
+    })();
   };
 }
 
 export function useBulkInstanceAction(tenant: string) {
-  const { t } = useTranslation("instances");
+  const { t, i18n } = useTranslation("instances");
   const queryClient = useQueryClient();
+  const listSep = i18n.language.startsWith("zh") ? "；" : "; ";
 
   return async function runBulk(action: InstanceAction, targets: Target[]): Promise<void> {
     if (targets.length === 0) return;
@@ -220,7 +224,8 @@ export function useBulkInstanceAction(tenant: string) {
           const inst = targets[idx]!;
           const detail =
             r.reason instanceof OpenGentOperationError ? r.reason.message : errorMessage(r.reason);
-          failures.push(`${inst.name}: ${detail}`);
+          const colon = i18n.language.startsWith("zh") ? "：" : ": ";
+          failures.push(`${inst.name}${colon}${detail}`);
         }
       });
     } finally {
@@ -236,7 +241,7 @@ export function useBulkInstanceAction(tenant: string) {
       toast.update(progress, {
         type: "error",
         title: t("bulk.failed", { action: actionLabel, count: failures.length }),
-        description: failures.slice(0, 3).join("；"),
+        description: failures.slice(0, 3).join(listSep),
         timeout: 0,
       });
     } else {
@@ -247,7 +252,7 @@ export function useBulkInstanceAction(tenant: string) {
           succeeded,
           failed: failures.length,
         }),
-        description: failures.slice(0, 3).join("；"),
+        description: failures.slice(0, 3).join(listSep),
         timeout: 0,
       });
     }

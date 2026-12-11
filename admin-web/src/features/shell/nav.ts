@@ -1,5 +1,6 @@
 import {
   ActivityIcon,
+  BellRingIcon,
   BlocksIcon,
   BotIcon,
   BotMessageSquareIcon,
@@ -8,6 +9,7 @@ import {
   ChartNoAxesCombinedIcon,
   ContainerIcon,
   CpuIcon,
+  FileTextIcon,
   FolderKanbanIcon,
   GaugeIcon,
   HammerIcon,
@@ -15,17 +17,23 @@ import {
   KeyRoundIcon,
   LayersIcon,
   type LucideIcon,
+  MailPlusIcon,
+  MonitorDownIcon,
   NetworkIcon,
   PackageIcon,
+  PaletteIcon,
   PlugIcon,
+  RocketIcon,
   RouteIcon,
   ScrollTextIcon,
   ServerCogIcon,
   ServerIcon,
   SettingsIcon,
+  ShieldAlertIcon,
   ShieldCheckIcon,
   ShieldHalfIcon,
   SlidersHorizontalIcon,
+  TerminalIcon,
   TimerResetIcon,
   UserPlusIcon,
   UsersIcon,
@@ -88,6 +96,8 @@ export type CommandAlias<To extends string = TenantRoute | PlatformRoute> = {
   keywordsKey?: string;
   icon: LucideIcon;
   action?: Action;
+  /** 仅在租户开启模型网关时展示。 */
+  gatewayOnly?: boolean;
 };
 export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
   key: string;
@@ -279,6 +289,7 @@ export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
     keywordsKey: "modelGatewayHealth",
     icon: ActivityIcon,
     action: "model_gateway.manage",
+    gatewayOnly: true,
   },
   {
     key: "modelGatewayPii",
@@ -287,6 +298,7 @@ export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
     keywordsKey: "modelGatewayPii",
     icon: ShieldCheckIcon,
     action: "model_gateway.manage",
+    gatewayOnly: true,
   },
   {
     key: "modelGatewayPlugins",
@@ -295,6 +307,16 @@ export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
     keywordsKey: "modelGatewayPlugins",
     icon: BlocksIcon,
     action: "model_gateway.manage",
+    gatewayOnly: true,
+  },
+  {
+    key: "modelGatewayMagpiePlugins",
+    to: "/t/$tenantSlug/config/model-gateway",
+    search: { drawer: "magpie-plugins" },
+    keywordsKey: "modelGatewayMagpiePlugins",
+    icon: PlugIcon,
+    action: "model_gateway.manage",
+    gatewayOnly: true,
   },
   {
     key: "modelGatewaySettings",
@@ -303,6 +325,127 @@ export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
     keywordsKey: "modelGatewaySettings",
     icon: SlidersHorizontalIcon,
     action: "model_gateway.manage",
+    gatewayOnly: true,
+  },
+  {
+    key: "agentProviderRequests",
+    to: "/t/$tenantSlug/agents",
+    search: { tab: "requests" },
+    keywordsKey: "agentProviderRequests",
+    icon: BotIcon,
+    action: "agents.view",
+  },
+  {
+    key: "egressRequests",
+    to: "/t/$tenantSlug/config/egress",
+    search: { tab: "requests", status: "pending" },
+    keywordsKey: "egressRequests",
+    icon: NetworkIcon,
+    action: "config.view",
+  },
+  {
+    key: "egressBlocks",
+    to: "/t/$tenantSlug/config/egress",
+    search: { tab: "blocks" },
+    keywordsKey: "egressBlocks",
+    icon: ShieldAlertIcon,
+    action: "config.view",
+  },
+  {
+    key: "capabilitiesMcp",
+    to: "/t/$tenantSlug/capabilities",
+    search: { tab: "mcp" },
+    keywordsKey: "capabilitiesMcp",
+    icon: ServerCogIcon,
+    action: "capabilities.view",
+  },
+  {
+    key: "capabilitiesPlugins",
+    to: "/t/$tenantSlug/capabilities",
+    search: { tab: "plugins" },
+    keywordsKey: "capabilitiesPlugins",
+    icon: PlugIcon,
+    action: "capabilities.view",
+  },
+  {
+    key: "capabilitiesInstructions",
+    to: "/t/$tenantSlug/capabilities",
+    search: { tab: "instructions" },
+    keywordsKey: "capabilitiesInstructions",
+    icon: FileTextIcon,
+    action: "capabilities.view",
+  },
+  {
+    key: "capabilitiesSubagents",
+    to: "/t/$tenantSlug/capabilities",
+    search: { tab: "subagents" },
+    keywordsKey: "capabilitiesSubagents",
+    icon: BotMessageSquareIcon,
+    action: "capabilities.view",
+  },
+  {
+    key: "customImagesPending",
+    to: "/t/$tenantSlug/config/custom-images",
+    search: { approval: "pending" },
+    keywordsKey: "customImagesPending",
+    icon: ContainerIcon,
+    action: "custom_images.view",
+  },
+  {
+    key: "customImagesPolicy",
+    to: "/t/$tenantSlug/config/custom-images",
+    search: { tab: "policy" },
+    keywordsKey: "customImagesPolicy",
+    icon: SlidersHorizontalIcon,
+    action: "settings.view",
+  },
+  {
+    key: "userInvitations",
+    to: "/t/$tenantSlug/users",
+    search: { tab: "invitations" },
+    keywordsKey: "userInvitations",
+    icon: MailPlusIcon,
+    action: "users.view",
+  },
+  {
+    key: "llmUsage",
+    to: "/t/$tenantSlug/usage",
+    search: { view: "llm" },
+    keywordsKey: "llmUsage",
+    icon: ChartNoAxesCombinedIcon,
+    action: "usage.view",
+  },
+  {
+    key: "settingsBranding",
+    to: "/t/$tenantSlug/settings",
+    search: { tab: "branding" },
+    keywordsKey: "settingsBranding",
+    icon: PaletteIcon,
+    action: "settings.view",
+  },
+  {
+    key: "settingsSso",
+    to: "/t/$tenantSlug/settings",
+    search: { tab: "sso" },
+    keywordsKey: "settingsSso",
+    icon: KeyRoundIcon,
+    action: "settings.view",
+  },
+  {
+    key: "settingsSecurity",
+    to: "/t/$tenantSlug/settings",
+    search: { tab: "security" },
+    keywordsKey: "settingsSecurity",
+    icon: ShieldCheckIcon,
+    action: "settings.view",
+  },
+  {
+    key: "settingsIntegrations",
+    to: "/t/$tenantSlug/settings",
+    search: { tab: "integrations" },
+    keywordsKey: "settingsIntegrations",
+    icon: BellRingIcon,
+    action: "settings.view",
   },
 ];
 
@@ -314,13 +457,64 @@ export const PLATFORM_COMMAND_ALIASES: CommandAlias<PlatformRoute>[] = [
     keywordsKey: "platformModelGatewayPlugins",
     icon: BlocksIcon,
   },
+  {
+    key: "platformSettingsSecurity",
+    to: "/platform/settings",
+    search: { tab: "security" },
+    keywordsKey: "platformSettingsSecurity",
+    icon: ShieldCheckIcon,
+  },
+  {
+    key: "platformSettingsSandbox",
+    to: "/platform/settings",
+    search: { tab: "sandbox" },
+    keywordsKey: "platformSettingsSandbox",
+    icon: ServerCogIcon,
+  },
+  {
+    key: "platformSettingsDesktop",
+    to: "/platform/settings",
+    search: { tab: "desktop" },
+    keywordsKey: "platformSettingsDesktop",
+    icon: MonitorDownIcon,
+  },
+  {
+    key: "platformRuntimeRollouts",
+    to: "/platform/runtimes",
+    search: { tab: "rollouts" },
+    keywordsKey: "platformRuntimeRollouts",
+    icon: RocketIcon,
+  },
+  {
+    key: "platformRuntimePolicy",
+    to: "/platform/runtimes",
+    search: { tab: "policy" },
+    keywordsKey: "platformRuntimePolicy",
+    icon: SlidersHorizontalIcon,
+  },
+  {
+    key: "platformRuntimeCliOverrides",
+    to: "/platform/runtimes",
+    search: { tab: "cli-overrides" },
+    keywordsKey: "platformRuntimeCliOverrides",
+    icon: TerminalIcon,
+  },
+  {
+    key: "platformImageBuildQueue",
+    to: "/platform/image-build",
+    search: { tab: "queue" },
+    keywordsKey: "platformImageBuildQueue",
+    icon: HammerIcon,
+  },
 ];
 
 export function visibleCommandAliases<To extends string>(
   aliases: CommandAlias<To>[],
   allowed: (action: Action | undefined) => boolean,
+  options?: VisibleNavOptions,
 ): CommandAlias<To>[] {
-  return aliases.filter((a) => allowed(a.action));
+  const gatewayOn = options?.gatewayEnabled ?? true;
+  return aliases.filter((a) => allowed(a.action) && (!a.gatewayOnly || gatewayOn));
 }
 
 export function navLeaves<To extends string>(groups: NavGroup<To>[]): NavItem<To>[] {
@@ -447,6 +641,9 @@ export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
 export function tenantSection(pathname: string): TenantRoute {
   const m = /^\/t\/[^/]+(\/.*)?$/.exec(pathname);
   const rest = m?.[1] ?? "";
+  if (rest === "/operations" || rest.startsWith("/operations/")) {
+    return "/t/$tenantSlug/instances";
+  }
   const item = navLeaves(TENANT_NAV)
     .filter((i) => i.to !== "/t/$tenantSlug")
     .find((i) => {
@@ -464,5 +661,9 @@ export function isNavActive(
   const path = to.replace("$tenantSlug", params.tenantSlug ?? "");
   if (to === "/t/$tenantSlug" || to === "/platform")
     return pathname === path || pathname === `${path}/`;
+  if (to === "/t/$tenantSlug/instances") {
+    const opsPrefix = `/t/${params.tenantSlug ?? ""}/operations`;
+    if (pathname === opsPrefix || pathname.startsWith(`${opsPrefix}/`)) return true;
+  }
   return pathname === path || pathname.startsWith(`${path}/`);
 }

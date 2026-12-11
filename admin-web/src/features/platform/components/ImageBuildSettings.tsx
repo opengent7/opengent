@@ -86,7 +86,12 @@ function SettingsForm({ settings }: { settings: Settings }) {
                   className="tabular-nums"
                   aria-invalid={Boolean(errors[k])}
                   value={Number.isFinite(v[k]) ? v[k] : ""}
-                  onChange={(e) => setV({ ...v, [k]: Number.parseInt(e.target.value, 10) })}
+                  onChange={(e) =>
+                    setV({
+                      ...v,
+                      [k]: e.target.value.trim() === "" ? Number.NaN : Number(e.target.value),
+                    })
+                  }
                 />
                 {errors[k] ? (
                   <FieldError>{t(`platform:imageBuild.errors.${errors[k]}`)}</FieldError>

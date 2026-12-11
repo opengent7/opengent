@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/nodeapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/version"
@@ -34,7 +34,7 @@ func main() {
 	switch os.Args[1] {
 	case "register":
 		fs := flag.NewFlagSet("register", flag.ExitOnError)
-		r := app.NodeRegistration{}
+		r := nodeapp.NodeRegistration{}
 		fs.StringVar(&r.EnrollAddr, "enroll", "", "registration service host:port")
 		fs.StringVar(&r.HubAddr, "hub", "", "tunnel hub host:port")
 		fs.StringVar(&r.ServerName, "server-name", "", "TLS server name of the platform")
@@ -58,7 +58,7 @@ func main() {
 		}
 		rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		nodeID, err := app.RegisterNode(rctx, r, logger)
+		nodeID, err := nodeapp.RegisterNode(rctx, r, logger)
 		if err != nil {
 			logger.Error("registration failed", "error", err)
 			os.Exit(1)
@@ -85,7 +85,7 @@ func main() {
 		pkgReverify := fs.Bool("agent-package-reverify", cfg.AgentPackageReverify, "re-verify a cached agent package against the digest recorded at download before each reuse; download it again on mismatch")
 		insecure := fs.String("insecure-registries", cfg.InsecureRegistries, "ssh mode: comma-separated registries pulled over plain HTTP (loopback and private addresses always are)")
 		_ = fs.Parse(os.Args[2:])
-		opts := app.NodeOptions{
+		opts := nodeapp.NodeOptions{
 			StateDir: *stateDir, Egress: *egress, EgressImage: *egressImage, EgressDir: *egressDir, EgressVolume: *egressVolume,
 			HostFirewall: *hostFirewall,
 			Development:  cfg.Development,
@@ -108,7 +108,7 @@ func main() {
 			}
 			opts.SubnetPool = p
 		}
-		if err := app.RunNode(ctx, opts, logger); err != nil {
+		if err := nodeapp.RunNode(ctx, opts, logger); err != nil {
 			logger.Error("node agent exited", "error", err)
 			os.Exit(1)
 		}

@@ -1,9 +1,11 @@
-import { toNamespaces } from "./namespaces";
+import auth from "../locales/en-US/auth.json";
+import common from "../locales/en-US/common.json";
+import nav from "../locales/en-US/nav.json";
+import shell from "../locales/en-US/shell.json";
+import status from "../locales/en-US/status.json";
+import type { LocaleMessages } from "./namespaces";
 
-// 一种语言的全部命名空间合成一个分包，由 `~/i18n` 按需加载。`import.meta.glob` 的参数必须是字面量，所以每种语言一个文件。
-export default toNamespaces(
-  import.meta.glob<Record<string, unknown>>("../locales/en-US/*.json", {
-    eager: true,
-    import: "default",
-  }),
-);
+/** Core namespaces needed for first paint; feature namespaces lazy-load on demand via `~/i18n`. */
+const coreMessages: LocaleMessages = { auth, common, nav, shell, status };
+
+export default coreMessages;

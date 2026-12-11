@@ -65,6 +65,13 @@ func Protocols() []string { return []string{Feishu, DingTalk, WeCom} }
 
 // client 须为仅允许公网 HTTPS 的受限出站客户端。
 func New(protocol string, cfg Config, client *http.Client, ep Endpoints) (Provider, error) {
+	if client != nil && client.CheckRedirect == nil {
+		copied := *client
+		copied.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return errors.New("identity provider redirects are not allowed")
+		}
+		client = &copied
+	}
 	base := httpClient{client: client}
 	switch protocol {
 	case Feishu:

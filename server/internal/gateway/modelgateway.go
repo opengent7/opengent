@@ -417,7 +417,25 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			"the request must not contain duplicate or non-canonical JSON fields")
 		return
 	}
-	meta, err := meter.ReadRequestMeta(body)
+	// 单遍零分配扫描顶层 JSON 字段，供 ReadRequestMeta / measureContextSegments / ReadResponsesState 共享。
+	var topBacking [32]wire.TopLevelField
+	var topFields []wire.TopLevelField
+	topOK := false
+	if n, overflow, ok := wire.ScanTopLevelFields(body, topBacking[:]); ok {
+		if !overflow {
+			topFields = topBacking[:n]
+			topOK = true
+		} else if obj, ok := wire.ParseTopLevelObject(body); ok {
+			topFields = obj.Fields
+			topOK = true
+		}
+	}
+	var meta meter.RequestMeta
+	if !topOK {
+		err = meter.ErrInvalidRequest
+	} else {
+		meta, err = meter.ReadRequestMetaFromFields(body, topFields)
+	}
 	if proto == wire.Gemini {
 		pathModel, pathAction, ok := wire.ParseGeminiAction(path)
 		if err != nil || !ok || pathModel == "" {
@@ -436,10 +454,10 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	streamVal := meta.Stream
 	rec.gateway.Stream = &streamVal
 	rec.gateway.SessionHash = computeSessionHash(g.SessionHMACKey, caller.TenantID, mc.stickyScope(), r.Header, p.now())
-	rec.gateway.SystemBytes, rec.gateway.ToolsBytes, rec.gateway.MessagesBytes = measureContextSegments(proto, body)
+	rec.gateway.SystemBytes, rec.gateway.ToolsBytes, rec.gateway.MessagesBytes = measureContextSegmentsFromFields(proto, body, topFields)
 	var rs meter.ResponsesState
 	if proto == wire.Responses {
-		if rs, err = meter.ReadResponsesState(body); err != nil {
+		if rs, err = meter.ReadResponsesStateFromFields(body, topFields); err != nil {
 			fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
 				"the request must be a JSON object naming a model")
 			return

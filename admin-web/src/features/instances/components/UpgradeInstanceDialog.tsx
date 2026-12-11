@@ -53,7 +53,7 @@ export function UpgradeInstanceDialog({
           {query.isPending ? (
             <Skeleton className="h-16" />
           ) : query.isError ? (
-            <ErrorAlert error={query.error} />
+            <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
           ) : versions.length === 0 ? (
             <p>{t("instances:upgrade.empty")}</p>
           ) : (
@@ -89,7 +89,7 @@ export function UpgradeInstanceDialog({
         <ConfirmDialog
           open
           onOpenChange={(open) => {
-            if (!open) onClose();
+            if (!open) setConfirming(false);
           }}
           title={t("instances:actions.upgrade.label")}
           description={t(
@@ -99,7 +99,10 @@ export function UpgradeInstanceDialog({
             { name: instance.name, version: version.version },
           )}
           confirmLabel={t("common:actions.confirm")}
-          onConfirm={() => onConfirm(version.id)}
+          onConfirm={async () => {
+            await onConfirm(version.id);
+            onClose();
+          }}
         />
       ) : null}
     </>

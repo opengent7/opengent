@@ -243,7 +243,9 @@ describe("PlatformOverviewPage", () => {
 
     await user.click(screen.getByRole("button", { name: "30 天" }));
     expect(await screen.findByText("全平台近 30 天运行时长")).toBeVisible();
-    expect(getOverview).toHaveBeenCalledWith({ query: { days: 30, tz: "UTC" } });
+    expect(getOverview).toHaveBeenCalledWith(
+      expect.objectContaining({ query: { days: 30, tz: "UTC" } }),
+    );
 
     expect(listPlatformProjects).not.toHaveBeenCalled();
     expect(listPlatformUsers).not.toHaveBeenCalled();

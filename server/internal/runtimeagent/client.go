@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
@@ -32,8 +34,22 @@ var ErrStaleRunOp = errors.New("stale runtime run operation")
 
 // 经隧道访问实例控制 API：服务端自签名（身份由隧道路径保证），客户端以平台证书 mTLS 认证。
 type Client struct {
-	Dial func(ctx context.Context) (net.Conn, error)
-	Cert tls.Certificate
+	Dial                 func(ctx context.Context) (net.Conn, error)
+	Cert                 tls.Certificate
+	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
+	// ReuseConnections 仅应在调用方会复用同一 Client 并显式 defer Close() 的循环场景中开启。
+	ReuseConnections bool
+
+	once   sync.Once
+	tr     *http.Transport
+	client *http.Client
+}
+
+// Close 释放已建立的空闲隧道连接（配合 ReuseConnections 使用）。
+func (c *Client) Close() {
+	if c.tr != nil {
+		c.tr.CloseIdleConnections()
+	}
 }
 
 // 一次性配对凭据，不得写入日志。
@@ -55,24 +71,39 @@ func (e *StatusError) Error() string {
 }
 
 func (c *Client) http() *http.Client {
-	return &http.Client{Transport: &http.Transport{
-		DisableKeepAlives: true,
-		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			raw, err := c.Dial(ctx)
-			if err != nil {
-				return nil, err
-			}
-			tc := tls.Client(raw, &tls.Config{
-				MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{c.Cert},
-				InsecureSkipVerify: true, //nolint:gosec // D-020：服务端证书自签名，实例身份由隧道路径保证
-			})
-			if err := tc.HandshakeContext(ctx); err != nil {
-				_ = raw.Close()
-				return nil, err
-			}
-			return tc, nil
-		},
-	}}
+	c.once.Do(func() {
+		c.tr = &http.Transport{
+			DisableKeepAlives:     !c.ReuseConnections,
+			MaxIdleConns:          8,
+			MaxIdleConnsPerHost:   4,
+			IdleConnTimeout:       30 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				raw, err := c.Dial(ctx)
+				if err != nil {
+					return nil, err
+				}
+				tlsCfg := &tls.Config{
+					MinVersion:         tls.VersionTLS13,
+					InsecureSkipVerify: true, //nolint:gosec // D-020：服务端证书自签名，实例身份由隧道路径保证
+				}
+				if c.GetClientCertificate != nil {
+					tlsCfg.GetClientCertificate = c.GetClientCertificate
+				} else {
+					tlsCfg.Certificates = []tls.Certificate{c.Cert}
+				}
+				tc := tls.Client(raw, tlsCfg)
+				if err := tc.HandshakeContext(ctx); err != nil {
+					_ = raw.Close()
+					return nil, err
+				}
+				return tc, nil
+			},
+		}
+		c.client = &http.Client{Transport: c.tr}
+	})
+	return c.client
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any, want int) error {

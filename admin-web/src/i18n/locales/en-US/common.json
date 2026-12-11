@@ -5,11 +5,20 @@
   },
   "appearance": {
     "mode": "Mode",
+    "color": "Accent color",
     "language": "Language",
     "modes": {
       "light": "Light",
       "dark": "Dark",
       "system": "System"
+    },
+    "colors": {
+      "zinc": "Zinc (default)",
+      "slate": "Slate",
+      "blue": "Blue",
+      "violet": "Violet",
+      "green": "Green",
+      "orange": "Orange"
     }
   },
   "locales": {
@@ -87,10 +96,12 @@
       }
     },
     "unexpected": "Something went wrong",
-    "network": "Can't reach the server. Check your connection and try again."
+    "network": "Can't reach the server. Check your connection and try again.",
+    "permissionRedirect": "Your role doesn't have access to that page."
   },
   "actions": {
     "retry": "Retry",
+    "refresh": "Refresh",
     "backHome": "Back to home",
     "cancel": "Cancel",
     "close": "Close",
@@ -98,6 +109,9 @@
     "save": "Save",
     "copy": "Copy",
     "copied": "Copied",
+    "copyFailed": "Couldn't copy. Select and copy manually.",
+    "clear": "Clear",
+    "resetFilters": "Reset filters",
     "done": "Done",
     "create": "Create",
     "edit": "Edit",
@@ -117,6 +131,8 @@
     "prev": "Previous",
     "next": "Next",
     "loadFailed": "Couldn't load",
+    "noMatch": "No matching results",
+    "noMatchDescription": "Try adjusting your filters or clearing the search.",
     "actions": "Actions"
   },
   "confirm": {

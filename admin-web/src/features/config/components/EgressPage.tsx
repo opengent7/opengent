@@ -1,8 +1,15 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { InboxIcon, PlusIcon, SearchIcon, ShieldCheckIcon } from "lucide-react";
+import {
+  InboxIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  ShieldCheckIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -15,7 +22,12 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/u
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Label } from "~/components/ui/label";
 import {
   Sheet,
@@ -42,6 +54,7 @@ import { EgressRulesTable } from "~/features/config/components/EgressRulesTable"
 import { classifyTarget } from "~/features/config/egress";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 import { EGRESS_MAIN_TABS, type EgressMainTab, type EgressTab } from "~/features/config/search";
@@ -157,7 +170,7 @@ function Presets({ tenant }: PresetsProps) {
     success: (_, v) => (v.enabled ? t("egress.presetEnabled") : t("egress.presetDisabled")),
   });
   if (query.isPending) return <Skeleton className="h-16" />;
-  if (query.isError) return <ErrorAlert error={query.error} />;
+  if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
   return (
     <section
       aria-label={t("egress.tabs.presets")}
@@ -216,6 +229,26 @@ function Blocks({ tenant, search, set }: BlocksProps) {
   const { t } = useTranslation(["config", "common"]);
   const { localDateTimeToRFC3339 } = useTimeZoneFormats();
   const [allowBlock, setAllowBlock] = useState<{ target: string; ports?: string } | null>(null);
+  const instanceFilter = useSyncedDebouncedFilter(search.instance, (v) =>
+    set({ instance: v, cursor: undefined }),
+  );
+  const hostFilter = useSyncedDebouncedFilter(search.host, (v) =>
+    set({ host: v, cursor: undefined }),
+  );
+  const hasFilters = Boolean(
+    instanceFilter.text.trim() || hostFilter.text.trim() || search.since || search.until,
+  );
+  const resetFilters = () => {
+    instanceFilter.clear();
+    hostFilter.clear();
+    set({
+      instance: undefined,
+      host: undefined,
+      since: undefined,
+      until: undefined,
+      cursor: undefined,
+    });
+  };
   const blockFilter = {
     instance_id: search.instance,
     host: search.host || undefined,
@@ -254,7 +287,15 @@ function Blocks({ tenant, search, set }: BlocksProps) {
     {
       id: "instance",
       header: t("config:egress.fields.instance"),
-      cell: ({ row }) => <span className="font-mono">{row.original.instance_id}</span>,
+      cell: ({ row }) => (
+        <Link
+          to="/t/$tenantSlug/instances/$instanceId"
+          params={{ tenantSlug: tenant, instanceId: row.original.instance_id }}
+          className="font-mono text-primary underline-offset-4 hover:underline"
+        >
+          {row.original.instance_id}
+        </Link>
+      ),
     },
     {
       id: "count",
@@ -301,29 +342,54 @@ function Blocks({ tenant, search, set }: BlocksProps) {
         columns={columns}
         data={query.data?.items}
         isPending={query.isPending}
+        isRefreshing={query.isFetching && !query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(b) => b.id}
         pagination={pagination}
         toolbar={
-          <div className="flex flex-wrap gap-2">
-            <Input
-              className="w-56 font-mono"
-              placeholder={t("config:egress.searchInstance")}
-              aria-label={t("config:egress.searchInstance")}
-              value={search.instance ?? ""}
-              onChange={(e) => set({ instance: e.target.value || undefined, cursor: undefined })}
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-56">
+              <InputGroupInput
+                className="font-mono"
+                placeholder={t("config:egress.searchInstance")}
+                aria-label={t("config:egress.searchInstance")}
+                value={instanceFilter.text}
+                onChange={(e) => instanceFilter.onChange(e.target.value)}
+              />
+              {instanceFilter.text ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("common:actions.clear")}
+                    onClick={instanceFilter.clear}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
             <InputGroup className="w-56">
               <InputGroupInput
                 placeholder={t("config:egress.searchHost")}
                 aria-label={t("config:egress.searchHost")}
-                value={search.host ?? ""}
-                onChange={(e) => set({ host: e.target.value || undefined, cursor: undefined })}
+                value={hostFilter.text}
+                onChange={(e) => hostFilter.onChange(e.target.value)}
               />
               <InputGroupAddon>
                 <SearchIcon />
               </InputGroupAddon>
+              {hostFilter.text ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("common:actions.clear")}
+                    onClick={hostFilter.clear}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
             </InputGroup>
             <Input
               className="w-52"
@@ -339,13 +405,31 @@ function Blocks({ tenant, search, set }: BlocksProps) {
               value={search.until ?? ""}
               onChange={(e) => set({ until: e.target.value || undefined, cursor: undefined })}
             />
+            {hasFilters ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
           </div>
         }
-        empty={{
-          icon: ShieldCheckIcon,
-          title: t("config:egress.noBlocks"),
-          description: t("config:egress.noBlocksDescription"),
-        }}
+        empty={
+          hasFilters
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: ShieldCheckIcon,
+                title: t("config:egress.noBlocks"),
+                description: t("config:egress.noBlocksDescription"),
+              }
+        }
       />
       {allowBlock ? (
         <EgressRuleDialog

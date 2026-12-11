@@ -2,6 +2,7 @@
   "title": "API Token",
   "description": "在 CLI 和脚本中以本人权限调用 API。Token 无法进入实例或访问会话。",
   "create": "创建 API Token",
+  "rotate": "轮换",
   "revoked": "Token 已吊销",
   "neverUsed": "从未使用",
   "fields": {

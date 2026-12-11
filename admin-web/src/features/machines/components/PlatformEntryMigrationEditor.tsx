@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
@@ -65,6 +66,7 @@ export function PlatformEntryMigrationEditor({
       <FieldDescription>
         {t(`machines:sandbox.platformEntryMigrationHelp.${value}`)}
       </FieldDescription>
+      {save.error ? <ErrorAlert error={save.error} /> : null}
     </Field>
   );
 }

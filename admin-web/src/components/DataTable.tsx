@@ -71,6 +71,7 @@ type DataTableProps<T> = {
   columns: ColumnDef<T>[];
   data: T[] | undefined;
   isPending: boolean;
+  isRefreshing?: boolean;
   error: unknown;
   onRetry?: () => void;
   getRowId?: (row: T) => string;
@@ -84,6 +85,7 @@ export function DataTable<T>({
   columns,
   data,
   isPending,
+  isRefreshing = false,
   error,
   onRetry,
   getRowId,
@@ -243,7 +245,11 @@ export function DataTable<T>({
       ) : null}
       <div
         ref={frameRef}
-        className="overflow-hidden rounded-xl border bg-card in-surface:rounded-none in-surface:border-0 in-surface:bg-transparent"
+        aria-busy={isRefreshing && !isPending ? true : undefined}
+        className={cn(
+          "overflow-hidden rounded-xl border bg-card transition-opacity in-surface:rounded-none in-surface:border-0 in-surface:bg-transparent",
+          isRefreshing && !isPending && "opacity-60",
+        )}
       >
         {body}
       </div>

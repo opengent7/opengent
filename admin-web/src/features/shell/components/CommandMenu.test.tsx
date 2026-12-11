@@ -9,12 +9,15 @@ import { useShellStore } from "~/features/shell/store";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  pathname: "/t/acme",
   access: null as TenantAccess | null,
   platform: false,
 }));
 
-vi.mock("@tanstack/react-router", () => ({
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => mocks.navigate,
+  useLocation: () => ({ pathname: mocks.pathname }),
 }));
 
 vi.mock("~/features/shell/context", () => ({
@@ -71,9 +74,10 @@ beforeAll(() => {
 
 beforeEach(() => {
   mocks.navigate.mockReset();
+  mocks.pathname = "/t/acme";
   mocks.access = ADMIN;
   mocks.platform = false;
-  useShellStore.setState({ commandOpen: true });
+  useShellStore.setState({ commandOpen: true, lastConsolePath: null });
 });
 
 afterEach(() => {
@@ -179,5 +183,70 @@ describe("CommandMenu merged sub-view aliases", () => {
     await user.click(await screen.findByRole("option", { name: "API Token" }));
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: "/account/api-tokens" });
+  });
+
+  it("finds tenant sub-tabs and regular leaves via bilingual keywords like sso and egress", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+
+    const input = await screen.findByRole("combobox");
+    await user.type(input, "sso");
+    // 严格词项匹配：输入 sso 不得模糊命中无关页面（如概览/dashboard）。
+    expect(screen.queryByRole("option", { name: "概览" })).toBeNull();
+    await user.click(await screen.findByRole("option", { name: "企业单点登录（SSO）" }));
+    expect(mocks.navigate).toHaveBeenLastCalledWith({
+      to: "/t/$tenantSlug/settings",
+      params: { tenantSlug: "acme" },
+      search: { tab: "sso" },
+    });
+
+    useShellStore.setState({ commandOpen: true });
+    const input2 = await screen.findByRole("combobox");
+    await user.clear(input2);
+    await user.type(input2, "egress");
+    await user.click(await screen.findByRole("option", { name: "出站放行审批" }));
+    expect(mocks.navigate).toHaveBeenLastCalledWith({
+      to: "/t/$tenantSlug/config/egress",
+      params: { tenantSlug: "acme" },
+      search: { tab: "requests", status: "pending" },
+    });
+  });
+
+  it("hides customImagesPolicy from project admins who lack settings.view and preserves section on tenant switch", async () => {
+    const user = userEvent.setup();
+    mocks.access = {
+      tenant: TENANT_REF,
+      isSuperAdmin: false,
+      tenantRole: "member",
+      viaPlatform: false,
+      managedProjectIds: ["prj_1"],
+    };
+    mocks.pathname = "/t/acme/projects";
+    renderMenu();
+
+    await screen.findByRole("combobox");
+    expect(screen.queryByRole("option", { name: "镜像策略与默认镜像" })).toBeNull();
+
+    await user.click(await screen.findByRole("option", { name: "Acme" }));
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/t/$tenantSlug/projects",
+      params: { tenantSlug: "acme" },
+    });
+  });
+
+  it("shows Back to console in Pages group when opened from account pages", async () => {
+    const user = userEvent.setup();
+    mocks.access = null;
+    mocks.platform = false;
+    mocks.pathname = "/account/api-tokens";
+    useShellStore.setState({ commandOpen: true, lastConsolePath: "/t/acme/users?q=alice" });
+    renderMenu();
+
+    const backOption = await screen.findByRole("option", { name: "返回控制台" });
+    await user.click(backOption);
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/t/acme/users",
+      search: { q: "alice" },
+    });
   });
 });

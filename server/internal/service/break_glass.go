@@ -698,40 +698,63 @@ func enrichBreakGlassViews(ctx context.Context, q *sqlc.Queries, tenantID string
 	if len(views) == 0 {
 		return
 	}
-	instances := make(map[string]string, len(views))
-	projects := make(map[string]string, len(views))
-	users := make(map[string]sqlc.User, len(views))
+	instIDs := make([]string, 0, len(views))
+	projIDs := make([]string, 0, len(views))
+	userIDs := make([]string, 0, len(views))
+	seenInst := make(map[string]struct{}, len(views))
+	seenProj := make(map[string]struct{}, len(views))
+	seenUser := make(map[string]struct{}, len(views))
 	for i := range views {
 		v := &views[i]
-		if name, ok := instances[v.InstanceID]; ok {
-			v.InstanceName = name
-		} else {
-			if inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: v.InstanceID}); err == nil {
-				instances[v.InstanceID] = inst.Name
-				v.InstanceName = inst.Name
-			} else {
-				instances[v.InstanceID] = ""
+		if v.InstanceID != "" {
+			if _, ok := seenInst[v.InstanceID]; !ok {
+				seenInst[v.InstanceID] = struct{}{}
+				instIDs = append(instIDs, v.InstanceID)
 			}
 		}
-		if name, ok := projects[v.ProjectID]; ok {
-			v.ProjectName = name
-		} else {
-			if proj, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: v.ProjectID}); err == nil {
-				projects[v.ProjectID] = proj.Name
-				v.ProjectName = proj.Name
-			} else {
-				projects[v.ProjectID] = ""
+		if v.ProjectID != "" {
+			if _, ok := seenProj[v.ProjectID]; !ok {
+				seenProj[v.ProjectID] = struct{}{}
+				projIDs = append(projIDs, v.ProjectID)
 			}
 		}
+		if v.RequesterID != "" {
+			if _, ok := seenUser[v.RequesterID]; !ok {
+				seenUser[v.RequesterID] = struct{}{}
+				userIDs = append(userIDs, v.RequesterID)
+			}
+		}
+	}
+	instances := make(map[string]string, len(instIDs))
+	if len(instIDs) > 0 {
+		if rows, err := q.ListInstanceNamesByIDs(ctx, sqlc.ListInstanceNamesByIDsParams{TenantID: tenantID, Ids: instIDs}); err == nil {
+			for _, r := range rows {
+				instances[r.ID] = r.Name
+			}
+		}
+	}
+	projects := make(map[string]string, len(projIDs))
+	if len(projIDs) > 0 {
+		if rows, err := q.ListProjectNamesByIDs(ctx, sqlc.ListProjectNamesByIDsParams{TenantID: tenantID, Ids: projIDs}); err == nil {
+			for _, r := range rows {
+				projects[r.ID] = r.Name
+			}
+		}
+	}
+	users := make(map[string]sqlc.User, len(userIDs))
+	if len(userIDs) > 0 {
+		if rows, err := q.ListUsersByIDs(ctx, userIDs); err == nil {
+			for _, u := range rows {
+				users[u.ID] = u
+			}
+		}
+	}
+	for i := range views {
+		v := &views[i]
+		v.InstanceName = instances[v.InstanceID]
+		v.ProjectName = projects[v.ProjectID]
 		if u, ok := users[v.RequesterID]; ok {
 			v.RequesterName, v.RequesterEmail = u.Name, u.Email
-		} else {
-			if u, err := q.GetUser(ctx, v.RequesterID); err == nil {
-				users[v.RequesterID] = u
-				v.RequesterName, v.RequesterEmail = u.Name, u.Email
-			} else {
-				users[v.RequesterID] = sqlc.User{}
-			}
 		}
 	}
 }

@@ -1,12 +1,15 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
+import { useBlocker } from "@tanstack/react-router";
 import { PencilIcon } from "lucide-react";
 import { useState } from "react";
-import { FormProvider, useForm, useWatch } from "react-hook-form";
+import { FormProvider, useForm, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -34,7 +37,8 @@ export function SpecTab({ tenant, image, canManage }: SpecTabProps) {
   const revisions = useQuery(revisionsQuery(tenant, image.id));
   const [editing, setEditing] = useState(false);
   if (revisions.isPending) return <Skeleton className="h-64" />;
-  if (revisions.isError) return <ErrorAlert error={revisions.error} />;
+  if (revisions.isError)
+    return <ErrorAlert error={revisions.error} onRetry={() => void revisions.refetch()} />;
   const latest = revisions.data.items.reduce<(typeof revisions.data.items)[number] | undefined>(
     (best, r) => (!best || r.revision > best.revision ? r : best),
     undefined,
@@ -67,8 +71,17 @@ export function SpecTab({ tenant, image, canManage }: SpecTabProps) {
         <CardContent>{latest ? <SpecSummary spec={latest.spec} /> : null}</CardContent>
       </Card>
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
           <CardTitle>{t("preview.dockerfile")}</CardTitle>
+          {latest?.dockerfile ? (
+            <CopyButton
+              value={latest.dockerfile}
+              label={t("preview.dockerfile")}
+              showLabel
+              variant="outline"
+              size="xs"
+            />
+          ) : null}
         </CardHeader>
         <CardContent>
           <pre
@@ -78,9 +91,12 @@ export function SpecTab({ tenant, image, canManage }: SpecTabProps) {
             {latest?.dockerfile}
           </pre>
           {latest ? (
-            <p className="mt-2 font-mono text-xs break-all text-muted-foreground">
-              {latest.spec_hash}
-            </p>
+            <div className="mt-2 flex items-center gap-1.5">
+              <p className="font-mono text-xs break-all text-muted-foreground">
+                {latest.spec_hash}
+              </p>
+              <CopyButton value={latest.spec_hash} label="spec_hash" />
+            </div>
           ) : null}
         </CardContent>
       </Card>
@@ -98,9 +114,11 @@ type RevisionEditorProps = {
 function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const [error, setError] = useState<unknown>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const schema = z.object({ spec: specFormSchema() });
   type Values = z.infer<typeof schema>;
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { spec: initial } });
+  const { isDirty } = useFormState({ control: form.control });
   const specValues = useWatch({ control: form.control, name: "spec" }) as SpecFormValues;
   const save = useApiMutation({
     mutationFn: (v: Values) =>
@@ -114,8 +132,24 @@ function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps)
         ? t("customImages:revisionCreatedPending", { n: r.revision })
         : t("customImages:revisionCreated", { n: r.revision }),
     error: (err) => imageErrorMessage(err, "revision"),
-    onSuccess: onDone,
+    onSuccess: () => {
+      form.reset(form.getValues());
+      onDone();
+    },
   });
+  const blocker = useBlocker({
+    shouldBlockFn: () => isDirty && !save.isPending,
+    enableBeforeUnload: isDirty,
+    withResolver: true,
+  });
+  const requestCancel = () => {
+    if (save.isPending) return;
+    if (isDirty) {
+      setConfirmCancel(true);
+      return;
+    }
+    onDone();
+  };
   return (
     <FormProvider {...form}>
       <form
@@ -137,10 +171,10 @@ function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps)
             </CardContent>
           </Card>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={save.isPending} onClick={onDone}>
+            <Button type="button" variant="ghost" disabled={save.isPending} onClick={requestCancel}>
               {t("common:actions.cancel")}
             </Button>
-            <Button type="submit" disabled={save.isPending}>
+            <Button type="submit" disabled={!isDirty || save.isPending}>
               {save.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("customImages:saveRevision")}
             </Button>
@@ -150,6 +184,25 @@ function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps)
           <SpecPreview tenant={tenant} spec={toSpec(specValues)} />
         </div>
       </form>
+      <ConfirmDialog
+        open={confirmCancel || blocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirmCancel(false);
+            blocker.reset?.();
+          }
+        }}
+        title={t("common:unsavedChanges.title")}
+        description={t("common:unsavedChanges.description")}
+        confirmLabel={t("common:unsavedChanges.discard")}
+        destructive
+        onConfirm={async () => {
+          const wasBlocked = blocker.status === "blocked";
+          setConfirmCancel(false);
+          if (wasBlocked) blocker.proceed?.();
+          else onDone();
+        }}
+      />
     </FormProvider>
   );
 }

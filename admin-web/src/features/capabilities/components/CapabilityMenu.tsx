@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { type CapabilityKind, capKeys } from "~/features/capabilities/api";
+import { instanceKeys } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Status = "active" | "disabled" | "blocked";
@@ -31,7 +32,7 @@ type CapabilityMenuProps = {
 export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: CapabilityMenuProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const [confirm, setConfirm] = useState<"block" | "delete" | null>(null);
-  const invalidate = [capKeys.all(tenant)];
+  const invalidate = [capKeys.all(tenant), instanceKeys.all(tenant)];
   const setStatus = useApiMutation<Status, unknown>({
     mutationFn: (status: Status): Promise<unknown> => {
       if (kind === "skill")
@@ -92,25 +93,42 @@ export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: Capabi
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             {item.status === "active" ? (
-              <DropdownMenuItem onClick={() => setStatus.mutate("disabled")}>
+              <DropdownMenuItem
+                disabled={setStatus.isPending || remove.isPending}
+                onClick={() => setStatus.mutate("disabled")}
+              >
                 {t("capabilities:disable")}
               </DropdownMenuItem>
             ) : item.status === "disabled" ? (
-              <DropdownMenuItem onClick={() => setStatus.mutate("active")}>
+              <DropdownMenuItem
+                disabled={setStatus.isPending || remove.isPending}
+                onClick={() => setStatus.mutate("active")}
+              >
                 {t("capabilities:enable")}
               </DropdownMenuItem>
             ) : null}
             {canBlock && item.status !== "blocked" ? (
-              <DropdownMenuItem variant="destructive" onClick={() => setConfirm("block")}>
+              <DropdownMenuItem
+                variant="destructive"
+                disabled={setStatus.isPending || remove.isPending}
+                onClick={() => setConfirm("block")}
+              >
                 {t("capabilities:block")}
               </DropdownMenuItem>
             ) : null}
             {canBlock && item.status === "blocked" ? (
-              <DropdownMenuItem onClick={() => setStatus.mutate("active")}>
+              <DropdownMenuItem
+                disabled={setStatus.isPending || remove.isPending}
+                onClick={() => setStatus.mutate("active")}
+              >
                 {t("capabilities:unblock")}
               </DropdownMenuItem>
             ) : null}
-            <DropdownMenuItem variant="destructive" onClick={() => setConfirm("delete")}>
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={setStatus.isPending || remove.isPending}
+              onClick={() => setConfirm("delete")}
+            >
               {t("common:actions.delete")}
             </DropdownMenuItem>
           </DropdownMenuGroup>

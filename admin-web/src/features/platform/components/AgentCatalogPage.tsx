@@ -12,6 +12,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
@@ -63,6 +64,7 @@ import { ArtifactList } from "~/features/platform/components/ArtifactList";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { UploadArtifactDialog } from "~/features/platform/components/UploadArtifactDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Agent = components["schemas"]["AgentDefinition"];
@@ -90,7 +92,7 @@ export function AgentCatalogPage() {
       {agents.isPending ? (
         <Skeleton className="h-48" />
       ) : agents.isError ? (
-        <ErrorAlert error={agents.error} />
+        <ErrorAlert error={agents.error} onRetry={() => void agents.refetch()} />
       ) : (
         (agents.data.items as Agent[]).map((a) => (
           <AgentCard key={a.key} agent={a} defaultRuntime={defaultRuntime} />
@@ -107,6 +109,10 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
   const [adding, setAdding] = useState(false);
   const [blocking, setBlocking] = useState<Version | null>(null);
   const [uploading, setUploading] = useState<Version | null>(null);
+  const [confirming, setConfirming] = useState<{
+    version: Version;
+    op: "stable" | "beta" | "deprecate";
+  } | null>(null);
   const [showLegacy, setShowLegacy] = useState(false);
   const invalidate = [catalogKeys.versions(agent.key)];
   const fetchArtifacts = useApiMutation({
@@ -229,6 +235,7 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
                 <Button
                   variant="ghost"
                   size="icon-sm"
+                  disabled={op.isPending || fetchArtifacts.isPending}
                   aria-label={t("platform:actionsFor", { name: v.version })}
                 />
               }
@@ -238,22 +245,34 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuGroup>
                 {(CAN.verify as readonly string[]).includes(s) ? (
-                  <DropdownMenuItem onClick={() => op.mutate({ version: v, op: "verify" })}>
+                  <DropdownMenuItem
+                    disabled={op.isPending}
+                    onClick={() => op.mutate({ version: v, op: "verify" })}
+                  >
                     {t("platform:agents.verify")}
                   </DropdownMenuItem>
                 ) : null}
                 {(CAN.publish as readonly string[]).includes(s) ? (
                   <>
-                    <DropdownMenuItem onClick={() => op.mutate({ version: v, op: "stable" })}>
+                    <DropdownMenuItem
+                      disabled={op.isPending}
+                      onClick={() => setConfirming({ version: v, op: "stable" })}
+                    >
                       {t("platform:agents.publishStable")}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => op.mutate({ version: v, op: "beta" })}>
+                    <DropdownMenuItem
+                      disabled={op.isPending}
+                      onClick={() => setConfirming({ version: v, op: "beta" })}
+                    >
                       {t("platform:agents.publishBeta")}
                     </DropdownMenuItem>
                   </>
                 ) : null}
                 {(CAN.deprecate as readonly string[]).includes(s) ? (
-                  <DropdownMenuItem onClick={() => op.mutate({ version: v, op: "deprecate" })}>
+                  <DropdownMenuItem
+                    disabled={op.isPending}
+                    onClick={() => setConfirming({ version: v, op: "deprecate" })}
+                  >
                     {t("platform:agents.deprecate")}
                   </DropdownMenuItem>
                 ) : null}
@@ -398,6 +417,26 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
           </div>
         )}
       </CardContent>
+      {confirming ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setConfirming(null)}
+          title={t(`platform:agents.confirm.${confirming.op}Title`, {
+            name: agent.display_name,
+            version: confirming.version.version,
+          })}
+          description={t(`platform:agents.confirm.${confirming.op}Description`)}
+          confirmLabel={
+            confirming.op === "stable"
+              ? t("platform:agents.publishStable")
+              : confirming.op === "beta"
+                ? t("platform:agents.publishBeta")
+                : t("platform:agents.deprecate")
+          }
+          destructive={confirming.op === "deprecate"}
+          onConfirm={() => op.mutateAsync(confirming)}
+        />
+      ) : null}
       {adding ? <AddVersionDialog agent={agent} onClose={() => setAdding(false)} /> : null}
       {uploading ? (
         <UploadArtifactDialog
@@ -475,15 +514,31 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
         : t("platform:agents.added", { version }),
     onSuccess: onClose,
   });
+  const dirty =
+    version !== "" ||
+    runtime !== "" ||
+    npm !== "" ||
+    integrity !== "" ||
+    BINARY_PLATFORMS.some(
+      (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
+    );
+  const guard = useDirtyGuard({ dirty, blocked: add.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={acp ? "sm:max-w-xl" : "sm:max-w-md"}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
+      <DialogContent
+        className={
+          acp
+            ? "max-h-[85vh] overflow-y-auto sm:max-w-xl"
+            : "max-h-[85vh] overflow-y-auto sm:max-w-md"
+        }
+      >
         <DialogHeader>
           <DialogTitle>
             {t("platform:agents.addVersionTitle", { name: agent.display_name })}
           </DialogTitle>
         </DialogHeader>
         <FieldGroup>
+          {add.error ? <ErrorAlert error={add.error} /> : null}
           <Field data-invalid={version !== "" && !validVersion}>
             <FieldLabel htmlFor="agent-version">{t("agents:fields.version")}</FieldLabel>
             <Input
@@ -602,7 +657,7 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
           ) : null}
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={add.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button disabled={!valid || add.isPending} onClick={() => add.mutate()}>
@@ -611,6 +666,7 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

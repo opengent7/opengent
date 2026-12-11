@@ -6,30 +6,20 @@ const TENANT_MENU = [
   "概览",
   "项目",
   "Skill、MCP 与插件",
-  "Agent 版本",
+  "Agent 与接入策略",
   "模型",
-  "用户",
-  "服务账号",
+  "环境密钥",
   "实例",
   "机器",
-  "自定义镜像",
-  "实例规格",
-  "生命周期策略",
+  "镜像与模板",
   "网络出站策略",
-  "用量",
+  "成员与访问",
+  "用量与配额",
   "审计日志",
-  "配额",
   "租户设置",
 ];
 
-const TENANT_GROUPS = [
-  "工作台",
-  "智能体资源",
-  "组织与权限",
-  "运行与环境",
-  "记录与统计",
-  "系统设置",
-];
+const TENANT_GROUPS = ["工作台", "智能体资源", "运行与环境", "组织与治理"];
 
 async function menu(page: Page): Promise<string[]> {
   const sidebar = page.locator("[data-sidebar=sidebar]");
@@ -109,7 +99,12 @@ test.describe("menus by role", () => {
       url: /\/t\/acme\/projects$/,
       items: ["项目", "Web", "自定义镜像", "用量"],
     },
-    { persona: "auditor", start: "./", url: /\/t\/acme\/audit$/, items: ["用量", "审计日志"] },
+    {
+      persona: "auditor",
+      start: "./",
+      url: /\/t\/acme\/audit$/,
+      items: ["策略与防护", "用量", "审计日志"],
+    },
   ];
   for (const c of cases) {
     test(c.persona, async ({ page }) => {
@@ -135,6 +130,9 @@ test.describe("menus by role", () => {
     await expect(page.getByRole("cell", { name: "API", exact: true })).toHaveCount(0);
     await page.goto("./t/acme/users");
     await expect(page).toHaveURL(/\/t\/acme\/projects$/);
+    await expect(
+      page.getByText("当前角色无权访问该页面，已为你跳转到可访问的页面。"),
+    ).toBeVisible();
   });
 
   test("project members get the no-access page", async ({ page }) => {
@@ -153,19 +151,18 @@ test.describe("menus by role", () => {
       .poll(() => menu(page))
       .toEqual([
         "平台概览",
-        "租户管理",
-        "全部项目",
-        "全部用户",
-        "注册申请",
-        "套餐定义",
-        "资源池",
+        "租户与审批",
+        "全平台目录",
+        "套餐与资源池",
         "Agent 目录",
         "Runtime 版本",
         "镜像构建",
-        "模型网关插件",
         "跨租户审计",
         "系统设置",
       ]);
+
+    await page.getByRole("link", { name: "Runtime 版本" }).click();
+    await expect(page).toHaveURL(/\/platform\/runtimes$/);
 
     await page.getByRole("button", { name: "切换租户" }).click();
     await page.getByRole("option", { name: "Globex" }).click();
@@ -174,13 +171,15 @@ test.describe("menus by role", () => {
     await expect.poll(() => menu(page)).toEqual(TENANT_MENU);
     expect(state.enterViewCalls).toEqual(["tnt_globex"]);
 
-    await page.getByRole("link", { name: "配额" }).click();
+    await page.getByRole("link", { name: "用量与配额" }).click();
+    await page.getByRole("link", { name: "套餐与配额" }).click();
+    await expect(page).toHaveURL(/\/t\/globex\/config\/quotas$/);
     await page.reload();
     await expect(page.getByText("正在以超级管理员身份管理租户 Globex")).toBeVisible();
     expect(state.enterViewCalls).toEqual(["tnt_globex"]);
 
     await page.getByRole("link", { name: "返回平台管理" }).click();
-    await expect(page).toHaveURL(/\/platform$/);
+    await expect(page).toHaveURL(/\/platform\/runtimes$/);
   });
 });
 
@@ -193,7 +192,9 @@ test.describe("shell", () => {
     await expect(page).toHaveURL(/\/t\/globex\/config\/quotas$/);
   });
 
-  test("the command palette navigates with the keyboard", async ({ page }) => {
+  test("the command palette navigates with the keyboard and bilingual sub-tab keywords", async ({
+    page,
+  }) => {
     await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme");
     await expect(page.getByRole("heading", { name: "概览" })).toBeVisible();
@@ -201,7 +202,12 @@ test.describe("shell", () => {
     await page.getByPlaceholder("输入页面、租户或命令…").fill("配额");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/t\/acme\/config\/quotas$/);
-    await expect(page.getByRole("heading", { name: "配额" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "套餐与配额" })).toBeVisible();
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByPlaceholder("输入页面、租户或命令…").fill("sso");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/t\/acme\/settings\?tab=sso$/);
   });
 
   test("notifications show the unread count and can be marked as read", async ({ page }) => {
@@ -224,15 +230,36 @@ test.describe("shell", () => {
   test("theme changes are saved to the account", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme");
-    await page.getByRole("button", { name: "用户菜单" }).click();
-    await page.getByRole("menuitem", { name: "外观设置" }).click();
-    await page.getByRole("button", { name: "深色" }).click();
+    await page.getByRole("button", { name: "明暗模式" }).click();
+    await page.getByRole("menuitemradio", { name: "深色" }).click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await expect
       .poll(() => state.preferenceUpdates)
       .toContainEqual({
         preferences: { theme: "dark", color_theme: "zinc" },
       });
+
+    await page.getByRole("button", { name: "明暗模式" }).click();
+    await page.getByRole("menuitemradio", { name: "晴蓝" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "blue");
+    await expect
+      .poll(() => state.preferenceUpdates)
+      .toContainEqual({
+        preferences: { theme: "dark", color_theme: "blue" },
+      });
+  });
+
+  test("profile display name can be updated from the user menu", async ({ page }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme");
+    await page.getByRole("button", { name: "用户菜单" }).click();
+    await page.getByRole("menuitem", { name: "个人资料" }).click();
+    const dialog = page.getByRole("dialog", { name: "个人资料", exact: true });
+    await dialog.getByLabel("显示名称").fill("Alice Lin");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText("个人资料已更新")).toBeVisible();
+    await expect.poll(() => state.userName).toBe("Alice Lin");
   });
 
   test("personal time zone is saved to the account", async ({ page }) => {
@@ -263,5 +290,70 @@ test.describe("shell", () => {
     await expect(page).toHaveURL(/\/login$/);
     await page.goto("./t/acme");
     await expect(page).toHaveURL(/\/login\?redirect=/);
+  });
+
+  test("mobile sidebar drawer closes automatically after tapping a nav item", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme");
+    await page.getByRole("button", { name: /侧边栏|Sidebar/ }).click();
+    const drawer = page.getByRole("dialog");
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole("link", { name: "项目" }).click();
+    await expect(page).toHaveURL(/\/t\/acme\/projects$/);
+    await expect(drawer).toHaveCount(0);
+  });
+
+  test("unknown tenant path renders 404 inside AppShell and links back to the same tenant", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/does-not-exist");
+    await expect(page.getByText("404")).toBeVisible();
+    await expect(page.getByRole("link", { name: "概览" }).first()).toBeVisible();
+    await page.getByRole("link", { name: "返回首页" }).click();
+    await expect(page).toHaveURL(/\/t\/acme$/);
+  });
+
+  test("detail page BackLink preserves list filters", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/instances?state=running");
+    await expect(page.getByRole("link", { name: "bob-dev" })).toBeVisible();
+    await page.getByRole("link", { name: "bob-dev" }).click();
+    await expect(page).toHaveURL(/\/t\/acme\/instances\/ins_bob-dev$/);
+    await page.locator("main").getByRole("link", { name: "实例" }).click();
+    await expect(page).toHaveURL(/\/t\/acme\/instances\?state=/);
+  });
+
+  test("account sessions page lists active devices and revokes another session", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme");
+    await page.getByRole("button", { name: "用户菜单" }).click();
+    await page.getByRole("menuitem", { name: "登录设备" }).click();
+    await expect(page).toHaveURL(/\/account\/sessions$/);
+    await expect(page.getByRole("heading", { name: "登录设备" })).toBeVisible();
+    await expect(page.getByText("198.51.100.10")).toBeVisible();
+    await expect(page.getByText("203.0.113.42")).toBeVisible();
+
+    await page.getByRole("button", { name: "注销设备", exact: true }).click();
+    const dialog = page.getByRole("alertdialog");
+    await dialog.getByRole("button", { name: "注销设备" }).click();
+    await expect(page.getByText("203.0.113.42")).toHaveCount(0);
+    await expect(page.getByText("198.51.100.10")).toBeVisible();
+  });
+
+  test("collapsed sidebar state persists across page reloads via cookie", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme");
+    const wrapper = page.locator("[data-slot=sidebar]");
+    await expect(wrapper).toHaveAttribute("data-state", "expanded");
+
+    await page.locator("[data-sidebar=trigger]").click();
+    await expect(wrapper).toHaveAttribute("data-state", "collapsed");
+
+    await page.reload();
+    await expect(page.locator("[data-slot=sidebar]")).toHaveAttribute("data-state", "collapsed");
   });
 });

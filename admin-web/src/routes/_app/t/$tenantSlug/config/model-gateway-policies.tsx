@@ -13,8 +13,8 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-gateway-p
     tab: z.enum(POLICIES_TABS).catch("rules").default("rules"),
     cursor: z.string().optional(),
   }),
-  beforeLoad: ({ context, search }) => {
-    requirePolicyRead({ context });
+  beforeLoad: ({ context, search, preload }) => {
+    requirePolicyRead({ context, preload });
     if (search.tab === "pii" && !can(context.access, "model_gateway.manage")) {
       throw redirect({
         to: "/t/$tenantSlug/config/model-gateway-policies",

@@ -20,17 +20,20 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
 COPY sdk/typescript/ sdk/typescript/
 COPY admin-web/ admin-web/
-# 不随生产镜像分发 source map。
-RUN pnpm -C admin-web build && find admin-web/dist -name "*.map" -delete
+COPY scripts/precompress-static.mjs scripts/precompress-static.mjs
+# 不随生产镜像分发 source map，并为静态资产预生成 .br/.gz 副本。
+RUN pnpm -C admin-web build && find admin-web/dist -name "*.map" -delete && node scripts/precompress-static.mjs admin-web/dist
 
 # 用户 Web 取自 t3code 制品镜像；默认空制品（Gateway 首页跳 /admin/）。
 FROM scratch AS no-t3-artifact
 COPY deploy/docker/.keep /t3-archive/.keep
 FROM ${T3_ARTIFACT} AS t3-artifact
-FROM --platform=$BUILDPLATFORM busybox:1.37 AS user-web
-COPY --from=t3-artifact /t3-archive/ /tmp/t3-archive/
-RUN mkdir -p /opt/opengent/web \
- && for f in /tmp/t3-archive/t3-web-opengent-*.tar.gz; do if [ -f "$f" ]; then tar -xzf "$f" -C /opt/opengent/web; fi; done
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS user-web
+RUN --mount=type=bind,from=t3-artifact,source=/t3-archive,target=/tmp/t3-archive,ro \
+    --mount=type=bind,source=scripts/precompress-static.mjs,target=/tmp/precompress-static.mjs,ro \
+    mkdir -p /opt/opengent/web \
+ && for f in /tmp/t3-archive/t3-web-opengent-*.tar.gz; do if [ -f "$f" ]; then tar -xzf "$f" -C /opt/opengent/web; fi; done \
+ && node /tmp/precompress-static.mjs /opt/opengent/web
 
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS go-src
 ARG GOPROXY=https://proxy.golang.org,direct
@@ -114,6 +117,28 @@ COPY --from=node-install /out/install/ /opt/opengent/install/
 COPY --from=operator-chart /out/opengent-operator.tgz /opt/opengent/install/opengent-operator.tgz
 COPY --chmod=0644 deploy/scripts/install-node.sh /opt/opengent/install/install-node.sh
 COPY --chmod=0644 deploy/scripts/uninstall-node.sh /opt/opengent/install/uninstall-node.sh
+ENTRYPOINT ["/usr/local/bin/opengent-gateway"]
+
+# 可选 D-129 Magpie Provider Plugins 运行镜像：在默认 distroless 之外补充 Node.js/npm 与 bubblewrap OS 沙箱，
+# 仅在开启 platform allow_provider_plugins 时使用（默认仍以非 root UID 65532 运行）。
+FROM debian:bookworm-slim AS gateway-plugins
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates bubblewrap nodejs npm \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /var/lib/opengent/magpie-plugins /srv/opengent/downloads \
+ && chown -R 65532:65532 /var/lib/opengent /srv/opengent/downloads
+COPY --from=build /out/gateway /usr/local/bin/opengent-gateway
+COPY --from=web /src/admin-web/dist /opt/opengent/admin
+ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
+COPY --from=user-web /opt/opengent/web /opt/opengent/web
+ENV OPENGENT_HTTP__WEB_ROOT=/opt/opengent/web
+COPY --from=node-install /out/install/ /opt/opengent/install/
+COPY --from=operator-chart /out/opengent-operator.tgz /opt/opengent/install/opengent-operator.tgz
+COPY --chmod=0644 deploy/scripts/install-node.sh /opt/opengent/install/install-node.sh
+COPY --chmod=0644 deploy/scripts/uninstall-node.sh /opt/opengent/install/uninstall-node.sh
+ENV OPENGENT_MODEL_GATEWAY__PLUGIN_STORAGE_DIR=/var/lib/opengent/magpie-plugins \
+    OPENGENT_MODEL_GATEWAY__PLUGIN_SANDBOX_MODE=bwrap
+USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/opengent-gateway"]
 
 # Node Agent 需访问宿主机 Docker 套接字与维护 nftables，以 root 运行。

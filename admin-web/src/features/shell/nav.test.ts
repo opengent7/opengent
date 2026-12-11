@@ -139,14 +139,40 @@ describe("merged navigation entries", () => {
     expect(platformKeys).not.toContain("tenantManagement");
 
     // Merged sub-views remain searchable via command aliases with permission guards.
-    expect(visibleCommandAliases(TENANT_COMMAND_ALIASES, () => true).map((a) => a.key)).toEqual([
-      "modelGatewayHealth",
-      "modelGatewayPii",
-      "modelGatewayPlugins",
-      "modelGatewaySettings",
-    ]);
+    expect(visibleCommandAliases(TENANT_COMMAND_ALIASES, () => true).map((a) => a.key)).toEqual(
+      expect.arrayContaining([
+        "modelGatewayHealth",
+        "modelGatewayPii",
+        "modelGatewayPlugins",
+        "modelGatewayMagpiePlugins",
+        "modelGatewaySettings",
+        "agentProviderRequests",
+        "egressRequests",
+        "egressBlocks",
+        "capabilitiesMcp",
+        "settingsSso",
+        "settingsIntegrations",
+        "userInvitations",
+        "llmUsage",
+      ]),
+    );
+    expect(
+      visibleCommandAliases(TENANT_COMMAND_ALIASES, () => true, { gatewayEnabled: false }).map(
+        (a) => a.key,
+      ),
+    ).not.toContain("modelGatewayHealth");
     expect(visibleCommandAliases(TENANT_COMMAND_ALIASES, auditorOnly)).toEqual([]);
-    expect(PLATFORM_COMMAND_ALIASES.map((a) => a.key)).toEqual(["platformModelGatewayPlugins"]);
+    expect(PLATFORM_COMMAND_ALIASES.map((a) => a.key)).toEqual(
+      expect.arrayContaining([
+        "platformModelGatewayPlugins",
+        "platformSettingsSecurity",
+        "platformSettingsSandbox",
+        "platformSettingsDesktop",
+        "platformRuntimeRollouts",
+        "platformRuntimePolicy",
+        "platformImageBuildQueue",
+      ]),
+    );
   });
 
   it("highlights the merged entry on any child page, including details", () => {
@@ -154,6 +180,10 @@ describe("merged navigation entries", () => {
     expect(isNavItemActive(machines, { tenantSlug: "acme" }, "/t/acme/nodes")).toBe(true);
     expect(isNavItemActive(machines, { tenantSlug: "acme" }, "/t/acme/targets/tgt_1")).toBe(true);
     expect(isNavItemActive(machines, { tenantSlug: "acme" }, "/t/acme/instances")).toBe(false);
+    expect(
+      isNavActive("/t/$tenantSlug/instances", { tenantSlug: "acme" }, "/t/acme/operations/op_1"),
+    ).toBe(true);
+    expect(tenantSection("/t/acme/operations/op_1")).toBe("/t/$tenantSlug/instances");
 
     const models = TENANT_NAV.flatMap((g) => g.items).find((i) => i.key === "models")!;
     expect(

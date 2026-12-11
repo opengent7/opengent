@@ -174,14 +174,14 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("GET /v1/snapshot", a.platformOnly(a.jobStatus("snapshot")))
 	mux.HandleFunc("POST /v1/restore", a.platformOnly(a.startRestore))
 	mux.HandleFunc("GET /v1/restore", a.platformOnly(a.jobStatus("restore")))
-	a.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	a.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	errc := make(chan error, 3)
 	go func() { errc <- a.http.Serve(a.ctl) }()
 	go func() { errc <- a.forward(ctx) }()
 	var model *http.Server
 	if a.mdl != nil {
 		// 流式响应可能持续很久，不设写超时。
-		model = &http.Server{Handler: &modelProxy{a: a}, ReadHeaderTimeout: 30 * time.Second}
+		model = &http.Server{Handler: &modelProxy{a: a}, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 		go func() { errc <- model.Serve(a.mdl) }()
 	}
 	a.cfg.Logger.Info("runtime agent listening", "forward", a.fwd.Addr().String(), "control", a.ctl.Addr().String())
@@ -201,15 +201,40 @@ func (a *Agent) Serve(ctx context.Context) error {
 	return a.http.Shutdown(sctx)
 }
 
+var runtimePipeBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32*1024)
+		return &b
+	},
+}
+
 func (a *Agent) forward(ctx context.Context) error {
+	var tempDelay time.Duration
 	for {
 		c, err := a.fwd.Accept()
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			return err
+			// 瞬时 Accept 错误（如 EMFILE/ECONNABORTED）退避重试，避免整进程退出。
+			if tempDelay == 0 {
+				tempDelay = 5 * time.Millisecond
+			} else {
+				tempDelay = min(tempDelay*2, time.Second)
+			}
+			if a.cfg.Logger != nil {
+				a.cfg.Logger.Warn("forward listener accept error, retrying", "error", err, "delay", tempDelay)
+			}
+			timer := time.NewTimer(tempDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
+			continue
 		}
+		tempDelay = 0
 		go a.pipe(ctx, c)
 	}
 }
@@ -245,11 +270,25 @@ func (a *Agent) pipe(ctx context.Context, c net.Conn) {
 	}
 	defer func() { _ = up.Close() }()
 	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
+	cp := func(dst, src net.Conn) {
+		bufp := runtimePipeBufPool.Get().(*[]byte)
+		defer runtimePipeBufPool.Put(bufp)
+		_, _ = io.CopyBuffer(dst, src, *bufp)
+		done <- struct{}{}
+	}
+	go cp(up, c)
+	go cp(c, up)
+	var finished int
 	select {
 	case <-done:
+		finished = 1
 	case <-ctx.Done():
+	}
+	_ = c.Close()
+	_ = up.Close()
+	for finished < 2 {
+		<-done
+		finished++
 	}
 }
 
@@ -734,6 +773,8 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 var readinessProbeTimeout = 2 * time.Second
 
 // T3 先监听再初始化（实测约 10s），须发出 HTTP 请求收到非 503 才算就绪，否则 :connect 超时。
+// 探测非静态路由 /.well-known/t3/desktop-readiness：启动前由 rejectRequestsUntilServing 返 503，
+// 就绪后即使用于平台模式的 Runtime 镜像已裁剪 /opt/t3/client 仍稳定返回 404（非 503）。
 func (a *Agent) runtimeAnswers() bool {
 	c, err := net.DialTimeout("tcp", a.cfg.RuntimeAddr, time.Second)
 	if err != nil {
@@ -741,7 +782,7 @@ func (a *Agent) runtimeAnswers() bool {
 	}
 	defer func() { _ = c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(readinessProbeTimeout))
-	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(c, "GET /.well-known/t3/desktop-readiness HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
 		return false
 	}
 	// T3 returns 503 until handlers attach (rejectRequestsUntilServing); not ready yet.

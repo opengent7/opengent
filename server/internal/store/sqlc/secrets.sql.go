@@ -261,6 +261,54 @@ func (q *Queries) ListInstanceSecretBindings(ctx context.Context, arg ListInstan
 	return items, nil
 }
 
+const listSecretsByIDs = `-- name: ListSecretsByIDs :many
+SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version FROM secrets WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type ListSecretsByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) ListSecretsByIDs(ctx context.Context, arg ListSecretsByIDsParams) ([]Secret, error) {
+	rows, err := q.db.Query(ctx, listSecretsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Secret{}
+	for rows.Next() {
+		var i Secret
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Scope,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Type,
+			&i.EnvName,
+			&i.FileName,
+			&i.Description,
+			&i.ValueEnc,
+			&i.Last4,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Purpose,
+			&i.ValueVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenantSecrets = `-- name: ListTenantSecrets :many
 SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version FROM secrets
 WHERE tenant_id = $1 AND purpose = 'general' AND (scope <> 'user' OR owner_id = $2)

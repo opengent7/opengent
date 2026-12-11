@@ -1,10 +1,14 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { ChevronLeftIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { errorMessage } from "~/api/errors";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -12,6 +16,7 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toast } from "~/components/ui/toast";
+import { useCan } from "~/features/access/useCan";
 import { invalidateInstanceViews } from "~/features/instances/useInstanceAction";
 import { operationKeys, operationQuery } from "~/features/operations/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -23,20 +28,44 @@ type OperationDetailPageProps = { tenant: string; operationId: string };
 export function OperationDetailPage({ tenant, operationId }: OperationDetailPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation("instances");
+  const canInstances = useCan("instances.view");
   const query = useQuery(operationQuery(tenant, operationId));
   const operation = query.data;
+  const instanceLabel = operation?.instance_name || operation?.instance_id || "";
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("operation.title")} />
+      <div className="flex flex-col gap-2">
+        {operation ? (
+          <Link
+            to="/t/$tenantSlug/instances/$instanceId"
+            params={{ tenantSlug: tenant, instanceId: operation.instance_id }}
+            className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ChevronLeftIcon className="size-3.5" />
+            {t("operation.backToInstance")}
+          </Link>
+        ) : canInstances ? (
+          <Link
+            to="/t/$tenantSlug/instances"
+            params={{ tenantSlug: tenant }}
+            className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ChevronLeftIcon className="size-3.5" />
+            {t("operation.backToInstances")}
+          </Link>
+        ) : null}
+        <PageHeader title={t("operation.title")} />
+      </div>
       {query.isPending ? (
         <Skeleton className="h-64" />
       ) : query.isError ? (
-        <ErrorAlert error={query.error} />
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       ) : operation ? (
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+            <CardTitle className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-base">{operation.id}</span>
+              <CopyButton value={operation.id} label={operation.id} />
               <StatusBadge kind="operation" status={operation.status} />
               <CancelWaitingButton tenant={tenant} operation={operation} />
             </CardTitle>
@@ -45,13 +74,20 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
             <dl className="grid gap-4 text-sm sm:grid-cols-2">
               <Field label={t("operation.type")}>{t(`operation.types.${operation.type}`)}</Field>
               <Field label={t("operation.instance")}>
-                <Link
-                  to="/t/$tenantSlug/instances/$instanceId"
-                  params={{ tenantSlug: tenant, instanceId: operation.instance_id }}
-                  className="font-mono text-primary hover:underline"
-                >
-                  {operation.instance_id}
-                </Link>
+                <span className="inline-flex items-center gap-1.5">
+                  <Link
+                    to="/t/$tenantSlug/instances/$instanceId"
+                    params={{ tenantSlug: tenant, instanceId: operation.instance_id }}
+                    className="font-medium text-primary hover:underline"
+                  >
+                    {instanceLabel}
+                  </Link>
+                  {operation.instance_name && operation.instance_name !== operation.instance_id ? (
+                    <span className="font-mono text-xs text-muted-foreground">
+                      ({operation.instance_id})
+                    </span>
+                  ) : null}
+                </span>
               </Field>
               <Field label={t("operation.created")}>{formatDateTime(operation.created_at)}</Field>
               <Field label={t("operation.started")}>
@@ -95,6 +131,7 @@ type CancelWaitingButtonProps = { tenant: string; operation: Operation };
 function CancelWaitingButton({ tenant, operation }: CancelWaitingButtonProps) {
   const { t } = useTranslation("instances");
   const queryClient = useQueryClient();
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const cancel = useMutation({
     mutationFn: () => api.instances.cancelOperation({ path: { operation: operation.id } }),
     onSuccess: (op) => {
@@ -115,15 +152,26 @@ function CancelWaitingButton({ tenant, operation }: CancelWaitingButtonProps) {
     return null;
   }
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="ml-auto"
-      disabled={cancel.isPending}
-      onClick={() => cancel.mutate()}
-    >
-      {t("operation.cancel.action")}
-    </Button>
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        className="ml-auto"
+        disabled={cancel.isPending}
+        onClick={() => setConfirmOpen(true)}
+      >
+        {t("operation.cancel.action")}
+      </Button>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={t("operation.cancel.confirmTitle")}
+        description={t("operation.cancel.confirmDescription")}
+        confirmLabel={t("operation.cancel.action")}
+        destructive
+        onConfirm={() => cancel.mutateAsync()}
+      />
+    </>
   );
 }
 

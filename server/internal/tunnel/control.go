@@ -162,10 +162,20 @@ type ControlClient struct {
 }
 
 func NewControlClient(address, serverName string, cert tls.Certificate, ca *pki.CA) (*ControlClient, error) {
-	tlsCfg := &tls.Config{
+	return newControlClientWithTLS(address, &tls.Config{
 		MinVersion: tls.VersionTLS13, ServerName: serverName, RootCAs: ca.Pool(),
 		Certificates: []tls.Certificate{cert},
-	}
+	})
+}
+
+func NewDynamicControlClient(address, serverName string, cert *pki.DynamicCertificate, ca *pki.CA) (*ControlClient, error) {
+	return newControlClientWithTLS(address, &tls.Config{
+		MinVersion: tls.VersionTLS13, ServerName: serverName, RootCAs: ca.Pool(),
+		GetClientCertificate: cert.GetClientCertificate,
+	})
+}
+
+func newControlClientWithTLS(address string, tlsCfg *tls.Config) (*ControlClient, error) {
 	conn, err := grpc.NewClient(address,
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
 		grpc.WithKeepaliveParams(clientKeepalive))

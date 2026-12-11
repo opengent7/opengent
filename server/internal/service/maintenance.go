@@ -10,10 +10,12 @@ import (
 )
 
 func PruneRequestState(ctx context.Context, s Store, now time.Time) error {
+	if _, err := pruneBatched(ctx, s, store.Scope{Platform: true}, func(q *sqlc.Queries) (int64, error) {
+		return q.PruneExpiredHTTPIdempotency(ctx, ts(now))
+	}); err != nil {
+		return fmt.Errorf("prune expired http idempotency responses: %w", err)
+	}
 	return s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		if _, err := q.PruneExpiredHTTPIdempotency(ctx, ts(now)); err != nil {
-			return fmt.Errorf("prune expired http idempotency responses: %w", err)
-		}
 		if err := q.PruneExpiredOIDCStates(ctx, ts(now)); err != nil {
 			return fmt.Errorf("prune expired oidc states: %w", err)
 		}

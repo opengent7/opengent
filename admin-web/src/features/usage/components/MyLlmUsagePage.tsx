@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BarChart3Icon, ListIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { BarChart3Icon, ListIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
@@ -29,7 +29,12 @@ import {
 } from "~/components/ui/empty";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -59,6 +64,7 @@ import {
   validUsageRange,
 } from "~/features/usage/search";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -91,7 +97,7 @@ function estimatedUSD(cost: LlmCost | undefined) {
 }
 
 export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
-  const { t, i18n } = useTranslation(["llmUsage", "status"]);
+  const { t, i18n } = useTranslation(["llmUsage", "status", "common"]);
   const locale = i18n.language;
   const me = useMe();
   const { timeZone } = useTimeZoneFormats();
@@ -386,18 +392,42 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
     },
   ];
 
+  const modelInput = useSyncedDebouncedFilter(search.model, (model) => setSearch({ model }));
+  const hasRequestFilters = Boolean(
+    search.model || search.status || search.error_class || search.retried,
+  );
+  const resetRequestFilters = () => {
+    modelInput.clear();
+    setSearch({
+      model: undefined,
+      status: undefined,
+      error_class: undefined,
+      retried: undefined,
+    });
+  };
+
   const toolbar = (
     <div className="flex flex-wrap items-center gap-2">
       <InputGroup className="w-56">
         <InputGroupInput
           aria-label={t("llmUsage:requests.filters.model")}
           placeholder={t("llmUsage:requests.filters.modelPlaceholder")}
-          value={search.model ?? ""}
-          onChange={(e) => setSearch({ model: e.target.value.trim() || undefined })}
+          value={modelInput.text}
+          onChange={(e) => modelInput.onChange(e.target.value)}
         />
         <InputGroupAddon>
           <SearchIcon />
         </InputGroupAddon>
+        {modelInput.text ? (
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              aria-label={t("common:actions.clear")}
+              onClick={() => modelInput.clear()}
+            >
+              <XIcon />
+            </InputGroupButton>
+          </InputGroupAddon>
+        ) : null}
       </InputGroup>
       <OptionSelect
         className="w-40"
@@ -447,10 +477,15 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
       >
         <RefreshCwIcon
           data-icon="inline-start"
-          className={autoRefresh ? "animate-spin" : undefined}
+          className={autoRefresh && requests.isFetching ? "animate-spin" : undefined}
         />
         {t("llmUsage:requests.filters.autoRefresh")}
       </Button>
+      {hasRequestFilters ? (
+        <Button type="button" variant="ghost" size="sm" onClick={resetRequestFilters}>
+          {t("common:actions.resetFilters")}
+        </Button>
+      ) : null}
     </div>
   );
 
@@ -540,7 +575,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
       {valid && tenant ? (
         <>
           {overview.error ? (
-            <ErrorAlert error={overview.error} />
+            <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
           ) : (
             <section aria-label={t("llmUsage:totals")} className="flex flex-col gap-2">
               <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
@@ -623,7 +658,21 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
                                   : new Intl.NumberFormat(locale, { notation: "compact" }).format(v)
                               }
                             />
-                            <ChartTooltip content={<ChartTooltipContent />} />
+                            <ChartTooltip
+                              content={
+                                <ChartTooltipContent
+                                  formatter={
+                                    key === "cost"
+                                      ? (val) => (
+                                          <span className="font-mono font-medium tabular-nums">
+                                            {formatCurrency(String(val), locale)}
+                                          </span>
+                                        )
+                                      : undefined
+                                  }
+                                />
+                              }
+                            />
                             <Bar
                               dataKey={key}
                               fill={`var(--color-${key})`}

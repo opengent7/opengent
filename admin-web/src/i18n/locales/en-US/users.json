@@ -3,6 +3,7 @@
     "members": "Members",
     "invitations": "Pending invitations"
   },
+  "search": "Search name or email…",
   "fields": {
     "name": "Member",
     "email": "Email",

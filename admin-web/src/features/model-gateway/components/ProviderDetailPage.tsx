@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronLeftIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { BackLink } from "~/components/BackLink";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -49,17 +49,9 @@ export function ProviderDetailPage(props: ProviderDetailPageProps) {
   const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
-      <Button
-        variant="link"
-        className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-        nativeButton={false}
-        render={
-          <Link to="/t/$tenantSlug/config/model-gateway" params={{ tenantSlug: props.tenant }} />
-        }
-      >
-        <ChevronLeftIcon data-icon="inline-start" />
+      <BackLink to="/t/$tenantSlug/config/model-gateway" params={{ tenantSlug: props.tenant }}>
         {t("items.modelGateway")}
-      </Button>
+      </BackLink>
       <ModelGatewayGate>
         <ProviderDetail {...props} />
       </ModelGatewayGate>
@@ -84,12 +76,11 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
       </div>
     );
   }
-  if (query.isError) return <ErrorAlert error={query.error} />;
+  if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
   const p = query.data;
   const external = p.provider_kind === "external_connector";
-  const hasManagement = external && Boolean(p.management_base_url);
   const tabs = PROVIDER_TABS.filter((x) => {
-    if (external) return hasManagement ? x !== "accounts" : x === "models";
+    if (external) return x !== "accounts";
     return x === "accounts" || x === "models";
   });
   const defaultTab: ProviderTab = external ? "models" : "accounts";
@@ -134,18 +125,18 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
         <TabsContent value="models" className="pt-4">
           <CatalogTable tenant={tenant} provider={p} />
         </TabsContent>
-        {hasManagement ? (
+        {external ? (
           <TabsContent value="externalAccounts" className="flex flex-col gap-4 pt-4">
             <KeyRotationCard tenant={tenant} provider={p} />
             <ExternalAccountsCard tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
-        {hasManagement ? (
+        {external ? (
           <TabsContent value="externalUsage" className="pt-4">
             <ExternalUsageCard tenant={tenant} provider={p} />
           </TabsContent>
         ) : null}
-        {hasManagement ? (
+        {external ? (
           <TabsContent value="reconciliation" className="flex flex-col gap-4 pt-4">
             <ReconciliationCard tenant={tenant} provider={p} />
             <BackendCostSyncCard tenant={tenant} provider={p} />
@@ -222,7 +213,7 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             ? ([
                 [
                   t("modelGateway:providerEditor.chatUrlLabel"),
-                  <span key="chat" className="font-mono">
+                  <span key="chat" className="font-mono break-all">
                     {p.chat_base_url}
                   </span>,
                 ],
@@ -232,7 +223,7 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             ? ([
                 [
                   t("modelGateway:providerEditor.responsesUrlLabel"),
-                  <span key="resp" className="font-mono">
+                  <span key="resp" className="font-mono break-all">
                     {p.responses_base_url}
                   </span>,
                 ],
@@ -242,7 +233,7 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             ? ([
                 [
                   t("modelGateway:providerEditor.anthropicUrlLabel"),
-                  <span key="anth" className="font-mono">
+                  <span key="anth" className="font-mono break-all">
                     {p.anthropic_base_url}
                   </span>,
                 ],
@@ -252,7 +243,7 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             ? ([
                 [
                   t("modelGateway:providerEditor.geminiUrlLabel"),
-                  <span key="gemini" className="font-mono">
+                  <span key="gemini" className="font-mono break-all">
                     {p.gemini_base_url}
                   </span>,
                 ],
@@ -265,7 +256,7 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             ? ([
                 [
                   t("modelGateway:providers.fields.upstreamUrl"),
-                  <span key="url" className="font-mono">
+                  <span key="url" className="font-mono break-all">
                     {p.upstream_base_url || t("modelGateway:providers.officialUrl")}
                   </span>,
                 ],
@@ -275,7 +266,7 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             ? ([
                 [
                   t("modelGateway:providerEditor.modelsUrlLabel"),
-                  <span key="models-url" className="font-mono">
+                  <span key="models-url" className="font-mono break-all">
                     {p.models_url}
                   </span>,
                 ],
@@ -307,7 +298,7 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
       : [
           [
             t("modelGateway:providers.fields.inferenceUrl"),
-            <span key="url" className="font-mono">
+            <span key="url" className="font-mono break-all">
               {p.inference_base_url}
             </span>,
           ],
@@ -324,7 +315,7 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
           [
             t("modelGateway:providers.fields.managementUrl"),
             p.management_base_url ? (
-              <span key="murl" className="font-mono">
+              <span key="murl" className="font-mono break-all">
                 {p.management_base_url} · ••••{p.management_key_last4}
               </span>
             ) : (

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { GatewayPreset, GatewayPresetRegion, Protocol } from "~/features/model-gateway/api";
 import {
+  cascadeUrlsFromBaseChange,
   type DraftUrls,
   effectiveConfiguredProtocols,
   effectiveDestinationOrigins,
@@ -538,5 +539,179 @@ describe("providerDraft property tests (F10)", () => {
       const cleared = transitionClearPreset(modelsEdited.state);
       expect(cleared.state.upstreamProvider).toBeUndefined();
     }
+  });
+
+  it("cascades Base URL changes to all non-empty sibling protocol and models URLs while leaving empty ones empty", () => {
+    const baseline: DraftUrls = {
+      chat: "https://old.example.com/v1",
+      responses: "https://old.example.com/v1",
+      anthropic: "https://old.example.com",
+      gemini: "https://old.example.com/v1beta",
+      models: "https://old.example.com/v1/models?page_size=100",
+    };
+
+    expect(
+      cascadeUrlsFromBaseChange(baseline, baseline, "chat", "https://proxy.corp.net/openai/v1"),
+    ).toEqual({
+      chat: "https://proxy.corp.net/openai/v1",
+      responses: "https://proxy.corp.net/openai/v1",
+      anthropic: "https://proxy.corp.net/openai",
+      gemini: "https://proxy.corp.net/openai/v1beta",
+      models: "https://proxy.corp.net/openai/v1/models?page_size=100",
+    });
+
+    // Empty fields remain empty; path-prefixed presets switch cleanly to plain relay URLs.
+    const volcBaseline: DraftUrls = {
+      chat: "https://ark.cn-beijing.volces.com/api/coding/v3",
+      responses: "https://ark.cn-beijing.volces.com/api/coding/v3",
+      anthropic: "https://ark.cn-beijing.volces.com/api/coding",
+      gemini: "",
+      models: "",
+    };
+    expect(
+      cascadeUrlsFromBaseChange(volcBaseline, volcBaseline, "chat", "http://127.0.0.1:8080/v1"),
+    ).toEqual({
+      chat: "http://127.0.0.1:8080/v1",
+      responses: "http://127.0.0.1:8080/v1",
+      anthropic: "http://127.0.0.1:8080",
+      gemini: "",
+      models: "",
+    });
+
+    // DeepSeek / DashScope sub-paths and same-origin alternate paths carry proxy prefix cleanly.
+    const dashBaseline: DraftUrls = {
+      chat: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      responses: "",
+      anthropic: "https://dashscope.aliyuncs.com/apps/anthropic",
+      gemini: "",
+      models: "https://dashscope.aliyuncs.com/compatible-mode/v1/models",
+    };
+    expect(
+      cascadeUrlsFromBaseChange(
+        dashBaseline,
+        dashBaseline,
+        "chat",
+        "https://gw.corp.net/qwen/compatible-mode/v1",
+      ),
+    ).toEqual({
+      chat: "https://gw.corp.net/qwen/compatible-mode/v1",
+      responses: "",
+      anthropic: "https://gw.corp.net/qwen/apps/anthropic",
+      gemini: "",
+      models: "https://gw.corp.net/qwen/compatible-mode/v1/models",
+    });
+
+    // Editing Anthropic Base URL cascades to chat/responses/gemini/models without doubling /v1.
+    const anthBaseline: DraftUrls = {
+      chat: "https://old.example.com/v1",
+      responses: "https://old.example.com/v1",
+      anthropic: "https://old.example.com",
+      gemini: "https://old.example.com",
+      models: "https://old.example.com/v1/models",
+    };
+    expect(
+      cascadeUrlsFromBaseChange(
+        anthBaseline,
+        anthBaseline,
+        "anthropic",
+        "https://new.example.com/v1",
+      ),
+    ).toEqual({
+      chat: "https://new.example.com/v1",
+      responses: "https://new.example.com/v1",
+      anthropic: "https://new.example.com/v1",
+      gemini: "https://new.example.com/v1",
+      models: "https://new.example.com/v1/models",
+    });
+
+    // Stale sibling endpoints on a different origin are also updated when the base root changes.
+    const staleBaseline: DraftUrls = {
+      chat: "https://current.example.com/v1",
+      responses: "https://stale.example.com/v1",
+      anthropic: "https://stale.example.com",
+      gemini: "https://stale.example.com/v1beta",
+      models: "https://stale.example.com/v1/models",
+    };
+    expect(
+      cascadeUrlsFromBaseChange(
+        staleBaseline,
+        staleBaseline,
+        "chat",
+        "https://next.example.com/gw/v1",
+      ),
+    ).toEqual({
+      chat: "https://next.example.com/gw/v1",
+      responses: "https://next.example.com/gw/v1",
+      anthropic: "https://next.example.com/gw",
+      gemini: "https://next.example.com/gw/v1beta",
+      models: "https://next.example.com/gw/v1/models",
+    });
+
+    // Clearing Base URL or filling from an empty baseline does not overwrite sibling endpoints.
+    expect(cascadeUrlsFromBaseChange(baseline, baseline, "chat", "")).toEqual({
+      ...baseline,
+      chat: "",
+    });
+    const emptyBaseBaseline: DraftUrls = {
+      ...EMPTY_URLS,
+      models: "https://beta.example.com/v1/models",
+    };
+    expect(
+      cascadeUrlsFromBaseChange(
+        emptyBaseBaseline,
+        emptyBaseBaseline,
+        "chat",
+        "https://gamma.example.com/v1",
+      ),
+    ).toEqual({
+      ...emptyBaseBaseline,
+      chat: "https://gamma.example.com/v1",
+    });
+  });
+
+  it("typing a new Base URL character-by-character produces the exact same cascaded URLs as pasting it", () => {
+    const baseline: DraftUrls = {
+      chat: "https://old.example.com/v1",
+      responses: "https://old.example.com/v1",
+      anthropic: "https://old.example.com",
+      gemini: "https://old.example.com/v1beta",
+      models: "https://old.example.com/v1/models",
+    };
+    forAll(
+      urlArb,
+      (targetUrl) => {
+        const pasted = cascadeUrlsFromBaseChange(baseline, baseline, "chat", targetUrl);
+        // Simulate clear -> character-by-character typing against the fixed sync baseline.
+        let typed = cascadeUrlsFromBaseChange(baseline, baseline, "chat", "");
+        for (let i = 1; i <= targetUrl.length; i += 1) {
+          typed = cascadeUrlsFromBaseChange(typed, baseline, "chat", targetUrl.slice(0, i));
+        }
+        expect(typed).toEqual(pasted);
+      },
+      { numRuns: 100, seed: 106 },
+    );
+  });
+
+  it("recognizes /v1beta1, /v1alpha, and /v2alpha1 version suffixes when cascading base URLs", () => {
+    const baseline: DraftUrls = {
+      chat: "https://old.example.com/v1beta1",
+      responses: "https://old.example.com/v1alpha",
+      anthropic: "https://old.example.com",
+      gemini: "https://old.example.com/v2alpha1",
+      models: "https://old.example.com/v1beta1/models",
+    };
+    const next = cascadeUrlsFromBaseChange(
+      baseline,
+      baseline,
+      "chat",
+      "https://new.example.com/v1beta1",
+    );
+    expect(next).toEqual({
+      chat: "https://new.example.com/v1beta1",
+      responses: "https://new.example.com/v1alpha",
+      anthropic: "https://new.example.com",
+      gemini: "https://new.example.com/v2alpha1",
+      models: "https://new.example.com/v1beta1/models",
+    });
   });
 });

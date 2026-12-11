@@ -63,6 +63,51 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          minSize: 16_000,
+          groups: [
+            {
+              name: "vendor-react",
+              test: /node_modules\/(react|react-dom|scheduler)\//,
+              priority: 40,
+            },
+            {
+              name: "vendor-tanstack",
+              test: /node_modules\/@tanstack\//,
+              priority: 30,
+            },
+            {
+              name: "vendor-ui",
+              test: /node_modules\/(@base-ui|lucide-react|cmdk|class-variance-authority|clsx|tailwind-merge)\//,
+              priority: 25,
+            },
+            {
+              name: "vendor-i18n",
+              test: /node_modules\/(i18next|react-i18next|i18next-icu|intl-messageformat|@formatjs)\//,
+              priority: 20,
+            },
+            {
+              name: "vendor-charts",
+              test: /node_modules\/(recharts|d3-|victory-vendor)\//,
+              priority: 20,
+            },
+            {
+              name: "vendor-forms",
+              test: /node_modules\/(zod|react-hook-form|@hookform)\//,
+              priority: 20,
+            },
+            {
+              name: "shared-ui",
+              test: /src\/(components|lib|hooks|api)\//,
+              minShareCount: 2,
+              priority: 10,
+            },
+          ],
+        },
+      },
+    },
   },
   fmt: {
     ignorePatterns: [

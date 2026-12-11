@@ -1,8 +1,15 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MailIcon, MoreHorizontalIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import {
+  MailIcon,
+  MoreHorizontalIcon,
+  SearchIcon,
+  UserPlusIcon,
+  UsersIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -24,13 +31,21 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { meKeys } from "~/features/auth/api";
 import { useMe } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { InviteMemberDialog } from "~/features/users/components/InviteMemberDialog";
 import { invitationsQuery, membersPageQuery, userKeys } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 
@@ -42,21 +57,23 @@ const ROLES: Role[] = ["tenant_admin", "member", "auditor"];
 type UsersPageProps = {
   tenant: string;
   tab: "members" | "invitations";
+  q?: string;
   cursor?: string;
 };
 type MembersTableProps = {
   tenant: string;
+  q?: string;
   cursor?: string;
-  setCursor: (cursor: string | undefined) => void;
+  onSearchChange: (patch: { q?: string; cursor?: string }) => void;
   onInvite: () => void;
 };
-type InvitationsTableProps = { tenant: string };
+type InvitationsTableProps = { tenant: string; onInvite: () => void };
 
-export function UsersPage({ tenant, tab, cursor }: UsersPageProps) {
+export function UsersPage({ tenant, tab, q, cursor }: UsersPageProps) {
   const { t } = useTranslation(["users", "nav", "common"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/users" });
   const [inviteOpen, setInviteOpen] = useState(false);
-  const setSearch = (s: { tab?: UsersPageProps["tab"]; cursor?: string }) =>
+  const setSearch = (s: { tab?: UsersPageProps["tab"]; q?: string; cursor?: string }) =>
     void navigate({ search: (prev) => ({ ...prev, ...s }), replace: true });
 
   return (
@@ -81,13 +98,14 @@ export function UsersPage({ tenant, tab, cursor }: UsersPageProps) {
         <TabsContent value="members" className="pt-4">
           <MembersTable
             tenant={tenant}
+            q={q}
             cursor={cursor}
-            setCursor={(c) => setSearch({ cursor: c })}
+            onSearchChange={setSearch}
             onInvite={() => setInviteOpen(true)}
           />
         </TabsContent>
         <TabsContent value="invitations" className="pt-4">
-          <InvitationsTable tenant={tenant} />
+          <InvitationsTable tenant={tenant} onInvite={() => setInviteOpen(true)} />
         </TabsContent>
       </Tabs>
       <InviteMemberDialog tenant={tenant} open={inviteOpen} onOpenChange={setInviteOpen} />
@@ -95,17 +113,21 @@ export function UsersPage({ tenant, tab, cursor }: UsersPageProps) {
   );
 }
 
-function MembersTable({ tenant, cursor, setCursor, onInvite }: MembersTableProps) {
+function MembersTable({ tenant, q, cursor, onSearchChange, onInvite }: MembersTableProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["users", "common"]);
+  const queryClient = useQueryClient();
   const me = useMe();
-  const query = useQuery(membersPageQuery(tenant, cursor));
+  const searchFilter = useSyncedDebouncedFilter(q, (next) =>
+    onSearchChange({ q: next, cursor: undefined }),
+  );
+  const query = useQuery(membersPageQuery(tenant, cursor, q));
   const pagination = useCursorPage(
     cursor,
-    setCursor,
+    (c) => onSearchChange({ cursor: c }),
     query.data?.next_page_token,
     query.isPlaceholderData,
-    { list: "tenant_members", tenant },
+    { list: "tenant_members", tenant, q: q ?? "" },
   );
   const [disabling, setDisabling] = useState<Member | null>(null);
   const update = useApiMutation({
@@ -116,6 +138,11 @@ function MembersTable({ tenant, cursor, setCursor, onInvite }: MembersTableProps
       }),
     invalidate: [userKeys.members(tenant)],
     success: t("users:updated"),
+    onSuccess: (_, v) => {
+      if (v.user === me.user.id) {
+        void queryClient.invalidateQueries({ queryKey: meKeys.me() });
+      }
+    },
   });
 
   const columns: ColumnDef<Member>[] = [
@@ -130,7 +157,9 @@ function MembersTable({ tenant, cursor, setCursor, onInvite }: MembersTableProps
               <span className="ml-1.5 text-muted-foreground">{t("users:you")}</span>
             ) : null}
           </span>
-          <span className="text-muted-foreground">{row.original.email}</span>
+          {row.original.name ? (
+            <span className="text-muted-foreground">{row.original.email}</span>
+          ) : null}
         </div>
       ),
     },
@@ -181,6 +210,7 @@ function MembersTable({ tenant, cursor, setCursor, onInvite }: MembersTableProps
                 <Button
                   variant="ghost"
                   size="icon-sm"
+                  disabled={update.isPending}
                   aria-label={t("users:actionsFor", { name: m.email })}
                 />
               }
@@ -224,21 +254,59 @@ function MembersTable({ tenant, cursor, setCursor, onInvite }: MembersTableProps
     },
   ];
 
+  const filtered = Boolean(searchFilter.text.trim() || q);
   return (
     <>
       <DataTable
         columns={columns}
         data={query.data?.items}
         isPending={query.isPending}
+        isRefreshing={query.isFetching && !query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(m) => m.user_id}
         pagination={pagination}
-        empty={{
-          icon: UsersIcon,
-          title: t("users:empty.members"),
-          action: <Button onClick={onInvite}>{t("users:invite.open")}</Button>,
-        }}
+        toolbar={
+          <InputGroup className="w-64">
+            <InputGroupInput
+              placeholder={t("users:search")}
+              aria-label={t("users:search")}
+              value={searchFilter.text}
+              onChange={(e) => searchFilter.onChange(e.target.value)}
+            />
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+            {searchFilter.text ? (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={t("common:actions.clear")}
+                  onClick={searchFilter.clear}
+                >
+                  <XIcon />
+                </InputGroupButton>
+              </InputGroupAddon>
+            ) : null}
+          </InputGroup>
+        }
+        empty={
+          filtered
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={searchFilter.clear}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: UsersIcon,
+                title: t("users:empty.members"),
+                action: <Button onClick={onInvite}>{t("users:invite.open")}</Button>,
+              }
+        }
       />
       <ConfirmDialog
         open={disabling !== null}
@@ -255,7 +323,7 @@ function MembersTable({ tenant, cursor, setCursor, onInvite }: MembersTableProps
   );
 }
 
-function InvitationsTable({ tenant }: InvitationsTableProps) {
+function InvitationsTable({ tenant, onInvite }: InvitationsTableProps) {
   const { t } = useTranslation(["users", "common"]);
   const query = useQuery(invitationsQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
@@ -326,7 +394,11 @@ function InvitationsTable({ tenant }: InvitationsTableProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(i) => i.id}
-        empty={{ icon: MailIcon, title: t("users:empty.invitations") }}
+        empty={{
+          icon: MailIcon,
+          title: t("users:empty.invitations"),
+          action: <Button onClick={onInvite}>{t("users:invite.open")}</Button>,
+        }}
       />
       <ConfirmDialog
         open={revoking !== null}

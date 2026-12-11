@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRoundIcon, PlusIcon } from "lucide-react";
+import { KeyRoundIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,7 +12,14 @@ import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useMemberNames } from "~/features/projects/api";
 import { serviceAccountKeys, serviceAccountsQuery } from "~/features/service-accounts/api";
 import { ServiceAccountDialog } from "~/features/service-accounts/components/ServiceAccountDialog";
@@ -24,9 +31,17 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
 type Account = components["schemas"]["ServiceAccount"];
-type ServiceAccountsPageProps = { tenant: string };
+type ServiceAccountsPageProps = {
+  tenant: string;
+  selectedId?: string;
+  onSelectedIdChange?: (id: string | undefined) => void;
+};
 
-export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
+export function ServiceAccountsPage({
+  tenant,
+  selectedId,
+  onSelectedIdChange,
+}: ServiceAccountsPageProps) {
   const { t } = useTranslation(["serviceAccounts", "common"]);
   const { formatDate } = useTimeZoneFormats();
   const accounts = useQuery(serviceAccountsQuery(tenant));
@@ -37,8 +52,26 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
     .filter((id): id is string => Boolean(id?.startsWith("usr_")));
   const members = useMemberNames(tenant, creatorUserIds);
   const [editing, setEditing] = useState<Account | "new" | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const selected = onSelectedIdChange ? (selectedId ?? null) : localSelected;
+  const setSelected = (next: string | null) => {
+    if (onSelectedIdChange) onSelectedIdChange(next ?? undefined);
+    else setLocalSelected(next);
+  };
   const [disabling, setDisabling] = useState<Account | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const needle = searchText.trim().toLowerCase();
+  const hasFilters = Boolean(needle) || statusFilter !== "all";
+  const filteredAccounts = accounts.data?.items.filter((a) => {
+    if (statusFilter !== "all" && a.status !== statusFilter) return false;
+    if (!needle) return true;
+    const hay = [a.name, a.id, a.description, a.role, t(`serviceAccounts:roles.${a.role}`)]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(needle);
+  });
   const update = useApiMutation({
     mutationFn: ({ id, status }: { id: string; status: Account["status"] }) =>
       api.serviceAccounts.update({
@@ -168,7 +201,7 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
       />
       <DataTable
         columns={columns}
-        data={accounts.data?.items}
+        data={filteredAccounts}
         isPending={accounts.isPending || projects.isPending}
         error={accounts.error ?? projects.error}
         onRetry={() => {
@@ -176,11 +209,69 @@ export function ServiceAccountsPage({ tenant }: ServiceAccountsPageProps) {
           void projects.refetch();
         }}
         getRowId={(account) => account.id}
-        empty={{
-          icon: KeyRoundIcon,
-          title: t("serviceAccounts:empty"),
-          action: <Button onClick={() => setEditing("new")}>{t("serviceAccounts:create")}</Button>,
-        }}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-60">
+              <InputGroupInput
+                aria-label={t("serviceAccounts:searchPlaceholder")}
+                placeholder={t("serviceAccounts:searchPlaceholder")}
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              {searchText ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label={t("common:actions.clear")}
+                    onClick={() => setSearchText("")}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <OptionSelect
+              label={t("serviceAccounts:fields.status")}
+              value={statusFilter}
+              className="w-32"
+              options={[
+                { value: "all", label: t("serviceAccounts:allStatuses") },
+                { value: "active", label: t("serviceAccounts:statuses.active") },
+                { value: "disabled", label: t("serviceAccounts:statuses.disabled") },
+              ]}
+              onChange={setStatusFilter}
+            />
+          </div>
+        }
+        empty={
+          hasFilters
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearchText("");
+                      setStatusFilter("all");
+                    }}
+                  >
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: KeyRoundIcon,
+                title: t("serviceAccounts:empty"),
+                action: (
+                  <Button onClick={() => setEditing("new")}>{t("serviceAccounts:create")}</Button>
+                ),
+              }
+        }
       />
       <SDKExamples />
       {editing ? (

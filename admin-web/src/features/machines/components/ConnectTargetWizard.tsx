@@ -6,7 +6,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CircleIcon,
-  CopyIcon,
   LoaderCircleIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +14,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -123,7 +123,6 @@ export function ConnectTargetWizard({
 
   const [target, setTarget] = useState<Target | null>(existing ?? null);
   const [token, setToken] = useState<Token | null>(null);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -183,6 +182,13 @@ export function ConnectTargetWizard({
   const registered = nodes.data?.items ?? [];
   const connected = registered.length > 0;
   const ready = registered.some((n) => n.status === "ready");
+  const activeTargetId = target?.id;
+
+  useEffect(() => {
+    if (!activeTargetId || (!connected && !ready)) return;
+    void queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+    void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, activeTargetId) });
+  }, [activeTargetId, connected, ready, queryClient, tenant]);
 
   function invalidateProbes() {
     probeSeqRef.current += 1;
@@ -443,6 +449,11 @@ export function ConnectTargetWizard({
   const busy = saving || testSandbox.isPending || testK8s.isPending;
 
   function resetAndClose() {
+    const closingTargetId = targetRef.current?.id;
+    if (closingTargetId) {
+      void queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+      void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, closingTargetId) });
+    }
     sessionSeqRef.current += 1;
     probeSeqRef.current += 1;
     targetRef.current = existing ?? null;
@@ -463,7 +474,6 @@ export function ConnectTargetWizard({
     setAdvancedOpen(false);
     setTarget(existing ?? null);
     setToken(null);
-    setCopied(false);
     setError(null);
     onOpenChange(false);
   }
@@ -851,22 +861,13 @@ export function ConnectTargetWizard({
                     { when: formatDateTime(token.expires_at) },
                   )}
                 </FieldDescription>
-                <Button
+                <CopyButton
+                  value={token.install_command}
+                  showLabel
                   variant="outline"
+                  size="sm"
                   className="self-start"
-                  onClick={() =>
-                    void navigator.clipboard
-                      .writeText(token.install_command)
-                      .then(() => setCopied(true))
-                  }
-                >
-                  {copied ? (
-                    <CheckIcon data-icon="inline-start" />
-                  ) : (
-                    <CopyIcon data-icon="inline-start" />
-                  )}
-                  {copied ? t("common:actions.copied") : t("common:actions.copy")}
-                </Button>
+                />
               </Field>
               <ul
                 className="flex flex-col gap-2 text-xs"

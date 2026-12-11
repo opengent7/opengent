@@ -2,7 +2,15 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { PencilIcon, PlusIcon, ServerIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import {
+  PencilIcon,
+  PlusIcon,
+  SearchIcon,
+  ServerIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -14,8 +22,15 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { useCan } from "~/features/access/useCan";
 import { instanceClassesQuery } from "~/features/config/api";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { machineKeys, targetsQuery, tenantHeaders } from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { PoolBadge } from "~/features/machines/components/PoolBadge";
@@ -29,12 +44,35 @@ type Target = components["schemas"]["Target"];
 type TargetsPageProps = { tenant: string };
 
 export function TargetsPage({ tenant }: TargetsPageProps) {
-  const { t } = useTranslation(["machines", "nav", "common"]);
+  const { t, i18n } = useTranslation(["machines", "nav", "common"]);
   const canConfig = useCan("config.view");
   const query = useQuery(targetsQuery(tenant));
   const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
   const [wizard, setWizard] = useState(false);
   const [deleting, setDeleting] = useState<Target | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [typeFilter, setTypeFilter] = useState<string>("all");
+  const needle = searchText.trim().toLowerCase();
+  const hasFilters = Boolean(needle) || typeFilter !== "all";
+  const filteredTargets = query.data?.items.filter((item) => {
+    if (typeFilter !== "all" && item.type !== typeFilter) return false;
+    if (!needle) return true;
+    const labelStr = Object.entries(item.labels)
+      .map(([k, v]) => `${k}=${String(v)}`)
+      .join(" ");
+    const hay = [
+      item.name,
+      item.id,
+      item.type,
+      t(`machines:types.${item.type}`),
+      item.status,
+      labelStr,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(needle);
+  });
   const remove = useApiMutation({
     mutationFn: (target: Target) =>
       api.targets.delete({ path: { target: target.id }, headers: tenantHeaders(tenant) }),
@@ -115,7 +153,9 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>
               {t("machines:classMismatch.description", {
-                types: uncoveredTypes.map((type) => t(`machines:types.${type}`)).join("、"),
+                types: uncoveredTypes
+                  .map((type) => t(`machines:types.${type}`))
+                  .join(i18n.language.startsWith("zh") ? "、" : ", "),
               })}
             </span>
             <Link
@@ -130,18 +170,76 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
       ) : null}
       <DataTable
         columns={columns}
-        data={query.data?.items}
+        data={filteredTargets}
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(x) => x.id}
         defaultHidden={["sandbox", "labels", "created"]}
-        empty={{
-          icon: ServerIcon,
-          title: t("machines:empty.title"),
-          description: t("machines:empty.description"),
-          action: <Button onClick={() => setWizard(true)}>{t("machines:connect")}</Button>,
-        }}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-60">
+              <InputGroupInput
+                aria-label={t("machines:searchTargetsPlaceholder")}
+                placeholder={t("machines:searchTargetsPlaceholder")}
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              {searchText ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label={t("common:actions.clear")}
+                    onClick={() => setSearchText("")}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <OptionSelect
+              label={t("machines:fields.type")}
+              value={typeFilter}
+              className="w-36"
+              options={[
+                { value: "all", label: t("machines:allTypes") },
+                ...(["docker", "kubernetes", "ssh", "sandbox"] as const).map((kind) => ({
+                  value: kind,
+                  label: t(`machines:types.${kind}`),
+                })),
+              ]}
+              onChange={setTypeFilter}
+            />
+          </div>
+        }
+        empty={
+          hasFilters
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearchText("");
+                      setTypeFilter("all");
+                    }}
+                  >
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: ServerIcon,
+                title: t("machines:empty.title"),
+                description: t("machines:empty.description"),
+                action: <Button onClick={() => setWizard(true)}>{t("machines:connect")}</Button>,
+              }
+        }
       />
       <ConnectTargetWizard tenant={tenant} open={wizard} onOpenChange={setWizard} />
       <ConfirmDialog

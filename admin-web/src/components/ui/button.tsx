@@ -1,5 +1,6 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
+import { isValidElement } from "react";
 import { cn } from "~/lib/utils";
 
 const buttonVariants = cva(
@@ -40,15 +41,26 @@ const buttonVariants = cva(
   },
 );
 
+function isLinkRender(render: ButtonPrimitive.Props["render"]): boolean {
+  if (!isValidElement(render)) return false;
+  if (render.type === "a") return true;
+  const props = render.props as Record<string, unknown> | null;
+  return Boolean(props && (typeof props.href === "string" || typeof props.to === "string"));
+}
+
 function Button({
   className,
   variant = "default",
   size = "default",
+  role,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+  const effectiveRole =
+    role ?? (props.nativeButton === false && isLinkRender(props.render) ? "link" : undefined);
   return (
     <ButtonPrimitive
       data-slot="button"
+      role={effectiveRole}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />

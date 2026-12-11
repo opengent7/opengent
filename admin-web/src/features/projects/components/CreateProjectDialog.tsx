@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -20,6 +22,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { projectKeys } from "~/features/projects/api";
 import { SLUG_PATTERN, suggestSlug } from "~/features/projects/slug";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type CreateProjectDialogProps = {
   tenant: string;
@@ -54,19 +57,28 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
   });
 
   function close(next: boolean) {
-    if (!next) form.reset();
+    if (!next) {
+      form.reset();
+      create.reset();
+    }
     onOpenChange(next);
   }
 
-  const { errors, dirtyFields } = form.formState;
+  const { errors, dirtyFields, isDirty } = form.formState;
+  const guard = useDirtyGuard({
+    dirty: isDirty,
+    blocked: create.isPending,
+    onClose: () => close(false),
+  });
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog open={open} onOpenChange={(next) => (next ? close(true) : guard.onOpenChange(false))}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("projects:create.title")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={form.handleSubmit((v) => create.mutate(v))} noValidate>
           <FieldGroup>
+            {create.error ? <ErrorAlert error={create.error} /> : null}
             <Field data-invalid={Boolean(errors.name)}>
               <FieldLabel htmlFor="project-name">{t("projects:fields.name")}</FieldLabel>
               <Input
@@ -99,7 +111,12 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
               <Textarea id="project-description" rows={3} {...form.register("description")} />
             </Field>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => close(false)}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={create.isPending}
+                onClick={guard.requestClose}
+              >
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={create.isPending}>
@@ -110,6 +127,7 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
           </FieldGroup>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

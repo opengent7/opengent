@@ -474,154 +474,288 @@ func validCard(s string) bool {
 	return sum%10 == 0
 }
 
+type piiByteEdit struct {
+	start int
+	end   int
+	repl  []byte
+}
+
+func decodeMaskEncode(raw []byte, fn func(v any, sess *Session) (any, bool), sess *Session) ([]byte, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, false
+	}
+	nv, changed := fn(v, sess)
+	if !changed {
+		return nil, false
+	}
+	var buf bytes.Buffer
+	buf.Grow(len(raw) + 64)
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(nv); err != nil {
+		return nil, false
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), true
+}
+
+func maskStringValue(v any, sess *Session) (any, bool) {
+	s, ok := v.(string)
+	if !ok {
+		return v, false
+	}
+	return MaskText(s, sess)
+}
+
+func maskArrayElements(body []byte, valStart, valEnd int, elemMask func(v any, sess *Session) (any, bool), sess *Session, usePrefilter bool, edits *[]piiByteEdit) {
+	valRaw := body[valStart:valEnd]
+	wire.VisitArraySpans(valRaw, func(elStart, elEnd int) bool {
+		elemRaw := valRaw[elStart:elEnd]
+		if usePrefilter && !scanRawBodyPIICandidates(elemRaw) {
+			return true
+		}
+		if repl, changed := decodeMaskEncode(elemRaw, elemMask, sess); changed {
+			*edits = append(*edits, piiByteEdit{
+				start: valStart + elStart,
+				end:   valStart + elEnd,
+				repl:  repl,
+			})
+		}
+		return true
+	})
+}
+
+func applyPIIByteEdits(body []byte, edits []piiByteEdit) []byte {
+	newLen := len(body)
+	for _, e := range edits {
+		newLen += len(e.repl) - (e.end - e.start)
+	}
+	if newLen < 0 {
+		newLen = 0
+	}
+	out := make([]byte, 0, newLen)
+	pos := 0
+	for _, e := range edits {
+		out = append(out, body[pos:e.start]...)
+		out = append(out, e.repl...)
+		pos = e.end
+	}
+	out = append(out, body[pos:]...)
+	return out
+}
+
 // Skips historical thinking/reasoning blocks to preserve cryptographic thinking signatures.
 func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, bool) {
+	return maskRequestBody(proto, body, sess, true)
+}
+
+func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilter bool) ([]byte, bool) {
 	if sess == nil || len(body) == 0 {
 		return body, false
 	}
-	if !scanRawBodyPIICandidates(body) {
+	if usePrefilter && !scanRawBodyPIICandidates(body) {
 		return body, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var root map[string]any
-	if err := dec.Decode(&root); err != nil || root == nil {
+	var backing [32]wire.TopLevelField
+	var fields []wire.TopLevelField
+	n, overflow, ok := wire.ScanTopLevelFields(body, backing[:])
+	if !ok {
 		return body, false
 	}
-	changed := maskRootByProtocol(proto, root, sess)
-	if !changed {
+	if !overflow {
+		fields = backing[:n]
+	} else {
+		obj, ok := wire.ParseTopLevelObject(body)
+		if !ok {
+			return body, false
+		}
+		fields = obj.Fields
+	}
+
+	var edits []piiByteEdit
+	for i := range fields {
+		f := &fields[i]
+		valRaw := body[f.ValStart:f.ValEnd]
+		if len(valRaw) == 0 {
+			continue
+		}
+		switch proto {
+		case wire.Anthropic:
+			switch {
+			case f.KeyEqualFold(body, "system"):
+				if usePrefilter && !scanRawBodyPIICandidates(valRaw) {
+					continue
+				}
+				switch valRaw[0] {
+				case '[':
+					maskArrayElements(body, f.ValStart, f.ValEnd, maskAnthropicBlock, sess, usePrefilter, &edits)
+				case '"':
+					if repl, changed := decodeMaskEncode(valRaw, maskStringValue, sess); changed {
+						edits = append(edits, piiByteEdit{start: f.ValStart, end: f.ValEnd, repl: repl})
+					}
+				}
+			case f.KeyEqualFold(body, "messages"):
+				if valRaw[0] != '[' || (usePrefilter && !scanRawBodyPIICandidates(valRaw)) {
+					continue
+				}
+				maskArrayElements(body, f.ValStart, f.ValEnd, maskAnthropicMessage, sess, usePrefilter, &edits)
+			}
+		case wire.Chat:
+			if f.KeyEqualFold(body, "messages") && valRaw[0] == '[' && (!usePrefilter || scanRawBodyPIICandidates(valRaw)) {
+				maskArrayElements(body, f.ValStart, f.ValEnd, maskChatMessage, sess, usePrefilter, &edits)
+			}
+		case wire.Responses:
+			switch {
+			case f.KeyEqualFold(body, "instructions"):
+				if valRaw[0] == '"' && (!usePrefilter || scanRawBodyPIICandidates(valRaw)) {
+					if repl, changed := decodeMaskEncode(valRaw, maskStringValue, sess); changed {
+						edits = append(edits, piiByteEdit{start: f.ValStart, end: f.ValEnd, repl: repl})
+					}
+				}
+			case f.KeyEqualFold(body, "input"):
+				if usePrefilter && !scanRawBodyPIICandidates(valRaw) {
+					continue
+				}
+				if valRaw[0] == '[' {
+					maskArrayElements(body, f.ValStart, f.ValEnd, maskResponsesInputElem, sess, usePrefilter, &edits)
+				} else if repl, changed := decodeMaskEncode(valRaw, maskResponsesInput, sess); changed {
+					edits = append(edits, piiByteEdit{start: f.ValStart, end: f.ValEnd, repl: repl})
+				}
+			}
+		case wire.Gemini:
+			if f.KeyEqualFold(body, "systeminstruction") || f.KeyEqualFold(body, "system_instruction") || f.KeyEqualFold(body, "contents") {
+				if usePrefilter && !scanRawBodyPIICandidates(valRaw) {
+					continue
+				}
+				if valRaw[0] == '[' {
+					maskArrayElements(body, f.ValStart, f.ValEnd, maskGeminiContent, sess, usePrefilter, &edits)
+				} else if repl, changed := decodeMaskEncode(valRaw, maskGeminiContent, sess); changed {
+					edits = append(edits, piiByteEdit{start: f.ValStart, end: f.ValEnd, repl: repl})
+				}
+			}
+		}
+	}
+	if len(edits) == 0 {
 		return body, false
 	}
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(root); err != nil {
-		return body, false
-	}
-	return bytes.TrimRight(out.Bytes(), "\n"), true
+	return applyPIIByteEdits(body, edits), true
 }
 
-func maskRootByProtocol(proto wire.Protocol, root map[string]any, sess *Session) bool {
+func maskAnthropicMessage(raw any, sess *Session) (any, bool) {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return raw, false
+	}
 	changed := false
-	switch proto {
-	case wire.Anthropic:
-		for k, v := range root {
-			switch {
-			case strings.EqualFold(k, "system"):
-				if nv, c := maskAnthropicContent(v, sess); c {
-					root[k] = nv
-					changed = true
-				}
-			case strings.EqualFold(k, "messages"):
-				if msgs, ok := v.([]any); ok {
-					for i, raw := range msgs {
-						m, ok := raw.(map[string]any)
+	for mk, mv := range m {
+		if strings.EqualFold(mk, "content") {
+			if nv, c := maskAnthropicContent(mv, sess); c {
+				m[mk] = nv
+				changed = true
+			}
+		}
+	}
+	return m, changed
+}
+
+func maskChatMessage(raw any, sess *Session) (any, bool) {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return raw, false
+	}
+	changed := false
+	for mk, mv := range m {
+		switch {
+		case strings.EqualFold(mk, "content"):
+			if nv, c := maskGenericContent(mv, sess); c {
+				m[mk] = nv
+				changed = true
+			}
+		case strings.EqualFold(mk, "tool_calls"):
+			if tcs, ok := mv.([]any); ok {
+				for j, tcRaw := range tcs {
+					tc, ok := tcRaw.(map[string]any)
+					if !ok {
+						continue
+					}
+					for tk, tv := range tc {
+						if !strings.EqualFold(tk, "function") {
+							continue
+						}
+						fn, ok := tv.(map[string]any)
 						if !ok {
 							continue
 						}
-						for mk, mv := range m {
-							if strings.EqualFold(mk, "content") {
-								if nv, c := maskAnthropicContent(mv, sess); c {
-									m[mk] = nv
-									msgs[i] = m
-									changed = true
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-	case wire.Chat:
-		for k, v := range root {
-			if !strings.EqualFold(k, "messages") {
-				continue
-			}
-			msgs, ok := v.([]any)
-			if !ok {
-				continue
-			}
-			for i, raw := range msgs {
-				m, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				for mk, mv := range m {
-					switch {
-					case strings.EqualFold(mk, "content"):
-						if nv, c := maskGenericContent(mv, sess); c {
-							m[mk] = nv
-							msgs[i] = m
-							changed = true
-						}
-					case strings.EqualFold(mk, "tool_calls"):
-						if tcs, ok := mv.([]any); ok {
-							for j, tcRaw := range tcs {
-								tc, ok := tcRaw.(map[string]any)
-								if !ok {
-									continue
-								}
-								for tk, tv := range tc {
-									if !strings.EqualFold(tk, "function") {
-										continue
-									}
-									fn, ok := tv.(map[string]any)
-									if !ok {
-										continue
-									}
-									for fk, fv := range fn {
-										if strings.EqualFold(fk, "arguments") {
-											if args, ok := fv.(string); ok {
-												if na, c := MaskText(args, sess); c {
-													fn[fk] = na
-													tc[tk] = fn
-													tcs[j] = tc
-													changed = true
-												}
-											}
-										}
+						for fk, fv := range fn {
+							if strings.EqualFold(fk, "arguments") {
+								if args, ok := fv.(string); ok {
+									if na, c := MaskText(args, sess); c {
+										fn[fk] = na
+										tc[tk] = fn
+										tcs[j] = tc
+										changed = true
 									}
 								}
 							}
 						}
 					}
-				}
-			}
-		}
-	case wire.Responses:
-		for k, v := range root {
-			switch {
-			case strings.EqualFold(k, "instructions"):
-				if instr, ok := v.(string); ok {
-					if ni, c := MaskText(instr, sess); c {
-						root[k] = ni
-						changed = true
-					}
-				}
-			case strings.EqualFold(k, "input"):
-				if ni, c := maskResponsesInput(v, sess); c {
-					root[k] = ni
-					changed = true
-				}
-			}
-		}
-	case wire.Gemini:
-		for k, v := range root {
-			switch {
-			case strings.EqualFold(k, "systemInstruction"), strings.EqualFold(k, "system_instruction"):
-				if nv, c := maskGeminiContent(v, sess); c {
-					root[k] = nv
-					changed = true
-				}
-			case strings.EqualFold(k, "contents"):
-				if nv, c := maskGeminiContent(v, sess); c {
-					root[k] = nv
-					changed = true
 				}
 			}
 		}
 	}
-	return changed
+	return m, changed
+}
+
+func maskResponsesInputElem(item any, sess *Session) (any, bool) {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return item, false
+	}
+	return maskResponsesInputItem(m, sess)
+}
+
+func maskAnthropicBlock(item any, sess *Session) (any, bool) {
+	blk, ok := item.(map[string]any)
+	if !ok {
+		return item, false
+	}
+	if isExclusivelyFoldedType(blk, "thinking", "redacted_thinking") {
+		return item, false
+	}
+	changed := false
+	for bk, bv := range blk {
+		switch {
+		case strings.EqualFold(bk, "text"):
+			if txt, ok := bv.(string); ok {
+				if nt, c := MaskText(txt, sess); c {
+					blk[bk] = nt
+					changed = true
+				}
+			}
+		case strings.EqualFold(bk, "content"):
+			if ni, c := maskAnthropicContent(bv, sess); c {
+				blk[bk] = ni
+				changed = true
+			}
+		case strings.EqualFold(bk, "input"):
+			if ni, c := maskJSONStrings(bv, sess); c {
+				blk[bk] = ni
+				changed = true
+			}
+		case strings.EqualFold(bk, "source"):
+			if src, ok := bv.(map[string]any); ok {
+				if (hasFoldedType(blk, "document") || hasFoldedType(src, "text")) && !isExclusivelyFoldedType(src, "base64", "url") {
+					if ns, c := maskAnthropicDocumentSource(src, sess); c {
+						blk[bk] = ns
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	return blk, changed
 }
 
 func maskGeminiContent(v any, sess *Session) (any, bool) {
@@ -764,46 +898,9 @@ func maskAnthropicContent(v any, sess *Session) (any, bool) {
 	case []any:
 		changed := false
 		for i, item := range x {
-			blk, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			if isExclusivelyFoldedType(blk, "thinking", "redacted_thinking") {
-				continue
-			}
-			for bk, bv := range blk {
-				switch {
-				case strings.EqualFold(bk, "text"):
-					if txt, ok := bv.(string); ok {
-						if nt, c := MaskText(txt, sess); c {
-							blk[bk] = nt
-							x[i] = blk
-							changed = true
-						}
-					}
-				case strings.EqualFold(bk, "content"):
-					if ni, c := maskAnthropicContent(bv, sess); c {
-						blk[bk] = ni
-						x[i] = blk
-						changed = true
-					}
-				case strings.EqualFold(bk, "input"):
-					if ni, c := maskJSONStrings(bv, sess); c {
-						blk[bk] = ni
-						x[i] = blk
-						changed = true
-					}
-				case strings.EqualFold(bk, "source"):
-					if src, ok := bv.(map[string]any); ok {
-						if (hasFoldedType(blk, "document") || hasFoldedType(src, "text")) && !isExclusivelyFoldedType(src, "base64", "url") {
-							if ns, c := maskAnthropicDocumentSource(src, sess); c {
-								blk[bk] = ns
-								x[i] = blk
-								changed = true
-							}
-						}
-					}
-				}
+			if nb, c := maskAnthropicBlock(item, sess); c {
+				x[i] = nb
+				changed = true
 			}
 		}
 		return x, changed

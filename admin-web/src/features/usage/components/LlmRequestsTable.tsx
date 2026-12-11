@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ListIcon, RefreshCwIcon, SearchIcon, StethoscopeIcon } from "lucide-react";
+import { ListIcon, RefreshCwIcon, SearchIcon, StethoscopeIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,7 +9,12 @@ import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { allGatewayProvidersQuery, allRouteGroupsQuery } from "~/features/model-gateway/api";
@@ -32,6 +37,7 @@ import {
   type UsageSearch,
 } from "~/features/usage/search";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { formatNumber } from "~/lib/format";
 
 type LlmRequest = components["schemas"]["LlmUsageRequest"];
@@ -60,7 +66,7 @@ type LlmRequestsTableProps = {
 
 /** Token、费用、速度与首字缺失时显示 "—"，不按 0 处理。 */
 export function LlmRequestsTable({ access, filters, search, onSearch }: LlmRequestsTableProps) {
-  const { t, i18n } = useTranslation(["llmUsage", "status"]);
+  const { t, i18n } = useTranslation(["llmUsage", "status", "common"]);
   const locale = i18n.language;
   const canDiagnose = can(access, "model_gateway.manage");
   const [inspecting, setInspecting] = useState<LlmRequest | null>(null);
@@ -318,6 +324,33 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
     },
   ];
 
+  const modelInput = useSyncedDebouncedFilter(search.llm_model, (llm_model) => set({ llm_model }));
+  const hasFilters = Boolean(
+    search.llm_user ||
+    search.llm_model ||
+    search.llm_status ||
+    search.llm_provider ||
+    search.llm_route_group ||
+    search.llm_virtual_key ||
+    search.llm_error_class ||
+    search.llm_retried,
+  );
+  const resetFilters = () => {
+    modelInput.clear();
+    set({
+      llm_user: undefined,
+      llm_model: undefined,
+      llm_status: undefined,
+      llm_provider: undefined,
+      llm_route_group: undefined,
+      llm_virtual_key: undefined,
+      llm_error_class: undefined,
+      llm_retried: undefined,
+    });
+  };
+  const showProviderSelect = canDiagnose && (providersQuery.data?.length ?? 0) > 0;
+  const showRouteGroupSelect = canDiagnose && (routeGroupsQuery.data?.length ?? 0) > 0;
+
   const toolbar = (
     <div className="flex flex-wrap items-center gap-2">
       {memberFilter ? (
@@ -333,12 +366,22 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
         <InputGroupInput
           aria-label={t("requests.filters.model")}
           placeholder={t("requests.filters.modelPlaceholder")}
-          value={search.llm_model ?? ""}
-          onChange={(event) => set({ llm_model: event.target.value.trim() || undefined })}
+          value={modelInput.text}
+          onChange={(event) => modelInput.onChange(event.target.value)}
         />
         <InputGroupAddon>
           <SearchIcon />
         </InputGroupAddon>
+        {modelInput.text ? (
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              aria-label={t("common:actions.clear")}
+              onClick={() => modelInput.clear()}
+            >
+              <XIcon />
+            </InputGroupButton>
+          </InputGroupAddon>
+        ) : null}
       </InputGroup>
       <OptionSelect
         className="w-40"
@@ -372,7 +415,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
           set({ llm_error_class: errorClass });
         }}
       />
-      {canDiagnose && (providersQuery.data?.length ?? 0) > 0 ? (
+      {showProviderSelect ? (
         <OptionSelect
           className="w-44"
           label={t("requests.filters.provider")}
@@ -384,7 +427,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
           onChange={(value) => set({ llm_provider: value === ALL ? undefined : value })}
         />
       ) : null}
-      {canDiagnose && (routeGroupsQuery.data?.length ?? 0) > 0 ? (
+      {showRouteGroupSelect ? (
         <OptionSelect
           className="w-44"
           label={t("requests.filters.routeGroup")}
@@ -412,10 +455,54 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       >
         <RefreshCwIcon
           data-icon="inline-start"
-          className={autoRefresh ? "animate-spin" : undefined}
+          className={autoRefresh && requests.isFetching ? "animate-spin" : undefined}
         />
         {t("requests.filters.autoRefresh")}
       </Button>
+      {search.llm_virtual_key ? (
+        <Badge variant="secondary" className="gap-1 font-mono text-xs">
+          <span>{t("requests.diagnostics.virtualKey", { id: search.llm_virtual_key })}</span>
+          <button
+            type="button"
+            aria-label={`${t("common:actions.clear")} ${t("requests.diagnostics.virtualKey", { id: search.llm_virtual_key })}`}
+            className="rounded-xs hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => set({ llm_virtual_key: undefined })}
+          >
+            <XIcon className="size-3" />
+          </button>
+        </Badge>
+      ) : null}
+      {search.llm_provider && !showProviderSelect ? (
+        <Badge variant="secondary" className="gap-1 font-mono text-xs">
+          <span>{search.llm_provider}</span>
+          <button
+            type="button"
+            aria-label={`${t("common:actions.clear")} ${search.llm_provider}`}
+            className="rounded-xs hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => set({ llm_provider: undefined })}
+          >
+            <XIcon className="size-3" />
+          </button>
+        </Badge>
+      ) : null}
+      {search.llm_route_group && !showRouteGroupSelect ? (
+        <Badge variant="secondary" className="gap-1 font-mono text-xs">
+          <span>{search.llm_route_group}</span>
+          <button
+            type="button"
+            aria-label={`${t("common:actions.clear")} ${search.llm_route_group}`}
+            className="rounded-xs hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => set({ llm_route_group: undefined })}
+          >
+            <XIcon className="size-3" />
+          </button>
+        </Badge>
+      ) : null}
+      {hasFilters ? (
+        <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
+          {t("common:actions.resetFilters")}
+        </Button>
+      ) : null}
     </div>
   );
 
@@ -425,6 +512,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
         columns={columns}
         data={requests.data?.items}
         isPending={requests.isPending}
+        isRefreshing={requests.isFetching && requests.isPlaceholderData}
         error={requests.error}
         onRetry={() => void requests.refetch()}
         getRowId={(row) => row.request_id}

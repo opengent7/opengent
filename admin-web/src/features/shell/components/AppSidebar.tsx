@@ -1,13 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BarChart3Icon,
   BotIcon,
   KeyIcon,
   KeyRoundIcon,
+  MonitorSmartphoneIcon,
   ShieldIcon,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BrandMark } from "~/components/BrandMark";
@@ -26,17 +28,14 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
   SidebarRail,
+  useSidebar,
 } from "~/components/ui/sidebar";
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
-import { providerRequestsPendingCountQuery } from "~/features/agents/api";
 import { publicBrandingQuery } from "~/features/auth/api";
-import { egressPendingCountQuery } from "~/features/config/api";
-import { customImagesQuery } from "~/features/custom-images/api";
-import { useCanApproveImages } from "~/features/custom-images/useImageAccess";
-import { PENDING_COUNT_STALE_MS } from "~/features/dashboard/api";
 import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
 import { isNavItemActive, PLATFORM_NAV, TENANT_NAV, visibleNav } from "~/features/shell/nav";
-import { useShellStore } from "~/features/shell/store";
+import { usePlatformPendingCounts, useTenantPendingCounts } from "~/features/shell/pending";
+import { parseStoredLocation, useShellStore } from "~/features/shell/store";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 
 type TenantNavProps = { access: TenantAccess };
@@ -45,7 +44,17 @@ export function AppSidebar() {
   const access = useCurrentAccess();
   const platform = useIsPlatformArea();
   const { pathname } = useLocation();
+  const { isMobile, setOpenMobile } = useSidebar();
   const account = pathname.startsWith("/account/");
+
+  const prevPathnameRef = useRef(pathname);
+  useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      if (isMobile) setOpenMobile(false);
+    }
+  }, [pathname, isMobile, setOpenMobile]);
+
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="gap-3 px-3 pt-3">
@@ -65,8 +74,32 @@ export function AppSidebar() {
   );
 }
 
+function NavPendingBadge({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <>
+      <SidebarMenuBadge
+        aria-hidden="true"
+        className="top-1/2! right-2 -translate-y-1/2 rounded-full bg-warning/15 px-1.5 text-[11px] font-semibold text-warning-foreground"
+      >
+        {count > 99 ? "99+" : count}
+      </SidebarMenuBadge>
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-warning-foreground group-data-[collapsible=icon]:block"
+      />
+    </>
+  );
+}
+
 function TenantHeader() {
-  const tenant = useCurrentTenant();
+  const currentTenant = useCurrentTenant();
+  const tenantDetail = useQuery({
+    ...tenantQuery(currentTenant?.slug ?? ""),
+    enabled: Boolean(currentTenant),
+    initialData: currentTenant ?? undefined,
+  });
+  const tenant = tenantDetail.data ?? currentTenant;
   const branding = useQuery(publicBrandingQuery());
   const activeBranding = tenant?.branding ?? branding.data?.branding;
   const lightAssetId =
@@ -130,28 +163,16 @@ function TenantNav({ access }: TenantNavProps) {
   const showManaged = !isTenantAdmin(access) && access.managedProjectIds.length > 0;
   const projects = useQuery({ ...tenantProjectsQuery(access.tenant.slug), enabled: showManaged });
   const managed = (projects.data ?? []).filter((p) => access.managedProjectIds.includes(p.id));
-  const canEgress = can(access, "config.view");
-  const canProviderRequests = isTenantAdmin(access);
-  const canImageApprovals = useCanApproveImages();
-  const egressPending = useQuery({
-    ...egressPendingCountQuery(access.tenant.slug),
-    staleTime: PENDING_COUNT_STALE_MS,
-    enabled: canEgress,
-  });
-  const providerRequestsPending = useQuery({
-    ...providerRequestsPendingCountQuery(access.tenant.slug),
-    enabled: canProviderRequests,
-  });
-  const imageApprovalsPending = useQuery({
-    ...customImagesQuery(access.tenant.slug),
-    staleTime: PENDING_COUNT_STALE_MS,
-    enabled: canImageApprovals,
-    select: (data) => data.items.filter((img) => img.pending_revisions > 0).length,
-  });
+  const pending = useTenantPendingCounts(access);
   const pendingCounts: Record<string, number> = {
-    egress: canEgress ? (egressPending.data ?? 0) : 0,
-    agents: canProviderRequests ? (providerRequestsPending.data ?? 0) : 0,
-    instanceTemplates: canImageApprovals ? (imageApprovalsPending.data ?? 0) : 0,
+    egress: pending.egress,
+    agents: pending.providerRequests,
+    instanceTemplates: pending.customImages,
+  };
+  const pendingSearch: Record<string, Record<string, string>> = {
+    egress: { tab: "requests", status: "pending" },
+    agents: { tab: "requests" },
+    instanceTemplates: { approval: "pending" },
   };
 
   return visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }).map(
@@ -170,6 +191,7 @@ function TenantNav({ access }: TenantNavProps) {
                   badgeCount > 0
                     ? t("shell:sidebar.pendingTooltip", { label, count: badgeCount })
                     : label;
+                const actionableSearch = badgeCount > 0 ? pendingSearch[item.key] : undefined;
                 return (
                   <SidebarMenuItem key={item.key}>
                     <SidebarMenuButton
@@ -177,25 +199,14 @@ function TenantNav({ access }: TenantNavProps) {
                       aria-label={badgeCount > 0 ? tooltipText : undefined}
                       isActive={isNavItemActive(item, params, pathname)}
                       className={badgeCount > 0 ? "pr-9" : undefined}
-                      render={<Link to={item.to} params={params} />}
+                      render={
+                        <Link to={item.to} params={params} search={actionableSearch as never} />
+                      }
                     >
                       <item.icon />
                       <span>{label}</span>
                     </SidebarMenuButton>
-                    {badgeCount > 0 ? (
-                      <>
-                        <SidebarMenuBadge
-                          aria-hidden="true"
-                          className="top-1/2! right-2 -translate-y-1/2 rounded-full bg-warning/15 px-1.5 text-[11px] font-semibold text-warning-foreground"
-                        >
-                          {badgeCount > 99 ? "99+" : badgeCount}
-                        </SidebarMenuBadge>
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute top-1.5 right-1.5 hidden size-2 rounded-full bg-warning-foreground group-data-[collapsible=icon]:block"
-                        />
-                      </>
-                    ) : null}
+                    <NavPendingBadge count={badgeCount} />
                     {item.key === "projects" && showManaged && managed.length > 0 ? (
                       <SidebarMenuSub aria-label={t("shell:sidebar.managedProjects")}>
                         {managed.map((p) => (
@@ -227,27 +238,39 @@ function TenantNav({ access }: TenantNavProps) {
 }
 
 function PlatformNav() {
-  const { t } = useTranslation("nav");
+  const { t } = useTranslation(["nav", "shell"]);
   const { pathname } = useLocation();
+  const pending = usePlatformPendingCounts(true);
+  const pendingCounts: Record<string, number> = {
+    tenantManagement: pending.signupRequests,
+  };
   return PLATFORM_NAV.map((group) => (
     <SidebarGroup key={group.key}>
       {group.hideLabel ? null : (
-        <SidebarGroupLabel>{t(`groups.${group.key}` as never)}</SidebarGroupLabel>
+        <SidebarGroupLabel>{t(`nav:groups.${group.key}` as never)}</SidebarGroupLabel>
       )}
       <SidebarGroupContent>
         <SidebarMenu>
           {group.items.map((item) => {
-            const label = t(`items.${item.key}` as never);
+            const label = t(`nav:items.${item.key}` as never);
+            const badgeCount = pendingCounts[item.key] ?? 0;
+            const tooltipText =
+              badgeCount > 0
+                ? t("shell:sidebar.pendingTooltip", { label, count: badgeCount })
+                : label;
             return (
               <SidebarMenuItem key={item.key}>
                 <SidebarMenuButton
-                  tooltip={label}
+                  tooltip={tooltipText}
+                  aria-label={badgeCount > 0 ? tooltipText : undefined}
                   isActive={isNavItemActive(item, {}, pathname)}
+                  className={badgeCount > 0 ? "pr-9" : undefined}
                   render={<Link to={item.to} />}
                 >
                   <item.icon />
                   <span>{label}</span>
                 </SidebarMenuButton>
+                <NavPendingBadge count={badgeCount} />
               </SidebarMenuItem>
             );
           })}
@@ -260,8 +283,9 @@ function PlatformNav() {
 function AccountNav() {
   const { t } = useTranslation("shell");
   const { pathname } = useLocation();
-  const navigate = useNavigate();
+  const normalized = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
   const lastConsolePath = useShellStore((s) => s.lastConsolePath);
+  const back = parseStoredLocation(lastConsolePath, "/");
   return (
     <>
       <SidebarGroup>
@@ -270,7 +294,7 @@ function AccountNav() {
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip={t("sidebar.backToConsole")}
-                onClick={() => void navigate({ to: (lastConsolePath ?? "/") as never })}
+                render={<Link to={back.to as never} search={back.search as never} />}
               >
                 <ArrowLeftIcon />
                 <span>{t("sidebar.backToConsole")}</span>
@@ -286,7 +310,7 @@ function AccountNav() {
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip={t("userMenu.apiTokens")}
-                isActive={pathname === "/account/api-tokens"}
+                isActive={normalized === "/account/api-tokens"}
                 render={<Link to="/account/api-tokens" />}
               >
                 <KeyIcon />
@@ -296,7 +320,7 @@ function AccountNav() {
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip={t("userMenu.modelKeys")}
-                isActive={pathname === "/account/model-keys"}
+                isActive={normalized === "/account/model-keys"}
                 render={<Link to="/account/model-keys" />}
               >
                 <BotIcon />
@@ -306,7 +330,7 @@ function AccountNav() {
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip={t("userMenu.myLlmUsage")}
-                isActive={pathname === "/account/llm-usage"}
+                isActive={normalized === "/account/llm-usage"}
                 render={<Link to="/account/llm-usage" />}
               >
                 <BarChart3Icon />
@@ -315,8 +339,18 @@ function AccountNav() {
             </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton
+                tooltip={t("userMenu.sessions")}
+                isActive={normalized === "/account/sessions"}
+                render={<Link to="/account/sessions" />}
+              >
+                <MonitorSmartphoneIcon />
+                <span>{t("userMenu.sessions")}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
                 tooltip={t("userMenu.changePassword")}
-                isActive={pathname === "/account/password"}
+                isActive={normalized === "/account/password"}
                 render={<Link to="/account/password" />}
               >
                 <KeyRoundIcon />

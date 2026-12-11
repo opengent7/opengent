@@ -514,7 +514,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       {valid && llmView === "report" ? (
         <>
           {overview.error ? (
-            <ErrorAlert error={overview.error} />
+            <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
           ) : (
             <section aria-label={t("totals")} className="flex flex-col gap-2">
               <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
@@ -595,7 +595,21 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
                                   : new Intl.NumberFormat(locale, { notation: "compact" }).format(v)
                               }
                             />
-                            <ChartTooltip content={<ChartTooltipContent />} />
+                            <ChartTooltip
+                              content={
+                                <ChartTooltipContent
+                                  formatter={
+                                    key === "cost"
+                                      ? (val) => (
+                                          <span className="font-mono font-medium tabular-nums">
+                                            {formatCurrency(String(val), locale)}
+                                          </span>
+                                        )
+                                      : undefined
+                                  }
+                                />
+                              }
+                            />
                             <Bar
                               dataKey={key}
                               fill={`var(--color-${key})`}

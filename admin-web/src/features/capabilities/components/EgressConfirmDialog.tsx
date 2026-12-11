@@ -54,7 +54,7 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
     onSuccess: onClose,
   });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && !allow.isPending && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("capabilities:egress.title", { name })}</DialogTitle>
@@ -63,7 +63,7 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
         {query.isPending ? (
           <Skeleton className="h-24" />
         ) : query.isError ? (
-          <ErrorAlert error={query.error} />
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <ul className="flex flex-col gap-2" aria-label={t("capabilities:egress.domains")}>
             {query.data.items.map((x) => (
@@ -105,7 +105,7 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
           </ul>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={allow.isPending} onClick={onClose}>
             {t("common:actions.close")}
           </Button>
           <Button

@@ -1,8 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -15,6 +18,7 @@ import {
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type ArchiveInstanceDialogProps = {
   name: string;
@@ -24,6 +28,7 @@ type ArchiveInstanceDialogProps = {
 
 export function ArchiveInstanceDialog({ name, onClose, onConfirm }: ArchiveInstanceDialogProps) {
   const { t } = useTranslation(["instances", "common"]);
+  const [submitError, setSubmitError] = useState<unknown>(null);
   const schema = z.object({
     reason: z
       .string()
@@ -35,10 +40,11 @@ export function ArchiveInstanceDialog({ name, onClose, onConfirm }: ArchiveInsta
     resolver: zodResolver(schema),
     defaultValues: { reason: "" },
   });
-  const { errors, isSubmitting } = form.formState;
+  const { errors, isSubmitting, isDirty } = form.formState;
+  const guard = useDirtyGuard({ dirty: isDirty, blocked: isSubmitting, onClose });
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !isSubmitting && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("instances:actions.archive.title")}</DialogTitle>
@@ -49,15 +55,17 @@ export function ArchiveInstanceDialog({ name, onClose, onConfirm }: ArchiveInsta
         <form
           noValidate
           onSubmit={form.handleSubmit(async ({ reason }) => {
+            setSubmitError(null);
             try {
               await onConfirm(reason);
               onClose();
-            } catch {
-              // 操作入口负责提示错误；保留原因以便重试。
+            } catch (err) {
+              setSubmitError(err);
             }
           })}
         >
           <FieldGroup>
+            {submitError ? <ErrorAlert error={submitError} /> : null}
             <Field data-invalid={Boolean(errors.reason)} data-disabled={isSubmitting}>
               <FieldLabel htmlFor="archive-instance-reason">
                 {t("instances:actions.archive.reasonLabel")}
@@ -74,7 +82,12 @@ export function ArchiveInstanceDialog({ name, onClose, onConfirm }: ArchiveInsta
               <FieldError id="archive-instance-reason-error" errors={[errors.reason]} />
             </Field>
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSubmitting}
+                onClick={guard.requestClose}
+              >
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" variant="destructive" disabled={isSubmitting}>
@@ -85,6 +98,7 @@ export function ArchiveInstanceDialog({ name, onClose, onConfirm }: ArchiveInsta
           </FieldGroup>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

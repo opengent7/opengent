@@ -12,10 +12,11 @@ import (
 )
 
 const pruneExpiredHTTPIdempotency = `-- name: PruneExpiredHTTPIdempotency :execrows
-DELETE FROM http_idempotency_records WHERE expires_at <= $1
+DELETE FROM http_idempotency_records
+WHERE ctid IN (SELECT sub.ctid FROM http_idempotency_records sub WHERE sub.expires_at <= $1 LIMIT 5000)
 `
 
-// scope: platform 定期清理过期的幂等记录。
+// scope: platform 定期清理过期的幂等记录（分批删除）。
 func (q *Queries) PruneExpiredHTTPIdempotency(ctx context.Context, expiresAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneExpiredHTTPIdempotency, expiresAt)
 	if err != nil {

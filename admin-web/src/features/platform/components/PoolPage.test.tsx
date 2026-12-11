@@ -99,11 +99,13 @@ describe("PoolPage", () => {
     });
     const row = await within(machines).findByRole("row", { name: /pool-gvisor-1/ });
     expect(within(row).getByText("1 / 2 就绪")).toBeVisible();
-    expect(within(row).getByText("gvisor")).toBeVisible();
-    expect(list).toHaveBeenCalledWith({
-      query: { project_id: undefined },
-      headers: { "X-OpenGent-Tenant": "platform-pool" },
-    });
+    expect(within(row).getByText(i18n.t("machines:sandboxLevels.gvisor"))).toBeVisible();
+    expect(list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: { project_id: undefined },
+        headers: { "X-OpenGent-Tenant": "platform-pool" },
+      }),
+    );
 
     const grants = screen.getByRole("region", { name: i18n.t("platform:pool.grants.title") });
     expect(await within(grants).findByRole("row", { name: /Acme/ })).toHaveTextContent(

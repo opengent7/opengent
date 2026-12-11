@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon, CopyIcon, ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
+import { ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -19,7 +20,6 @@ import {
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Spinner } from "~/components/ui/spinner";
-import { toast } from "~/components/ui/toast";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   allGatewayProvidersQuery,
@@ -79,7 +79,6 @@ function SignInBody({
   const [accountLabel, setAccountLabel] = useState("");
   const [oauthSession, setOAuthSession] = useState<ProviderPluginOAuthStart | null>(null);
   const [oauthCode, setOAuthCode] = useState("");
-  const [copiedCode, setCopiedCode] = useState(false);
 
   const methodLabel = (m: (typeof methods)[number]) => {
     const lang = i18n.language;
@@ -158,17 +157,6 @@ function SignInBody({
     onSuccess: () => onClose(),
   });
 
-  const copyDeviceCode = async (code: string) => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopiedCode(true);
-      toast.add({ type: "success", title: t("modelGateway:magpiePlugins.signIn.codeCopied") });
-      setTimeout(() => setCopiedCode(false), 1800);
-    } catch {
-      // ignore clipboard error in restricted contexts
-    }
-  };
-
   const activeError = startOAuth.error ?? finishOAuth.error ?? saveApiKey.error;
   const busy = startOAuth.isPending || finishOAuth.isPending || saveApiKey.isPending;
 
@@ -187,7 +175,13 @@ function SignInBody({
       <div className="flex flex-col gap-4 py-1">
         {activeError ? <ErrorAlert error={activeError} /> : null}
 
-        {matchingProviders.length === 0 ? (
+        {providersQuery.isPending ? (
+          <div className="flex items-center justify-center py-6">
+            <Spinner />
+          </div>
+        ) : providersQuery.isError ? (
+          <ErrorAlert error={providersQuery.error} onRetry={() => void providersQuery.refetch()} />
+        ) : matchingProviders.length === 0 ? (
           <Alert>
             <AlertDescription>{t("modelGateway:magpiePlugins.signIn.noProvider")}</AlertDescription>
           </Alert>
@@ -217,6 +211,9 @@ function SignInBody({
                     setMethodIdx(Number(v) || 0);
                     setOAuthSession(null);
                     setInputs({});
+                    startOAuth.reset();
+                    finishOAuth.reset();
+                    saveApiKey.reset();
                   }}
                 />
               </div>
@@ -299,19 +296,12 @@ function SignInBody({
                       <Badge variant="secondary" className="font-mono text-xs">
                         {oauthSession.device_code}
                       </Badge>
-                      <Button
-                        type="button"
+                      <CopyButton
+                        value={oauthSession.device_code}
+                        label={t("modelGateway:magpiePlugins.signIn.copyCode")}
+                        successToast={t("modelGateway:magpiePlugins.signIn.codeCopied")}
                         size="icon-sm"
-                        variant="ghost"
-                        aria-label={t("modelGateway:magpiePlugins.signIn.copyCode")}
-                        onClick={() => void copyDeviceCode(oauthSession.device_code!)}
-                      >
-                        {copiedCode ? (
-                          <CheckIcon className="size-3.5" />
-                        ) : (
-                          <CopyIcon className="size-3.5" />
-                        )}
-                      </Button>
+                      />
                     </div>
                   ) : null}
                 </div>

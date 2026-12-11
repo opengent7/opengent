@@ -72,10 +72,12 @@ SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.target_id, i.state, i.tunn
        p.status AS project_status,
        coalesce(u.status, '')::text AS user_status,
        coalesce(m.status, '')::text AS membership_status,
-       (pm.user_id IS NOT NULL)::boolean AS owner_in_project
+       (pm.user_id IS NOT NULL)::boolean AS owner_in_project,
+       coalesce(et.tenant_id = app_pool_tenant(), false)::boolean AS on_pool
 FROM agent_instances i
 JOIN tenants t ON t.id = i.tenant_id
 JOIN projects p ON p.tenant_id = i.tenant_id AND p.id = i.project_id
+LEFT JOIN execution_targets et ON et.id = i.target_id
 LEFT JOIN users u ON u.id = i.owner_id
 LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
 LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
@@ -95,6 +97,7 @@ type GetInstanceCredentialIdentityRow struct {
 	UserStatus       string
 	MembershipStatus string
 	OwnerInProject   bool
+	OnPool           bool
 }
 
 // scope: identity 凭据代换与模型网关按实例证书中的实例 ID 校验访问条件。
@@ -115,6 +118,7 @@ func (q *Queries) GetInstanceCredentialIdentity(ctx context.Context, id string) 
 		&i.UserStatus,
 		&i.MembershipStatus,
 		&i.OwnerInProject,
+		&i.OnPool,
 	)
 	return i, err
 }

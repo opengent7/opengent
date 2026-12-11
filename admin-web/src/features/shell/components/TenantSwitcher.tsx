@@ -96,6 +96,7 @@ export function TenantSwitcher() {
               <CommandGroup>
                 <CommandItem
                   value="platform"
+                  data-checked={platform}
                   onSelect={() => {
                     close();
                     void navigate({ to: "/platform" });
@@ -110,10 +111,13 @@ export function TenantSwitcher() {
               <CommandGroup heading={t("tenantSwitcher.myTenants")}>
                 {myTenants.map((m) => {
                   const clientOnly = !superAdmin && !membershipHasAdminAccess(m);
+                  const roleKey =
+                    m.role === "member" && m.manages_projects === true ? "project_admin" : m.role;
                   return (
                     <CommandItem
                       key={m.id}
                       value={`mine ${m.id}`}
+                      data-checked={!platform && tenant?.id === m.id}
                       disabled={!superAdmin && (m.status !== "active" || clientOnly)}
                       onSelect={() => go(m.slug)}
                     >
@@ -123,7 +127,7 @@ export function TenantSwitcher() {
                       ) : clientOnly ? (
                         <Badge variant="outline">{t("tenantSwitcher.clientOnly")}</Badge>
                       ) : (
-                        <Badge variant="secondary">{t(`roles.${m.role}`)}</Badge>
+                        <Badge variant="secondary">{t(`roles.${roleKey}`)}</Badge>
                       )}
                     </CommandItem>
                   );
@@ -133,7 +137,12 @@ export function TenantSwitcher() {
             {superAdmin && otherTenants.length > 0 ? (
               <CommandGroup heading={t("tenantSwitcher.allTenants")}>
                 {otherTenants.map((x) => (
-                  <CommandItem key={x.id} value={`other ${x.id}`} onSelect={() => go(x.slug)}>
+                  <CommandItem
+                    key={x.id}
+                    value={`other ${x.id}`}
+                    data-checked={!platform && tenant?.id === x.id}
+                    onSelect={() => go(x.slug)}
+                  >
                     <span className="flex-1 truncate">{x.name}</span>
                     {x.status !== "active" ? (
                       <Badge variant="outline">{t("tenantSwitcher.suspended")}</Badge>

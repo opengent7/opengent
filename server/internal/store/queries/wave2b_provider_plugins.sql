@@ -15,6 +15,14 @@ SELECT id, tenant_id, spec, package_name, resolved_version, package_digest,
 FROM model_gateway_provider_plugins
 WHERE tenant_id = $1 AND id = $2;
 
+-- name: ListTenantProviderPluginsByIDs :many
+SELECT id, tenant_id, spec, package_name, resolved_version, package_digest,
+       provider_id, display_name, website, default_npm, default_api_url,
+       status, last_error, auth_methods, plugin_options_schema, plugin_options,
+       discovered_models, capabilities, installed_at, synced_at, updated_at
+FROM model_gateway_provider_plugins
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
+
 -- name: GetTenantProviderPluginBySpec :one
 SELECT id, tenant_id, spec, package_name, resolved_version, package_digest,
        provider_id, display_name, website, default_npm, default_api_url,

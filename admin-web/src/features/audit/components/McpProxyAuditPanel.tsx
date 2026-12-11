@@ -1,12 +1,18 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCwIcon, SearchIcon, ShieldCheckIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { RefreshCwIcon, RotateCcwIcon, SearchIcon, ShieldCheckIcon, XIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -17,10 +23,12 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
+import { useCan } from "~/features/access/useCan";
 import { type AuditSearch, mcpProxyAuditQuery } from "~/features/audit/api";
 import type { McpProxyStatusFilter } from "~/features/capabilities/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
 
@@ -45,11 +53,19 @@ type McpProxyAuditPanelProps = {
 export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPanelProps) {
   const { t } = useTranslation(["audit", "capabilities", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
+  const canViewInstances = useCan("instances.view");
   const status = search.mcp_status;
-  const mcpServerId = search.mcp_server_id ?? "";
-  const trimmedServerId = mcpServerId.trim() || undefined;
+  const trimmedServerId = search.mcp_server_id?.trim() || undefined;
   const setMcp = (patch: Partial<AuditSearch>) =>
     onSearch({ ...search, tab: "mcp_proxy", mcp_cursor: undefined, ...patch });
+  const serverFilter = useSyncedDebouncedFilter(search.mcp_server_id, (v) =>
+    setMcp({ mcp_server_id: v }),
+  );
+  const hasFilters = Boolean(status || serverFilter.text.trim() || trimmedServerId);
+  const resetFilters = () => {
+    serverFilter.clear();
+    setMcp({ mcp_status: undefined, mcp_server_id: undefined });
+  };
 
   const query = useQuery(
     mcpProxyAuditQuery(tenant, {
@@ -103,13 +119,30 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
             <InputGroupInput
               placeholder={t("audit:mcpProxy.mcpServerPlaceholder")}
               aria-label={t("audit:mcpProxy.serverColumn")}
-              value={mcpServerId}
-              onChange={(e) => setMcp({ mcp_server_id: e.target.value.trim() || undefined })}
+              value={serverFilter.text}
+              onChange={(e) => serverFilter.onChange(e.target.value)}
             />
             <InputGroupAddon>
               <SearchIcon />
             </InputGroupAddon>
+            {serverFilter.text ? (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={t("common:actions.clear")}
+                  onClick={serverFilter.clear}
+                >
+                  <XIcon />
+                </InputGroupButton>
+              </InputGroupAddon>
+            ) : null}
           </InputGroup>
+          {hasFilters ? (
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
+              <RotateCcwIcon data-icon="inline-start" />
+              {t("common:actions.resetFilters")}
+            </Button>
+          ) : null}
         </div>
         <Button
           size="sm"
@@ -128,14 +161,7 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
       {query.isPending ? (
         <Skeleton className="h-48" />
       ) : query.isError ? (
-        <div className="flex flex-col gap-3">
-          <ErrorAlert error={query.error} />
-          <div>
-            <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
-              {t("common:actions.retry")}
-            </Button>
-          </div>
-        </div>
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <>
           {items.length === 0 ? (
@@ -171,12 +197,30 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
                           <span className="font-mono font-medium">
                             {row.mcp_server_name || row.mcp_server_id}
                           </span>
-                          <span className="font-mono text-muted-foreground">
-                            {row.mcp_server_id}
-                          </span>
+                          {row.mcp_server_name ? (
+                            <span className="font-mono text-muted-foreground">
+                              {row.mcp_server_id}
+                            </span>
+                          ) : null}
                         </div>
                       </TableCell>
-                      <TableCell className="font-mono text-xs">{row.instance_id}</TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {row.instance_id ? (
+                          canViewInstances ? (
+                            <Link
+                              to="/t/$tenantSlug/instances/$instanceId"
+                              params={{ tenantSlug: tenant, instanceId: row.instance_id }}
+                              className="text-primary underline-offset-4 hover:underline"
+                            >
+                              {row.instance_id}
+                            </Link>
+                          ) : (
+                            row.instance_id
+                          )
+                        ) : (
+                          "—"
+                        )}
+                      </TableCell>
                       <TableCell className="whitespace-nowrap text-xs">
                         <span className="font-mono font-medium">{row.method}</span>
                         <span className="ml-1.5 text-muted-foreground">

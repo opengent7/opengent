@@ -115,10 +115,13 @@ type Querier interface {
 	CountServiceAccounts(ctx context.Context, tenantID string) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
 	CountTargetInstances(ctx context.Context, arg CountTargetInstancesParams) (int64, error)
+	CountTargetInstancesByTargets(ctx context.Context, arg CountTargetInstancesByTargetsParams) ([]CountTargetInstancesByTargetsRow, error)
 	CountTargetInstancesOnOtherEntry(ctx context.Context, arg CountTargetInstancesOnOtherEntryParams) (int64, error)
+	CountTargetInstancesOnOtherEntryByTargets(ctx context.Context, arg CountTargetInstancesOnOtherEntryByTargetsParams) ([]CountTargetInstancesOnOtherEntryByTargetsRow, error)
 	CountTargetLiveInstances(ctx context.Context, arg CountTargetLiveInstancesParams) (int64, error)
 	CountTargetNodes(ctx context.Context, arg CountTargetNodesParams) (int64, error)
 	CountTargetPlatformEgressPending(ctx context.Context, arg CountTargetPlatformEgressPendingParams) (int64, error)
+	CountTargetPlatformEgressPendingByTargets(ctx context.Context, arg CountTargetPlatformEgressPendingByTargetsParams) ([]CountTargetPlatformEgressPendingByTargetsRow, error)
 	CountTenantProjects(ctx context.Context, arg CountTenantProjectsParams) (int64, error)
 	CountTenantRouteGroups(ctx context.Context, arg CountTenantRouteGroupsParams) (int64, error)
 	CountTenants(ctx context.Context, arg CountTenantsParams) (int64, error)
@@ -653,6 +656,7 @@ type Querier interface {
 	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
 	ListInstanceEventsPage(ctx context.Context, arg ListInstanceEventsPageParams) ([]InstanceEvent, error)
 	ListInstanceModelRoutes(ctx context.Context, tenantID string) ([]ListInstanceModelRoutesRow, error)
+	ListInstanceNamesByIDs(ctx context.Context, arg ListInstanceNamesByIDsParams) ([]ListInstanceNamesByIDsRow, error)
 	ListInstanceOperationsPage(ctx context.Context, arg ListInstanceOperationsPageParams) ([]Operation, error)
 	ListInstanceSecretBindings(ctx context.Context, arg ListInstanceSecretBindingsParams) ([]Secret, error)
 	ListInstanceSnapshotPacks(ctx context.Context, arg ListInstanceSnapshotPacksParams) ([]SnapshotPack, error)
@@ -750,6 +754,7 @@ type Querier interface {
 	ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error)
 	ListPoolTargetIDs(ctx context.Context) ([]string, error)
 	ListProjectMembers(ctx context.Context, arg ListProjectMembersParams) ([]ListProjectMembersRow, error)
+	ListProjectNamesByIDs(ctx context.Context, arg ListProjectNamesByIDsParams) ([]ListProjectNamesByIDsRow, error)
 	ListProjectPendingEgressRequests(ctx context.Context, arg ListProjectPendingEgressRequestsParams) ([]ListProjectPendingEgressRequestsRow, error)
 	ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
@@ -786,6 +791,7 @@ type Querier interface {
 	ListRuntimeVerifications(ctx context.Context, arg ListRuntimeVerificationsParams) ([]RuntimeVerification, error)
 	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
 	ListSandboxTemplates(ctx context.Context, arg ListSandboxTemplatesParams) ([]SandboxTemplate, error)
+	ListSandboxTemplatesByTargets(ctx context.Context, arg ListSandboxTemplatesByTargetsParams) ([]SandboxTemplate, error)
 	// 调度候选：指定目标下的节点及其已取得容量的实例之和（只排除仍在启动前 schedule 阶段争取容量的创建/重试/启动/唤醒操作，
 	// 正在运行并提交了 restart / stop / snapshot 等操作的实例仍持有节点容量）。
 	ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error)
@@ -797,6 +803,7 @@ type Querier interface {
 	ListScheduledSnapshotCandidates(ctx context.Context, arg ListScheduledSnapshotCandidatesParams) ([]AgentInstance, error)
 	// scope: platform 定时唤醒任务跨租户扫描即将到期的休眠实例。
 	ListScheduledWakes(ctx context.Context, before pgtype.Timestamptz) ([]ListScheduledWakesRow, error)
+	ListSecretsByIDs(ctx context.Context, arg ListSecretsByIDsParams) ([]Secret, error)
 	ListSelfServicePlans(ctx context.Context) ([]Plan, error)
 	ListServiceAccounts(ctx context.Context, arg ListServiceAccountsParams) ([]ListServiceAccountsRow, error)
 	// scope: platform 会话上限巡检任务跨租户扫描运行中的限时沙箱实例。
@@ -811,8 +818,12 @@ type Querier interface {
 	ListSubagents(ctx context.Context, tenantID string) ([]Subagent, error)
 	ListSuperAdmins(ctx context.Context) ([]ListSuperAdminsRow, error)
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
+	ListTargetAssignmentsByTargets(ctx context.Context, arg ListTargetAssignmentsByTargetsParams) ([]ListTargetAssignmentsByTargetsRow, error)
+	ListTargetK8sCredentialsByTargets(ctx context.Context, arg ListTargetK8sCredentialsByTargetsParams) ([]TargetK8sCredential, error)
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
 	ListTargetNodesArchAndCluster(ctx context.Context, arg ListTargetNodesArchAndClusterParams) ([]ListTargetNodesArchAndClusterRow, error)
+	ListTargetNodesByTargets(ctx context.Context, arg ListTargetNodesByTargetsParams) ([]TargetNode, error)
+	ListTargetSandboxConfigsByTargets(ctx context.Context, arg ListTargetSandboxConfigsByTargetsParams) ([]TargetSandboxConfig, error)
 	ListTargetSandboxInstances(ctx context.Context, arg ListTargetSandboxInstancesParams) ([]AgentInstance, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
 	ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error)
@@ -825,6 +836,7 @@ type Querier interface {
 	ListTenantOTLPExporters(ctx context.Context, tenantID string) ([]TenantOtlpExporter, error)
 	ListTenantOperationsPage(ctx context.Context, arg ListTenantOperationsPageParams) ([]ListTenantOperationsPageRow, error)
 	ListTenantProviderPlugins(ctx context.Context, tenantID string) ([]ModelGatewayProviderPlugin, error)
+	ListTenantProviderPluginsByIDs(ctx context.Context, arg ListTenantProviderPluginsByIDsParams) ([]ModelGatewayProviderPlugin, error)
 	ListTenantProviders(ctx context.Context, tenantID string) ([]TenantProvider, error)
 	// 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
@@ -844,6 +856,7 @@ type Querier interface {
 	// scope: platform 清扫任务扫描已完成但尚未打排查标签的构建。
 	ListUntaggedImageBuilds(ctx context.Context, arg ListUntaggedImageBuildsParams) ([]ListUntaggedImageBuildsRow, error)
 	ListUserApiTokens(ctx context.Context, arg ListUserApiTokensParams) ([]ApiToken, error)
+	ListUsersByIDs(ctx context.Context, ids []string) ([]User, error)
 	ListVirtualKeysLLMUsageBudgetWindows(ctx context.Context, arg ListVirtualKeysLLMUsageBudgetWindowsParams) ([]ListVirtualKeysLLMUsageBudgetWindowsRow, error)
 	// 续传：仅读取对调用者可见的事件及涉及调用者转出所有权的记录，使同租户其他成员的事件不会挤占本人的续传上限。
 	ListVisibleInstanceEventsAfter(ctx context.Context, arg ListVisibleInstanceEventsAfterParams) ([]InstanceEvent, error)
@@ -993,33 +1006,33 @@ type Querier interface {
 	// scope: platform 平台概览：按运行中实例数、实例总数与创建时间排序的前 N 个租户及其资源占用。
 	PlatformTopTenants(ctx context.Context, arg PlatformTopTenantsParams) ([]PlatformTopTenantsRow, error)
 	PluginVersionNumbers(ctx context.Context, tenantID string) ([]PluginVersionNumbersRow, error)
-	// scope: platform 定期清理超出保留期的告警投递历史记录。
+	// scope: platform 定期清理超出保留期的告警投递历史记录（分批删除）。
 	PruneAlertDeliveries(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
-	// scope: platform 定期清理过期的出站拦截记录。
+	// scope: platform 定期清理过期的出站拦截记录（分批删除）。
 	PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
-	// scope: platform 定期清理过期的幂等记录。
+	// scope: platform 定期清理过期的幂等记录（分批删除）。
 	PruneExpiredHTTPIdempotency(ctx context.Context, expiresAt pgtype.Timestamptz) (int64, error)
 	PruneExpiredLLMRequestPayloads(ctx context.Context, arg PruneExpiredLLMRequestPayloadsParams) (int64, error)
 	// scope: platform 清理已过期的 OAuth PKCE 状态记录。
 	PruneExpiredMCPOAuthStates(ctx context.Context) error
 	// scope: platform 定期清理过期的 OIDC 登录状态。
 	PruneExpiredOIDCStates(ctx context.Context, expiresAt pgtype.Timestamptz) error
-	// scope: platform 定期清理过期的实例事件。
+	// scope: platform 定期清理过期的实例事件（分批删除）。
 	PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error)
 	PruneLLMAttemptUsageEvents(ctx context.Context, arg PruneLLMAttemptUsageEventsParams) (int64, error)
 	PruneLLMAttempts(ctx context.Context, arg PruneLLMAttemptsParams) (int64, error)
 	PruneLLMBackendCosts(ctx context.Context, arg PruneLLMBackendCostsParams) (int64, error)
-	// scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录。
+	// scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录（分批删除）。
 	PruneMcpProxyRequests(ctx context.Context, before pgtype.Timestamptz) (int64, error)
 	PruneModelContinuationBindings(ctx context.Context, arg PruneModelContinuationBindingsParams) (int64, error)
 	PruneModelUsageEvents(ctx context.Context, arg PruneModelUsageEventsParams) (int64, error)
 	PruneModelUsageHourly(ctx context.Context, arg PruneModelUsageHourlyParams) (int64, error)
 	// scope: platform 定期清理过期的邮箱验证。
 	PruneOIDCVerifications(ctx context.Context, expiresAt pgtype.Timestamptz) error
-	// scope: platform 定期清理已汇总的用量事件。
+	// scope: platform 定期清理已汇总的用量事件（分批删除并前置 started_at < $1 以命中 usage_events_started 索引）。
 	// 保留仍在运行的区间（ended_at IS NULL），避免截断进行中的计时。
-	PruneUsageEvents(ctx context.Context, endedAt pgtype.Timestamptz) (int64, error)
-	// scope: platform 定期清理过期的用量记录。
+	PruneUsageEvents(ctx context.Context, startedAt pgtype.Timestamptz) (int64, error)
+	// scope: platform 定期清理过期的用量记录（分批删除）。
 	PruneUsageRecords(ctx context.Context, periodStart pgtype.Timestamptz) (int64, error)
 	PublishCustomImage(ctx context.Context, arg PublishCustomImageParams) (CustomImage, error)
 	// 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。

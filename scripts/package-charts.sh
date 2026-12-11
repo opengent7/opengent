@@ -40,8 +40,16 @@ for chart in opengent opengent-operator; do
     if ! grep -q 't3code://app' <<<"$gw_tpl"; then
       echo "gateway default OPENGENT_HTTP__ALLOWED_ORIGINS must include t3code://app" >&2; exit 1
     fi
+    # 禁止在 existingSecret 模式下同时明文传入 database.url 或 mail.password，防止凭据落入 PodSpec。
+    if helm template t "$root/deploy/helm/$chart" --set secrets.existingSecret=my-sec --set database.url=postgres://u:p@h/db >/dev/null 2>&1; then
+      echo "database.url alongside secrets.existingSecret must fail" >&2; exit 1
+    fi
+    if helm template t "$root/deploy/helm/$chart" --set secrets.existingSecret=my-sec --set mail.smtpAddr=smtp:25 --set mail.password=secret >/dev/null 2>&1; then
+      echo "mail.password alongside secrets.existingSecret must fail" >&2; exit 1
+    fi
   fi
   helm package "$root/deploy/helm/$chart" --version "$chart_version" --app-version "$version" -d "$out" >/dev/null
 done
-(cd "$out" && sha256sum opengent-"$chart_version".tgz opengent-operator-"$chart_version".tgz > charts-"$chart_version".sha256)
+sha256_cmd() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+(cd "$out" && sha256_cmd opengent-"$chart_version".tgz opengent-operator-"$chart_version".tgz > charts-"$chart_version".sha256)
 ls "$out"

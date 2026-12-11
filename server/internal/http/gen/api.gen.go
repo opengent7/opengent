@@ -3715,16 +3715,16 @@ func (e McpProxyRequestTransport) Valid() bool {
 
 // Defines values for McpRemoteTransport.
 const (
-	McpRemoteTransportSse            McpRemoteTransport = "sse"
-	McpRemoteTransportStreamableHttp McpRemoteTransport = "streamable_http"
+	Sse            McpRemoteTransport = "sse"
+	StreamableHttp McpRemoteTransport = "streamable_http"
 )
 
 // Valid indicates whether the value is a known member of the McpRemoteTransport enum.
 func (e McpRemoteTransport) Valid() bool {
 	switch e {
-	case McpRemoteTransportSse:
+	case Sse:
 		return true
-	case McpRemoteTransportStreamableHttp:
+	case StreamableHttp:
 		return true
 	default:
 		return false
@@ -25745,9 +25745,6 @@ type CheckSandboxDriverParams struct {
 type ListSecretsParams struct {
 	Scope     *ListSecretsParamsScope `form:"scope,omitempty" json:"scope,omitempty"`
 	ProjectId *string                 `form:"project_id,omitempty" json:"project_id,omitempty"`
-
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
-	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
@@ -48960,25 +48957,6 @@ func (siw *ServerInterfaceWrapper) ListSecrets(c *gin.Context) {
 	}
 
 	headers := c.Request.Header
-
-	// ------------- Optional header parameter "Idempotency-Key" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
-		var IdempotencyKey IdempotencyKey
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
-			return
-		}
-
-		params.IdempotencyKey = &IdempotencyKey
-
-	}
 
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {

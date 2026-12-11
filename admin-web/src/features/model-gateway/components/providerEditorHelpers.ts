@@ -1,0 +1,317 @@
+import type { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { toast } from "~/components/ui/toast";
+import type { GatewayProvider, Protocol, UpstreamCloudConfig } from "~/features/model-gateway/api";
+import {
+  autoPublishRouteGroupsForProvider,
+  type AutoPublishModelTarget,
+} from "~/features/model-gateway/autoPublishRoutes";
+import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import type { DraftUrls } from "~/features/model-gateway/providerDraft";
+import type { ProviderDraftModel } from "~/features/model-gateway/useProviderModels";
+
+export const EDITABLE_UPSTREAM_PROVIDERS = [
+  "openai_compatible",
+  "openai",
+  "anthropic",
+  "gemini",
+  "bedrock",
+  "vertex",
+  "azure",
+] as const;
+
+export function defaultCloudConfigForUpstream(upstream: string): UpstreamCloudConfig {
+  if (upstream === "bedrock") {
+    return { aws_region: "us-east-1", aws_auth_mode: "sigv4", aws_api_mode: "invoke_model" };
+  }
+  if (upstream === "vertex") {
+    return { gcp_auth_mode: "service_account", gcp_location: "global", gcp_publisher: "google" };
+  }
+  if (upstream === "azure") {
+    return { azure_api_version: "2025-04-01-preview" };
+  }
+  return {};
+}
+
+export function initialBaseApi(p: GatewayProvider | null): Protocol {
+  if (
+    p?.base_api === "chat" ||
+    p?.base_api === "responses" ||
+    p?.base_api === "anthropic" ||
+    p?.base_api === "gemini"
+  ) {
+    return p.base_api;
+  }
+  if (p?.chat_base_url) return "chat";
+  if (p?.responses_base_url) return "responses";
+  if (p?.anthropic_base_url) return "anthropic";
+  if (p?.gemini_base_url) return "gemini";
+  if (p?.upstream_provider === "anthropic") return "anthropic";
+  if (p?.upstream_provider === "gemini") return "gemini";
+  return "chat";
+}
+
+export function initialProtocolUrls(p: GatewayProvider | null, baseApi: Protocol) {
+  let chat = p?.chat_base_url ?? "";
+  let responses = p?.responses_base_url ?? "";
+  let anthropic = p?.anthropic_base_url ?? "";
+  let gemini = p?.gemini_base_url ?? "";
+  if (p?.upstream_base_url && !chat && !responses && !anthropic && !gemini) {
+    if (baseApi === "anthropic") anthropic = p.upstream_base_url;
+    else if (baseApi === "responses") responses = p.upstream_base_url;
+    else if (baseApi === "gemini") gemini = p.upstream_base_url;
+    else chat = p.upstream_base_url;
+  }
+  return { chat, responses, anthropic, gemini };
+}
+
+export function defaultPlaceholderForProtocol(proto: Protocol): string {
+  if (proto === "anthropic") return "https://api.anthropic.com";
+  if (proto === "gemini") return "https://generativelanguage.googleapis.com";
+  return "https://api.openai.com/v1";
+}
+
+export function vertexHostForLocation(loc: string): string {
+  const clean = loc.trim().toLowerCase();
+  if (!clean || clean === "global") return "aiplatform.googleapis.com";
+  if (clean === "us" || clean === "eu") return `aiplatform.${clean}.rep.googleapis.com`;
+  return `${clean}-aiplatform.googleapis.com`;
+}
+
+export function isStandardBedrockUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return (
+      (host.startsWith("bedrock-runtime.") && host.endsWith(".amazonaws.com")) ||
+      (host.startsWith("bedrock-mantle.") && host.endsWith(".api.aws"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isStandardVertexUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return (
+      host === "aiplatform.googleapis.com" ||
+      host.endsWith("-aiplatform.googleapis.com") ||
+      (host.startsWith("aiplatform.") && host.endsWith(".rep.googleapis.com"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function computeBedrockSyncedUrls(opts: {
+  editing: boolean;
+  urls: DraftUrls;
+  region: string;
+  apiMode: "invoke_model" | "converse" | "mantle";
+  modeChanged: boolean;
+}): { urls: DraftUrls; baseApi?: Protocol } | null {
+  const canSync =
+    !opts.editing ||
+    (isStandardBedrockUrl(opts.urls.chat) &&
+      isStandardBedrockUrl(opts.urls.responses) &&
+      isStandardBedrockUrl(opts.urls.anthropic));
+  if (!canSync || !opts.region) return null;
+  if (opts.apiMode === "mantle") {
+    const url = `https://bedrock-mantle.${opts.region}.api.aws`;
+    return {
+      urls: { ...opts.urls, chat: url, responses: url, anthropic: url },
+      ...(opts.modeChanged ? { baseApi: "chat" as const } : {}),
+    };
+  }
+  const url = `https://bedrock-runtime.${opts.region}.amazonaws.com`;
+  if (opts.apiMode === "converse") {
+    return {
+      urls: { ...opts.urls, chat: url, responses: "", anthropic: "" },
+      ...(opts.modeChanged ? { baseApi: "chat" as const } : {}),
+    };
+  }
+  return {
+    urls: {
+      ...opts.urls,
+      chat: url,
+      ...(opts.modeChanged ? { responses: "" } : {}),
+      anthropic: url,
+    },
+    ...(opts.modeChanged ? { baseApi: "anthropic" as const } : {}),
+  };
+}
+
+export function computeVertexSyncedUrls(opts: {
+  editing: boolean;
+  urls: DraftUrls;
+  location: string;
+  authMode: "service_account" | "api_key";
+  authModeChanged: boolean;
+}): { urls: DraftUrls; baseApi?: Protocol } | null {
+  const canSync =
+    !opts.editing ||
+    (isStandardVertexUrl(opts.urls.gemini) &&
+      isStandardVertexUrl(opts.urls.anthropic) &&
+      isStandardVertexUrl(opts.urls.chat));
+  if (!canSync) return null;
+  const loc = opts.authModeChanged ? opts.location || "global" : opts.location;
+  if (!loc) return null;
+  const url = `https://${vertexHostForLocation(loc)}`;
+  if (opts.authMode === "api_key") {
+    return {
+      urls: { ...opts.urls, gemini: url, chat: "", anthropic: "" },
+      ...(opts.authModeChanged ? { baseApi: "gemini" as const } : {}),
+    };
+  }
+  return {
+    urls: { ...opts.urls, gemini: url, anthropic: url, chat: url },
+  };
+}
+
+export async function runAutoPublishRoutes(opts: {
+  created: GatewayProvider;
+  targets: AutoPublishModelTarget[];
+  invalidateRouteGroups: () => void;
+  t: ReturnType<typeof useTranslation<["modelGateway", "common"]>>["t"];
+}) {
+  try {
+    const summary = await autoPublishRouteGroupsForProvider(opts.created, opts.targets);
+    opts.invalidateRouteGroups();
+    if (summary.created > 0 || summary.updated > 0) {
+      toast.add({
+        type: summary.failed.length > 0 ? "warning" : "success",
+        title: opts.t("modelGateway:providerEditor.autoPublishDone", {
+          created: summary.created,
+          updated: summary.updated,
+          failed: summary.failed.length,
+        }),
+      });
+    }
+    if (summary.skippedDraftsOrScope > 0) {
+      toast.add({
+        type: "info",
+        title: opts.t("modelGateway:providerEditor.autoPublishSkippedDrafts", {
+          count: summary.skippedDraftsOrScope,
+        }),
+      });
+    }
+    if (summary.failed.length > 0) {
+      toast.add({
+        type: "warning",
+        title: opts.t("modelGateway:providerEditor.autoPublishFailed", {
+          failed: summary.failed.length,
+          reason: gatewayErrorMessage(summary.failed[0]!.error, "publish"),
+        }),
+      });
+    }
+  } catch (err) {
+    toast.add({
+      type: "warning",
+      title: opts.t("modelGateway:providerEditor.autoPublishFailed", {
+        failed: opts.targets.length,
+        reason: gatewayErrorMessage(err, "publish"),
+      }),
+    });
+  }
+}
+
+export async function syncProviderCatalogModels(opts: {
+  tenant: string;
+  providerId: string;
+  mergedModels: ProviderDraftModel[];
+  sendPerProtocolUrls: boolean;
+  routableProtos: (protos: Protocol[], enforceConfigured: boolean) => Protocol[];
+  committedCatalog: Set<string>;
+  setProtocolOverrides: (
+    updater: (prev: Record<string, Protocol[]>) => Record<string, Protocol[]>,
+  ) => void;
+  setSelectedOverrides: (
+    updater: (prev: Record<string, boolean>) => Record<string, boolean>,
+  ) => void;
+  fetchFreshCatalog: () => Promise<
+    Awaited<ReturnType<typeof api.modelGateway.listModelCatalogEntries>>["items"]
+  >;
+  invalidateModels: () => void;
+}) {
+  let catalogAttempted = false;
+  try {
+    for (const m of opts.mergedModels) {
+      if (m.existingEntry) {
+        const protosChanged =
+          JSON.stringify([...m.protocols].sort()) !==
+          JSON.stringify([...m.existingEntry.protocols].sort());
+        if (m.selected !== m.existingEntry.enabled || protosChanged) {
+          catalogAttempted = true;
+          await api.modelGateway.updateModelCatalogEntry({
+            path: { provider: opts.providerId, model: m.existingEntry.id },
+            body: {
+              enabled: m.selected,
+              ...(protosChanged ? { protocols: m.protocols } : {}),
+            },
+          });
+        }
+      } else if (m.selected && !opts.committedCatalog.has(m.id)) {
+        const desiredProtos = opts.routableProtos(m.protocols, opts.sendPerProtocolUrls);
+        if (desiredProtos.length === 0) continue;
+        catalogAttempted = true;
+        try {
+          await api.modelGateway.createModelCatalogEntry({
+            path: { provider: opts.providerId },
+            body: {
+              backend_model: m.id,
+              model_slug: m.id,
+              display_name: m.displayName || undefined,
+              protocols: desiredProtos,
+              context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
+              enabled: true,
+            },
+          });
+          opts.committedCatalog.add(m.id);
+        } catch (err) {
+          // Reconcile server state on 409 instead of swallowing it in case a concurrent admin created it differently.
+          if (
+            typeof err === "object" &&
+            err !== null &&
+            "code" in err &&
+            (err as { code?: unknown }).code === "CONFLICT"
+          ) {
+            // Save local overrides before reconciliation PATCH so a failed PATCH + refetch cannot revert chosen protocols.
+            opts.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
+            opts.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
+            const freshEntries = await opts.fetchFreshCatalog();
+            const existing = freshEntries.find(
+              (e) => e.backend_model === m.id && !e.backend_route_ref,
+            );
+            if (!existing) {
+              throw err;
+            }
+            const sameProtos =
+              JSON.stringify([...existing.protocols].sort()) ===
+              JSON.stringify([...desiredProtos].sort());
+            if (!existing.enabled || !sameProtos) {
+              await api.modelGateway.updateModelCatalogEntry({
+                path: { provider: opts.providerId, model: existing.id },
+                body: {
+                  enabled: true,
+                  ...(sameProtos ? {} : { protocols: desiredProtos }),
+                },
+              });
+            }
+            opts.committedCatalog.add(m.id);
+          } else {
+            throw err;
+          }
+        }
+      }
+    }
+  } finally {
+    if (catalogAttempted) {
+      opts.invalidateModels();
+    }
+  }
+}

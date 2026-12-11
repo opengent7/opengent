@@ -178,6 +178,48 @@ func ScanTopLevelFields(src []byte, dst []TopLevelField) (count int, overflow bo
 	}
 }
 
+// VisitArraySpans validates that src is a single JSON array and invokes fn with each element's
+// [start, end) byte span inside src without allocating. Returning false from fn stops early
+// (returning true because scanning stopped cleanly before end).
+func VisitArraySpans(src []byte, fn func(start, end int) bool) bool {
+	n := len(src)
+	pos := skipJSONSpace(src, 0)
+	if pos >= n || src[pos] != '[' {
+		return false
+	}
+	pos = skipJSONSpace(src, pos+1)
+	if pos >= n {
+		return false
+	}
+	if src[pos] == ']' {
+		pos = skipJSONSpace(src, pos+1)
+		return pos == n
+	}
+	for {
+		elStart := pos
+		elEnd, valid := skipJSONValue(src, elStart)
+		if !valid {
+			return false
+		}
+		if !fn(elStart, elEnd) {
+			return true
+		}
+		pos = skipJSONSpace(src, elEnd)
+		if pos >= n {
+			return false
+		}
+		if src[pos] == ',' {
+			pos = skipJSONSpace(src, pos+1)
+			continue
+		}
+		if src[pos] == ']' {
+			pos = skipJSONSpace(src, pos+1)
+			return pos == n
+		}
+		return false
+	}
+}
+
 // ScanArraySpans validates that src is a single JSON array and writes element spans into dst
 // without escaping dst to the heap.
 func ScanArraySpans(src []byte, dst []Span) (count int, overflow bool, ok bool) {

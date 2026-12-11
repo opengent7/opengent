@@ -77,6 +77,7 @@ export function ContentRoutingEditor({
   const [shownChars, setShownChars] = useState<Record<string, boolean>>({});
   const [shownKeywords, setShownKeywords] = useState<Record<string, boolean>>({});
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  const [timeoutDraft, setTimeoutDraft] = useState<string | null>(null);
 
   const stableKeys = ruleIds.slice(0, rules.length);
   while (stableKeys.length < rules.length) {
@@ -331,7 +332,8 @@ export function ContentRoutingEditor({
                         <input
                           type="number"
                           min={0}
-                          className="w-14 bg-transparent text-xs outline-none tabular-nums"
+                          aria-label={t("modelGateway:routeEditor.ruleMinChars")}
+                          className="w-14 rounded-xs bg-transparent text-xs outline-none tabular-nums focus-visible:ring-2 focus-visible:ring-ring"
                           placeholder="—"
                           value={rule.min_message_chars ?? ""}
                           onChange={(e) => {
@@ -352,7 +354,8 @@ export function ContentRoutingEditor({
                         <input
                           type="number"
                           min={0}
-                          className="w-14 bg-transparent text-xs outline-none tabular-nums"
+                          aria-label={t("modelGateway:routeEditor.ruleMaxChars")}
+                          className="w-14 rounded-xs bg-transparent text-xs outline-none tabular-nums focus-visible:ring-2 focus-visible:ring-ring"
                           placeholder="—"
                           value={rule.max_message_chars ?? ""}
                           onChange={(e) => {
@@ -394,7 +397,8 @@ export function ContentRoutingEditor({
                         </span>
                         <input
                           type="text"
-                          className="w-32 bg-transparent text-xs outline-none"
+                          aria-label={t("modelGateway:routeEditor.ruleKeywords")}
+                          className="w-32 rounded-xs bg-transparent text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           placeholder={t("modelGateway:routeEditor.ruleKeywordsPlaceholder")}
                           value={rawKeywords[ruleKey] ?? (rule.keywords ?? []).join(", ")}
                           onChange={(e) => {
@@ -602,16 +606,26 @@ export function ContentRoutingEditor({
                 max={MAX_DECISION_TIMEOUT_MS}
                 className="h-8 w-28 text-xs"
                 placeholder={t("modelGateway:routeEditor.decisionTimeout")}
-                value={decisionModel.timeout_ms ?? 3000}
+                value={timeoutDraft ?? String(decisionModel.timeout_ms ?? 3000)}
                 onChange={(e) => {
-                  const parsed = Number.parseInt(e.target.value, 10);
+                  const raw = e.target.value;
+                  setTimeoutDraft(raw);
+                  const parsed = Number.parseInt(raw, 10);
+                  if (
+                    !Number.isNaN(parsed) &&
+                    parsed >= MIN_DECISION_TIMEOUT_MS &&
+                    parsed <= MAX_DECISION_TIMEOUT_MS
+                  ) {
+                    emit(rules, { ...decisionModel, timeout_ms: parsed });
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Number.parseInt(timeoutDraft ?? "", 10);
                   const clamped = Number.isNaN(parsed)
                     ? 3000
                     : Math.min(MAX_DECISION_TIMEOUT_MS, Math.max(MIN_DECISION_TIMEOUT_MS, parsed));
-                  emit(rules, {
-                    ...decisionModel,
-                    timeout_ms: clamped,
-                  });
+                  setTimeoutDraft(null);
+                  emit(rules, { ...decisionModel, timeout_ms: clamped });
                 }}
               />
             </>

@@ -6,6 +6,7 @@ export const meKeys = {
   all: ["me"] as const,
   me: () => [...meKeys.all, "profile"] as const,
   notifications: () => [...meKeys.all, "notifications"] as const,
+  sessions: () => [...meKeys.all, "sessions"] as const,
 };
 
 export const meQuery = () =>
@@ -13,6 +14,12 @@ export const meQuery = () =>
     queryKey: meKeys.me(),
     queryFn: () => api.me.get(),
     staleTime: 60_000,
+  });
+
+export const mySessionsQuery = () =>
+  queryOptions({
+    queryKey: meKeys.sessions(),
+    queryFn: () => api.me.listMySessions(),
   });
 
 export const publicBrandingQuery = () =>

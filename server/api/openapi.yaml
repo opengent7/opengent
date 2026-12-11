@@ -13113,7 +13113,6 @@ paths:
         项目管理员与成员看到自己所在项目可用的租户级密钥（`api_key` 类型除外）与这些项目的项目级密钥；成员级密钥只有本人可见。
         可按 `scope`、`project_id`（该项目可用的密钥）筛选。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
       parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
         - name: scope
           in: query
           required: false
@@ -32777,13 +32776,6 @@ components:
           $ref: "#/components/schemas/McpStdio"
         remote:
           $ref: "#/components/schemas/McpRemote"
-        disabled_tools:
-          type: array
-          maxItems: 256
-          items:
-            type: string
-            minLength: 1
-            maxLength: 128
         applicable_agents:
           type: array
           items:
@@ -32801,6 +32793,13 @@ components:
           enum: [direct]
           x-enum-varnames: [UpdateMcpServerRequestDeliveryModeDirect]
           description: 仅支持省略（保留当前持久化连接方式）或显式传 `direct`（将 `gateway` 条目切回实例直连）。创建或升级为 `gateway` 请使用 `/mcp-proxy/servers` 专用端点（D-126）。
+        disabled_tools:
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
     UpdateMcpServerConfigRequest:
       type: object
       required: [expected_config_version]
@@ -33479,6 +33478,9 @@ components:
         transport:
           type: string
           enum: [streamable_http, sse]
+          x-enum-varnames:
+            - CapabilityMarketplaceCustomMcpTransportStreamableHttp
+            - CapabilityMarketplaceCustomMcpTransportSse
         command:
           type: string
         args:

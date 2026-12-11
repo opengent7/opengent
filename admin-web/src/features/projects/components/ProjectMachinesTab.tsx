@@ -1,11 +1,13 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ServerIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
@@ -16,11 +18,13 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
 import { machineKeys, targetsQuery } from "~/features/machines/api";
 import { useTargetColumns } from "~/features/machines/components/TargetsPage";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Project = components["schemas"]["Project"];
 type Target = components["schemas"]["Target"];
@@ -71,6 +75,7 @@ export function ProjectMachinesTab({ tenant, project }: ProjectMachinesTabProps)
 
 function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps) {
   const { t } = useTranslation(["projects", "common"]);
+  const queryClient = useQueryClient();
   const all = useQuery({ ...targetsQuery(tenant), enabled: open });
   const assignable = (all.data?.items ?? []).filter((x) => x.visibility === "projects");
   const [checked, setChecked] = useState<Record<string, boolean> | null>(null);
@@ -80,56 +85,76 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
   const changed = assignable.filter((x) => state[x.id] !== x.project_ids.includes(project.id));
   const save = useApiMutation({
     mutationFn: async () => {
-      await Promise.all(
-        changed.map((x) => {
-          const ids = state[x.id]
-            ? [...x.project_ids, project.id]
-            : x.project_ids.filter((id) => id !== project.id);
-          return api.targets.setVisibility({
-            path: { target: x.id },
-            body: { mode: "projects", project_ids: ids },
-          });
-        }),
-      );
+      try {
+        const results = await Promise.allSettled(
+          changed.map((x) => {
+            const ids = state[x.id]
+              ? [...x.project_ids, project.id]
+              : x.project_ids.filter((id) => id !== project.id);
+            return api.targets.setVisibility({
+              path: { target: x.id },
+              body: { mode: "projects", project_ids: ids },
+            });
+          }),
+        );
+        const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        if (failed) throw failed.reason;
+      } finally {
+        void queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+      }
     },
     invalidate: [machineKeys.targets(tenant)],
     success: t("projects:machines.saved"),
     onSuccess: () => close(false),
   });
   function close(next: boolean) {
-    if (!next) setChecked(null);
+    if (!next) {
+      setChecked(null);
+      save.reset();
+    }
     onOpenChange(next);
   }
+  const guard = useDirtyGuard({
+    dirty: changed.length > 0,
+    blocked: save.isPending,
+    onClose: () => close(false),
+  });
   const onlyProject = (x: Target) => x.project_ids.length === 1 && x.project_ids[0] === project.id;
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog open={open} onOpenChange={(next) => (next ? close(true) : guard.onOpenChange(false))}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("projects:machines.assign")}</DialogTitle>
         </DialogHeader>
+        {save.error ? <ErrorAlert error={save.error} /> : null}
         <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
-          {assignable.length === 0 && !all.isPending ? (
+          {all.isPending ? (
+            <Skeleton className="h-24" />
+          ) : all.isError ? (
+            <ErrorAlert error={all.error} onRetry={() => void all.refetch()} />
+          ) : assignable.length === 0 ? (
             <FieldDescription>{t("projects:machines.noAssignable")}</FieldDescription>
-          ) : null}
-          {assignable.map((x) => (
-            <Field key={x.id} orientation="horizontal">
-              <Checkbox
-                id={`assign-${x.id}`}
-                checked={state[x.id] ?? false}
-                disabled={onlyProject(x)}
-                onCheckedChange={(v) => setChecked({ ...state, [x.id]: Boolean(v) })}
-              />
-              <FieldLabel htmlFor={`assign-${x.id}`} className="font-normal">
-                {x.name}
-              </FieldLabel>
-              {onlyProject(x) ? (
-                <FieldDescription>{t("projects:machines.onlyProject")}</FieldDescription>
-              ) : null}
-            </Field>
-          ))}
+          ) : (
+            assignable.map((x) => (
+              <Field key={x.id} orientation="horizontal">
+                <Checkbox
+                  id={`assign-${x.id}`}
+                  checked={state[x.id] ?? false}
+                  disabled={onlyProject(x) || save.isPending}
+                  onCheckedChange={(v) => setChecked({ ...state, [x.id]: Boolean(v) })}
+                />
+                <FieldLabel htmlFor={`assign-${x.id}`} className="font-normal">
+                  {x.name}
+                </FieldLabel>
+                {onlyProject(x) ? (
+                  <FieldDescription>{t("projects:machines.onlyProject")}</FieldDescription>
+                ) : null}
+              </Field>
+            ))
+          )}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => close(false)}>
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button disabled={changed.length === 0 || save.isPending} onClick={() => save.mutate()}>
@@ -138,6 +163,7 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

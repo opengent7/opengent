@@ -125,8 +125,9 @@ ORDER BY last_seen_at DESC, id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: PruneEgressBlocks :execrows
--- scope: platform 定期清理过期的出站拦截记录。
-DELETE FROM egress_blocks WHERE created_at < $1;
+-- scope: platform 定期清理过期的出站拦截记录（分批删除）。
+DELETE FROM egress_blocks
+WHERE ctid IN (SELECT sub.ctid FROM egress_blocks sub WHERE sub.created_at < $1 LIMIT 5000);
 
 -- name: ListPlatformEgressInstances :many
 -- scope: platform 原生出站策略同步任务列出运行中的沙箱实例。

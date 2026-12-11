@@ -117,5 +117,8 @@
     "member_disabled": "Member disabled",
     "project_archived": "Project archived",
     "scope_reduced": "Service account scope reduced"
-  }
+  },
+  "viewRequests": "Requests",
+  "noTenantTitle": "Not a member of any tenant",
+  "noTenantDescription": "Join a tenant to manage your personal model API keys here."
 }

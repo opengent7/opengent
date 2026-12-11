@@ -1,8 +1,6 @@
 package pii
 
 import (
-	"bytes"
-	"encoding/json"
 	"regexp"
 	"slices"
 	"sort"
@@ -306,30 +304,11 @@ func MaskRequestBodyWithConfig(proto wire.Protocol, body []byte, sess *Session, 
 		return body, false
 	}
 	// Fast path only when default config (no IPs/custom_terms) and raw prefilter sees no built-in candidates.
-	if !cfg.IPs && len(cfg.CustomTerms) == 0 && !scanRawBodyPIICandidates(body) {
-		return body, false
-	}
-	var root map[string]any
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	if err := dec.Decode(&root); err != nil || root == nil {
-		return body, false
-	}
+	usePrefilter := !cfg.IPs && len(cfg.CustomTerms) == 0
 	prev := sess.cfg
 	sess.cfg = &cfg
 	defer func() { sess.cfg = prev }()
-	changed := maskRootByProtocol(proto, root, sess)
-	if !changed {
-		return body, false
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(root); err != nil {
-		return body, false
-	}
-	out := bytes.TrimRight(buf.Bytes(), "\n")
-	return out, true
+	return maskRequestBody(proto, body, sess, usePrefilter)
 }
 
 type DryRunResult struct {

@@ -5,6 +5,7 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -28,6 +29,7 @@ import {
   myProjectInstancesQuery,
 } from "~/features/model-keys/api";
 import { parseModelPatterns } from "~/features/model-keys/patterns";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 export type UpdateModelKeyInput = {
   name: string;
@@ -228,10 +230,15 @@ export function EditModelKeyDialog({
     form.setValue("route_group_ids", next, { shouldValidate: true });
   };
 
-  const { errors, isSubmitting } = form.formState;
+  const { errors, isSubmitting, isDirty } = form.formState;
+  const guard = useDirtyGuard({
+    dirty: isDirty,
+    blocked: isSubmitting,
+    onClose,
+  });
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !isSubmitting && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
@@ -358,6 +365,10 @@ export function EditModelKeyDialog({
                       disabled={isSubmitting || instancesQuery.isPending}
                       options={[
                         { value: "__none__", label: t("modelKeys:noInstanceBinding") },
+                        ...(field.value &&
+                        !bindableInstances.some((inst) => inst.id === field.value)
+                          ? [{ value: field.value, label: field.value }]
+                          : []),
                         ...bindableInstances.map((inst) => ({
                           value: inst.id,
                           label: `${inst.name} (${inst.id.slice(-6)})`,
@@ -443,10 +454,15 @@ export function EditModelKeyDialog({
               </div>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSubmitting}
+                onClick={guard.requestClose}
+              >
                 {t("common:actions.cancel")}
               </Button>
-              <Button type="submit" disabled={isSubmitting}>
+              <Button type="submit" disabled={isSubmitting || !isDirty}>
                 {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
                 {t("common:actions.save")}
               </Button>
@@ -454,6 +470,7 @@ export function EditModelKeyDialog({
           </FieldGroup>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

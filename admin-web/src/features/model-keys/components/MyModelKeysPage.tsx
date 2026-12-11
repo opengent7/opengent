@@ -63,7 +63,9 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
   const [rotating, setRotating] = useState<ModelVirtualKey | null>(null);
   const [revoking, setRevoking] = useState<ModelVirtualKey | null>(null);
   const [issued, setIssued] = useState<CreatedModelVirtualKey | null>(null);
-  const invalidate = tenant ? [modelKeyKeys.mineAll(me.user.id, tenant)] : [];
+  const invalidate = tenant
+    ? [modelKeyKeys.mineAll(me.user.id, tenant), modelKeyKeys.tenantAll(tenant)]
+    : [];
   const headers = { "X-OpenGent-Tenant": tenant ?? "" };
   const revoke = useApiMutation({
     mutationFn: (key: string) => api.modelVirtualKeys.revokeMyModelKey({ path: { key }, headers }),
@@ -124,13 +126,20 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
         onEdit={setEditing}
         onRotate={setRotating}
         onRevoke={setRevoking}
-        empty={{
-          title: t("modelKeys:empty.title"),
-          description: t("modelKeys:empty.description"),
-          action: canIssue ? (
-            <Button onClick={() => setCreating(true)}>{t("modelKeys:create")}</Button>
-          ) : undefined,
-        }}
+        empty={
+          tenant === undefined
+            ? {
+                title: t("modelKeys:noTenantTitle"),
+                description: t("modelKeys:noTenantDescription"),
+              }
+            : {
+                title: t("modelKeys:empty.title"),
+                description: t("modelKeys:empty.description"),
+                action: canIssue ? (
+                  <Button onClick={() => setCreating(true)}>{t("modelKeys:create")}</Button>
+                ) : undefined,
+              }
+        }
       />
       {creating && tenant && policy ? (
         <CreateModelKeyDialog
@@ -143,7 +152,9 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
               headers,
               body: buildCreateModelKeyBody(input),
             });
-            void queryClient.invalidateQueries({ queryKey: invalidate[0] });
+            for (const queryKey of invalidate) {
+              void queryClient.invalidateQueries({ queryKey });
+            }
             return result;
           }}
         />
@@ -160,7 +171,9 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
               headers,
               body: buildUpdateModelKeyBody(input, true),
             });
-            void queryClient.invalidateQueries({ queryKey: invalidate[0] });
+            for (const queryKey of invalidate) {
+              void queryClient.invalidateQueries({ queryKey });
+            }
           }}
         />
       ) : null}

@@ -61,17 +61,35 @@ type Conn struct {
 	timerMu    sync.Mutex
 	readTimer  *time.Timer
 	writeTimer *time.Timer
-
-	buf  []byte
-	rerr error
+	graceTimer *time.Timer
+	stopGrace  func() bool
+	buf        []byte
+	rerr       error
 }
 
 func NewConn(id string, s FrameStream, abort, halfClose func()) *Conn {
 	var once sync.Once
-	return &Conn{
+	c := &Conn{
 		id: id, stream: s, halfClose: halfClose,
-		abort:   func() { once.Do(abort) },
 		sendSem: make(chan struct{}, 1), closed: make(chan struct{}),
+	}
+	c.abort = func() {
+		c.stopGraceTimer()
+		once.Do(abort)
+	}
+	return c
+}
+
+func (c *Conn) stopGraceTimer() {
+	c.timerMu.Lock()
+	tm, stop := c.graceTimer, c.stopGrace
+	c.graceTimer, c.stopGrace = nil, nil
+	c.timerMu.Unlock()
+	if tm != nil {
+		tm.Stop()
+	}
+	if stop != nil {
+		stop()
 	}
 }
 
@@ -178,7 +196,15 @@ func (c *Conn) Close() error {
 			if c.halfClose != nil {
 				c.halfClose()
 			}
-			time.AfterFunc(grace, c.abort)
+			c.timerMu.Lock()
+			if c.stream.Context().Err() == nil {
+				c.graceTimer = time.AfterFunc(grace, c.abort)
+				c.stopGrace = context.AfterFunc(c.stream.Context(), c.stopGraceTimer)
+			}
+			c.timerMu.Unlock()
+			if c.stream.Context().Err() != nil {
+				c.abort()
+			}
 			return
 		}
 		c.abort()
@@ -224,11 +250,17 @@ func (c *Conn) expire() {
 
 func (c *Conn) StopTimers() {
 	c.timerMu.Lock()
-	defer c.timerMu.Unlock()
-	for _, tm := range []*time.Timer{c.readTimer, c.writeTimer} {
+	timers := []*time.Timer{c.readTimer, c.writeTimer, c.graceTimer}
+	stopGrace := c.stopGrace
+	c.readTimer, c.writeTimer, c.graceTimer, c.stopGrace = nil, nil, nil, nil
+	c.timerMu.Unlock()
+	for _, tm := range timers {
 		if tm != nil {
 			tm.Stop()
 		}
+	}
+	if stopGrace != nil {
+		stopGrace()
 	}
 }
 
@@ -242,10 +274,19 @@ func (a addr) Network() string { return "opengent-tunnel" }
 
 func (a addr) String() string { return string(a) }
 
+var pipeBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, MaxChunk)
+		return &b
+	},
+}
+
 func Pipe(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {
-		_, _ = io.Copy(dst, src)
+		bufp := pipeBufPool.Get().(*[]byte)
+		defer pipeBufPool.Put(bufp)
+		_, _ = io.CopyBuffer(dst, src, *bufp)
 		done <- struct{}{}
 	}
 	go cp(a, b)

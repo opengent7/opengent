@@ -22,7 +22,8 @@ import {
 } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDateTime, formatNumber } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatNumber } from "~/lib/format";
 
 type ModelSyncCardProps = {
   tenant: string;
@@ -32,6 +33,7 @@ type ModelSyncCardProps = {
 
 export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
+  const { formatDateTime } = useTimeZoneFormats();
   const queryClient = useQueryClient();
   const query = useQuery(modelSyncQuery(tenant, provider.id));
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -101,6 +103,8 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
         queryClient.invalidateQueries({ queryKey: modelGatewayKeys.models(tenant, provider.id) }),
         queryClient.invalidateQueries({ queryKey: modelGatewayKeys.provider(tenant, provider.id) }),
         queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroups(tenant) }),
+        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroupDetails(tenant) }),
+        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.allRevisions(tenant) }),
         queryClient.invalidateQueries({ queryKey: modelGatewayKeys.globalHealth(tenant) }),
       ]);
       toast.add({
@@ -264,40 +268,46 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                       : t("modelGateway:modelSync.addableNever")}
                   </span>
                 </div>
-                {s.addable.length > 1 ? (
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        setSelectedIds((prev) =>
-                          prev.length === s.addable.length ? [] : s.addable.map((m) => m.id),
-                        )
-                      }
-                    >
-                      {selectedIds.length === s.addable.length
-                        ? t("modelGateway:providerEditor.selectNone")
-                        : t("modelGateway:providerEditor.selectAll")}
-                    </Button>
-                    {selectedIds.length > 0 ? (
-                      <Button
-                        size="sm"
-                        disabled={batchAdding}
-                        onClick={() => void handleBatchAdd(s.addable)}
-                      >
-                        {batchAdding ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : (
-                          <PlusIcon data-icon="inline-start" />
-                        )}
-                        {t("modelGateway:modelSync.batchAddButton", {
-                          count: selectedIds.filter((id) => s.addable.some((m) => m.id === id))
-                            .length,
-                        })}
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : null}
+                {s.addable.length > 1
+                  ? (() => {
+                      const addableSet = new Set(s.addable.map((m) => m.id));
+                      const activeSelectedCount = selectedIds.filter((id) =>
+                        addableSet.has(id),
+                      ).length;
+                      const allSelected = activeSelectedCount === s.addable.length;
+                      return (
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              setSelectedIds(allSelected ? [] : s.addable.map((m) => m.id))
+                            }
+                          >
+                            {allSelected
+                              ? t("modelGateway:providerEditor.selectNone")
+                              : t("modelGateway:providerEditor.selectAll")}
+                          </Button>
+                          {activeSelectedCount > 0 ? (
+                            <Button
+                              size="sm"
+                              disabled={batchAdding}
+                              onClick={() => void handleBatchAdd(s.addable)}
+                            >
+                              {batchAdding ? (
+                                <Spinner data-icon="inline-start" />
+                              ) : (
+                                <PlusIcon data-icon="inline-start" />
+                              )}
+                              {t("modelGateway:modelSync.batchAddButton", {
+                                count: activeSelectedCount,
+                              })}
+                            </Button>
+                          ) : null}
+                        </div>
+                      );
+                    })()
+                  : null}
               </div>
               {s.truncated ? (
                 <span className="text-xs text-muted-foreground">

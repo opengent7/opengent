@@ -3,10 +3,12 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -54,12 +56,20 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
     },
   });
 
+  const handleOpenChange = (next: boolean) => {
+    if (!next && save.isPending) return;
+    if (!next) save.reset();
+    onOpenChange(next);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("shell:timeZone.title")}</DialogTitle>
+          <DialogDescription>{t("shell:timeZone.description")}</DialogDescription>
         </DialogHeader>
+        {save.error ? <ErrorAlert error={save.error} /> : null}
         <Field>
           <FieldLabel>{t("shell:timeZone.field")}</FieldLabel>
           <OptionSelect
@@ -71,7 +81,11 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
           <FieldDescription>{t("shell:timeZone.help")}</FieldDescription>
         </Field>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button
+            variant="outline"
+            disabled={save.isPending}
+            onClick={() => handleOpenChange(false)}
+          >
             {t("common:actions.cancel")}
           </Button>
           <Button disabled={zone === current || save.isPending} onClick={() => save.mutate()}>

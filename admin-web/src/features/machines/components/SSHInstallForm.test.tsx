@@ -138,6 +138,7 @@ describe("SSHInstallForm", () => {
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith({
         path: { target: "tgt_ssh" },
+        headers: { "X-OpenGent-Tenant": "acme" },
         body: {
           host: "10.0.0.21",
           port: 22,
@@ -170,6 +171,7 @@ describe("SSHInstallForm", () => {
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith({
         path: { target: "tgt_ssh" },
+        headers: { "X-OpenGent-Tenant": "acme" },
         body: {
           host: "10.0.0.21",
           port: 22,
@@ -181,9 +183,12 @@ describe("SSHInstallForm", () => {
     );
     expect(password).toHaveValue("");
     expect(await screen.findByText(i18n.t("status:operation.running"))).toBeVisible();
-    expect(get).toHaveBeenCalledWith({
-      path: { target: "tgt_ssh", install: "shi_01" },
-    });
+    expect(get).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { target: "tgt_ssh", install: "shi_01" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+      }),
+    );
 
     await vi.advanceTimersByTimeAsync(2_100);
     expect(await screen.findByText(i18n.t("status:operation.succeeded"))).toBeVisible();

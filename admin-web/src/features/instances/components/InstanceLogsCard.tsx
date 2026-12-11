@@ -4,6 +4,7 @@ import { RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -41,7 +42,7 @@ export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
   } else if (query.isPending) {
     body = <Skeleton className="h-40" />;
   } else if (query.isError) {
-    body = <ErrorAlert error={query.error} />;
+    body = <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
   } else if (query.data.lines.length === 0) {
     body = <p className="py-4 text-xs text-muted-foreground">{t("instances:logs.empty")}</p>;
   } else {
@@ -75,15 +76,20 @@ export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
       <CardHeader className="flex flex-row items-center justify-between gap-4">
         <CardTitle>{t("instances:logs.title")}</CardTitle>
         {requested && running ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            <RefreshCwIcon />
-            {t("instances:logs.refresh")}
-          </Button>
+          <div className="flex items-center gap-1">
+            {query.data && query.data.lines.length > 0 ? (
+              <CopyButton value={query.data.lines.join("\n")} label={t("instances:logs.title")} />
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCwIcon />
+              {t("instances:logs.refresh")}
+            </Button>
+          </div>
         ) : null}
       </CardHeader>
       <CardContent>{body}</CardContent>

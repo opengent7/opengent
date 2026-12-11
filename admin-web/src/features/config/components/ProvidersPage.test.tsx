@@ -114,11 +114,11 @@ describe("config/ProvidersPage legacy notices", () => {
   it("shows the default Magpie gateway banner with navigation links when gateway is on", async () => {
     renderPage({});
     expect(await screen.findByText("当前租户默认使用内置模型网关")).toBeVisible();
-    expect(screen.getByRole("button", { name: "前往模型网关" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "前往模型网关" })).toHaveAttribute(
       "href",
       "/t/acme/config/model-gateway",
     );
-    expect(screen.getByRole("button", { name: "查看模型路由组" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "查看模型路由组" })).toHaveAttribute(
       "href",
       "/t/acme/config/route-groups",
     );
@@ -127,7 +127,7 @@ describe("config/ProvidersPage legacy notices", () => {
   it("shows the single-connection limit hint when gateway is off and a provider exists", async () => {
     renderPage({ instanceModelGateway: false, providers: [OPENAI_PROVIDER] });
     expect(await screen.findByText("单连接兼容模式每种协议最多配置 1 个供应商")).toBeVisible();
-    expect(screen.getByRole("button", { name: "前往模型网关" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "前往模型网关" })).toHaveAttribute(
       "href",
       "/t/acme/config/model-gateway",
     );

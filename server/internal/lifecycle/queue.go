@@ -25,6 +25,9 @@ const QueueOperationV2 = "instance_operation_v2"
 // 隔离自动能力重启队列，防滚动升级期间旧版 worker 跳过停机前复核。
 const QueueCapabilityAutoRestart = "instance_capability_restart_v1"
 
+// 高频周期队列（15s/30s 构建调度、出站同步），避免被长耗时 GC/汇总任务饿死。
+const QueuePeriodicFast = "periodic_fast_v1"
+
 type CapabilityAutoRestartOpArgs struct {
 	TenantID    string `json:"tenant_id"`
 	OperationID string `json:"operation_id"`
@@ -181,7 +184,19 @@ type ImageBuildSweepArgs struct{}
 
 func (ImageBuildSweepArgs) Kind() string { return "image_build_sweep" }
 
-func (ImageBuildSweepArgs) InsertOpts() river.InsertOpts { return ImageGCArgs{}.InsertOpts() }
+func (ImageBuildSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       QueuePeriodicFast,
+		MaxAttempts: 1,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:  true,
+			ByQueue: true,
+			ByState: []rivertype.JobState{
+				rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+			},
+		},
+	}
+}
 
 func (q *Queue) EnqueueImageBuildSweepNow(ctx context.Context) error {
 	if q == nil || q.client == nil {
@@ -302,7 +317,7 @@ func (EgressSyncArgs) Kind() string { return "egress_sync" }
 // 故意不设 UniqueOpts：River 唯一性覆盖 running 态会丢弃执行期间新提交的变更，
 // 改由 egressSyncWorker 持锁串行并在消费前合并等待队列。
 func (EgressSyncArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 3}
+	return river.InsertOpts{Queue: QueuePeriodicFast, MaxAttempts: 3}
 }
 
 const EgressSyncInterval = 30 * time.Second
@@ -557,9 +572,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 			}
 		} else {
-			defaultWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
+			defaultWorkers, fastWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
 			cfg.Queues = map[string]river.QueueConfig{
 				river.QueueDefault:         {MaxWorkers: defaultWorkers},
+				QueuePeriodicFast:          {MaxWorkers: fastWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 			}
@@ -696,14 +712,15 @@ type operationWorker struct {
 	c *Controller
 }
 
-// workers >= 3 时三队列之和严格等于 workers，不突破数据库连接预算。
-func splitLifecycleWorkers(workers int) (defaultWorkers, v2Workers, capRestartWorkers int) {
-	if workers <= 2 {
-		return 1, 1, 1
+// workers >= 4 时四队列之和严格等于 workers，不突破数据库连接预算。
+func splitLifecycleWorkers(workers int) (defaultWorkers, fastWorkers, v2Workers, capRestartWorkers int) {
+	if workers <= 3 {
+		return 1, 1, 1, 1
 	}
-	defaultWorkers = max(1, workers/4)
+	fastWorkers = max(1, workers/8)
+	defaultWorkers = max(1, workers/4-fastWorkers)
 	capRestartWorkers = max(1, workers/8)
-	return defaultWorkers, max(1, workers-defaultWorkers-capRestartWorkers), capRestartWorkers
+	return defaultWorkers, fastWorkers, max(1, workers-defaultWorkers-fastWorkers-capRestartWorkers), capRestartWorkers
 }
 
 func splitDrainV2Workers(workers int) (v2Workers, capRestartWorkers int) {

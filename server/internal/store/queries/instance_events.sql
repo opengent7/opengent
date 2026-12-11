@@ -23,8 +23,9 @@ SELECT EXISTS (SELECT 1 FROM instance_events WHERE tenant_id = $1 AND seq = $2);
 SELECT coalesce(max(seq), 0)::bigint FROM instance_events WHERE tenant_id = $1;
 
 -- name: PruneInstanceEvents :execrows
--- scope: platform 定期清理过期的实例事件。
-DELETE FROM instance_events WHERE created_at < $1;
+-- scope: platform 定期清理过期的实例事件（分批删除）。
+DELETE FROM instance_events
+WHERE ctid IN (SELECT sub.ctid FROM instance_events sub WHERE sub.created_at < $1 LIMIT 5000);
 
 -- name: ListProjectRolesOfUser :many
 SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = $2;

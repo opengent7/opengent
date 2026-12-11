@@ -2,6 +2,7 @@
   "title": "API tokens",
   "description": "Use personal tokens for CLI and scripts with your permissions. Tokens cannot enter instances or access sessions.",
   "create": "Create API token",
+  "rotate": "Rotate",
   "revoked": "Token revoked",
   "neverUsed": "Never used",
   "fields": {

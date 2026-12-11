@@ -77,5 +77,11 @@ func newOIDCClient(development bool) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	tr.DialContext = d.DialContext
-	return &http.Client{Transport: oidcTransport{base: tr, development: development}, Timeout: 10 * time.Second}
+	return &http.Client{
+		Transport: oidcTransport{base: tr, development: development},
+		Timeout:   10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("OIDC redirects are not allowed")
+		},
+	}
 }

@@ -19,20 +19,21 @@ export const dashboardKeys = {
 export const dashboardInstanceStatsQuery = (tenant: string) =>
   queryOptions({
     queryKey: dashboardKeys.instanceStats(tenant),
-    queryFn: () => api.instances.getStats(),
+    queryFn: ({ signal }) => api.instances.getStats({ signal }),
     refetchInterval: 30_000,
   });
 
 export const dashboardUsageQuery = (tenant: string, timeZone: string, days: TrendDays = 7) =>
   queryOptions({
     queryKey: dashboardKeys.usage(tenant, timeZone, days),
-    queryFn: () => api.usage.getDaily({ query: { days, tz: timeZone } }),
+    queryFn: ({ signal }) => api.usage.getDaily({ query: { days, tz: timeZone }, signal }),
   });
 
 export const dashboardOperationsQuery = (tenant: string, actorType?: "user" | "system") =>
   queryOptions({
     queryKey: dashboardKeys.operations(tenant, actorType),
-    queryFn: () => api.operations.list({ query: { page_size: 6, actor_type: actorType } }),
+    queryFn: ({ signal }) =>
+      api.operations.list({ query: { page_size: 6, actor_type: actorType }, signal }),
     refetchInterval: (q) =>
       q.state.data?.items.some((o) => o.status === "pending" || o.status === "running")
         ? 5_000
@@ -42,6 +43,6 @@ export const dashboardOperationsQuery = (tenant: string, actorType?: "user" | "s
 export const dashboardSystemStatusQuery = (tenant: string) =>
   queryOptions({
     queryKey: dashboardKeys.systemStatus(tenant),
-    queryFn: () => api.system.getStatus(),
+    queryFn: ({ signal }) => api.system.getStatus({ signal }),
     refetchInterval: 30_000,
   });

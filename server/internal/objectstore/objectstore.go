@@ -121,6 +121,9 @@ func New(cfg Config) (*Store, error) {
 		Region:       cfg.Region,
 		BucketLookup: lookup,
 	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = 256
+	tr.MaxIdleConnsPerHost = 64
 	if cfg.CAFile != "" {
 		pem, err := os.ReadFile(cfg.CAFile)
 		if err != nil {
@@ -130,10 +133,9 @@ func New(cfg Config) (*Store, error) {
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, errors.New("objectstore: ca file has no PEM certificates")
 		}
-		tr := http.DefaultTransport.(*http.Transport).Clone()
 		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
-		opts.Transport = tr
 	}
+	opts.Transport = tr
 	cli, err := minio.New(cfg.Endpoint, opts)
 	if err != nil {
 		return nil, fmt.Errorf("objectstore: %w", err)

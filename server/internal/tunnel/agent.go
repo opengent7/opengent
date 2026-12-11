@@ -318,8 +318,13 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	if a.cfg.OnConnected != nil {
 		a.cfg.OnConnected()
 	}
+	var bgWg sync.WaitGroup
 	if a.cfg.NodeRefresh > 0 {
-		go a.refreshNodeInfo(ctx, sess, node)
+		bgWg.Add(1)
+		go func() {
+			defer bgWg.Done()
+			a.refreshNodeInfo(ctx, sess, node)
+		}()
 	}
 	sendHeartbeat := func() error {
 		hb := &tunnelv1.Heartbeat{}
@@ -330,12 +335,18 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	}
 	// 防火墙健康状态须先于全量对账到达控制面，避免重连时按旧健康状态排队恢复。
 	if err := sendHeartbeat(); err != nil {
+		cancel()
+		bgWg.Wait()
 		return true, err
 	}
 	var reconcileNow chan struct{}
 	if a.cfg.Reconcile != nil {
 		reconcileNow = make(chan struct{}, 1)
-		go a.reconcileLoop(ctx, reconcileNow)
+		bgWg.Add(1)
+		go func() {
+			defer bgWg.Done()
+			a.reconcileLoop(ctx, reconcileNow)
+		}()
 	}
 	renewDone := make(chan struct{})
 	go func() {
@@ -347,10 +358,13 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	defer func() {
 		cancel()
 		<-renewDone // Never let an old session replace the next session's identity.
+		bgWg.Wait()
 	}()
 
 	controlCh := make(chan *tunnelv1.ControlMessage, sendQueueDepth)
+	bgWg.Add(1)
 	go func() {
+		defer bgWg.Done()
 		for {
 			select {
 			case msg := <-controlCh:
@@ -362,6 +376,8 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 			}
 		}
 	}()
+	const maxConcurrentDataOpens = 128
+	openSem := make(chan struct{}, maxConcurrentDataOpens)
 	recvErr := make(chan error, 1)
 	go func() {
 		for {
@@ -371,7 +387,16 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 				return
 			}
 			if open := msg.GetOpenStream(); open != nil {
-				go a.openData(ctx, client, open)
+				select {
+				case openSem <- struct{}{}:
+					go func(req *tunnelv1.OpenStream) {
+						defer func() { <-openSem }()
+						a.openData(ctx, client, req)
+					}(open)
+				default:
+					a.cfg.Logger.WarnContext(ctx, "dropping open stream request: concurrency limit reached",
+						"stream_id", open.GetStreamId(), "limit", maxConcurrentDataOpens)
+				}
 				continue
 			}
 			select {

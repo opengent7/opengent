@@ -8,6 +8,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/route-groups/")
   validateSearch: z.object({
     view: z.enum(ROUTE_GROUPS_VIEWS).catch("groups").default("groups"),
     cursor: z.string().optional(),
+    q: z.string().optional(),
   }),
   search: { middlewares: [stripSearchParams({ view: "groups" as const })] },
   component: RouteGroupsRoute,
@@ -15,14 +16,18 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/route-groups/")
 
 function RouteGroupsRoute() {
   const { tenantSlug } = Route.useParams();
-  const { view, cursor } = Route.useSearch();
+  const { view, cursor, q } = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
     <RouteGroupsPage
       tenant={tenantSlug}
       view={view}
       cursor={cursor}
-      onViewChange={(next) => void navigate({ search: { view: next }, replace: true })}
+      q={q}
+      onQueryChange={(nextQ) =>
+        void navigate({ search: { view, cursor: undefined, q: nextQ }, replace: true })
+      }
+      onViewChange={(next) => void navigate({ search: { view: next, q }, replace: true })}
     />
   );
 }

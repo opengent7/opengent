@@ -5,7 +5,7 @@ name: opengent-relay
 
 services:
   relay:
-    image: registry.cn-hangzhou.aliyuncs.com/opengent/relay:${OPENGENT_RELAY_IMAGE_TAG:-latest}
+    image: registry.cn-hangzhou.aliyuncs.com/opengent/relay:${OPENGENT_RELAY_IMAGE_TAG:?set OPENGENT_RELAY_IMAGE_TAG (pinned version tag, e.g. v0.1.15)}
     command: ["serve"]
     restart: unless-stopped
     env_file:

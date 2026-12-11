@@ -106,6 +106,46 @@ func (q *Queries) CountTargetInstances(ctx context.Context, arg CountTargetInsta
 	return count, err
 }
 
+const countTargetInstancesByTargets = `-- name: CountTargetInstancesByTargets :many
+SELECT target_id::text AS target_id, count(*)::bigint AS total
+FROM agent_instances
+WHERE tenant_id = $1
+  AND target_id = ANY($2::text[])
+  AND state = ANY($3::text[])
+GROUP BY target_id
+`
+
+type CountTargetInstancesByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+	States    []string
+}
+
+type CountTargetInstancesByTargetsRow struct {
+	TargetID string
+	Total    int64
+}
+
+func (q *Queries) CountTargetInstancesByTargets(ctx context.Context, arg CountTargetInstancesByTargetsParams) ([]CountTargetInstancesByTargetsRow, error) {
+	rows, err := q.db.Query(ctx, countTargetInstancesByTargets, arg.TenantID, arg.TargetIds, arg.States)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountTargetInstancesByTargetsRow{}
+	for rows.Next() {
+		var i CountTargetInstancesByTargetsRow
+		if err := rows.Scan(&i.TargetID, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countTargetInstancesOnOtherEntry = `-- name: CountTargetInstancesOnOtherEntry :one
 SELECT count(*) FROM agent_instances
 WHERE tenant_id = $1 AND target_id = $2 AND platform_entry IS NOT NULL
@@ -123,6 +163,48 @@ func (q *Queries) CountTargetInstancesOnOtherEntry(ctx context.Context, arg Coun
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countTargetInstancesOnOtherEntryByTargets = `-- name: CountTargetInstancesOnOtherEntryByTargets :many
+SELECT i.target_id::text AS target_id, count(*)::bigint AS total
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.tenant_id = $1
+  AND i.target_id = ANY($2::text[])
+  AND i.platform_entry IS NOT NULL
+  AND i.platform_entry <> c.platform_entry
+  AND i.state NOT IN ('archived', 'purged')
+GROUP BY i.target_id
+`
+
+type CountTargetInstancesOnOtherEntryByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+}
+
+type CountTargetInstancesOnOtherEntryByTargetsRow struct {
+	TargetID string
+	Total    int64
+}
+
+func (q *Queries) CountTargetInstancesOnOtherEntryByTargets(ctx context.Context, arg CountTargetInstancesOnOtherEntryByTargetsParams) ([]CountTargetInstancesOnOtherEntryByTargetsRow, error) {
+	rows, err := q.db.Query(ctx, countTargetInstancesOnOtherEntryByTargets, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountTargetInstancesOnOtherEntryByTargetsRow{}
+	for rows.Next() {
+		var i CountTargetInstancesOnOtherEntryByTargetsRow
+		if err := rows.Scan(&i.TargetID, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countTargetLiveInstances = `-- name: CountTargetLiveInstances :one
@@ -172,6 +254,45 @@ func (q *Queries) CountTargetPlatformEgressPending(ctx context.Context, arg Coun
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countTargetPlatformEgressPendingByTargets = `-- name: CountTargetPlatformEgressPendingByTargets :many
+SELECT target_id, count(*)::bigint AS total
+FROM instance_platform_egress
+WHERE tenant_id = $1
+  AND target_id = ANY($2::text[])
+  AND pending_digest <> ''
+GROUP BY target_id
+`
+
+type CountTargetPlatformEgressPendingByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+}
+
+type CountTargetPlatformEgressPendingByTargetsRow struct {
+	TargetID string
+	Total    int64
+}
+
+func (q *Queries) CountTargetPlatformEgressPendingByTargets(ctx context.Context, arg CountTargetPlatformEgressPendingByTargetsParams) ([]CountTargetPlatformEgressPendingByTargetsRow, error) {
+	rows, err := q.db.Query(ctx, countTargetPlatformEgressPendingByTargets, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountTargetPlatformEgressPendingByTargetsRow{}
+	for rows.Next() {
+		var i CountTargetPlatformEgressPendingByTargetsRow
+		if err := rows.Scan(&i.TargetID, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const createPoolGrant = `-- name: CreatePoolGrant :one
@@ -1324,6 +1445,53 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, arg ListSandboxTempl
 	return items, nil
 }
 
+const listSandboxTemplatesByTargets = `-- name: ListSandboxTemplatesByTargets :many
+SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at
+FROM (
+    SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb, t.status, t.error, t.created_at, t.updated_at, row_number() OVER (PARTITION BY t.target_id ORDER BY t.updated_at DESC) AS rn
+    FROM sandbox_templates t
+    WHERE t.tenant_id = $1 AND t.target_id = ANY($2::text[])
+) ranked
+WHERE rn <= 50
+ORDER BY target_id, updated_at DESC
+`
+
+type ListSandboxTemplatesByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+}
+
+func (q *Queries) ListSandboxTemplatesByTargets(ctx context.Context, arg ListSandboxTemplatesByTargetsParams) ([]SandboxTemplate, error) {
+	rows, err := q.db.Query(ctx, listSandboxTemplatesByTargets, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxTemplate{}
+	for rows.Next() {
+		var i SandboxTemplate
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.TenantID,
+			&i.Name,
+			&i.Image,
+			&i.CpuCount,
+			&i.MemoryMb,
+			&i.Status,
+			&i.Error,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSchedulableSandboxTargets = `-- name: ListSchedulableSandboxTargets :many
 SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.settings, c.check_result,
        (SELECT count(*) FROM agent_instances i
@@ -1526,6 +1694,86 @@ func (q *Queries) ListTargetAssignments(ctx context.Context, arg ListTargetAssig
 	return items, nil
 }
 
+const listTargetAssignmentsByTargets = `-- name: ListTargetAssignmentsByTargets :many
+SELECT target_id, project_id FROM target_project_assignments
+WHERE tenant_id = $1 AND target_id = ANY($2::text[])
+ORDER BY target_id, project_id
+`
+
+type ListTargetAssignmentsByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+}
+
+type ListTargetAssignmentsByTargetsRow struct {
+	TargetID  string
+	ProjectID string
+}
+
+func (q *Queries) ListTargetAssignmentsByTargets(ctx context.Context, arg ListTargetAssignmentsByTargetsParams) ([]ListTargetAssignmentsByTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listTargetAssignmentsByTargets, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTargetAssignmentsByTargetsRow{}
+	for rows.Next() {
+		var i ListTargetAssignmentsByTargetsRow
+		if err := rows.Scan(&i.TargetID, &i.ProjectID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTargetK8sCredentialsByTargets = `-- name: ListTargetK8sCredentialsByTargets :many
+SELECT target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at, healthy FROM target_k8s_credentials
+WHERE tenant_id = $1 AND target_id = ANY($2::text[])
+`
+
+type ListTargetK8sCredentialsByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+}
+
+func (q *Queries) ListTargetK8sCredentialsByTargets(ctx context.Context, arg ListTargetK8sCredentialsByTargetsParams) ([]TargetK8sCredential, error) {
+	rows, err := q.db.Query(ctx, listTargetK8sCredentialsByTargets, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TargetK8sCredential{}
+	for rows.Next() {
+		var i TargetK8sCredential
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.TenantID,
+			&i.Kind,
+			&i.ApiServer,
+			&i.TokenLast4,
+			&i.Insecure,
+			&i.CredentialEnc,
+			&i.CheckResult,
+			&i.CheckedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Healthy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargetNodes = `-- name: ListTargetNodes :many
 SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id
 `
@@ -1576,6 +1824,123 @@ func (q *Queries) ListTargetNodes(ctx context.Context, arg ListTargetNodesParams
 			&i.External,
 			&i.DurableStopAck,
 			&i.DurableStopAckConnectedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTargetNodesByTargets = `-- name: ListTargetNodesByTargets :many
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at FROM target_nodes
+WHERE tenant_id = $1 AND target_id = ANY($2::text[])
+ORDER BY target_id, created_at, id
+`
+
+type ListTargetNodesByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+}
+
+func (q *Queries) ListTargetNodesByTargets(ctx context.Context, arg ListTargetNodesByTargetsParams) ([]TargetNode, error) {
+	rows, err := q.db.Query(ctx, listTargetNodesByTargets, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TargetNode{}
+	for rows.Next() {
+		var i TargetNode
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.TargetID,
+			&i.Hostname,
+			&i.AgentVersion,
+			&i.Os,
+			&i.Arch,
+			&i.Kernel,
+			&i.FormFactor,
+			&i.Kvm,
+			&i.SandboxRuntimes,
+			&i.CgroupVersion,
+			&i.Capacity,
+			&i.Used,
+			&i.RunningInstances,
+			&i.Cordoned,
+			&i.Draining,
+			&i.LastHeartbeatAt,
+			&i.ConnectedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.EgressPolicyHash,
+			&i.FirewallHealthy,
+			&i.FirewallIncidentID,
+			&i.FirewallSequence,
+			&i.FirewallStatus,
+			&i.Cluster,
+			&i.NodeSettingsHash,
+			&i.External,
+			&i.DurableStopAck,
+			&i.DurableStopAckConnectedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTargetSandboxConfigsByTargets = `-- name: ListTargetSandboxConfigsByTargets :many
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings FROM target_sandbox_configs
+WHERE tenant_id = $1 AND target_id = ANY($2::text[])
+`
+
+type ListTargetSandboxConfigsByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+}
+
+func (q *Queries) ListTargetSandboxConfigsByTargets(ctx context.Context, arg ListTargetSandboxConfigsByTargetsParams) ([]TargetSandboxConfig, error) {
+	rows, err := q.db.Query(ctx, listTargetSandboxConfigsByTargets, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TargetSandboxConfig{}
+	for rows.Next() {
+		var i TargetSandboxConfig
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.TenantID,
+			&i.Driver,
+			&i.Hosting,
+			&i.Endpoint,
+			&i.Region,
+			&i.DataProcessor,
+			&i.MaxConcurrency,
+			&i.CredentialEnc,
+			&i.KeyLast4,
+			&i.CheckResult,
+			&i.CheckedAt,
+			&i.Healthy,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SandboxUrl,
+			&i.EgressPolicy,
+			&i.PlatformEntry,
+			&i.Options,
+			&i.EgressMode,
+			&i.PlatformEntryMigration,
+			&i.Settings,
 		); err != nil {
 			return nil, err
 		}

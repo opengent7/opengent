@@ -35,7 +35,13 @@ export function SecretOnceDialog({ value, onClose }: SecretOnceDialogProps) {
   if (dismissed) return null;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog
+      open
+      disablePointerDismissal
+      onOpenChange={(open, details) => {
+        if (!open && details.reason !== "outside-press") close();
+      }}
+    >
       <DialogContent className="sm:max-w-lg" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{t("apiTokens:once.title")}</DialogTitle>

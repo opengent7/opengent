@@ -6,6 +6,9 @@ RETURNING *;
 -- name: GetProject :one
 SELECT * FROM projects WHERE tenant_id = $1 AND id = $2;
 
+-- name: ListProjectNamesByIDs :many
+SELECT id, name FROM projects WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
+
 -- name: ListProjects :many
 SELECT * FROM projects WHERE tenant_id = $1 ORDER BY created_at, id;
 

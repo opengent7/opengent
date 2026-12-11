@@ -86,7 +86,7 @@ func (c *Controller) probeEnvironment(ctx context.Context, args EnvironmentProbe
 	}
 	pctx, cancel := context.WithTimeout(ctx, environmentProbeTimeout)
 	defer cancel()
-	client := &runtimeagent.Client{Cert: c.o.PlatformCert, Dial: func(ctx context.Context) (net.Conn, error) {
+	client := &runtimeagent.Client{Cert: c.o.PlatformCert, GetClientCertificate: c.o.GetPlatformClientCert, Dial: func(ctx context.Context) (net.Conn, error) {
 		return c.providerFor(ctx, inst).Dial(ctx, instanceRef(inst), runtimeagent.ForwardPort)
 	}}
 	observed, err := client.EnvironmentID(pctx)

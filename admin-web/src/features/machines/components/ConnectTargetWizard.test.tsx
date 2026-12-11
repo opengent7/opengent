@@ -569,7 +569,9 @@ it("connects a resource pool machine in 2 steps without SSH or visibility", asyn
   expect(createRegistrationToken).toHaveBeenCalledWith({ path: { target: "tgt_pool" }, headers });
   expect(await screen.findByLabelText("安装命令")).toBeVisible();
   await waitFor(() =>
-    expect(listNodes).toHaveBeenCalledWith({ path: { target: "tgt_pool" }, headers }),
+    expect(listNodes).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { target: "tgt_pool" }, headers }),
+    ),
   );
   expect(setVisibility).not.toHaveBeenCalled();
   expect(drivers).not.toHaveBeenCalled();

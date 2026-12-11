@@ -4,6 +4,7 @@ import { Controller, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -26,6 +27,7 @@ import {
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { SecretOnceDialog } from "~/features/api-tokens/components/SecretOnceDialog";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type CredentialInput = {
   name: string;
@@ -84,17 +86,22 @@ export function CredentialDialog({
       overlap_hours: rotate ? 24 : undefined,
     },
   });
-  const { errors, isSubmitting } = form.formState;
+  const { errors, isSubmitting, isDirty } = form.formState;
   const close = () => {
     setSecret(null);
     setDismissed(true);
     onClose();
   };
+  const guard = useDirtyGuard({
+    dirty: isDirty,
+    blocked: isSubmitting,
+    onClose: close,
+  });
   if (dismissed) return null;
   if (secret !== null) return <SecretOnceDialog value={secret} onClose={close} />;
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !isSubmitting && close()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -193,17 +200,23 @@ export function CredentialDialog({
               </Field>
             ) : null}
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={isSubmitting} onClick={close}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSubmitting}
+                onClick={guard.requestClose}
+              >
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={isSubmitting}>
                 {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
-                {t("common:actions.create")}
+                {rotate ? t("apiTokens:rotate") : t("common:actions.create")}
               </Button>
             </DialogFooter>
           </FieldGroup>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

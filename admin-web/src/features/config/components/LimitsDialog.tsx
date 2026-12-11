@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -14,6 +16,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { QuotaLimitsForm, quotaValid } from "~/features/config/components/QuotaLimitsForm";
 import type { QuotaKey, QuotaLimits } from "~/features/config/quota";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type LimitsDialogProps = {
   title: string;
@@ -44,13 +47,16 @@ export function LimitsDialog({
     success: t("config:quotas.saved"),
     onSuccess: onClose,
   });
+  const dirty = JSON.stringify(value) !== JSON.stringify(initial);
+  const guard = useDirtyGuard({ dirty, blocked: m.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+    <Dialog open onOpenChange={guard.onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
+        {m.error ? <ErrorAlert error={m.error} /> : null}
         <QuotaLimitsForm
           idPrefix="quota-edit"
           value={value}
@@ -59,7 +65,7 @@ export function LimitsDialog({
           keys={keys}
         />
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={m.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -71,6 +77,7 @@ export function LimitsDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

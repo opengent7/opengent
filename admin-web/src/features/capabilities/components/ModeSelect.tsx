@@ -4,6 +4,7 @@ import { api } from "~/api/client";
 import type { CapabilityKind } from "~/features/capabilities/api";
 import { capKeys } from "~/features/capabilities/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { instanceKeys } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 export type Mode = "default" | "optional" | "disabled" | "inherit";
@@ -25,7 +26,7 @@ export function ModeSelect({ tenant, kind, id, name, value, options, projectId }
       api.capabilities.setAssignment({
         body: { capability_type: kind, capability_id: id, mode, project_id: projectId },
       }),
-    invalidate: [capKeys.all(tenant)],
+    invalidate: [capKeys.all(tenant), instanceKeys.all(tenant)],
     success: t("modeSaved"),
   });
   return (
@@ -33,6 +34,7 @@ export function ModeSelect({ tenant, kind, id, name, value, options, projectId }
       className="w-36"
       label={t("modeFor", { name })}
       value={value}
+      disabled={set.isPending}
       options={options.map((m) => ({ value: m, label: t(`modes.${m}`) }))}
       onChange={(m) => {
         if (m !== value) set.mutate(m as Mode);

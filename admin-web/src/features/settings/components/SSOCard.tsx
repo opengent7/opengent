@@ -1,10 +1,11 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon, CopyIcon, PlusIcon, XIcon } from "lucide-react";
+import { PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -38,7 +39,7 @@ export function SSOCard({ tenant }: SSOCardProps) {
   const key = settingsKeys.sso(tenant.slug);
   const query = useQuery(ssoQuery(tenant.slug));
   if (query.isPending) return <Skeleton className="h-64" />;
-  if (query.isError) return <ErrorAlert error={query.error} />;
+  if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
   return (
     <SSOForm key={JSON.stringify(query.data)} tenant={tenant} config={query.data} queryKey={key} />
   );
@@ -63,7 +64,6 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
   const { t } = useTranslation(["settings", "common", "users"]);
   const baseline = initialSSOState(config);
   const [v, setV] = useState<Input_>(baseline);
-  const [copied, setCopied] = useState<string | null>(null);
   const [test, setTest] = useState<components["schemas"]["SSOTestResult"] | null>(null);
   const dirty = JSON.stringify(v) !== JSON.stringify(baseline);
   const origin = typeof window !== "undefined" ? window.location.origin : "";
@@ -97,11 +97,6 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
     mutationFn: () => api.tenants.testSSO({ path: { tenant: tenant.slug } }),
     onSuccess: (r) => setTest(r),
   });
-  const copy = (text: string) =>
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(text);
-      setTimeout(() => setCopied(null), 1500);
-    });
   const setMapping = (i: number, m: Partial<Mapping>) =>
     setV({ ...v, role_mappings: v.role_mappings.map((x, j) => (j === i ? { ...x, ...m } : x)) });
   const roleOptions = ROLES.map((r) => ({ value: r, label: t(`users:roles.${r}`) }));
@@ -139,14 +134,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
                   {t(`settings:sso.${k}Url`)}
                 </span>
                 <code className="flex-1 truncate">{url}</code>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("settings:sso.copy", { what: t(`settings:sso.${k}Url`) })}
-                  onClick={() => copy(url)}
-                >
-                  {copied === url ? <CheckIcon /> : <CopyIcon />}
-                </Button>
+                <CopyButton value={url} label={t(`settings:sso.${k}Url`)} size="icon-sm" />
               </div>
             ))}
           </div>

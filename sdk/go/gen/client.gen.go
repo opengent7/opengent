@@ -3713,16 +3713,16 @@ func (e McpProxyRequestTransport) Valid() bool {
 
 // Defines values for McpRemoteTransport.
 const (
-	McpRemoteTransportSse            McpRemoteTransport = "sse"
-	McpRemoteTransportStreamableHttp McpRemoteTransport = "streamable_http"
+	Sse            McpRemoteTransport = "sse"
+	StreamableHttp McpRemoteTransport = "streamable_http"
 )
 
 // Valid indicates whether the value is a known member of the McpRemoteTransport enum.
 func (e McpRemoteTransport) Valid() bool {
 	switch e {
-	case McpRemoteTransportSse:
+	case Sse:
 		return true
-	case McpRemoteTransportStreamableHttp:
+	case StreamableHttp:
 		return true
 	default:
 		return false
@@ -25757,9 +25757,6 @@ type ListSecretsParams struct {
 	Scope     *ListSecretsParamsScope `form:"scope,omitempty" json:"scope,omitempty"`
 	ProjectId *string                 `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
-	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
-
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -27689,59 +27686,6 @@ type ClientInterface interface {
 	// Corresponds with POST /agents/{agent}/versions/{version}:verify (the `VerifyAgentVersion` operationId).
 	VerifyAgentVersion(ctx context.Context, agent string, version string, params *VerifyAgentVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListAlertChannels 列出当前租户配置的多渠道告警通道
-	//
-	// Corresponds with GET /alert-channels (the `ListAlertChannels` operationId).
-	ListAlertChannels(ctx context.Context, params *ListAlertChannelsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateAlertChannelWithBody 创建多渠道告警通道（Webhook / Slack / 飞书 / 钉钉 / 邮件）
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /alert-channels (the `CreateAlertChannel` operationId).
-	CreateAlertChannelWithBody(ctx context.Context, params *CreateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateAlertChannel 创建多渠道告警通道（Webhook / Slack / 飞书 / 钉钉 / 邮件）
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /alert-channels (the `CreateAlertChannel` operationId).
-	CreateAlertChannel(ctx context.Context, params *CreateAlertChannelParams, body CreateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// DeleteAlertChannel 删除告警通道
-	//
-	// Corresponds with DELETE /alert-channels/{channel} (the `DeleteAlertChannel` operationId).
-	DeleteAlertChannel(ctx context.Context, channel string, params *DeleteAlertChannelParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetAlertChannel 获取单个告警通道摘要
-	//
-	// Corresponds with GET /alert-channels/{channel} (the `GetAlertChannel` operationId).
-	GetAlertChannel(ctx context.Context, channel string, params *GetAlertChannelParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateAlertChannelWithBody 更新告警通道配置或启用状态
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PATCH /alert-channels/{channel} (the `UpdateAlertChannel` operationId).
-	UpdateAlertChannelWithBody(ctx context.Context, channel string, params *UpdateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateAlertChannel 更新告警通道配置或启用状态
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PATCH /alert-channels/{channel} (the `UpdateAlertChannel` operationId).
-	UpdateAlertChannel(ctx context.Context, channel string, params *UpdateAlertChannelParams, body UpdateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// TestAlertChannel 发送测试告警以验证通道连通性与签名配置
-	//
-	// Corresponds with POST /alert-channels/{channel}:test (the `TestAlertChannel` operationId).
-	TestAlertChannel(ctx context.Context, channel string, params *TestAlertChannelParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ListAlertDeliveries 列出近期告警投递历史记录
-	//
-	// Corresponds with GET /alert-deliveries (the `ListAlertDeliveries` operationId).
-	ListAlertDeliveries(ctx context.Context, params *ListAlertDeliveriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// ListAuditLogs 审计日志
 	//
 	// 当前租户的审计日志，按时间倒序（最新在前），游标分页（需求文档 §6.7、§10.2.11）。租户管理员与审计员可查看；
@@ -29399,55 +29343,6 @@ type ClientInterface interface {
 	// Corresponds with POST /instances/{instance}:wake (the `WakeInstance` operationId).
 	WakeInstance(ctx context.Context, instance InstancePath, params *WakeInstanceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListInstructions 列出租户与项目级 Instructions 规则
-	//
-	// 租户成员可查看；支持按 `project_id` 过滤。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
-	//
-	// Corresponds with GET /instructions (the `ListInstructions` operationId).
-	ListInstructions(ctx context.Context, params *ListInstructionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateInstructionWithBody 创建 Instruction 规则
-	//
-	// 创建租户公用或项目自用 Markdown Instruction，并自动触发实例能力同步（合并至各 Agent 托管指令区块）。.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /instructions (the `CreateInstruction` operationId).
-	CreateInstructionWithBody(ctx context.Context, params *CreateInstructionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateInstruction 创建 Instruction 规则
-	//
-	// 创建租户公用或项目自用 Markdown Instruction，并自动触发实例能力同步（合并至各 Agent 托管指令区块）。.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /instructions (the `CreateInstruction` operationId).
-	CreateInstruction(ctx context.Context, params *CreateInstructionParams, body CreateInstructionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// DeleteInstruction 删除 Instruction 规则
-	//
-	// Corresponds with DELETE /instructions/{instruction} (the `DeleteInstruction` operationId).
-	DeleteInstruction(ctx context.Context, instruction string, params *DeleteInstructionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetInstruction 查看单个 Instruction 详情
-	//
-	// Corresponds with GET /instructions/{instruction} (the `GetInstruction` operationId).
-	GetInstruction(ctx context.Context, instruction string, params *GetInstructionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateInstructionWithBody 更新 Instruction 规则
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PATCH /instructions/{instruction} (the `UpdateInstruction` operationId).
-	UpdateInstructionWithBody(ctx context.Context, instruction string, params *UpdateInstructionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateInstruction 更新 Instruction 规则
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PATCH /instructions/{instruction} (the `UpdateInstruction` operationId).
-	UpdateInstruction(ctx context.Context, instruction string, params *UpdateInstructionParams, body UpdateInstructionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// AcceptInvitationWithBody 接受邀请
 	//
 	// 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
@@ -29544,13 +29439,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /lifecycle-policies:effective (the `GetEffectiveLifecyclePolicy` operationId).
 	GetEffectiveLifecyclePolicy(ctx context.Context, params *GetEffectiveLifecyclePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CompleteMcpOAuthCallback 远程 MCP OAuth 授权回调
-	//
-	// 公开回调入口，由 OAuth 授权服务器跳转；消费一次性 PKCE state，换取令牌并信封加密存库后跳回管理后台。.
-	//
-	// Corresponds with GET /mcp-oauth/callback (the `CompleteMcpOAuthCallback` operationId).
-	CompleteMcpOAuthCallback(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListMcpServers MCP Server列表
 	//
@@ -29650,39 +29538,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /mcp-servers/{mcp_server}/egress:allow (the `AllowMcpServerEgress` operationId).
 	AllowMcpServerEgress(ctx context.Context, mcpServer string, params *AllowMcpServerEgressParams, body AllowMcpServerEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RevokeMcpServerOAuthToken 撤销并删除已保存的远程 MCP OAuth 令牌
-	//
-	// 删除当前服务器已托管的 OAuth 令牌并写审计 `revokeMcpServerOAuthToken`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
-	//
-	// Corresponds with DELETE /mcp-servers/{mcp_server}/oauth/token (the `RevokeMcpServerOAuthToken` operationId).
-	RevokeMcpServerOAuthToken(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetMcpServerOAuthStatus 查看远程 MCP Server 的 OAuth 令牌绑定状态
-	//
-	// 仅返回非敏感状态（是否已授权、令牌作用域、过期时间与是否具备刷新令牌），永不返回任何明文访问或刷新令牌。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Corresponds with GET /mcp-servers/{mcp_server}/oauth/token (the `GetMcpServerOAuthStatus` operationId).
-	GetMcpServerOAuthStatus(ctx context.Context, mcpServer string, params *GetMcpServerOAuthStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// AuthorizeMcpServerOAuth 发起 Gateway 托管的远程 MCP OAuth PKCE 授权
-	//
-	// 生成一次性高熵 `state` 与 PKCE S256 `code_verifier`（信封加密存库，10 分钟过期），返回授权跳转 URL。
-	// 仅支持 `delivery_mode=gateway` 且已配置 `remote.oauth` 的 MCP Server。写审计 `authorizeMcpServerOAuth`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Corresponds with POST /mcp-servers/{mcp_server}/oauth:authorize (the `AuthorizeMcpServerOAuth` operationId).
-	AuthorizeMcpServerOAuth(ctx context.Context, mcpServer string, params *AuthorizeMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// DiscoverMcpServerOAuth 自动发现远程 MCP Server 的 OAuth 2.0 授权端点（RFC 9728 / RFC 8414）
-	//
-	// 经公网 SSRF 校验的出站探测目标 MCP 服务器的 `/.well-known/oauth-protected-resource` 与 `/.well-known/oauth-authorization-server`
-	// 元数据，返回发现到的 `issuer_url`、`authorization_url`、`token_url` 与推荐 `scopes`（不保存，供管理员回填表单）。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
-	//
-	// Corresponds with POST /mcp-servers/{mcp_server}/oauth:discover (the `DiscoverMcpServerOAuth` operationId).
-	DiscoverMcpServerOAuth(ctx context.Context, mcpServer string, params *DiscoverMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetMe 当前用户与所属租户
 	//
@@ -29839,32 +29694,6 @@ type ClientInterface interface {
 	// Corresponds with GET /me/model-keys/models (the `ListMyModelKeyModels` operationId).
 	ListMyModelKeyModels(ctx context.Context, params *ListMyModelKeyModelsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateMyModelKeyWithBody 编辑模型 API Key
-	//
-	// 更新本人未吊销模型 API Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即按新配置生效。
-	// 已吊销的 Key 返回 `INVALID_STATE`；不属于本人或其他租户的 Key 返回 `NOT_FOUND`。
-	// 字段省略表示保持原值；`instance_id` 传空串、`route_group_ids`/`model_patterns` 传空数组、预算或并发传 `0` 表示清除对应限制。
-	// 写审计 `updateMyModelKey` 与 Key 事件 `update`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`NOT_FOUND`、`PERMISSION_DENIED`。
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PATCH /me/model-keys/{key} (the `UpdateMyModelKey` operationId).
-	UpdateMyModelKeyWithBody(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateMyModelKey 编辑模型 API Key
-	//
-	// 更新本人未吊销模型 API Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即按新配置生效。
-	// 已吊销的 Key 返回 `INVALID_STATE`；不属于本人或其他租户的 Key 返回 `NOT_FOUND`。
-	// 字段省略表示保持原值；`instance_id` 传空串、`route_group_ids`/`model_patterns` 传空数组、预算或并发传 `0` 表示清除对应限制。
-	// 写审计 `updateMyModelKey` 与 Key 事件 `update`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`NOT_FOUND`、`PERMISSION_DENIED`。
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PATCH /me/model-keys/{key} (the `UpdateMyModelKey` operationId).
-	UpdateMyModelKey(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, body UpdateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// RevokeMyModelKey 吊销模型 API Key
 	//
 	// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
@@ -30006,135 +29835,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
 	ListModelGatewayPresets(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ListModelGatewayProviderPlugins 列出本租户已安装的 Magpie / OpenCode v1 供应商插件
-	//
-	// 租户管理员。返回本租户已安装的 Magpie / OpenCode v1 供应商插件列表（含解析版本、完整性摘要、认证方法、插件开关 Schema 与已发现模型清单）。.
-	//
-	// Corresponds with GET /model-gateway/provider-plugins (the `ListModelGatewayProviderPlugins` operationId).
-	ListModelGatewayProviderPlugins(ctx context.Context, params *ListModelGatewayProviderPluginsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// InstallModelGatewayProviderPluginWithBody 安装 Magpie / OpenCode v1 供应商插件
-	//
-	// 租户管理员。在 Gateway 隔离目录通过 `--ignore-scripts` 安全安装 npm 或 `github:owner/repo` 插件并执行 `config` / `auth` 探测；
-	// 需同时开启平台 `allow_provider_plugins` 与租户 `model_gateway_provider_plugins`（D-129 双层开关）。写审计 `installModelGatewayProviderPlugin`。
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins (the `InstallModelGatewayProviderPlugin` operationId).
-	InstallModelGatewayProviderPluginWithBody(ctx context.Context, params *InstallModelGatewayProviderPluginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// InstallModelGatewayProviderPlugin 安装 Magpie / OpenCode v1 供应商插件
-	//
-	// 租户管理员。在 Gateway 隔离目录通过 `--ignore-scripts` 安全安装 npm 或 `github:owner/repo` 插件并执行 `config` / `auth` 探测；
-	// 需同时开启平台 `allow_provider_plugins` 与租户 `model_gateway_provider_plugins`（D-129 双层开关）。写审计 `installModelGatewayProviderPlugin`。
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins (the `InstallModelGatewayProviderPlugin` operationId).
-	InstallModelGatewayProviderPlugin(ctx context.Context, params *InstallModelGatewayProviderPluginParams, body InstallModelGatewayProviderPluginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ListModelGatewayProviderPluginCatalog 浏览 Magpie / OpenCode v1 社区供应商插件目录
-	//
-	// 租户管理员。返回 Magpie 社区供应商插件目录（OpenCode v1 `tagged.json`，离线时回退内置精选清单），并标注当前租户已安装状态与 D-129 开关可用性。
-	//
-	// Corresponds with GET /model-gateway/provider-plugins/catalog (the `ListModelGatewayProviderPluginCatalog` operationId).
-	ListModelGatewayProviderPluginCatalog(ctx context.Context, params *ListModelGatewayProviderPluginCatalogParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// DeleteModelGatewayProviderPlugin 卸载 Magpie 供应商插件
-	//
-	// 租户管理员。若仍有模型网关供应商引用该插件，将在同一事务内自动解绑关联路由组、清理策略引用与供应商凭据并删除对应供应商，随后触发自动路由组调和与运行中实例同步（D-137）。写审计 `deleteModelGatewayProviderPlugin`。.
-	//
-	// Corresponds with DELETE /model-gateway/provider-plugins/{plugin} (the `DeleteModelGatewayProviderPlugin` operationId).
-	DeleteModelGatewayProviderPlugin(ctx context.Context, plugin string, params *DeleteModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetModelGatewayProviderPlugin 获取单个已安装的 Magpie 供应商插件详情
-	//
-	// Corresponds with GET /model-gateway/provider-plugins/{plugin} (the `GetModelGatewayProviderPlugin` operationId).
-	GetModelGatewayProviderPlugin(ctx context.Context, plugin string, params *GetModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateModelGatewayProviderPluginWithBody 更新 Magpie 供应商插件启停状态或开关选项
-	//
-	// 租户管理员。修改 `enabled` 或插件声明的 `plugin_options`；若选项变更将自动触发重新探测模型。写审计 `updateModelGatewayProviderPlugin`。.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PATCH /model-gateway/provider-plugins/{plugin} (the `UpdateModelGatewayProviderPlugin` operationId).
-	UpdateModelGatewayProviderPluginWithBody(ctx context.Context, plugin string, params *UpdateModelGatewayProviderPluginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateModelGatewayProviderPlugin 更新 Magpie 供应商插件启停状态或开关选项
-	//
-	// 租户管理员。修改 `enabled` 或插件声明的 `plugin_options`；若选项变更将自动触发重新探测模型。写审计 `updateModelGatewayProviderPlugin`。.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PATCH /model-gateway/provider-plugins/{plugin} (the `UpdateModelGatewayProviderPlugin` operationId).
-	UpdateModelGatewayProviderPlugin(ctx context.Context, plugin string, params *UpdateModelGatewayProviderPluginParams, body UpdateModelGatewayProviderPluginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// AddModelGatewayProviderPluginAPIKeyWithBody 通过 Magpie 供应商插件的 API Key 方式添加加密账户
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/accounts/api-key (the `AddModelGatewayProviderPluginAPIKey` operationId).
-	AddModelGatewayProviderPluginAPIKeyWithBody(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// AddModelGatewayProviderPluginAPIKey 通过 Magpie 供应商插件的 API Key 方式添加加密账户
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/accounts/api-key (the `AddModelGatewayProviderPluginAPIKey` operationId).
-	AddModelGatewayProviderPluginAPIKey(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, body AddModelGatewayProviderPluginAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// FinishModelGatewayProviderPluginOAuthWithBody 完成 Magpie 供应商插件 OAuth 登录并信封加密保存为供应商账户
-	//
-	// 租户管理员。通过 Gateway 换取凭据后立即信封加密存入 `secrets` 并绑定到目标模型网关供应商账户（永不明文落盘或回显）。.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/oauth/finish (the `FinishModelGatewayProviderPluginOAuth` operationId).
-	FinishModelGatewayProviderPluginOAuthWithBody(ctx context.Context, plugin string, params *FinishModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// FinishModelGatewayProviderPluginOAuth 完成 Magpie 供应商插件 OAuth 登录并信封加密保存为供应商账户
-	//
-	// 租户管理员。通过 Gateway 换取凭据后立即信封加密存入 `secrets` 并绑定到目标模型网关供应商账户（永不明文落盘或回显）。.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/oauth/finish (the `FinishModelGatewayProviderPluginOAuth` operationId).
-	FinishModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, params *FinishModelGatewayProviderPluginOAuthParams, body FinishModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// StartModelGatewayProviderPluginOAuthWithBody 启动 Magpie 供应商插件的 OAuth / Device-Code 授权登录
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/oauth/start (the `StartModelGatewayProviderPluginOAuth` operationId).
-	StartModelGatewayProviderPluginOAuthWithBody(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// StartModelGatewayProviderPluginOAuth 启动 Magpie 供应商插件的 OAuth / Device-Code 授权登录
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/oauth/start (the `StartModelGatewayProviderPluginOAuth` operationId).
-	StartModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, body StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateProviderFromMagpiePluginWithBody 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:create-provider (the `CreateProviderFromMagpiePlugin` operationId).
-	CreateProviderFromMagpiePluginWithBody(ctx context.Context, plugin string, params *CreateProviderFromMagpiePluginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateProviderFromMagpiePlugin 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:create-provider (the `CreateProviderFromMagpiePlugin` operationId).
-	CreateProviderFromMagpiePlugin(ctx context.Context, plugin string, params *CreateProviderFromMagpiePluginParams, body CreateProviderFromMagpiePluginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// SyncModelGatewayProviderPlugin 重新探测 Magpie 供应商插件元数据与模型清单
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:sync (the `SyncModelGatewayProviderPlugin` operationId).
-	SyncModelGatewayProviderPlugin(ctx context.Context, plugin string, params *SyncModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListModelGatewayProviders 模型网关供应商配置与外部连接列表
 	//
@@ -30637,30 +30337,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /model-gateway/virtual-keys (the `ListModelVirtualKeys` operationId).
 	ListModelVirtualKeys(ctx context.Context, params *ListModelVirtualKeysParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateModelVirtualKeyWithBody 编辑成员的模型 API Key
-	//
-	// 租户管理员更新本租户未吊销虚拟 Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即生效。
-	// 已吊销的 Key 返回 `INVALID_STATE`；其他租户的 Key 返回 `NOT_FOUND`。
-	// 写审计 `updateModelVirtualKey` 与 Key 事件 `update`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PATCH /model-gateway/virtual-keys/{key} (the `UpdateModelVirtualKey` operationId).
-	UpdateModelVirtualKeyWithBody(ctx context.Context, key ModelVirtualKeyPath, params *UpdateModelVirtualKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateModelVirtualKey 编辑成员的模型 API Key
-	//
-	// 租户管理员更新本租户未吊销虚拟 Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即生效。
-	// 已吊销的 Key 返回 `INVALID_STATE`；其他租户的 Key 返回 `NOT_FOUND`。
-	// 写审计 `updateModelVirtualKey` 与 Key 事件 `update`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PATCH /model-gateway/virtual-keys/{key} (the `UpdateModelVirtualKey` operationId).
-	UpdateModelVirtualKey(ctx context.Context, key ModelVirtualKeyPath, params *UpdateModelVirtualKeyParams, body UpdateModelVirtualKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RevokeModelVirtualKey 吊销成员的模型 API Key
 	//
@@ -32164,99 +31840,6 @@ type ClientInterface interface {
 	// Corresponds with POST /skills/{skill}/versions (the `CreateSkillVersion` operationId).
 	CreateSkillVersion(ctx context.Context, skill string, params *CreateSkillVersionParams, body CreateSkillVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// BatchImportSkillsWithBody 批量导入 Skill（Git 固定提交或 zip 包）
-	//
-	// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
-	// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
-	// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
-	// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
-	BatchImportSkillsWithBody(ctx context.Context, params *BatchImportSkillsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// BatchImportSkills 批量导入 Skill（Git 固定提交或 zip 包）
-	//
-	// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
-	// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
-	// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
-	// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
-	BatchImportSkills(ctx context.Context, params *BatchImportSkillsParams, body BatchImportSkillsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ProbeSkillSourceWithBody 探测 Skill 来源（Git/URL 或 zip 包）
-	//
-	// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
-	// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
-	// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
-	ProbeSkillSourceWithBody(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ProbeSkillSource 探测 Skill 来源（Git/URL 或 zip 包）
-	//
-	// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
-	// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
-	// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
-	ProbeSkillSource(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ListSubagents 列出租户与项目级 Subagent 定义
-	//
-	// Corresponds with GET /subagents (the `ListSubagents` operationId).
-	ListSubagents(ctx context.Context, params *ListSubagentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateSubagentWithBody 创建 Subagent 定义
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /subagents (the `CreateSubagent` operationId).
-	CreateSubagentWithBody(ctx context.Context, params *CreateSubagentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateSubagent 创建 Subagent 定义
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /subagents (the `CreateSubagent` operationId).
-	CreateSubagent(ctx context.Context, params *CreateSubagentParams, body CreateSubagentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// DeleteSubagent 删除 Subagent 定义
-	//
-	// Corresponds with DELETE /subagents/{subagent} (the `DeleteSubagent` operationId).
-	DeleteSubagent(ctx context.Context, subagent string, params *DeleteSubagentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetSubagent 查看单个 Subagent 详情
-	//
-	// Corresponds with GET /subagents/{subagent} (the `GetSubagent` operationId).
-	GetSubagent(ctx context.Context, subagent string, params *GetSubagentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateSubagentWithBody 更新 Subagent 定义
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PATCH /subagents/{subagent} (the `UpdateSubagent` operationId).
-	UpdateSubagentWithBody(ctx context.Context, subagent string, params *UpdateSubagentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateSubagent 更新 Subagent 定义
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PATCH /subagents/{subagent} (the `UpdateSubagent` operationId).
-	UpdateSubagent(ctx context.Context, subagent string, params *UpdateSubagentParams, body UpdateSubagentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetSystemStatus 租户概览的系统状态
 	//
 	// 租户管理员（含进入租户视图的超级管理员），带 `X-OpenGent-Tenant`。严格按当前租户边界汇总平台服务与本租户相关组件状态，供租户概览页展示（PRD §10.2.1）。
@@ -32572,54 +32155,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /targets/{target}:reapply-egress (the `ReapplyTargetSandboxEgress` operationId).
 	ReapplyTargetSandboxEgress(ctx context.Context, target string, params *ReapplyTargetSandboxEgressParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ListTenantOtlpExporters 列出当前租户配置的元数据级 OTLP 导出器
-	//
-	// Corresponds with GET /telemetry/otlp-exporters (the `ListTenantOtlpExporters` operationId).
-	ListTenantOtlpExporters(ctx context.Context, params *ListTenantOtlpExportersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateTenantOtlpExporterWithBody 创建租户级 OTLP/HTTP JSON 导出器（默认仅导出元数据）
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /telemetry/otlp-exporters (the `CreateTenantOtlpExporter` operationId).
-	CreateTenantOtlpExporterWithBody(ctx context.Context, params *CreateTenantOtlpExporterParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateTenantOtlpExporter 创建租户级 OTLP/HTTP JSON 导出器（默认仅导出元数据）
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /telemetry/otlp-exporters (the `CreateTenantOtlpExporter` operationId).
-	CreateTenantOtlpExporter(ctx context.Context, params *CreateTenantOtlpExporterParams, body CreateTenantOtlpExporterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// DeleteTenantOtlpExporter 删除 OTLP 导出器
-	//
-	// Corresponds with DELETE /telemetry/otlp-exporters/{exporter} (the `DeleteTenantOtlpExporter` operationId).
-	DeleteTenantOtlpExporter(ctx context.Context, exporter string, params *DeleteTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetTenantOtlpExporter 获取单个 OTLP 导出器配置
-	//
-	// Corresponds with GET /telemetry/otlp-exporters/{exporter} (the `GetTenantOtlpExporter` operationId).
-	GetTenantOtlpExporter(ctx context.Context, exporter string, params *GetTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateTenantOtlpExporterWithBody 更新 OTLP 导出器配置
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PATCH /telemetry/otlp-exporters/{exporter} (the `UpdateTenantOtlpExporter` operationId).
-	UpdateTenantOtlpExporterWithBody(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// UpdateTenantOtlpExporter 更新 OTLP 导出器配置
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PATCH /telemetry/otlp-exporters/{exporter} (the `UpdateTenantOtlpExporter` operationId).
-	UpdateTenantOtlpExporter(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, body UpdateTenantOtlpExporterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// TestTenantOtlpExporter 探测 OTLP 接收器连通性与鉴权
-	//
-	// Corresponds with POST /telemetry/otlp-exporters/{exporter}:test (the `TestTenantOtlpExporter` operationId).
-	TestTenantOtlpExporter(ctx context.Context, exporter string, params *TestTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTenantAgents 租户的 Agent 启用与固定版本
 	//
@@ -33221,15 +32756,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /usage/llm/requests (the `ListLlmUsageRequests` operationId).
 	ListLlmUsageRequests(ctx context.Context, params *ListLlmUsageRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetLlmUsageRequestPayload 查看单次 LLM 请求的 D-129 留存正文、PII 脱敏记录与上游错误详情
-	//
-	// 租户管理员（`model_route_group.manage`）。仅在平台与租户双层开启对应 D-129 开关期间发起的请求才会留存数据；
-	// 包含经密钥清洗并按字节截断的请求/响应预览、PII 脱敏前后对照（不含 SECRET 类条目，仅返回掩码预览）及脱敏后的上游错误摘要。
-	// 每次读取均写入审计日志 `getLlmUsageRequestPayload`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Corresponds with GET /usage/llm/requests/{request_id}/payload (the `GetLlmUsageRequestPayload` operationId).
-	GetLlmUsageRequestPayload(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetUsageReport 用量报表
 	//
@@ -68549,25 +68075,14 @@ func NewListSecretsRequest(server string, params *ListSecretsParams) (*http.Requ
 
 	if params != nil {
 
-		if params.IdempotencyKey != nil {
-			var headerParam0 string
+		var headerParam0 string
 
-			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return nil, err
-			}
-
-			req.Header.Set("Idempotency-Key", headerParam0)
-		}
-
-		var headerParam1 string
-
-		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 		if err != nil {
 			return nil, err
 		}
 
-		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -75941,69 +75456,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /agents/{agent}/versions/{version}:verify (the `VerifyAgentVersion` operationId).
 	VerifyAgentVersionWithResponse(ctx context.Context, agent string, version string, params *VerifyAgentVersionParams, reqEditors ...RequestEditorFn) (*VerifyAgentVersionResp, error)
 
-	// ListAlertChannelsWithResponse 列出当前租户配置的多渠道告警通道
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /alert-channels (the `ListAlertChannels` operationId).
-	ListAlertChannelsWithResponse(ctx context.Context, params *ListAlertChannelsParams, reqEditors ...RequestEditorFn) (*ListAlertChannelsResp, error)
-
-	// CreateAlertChannelWithBodyWithResponse 创建多渠道告警通道（Webhook / Slack / 飞书 / 钉钉 / 邮件）
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /alert-channels (the `CreateAlertChannel` operationId).
-	CreateAlertChannelWithBodyWithResponse(ctx context.Context, params *CreateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAlertChannelResp, error)
-
-	// CreateAlertChannelWithResponse 创建多渠道告警通道（Webhook / Slack / 飞书 / 钉钉 / 邮件）
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /alert-channels (the `CreateAlertChannel` operationId).
-	CreateAlertChannelWithResponse(ctx context.Context, params *CreateAlertChannelParams, body CreateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAlertChannelResp, error)
-
-	// DeleteAlertChannelWithResponse 删除告警通道
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /alert-channels/{channel} (the `DeleteAlertChannel` operationId).
-	DeleteAlertChannelWithResponse(ctx context.Context, channel string, params *DeleteAlertChannelParams, reqEditors ...RequestEditorFn) (*DeleteAlertChannelResp, error)
-
-	// GetAlertChannelWithResponse 获取单个告警通道摘要
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /alert-channels/{channel} (the `GetAlertChannel` operationId).
-	GetAlertChannelWithResponse(ctx context.Context, channel string, params *GetAlertChannelParams, reqEditors ...RequestEditorFn) (*GetAlertChannelResp, error)
-
-	// UpdateAlertChannelWithBodyWithResponse 更新告警通道配置或启用状态
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /alert-channels/{channel} (the `UpdateAlertChannel` operationId).
-	UpdateAlertChannelWithBodyWithResponse(ctx context.Context, channel string, params *UpdateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAlertChannelResp, error)
-
-	// UpdateAlertChannelWithResponse 更新告警通道配置或启用状态
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /alert-channels/{channel} (the `UpdateAlertChannel` operationId).
-	UpdateAlertChannelWithResponse(ctx context.Context, channel string, params *UpdateAlertChannelParams, body UpdateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAlertChannelResp, error)
-
-	// TestAlertChannelWithResponse 发送测试告警以验证通道连通性与签名配置
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /alert-channels/{channel}:test (the `TestAlertChannel` operationId).
-	TestAlertChannelWithResponse(ctx context.Context, channel string, params *TestAlertChannelParams, reqEditors ...RequestEditorFn) (*TestAlertChannelResp, error)
-
-	// ListAlertDeliveriesWithResponse 列出近期告警投递历史记录
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /alert-deliveries (the `ListAlertDeliveries` operationId).
-	ListAlertDeliveriesWithResponse(ctx context.Context, params *ListAlertDeliveriesParams, reqEditors ...RequestEditorFn) (*ListAlertDeliveriesResp, error)
-
 	// ListAuditLogsWithResponse 审计日志
 	//
 	// 当前租户的审计日志，按时间倒序（最新在前），游标分页（需求文档 §6.7、§10.2.11）。租户管理员与审计员可查看；
@@ -77791,61 +77243,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /instances/{instance}:wake (the `WakeInstance` operationId).
 	WakeInstanceWithResponse(ctx context.Context, instance InstancePath, params *WakeInstanceParams, reqEditors ...RequestEditorFn) (*WakeInstanceResp, error)
 
-	// ListInstructionsWithResponse 列出租户与项目级 Instructions 规则
-	//
-	// 租户成员可查看；支持按 `project_id` 过滤。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /instructions (the `ListInstructions` operationId).
-	ListInstructionsWithResponse(ctx context.Context, params *ListInstructionsParams, reqEditors ...RequestEditorFn) (*ListInstructionsResp, error)
-
-	// CreateInstructionWithBodyWithResponse 创建 Instruction 规则
-	//
-	// 创建租户公用或项目自用 Markdown Instruction，并自动触发实例能力同步（合并至各 Agent 托管指令区块）。.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /instructions (the `CreateInstruction` operationId).
-	CreateInstructionWithBodyWithResponse(ctx context.Context, params *CreateInstructionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateInstructionResp, error)
-
-	// CreateInstructionWithResponse 创建 Instruction 规则
-	//
-	// 创建租户公用或项目自用 Markdown Instruction，并自动触发实例能力同步（合并至各 Agent 托管指令区块）。.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /instructions (the `CreateInstruction` operationId).
-	CreateInstructionWithResponse(ctx context.Context, params *CreateInstructionParams, body CreateInstructionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateInstructionResp, error)
-
-	// DeleteInstructionWithResponse 删除 Instruction 规则
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /instructions/{instruction} (the `DeleteInstruction` operationId).
-	DeleteInstructionWithResponse(ctx context.Context, instruction string, params *DeleteInstructionParams, reqEditors ...RequestEditorFn) (*DeleteInstructionResp, error)
-
-	// GetInstructionWithResponse 查看单个 Instruction 详情
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /instructions/{instruction} (the `GetInstruction` operationId).
-	GetInstructionWithResponse(ctx context.Context, instruction string, params *GetInstructionParams, reqEditors ...RequestEditorFn) (*GetInstructionResp, error)
-
-	// UpdateInstructionWithBodyWithResponse 更新 Instruction 规则
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /instructions/{instruction} (the `UpdateInstruction` operationId).
-	UpdateInstructionWithBodyWithResponse(ctx context.Context, instruction string, params *UpdateInstructionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateInstructionResp, error)
-
-	// UpdateInstructionWithResponse 更新 Instruction 规则
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /instructions/{instruction} (the `UpdateInstruction` operationId).
-	UpdateInstructionWithResponse(ctx context.Context, instruction string, params *UpdateInstructionParams, body UpdateInstructionJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateInstructionResp, error)
-
 	// AcceptInvitationWithBodyWithResponse 接受邀请
 	//
 	// 公开接口。为邀请邮箱创建本地账号并加入租户与指定项目；该邮箱在邀请后已注册时直接加入，不修改其密码。
@@ -77950,15 +77347,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /lifecycle-policies:effective (the `GetEffectiveLifecyclePolicy` operationId).
 	GetEffectiveLifecyclePolicyWithResponse(ctx context.Context, params *GetEffectiveLifecyclePolicyParams, reqEditors ...RequestEditorFn) (*GetEffectiveLifecyclePolicyResp, error)
-
-	// CompleteMcpOAuthCallbackWithResponse 远程 MCP OAuth 授权回调
-	//
-	// 公开回调入口，由 OAuth 授权服务器跳转；消费一次性 PKCE state，换取令牌并信封加密存库后跳回管理后台。.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /mcp-oauth/callback (the `CompleteMcpOAuthCallback` operationId).
-	CompleteMcpOAuthCallbackWithResponse(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*CompleteMcpOAuthCallbackResp, error)
 
 	// ListMcpServersWithResponse MCP Server列表
 	//
@@ -78066,47 +77454,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /mcp-servers/{mcp_server}/egress:allow (the `AllowMcpServerEgress` operationId).
 	AllowMcpServerEgressWithResponse(ctx context.Context, mcpServer string, params *AllowMcpServerEgressParams, body AllowMcpServerEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*AllowMcpServerEgressResp, error)
-
-	// RevokeMcpServerOAuthTokenWithResponse 撤销并删除已保存的远程 MCP OAuth 令牌
-	//
-	// 删除当前服务器已托管的 OAuth 令牌并写审计 `revokeMcpServerOAuthToken`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /mcp-servers/{mcp_server}/oauth/token (the `RevokeMcpServerOAuthToken` operationId).
-	RevokeMcpServerOAuthTokenWithResponse(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*RevokeMcpServerOAuthTokenResp, error)
-
-	// GetMcpServerOAuthStatusWithResponse 查看远程 MCP Server 的 OAuth 令牌绑定状态
-	//
-	// 仅返回非敏感状态（是否已授权、令牌作用域、过期时间与是否具备刷新令牌），永不返回任何明文访问或刷新令牌。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /mcp-servers/{mcp_server}/oauth/token (the `GetMcpServerOAuthStatus` operationId).
-	GetMcpServerOAuthStatusWithResponse(ctx context.Context, mcpServer string, params *GetMcpServerOAuthStatusParams, reqEditors ...RequestEditorFn) (*GetMcpServerOAuthStatusResp, error)
-
-	// AuthorizeMcpServerOAuthWithResponse 发起 Gateway 托管的远程 MCP OAuth PKCE 授权
-	//
-	// 生成一次性高熵 `state` 与 PKCE S256 `code_verifier`（信封加密存库，10 分钟过期），返回授权跳转 URL。
-	// 仅支持 `delivery_mode=gateway` 且已配置 `remote.oauth` 的 MCP Server。写审计 `authorizeMcpServerOAuth`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /mcp-servers/{mcp_server}/oauth:authorize (the `AuthorizeMcpServerOAuth` operationId).
-	AuthorizeMcpServerOAuthWithResponse(ctx context.Context, mcpServer string, params *AuthorizeMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*AuthorizeMcpServerOAuthResp, error)
-
-	// DiscoverMcpServerOAuthWithResponse 自动发现远程 MCP Server 的 OAuth 2.0 授权端点（RFC 9728 / RFC 8414）
-	//
-	// 经公网 SSRF 校验的出站探测目标 MCP 服务器的 `/.well-known/oauth-protected-resource` 与 `/.well-known/oauth-authorization-server`
-	// 元数据，返回发现到的 `issuer_url`、`authorization_url`、`token_url` 与推荐 `scopes`（不保存，供管理员回填表单）。
-	// 错误码：`INVALID_ARGUMENT`、`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /mcp-servers/{mcp_server}/oauth:discover (the `DiscoverMcpServerOAuth` operationId).
-	DiscoverMcpServerOAuthWithResponse(ctx context.Context, mcpServer string, params *DiscoverMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*DiscoverMcpServerOAuthResp, error)
 
 	// GetMeWithResponse 当前用户与所属租户
 	//
@@ -78277,32 +77624,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /me/model-keys/models (the `ListMyModelKeyModels` operationId).
 	ListMyModelKeyModelsWithResponse(ctx context.Context, params *ListMyModelKeyModelsParams, reqEditors ...RequestEditorFn) (*ListMyModelKeyModelsResp, error)
 
-	// UpdateMyModelKeyWithBodyWithResponse 编辑模型 API Key
-	//
-	// 更新本人未吊销模型 API Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即按新配置生效。
-	// 已吊销的 Key 返回 `INVALID_STATE`；不属于本人或其他租户的 Key 返回 `NOT_FOUND`。
-	// 字段省略表示保持原值；`instance_id` 传空串、`route_group_ids`/`model_patterns` 传空数组、预算或并发传 `0` 表示清除对应限制。
-	// 写审计 `updateMyModelKey` 与 Key 事件 `update`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`NOT_FOUND`、`PERMISSION_DENIED`。
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /me/model-keys/{key} (the `UpdateMyModelKey` operationId).
-	UpdateMyModelKeyWithBodyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateMyModelKeyResp, error)
-
-	// UpdateMyModelKeyWithResponse 编辑模型 API Key
-	//
-	// 更新本人未吊销模型 API Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即按新配置生效。
-	// 已吊销的 Key 返回 `INVALID_STATE`；不属于本人或其他租户的 Key 返回 `NOT_FOUND`。
-	// 字段省略表示保持原值；`instance_id` 传空串、`route_group_ids`/`model_patterns` 传空数组、预算或并发传 `0` 表示清除对应限制。
-	// 写审计 `updateMyModelKey` 与 Key 事件 `update`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`NOT_FOUND`、`PERMISSION_DENIED`。
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /me/model-keys/{key} (the `UpdateMyModelKey` operationId).
-	UpdateMyModelKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, body UpdateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMyModelKeyResp, error)
-
 	// RevokeMyModelKeyWithResponse 吊销模型 API Key
 	//
 	// 吊销本人的一个 Key，提交后网关的下一个请求即拒绝（已开始的流不切断）。幂等：已吊销时返回当前状态。不属于本人或其他租户的
@@ -78466,145 +77787,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
 	ListModelGatewayPresetsWithResponse(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPresetsResp, error)
-
-	// ListModelGatewayProviderPluginsWithResponse 列出本租户已安装的 Magpie / OpenCode v1 供应商插件
-	//
-	// 租户管理员。返回本租户已安装的 Magpie / OpenCode v1 供应商插件列表（含解析版本、完整性摘要、认证方法、插件开关 Schema 与已发现模型清单）。.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /model-gateway/provider-plugins (the `ListModelGatewayProviderPlugins` operationId).
-	ListModelGatewayProviderPluginsWithResponse(ctx context.Context, params *ListModelGatewayProviderPluginsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProviderPluginsResp, error)
-
-	// InstallModelGatewayProviderPluginWithBodyWithResponse 安装 Magpie / OpenCode v1 供应商插件
-	//
-	// 租户管理员。在 Gateway 隔离目录通过 `--ignore-scripts` 安全安装 npm 或 `github:owner/repo` 插件并执行 `config` / `auth` 探测；
-	// 需同时开启平台 `allow_provider_plugins` 与租户 `model_gateway_provider_plugins`（D-129 双层开关）。写审计 `installModelGatewayProviderPlugin`。
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins (the `InstallModelGatewayProviderPlugin` operationId).
-	InstallModelGatewayProviderPluginWithBodyWithResponse(ctx context.Context, params *InstallModelGatewayProviderPluginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InstallModelGatewayProviderPluginResp, error)
-
-	// InstallModelGatewayProviderPluginWithResponse 安装 Magpie / OpenCode v1 供应商插件
-	//
-	// 租户管理员。在 Gateway 隔离目录通过 `--ignore-scripts` 安全安装 npm 或 `github:owner/repo` 插件并执行 `config` / `auth` 探测；
-	// 需同时开启平台 `allow_provider_plugins` 与租户 `model_gateway_provider_plugins`（D-129 双层开关）。写审计 `installModelGatewayProviderPlugin`。
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins (the `InstallModelGatewayProviderPlugin` operationId).
-	InstallModelGatewayProviderPluginWithResponse(ctx context.Context, params *InstallModelGatewayProviderPluginParams, body InstallModelGatewayProviderPluginJSONRequestBody, reqEditors ...RequestEditorFn) (*InstallModelGatewayProviderPluginResp, error)
-
-	// ListModelGatewayProviderPluginCatalogWithResponse 浏览 Magpie / OpenCode v1 社区供应商插件目录
-	//
-	// 租户管理员。返回 Magpie 社区供应商插件目录（OpenCode v1 `tagged.json`，离线时回退内置精选清单），并标注当前租户已安装状态与 D-129 开关可用性。
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /model-gateway/provider-plugins/catalog (the `ListModelGatewayProviderPluginCatalog` operationId).
-	ListModelGatewayProviderPluginCatalogWithResponse(ctx context.Context, params *ListModelGatewayProviderPluginCatalogParams, reqEditors ...RequestEditorFn) (*ListModelGatewayProviderPluginCatalogResp, error)
-
-	// DeleteModelGatewayProviderPluginWithResponse 卸载 Magpie 供应商插件
-	//
-	// 租户管理员。若仍有模型网关供应商引用该插件，将在同一事务内自动解绑关联路由组、清理策略引用与供应商凭据并删除对应供应商，随后触发自动路由组调和与运行中实例同步（D-137）。写审计 `deleteModelGatewayProviderPlugin`。.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /model-gateway/provider-plugins/{plugin} (the `DeleteModelGatewayProviderPlugin` operationId).
-	DeleteModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *DeleteModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*DeleteModelGatewayProviderPluginResp, error)
-
-	// GetModelGatewayProviderPluginWithResponse 获取单个已安装的 Magpie 供应商插件详情
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /model-gateway/provider-plugins/{plugin} (the `GetModelGatewayProviderPlugin` operationId).
-	GetModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *GetModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderPluginResp, error)
-
-	// UpdateModelGatewayProviderPluginWithBodyWithResponse 更新 Magpie 供应商插件启停状态或开关选项
-	//
-	// 租户管理员。修改 `enabled` 或插件声明的 `plugin_options`；若选项变更将自动触发重新探测模型。写审计 `updateModelGatewayProviderPlugin`。.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /model-gateway/provider-plugins/{plugin} (the `UpdateModelGatewayProviderPlugin` operationId).
-	UpdateModelGatewayProviderPluginWithBodyWithResponse(ctx context.Context, plugin string, params *UpdateModelGatewayProviderPluginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelGatewayProviderPluginResp, error)
-
-	// UpdateModelGatewayProviderPluginWithResponse 更新 Magpie 供应商插件启停状态或开关选项
-	//
-	// 租户管理员。修改 `enabled` 或插件声明的 `plugin_options`；若选项变更将自动触发重新探测模型。写审计 `updateModelGatewayProviderPlugin`。.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /model-gateway/provider-plugins/{plugin} (the `UpdateModelGatewayProviderPlugin` operationId).
-	UpdateModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *UpdateModelGatewayProviderPluginParams, body UpdateModelGatewayProviderPluginJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayProviderPluginResp, error)
-
-	// AddModelGatewayProviderPluginAPIKeyWithBodyWithResponse 通过 Magpie 供应商插件的 API Key 方式添加加密账户
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/accounts/api-key (the `AddModelGatewayProviderPluginAPIKey` operationId).
-	AddModelGatewayProviderPluginAPIKeyWithBodyWithResponse(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddModelGatewayProviderPluginAPIKeyResp, error)
-
-	// AddModelGatewayProviderPluginAPIKeyWithResponse 通过 Magpie 供应商插件的 API Key 方式添加加密账户
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/accounts/api-key (the `AddModelGatewayProviderPluginAPIKey` operationId).
-	AddModelGatewayProviderPluginAPIKeyWithResponse(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, body AddModelGatewayProviderPluginAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddModelGatewayProviderPluginAPIKeyResp, error)
-
-	// FinishModelGatewayProviderPluginOAuthWithBodyWithResponse 完成 Magpie 供应商插件 OAuth 登录并信封加密保存为供应商账户
-	//
-	// 租户管理员。通过 Gateway 换取凭据后立即信封加密存入 `secrets` 并绑定到目标模型网关供应商账户（永不明文落盘或回显）。.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/oauth/finish (the `FinishModelGatewayProviderPluginOAuth` operationId).
-	FinishModelGatewayProviderPluginOAuthWithBodyWithResponse(ctx context.Context, plugin string, params *FinishModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishModelGatewayProviderPluginOAuthResp, error)
-
-	// FinishModelGatewayProviderPluginOAuthWithResponse 完成 Magpie 供应商插件 OAuth 登录并信封加密保存为供应商账户
-	//
-	// 租户管理员。通过 Gateway 换取凭据后立即信封加密存入 `secrets` 并绑定到目标模型网关供应商账户（永不明文落盘或回显）。.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/oauth/finish (the `FinishModelGatewayProviderPluginOAuth` operationId).
-	FinishModelGatewayProviderPluginOAuthWithResponse(ctx context.Context, plugin string, params *FinishModelGatewayProviderPluginOAuthParams, body FinishModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishModelGatewayProviderPluginOAuthResp, error)
-
-	// StartModelGatewayProviderPluginOAuthWithBodyWithResponse 启动 Magpie 供应商插件的 OAuth / Device-Code 授权登录
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/oauth/start (the `StartModelGatewayProviderPluginOAuth` operationId).
-	StartModelGatewayProviderPluginOAuthWithBodyWithResponse(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartModelGatewayProviderPluginOAuthResp, error)
-
-	// StartModelGatewayProviderPluginOAuthWithResponse 启动 Magpie 供应商插件的 OAuth / Device-Code 授权登录
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}/oauth/start (the `StartModelGatewayProviderPluginOAuth` operationId).
-	StartModelGatewayProviderPluginOAuthWithResponse(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, body StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*StartModelGatewayProviderPluginOAuthResp, error)
-
-	// CreateProviderFromMagpiePluginWithBodyWithResponse 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:create-provider (the `CreateProviderFromMagpiePlugin` operationId).
-	CreateProviderFromMagpiePluginWithBodyWithResponse(ctx context.Context, plugin string, params *CreateProviderFromMagpiePluginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateProviderFromMagpiePluginResp, error)
-
-	// CreateProviderFromMagpiePluginWithResponse 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:create-provider (the `CreateProviderFromMagpiePlugin` operationId).
-	CreateProviderFromMagpiePluginWithResponse(ctx context.Context, plugin string, params *CreateProviderFromMagpiePluginParams, body CreateProviderFromMagpiePluginJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateProviderFromMagpiePluginResp, error)
-
-	// SyncModelGatewayProviderPluginWithResponse 重新探测 Magpie 供应商插件元数据与模型清单
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:sync (the `SyncModelGatewayProviderPlugin` operationId).
-	SyncModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *SyncModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderPluginResp, error)
 
 	// ListModelGatewayProvidersWithResponse 模型网关供应商配置与外部连接列表
 	//
@@ -79155,30 +78337,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /model-gateway/virtual-keys (the `ListModelVirtualKeys` operationId).
 	ListModelVirtualKeysWithResponse(ctx context.Context, params *ListModelVirtualKeysParams, reqEditors ...RequestEditorFn) (*ListModelVirtualKeysResp, error)
-
-	// UpdateModelVirtualKeyWithBodyWithResponse 编辑成员的模型 API Key
-	//
-	// 租户管理员更新本租户未吊销虚拟 Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即生效。
-	// 已吊销的 Key 返回 `INVALID_STATE`；其他租户的 Key 返回 `NOT_FOUND`。
-	// 写审计 `updateModelVirtualKey` 与 Key 事件 `update`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /model-gateway/virtual-keys/{key} (the `UpdateModelVirtualKey` operationId).
-	UpdateModelVirtualKeyWithBodyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *UpdateModelVirtualKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelVirtualKeyResp, error)
-
-	// UpdateModelVirtualKeyWithResponse 编辑成员的模型 API Key
-	//
-	// 租户管理员更新本租户未吊销虚拟 Key 的名称、绑定实例、路由组限制、模型模式、预算或最大并发上限；提交后网关的下一个请求即生效。
-	// 已吊销的 Key 返回 `INVALID_STATE`；其他租户的 Key 返回 `NOT_FOUND`。
-	// 写审计 `updateModelVirtualKey` 与 Key 事件 `update`。
-	// 错误码：`INVALID_ARGUMENT`、`INVALID_STATE`、`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /model-gateway/virtual-keys/{key} (the `UpdateModelVirtualKey` operationId).
-	UpdateModelVirtualKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *UpdateModelVirtualKeyParams, body UpdateModelVirtualKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelVirtualKeyResp, error)
 
 	// RevokeModelVirtualKeyWithResponse 吊销成员的模型 API Key
 	//
@@ -80828,105 +79986,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /skills/{skill}/versions (the `CreateSkillVersion` operationId).
 	CreateSkillVersionWithResponse(ctx context.Context, skill string, params *CreateSkillVersionParams, body CreateSkillVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSkillVersionResp, error)
 
-	// BatchImportSkillsWithBodyWithResponse 批量导入 Skill（Git 固定提交或 zip 包）
-	//
-	// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
-	// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
-	// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
-	// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
-	BatchImportSkillsWithBodyWithResponse(ctx context.Context, params *BatchImportSkillsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BatchImportSkillsResp, error)
-
-	// BatchImportSkillsWithResponse 批量导入 Skill（Git 固定提交或 zip 包）
-	//
-	// 一步导入 1 个或多个 Skill（每个条目在独立事务内原子创建 Skill 与首个版本并记录审计，允许部分成功）：
-	// - `application/json`：按探测得到的固定 `commit` 从 HTTPS Git 仓库拉取并导入选中的子目录；
-	// - `multipart/form-data`：`file` 字段为 zip 包，`meta` 字段为 JSON 编码的 `ImportSkillsZipMeta`（支持单/多 Skill zip 及可选 `expected_sha256` 校验）。
-	// 当导入名称与 `SKILL.md` frontmatter `name` 不一致时，服务端会自动同步改写 `SKILL.md` frontmatter 并在来源中记录 `name_override`。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`、`PAYLOAD_TOO_LARGE`、`UNAVAILABLE`。
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /skills:import (the `BatchImportSkills` operationId).
-	BatchImportSkillsWithResponse(ctx context.Context, params *BatchImportSkillsParams, body BatchImportSkillsJSONRequestBody, reqEditors ...RequestEditorFn) (*BatchImportSkillsResp, error)
-
-	// ProbeSkillSourceWithBodyWithResponse 探测 Skill 来源（Git/URL 或 zip 包）
-	//
-	// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
-	// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
-	// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
-	ProbeSkillSourceWithBodyWithResponse(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
-
-	// ProbeSkillSourceWithResponse 探测 Skill 来源（Git/URL 或 zip 包）
-	//
-	// 探测 Git 仓库（支持 `owner/repo`、GitHub/GitLab 树/文件链接、任意 HTTPS Git 地址及 `npx skills add ...` 命令）
-	// 或上传的 zip 压缩包中包含的所有 `SKILL.md` 候选 Skill，返回已解析的提交 SHA（或 zip SHA-256）与候选列表（含建议名称、说明及同名/已安装标记）。
-	// 权限要求与新建对应作用域（`scope`）的 Skill 一致；按租户限流；使用 `secret_id` 访问私有仓库时记录审计。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`PAYLOAD_TOO_LARGE`、`RATE_LIMITED`、`UNAVAILABLE`。
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /skills:probe (the `ProbeSkillSource` operationId).
-	ProbeSkillSourceWithResponse(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
-
-	// ListSubagentsWithResponse 列出租户与项目级 Subagent 定义
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /subagents (the `ListSubagents` operationId).
-	ListSubagentsWithResponse(ctx context.Context, params *ListSubagentsParams, reqEditors ...RequestEditorFn) (*ListSubagentsResp, error)
-
-	// CreateSubagentWithBodyWithResponse 创建 Subagent 定义
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /subagents (the `CreateSubagent` operationId).
-	CreateSubagentWithBodyWithResponse(ctx context.Context, params *CreateSubagentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSubagentResp, error)
-
-	// CreateSubagentWithResponse 创建 Subagent 定义
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /subagents (the `CreateSubagent` operationId).
-	CreateSubagentWithResponse(ctx context.Context, params *CreateSubagentParams, body CreateSubagentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSubagentResp, error)
-
-	// DeleteSubagentWithResponse 删除 Subagent 定义
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /subagents/{subagent} (the `DeleteSubagent` operationId).
-	DeleteSubagentWithResponse(ctx context.Context, subagent string, params *DeleteSubagentParams, reqEditors ...RequestEditorFn) (*DeleteSubagentResp, error)
-
-	// GetSubagentWithResponse 查看单个 Subagent 详情
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /subagents/{subagent} (the `GetSubagent` operationId).
-	GetSubagentWithResponse(ctx context.Context, subagent string, params *GetSubagentParams, reqEditors ...RequestEditorFn) (*GetSubagentResp, error)
-
-	// UpdateSubagentWithBodyWithResponse 更新 Subagent 定义
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /subagents/{subagent} (the `UpdateSubagent` operationId).
-	UpdateSubagentWithBodyWithResponse(ctx context.Context, subagent string, params *UpdateSubagentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSubagentResp, error)
-
-	// UpdateSubagentWithResponse 更新 Subagent 定义
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /subagents/{subagent} (the `UpdateSubagent` operationId).
-	UpdateSubagentWithResponse(ctx context.Context, subagent string, params *UpdateSubagentParams, body UpdateSubagentJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSubagentResp, error)
-
 	// GetSystemStatusWithResponse 租户概览的系统状态
 	//
 	// 租户管理员（含进入租户视图的超级管理员），带 `X-OpenGent-Tenant`。严格按当前租户边界汇总平台服务与本租户相关组件状态，供租户概览页展示（PRD §10.2.1）。
@@ -81278,62 +80337,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /targets/{target}:reapply-egress (the `ReapplyTargetSandboxEgress` operationId).
 	ReapplyTargetSandboxEgressWithResponse(ctx context.Context, target string, params *ReapplyTargetSandboxEgressParams, reqEditors ...RequestEditorFn) (*ReapplyTargetSandboxEgressResp, error)
-
-	// ListTenantOtlpExportersWithResponse 列出当前租户配置的元数据级 OTLP 导出器
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /telemetry/otlp-exporters (the `ListTenantOtlpExporters` operationId).
-	ListTenantOtlpExportersWithResponse(ctx context.Context, params *ListTenantOtlpExportersParams, reqEditors ...RequestEditorFn) (*ListTenantOtlpExportersResp, error)
-
-	// CreateTenantOtlpExporterWithBodyWithResponse 创建租户级 OTLP/HTTP JSON 导出器（默认仅导出元数据）
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /telemetry/otlp-exporters (the `CreateTenantOtlpExporter` operationId).
-	CreateTenantOtlpExporterWithBodyWithResponse(ctx context.Context, params *CreateTenantOtlpExporterParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateTenantOtlpExporterResp, error)
-
-	// CreateTenantOtlpExporterWithResponse 创建租户级 OTLP/HTTP JSON 导出器（默认仅导出元数据）
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /telemetry/otlp-exporters (the `CreateTenantOtlpExporter` operationId).
-	CreateTenantOtlpExporterWithResponse(ctx context.Context, params *CreateTenantOtlpExporterParams, body CreateTenantOtlpExporterJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTenantOtlpExporterResp, error)
-
-	// DeleteTenantOtlpExporterWithResponse 删除 OTLP 导出器
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /telemetry/otlp-exporters/{exporter} (the `DeleteTenantOtlpExporter` operationId).
-	DeleteTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *DeleteTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*DeleteTenantOtlpExporterResp, error)
-
-	// GetTenantOtlpExporterWithResponse 获取单个 OTLP 导出器配置
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /telemetry/otlp-exporters/{exporter} (the `GetTenantOtlpExporter` operationId).
-	GetTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *GetTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*GetTenantOtlpExporterResp, error)
-
-	// UpdateTenantOtlpExporterWithBodyWithResponse 更新 OTLP 导出器配置
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /telemetry/otlp-exporters/{exporter} (the `UpdateTenantOtlpExporter` operationId).
-	UpdateTenantOtlpExporterWithBodyWithResponse(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantOtlpExporterResp, error)
-
-	// UpdateTenantOtlpExporterWithResponse 更新 OTLP 导出器配置
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PATCH /telemetry/otlp-exporters/{exporter} (the `UpdateTenantOtlpExporter` operationId).
-	UpdateTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, body UpdateTenantOtlpExporterJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantOtlpExporterResp, error)
-
-	// TestTenantOtlpExporterWithResponse 探测 OTLP 接收器连通性与鉴权
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /telemetry/otlp-exporters/{exporter}:test (the `TestTenantOtlpExporter` operationId).
-	TestTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *TestTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*TestTenantOtlpExporterResp, error)
 
 	// ListTenantAgentsWithResponse 租户的 Agent 启用与固定版本
 	//
@@ -81983,17 +80986,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /usage/llm/requests (the `ListLlmUsageRequests` operationId).
 	ListLlmUsageRequestsWithResponse(ctx context.Context, params *ListLlmUsageRequestsParams, reqEditors ...RequestEditorFn) (*ListLlmUsageRequestsResp, error)
-
-	// GetLlmUsageRequestPayloadWithResponse 查看单次 LLM 请求的 D-129 留存正文、PII 脱敏记录与上游错误详情
-	//
-	// 租户管理员（`model_route_group.manage`）。仅在平台与租户双层开启对应 D-129 开关期间发起的请求才会留存数据；
-	// 包含经密钥清洗并按字节截断的请求/响应预览、PII 脱敏前后对照（不含 SECRET 类条目，仅返回掩码预览）及脱敏后的上游错误摘要。
-	// 每次读取均写入审计日志 `getLlmUsageRequestPayload`。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /usage/llm/requests/{request_id}/payload (the `GetLlmUsageRequestPayload` operationId).
-	GetLlmUsageRequestPayloadWithResponse(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*GetLlmUsageRequestPayloadResp, error)
 
 	// GetUsageReportWithResponse 用量报表
 	//

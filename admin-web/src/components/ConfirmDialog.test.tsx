@@ -73,4 +73,60 @@ describe("ConfirmDialog", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
   });
+
+  it("blocks dismissal while onConfirm is in-flight and avoids duplicate inline alerts when error prop is omitted", async () => {
+    let rejectConfirm!: (err: Error) => void;
+    const onConfirm = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectConfirm = reject;
+        }),
+    );
+    const onOpenChange = vi.fn();
+
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={onOpenChange}
+        title="删除密钥"
+        description="将永久删除"
+        confirmLabel="删除"
+        destructive
+        onConfirm={onConfirm}
+      />,
+    );
+
+    const confirmBtn = await screen.findByRole("button", { name: "删除" });
+    const cancelBtn = screen.getByRole("button", { name: "取消" });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => expect(cancelBtn).toBeDisabled());
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    rejectConfirm(new Error("boom"));
+    await waitFor(() => expect(cancelBtn).not.toBeDisabled());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    // 调用方使用 useApiMutation toast 时不重复渲染内联 alert。
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("renders a single inline alert when caller passes explicit error prop", async () => {
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        title="删除密钥"
+        description="将永久删除"
+        confirmLabel="删除"
+        error={<div role="alert">Explicit error</div>}
+        onConfirm={() => Promise.resolve()}
+      />,
+    );
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent("Explicit error");
+  });
 });

@@ -10,11 +10,13 @@ import {
   RouteIcon,
   SearchIcon,
   SlidersHorizontalIcon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -28,7 +30,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Input } from "~/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
@@ -37,6 +44,7 @@ import { toast } from "~/components/ui/toast";
 import {
   ADVANCED_ROUTE_STRATEGIES,
   allGatewayProvidersQuery,
+  allRouteGroupsQuery,
   CORE_ROUTE_STRATEGIES,
   globalRouteHealthQuery,
   modelGatewayKeys,
@@ -61,17 +69,27 @@ import { ROUTE_GROUPS_VIEWS, type RouteGroupsView } from "~/features/model-gatew
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { cn } from "~/lib/utils";
 
 type RouteGroupsPageProps = {
   tenant: string;
   cursor?: string;
+  q?: string;
+  onQueryChange?: (q: string | undefined) => void;
   view?: RouteGroupsView;
   onViewChange?: (view: RouteGroupsView) => void;
 };
 
-export function RouteGroupsPage({ tenant, cursor, view, onViewChange }: RouteGroupsPageProps) {
+export function RouteGroupsPage({
+  tenant,
+  cursor,
+  q,
+  onQueryChange,
+  view,
+  onViewChange,
+}: RouteGroupsPageProps) {
   const { t } = useTranslation(["modelGateway", "nav"]);
   const [localView, setLocalView] = useState<RouteGroupsView>("groups");
   const activeView = view ?? localView;
@@ -120,7 +138,7 @@ export function RouteGroupsPage({ tenant, cursor, view, onViewChange }: RouteGro
             ))}
           </TabsList>
           <TabsContent value="groups" className="pt-4">
-            <RouteGroupsBoard tenant={tenant} cursor={cursor} />
+            <RouteGroupsBoard tenant={tenant} cursor={cursor} q={q} onQueryChange={onQueryChange} />
           </TabsContent>
           <TabsContent value="health" className="pt-4">
             <GatewayHealthOverviewBody tenant={tenant} />
@@ -131,7 +149,7 @@ export function RouteGroupsPage({ tenant, cursor, view, onViewChange }: RouteGro
   );
 }
 
-function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
+function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const navigate = useNavigate();
   const setCursor = (c: string | undefined) =>
@@ -155,17 +173,28 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
     { list: "route_groups", tenant },
   );
 
-  const [filter, setFilter] = useState("");
+  const [localQ, setLocalQ] = useState<string | undefined>(undefined);
+  const committedQ = onQueryChange ? q : localQ;
+  const searchFilter = useSyncedDebouncedFilter(committedQ, (next) => {
+    if (onQueryChange) onQueryChange(next);
+    else setLocalQ(next);
+  });
   const [editorTarget, setEditorTarget] = useState<"create" | RouteGroup | null>(null);
   const [simOpen, setSimOpen] = useState(false);
+
+  const filterQuery = searchFilter.text.trim().toLowerCase();
+  const allGroupsQuery = useQuery({
+    ...allRouteGroupsQuery(tenant),
+    enabled: Boolean(filterQuery) || simOpen,
+  });
 
   const providerNames = new Map((providersQuery.data ?? []).map((p) => [p.id, p.name]));
 
   const items = query.data?.items ?? [];
-  const filterQuery = filter.trim().toLowerCase();
+  const searchSource = filterQuery ? (allGroupsQuery.data ?? items) : items;
   const filteredItems = !filterQuery
     ? items
-    : items.filter(
+    : searchSource.filter(
         (g) =>
           g.name.toLowerCase().includes(filterQuery) ||
           g.model_slug.toLowerCase().includes(filterQuery) ||
@@ -176,15 +205,23 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
     <div className="flex flex-col gap-4">
       <AutoGroupsAndDefaultsCard tenant={tenant} />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative min-w-56 flex-1 sm:max-w-sm">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            className="h-9 pl-8"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+        <InputGroup className="min-w-56 flex-1 sm:max-w-sm">
+          <InputGroupInput
+            value={searchFilter.text}
+            onChange={(e) => searchFilter.onChange(e.target.value)}
             placeholder={t("modelGateway:routeEditor.filterPlaceholder")}
           />
-        </div>
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          {searchFilter.text ? (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton aria-label={t("common:actions.clear")} onClick={searchFilter.clear}>
+                <XIcon />
+              </InputGroupButton>
+            </InputGroupAddon>
+          ) : null}
+        </InputGroup>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setSimOpen(true)}>
             <FlaskConicalIcon data-icon="inline-start" />
@@ -197,22 +234,17 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
         </div>
       </div>
 
-      {query.isPending ? (
+      {query.isPending || (Boolean(filterQuery) && allGroupsQuery.isPending) ? (
         <div className="flex flex-col gap-3" aria-busy="true">
           <Skeleton className="h-32 rounded-xl" />
           <Skeleton className="h-32 rounded-xl" />
           <Skeleton className="h-32 rounded-xl" />
         </div>
       ) : query.isError ? (
-        <div className="flex flex-col gap-2">
-          <ErrorAlert error={query.error} />
-          <div>
-            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-              {t("common:actions.retry")}
-            </Button>
-          </div>
-        </div>
-      ) : (query.data?.items.length ?? 0) === 0 ? (
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
+      ) : Boolean(filterQuery) && allGroupsQuery.isError ? (
+        <ErrorAlert error={allGroupsQuery.error} onRetry={() => void allGroupsQuery.refetch()} />
+      ) : !filterQuery && (query.data?.items.length ?? 0) === 0 ? (
         <Empty className="border">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -229,9 +261,20 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
           </EmptyContent>
         </Empty>
       ) : filteredItems.length === 0 ? (
-        <p className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">
-          {t("modelGateway:upstreamModels.noMatch")}
-        </p>
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <SearchIcon />
+            </EmptyMedia>
+            <EmptyTitle>{t("common:table.noMatch")}</EmptyTitle>
+            <EmptyDescription>{t("common:table.noMatchDescription")}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" size="sm" onClick={searchFilter.clear}>
+              {t("common:actions.resetFilters")}
+            </Button>
+          </EmptyContent>
+        </Empty>
       ) : (
         <div className="flex flex-col gap-3">
           {filteredItems.map((group) => (
@@ -247,7 +290,7 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
         </div>
       )}
 
-      {pagination.hasPrev || pagination.hasNext ? (
+      {!filterQuery && (pagination.hasPrev || pagination.hasNext) ? (
         <div className="flex items-center justify-end gap-2 pt-1">
           <Button
             variant="outline"
@@ -279,7 +322,7 @@ function RouteGroupsBoard({ tenant, cursor }: RouteGroupsPageProps) {
         <PolicySimulatorSheet
           canManage
           projects={projectsQuery.data ?? []}
-          routeGroups={items}
+          routeGroups={allGroupsQuery.data ?? items}
           onClose={() => setSimOpen(false)}
         />
       ) : null}
@@ -323,6 +366,7 @@ function RouteGroupCard({
     modelGatewayKeys.routeGroups(tenant),
     modelGatewayKeys.routeGroup(tenant, g.id),
     modelGatewayKeys.revisions(tenant, g.id),
+    modelGatewayKeys.globalHealth(tenant),
   ];
 
   const toggleStatus = useApiMutation({
@@ -403,8 +447,9 @@ function RouteGroupCard({
             >
               {g.name}
             </Link>
-            <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+            <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
               {g.model_slug}
+              <CopyButton value={g.model_slug} label={g.model_slug} className="size-4" />
             </span>
             <StatusBadge kind="routeGroup" status={g.status} />
             {g.status === "published" && healthStatus && healthStatus !== "unknown" ? (

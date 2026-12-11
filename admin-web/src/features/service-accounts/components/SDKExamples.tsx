@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 
+import { CopyButton } from "~/components/CopyButton";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 
@@ -58,9 +59,14 @@ export function SDKExamples() {
           {(Object.entries(EXAMPLES) as [keyof typeof EXAMPLES, string][]).map(
             ([language, code]) => (
               <TabsContent key={language} value={language} className="pt-4">
-                <pre className="overflow-x-auto rounded-lg bg-muted p-4 text-xs">
-                  <code>{code}</code>
-                </pre>
+                <div className="relative">
+                  <div className="absolute top-2 right-2">
+                    <CopyButton value={code} label={t(`examples.${language}`)} />
+                  </div>
+                  <pre className="overflow-x-auto rounded-lg bg-muted p-4 pr-11 text-xs">
+                    <code>{code}</code>
+                  </pre>
+                </div>
               </TabsContent>
             ),
           )}

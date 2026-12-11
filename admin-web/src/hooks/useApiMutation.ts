@@ -2,6 +2,7 @@ import { type QueryKey, useMutation, useQueryClient } from "@tanstack/react-quer
 
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { toast } from "~/components/ui/toast";
+import { i18n } from "~/i18n";
 
 type Options<TVars, TResult> = {
   mutationFn: (vars: TVars) => Promise<TResult>;
@@ -35,7 +36,7 @@ export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TV
       toast.add({
         type: "error",
         title: opts.error ? opts.error(err) : errorMessage(err),
-        description: id ? `request_id: ${id}` : undefined,
+        description: id ? i18n.t("common:errors.requestId", { id }) : undefined,
       });
     },
   });

@@ -6,6 +6,9 @@ RETURNING *;
 -- name: GetUser :one
 SELECT * FROM users WHERE id = $1;
 
+-- name: ListUsersByIDs :many
+SELECT * FROM users WHERE id = ANY(sqlc.arg('ids')::text[]);
+
 -- name: GetUserByEmail :one
 SELECT * FROM users WHERE lower(email) = lower($1);
 

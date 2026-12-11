@@ -2149,10 +2149,11 @@ func (q *Queries) PluginVersionNumbers(ctx context.Context, tenantID string) ([]
 }
 
 const pruneMcpProxyRequests = `-- name: PruneMcpProxyRequests :execrows
-DELETE FROM mcp_proxy_requests WHERE occurred_at < $1
+DELETE FROM mcp_proxy_requests
+WHERE ctid IN (SELECT sub.ctid FROM mcp_proxy_requests sub WHERE sub.occurred_at < $1 LIMIT 5000)
 `
 
-// scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录。
+// scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录（分批删除）。
 func (q *Queries) PruneMcpProxyRequests(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneMcpProxyRequests, before)
 	if err != nil {

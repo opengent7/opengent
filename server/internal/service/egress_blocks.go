@@ -59,14 +59,11 @@ func (s *EgressService) ListBlocks(ctx context.Context, f EgressBlockFilter, pag
 }
 
 func PruneEgressBlocks(ctx context.Context, s Store, now time.Time) (int64, error) {
-	var n int64
-	err := s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		n, err = q.PruneEgressBlocks(ctx, ts(now.Add(-EgressBlockRetention)))
-		return err
+	n, err := pruneBatched(ctx, s, store.Scope{Platform: true}, func(q *sqlc.Queries) (int64, error) {
+		return q.PruneEgressBlocks(ctx, ts(now.Add(-EgressBlockRetention)))
 	})
 	if err != nil {
-		return 0, fmt.Errorf("prune egress blocks: %w", err)
+		return n, fmt.Errorf("prune egress blocks: %w", err)
 	}
 	return n, nil
 }
