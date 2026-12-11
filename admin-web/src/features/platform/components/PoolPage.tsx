@@ -80,7 +80,13 @@ export function PoolPage() {
       id: "sandbox",
       header: t("machines:fields.minSandbox"),
       meta: { label: t("machines:fields.minSandbox") },
-      cell: ({ row }) => <span className="font-mono">{row.original.min_sandbox_level}</span>,
+      cell: ({ row }) => (
+        <span>
+          {t(`machines:sandboxLevels.${row.original.min_sandbox_level}`, {
+            defaultValue: row.original.min_sandbox_level,
+          })}
+        </span>
+      ),
     },
     {
       id: "grants",
@@ -111,7 +117,15 @@ export function PoolPage() {
     {
       id: "target",
       header: t("platform:pool.grants.target"),
-      cell: ({ row }) => <span className="font-medium">{row.original.target_name}</span>,
+      cell: ({ row }) => (
+        <Link
+          to="/platform/pool/$targetId"
+          params={{ targetId: row.original.target_id }}
+          className="font-medium hover:underline"
+        >
+          {row.original.target_name}
+        </Link>
+      ),
     },
     {
       id: "assignee",

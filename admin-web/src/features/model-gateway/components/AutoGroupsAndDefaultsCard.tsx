@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -86,7 +87,11 @@ function AutoGroupsAndDefaultsInner({
 
   const reconcile = useApiMutation({
     mutationFn: () => api.modelRouteGroups.reconcileModelRouteAutoGroups({}),
-    invalidate: [modelGatewayKeys.routeGroups(tenant)],
+    invalidate: [
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
     success: (res) =>
       t("modelGateway:autoGroups.syncDone", {
         created: res.created,
@@ -211,6 +216,9 @@ function AutoGroupsAndDefaultsInner({
       </div>
 
       <div className="flex flex-col gap-2 border-t pt-3">
+        {savePolicy.error || reconcile.error ? (
+          <ErrorAlert error={savePolicy.error ?? reconcile.error} />
+        ) : null}
         <div className="flex flex-col gap-0.5">
           <span className="text-xs font-medium text-foreground">
             {t("modelGateway:defaultModels.title")}

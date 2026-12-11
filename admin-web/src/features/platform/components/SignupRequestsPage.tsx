@@ -46,6 +46,7 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
     invalidate: [
       platformKeys.signupRequests(),
       platformKeys.tenants(),
+      platformKeys.overviewAll(),
       ["platform", "projects"],
       ["platform", "users"],
     ],
@@ -57,7 +58,7 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
         path: { signup_request: request.id },
         body: { reason: reason || undefined },
       }),
-    invalidate: [platformKeys.signupRequests()],
+    invalidate: [platformKeys.signupRequests(), platformKeys.overviewAll()],
     success: t("platform:signupRequests.rejected"),
   });
   const columns: ColumnDef<Request>[] = [
@@ -122,7 +123,24 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
         onRetry={() => void query.refetch()}
         getRowId={(r) => r.id}
         pagination={pagination}
-        empty={{ icon: UsersIcon, title: t("platform:signupRequests.empty") }}
+        empty={
+          search.status !== "all"
+            ? {
+                icon: UsersIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void navigate({ search: { status: "all" } })}
+                  >
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : { icon: UsersIcon, title: t("platform:signupRequests.empty") }
+        }
         toolbar={
           <OptionSelect
             className="w-48"

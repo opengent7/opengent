@@ -224,14 +224,18 @@ it("renders capability tile, wake success rate, system status, localized audit a
 
   expect(await screen.findByText(/唤醒 · backend-dev/)).toBeVisible();
   expect(screen.queryByText(/休眠 · idle-box/)).toBeNull();
-  expect(ops).toHaveBeenCalledWith({ query: { page_size: 6, actor_type: "user" } });
+  expect(ops).toHaveBeenCalledWith(
+    expect.objectContaining({ query: { page_size: 6, actor_type: "user" } }),
+  );
 
   await user.click(screen.getByRole("button", { name: "全部" }));
   expect(await screen.findByText(/休眠 · idle-box/)).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "30 天" }));
   expect(await screen.findByText("近 30 天运行时长")).toBeVisible();
-  expect(daily).toHaveBeenCalledWith({ query: { days: 30, tz: expect.any(String) } });
+  expect(daily).toHaveBeenCalledWith(
+    expect.objectContaining({ query: { days: 30, tz: expect.any(String) } }),
+  );
 });
 
 it("does not query capabilities, operations or audit when the role lacks permissions", async () => {

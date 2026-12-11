@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -21,6 +22,7 @@ import { Textarea } from "~/components/ui/textarea";
 import { type CustomImageBuild, customImageKeys } from "~/features/custom-images/api";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type WaiveScanDialogProps = {
   tenant: string;
@@ -53,8 +55,13 @@ export function WaiveScanDialog({ tenant, build, blocking, onClose }: WaiveScanD
     onSuccess: onClose,
   });
   const reasonError = form.formState.errors.reason;
+  const guard = useDirtyGuard({
+    dirty: form.formState.isDirty,
+    blocked: waive.isPending,
+    onClose,
+  });
   return (
-    <Dialog open onOpenChange={(o) => !o && !waive.isPending && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("customImages:waive.title")}</DialogTitle>
@@ -89,7 +96,12 @@ export function WaiveScanDialog({ tenant, build, blocking, onClose }: WaiveScanD
             </Field>
           </FieldGroup>
           <DialogFooter className="mt-6">
-            <Button type="button" variant="outline" disabled={waive.isPending} onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={waive.isPending}
+              onClick={guard.requestClose}
+            >
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit" variant="destructive" disabled={waive.isPending}>
@@ -99,6 +111,7 @@ export function WaiveScanDialog({ tenant, build, blocking, onClose }: WaiveScanD
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

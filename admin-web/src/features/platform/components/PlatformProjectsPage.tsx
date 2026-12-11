@@ -2,19 +2,24 @@ import type { components } from "@opengent/sdk";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { FolderKanbanIcon, SearchIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { FolderKanbanIcon, RotateCcwIcon, SearchIcon, XIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { Button } from "~/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { platformKeys } from "~/features/platform/api";
 import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useDebouncedValue } from "~/hooks/useDebouncedValue";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -24,14 +29,12 @@ type PlatformProjectsPageProps = { search: PlatformProjectsSearch };
 
 export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
   const { formatDate } = useTimeZoneFormats();
-  const { t } = useTranslation(["platform", "nav"]);
+  const { t } = useTranslation(["platform", "nav", "common"]);
   const navigate = useNavigate({ from: "/platform/projects" });
-  const [text, setText] = useState(search.q ?? "");
-  const q = useDebouncedValue(text);
-  useEffect(() => {
-    if ((search.q ?? "") !== q)
-      void navigate({ search: { ...search, q: q || undefined, cursor: undefined }, replace: true });
-  }, [q, search, navigate]);
+  const qFilter = useSyncedDebouncedFilter(
+    search.q,
+    (q) => void navigate({ search: { ...search, q, cursor: undefined }, replace: true }),
+  );
   const query = useQuery({
     queryKey: platformKeys.projects(search),
     queryFn: () =>
@@ -102,6 +105,14 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
       ),
     },
   ];
+  const filtered = Boolean(qFilter.text.trim() || search.q || search.tenant);
+  const resetFilters = () => {
+    qFilter.clear();
+    void navigate({
+      search: { q: undefined, tenant: undefined, cursor: undefined },
+      replace: true,
+    });
+  };
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.allProjects")} />
@@ -109,6 +120,7 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
         columns={columns}
         data={query.data?.items}
         isPending={query.isPending}
+        isRefreshing={query.isFetching && !query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(p) => p.id}
@@ -119,12 +131,23 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
               <InputGroupInput
                 placeholder={t("platform:projects.search")}
                 aria-label={t("platform:projects.search")}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
+                value={qFilter.text}
+                onChange={(e) => qFilter.onChange(e.target.value)}
               />
               <InputGroupAddon>
                 <SearchIcon />
               </InputGroupAddon>
+              {qFilter.text ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("common:actions.clear")}
+                    onClick={qFilter.clear}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
             </InputGroup>
             <div className="w-48">
               <TenantPicker
@@ -137,9 +160,27 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
                 }
               />
             </div>
+            {filtered ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
           </>
         }
-        empty={{ icon: FolderKanbanIcon, title: t("platform:projects.empty") }}
+        empty={
+          filtered
+            ? {
+                icon: SearchIcon,
+                title: t("platform:projects.empty"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : { icon: FolderKanbanIcon, title: t("platform:projects.empty") }
+        }
       />
     </div>
   );

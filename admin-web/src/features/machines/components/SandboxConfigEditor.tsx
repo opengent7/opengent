@@ -356,61 +356,93 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
             </FieldDescription>
           </Field>
         ) : null}
-        <Field>
-          <FieldLabel htmlFor="sandbox-edit-concurrency">
-            {t("machines:sandbox.concurrency")}
-          </FieldLabel>
-          <Input
-            id="sandbox-edit-concurrency"
-            type="number"
-            min={1}
-            max={10000}
-            disabled={save.isPending}
-            className="w-32 tabular-nums"
-            value={value.maxConcurrency}
-            onChange={(e) => set({ maxConcurrency: e.target.value })}
-          />
-          <FieldDescription>{t("machines:sandbox.concurrencyHelp")}</FieldDescription>
-        </Field>
-        {value.hosting === "saas" ? (
-          <>
-            <Field>
-              <FieldLabel htmlFor="sandbox-edit-region">{t("machines:sandbox.region")}</FieldLabel>
-              <Input
-                id="sandbox-edit-region"
-                maxLength={100}
-                disabled={save.isPending}
-                value={value.region}
-                onChange={(e) => set({ region: e.target.value, acknowledged: false })}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="sandbox-edit-processor">
-                {t("machines:sandbox.dataProcessor")}
-              </FieldLabel>
-              <Input
-                id="sandbox-edit-processor"
-                maxLength={200}
-                disabled={save.isPending}
-                value={value.dataProcessor}
-                onChange={(e) => set({ dataProcessor: e.target.value, acknowledged: false })}
-              />
-            </Field>
-            {needsAck ? (
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="sandbox-edit-ack"
-                  checked={value.acknowledged}
-                  disabled={save.isPending}
-                  onCheckedChange={(c) => set({ acknowledged: c === true })}
-                />
-                <FieldLabel htmlFor="sandbox-edit-ack" className="font-normal">
-                  {t("machines:sandbox.acknowledge")}
+        {(() => {
+          const concurrencyNum = Number(value.maxConcurrency);
+          const concurrencyInvalid =
+            value.maxConcurrency.trim() === "" ||
+            !Number.isInteger(concurrencyNum) ||
+            concurrencyNum < 1 ||
+            concurrencyNum > 10000;
+          const regionInvalid =
+            value.hosting === "saas" &&
+            (value.region.trim() === "" || value.region.trim().length > 100);
+          const processorInvalid =
+            value.hosting === "saas" &&
+            (value.dataProcessor.trim() === "" || value.dataProcessor.trim().length > 200);
+          return (
+            <>
+              <Field data-invalid={concurrencyInvalid}>
+                <FieldLabel htmlFor="sandbox-edit-concurrency">
+                  {t("machines:sandbox.concurrency")}
                 </FieldLabel>
+                <Input
+                  id="sandbox-edit-concurrency"
+                  type="number"
+                  min={1}
+                  max={10000}
+                  disabled={save.isPending}
+                  aria-invalid={concurrencyInvalid}
+                  className="w-32 tabular-nums"
+                  value={value.maxConcurrency}
+                  onChange={(e) => set({ maxConcurrency: e.target.value })}
+                />
+                <FieldDescription>{t("machines:sandbox.concurrencyHelp")}</FieldDescription>
+                {concurrencyInvalid ? (
+                  <FieldError>{t("machines:sandbox.concurrencyInvalid")}</FieldError>
+                ) : null}
               </Field>
-            ) : null}
-          </>
-        ) : null}
+              {value.hosting === "saas" ? (
+                <>
+                  <Field data-invalid={regionInvalid}>
+                    <FieldLabel htmlFor="sandbox-edit-region">
+                      {t("machines:sandbox.region")}
+                    </FieldLabel>
+                    <Input
+                      id="sandbox-edit-region"
+                      maxLength={100}
+                      disabled={save.isPending}
+                      aria-invalid={regionInvalid}
+                      value={value.region}
+                      onChange={(e) => set({ region: e.target.value, acknowledged: false })}
+                    />
+                    {regionInvalid ? (
+                      <FieldError>{t("machines:sandbox.regionRequired")}</FieldError>
+                    ) : null}
+                  </Field>
+                  <Field data-invalid={processorInvalid}>
+                    <FieldLabel htmlFor="sandbox-edit-processor">
+                      {t("machines:sandbox.dataProcessor")}
+                    </FieldLabel>
+                    <Input
+                      id="sandbox-edit-processor"
+                      maxLength={200}
+                      disabled={save.isPending}
+                      aria-invalid={processorInvalid}
+                      value={value.dataProcessor}
+                      onChange={(e) => set({ dataProcessor: e.target.value, acknowledged: false })}
+                    />
+                    {processorInvalid ? (
+                      <FieldError>{t("machines:sandbox.dataProcessorRequired")}</FieldError>
+                    ) : null}
+                  </Field>
+                  {needsAck ? (
+                    <Field orientation="horizontal">
+                      <Checkbox
+                        id="sandbox-edit-ack"
+                        checked={value.acknowledged}
+                        disabled={save.isPending}
+                        onCheckedChange={(c) => set({ acknowledged: c === true })}
+                      />
+                      <FieldLabel htmlFor="sandbox-edit-ack" className="font-normal">
+                        {t("machines:sandbox.acknowledge")}
+                      </FieldLabel>
+                    </Field>
+                  ) : null}
+                </>
+              ) : null}
+            </>
+          );
+        })()}
       </FieldGroup>
       <p className="text-xs text-muted-foreground">{t("machines:sandbox.configRecheckHint")}</p>
       <div className="flex gap-2">

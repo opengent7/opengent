@@ -3,6 +3,7 @@
     "members": "成员",
     "invitations": "待接受的邀请"
   },
+  "search": "搜索姓名或邮箱…",
   "fields": {
     "name": "成员",
     "email": "邮箱",

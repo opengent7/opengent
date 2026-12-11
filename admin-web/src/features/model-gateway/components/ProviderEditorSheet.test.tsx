@@ -852,4 +852,80 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
       }),
     });
   });
+
+  it("cascades Base URL changes to filled Responses, Anthropic, Gemini, and Models URLs while leaving empty ones empty", async () => {
+    const user = userEvent.setup();
+    const fullProvider: GatewayProvider = {
+      ...CREATED_PROVIDER,
+      chat_base_url: "https://tokenrhythm.studio/v1",
+      responses_base_url: "https://tokenrhythm.studio/v1",
+      anthropic_base_url: "https://tokenrhythm.studio",
+      gemini_base_url: "https://tokenrhythm.studio/v1beta",
+      models_url: "https://tokenrhythm.studio/v1/models",
+    };
+    const update = vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(fullProvider);
+    setup(fullProvider);
+
+    const urlInput = await screen.findByLabelText("Base URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://proxy.example.com/ai/v1");
+
+    expect(screen.getByLabelText("Responses 地址")).toHaveValue("https://proxy.example.com/ai/v1");
+    expect(screen.getByLabelText("Anthropic 地址")).toHaveValue("https://proxy.example.com/ai");
+    expect(screen.getByLabelText("Gemini 原生地址")).toHaveValue(
+      "https://proxy.example.com/ai/v1beta",
+    );
+    expect(screen.getByLabelText("模型列表地址")).toHaveValue(
+      "https://proxy.example.com/ai/v1/models",
+    );
+
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].body).toEqual(
+      expect.objectContaining({
+        chat_base_url: "https://proxy.example.com/ai/v1",
+        responses_base_url: "https://proxy.example.com/ai/v1",
+        anthropic_base_url: "https://proxy.example.com/ai",
+        gemini_base_url: "https://proxy.example.com/ai/v1beta",
+        models_url: "https://proxy.example.com/ai/v1/models",
+      }),
+    );
+  });
+
+  it("does not populate empty endpoints on Base URL change and does not cascade when editing a secondary endpoint", async () => {
+    const user = userEvent.setup();
+    const partialProvider: GatewayProvider = {
+      ...CREATED_PROVIDER,
+      chat_base_url: "https://tokenrhythm.studio/v1",
+      responses_base_url: "https://tokenrhythm.studio/v1",
+      anthropic_base_url: "https://tokenrhythm.studio",
+      gemini_base_url: "",
+      models_url: "",
+    };
+    setup(partialProvider);
+
+    const urlInput = await screen.findByLabelText("Base URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://relay-a.example.com/v1");
+
+    expect(screen.getByLabelText("Responses 地址")).toHaveValue("https://relay-a.example.com/v1");
+    expect(screen.getByLabelText("Anthropic 地址")).toHaveValue("https://relay-a.example.com");
+    expect(screen.getByLabelText("Gemini 原生地址")).toHaveValue("");
+    expect(screen.getByLabelText("模型列表地址")).toHaveValue("");
+
+    // Manually customizing Anthropic URL should not alter Base URL, and becomes the new baseline.
+    const anthInput = screen.getByLabelText("Anthropic 地址");
+    await user.clear(anthInput);
+    await user.type(anthInput, "https://relay-a.example.com/anthropic");
+    expect(urlInput).toHaveValue("https://relay-a.example.com/v1");
+
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://relay-b.example.com/v1");
+    expect(screen.getByLabelText("Responses 地址")).toHaveValue("https://relay-b.example.com/v1");
+    expect(screen.getByLabelText("Anthropic 地址")).toHaveValue(
+      "https://relay-b.example.com/anthropic",
+    );
+    expect(screen.getByLabelText("Gemini 原生地址")).toHaveValue("");
+    expect(screen.getByLabelText("模型列表地址")).toHaveValue("");
+  });
 });

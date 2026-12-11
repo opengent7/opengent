@@ -72,7 +72,7 @@ test("upgrade hides when no published alternative exists", async ({ page }) => {
 test("create, pause, resume, promote and cancel a runtime rollout", async ({ page }) => {
   const api = await mockApi(page, { persona: "superAdmin" });
   api.runtimes[1]!.status = "published";
-  await page.goto("./platform/runtimes");
+  await page.goto("./platform/runtimes?tab=rollouts");
   await expect(page.getByText("暂无发布计划", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "创建发布计划", exact: true }).click();
   const dialog = page.getByRole("dialog");
@@ -221,9 +221,10 @@ test("add and verify email domain, configure policies, and delete it", async ({ 
   await expect(card.getByText("已验证", { exact: true })).toBeVisible();
   await card.getByRole("switch", { name: "首次 SSO 登录自动加入" }).click();
   await expect.poll(() => api.domains[0]?.auto_join).toBe(true);
-  await card.getByRole("switch", { name: "强制使用 SSO" }).click();
-  await expect(card.getByText(/请先启用租户 SSO，再启用强制 SSO/)).toBeVisible();
+  await expect(card.getByRole("switch", { name: "强制使用 SSO" })).toBeDisabled();
+  await expect(card.getByText(/请先在上方启用单点登录，再开启强制 SSO/)).toBeVisible();
   api.ssoConfig = { enabled: true };
+  await page.reload();
   await card.getByRole("switch", { name: "强制使用 SSO" }).click();
   await expect.poll(() => api.domains[0]?.require_sso).toBe(true);
   await card.getByRole("button", { name: "删除", exact: true }).click();

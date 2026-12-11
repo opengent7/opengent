@@ -25,6 +25,7 @@ import { Route as AppAccountApiTokensRouteImport } from './routes/_app/account/a
 import { Route as AppAccountLlmUsageRouteImport } from './routes/_app/account/llm-usage'
 import { Route as AppAccountModelKeysRouteImport } from './routes/_app/account/model-keys'
 import { Route as AppAccountPasswordRouteImport } from './routes/_app/account/password'
+import { Route as AppAccountSessionsRouteImport } from './routes/_app/account/sessions'
 import { Route as AppPlatformIndexRouteImport } from './routes/_app/platform/index'
 import { Route as AppPlatformAgentsRouteImport } from './routes/_app/platform/agents'
 import { Route as AppPlatformAuditRouteImport } from './routes/_app/platform/audit'
@@ -159,6 +160,11 @@ const AppAccountModelKeysRoute = AppAccountModelKeysRouteImport.update({
 const AppAccountPasswordRoute = AppAccountPasswordRouteImport.update({
   id: '/account/password',
   path: '/account/password',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAccountSessionsRoute = AppAccountSessionsRouteImport.update({
+  id: '/account/sessions',
+  path: '/account/sessions',
   getParentRoute: () => AppRoute,
 } as any)
 const AppPlatformIndexRoute = AppPlatformIndexRouteImport.update({
@@ -491,6 +497,7 @@ export interface FileRoutesByFullPath {
   '/account/llm-usage': typeof AppAccountLlmUsageRoute
   '/account/model-keys': typeof AppAccountModelKeysRoute
   '/account/password': typeof AppAccountPasswordRoute
+  '/account/sessions': typeof AppAccountSessionsRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/image-build': typeof AppPlatformImageBuildRoute
@@ -563,6 +570,7 @@ export interface FileRoutesByTo {
   '/account/llm-usage': typeof AppAccountLlmUsageRoute
   '/account/model-keys': typeof AppAccountModelKeysRoute
   '/account/password': typeof AppAccountPasswordRoute
+  '/account/sessions': typeof AppAccountSessionsRoute
   '/platform/agents': typeof AppPlatformAgentsRoute
   '/platform/audit': typeof AppPlatformAuditRoute
   '/platform/image-build': typeof AppPlatformImageBuildRoute
@@ -631,6 +639,7 @@ export interface FileRoutesById {
   '/_app/account/llm-usage': typeof AppAccountLlmUsageRoute
   '/_app/account/model-keys': typeof AppAccountModelKeysRoute
   '/_app/account/password': typeof AppAccountPasswordRoute
+  '/_app/account/sessions': typeof AppAccountSessionsRoute
   '/_app/platform/agents': typeof AppPlatformAgentsRoute
   '/_app/platform/audit': typeof AppPlatformAuditRoute
   '/_app/platform/image-build': typeof AppPlatformImageBuildRoute
@@ -706,6 +715,7 @@ export interface FileRouteTypes {
     | '/account/llm-usage'
     | '/account/model-keys'
     | '/account/password'
+    | '/account/sessions'
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/image-build'
@@ -778,6 +788,7 @@ export interface FileRouteTypes {
     | '/account/llm-usage'
     | '/account/model-keys'
     | '/account/password'
+    | '/account/sessions'
     | '/platform/agents'
     | '/platform/audit'
     | '/platform/image-build'
@@ -845,6 +856,7 @@ export interface FileRouteTypes {
     | '/_app/account/llm-usage'
     | '/_app/account/model-keys'
     | '/_app/account/password'
+    | '/_app/account/sessions'
     | '/_app/platform/agents'
     | '/_app/platform/audit'
     | '/_app/platform/image-build'
@@ -1028,6 +1040,13 @@ declare module '@tanstack/react-router' {
       path: '/account/password'
       fullPath: '/account/password'
       preLoaderRoute: typeof AppAccountPasswordRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/account/sessions': {
+      id: '/_app/account/sessions'
+      path: '/account/sessions'
+      fullPath: '/account/sessions'
+      preLoaderRoute: typeof AppAccountSessionsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/platform/': {
@@ -1651,6 +1670,7 @@ interface AppRouteChildren {
   AppAccountLlmUsageRoute: typeof AppAccountLlmUsageRoute
   AppAccountModelKeysRoute: typeof AppAccountModelKeysRoute
   AppAccountPasswordRoute: typeof AppAccountPasswordRoute
+  AppAccountSessionsRoute: typeof AppAccountSessionsRoute
   AppTTenantSlugRoute: typeof AppTTenantSlugRouteWithChildren
 }
 
@@ -1661,6 +1681,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountLlmUsageRoute: AppAccountLlmUsageRoute,
   AppAccountModelKeysRoute: AppAccountModelKeysRoute,
   AppAccountPasswordRoute: AppAccountPasswordRoute,
+  AppAccountSessionsRoute: AppAccountSessionsRoute,
   AppTTenantSlugRoute: AppTTenantSlugRouteWithChildren,
 }
 

@@ -212,7 +212,10 @@ export function ImageSwitchesFields({
             Number.isFinite(v.blocked_runtime_grace_hours) ? v.blocked_runtime_grace_hours : ""
           }
           onChange={(e) =>
-            onChange({ blocked_runtime_grace_hours: Number.parseInt(e.target.value, 10) })
+            onChange({
+              blocked_runtime_grace_hours:
+                e.target.value.trim() === "" ? Number.NaN : Number(e.target.value),
+            })
           }
         />
         {graceInvalid ? (

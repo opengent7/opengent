@@ -54,6 +54,7 @@ test.describe("skills, MCP and plugins", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("名称").fill("jira");
     await dialog.getByRole("button", { name: "远程" }).click();
+    await dialog.getByRole("button", { name: "实例直连" }).click();
     await dialog.getByLabel("地址").fill("https://jira.example.com/mcp");
     await dialog.getByRole("button", { name: "添加" }).click();
     await dialog.getByLabel("请求头第 1 行的名称").fill("Authorization");

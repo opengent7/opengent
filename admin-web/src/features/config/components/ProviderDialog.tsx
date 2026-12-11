@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Button } from "~/components/ui/button";
@@ -30,6 +31,7 @@ import { useCan } from "~/features/access/useCan";
 import { configKeys } from "~/features/config/api";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Provider = components["schemas"]["ModelProvider"];
 type Model = components["schemas"]["ProviderModel"];
@@ -94,8 +96,19 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
     onSuccess: onClose,
   });
 
+  const initialType = initial?.type ?? TYPES.find((x) => !usedTypes.includes(x)) ?? "anthropic";
+  const dirty =
+    type !== initialType ||
+    name !== (initial?.name ?? "") ||
+    baseURL !== (initial?.base_url ?? "") ||
+    apiKey !== "" ||
+    mode !== (initial?.credential_mode ?? "substitute") ||
+    JSON.stringify(models) !== JSON.stringify(initial?.models ?? [{ slug: "", name: "" }]) ||
+    JSON.stringify(projects) !== JSON.stringify(initial?.allowed_project_ids ?? []);
+  const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
+
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -204,6 +217,11 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
+              {mode === "direct" ? (
+                <FieldDescription>
+                  {t("config:providers.credentialModeHelp.direct")}
+                </FieldDescription>
+              ) : null}
             </Field>
             <FieldSet>
               <div className="flex items-center gap-1.5">
@@ -272,7 +290,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -287,6 +305,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

@@ -2,8 +2,7 @@ import type { components } from "@opengent/sdk";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { SearchIcon, UsersIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { SearchIcon, UsersIcon, XIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -11,10 +10,16 @@ import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { Button } from "~/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { platformKeys } from "~/features/platform/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useDebouncedValue } from "~/hooks/useDebouncedValue";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 
@@ -24,13 +29,12 @@ type PlatformUsersPageProps = { search: PlatformUsersSearch };
 
 export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
   const { formatDate } = useTimeZoneFormats();
-  const { t } = useTranslation(["platform", "nav", "users"]);
+  const { t } = useTranslation(["platform", "nav", "users", "common"]);
   const navigate = useNavigate({ from: "/platform/users" });
-  const [text, setText] = useState(search.q ?? "");
-  const q = useDebouncedValue(text);
-  useEffect(() => {
-    if ((search.q ?? "") !== q) void navigate({ search: { q: q || undefined }, replace: true });
-  }, [q, search.q, navigate]);
+  const qFilter = useSyncedDebouncedFilter(
+    search.q,
+    (q) => void navigate({ search: { q, cursor: undefined }, replace: true }),
+  );
   const query = useQuery({
     queryKey: platformKeys.users(search),
     queryFn: () =>
@@ -54,7 +58,9 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
             {row.original.name || row.original.email}
             {row.original.is_super_admin ? <Badge>{t("platform:users.superAdmin")}</Badge> : null}
           </span>
-          <span className="text-muted-foreground">{row.original.email}</span>
+          {row.original.name ? (
+            <span className="text-muted-foreground">{row.original.email}</span>
+          ) : null}
         </div>
       ),
     },
@@ -75,7 +81,13 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
             <Badge
               key={x.id}
               variant="outline"
-              render={<Link to="/t/$tenantSlug/users" params={{ tenantSlug: x.slug }} />}
+              render={
+                <Link
+                  to="/t/$tenantSlug/users"
+                  params={{ tenantSlug: x.slug }}
+                  search={{ q: row.original.email }}
+                />
+              }
             >
               {x.slug} · {t(`users:roles.${x.role}`)}
             </Badge>
@@ -103,6 +115,7 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
       ),
     },
   ];
+  const filtered = Boolean(qFilter.text.trim() || search.q);
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.allUsers")} />
@@ -110,6 +123,7 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
         columns={columns}
         data={query.data?.items}
         isPending={query.isPending}
+        isRefreshing={query.isFetching && !query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(u) => u.id}
@@ -119,15 +133,38 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
             <InputGroupInput
               placeholder={t("platform:users.search")}
               aria-label={t("platform:users.search")}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
+              value={qFilter.text}
+              onChange={(e) => qFilter.onChange(e.target.value)}
             />
             <InputGroupAddon>
               <SearchIcon />
             </InputGroupAddon>
+            {qFilter.text ? (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={t("common:actions.clear")}
+                  onClick={qFilter.clear}
+                >
+                  <XIcon />
+                </InputGroupButton>
+              </InputGroupAddon>
+            ) : null}
           </InputGroup>
         }
-        empty={{ icon: UsersIcon, title: t("platform:users.empty") }}
+        empty={
+          filtered
+            ? {
+                icon: SearchIcon,
+                title: t("platform:users.empty"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={qFilter.clear}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : { icon: UsersIcon, title: t("platform:users.empty") }
+        }
       />
     </div>
   );

@@ -103,7 +103,7 @@ describe("resource pool machines in the tenant area", () => {
     expect(await screen.findByRole("heading", { name: "pool-gvisor-1" })).toBeVisible();
     expect(screen.getByRole("button", { name: i18n.t("machines:pool.badge") })).toBeVisible();
     expect(screen.getByText(i18n.t("machines:pool.detailTitle"))).toBeVisible();
-    expect(screen.getByText("gvisor")).toBeVisible();
+    expect(screen.getByText(i18n.t("machines:sandboxLevels.gvisor"))).toBeVisible();
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("button", { name: i18n.t("machines:addNode") })).toBeNull();
     expect(screen.queryByRole("button", { name: i18n.t("machines:delete.action") })).toBeNull();
@@ -117,10 +117,12 @@ describe("resource pool machines in the tenant area", () => {
 
     await vi.waitFor(() => expect(listNodes).toHaveBeenCalled());
     expect(listNodes).toHaveBeenCalledTimes(1);
-    expect(listNodes).toHaveBeenCalledWith({
-      path: { target: "tgt_own" },
-      headers: { "X-OpenGent-Tenant": "acme" },
-    });
+    expect(listNodes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { target: "tgt_own" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+      }),
+    );
   });
 
   it("raises the displayed pool sandbox level to at least gVisor", () => {
@@ -151,10 +153,12 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
     expect(await screen.findByRole("row", { name: /pool-gvisor-1/ })).toBeVisible();
     expect(screen.queryByText(i18n.t("machines:pool.badge"))).toBeNull();
     await waitFor(() =>
-      expect(listNodes).toHaveBeenCalledWith({
-        path: { target: "tgt_pool" },
-        headers: POOL_HEADERS,
-      }),
+      expect(listNodes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: { target: "tgt_pool" },
+          headers: POOL_HEADERS,
+        }),
+      ),
     );
   });
 
@@ -182,7 +186,9 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
       "true",
     );
     expect(await screen.findByRole("button", { name: i18n.t("machines:addNode") })).toBeVisible();
-    expect(listNodes).toHaveBeenCalledWith({ path: { target: "tgt_pool" }, headers: POOL_HEADERS });
+    expect(listNodes).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { target: "tgt_pool" }, headers: POOL_HEADERS }),
+    );
     expect(screen.getByText(i18n.t("nav:items.pool"))).toBeVisible();
 
     await user.click(screen.getByRole("tab", { name: i18n.t("machines:tabs.settings") }));
@@ -207,7 +213,9 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
     await user.click(
       await screen.findByRole("combobox", { name: i18n.t("machines:fields.minSandbox") }),
     );
-    await user.click(await screen.findByRole("option", { name: "kata" }));
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("machines:sandboxLevels.kata") }),
+    );
     expect(screen.getByText(i18n.t("machines:builder.title"))).toBeVisible();
     await user.click(screen.getAllByRole("button", { name: i18n.t("common:actions.save") })[0]!);
     await waitFor(() =>

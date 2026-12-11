@@ -6,7 +6,7 @@ import { mockModelGateway } from "./mockModelGateway";
 test.describe("model gateway switches", () => {
   test("super admin changes the model gateway platform settings", async ({ page }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
-    await page.goto("./platform/settings");
+    await page.goto("./platform/settings?tab=gateway");
     const card = page.getByTestId("model-gateway-settings");
     await expect(card.getByText("模型网关", { exact: true })).toBeVisible();
     const save = card.getByRole("button", { name: "保存" });
@@ -68,17 +68,18 @@ test.describe("model gateway switches", () => {
     page,
   }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
-    await page.goto("./t/acme/settings?tab=security");
-    const issuers = page.getByRole("combobox", { name: "谁能签发" });
+    state.securityPolicy.allow_model_virtual_keys = true;
+    await page.goto("./t/acme/config/model-gateway?drawer=settings");
+    const drawer = page.getByRole("dialog");
+    const issuers = drawer.getByRole("combobox", { name: "谁能签发" });
     await expect(issuers).toContainText("项目的任何成员（默认）");
     await issuers.click();
     await page.getByRole("option", { name: "只限项目管理员" }).click();
-    const limit = page.getByLabel("每人有效 Key 数上限");
+    const limit = drawer.getByLabel("每人有效 Key 数上限");
     await limit.fill("1001");
-    await expect(page.getByText("请输入 1 到 1000 之间的整数。")).toBeVisible();
+    await expect(drawer.getByText("请输入 1 到 1000 之间的整数。")).toBeVisible();
     await limit.fill("5");
-    const card = page.locator("[data-slot=card]").filter({ has: issuers });
-    await card.getByRole("button", { name: "保存" }).click();
+    await drawer.getByRole("button", { name: "保存", exact: true }).click();
     await expect
       .poll(() => state.securityPolicy)
       .toMatchObject({
@@ -88,14 +89,15 @@ test.describe("model gateway switches", () => {
   });
 
   test("project admin overrides who may issue model API keys in a project", async ({ page }) => {
-    await mockApi(page, { persona: "tenantAdmin" });
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    state.securityPolicy.allow_model_virtual_keys = true;
     const writes: unknown[] = [];
     page.on("request", (req) => {
       if (req.method() === "PATCH" && req.url().endsWith("/api/v1/projects/prj_web")) {
         writes.push(req.postDataJSON());
       }
     });
-    await page.goto("./t/acme/projects/prj_web");
+    await page.goto("./t/acme/projects/prj_web?tab=quota");
     const card = page.getByTestId("project-model-keys");
     const select = card.getByRole("combobox", { name: "谁能签发" });
     await expect(select).toContainText("跟随租户策略");

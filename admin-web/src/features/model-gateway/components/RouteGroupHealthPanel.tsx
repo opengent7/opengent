@@ -9,11 +9,12 @@ import {
   RotateCcwIcon,
   WifiOffIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { useSecondTick } from "~/hooks/useSecondTick";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -51,6 +52,7 @@ import {
   isVersionConflict,
 } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { cn } from "~/lib/utils";
 
 const AUTO_REFRESH_MS = 10_000;
@@ -75,12 +77,6 @@ function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
   return String(tokens);
-}
-
-function formatCheckedTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 function memberStatusBadgeClass(status: RouteMemberHealth["status"]): string {
@@ -119,25 +115,15 @@ function accountHasResettableState(ac: RouteAccountHealth): boolean {
 
 export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
+  const { formatDateTime } = useTimeZoneFormats();
   const queryClient = useQueryClient();
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [resetError, setResetError] = useState<unknown>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const query = useQuery({
     ...routeGroupHealthQuery(tenant, group.id),
     refetchInterval: autoRefresh ? AUTO_REFRESH_MS : false,
   });
-
-  const hasActiveCooldown = (query.data?.members ?? []).some((m) =>
-    m.accounts.some((a) => Boolean(a.cooldown)),
-  );
-
-  useEffect(() => {
-    if (!hasActiveCooldown) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1_000);
-    return () => window.clearInterval(id);
-  }, [hasActiveCooldown]);
 
   const resetMutation = useApiMutation({
     mutationFn: (body: ResetRouteCooldownRequest) =>
@@ -145,7 +131,10 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
         path: { route_group: group.id },
         body,
       }),
-    invalidate: [modelGatewayKeys.routeGroupHealth(tenant, group.id)],
+    invalidate: [
+      modelGatewayKeys.routeGroupHealth(tenant, group.id),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
     success: (res, vars) => {
       if (vars.drain_only) {
         return res.drain_reset
@@ -205,9 +194,6 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   }
 
   const data = query.data!;
-  // Clock-skew-immune elapsed seconds since the browser received this sample.
-  const elapsedSec =
-    query.dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - query.dataUpdatedAt) / 1_000)) : 0;
   if (!data.published) {
     return (
       <div className="flex flex-col gap-3">
@@ -318,7 +304,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
               : t("modelGateway:routeHealth.gatewayOffline")}
           </Badge>
           <span className="text-muted-foreground tabular-nums">
-            {t("modelGateway:routeHealth.checkedAt", { time: formatCheckedTime(data.checked_at) })}
+            {t("modelGateway:routeHealth.checkedAt", { time: formatDateTime(data.checked_at) })}
           </span>
         </div>
 
@@ -537,7 +523,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                         <AccountHealthRow
                           key={`${member.provider_id}-${ac.account_id || "connection"}`}
                           account={ac}
-                          elapsedSec={elapsedSec}
+                          dataUpdatedAt={query.dataUpdatedAt}
                           gatewayReachable={data.gateway_reachable}
                           canReset={canReset}
                           resetPending={resetMutation.isPending}
@@ -578,7 +564,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
 
 type AccountHealthRowProps = {
   account: RouteAccountHealth;
-  elapsedSec: number;
+  dataUpdatedAt: number;
   gatewayReachable: boolean;
   canReset: boolean;
   resetPending: boolean;
@@ -587,12 +573,16 @@ type AccountHealthRowProps = {
 
 function CooldownSummary({
   cooldown,
-  elapsedSec,
+  dataUpdatedAt,
 }: {
   cooldown: RouteCooldown;
-  elapsedSec: number;
+  dataUpdatedAt: number;
 }) {
   const { t } = useTranslation("modelGateway");
+  const nowMs = useSecondTick();
+  // Clock-skew-immune elapsed seconds since the browser received this sample.
+  const elapsedSec =
+    dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - dataUpdatedAt) / 1_000)) : 0;
   const liveRemaining = Math.max(0, cooldown.remaining_seconds - elapsedSec);
   const scopeText =
     cooldown.scope === "protocol"
@@ -623,7 +613,7 @@ function CooldownSummary({
 
 function AccountHealthRow({
   account: ac,
-  elapsedSec,
+  dataUpdatedAt,
   gatewayReachable,
   canReset: resetAllowed,
   resetPending,
@@ -659,7 +649,7 @@ function AccountHealthRow({
           {!gatewayReachable ? (
             <span className="text-xs text-muted-foreground">{t("routeHealth.unavailable")}</span>
           ) : ac.cooldown ? (
-            <CooldownSummary cooldown={ac.cooldown} elapsedSec={elapsedSec} />
+            <CooldownSummary cooldown={ac.cooldown} dataUpdatedAt={dataUpdatedAt} />
           ) : !ac.sunk && ac.slow_starts === 0 ? (
             <span className="text-xs text-muted-foreground">{t("routeHealth.noCooldown")}</span>
           ) : null}

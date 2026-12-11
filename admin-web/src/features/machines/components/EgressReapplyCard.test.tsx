@@ -6,6 +6,12 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import { EgressReapplyCard } from "~/features/machines/components/EgressReapplyCard";
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children, ...rest }: { children?: React.ReactNode }) => (
+    <a {...(rest as React.AnchorHTMLAttributes<HTMLAnchorElement>)}>{children}</a>
+  ),
+}));
+
 afterEach(() => vi.restoreAllMocks());
 
 function setup() {

@@ -36,7 +36,8 @@ import {
   type ReconciliationReport,
   reconciliationQuery,
 } from "~/features/model-gateway/api";
-import { formatDateTime, formatNumber } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatNumber } from "~/lib/format";
 
 const MAX_DAYS = 7;
 const RETENTION_DAYS = 30;
@@ -232,6 +233,7 @@ export function ReconciliationCard({ tenant, provider }: ReconciliationCardProps
 
 function ReportView({ report: r }: { report: ReconciliationReport }) {
   const { t } = useTranslation("modelGateway");
+  const { formatDateTime } = useTimeZoneFormats();
   const unit = t(`external.units.${r.unit}`);
   const notices = [
     r.ledger_truncated ? t("external.reconcile.ledgerTruncated") : null,
@@ -296,6 +298,7 @@ type DifferencesProps = { report: ReconciliationReport; unit: string; converted:
 
 function Differences({ report: r, unit, converted }: DifferencesProps) {
   const { t } = useTranslation(["modelGateway", "status"]);
+  const { formatDateTime } = useTimeZoneFormats();
   const [kind, setKind] = useState<string>("all");
   if (r.differences.length === 0) {
     return (

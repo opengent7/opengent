@@ -5,6 +5,7 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -29,6 +30,7 @@ import {
 import { ModelKeyOnceDialog } from "~/features/model-keys/components/ModelKeyOnceDialog";
 import { parseModelPatterns } from "~/features/model-keys/patterns";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 export type CreateModelKeyInput = {
   project_id: string;
@@ -181,6 +183,11 @@ export function CreateModelKeyDialog({
     setDismissed(true);
     onClose();
   };
+  const guard = useDirtyGuard({
+    dirty: form.formState.isDirty,
+    blocked: isSubmitting,
+    onClose: close,
+  });
   if (dismissed) return null;
   if (issued !== null)
     return <ModelKeyOnceDialog token={issued.token} endpoints={issued.endpoints} onClose={close} />;
@@ -226,7 +233,7 @@ export function CreateModelKeyDialog({
   );
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !isSubmitting && close()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("modelKeys:create")}</DialogTitle>
@@ -264,6 +271,9 @@ export function CreateModelKeyDialog({
         >
           <FieldGroup>
             {error ? <ErrorAlert error={error} /> : null}
+            {projects.isError ? (
+              <ErrorAlert error={projects.error} onRetry={() => void projects.refetch()} />
+            ) : null}
             <Controller
               control={form.control}
               name="project_id"
@@ -495,7 +505,12 @@ export function CreateModelKeyDialog({
               </div>
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={isSubmitting} onClick={close}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSubmitting}
+                onClick={guard.requestClose}
+              >
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={isSubmitting}>
@@ -506,6 +521,7 @@ export function CreateModelKeyDialog({
           </FieldGroup>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

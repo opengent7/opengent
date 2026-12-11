@@ -23,13 +23,24 @@ type Action =
   | { type: "reset" };
 
 const INITIAL: BuildLogState = { chunks: [], phase: "loading", truncated: false };
+const MAX_LOG_CHUNKS = 5_000;
+const SSE_BATCH_MS = 50;
 
 function reducer(state: BuildLogState, action: Action): BuildLogState {
   switch (action.type) {
     case "append": {
       const last = state.chunks.at(-1)?.seq ?? -1;
       const fresh = action.chunks.filter((c) => c.seq > last).toSorted((a, b) => a.seq - b.seq);
-      return fresh.length > 0 ? { ...state, chunks: [...state.chunks, ...fresh] } : state;
+      if (fresh.length === 0) return state;
+      const merged = [...state.chunks, ...fresh];
+      if (merged.length > MAX_LOG_CHUNKS) {
+        return {
+          ...state,
+          chunks: merged.slice(merged.length - MAX_LOG_CHUNKS),
+          truncated: true,
+        };
+      }
+      return { ...state, chunks: merged };
     }
     case "phase":
       return state.phase === action.phase ? state : { ...state, phase: action.phase };
@@ -52,9 +63,17 @@ const MIN_RETRY_MS = 500;
 const MAX_RETRY_MS = 15_000;
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -71,11 +90,38 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
     const ctrl = new AbortController();
     const { signal } = ctrl;
     let after = -1;
-    const append = (chunks: LogChunk[]) => {
+    let pending: LogChunk[] = [];
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const flush = () => {
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (pending.length === 0) return;
+      const batch = pending;
+      pending = [];
+      dispatch({ type: "append", chunks: batch });
+    };
+
+    const appendImmediate = (chunks: LogChunk[]) => {
       if (chunks.length === 0) return;
-      after = Math.max(after, ...chunks.map((c) => c.seq));
+      for (const c of chunks) {
+        if (c.seq > after) after = c.seq;
+      }
       dispatch({ type: "append", chunks });
     };
+
+    const appendBatched = (chunk: LogChunk) => {
+      if (chunk.seq > after) after = chunk.seq;
+      pending.push(chunk);
+      if (pending.length >= PAGE_LIMIT) {
+        flush();
+      } else if (flushTimer === null) {
+        flushTimer = setTimeout(flush, SSE_BATCH_MS);
+      }
+    };
+
     dispatch({ type: "reset" });
 
     // 分页读取、SSE 与断线重连都必须按顺序进行。
@@ -87,7 +133,7 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
           query: { after_seq: after, limit: PAGE_LIMIT },
           signal,
         });
-        append(page.items);
+        appendImmediate(page.items);
         if (page.complete) {
           dispatch({ type: "end", status: page.status, truncated: page.truncated });
           return;
@@ -108,22 +154,38 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
             parseAs: "stream",
             signal,
           });
-          if (!response.ok || !response.body) throw await OpenGentApiError.fromResponse(response);
+          if (!response.ok || !response.body) {
+            throw await OpenGentApiError.fromResponse(response);
+          }
+          const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+          if (contentType && !contentType.includes("text/event-stream")) {
+            await response.body.cancel().catch(() => {});
+            throw new Error(`Unexpected build log content-type: ${contentType}`);
+          }
           dispatch({ type: "phase", phase: "live" });
           delay = MIN_RETRY_MS;
-          for await (const e of parseSSE(response.body)) {
-            if (e.type === "log") {
-              append([{ seq: Number(e.data.seq), text: String(e.data.text ?? "") }]);
-            } else if (e.type === "end") {
-              dispatch({
-                type: "end",
-                status: typeof e.data.status === "string" ? e.data.status : undefined,
-                truncated: e.data.truncated === true,
-              });
-              return;
+          try {
+            for await (const e of parseSSE(response.body)) {
+              if (e.type === "log") {
+                appendBatched({ seq: Number(e.data.seq), text: String(e.data.text ?? "") });
+              } else if (e.type === "end") {
+                flush();
+                dispatch({
+                  type: "end",
+                  status: typeof e.data.status === "string" ? e.data.status : undefined,
+                  truncated: e.data.truncated === true,
+                });
+                return;
+              }
+            }
+            flush();
+          } finally {
+            if (signal.aborted) {
+              void response.body.cancel().catch(() => {});
             }
           }
         } catch (err) {
+          flush();
           if (signal.aborted) return;
           if (permanent(err)) throw err;
         }
@@ -138,7 +200,13 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
     run().catch((error: unknown) => {
       if (!signal.aborted) dispatch({ type: "error", error });
     });
-    return () => ctrl.abort();
+    return () => {
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      ctrl.abort();
+    };
   }, [tenant, buildId]);
 
   return state;

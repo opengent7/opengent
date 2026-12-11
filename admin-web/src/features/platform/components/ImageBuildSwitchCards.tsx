@@ -226,7 +226,7 @@ function NumberInput({ id, value, invalid, onChange }: NumberInputProps) {
       className="tabular-nums"
       aria-invalid={invalid}
       value={Number.isFinite(value) ? value : ""}
-      onChange={(e) => onChange(Number.parseInt(e.target.value, 10))}
+      onChange={(e) => onChange(e.target.value.trim() === "" ? Number.NaN : Number(e.target.value))}
     />
   );
 }

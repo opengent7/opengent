@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -23,6 +24,7 @@ import {
   planQuotasValid,
 } from "~/features/platform/components/PlanQuotasForm";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Tenant = components["schemas"]["Tenant"];
 type TenantPlanDialogProps = { tenant: Tenant; onClose: () => void };
@@ -44,9 +46,12 @@ export function TenantPlanDialog({ tenant, onClose }: TenantPlanDialogProps) {
     success: t("platform:tenants.planSaved"),
     onSuccess: onClose,
   });
+  const dirty =
+    plan !== tenant.plan_id || JSON.stringify(overrides) !== JSON.stringify(tenant.quota_overrides);
+  const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+    <Dialog open onOpenChange={guard.onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t("platform:tenants.planTitle", { name: tenant.name })}</DialogTitle>
         </DialogHeader>
@@ -73,7 +78,7 @@ export function TenantPlanDialog({ tenant, onClose }: TenantPlanDialogProps) {
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -88,6 +93,7 @@ export function TenantPlanDialog({ tenant, onClose }: TenantPlanDialogProps) {
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

@@ -66,7 +66,7 @@ export function SystemSettingsPage({ tab, onTabChange }: SystemSettingsPageProps
           {query.isPending ? (
             <Skeleton className="h-64" />
           ) : query.isError ? (
-            <ErrorAlert error={query.error} />
+            <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
           ) : (
             <SettingsForm
               key={JSON.stringify([

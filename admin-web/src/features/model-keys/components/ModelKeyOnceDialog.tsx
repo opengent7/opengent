@@ -87,7 +87,13 @@ export function ModelKeyOnceDialog({ token, endpoints, onClose }: ModelKeyOnceDi
   };
   if (dismissed) return null;
   return (
-    <Dialog open onOpenChange={(open) => !open && close()}>
+    <Dialog
+      open
+      disablePointerDismissal
+      onOpenChange={(open, details) => {
+        if (!open && details.reason !== "outside-press") close();
+      }}
+    >
       <DialogContent className="sm:max-w-xl" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{t("modelKeys:once.title")}</DialogTitle>

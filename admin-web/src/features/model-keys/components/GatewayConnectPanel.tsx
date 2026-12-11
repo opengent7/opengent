@@ -1,8 +1,8 @@
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, TerminalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Button } from "~/components/ui/button";
+import { CopyButton } from "~/components/CopyButton";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import type { ModelGatewayEndpoints } from "~/features/model-keys/api";
@@ -11,32 +11,6 @@ type GatewayConnectPanelProps = {
   endpoints?: ModelGatewayEndpoints;
   defaultOpen?: boolean;
 };
-
-function CopyButton({ value, label }: { value: string; label: string }) {
-  const { t } = useTranslation("common");
-  const [copied, setCopied] = useState(false);
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className="h-7 px-2 text-xs"
-      aria-label={`${t(copied ? "actions.copied" : "actions.copy")} ${label}`}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value);
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1800);
-        } catch {
-          // 剪贴板不可用时静默忽略
-        }
-      }}
-    >
-      {copied ? <CheckIcon data-icon="inline-start" /> : <CopyIcon data-icon="inline-start" />}
-      {t(copied ? "actions.copied" : "actions.copy")}
-    </Button>
-  );
-}
 
 export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayConnectPanelProps) {
   const { t } = useTranslation("modelKeys");
@@ -52,27 +26,28 @@ export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayCo
 
   return (
     <Card data-testid="gateway-connect-panel">
-      <CardHeader className="flex flex-row items-center justify-between gap-3 py-3.5">
+      <CardHeader className="p-0">
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-          onClick={() => setOpen((v) => !v)}
-        >
-          <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0">
-            <CardTitle className="text-sm">{t("connect.title")}</CardTitle>
-            <CardDescription className="text-xs">{t("connect.description")}</CardDescription>
-          </div>
-        </button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
           aria-expanded={open}
+          className="flex w-full items-center justify-between gap-3 rounded-xl px-6 py-3.5 text-left transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           onClick={() => setOpen((v) => !v)}
         >
-          {open ? <ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
-        </Button>
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="flex min-w-0 flex-col">
+              <CardTitle className="text-sm">{t("connect.title")}</CardTitle>
+              <CardDescription className="text-xs">{t("connect.description")}</CardDescription>
+            </span>
+          </span>
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground">
+            {open ? (
+              <ChevronDownIcon className="size-4" aria-hidden="true" />
+            ) : (
+              <ChevronRightIcon className="size-4" aria-hidden="true" />
+            )}
+          </span>
+        </button>
       </CardHeader>
 
       {open ? (
@@ -91,7 +66,13 @@ export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayCo
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-muted-foreground">{label}</span>
-                  <CopyButton value={url} label={label} />
+                  <CopyButton
+                    value={url}
+                    label={label}
+                    showLabel
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                  />
                 </div>
                 <code className="truncate font-mono text-xs text-foreground" title={url}>
                   {url}
@@ -118,7 +99,13 @@ export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayCo
               <TabsContent key={key} value={key} className="pt-2">
                 <div className="relative rounded-lg border bg-muted/30 p-3">
                   <div className="absolute top-2 right-2">
-                    <CopyButton value={code} label={label} />
+                    <CopyButton
+                      value={code}
+                      label={label}
+                      showLabel
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                    />
                   </div>
                   <pre className="overflow-x-auto pr-20 font-mono text-xs leading-relaxed text-foreground">
                     <code>{code}</code>

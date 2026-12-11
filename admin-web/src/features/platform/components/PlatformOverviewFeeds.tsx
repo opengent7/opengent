@@ -65,7 +65,7 @@ export function PlatformOverviewFeeds({
           {signups.isPending ? (
             <FeedSkeleton />
           ) : signups.isError ? (
-            <ErrorAlert error={signups.error} />
+            <ErrorAlert error={signups.error} onRetry={() => void signups.refetch()} />
           ) : pendingSignups.length === 0 ? (
             <p className="flex items-center gap-2 text-xs text-muted-foreground">
               <CircleCheckIcon className="size-4 text-success-foreground" />

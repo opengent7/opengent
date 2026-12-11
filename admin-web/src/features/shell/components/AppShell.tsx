@@ -3,30 +3,55 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { SidebarInset, SidebarProvider } from "~/components/ui/sidebar";
+import { toast } from "~/components/ui/toast";
 import { AppSidebar } from "~/features/shell/components/AppSidebar";
 import { CommandMenu } from "~/features/shell/components/CommandMenu";
+import { ProfileDialog } from "~/features/shell/components/ProfileDialog";
 import { SectionTabs } from "~/features/shell/components/SectionTabs";
 import { TenantViewBanner } from "~/features/shell/components/TenantViewBanner";
+import { TimeZoneDialog } from "~/features/shell/components/TimeZoneDialog";
 import { TopBar } from "~/features/shell/components/TopBar";
 import { useShellStore } from "~/features/shell/store";
 import { usePreferenceSync } from "~/features/shell/usePreferenceSync";
 
+function readSidebarDefaultOpen(): boolean {
+  if (typeof document === "undefined") return true;
+  const match = document.cookie.match(/(?:^|;\s*)sidebar_state=(true|false)(?:;|$)/);
+  return match ? match[1] === "true" : true;
+}
+
 export function AppShell() {
   usePreferenceSync();
   const { t } = useTranslation("common");
-  const { pathname } = useLocation();
+  const { pathname, searchStr } = useLocation();
   const isPending = useRouterState({ select: (s) => s.status === "pending" });
+  const profileOpen = useShellStore((s) => s.profileOpen);
+  const setProfileOpen = useShellStore((s) => s.setProfileOpen);
+  const timeZoneOpen = useShellStore((s) => s.timeZoneOpen);
+  const setTimeZoneOpen = useShellStore((s) => s.setTimeZoneOpen);
+  const permissionDeniedNotice = useShellStore((s) => s.permissionDeniedNotice);
+
   useEffect(() => {
-    if (
-      pathname.startsWith("/t/") ||
-      pathname === "/platform" ||
-      pathname.startsWith("/platform/")
-    ) {
-      useShellStore.getState().setLastConsolePath(pathname);
+    const search = searchStr ?? "";
+    useShellStore.getState().recordListSearch(pathname, search);
+    const full = `${pathname}${search}`;
+    if (pathname.startsWith("/t/")) {
+      useShellStore.getState().setLastConsolePath(full);
+    } else if (pathname === "/platform" || pathname.startsWith("/platform/")) {
+      useShellStore.getState().setLastConsolePath(full);
+      useShellStore.getState().setLastPlatformPath(full);
     }
-  }, [pathname]);
+  }, [pathname, searchStr]);
+
+  useEffect(() => {
+    if (permissionDeniedNotice > 0) {
+      toast.add({ type: "warning", title: t("errors.permissionRedirect") });
+      useShellStore.getState().clearPermissionDenied();
+    }
+  }, [permissionDeniedNotice, t]);
+
   return (
-    <SidebarProvider>
+    <SidebarProvider defaultOpen={readSidebarDefaultOpen()}>
       <AppSidebar />
       <SidebarInset>
         <TopBar />
@@ -44,6 +69,8 @@ export function AppShell() {
         </div>
       </SidebarInset>
       <CommandMenu />
+      {profileOpen ? <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} /> : null}
+      {timeZoneOpen ? <TimeZoneDialog open={timeZoneOpen} onOpenChange={setTimeZoneOpen} /> : null}
     </SidebarProvider>
   );
 }

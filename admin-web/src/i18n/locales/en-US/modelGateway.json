@@ -521,6 +521,7 @@
   },
   "models": {
     "create": "Add model",
+    "searchPlaceholder": "Search by model name, upstream ID, or alias…",
     "edit": "Edit {name}",
     "created": "Added to the model catalog",
     "updated": "Saved",
@@ -1539,6 +1540,7 @@
       "validationListLimit": "Select at most 32 items for each list condition or preferred provider list.",
       "validationMessageChars": "Min message chars must not exceed max message chars, and both must be integers in 0–10000000.",
       "validationNoAction": "Configure at least one deny or guardrail/routing action.",
+      "validationSystemPromptContent": "Enter the system prompt content for the selected injection mode.",
       "validationWindow": "Provide both UTC start and end hours and ensure they differ."
     },
     "simulator": {
@@ -1711,6 +1713,8 @@
       "empty": "No allowlist terms configured"
     },
     "saved": "PII masking configuration saved",
+    "duplicateTerm": "\"{term}\" is already in the list.",
+    "limitReached": "Up to 100 terms can be configured.",
     "tryIt": {
       "title": "Try it (live dry run)",
       "description": "Test the current form rules directly in Gateway memory without saving first; no plaintext is logged or persisted.",

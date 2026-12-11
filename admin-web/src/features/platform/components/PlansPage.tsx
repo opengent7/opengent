@@ -38,7 +38,7 @@ export function PlansPage() {
       {query.isPending ? (
         <Skeleton className="h-64" />
       ) : query.isError ? (
-        <ErrorAlert error={query.error} />
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       ) : query.data.items.length === 0 ? (
         <Empty className="min-h-64 border">
           <EmptyHeader>

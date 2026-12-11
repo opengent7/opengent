@@ -1,16 +1,30 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ScrollTextIcon, XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { DownloadIcon, ScrollTextIcon, XIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import {
   Sheet,
   SheetContent,
@@ -19,19 +33,30 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useAuditActionLabel, useAuditResourceTypeLabel } from "~/features/audit/actionLabels";
 import { type AuditSearch, type AuditTab, auditQuery } from "~/features/audit/api";
+import { auditResourceLink } from "~/features/audit/auditResourceLink";
 import { McpProxyAuditPanel } from "~/features/audit/components/McpProxyAuditPanel";
+import {
+  auditExportFilename,
+  collectAuditLogsForExport,
+  formatAuditCsv,
+  formatAuditJson,
+} from "~/features/audit/exportAudit";
 import { RANGES, type AuditRange } from "~/features/audit/range";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useTenantNames } from "~/features/platform/api";
 import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { useMemberNames } from "~/features/projects/api";
 import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
+import { useCurrentAccess } from "~/features/shell/context";
+import { saveDownload } from "~/features/usage/download";
+import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useDebouncedValue } from "~/hooks/useDebouncedValue";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Entry = components["schemas"]["AuditLog"];
@@ -50,6 +75,7 @@ const PLATFORM_POOL_TENANT_ID = "tnt_0000000000000000000000000p";
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t, i18n } = useTranslation(["audit", "nav", "common", "platform", "shell"]);
+  const access = useCurrentAccess();
   const actionLabel = useAuditActionLabel();
   const resourceTypeLabel = useAuditResourceTypeLabel();
   const roleLabel = (role?: string) => {
@@ -60,13 +86,9 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const platform = tenant === undefined;
   const activeTab: AuditTab = !platform && search.tab === "mcp_proxy" ? "mcp_proxy" : "logs";
   const set = (patch: Partial<AuditSearch>) => onSearch({ ...search, cursor: undefined, ...patch });
-  const [actorText, setActorText] = useState(search.actor ?? "");
-  const debouncedActor = useDebouncedValue(actorText.trim());
-  useEffect(() => {
-    if (platform && debouncedActor !== (search.actor ?? "")) {
-      onSearch({ ...search, cursor: undefined, actor: debouncedActor || undefined });
-    }
-  }, [platform, debouncedActor, search, onSearch]);
+  const actorFilter = useSyncedDebouncedFilter(search.actor, (actor) => {
+    if (platform) set({ actor });
+  });
   const [actionSearch, setActionSearch] = useState("");
   const query = useQuery({
     ...auditQuery(tenant, search),
@@ -97,6 +119,20 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     },
   );
   const [open, setOpen] = useState<Entry | null>(null);
+  const exportAudit = useApiMutation({
+    mutationFn: async (format: "csv" | "json") => {
+      const { items, truncated } = await collectAuditLogsForExport(tenant, search, query.data);
+      const content =
+        format === "csv"
+          ? formatAuditCsv(items, { includeTenant: platform })
+          : formatAuditJson(items);
+      const mime = format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8";
+      saveDownload(new Blob([content], { type: mime }), auditExportFilename(tenant, format));
+      return { count: items.length, truncated };
+    },
+    success: ({ count, truncated }) =>
+      t(truncated ? "audit:export.truncated" : "audit:export.done", { count }),
+  });
   const actorName = (e: Entry) => {
     if (e.actor_type === "system") return t("audit:system");
     return members.name(e.actor_id);
@@ -170,17 +206,36 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     {
       id: "resource",
       header: t("audit:fields.resource"),
-      cell: ({ row }) => (
-        <div className="flex flex-col">
-          <span>{resourceTypeLabel(row.original.resource_type)}</span>
-          <span
-            className="max-w-40 truncate font-mono text-muted-foreground"
-            title={row.original.resource_id}
-          >
-            {row.original.resource_id}
-          </span>
-        </div>
-      ),
+      cell: ({ row }) => {
+        const target = auditResourceLink(
+          row.original.resource_type,
+          row.original.resource_id,
+          tenant,
+          access,
+        );
+        return (
+          <div className="flex flex-col">
+            <span>{resourceTypeLabel(row.original.resource_type)}</span>
+            {target ? (
+              <Link
+                to={target.to as never}
+                params={target.params as never}
+                className="max-w-40 truncate font-mono text-primary underline-offset-4 hover:underline"
+                title={row.original.resource_id}
+              >
+                {row.original.resource_id}
+              </Link>
+            ) : (
+              <span
+                className="max-w-40 truncate font-mono text-muted-foreground"
+                title={row.original.resource_id}
+              >
+                {row.original.resource_id}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       id: "result",
@@ -232,13 +287,19 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     ...knownResourceTypes.map((key) => ({ value: key, label: resourceTypeLabel(key) })),
   ];
   const filtered = Boolean(
-    search.actor || search.action || search.resource_type || search.result || search.tenant,
+    (platform && actorFilter.text.trim()) ||
+    search.actor ||
+    search.action ||
+    search.resource_type ||
+    search.result ||
+    search.tenant,
   );
   const auditLogsTable = (
     <DataTable
       columns={columns}
       data={query.data?.items}
       isPending={query.isPending}
+      isRefreshing={query.isFetching && !query.isPending}
       error={query.error}
       onRetry={() => void query.refetch()}
       getRowId={(e) => e.id}
@@ -274,9 +335,20 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                 <InputGroupInput
                   placeholder={t("platform:audit.actorPlaceholder")}
                   aria-label={t("audit:fields.actor")}
-                  value={actorText}
-                  onChange={(e) => setActorText(e.target.value)}
+                  value={actorFilter.text}
+                  onChange={(e) => actorFilter.onChange(e.target.value)}
                 />
+                {actorFilter.text ? (
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      size="icon-xs"
+                      aria-label={t("common:actions.clear")}
+                      onClick={actorFilter.clear}
+                    >
+                      <XIcon />
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                ) : null}
               </InputGroup>
             </>
           ) : (
@@ -327,7 +399,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
               variant="ghost"
               size="sm"
               onClick={() => {
-                setActorText("");
+                actorFilter.clear();
                 setActionSearch("");
                 set({
                   actor: undefined,
@@ -352,7 +424,45 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   );
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={platform ? t("platform:audit.title") : t("nav:items.audit")} />
+      <PageHeader
+        title={platform ? t("platform:audit.title") : t("nav:items.audit")}
+        actions={
+          activeTab === "logs" ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      exportAudit.isPending ||
+                      query.isPending ||
+                      (query.data?.items.length ?? 0) === 0
+                    }
+                  />
+                }
+              >
+                {exportAudit.isPending ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <DownloadIcon data-icon="inline-start" />
+                )}
+                {t("audit:export.button")}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-36">
+                <DropdownMenuGroup>
+                  <DropdownMenuItem onClick={() => exportAudit.mutate("csv")}>
+                    {t("audit:export.csv")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => exportAudit.mutate("json")}>
+                    {t("audit:export.json")}
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null
+        }
+      />
       {platform ? (
         auditLogsTable
       ) : (
@@ -377,7 +487,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
         </Tabs>
       )}
       <Sheet open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
-        <SheetContent className="sm:max-w-lg">
+        <SheetContent className="overflow-y-auto sm:max-w-lg">
           {open ? (
             <>
               <SheetHeader>
@@ -387,23 +497,60 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                   {formatDateTime(open.created_at)}
                 </SheetDescription>
               </SheetHeader>
-              <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 px-4 text-xs">
+              <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 px-4 pb-6 text-xs">
+                {platform ? (
+                  <>
+                    <dt className="text-muted-foreground">{t("platform:audit.tenant")}</dt>
+                    <dd>{tenantName(open.tenant_id)}</dd>
+                  </>
+                ) : null}
                 <dt className="text-muted-foreground">{t("audit:fields.actor")}</dt>
-                <dd>
-                  {actorName(open)}
+                <dd className="flex flex-wrap items-center gap-1">
+                  <span>{actorName(open)}</span>
                   {actorName(open) !== open.actor_id ? (
-                    <>
-                      {" "}
-                      <span className="font-mono text-muted-foreground">{open.actor_id}</span>
-                    </>
+                    <span className="font-mono text-muted-foreground">{open.actor_id}</span>
+                  ) : null}
+                  {open.actor_id ? (
+                    <CopyButton value={open.actor_id} label={t("audit:fields.actor")} />
                   ) : null}
                 </dd>
                 <dt className="text-muted-foreground">{t("audit:fields.role")}</dt>
                 <dd>{open.actor_role ? roleLabel(open.actor_role) : "—"}</dd>
                 <dt className="text-muted-foreground">{t("audit:fields.resource")}</dt>
-                <dd>
-                  {resourceTypeLabel(open.resource_type)}{" "}
-                  <span className="font-mono text-muted-foreground">{open.resource_id}</span>
+                <dd className="flex flex-wrap items-center gap-1">
+                  <span>{resourceTypeLabel(open.resource_type)}</span>
+                  {open.resource_id
+                    ? (() => {
+                        const target = auditResourceLink(
+                          open.resource_type,
+                          open.resource_id,
+                          tenant,
+                          access,
+                        );
+                        return (
+                          <>
+                            {target ? (
+                              <Link
+                                to={target.to as never}
+                                params={target.params as never}
+                                onClick={() => setOpen(null)}
+                                className="font-mono text-primary underline-offset-4 hover:underline"
+                              >
+                                {open.resource_id}
+                              </Link>
+                            ) : (
+                              <span className="font-mono text-muted-foreground">
+                                {open.resource_id}
+                              </span>
+                            )}
+                            <CopyButton
+                              value={open.resource_id}
+                              label={t("audit:fields.resource")}
+                            />
+                          </>
+                        );
+                      })()
+                    : null}
                 </dd>
                 <dt className="text-muted-foreground">{t("audit:fields.result")}</dt>
                 <dd>{t(`audit:results.${open.result}`)}</dd>
@@ -412,8 +559,14 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                 <dt className="text-muted-foreground">{t("audit:fields.userAgent")}</dt>
                 <dd className="break-all">{open.user_agent || "—"}</dd>
                 <dt className="text-muted-foreground">{t("audit:fields.params")}</dt>
-                <dd>
-                  <pre className="max-h-80 overflow-auto rounded-md bg-muted p-2 font-mono text-[0.6875rem] whitespace-pre-wrap">
+                <dd className="relative">
+                  <div className="absolute top-1.5 right-1.5">
+                    <CopyButton
+                      value={JSON.stringify(open.params, null, 2)}
+                      label={t("audit:fields.params")}
+                    />
+                  </div>
+                  <pre className="max-h-80 overflow-auto rounded-md bg-muted p-2 pr-9 font-mono text-[0.6875rem] whitespace-pre-wrap">
                     {JSON.stringify(open.params, null, 2)}
                   </pre>
                 </dd>

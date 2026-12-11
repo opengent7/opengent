@@ -1,9 +1,11 @@
-import { toNamespaces } from "./namespaces";
+import auth from "../locales/zh-CN/auth.json";
+import common from "../locales/zh-CN/common.json";
+import nav from "../locales/zh-CN/nav.json";
+import shell from "../locales/zh-CN/shell.json";
+import status from "../locales/zh-CN/status.json";
+import type { LocaleMessages } from "./namespaces";
 
-// 一种语言的全部命名空间合成一个分包，由 `~/i18n` 按需加载。`import.meta.glob` 的参数必须是字面量，所以每种语言一个文件。
-export default toNamespaces(
-  import.meta.glob<Record<string, unknown>>("../locales/zh-CN/*.json", {
-    eager: true,
-    import: "default",
-  }),
-);
+/** 首屏必需的核心命名空间（其余功能命名空间由 `~/i18n` 后端按路由/组件按需懒加载）。 */
+const coreMessages: LocaleMessages = { auth, common, nav, shell, status };
+
+export default coreMessages;

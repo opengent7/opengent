@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -38,6 +39,7 @@ export function ReasonDialog({
   const { t } = useTranslation("common");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -45,6 +47,7 @@ export function ReasonDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {error ? <ErrorAlert error={error} /> : null}
         <Field>
           <FieldLabel htmlFor="reason">{label}</FieldLabel>
           <Textarea
@@ -68,11 +71,12 @@ export function ReasonDialog({
             }
             onClick={async () => {
               setBusy(true);
+              setError(null);
               try {
                 await onConfirm(reason.trim());
                 onClose();
-              } catch {
-                // 错误已提示；保持打开。
+              } catch (err) {
+                setError(err);
               } finally {
                 setBusy(false);
               }

@@ -2,11 +2,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MonitorDownIcon } from "lucide-react";
+import { MonitorDownIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
@@ -22,9 +24,10 @@ import {
   desktopReleasePolicyQuery,
   desktopReleasesQuery,
 } from "~/features/desktop-releases/api";
+import { CreateDesktopReleaseDialog } from "~/features/desktop-releases/components/CreateDesktopReleaseDialog";
 import { desktopPolicySchema } from "~/features/desktop-releases/schema";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDate } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Release = components["schemas"]["DesktopRelease"];
 type Policy = components["schemas"]["DesktopChannelPolicy"];
@@ -32,8 +35,10 @@ type PolicyUpdate = components["schemas"]["DesktopChannelPolicyUpdate"];
 
 export function DesktopReleasesSection() {
   const { t } = useTranslation(["platform", "common"]);
+  const { formatDate } = useTimeZoneFormats();
   const releases = useQuery(desktopReleasesQuery());
   const policies = useQuery(desktopReleasePolicyQuery());
+  const [creating, setCreating] = useState(false);
   const columns: ColumnDef<Release>[] = [
     {
       id: "version",
@@ -72,14 +77,19 @@ export function DesktopReleasesSection() {
   return (
     <section className="flex flex-col gap-4" aria-labelledby="desktop-releases-title">
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle id="desktop-releases-title">{t("platform:desktop.title")}</CardTitle>
+          <Button size="sm" onClick={() => setCreating(true)}>
+            <PlusIcon data-icon="inline-start" />
+            {t("platform:desktop.register")}
+          </Button>
         </CardHeader>
         <CardContent>
           <DataTable
             columns={columns}
             data={releases.data}
             isPending={releases.isPending}
+            isRefreshing={releases.isFetching && !releases.isPending}
             error={releases.error}
             onRetry={() => void releases.refetch()}
             getRowId={(row) => row.id}
@@ -91,10 +101,11 @@ export function DesktopReleasesSection() {
           />
         </CardContent>
       </Card>
+      {creating ? <CreateDesktopReleaseDialog onClose={() => setCreating(false)} /> : null}
       {policies.isPending ? (
         <Skeleton className="h-64" />
       ) : policies.isError ? (
-        <ErrorAlert error={policies.error} />
+        <ErrorAlert error={policies.error} onRetry={() => void policies.refetch()} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {policies.data.items.map((policy) => (
@@ -145,6 +156,7 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
         </CardHeader>
         <CardContent>
           <FieldGroup>
+            {save.error ? <ErrorAlert error={save.error} /> : null}
             <Field>
               <FieldLabel htmlFor={`desktop-${policy.channel}-recommended`}>
                 {t("platform:desktop.recommended")}
@@ -174,12 +186,15 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
                 </FieldLabel>
                 <HelpTip content={t("platform:desktop.updateUrlDescription")} />
               </div>
-              <Input
-                id={`desktop-${policy.channel}-url`}
-                value={policy.update_url}
-                readOnly
-                className="font-mono"
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  id={`desktop-${policy.channel}-url`}
+                  value={policy.update_url}
+                  readOnly
+                  className="font-mono"
+                />
+                <CopyButton value={policy.update_url} label={t("platform:desktop.updateUrl")} />
+              </div>
             </Field>
           </FieldGroup>
         </CardContent>

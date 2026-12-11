@@ -10,16 +10,19 @@ export type PlatformTrendDays = 7 | 30;
 
 export const platformKeys = {
   all: ["platform"] as const,
+  overviewAll: () => [...platformKeys.all, "overview"] as const,
   overview: (tz: string, days: PlatformTrendDays) =>
     [...platformKeys.all, "overview", { tz, days }] as const,
   tenants: () => [...platformKeys.all, "tenants"] as const,
-  tenantPage: (cursor?: string) => [...platformKeys.tenants(), "page", cursor ?? ""] as const,
+  tenantPage: (cursor?: string, q?: string, status?: string) =>
+    [...platformKeys.tenants(), "page", cursor ?? "", q ?? "", status ?? ""] as const,
   suspendedTenants: () => [...platformKeys.tenants(), "suspended"] as const,
   plans: () => [...platformKeys.all, "plans"] as const,
   poolGrants: () => [...platformKeys.all, "pool-grants"] as const,
   projects: (f: object) => [...platformKeys.all, "projects", f] as const,
   users: (f: object) => [...platformKeys.all, "users", f] as const,
   rollouts: () => [...platformKeys.all, "runtime-rollouts"] as const,
+  cliOverrides: () => [...platformKeys.all, "runtime-cli-overrides"] as const,
   runtimes: () => [...platformKeys.all, "runtimes"] as const,
   runtimeRegistrationSettings: () =>
     [...platformKeys.all, "runtime-registration-settings"] as const,
@@ -39,10 +42,23 @@ export const catalogKeys = {
   providers: () => ["catalog", "providers"] as const,
 };
 
-export const tenantPageQuery = (cursor?: string) =>
+export const tenantPageQuery = (
+  cursor?: string,
+  q?: string,
+  status?: "active" | "suspended" | "deleting",
+) =>
   queryOptions({
-    queryKey: platformKeys.tenantPage(cursor),
-    queryFn: () => api.tenants.list({ query: { page_size: 50, page_token: cursor } }),
+    queryKey: platformKeys.tenantPage(cursor, q, status),
+    queryFn: ({ signal }) =>
+      api.tenants.list({
+        query: {
+          page_size: 50,
+          page_token: cursor,
+          ...(q ? { q } : {}),
+          ...(status ? { status } : {}),
+        },
+        signal,
+      }),
     placeholderData: keepPreviousData,
   });
 
@@ -50,7 +66,7 @@ export const tenantPageQuery = (cursor?: string) =>
 export const platformOverviewQuery = (tz: string, days: PlatformTrendDays = 7) =>
   queryOptions({
     queryKey: platformKeys.overview(tz, days),
-    queryFn: () => api.platform.getOverview({ query: { days, tz } }),
+    queryFn: ({ signal }) => api.platform.getOverview({ query: { days, tz }, signal }),
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });
@@ -58,8 +74,11 @@ export const platformOverviewQuery = (tz: string, days: PlatformTrendDays = 7) =
 export const suspendedTenantsQuery = () =>
   queryOptions({
     queryKey: platformKeys.suspendedTenants(),
-    queryFn: () =>
-      api.tenants.list({ query: { page_size: 20, status: "suspended", include_total: true } }),
+    queryFn: ({ signal }) =>
+      api.tenants.list({
+        query: { page_size: 20, status: "suspended", include_total: true },
+        signal,
+      }),
     staleTime: 30_000,
   });
 
@@ -69,13 +88,15 @@ const tenantsByIdQuery = (ids: readonly (string | undefined | null)[]) => {
   const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
   return queryOptions({
     queryKey: [...platformKeys.tenants(), "byId", unique] as const,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const batches: string[][] = [];
       for (let i = 0; i < unique.length; i += TENANTS_BY_ID_BATCH) {
         batches.push(unique.slice(i, i + TENANTS_BY_ID_BATCH));
       }
       const pages = await Promise.all(
-        batches.map((id) => api.tenants.list({ query: { id, page_size: TENANTS_BY_ID_BATCH } })),
+        batches.map((id) =>
+          api.tenants.list({ query: { id, page_size: TENANTS_BY_ID_BATCH }, signal }),
+        ),
       );
       return pages.flatMap((p) => p.items);
     },
@@ -97,46 +118,65 @@ export function useTenantNames(ids: readonly (string | undefined | null)[], enab
 }
 
 export const plansQuery = () =>
-  queryOptions({ queryKey: platformKeys.plans(), queryFn: () => api.plans.list() });
+  queryOptions({
+    queryKey: platformKeys.plans(),
+    queryFn: ({ signal }) => api.plans.list({ signal }),
+  });
 
 export const poolGrantsQuery = () =>
-  queryOptions({ queryKey: platformKeys.poolGrants(), queryFn: () => api.poolGrants.list() });
+  queryOptions({
+    queryKey: platformKeys.poolGrants(),
+    queryFn: ({ signal }) => api.poolGrants.list({ signal }),
+  });
 
 export const imageBuildSettingsQuery = () =>
   queryOptions({
     queryKey: platformKeys.imageBuild(),
-    queryFn: () => api.platform.getImageBuildSettings(),
+    queryFn: ({ signal }) => api.platform.getImageBuildSettings({ signal }),
   });
 
 export const platformGatewayPluginsQuery = () =>
   queryOptions({
     queryKey: platformKeys.modelGatewayPlugins(),
-    queryFn: () => api.modelGatewayPlugins.listPlatform(),
+    queryFn: ({ signal }) => api.modelGatewayPlugins.listPlatform({ signal }),
   });
 
 export const runtimesQuery = () =>
   queryOptions({
     queryKey: platformKeys.runtimes(),
-    queryFn: () => api.runtimes.list(),
-    refetchInterval: 15_000,
+    queryFn: ({ signal }) => api.runtimes.list({ signal }),
+    refetchInterval: (q) =>
+      q.state.data?.items.some(
+        (r) =>
+          r.latest_verification?.status === "pending" ||
+          r.latest_verification?.status === "running",
+      )
+        ? 15_000
+        : false,
+  });
+
+export const runtimeCliOverridesQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.cliOverrides(),
+    queryFn: ({ signal }) => api.platform.listRuntimeCliOverrides({ signal }),
   });
 
 export const runtimeRegistrationSettingsQuery = () =>
   queryOptions({
     queryKey: platformKeys.runtimeRegistrationSettings(),
-    queryFn: () => api.platform.getRuntimeRegistrationSettings(),
+    queryFn: ({ signal }) => api.platform.getRuntimeRegistrationSettings({ signal }),
   });
 
 export const platformProviderPolicyQuery = () =>
   queryOptions({
     queryKey: platformKeys.providerPolicy(),
-    queryFn: () => api.platform.getProviderPolicy(),
+    queryFn: ({ signal }) => api.platform.getProviderPolicy({ signal }),
   });
 
 export const providerDefinitionsQuery = () =>
   queryOptions({
     queryKey: catalogKeys.providers(),
-    queryFn: () => api.providers.listDefinitions(),
+    queryFn: ({ signal }) => api.providers.listDefinitions({ signal }),
     staleTime: 60_000,
   });
 
@@ -146,8 +186,11 @@ export const signupRequestsQuery = (
 ) =>
   queryOptions({
     queryKey: [...platformKeys.signupRequests(), { status, cursor }],
-    queryFn: () =>
-      api.platform.listSignupRequests({ query: { status, page_size: 50, page_token: cursor } }),
+    queryFn: ({ signal }) =>
+      api.platform.listSignupRequests({
+        query: { status, page_size: 50, page_token: cursor },
+        signal,
+      }),
   });
 
 export const runtimeVerificationsQuery = (version: string) =>
@@ -161,7 +204,8 @@ export const runtimeVerificationsQuery = (version: string) =>
           signal,
         }),
       ),
-    refetchInterval: 15_000,
+    refetchInterval: (q) =>
+      q.state.data?.some((v) => v.status === "pending" || v.status === "running") ? 15_000 : false,
   });
 
 export const verificationProjectsQuery = (tenantId: string) =>
@@ -202,7 +246,10 @@ export const verificationOwnerQuery = (tenantId: string, userId: string) =>
   });
 
 export const agentsQuery = () =>
-  queryOptions({ queryKey: catalogKeys.agents(), queryFn: () => api.agents.list() });
+  queryOptions({
+    queryKey: catalogKeys.agents(),
+    queryFn: ({ signal }) => api.agents.list({ signal }),
+  });
 
 type AgentVersion = components["schemas"]["AgentVersion"];
 
@@ -215,7 +262,7 @@ export function artifactsInProgress(items: AgentVersion[] | undefined): boolean 
 export const agentVersionsQuery = (agent: string) =>
   queryOptions({
     queryKey: catalogKeys.versions(agent),
-    queryFn: () => api.agents.listVersions({ path: { agent } }),
+    queryFn: ({ signal }) => api.agents.listVersions({ path: { agent }, signal }),
     refetchInterval: (query) =>
       artifactsInProgress(query.state.data?.items as AgentVersion[] | undefined) ? 5_000 : false,
   });
@@ -246,7 +293,7 @@ export async function uploadAgentArtifact(
 export const systemSettingsQuery = () =>
   queryOptions({
     queryKey: platformKeys.settings(),
-    queryFn: () => api.platform.getSystemSettings(),
+    queryFn: ({ signal }) => api.platform.getSystemSettings({ signal }),
   });
 
 export const rolloutsQuery = () =>
@@ -256,7 +303,7 @@ export const rolloutsQuery = () =>
       collect((page_token) =>
         api.runtimes.listRollouts({ query: { page_size: 200, page_token }, signal }),
       ),
-    refetchInterval: 15_000,
+    refetchInterval: (q) => (q.state.data?.some((r) => r.status === "active") ? 15_000 : false),
   });
 
 export function useRolloutMutations() {
@@ -291,7 +338,7 @@ export function useRestoreTenant() {
   return useApiMutation({
     mutationFn: (tenant: components["schemas"]["Tenant"]) =>
       api.tenants.restore({ path: { tenant: tenant.id } }),
-    invalidate: [platformKeys.tenants(), meKeys.me()],
+    invalidate: [platformKeys.tenants(), platformKeys.overviewAll(), meKeys.me()],
     onSuccess: (_, tenant) =>
       queryClient.invalidateQueries({ queryKey: tenantKeys.detail(tenant.slug) }),
   });

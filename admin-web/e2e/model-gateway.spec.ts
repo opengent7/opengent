@@ -45,7 +45,9 @@ test.describe("model gateway administration", () => {
     await sheet.getByRole("button", { name: "Anthropic 兼容" }).click();
     await sheet.getByLabel("Base URL").fill("https://api.anthropic.com");
     await sheet.getByRole("button", { name: "添加", exact: true }).last().click();
-    await page.getByRole("link", { name: "Anthropic 自有" }).click();
+    const providerRow = page.getByRole("row", { name: /Anthropic 自有/ });
+    await providerRow.getByRole("button", { name: "更多操作" }).click();
+    await page.getByRole("menuitem", { name: "详情" }).click();
     await expect(page).toHaveURL(/\/config\/model-gateway\/mgw_\d+$/);
     await expect(page.getByRole("heading", { name: "Anthropic 自有" })).toBeVisible();
     expect(gw.writes.find((w) => w.key === "POST /model-gateway/providers")?.body).toMatchObject({
@@ -136,7 +138,7 @@ test.describe("model gateway administration", () => {
     await expect(page.getByText("外部连接", { exact: true })).toBeVisible();
     await expect(page.getByText("••••k7q2")).toBeVisible();
     await expect(page.getByRole("button", { name: "添加账户" })).toHaveCount(0);
-    await expect(page.getByText(/外部连接的账户从外部平台同步/).first()).toBeVisible();
+    await expect(page.getByRole("tab", { name: "账户", exact: true })).toHaveCount(0);
     await expectNoPlaintext(page, INFERENCE_KEY);
     expect(gw.responses.some((r) => r.includes(INFERENCE_KEY))).toBe(false);
 
@@ -159,23 +161,20 @@ test.describe("model gateway administration", () => {
     await page.getByRole("link", { name: "Claude 主路由" }).click();
     await expect(page.getByRole("heading", { name: "Claude 主路由" })).toBeVisible();
 
-    for (const [provider, backend] of [
-      ["Anthropic 自有 · 自有", "claude-sonnet-4-5"],
-      ["CLIProxy 备用 · 外部连接", "claude-sonnet-4-5-cpa"],
-    ] as const) {
-      await page.getByRole("button", { name: "添加成员" }).first().click();
-      const add = page.getByRole("dialog", { name: "添加成员" });
-      await add.getByRole("combobox", { name: "供应商 / 连接" }).click();
-      await page.getByRole("option", { name: provider }).click();
-      await add.getByRole("combobox", { name: "后端模型" }).click();
-      await page.getByRole("option", { name: backend, exact: true }).click();
-      await expect(add.getByRole("combobox", { name: "协议" })).toContainText("Anthropic Messages");
-      await add.getByRole("button", { name: "添加" }).click();
-      await expect(add).toHaveCount(0);
-    }
-    await expect(page.getByText("有未保存的修改。保存草稿后才能发布。")).toBeVisible();
-    await expect(page.getByRole("button", { name: "发布", exact: true })).toBeDisabled();
-    await page.getByRole("button", { name: "保存草稿" }).click();
+    await page.getByRole("button", { name: "编辑成员与策略" }).first().click();
+    const editor = page.getByRole("dialog", { name: "编辑 Claude 主路由" });
+    await editor.getByRole("button", { name: "添加成员" }).click();
+    await page
+      .getByRole("button", { name: /claude-sonnet-4-5\s+Anthropic 自有/ })
+      .first()
+      .click();
+    await page
+      .getByRole("button", { name: /claude-sonnet-4-5-cpa\s+CLIProxy 备用/ })
+      .first()
+      .click();
+    await page.getByRole("button", { name: "完成", exact: true }).click();
+    await editor.getByRole("button", { name: "仅保存草稿" }).click();
+    await expect(editor).toHaveCount(0);
     await expect(page.getByText("v2")).toBeVisible();
     const draft = gw.writes.find((w) => w.key.startsWith("PATCH /model-route-groups/"))!.body;
     expect(draft).toMatchObject({
@@ -230,6 +229,7 @@ test.describe("model gateway administration", () => {
     await expect(page.getByTestId("connector-known-issues")).toContainText(
       "allow_messages_dispatch",
     );
+    await page.getByRole("tab", { name: "实时用量与额度" }).click();
     const card = page.getByTestId("external-usage-card");
     await expect(card.getByText("额度与用量（后端上报，不用于结算）")).toBeVisible();
     await expect(card.getByTestId("external-quota")).toContainText("37.5 美元");
@@ -242,6 +242,7 @@ test.describe("model gateway administration", () => {
     expect(gw.externalReads.sort()).toEqual(["mgw_s2a pricing", "mgw_s2a quota", "mgw_s2a usage"]);
 
     await page.goto("./t/acme/config/model-gateway/mgw_cpa");
+    await page.getByRole("tab", { name: "实时用量与额度" }).click();
     await expect(page.getByTestId("external-usage-empty")).toBeVisible();
     expect(gw.externalReads.filter((r) => r.startsWith("mgw_cpa"))).toEqual([]);
   });
@@ -283,6 +284,7 @@ test.describe("model gateway administration", () => {
     await expect(page.getByText("已确认")).toBeVisible();
     await expect(page.getByText(/后端身份：用户 42/)).toBeVisible();
 
+    await page.getByRole("tab", { name: "实时用量与额度" }).click();
     const card = page.getByTestId("external-usage-card");
     await expect(card.getByTestId("external-wallet")).toContainText("900 额度点数");
     const requests = card.getByTestId("external-requests");
@@ -400,6 +402,7 @@ test.describe("model gateway administration", () => {
     );
 
     await page.goto("./t/acme/config/model-gateway/mgw_napi");
+    await page.getByRole("tab", { name: "外部账号" }).click();
     const card = page.getByTestId("key-rotation-card");
     await expect(card.getByTestId("key-rotation-empty")).toBeVisible();
     await expect(page.getByText("••••k7q2")).toBeVisible();
@@ -417,6 +420,7 @@ test.describe("model gateway administration", () => {
     expect(gw.writes.filter((w) => w.key.endsWith(":rotate-inference-key"))).toHaveLength(1);
 
     await page.goto("./t/acme/config/model-gateway/mgw_napi_inf");
+    await page.getByRole("tab", { name: "外部账号" }).click();
     const other = page.getByTestId("key-rotation-card");
     await expect(other.getByTestId("key-rotation-unavailable")).toContainText(
       "连接不具备需要的管理级别",
@@ -462,6 +466,7 @@ test.describe("model gateway administration", () => {
       gw.writes.find((w) => w.key === "POST /model-gateway/providers")?.body.dedicated_attestation,
     ).toBe("cpa-dedicated");
     await expect(page.getByTestId("dedicated-attestation")).toContainText("usr_admin");
+    await page.getByRole("tab", { name: "实时用量与额度" }).click();
     const card = page.getByTestId("external-usage-card");
     await expect(card.getByTestId("external-account-quotas")).toContainText(
       "x-codex-primary-used-percent=45",
@@ -518,9 +523,10 @@ test.describe("model gateway administration", () => {
     await expect(cpa).toContainText("外部服务");
     await expect(cpa).toContainText("未启用");
     await expect(cpa).toContainText("v8.0.36");
+    await cpa.getByRole("button", { name: "构建摘要与契约信息" }).click();
     await expect(cpa.getByTestId("plugin-digest-cliproxyapi")).toHaveText(/^sha256:[0-9a-f]{64}$/);
-    await expect(cpa.getByLabel("oauth: 不支持：锁定版本上未验证")).toBeVisible();
-    await expect(cpa.getByLabel("inference: 不支持：本租户未启用")).toBeVisible();
+    await expect(cpa).toContainText(/不支持（锁定版本上未验证）：.*oauth/);
+    await expect(cpa).toContainText(/不支持（本租户未启用）：.*inference/);
     await expect(cpa).toContainText(/CLIProxyAPI 会把上游错误文本写到它自己的标准输出/);
     await expect(cpa).toContainText(/没有配置的模型返回 400/);
 
@@ -533,24 +539,13 @@ test.describe("model gateway administration", () => {
     await dialog.getByLabel("名称").fill("New API 研发");
     await dialog.getByLabel("推理地址").fill("https://newapi.example.com");
     await dialog.getByLabel("推理凭据").fill("sk-newapi-PLAINTEXT-x1y2");
-    await dialog.getByRole("button", { name: "保存" }).click();
-    await expect(
-      dialog.getByRole("paragraph").filter({ hasText: /该插件没有在本租户启用/ }),
-    ).toBeVisible();
+    await expect(dialog.getByText("该插件尚未在本租户启用")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
     expect(gw.providers).toHaveLength(0);
-    await dialog.getByRole("button", { name: "取消" }).click();
 
-    await enablePlugin(page, "New API");
-    await page.goto("./t/acme/config/model-gateway");
-    await page.getByRole("button", { name: "添加供应商或连接" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
-    const again = page.getByRole("dialog");
-    await again.getByRole("combobox", { name: "类型" }).click();
-    await page.getByRole("option", { name: "New API" }).click();
-    await again.getByLabel("名称").fill("New API 研发");
-    await again.getByLabel("推理地址").fill("https://newapi.example.com");
-    await again.getByLabel("推理凭据").fill("sk-newapi-PLAINTEXT-x1y2");
-    await again.getByRole("button", { name: "保存" }).click();
+    await dialog.getByRole("button", { name: "立即启用该插件" }).click();
+    await expect(dialog.getByText("该插件尚未在本租户启用")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "保存" }).click();
     await expect(page.getByRole("heading", { name: "New API 研发" })).toBeVisible();
 
     await page.goto("./t/acme/config/model-gateway-plugins");
@@ -601,7 +596,7 @@ test.describe("model gateway administration", () => {
     await sheet.getByRole("button", { name: "添加", exact: true }).click();
 
     await expect(page.getByTestId("provider-preset-picker")).not.toBeVisible();
-    await expect(page.getByRole("link", { name: "Volcengine Ark" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Volcengine Ark" })).toBeVisible();
     expect(gw.providers).toHaveLength(1);
     expect(gw.providers[0]?.fetch_models).toBe(false);
   });
@@ -772,16 +767,19 @@ test.describe("model gateway administration", () => {
 
   test("defaults instance_model_gateway on and lets tenant admins toggle it", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
-    await page.goto("./t/acme/settings?tab=security");
-    const toggle = page.getByRole("switch", { name: "实例经模型网关使用模型" });
+    await page.goto("./t/acme/config/model-gateway?drawer=settings");
+    const drawer = page.getByRole("dialog");
+    const toggle = drawer.getByRole("switch", { name: "实例经模型网关使用模型" });
     await expect(toggle).toBeChecked();
     await toggle.click();
-    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await drawer.getByRole("button", { name: "保存", exact: true }).click();
     await expect
       .poll(() => state.writes.find((w) => w.key === "PUT /tenants/acme/security-policy")?.body)
       .toMatchObject({ instance_model_gateway: false });
     await page.reload();
-    await expect(page.getByRole("switch", { name: "实例经模型网关使用模型" })).not.toBeChecked();
+    await expect(
+      page.getByRole("dialog").getByRole("switch", { name: "实例经模型网关使用模型" }),
+    ).not.toBeChecked();
   });
 
   test("non-admins cannot open model gateway pages", async ({ page }) => {
@@ -813,13 +811,17 @@ test.describe("model usage", () => {
       "请求数",
       "失败数",
       "Token 合计",
+      "缓存命中率",
+      "平均耗时",
       "估算费用（USD）内部估算",
       "未计价请求",
     ]);
     await expect(totals.locator("[data-slot=card-content]")).toHaveText([
       "150",
-      "5",
+      "5失败率 3.3%",
       "420,000",
+      /.+/,
+      /.+/,
       /US\$2\.10?|\$2\.10?/,
       "7",
     ]);
@@ -850,6 +852,8 @@ test.describe("model usage", () => {
       "请求数",
       "失败数",
       "Token 合计",
+      "缓存命中率",
+      "平均耗时",
       "估算费用（USD）内部估算",
       "未计价请求",
     ]);

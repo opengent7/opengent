@@ -4,6 +4,7 @@ import { Controller, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
@@ -19,6 +20,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { useCreateBreakGlassGrant } from "~/features/breakGlass/api";
 import { BreakGlassError } from "~/features/breakGlass/components/BreakGlassError";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type RequestBreakGlassDialogProps = {
   tenantId: string;
@@ -55,11 +57,12 @@ export function RequestBreakGlassDialog({
     resolver: zodResolver(schema),
     defaultValues: { reason: "", duration_minutes: 60, include_filesystem: false },
   });
-  const { errors, isSubmitting } = form.formState;
+  const { errors, isSubmitting, isDirty } = form.formState;
   const pending = create.isPending || isSubmitting;
+  const guard = useDirtyGuard({ dirty: isDirty, blocked: pending, onClose });
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg" showCloseButton={!pending}>
         <DialogHeader>
           <DialogTitle>{t("breakGlass:request.title")}</DialogTitle>
@@ -143,7 +146,12 @@ export function RequestBreakGlassDialog({
               </FieldLabel>
             </Field>
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={guard.requestClose}
+              >
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={pending}>
@@ -154,6 +162,7 @@ export function RequestBreakGlassDialog({
           </FieldGroup>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

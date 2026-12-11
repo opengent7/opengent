@@ -3,6 +3,7 @@ import { FileArchiveIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -27,6 +28,7 @@ import { filterGitTokenSecrets, gatewayMcpSecretIds } from "~/features/capabilit
 import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { formatBytes } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
@@ -138,8 +140,18 @@ export function VersionDialog({
     },
   });
   const set = (patch: Partial<GitSource>) => setGit({ ...git, ...patch });
+  const dirty =
+    file !== null ||
+    quickInput.trim() !== "" ||
+    git.url.trim() !== "" ||
+    Boolean(git.ref?.trim()) ||
+    Boolean(git.commit?.trim()) ||
+    Boolean(git.path?.trim()) ||
+    Boolean(git.plugin?.trim()) ||
+    Boolean(git.secret_id);
+  const guard = useDirtyGuard({ dirty, blocked: upload.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && !upload.isPending && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("capabilities:version.title", { name })}</DialogTitle>
@@ -339,7 +351,7 @@ export function VersionDialog({
           </TabsContent>
         </Tabs>
         <DialogFooter>
-          <Button variant="outline" disabled={upload.isPending} onClick={onClose}>
+          <Button variant="outline" disabled={upload.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -354,6 +366,7 @@ export function VersionDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

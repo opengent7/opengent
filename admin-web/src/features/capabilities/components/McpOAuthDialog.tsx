@@ -1,10 +1,12 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { errorMessage } from "~/api/errors";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -34,6 +36,7 @@ export function McpOAuthDialog({ tenant, mcp, onClose }: McpOAuthDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const qc = useQueryClient();
   const { formatDateTime } = useTimeZoneFormats();
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
   const statusQuery = useQuery(mcpOAuthStatusQuery(tenant, mcp.id));
 
   const authorize = useMutation({
@@ -63,95 +66,121 @@ export function McpOAuthDialog({ tenant, mcp, onClose }: McpOAuthDialogProps) {
   });
 
   const status = statusQuery.data;
+  const busy = authorize.isPending || revoke.isPending;
+  const actionError = authorize.error ?? revoke.error;
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{t("capabilities:mcp.oauth.title", { name: mcp.name })}</DialogTitle>
-          <DialogDescription>{t("capabilities:mcp.oauth.description")}</DialogDescription>
-        </DialogHeader>
-        <div className="flex flex-col gap-3 py-1">
-          {statusQuery.isPending ? (
-            <div className="flex items-center justify-center py-6">
-              <Spinner />
-            </div>
-          ) : statusQuery.error ? (
-            <ErrorAlert error={statusQuery.error} />
-          ) : status ? (
-            <div className="flex flex-col gap-2.5 rounded-lg border p-3.5 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {status.connected ? (
-                    <Badge variant="secondary" className="gap-1">
-                      <ShieldCheckIcon className="size-3.5" />
-                      {t("capabilities:mcp.oauth.statusConnected")}
+    <>
+      <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{t("capabilities:mcp.oauth.title", { name: mcp.name })}</DialogTitle>
+            <DialogDescription>{t("capabilities:mcp.oauth.description")}</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3 py-1">
+            {actionError ? <ErrorAlert error={actionError} /> : null}
+            {statusQuery.isPending ? (
+              <div className="flex items-center justify-center py-6">
+                <Spinner />
+              </div>
+            ) : statusQuery.error ? (
+              <ErrorAlert error={statusQuery.error} onRetry={() => void statusQuery.refetch()} />
+            ) : status ? (
+              <div className="flex flex-col gap-2.5 rounded-lg border p-3.5 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {status.connected ? (
+                      <Badge variant="secondary" className="gap-1">
+                        <ShieldCheckIcon className="size-3.5" />
+                        {t("capabilities:mcp.oauth.statusConnected")}
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="gap-1">
+                        <KeyRoundIcon className="size-3.5" />
+                        {t("capabilities:mcp.oauth.statusDisconnected")}
+                      </Badge>
+                    )}
+                    <Badge variant="outline">
+                      {t(`capabilities:mcp.oauth.tokenScopes.${status.token_scope}`)}
                     </Badge>
-                  ) : (
-                    <Badge variant="outline" className="gap-1">
-                      <KeyRoundIcon className="size-3.5" />
-                      {t("capabilities:mcp.oauth.statusDisconnected")}
+                  </div>
+                  {status.connected && status.has_refresh_token ? (
+                    <Badge variant="secondary">
+                      {t("capabilities:mcp.oauth.refreshAvailable")}
                     </Badge>
-                  )}
-                  <Badge variant="outline">
-                    {t(`capabilities:mcp.oauth.tokenScopes.${status.token_scope}`)}
-                  </Badge>
+                  ) : null}
                 </div>
-                {status.connected && status.has_refresh_token ? (
-                  <Badge variant="secondary">{t("capabilities:mcp.oauth.refreshAvailable")}</Badge>
+                {status.connected && status.expires_at ? (
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>{t("capabilities:mcp.oauth.expiresAt")}</span>
+                    <span className="font-mono">{formatDateTime(status.expires_at)}</span>
+                  </div>
+                ) : null}
+                {status.connected && status.scope ? (
+                  <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                    <span>{t("capabilities:mcp.oauth.grantedScopes")}</span>
+                    <span className="truncate font-mono">{status.scope}</span>
+                  </div>
                 ) : null}
               </div>
-              {status.connected && status.expires_at ? (
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>{t("capabilities:mcp.oauth.expiresAt")}</span>
-                  <span className="font-mono">{formatDateTime(status.expires_at)}</span>
-                </div>
-              ) : null}
-              {status.connected && status.scope ? (
-                <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                  <span>{t("capabilities:mcp.oauth.grantedScopes")}</span>
-                  <span className="truncate font-mono">{status.scope}</span>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-        <DialogFooter className="flex-wrap justify-between gap-2 sm:justify-between">
-          <div>
-            {status?.connected ? (
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={revoke.isPending}
-                onClick={() => revoke.mutate()}
-              >
-                {revoke.isPending ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <Trash2Icon data-icon="inline-start" />
-                )}
-                {t("capabilities:mcp.oauth.revoke")}
-              </Button>
             ) : null}
           </div>
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t("common:actions.close")}
-            </Button>
-            <Button type="button" disabled={authorize.isPending} onClick={() => authorize.mutate()}>
-              {authorize.isPending ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <ExternalLinkIcon data-icon="inline-start" />
-              )}
-              {status?.connected
-                ? t("capabilities:mcp.oauth.reauthorize")
-                : t("capabilities:mcp.oauth.authorize")}
-            </Button>
-          </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          <DialogFooter className="flex-wrap justify-between gap-2 sm:justify-between">
+            <div>
+              {status?.connected ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setConfirmRevoke(true)}
+                >
+                  {revoke.isPending ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <Trash2Icon data-icon="inline-start" />
+                  )}
+                  {t("capabilities:mcp.oauth.revoke")}
+                </Button>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+                {t("common:actions.close")}
+              </Button>
+              <Button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  revoke.reset();
+                  authorize.mutate();
+                }}
+              >
+                {authorize.isPending ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <ExternalLinkIcon data-icon="inline-start" />
+                )}
+                {status?.connected
+                  ? t("capabilities:mcp.oauth.reauthorize")
+                  : t("capabilities:mcp.oauth.authorize")}
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <ConfirmDialog
+        open={confirmRevoke}
+        onOpenChange={(o) => !o && setConfirmRevoke(false)}
+        title={t("capabilities:mcp.oauth.revokeTitle")}
+        description={t("capabilities:mcp.oauth.revokeDescription", { name: mcp.name })}
+        confirmLabel={t("capabilities:mcp.oauth.revoke")}
+        destructive
+        onConfirm={async () => {
+          authorize.reset();
+          await revoke.mutateAsync();
+        }}
+      />
+    </>
   );
 }

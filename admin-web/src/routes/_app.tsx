@@ -1,5 +1,14 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 
+import { buttonVariants } from "~/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
 import { meQuery } from "~/features/auth/api";
 import { restoreSession } from "~/features/auth/session";
@@ -56,5 +65,23 @@ export const Route = createFileRoute("/_app")({
   },
   pendingMs: 150,
   pendingComponent: AppShellPending,
+  notFoundComponent: AppNotFound,
   component: AppShell,
 });
+
+function AppNotFound() {
+  const { t } = useTranslation("common");
+  return (
+    <Empty className="min-h-80 border">
+      <EmptyHeader>
+        <EmptyTitle>404</EmptyTitle>
+        <EmptyDescription>{t("errors.notFound")}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Link to="/" className={buttonVariants({ variant: "outline" })}>
+          {t("actions.backHome")}
+        </Link>
+      </EmptyContent>
+    </Empty>
+  );
+}

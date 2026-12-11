@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -30,6 +31,7 @@ import {
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { parseBulkApiKeys } from "~/features/model-gateway/modelFamilies";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type AccountDialogProps = {
   tenant: string;
@@ -211,9 +213,15 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
         ? t("modelGateway:accounts.rotateTitle", { name: account?.account_label ?? "" })
         : t("modelGateway:accounts.edit", { name: account?.account_label ?? "" });
 
+  const guard = useDirtyGuard({
+    dirty: form.formState.isDirty,
+    blocked: save.isPending,
+    onClose,
+  });
+
   return (
-    <Dialog open onOpenChange={(o) => !o && !save.isPending && onClose()}>
-      <DialogContent className="sm:max-w-md">
+    <Dialog open onOpenChange={guard.onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
@@ -321,7 +329,10 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
                             if (/[\r\n]/.test(text) && parseBulkApiKeys(text).length > 1) {
                               e.preventDefault();
                               setBulkMode(true);
-                              form.setValue("api_key", text, { shouldValidate: true });
+                              form.setValue("api_key", text, {
+                                shouldValidate: true,
+                                shouldDirty: true,
+                              });
                             }
                           }
                         : undefined
@@ -391,7 +402,12 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
             ) : null}
           </FieldGroup>
           <DialogFooter className="mt-6">
-            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={save.isPending}
+              onClick={guard.requestClose}
+            >
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
@@ -401,6 +417,7 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

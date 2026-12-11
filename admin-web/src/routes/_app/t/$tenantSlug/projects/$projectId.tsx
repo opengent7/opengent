@@ -5,14 +5,16 @@ import { can } from "~/features/access/permissions";
 import { instanceSearch } from "~/features/instances/search";
 import { ProjectDetailPage } from "~/features/projects/components/ProjectDetailPage";
 import { normalizeProjectTab, PROJECT_TABS } from "~/features/projects/search";
+import { useShellStore } from "~/features/shell/store";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")({
   validateSearch: instanceSearch.extend({
     tab: z.preprocess(normalizeProjectTab, z.enum(PROJECT_TABS)).default("overview"),
   }),
   search: { middlewares: [stripSearchParams({ tab: "overview" as const })] },
-  beforeLoad: ({ context, params }) => {
+  beforeLoad: ({ context, params, preload }) => {
     if (!can(context.access, "project.manage", { projectId: params.projectId })) {
+      if (!preload) useShellStore.getState().notifyPermissionDenied();
       throw redirect({ to: "/t/$tenantSlug/projects", params: { tenantSlug: params.tenantSlug } });
     }
   },

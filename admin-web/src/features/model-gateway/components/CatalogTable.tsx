@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BoxesIcon, PlusIcon } from "lucide-react";
+import { BoxesIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,8 +11,15 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { computeAffectedRouteGroups } from "~/features/model-gateway/affectedRouteGroups";
 import {
+  allCatalogEntriesQuery,
   allRouteGroupsQuery,
   type CatalogEntry,
   catalogEntriesQuery,
@@ -24,12 +31,14 @@ import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { formatDateTime, formatNumber } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatNumber } from "~/lib/format";
 
 type CatalogTableProps = { tenant: string; provider: GatewayProvider };
 
 export function CatalogTable({ tenant, provider }: CatalogTableProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
+  const { formatDateTime } = useTimeZoneFormats();
   const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery(catalogEntriesQuery(tenant, provider.id, cursor));
   const pagination = useCursorPage(
@@ -41,6 +50,24 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
   );
   const [editing, setEditing] = useState<CatalogEntry | "new" | null>(null);
   const [deleting, setDeleting] = useState<CatalogEntry | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const needle = searchText.trim().toLowerCase();
+  const allEntriesQuery = useQuery({
+    ...allCatalogEntriesQuery(tenant, provider.id),
+    enabled: Boolean(needle),
+  });
+  const sourceItems = needle ? allEntriesQuery.data : query.data?.items;
+  const filteredItems = sourceItems
+    ? needle
+      ? sourceItems.filter((m) =>
+          [m.model_slug, m.display_name, m.backend_model, m.backend_route_ref]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase()
+            .includes(needle),
+        )
+      : sourceItems
+    : undefined;
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const routeGroups = useQuery({
     ...allRouteGroupsQuery(tenant),
@@ -224,23 +251,64 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
     <>
       <DataTable
         columns={columns}
-        data={query.data?.items}
-        isPending={query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        getRowId={(m) => m.id}
-        pagination={pagination}
-        toolbar={
-          <Button size="sm" onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" />
-            {t("modelGateway:models.create")}
-          </Button>
+        data={filteredItems}
+        isPending={needle ? allEntriesQuery.isPending : query.isPending}
+        isRefreshing={
+          needle
+            ? allEntriesQuery.isFetching && !allEntriesQuery.isPending
+            : query.isFetching && query.isPlaceholderData
         }
-        empty={{
-          icon: BoxesIcon,
-          title: t("modelGateway:models.empty"),
-          description: t("modelGateway:models.emptyDescription"),
-        }}
+        error={needle ? (allEntriesQuery.error ?? query.error) : query.error}
+        onRetry={() => void (needle ? allEntriesQuery.refetch() : query.refetch())}
+        getRowId={(m) => m.id}
+        pagination={needle ? undefined : pagination}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-60">
+              <InputGroupInput
+                aria-label={t("modelGateway:models.searchPlaceholder")}
+                placeholder={t("modelGateway:models.searchPlaceholder")}
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              {searchText ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label={t("common:actions.clear")}
+                    onClick={() => setSearchText("")}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <PlusIcon data-icon="inline-start" />
+              {t("modelGateway:models.create")}
+            </Button>
+          </div>
+        }
+        empty={
+          needle
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: BoxesIcon,
+                title: t("modelGateway:models.empty"),
+                description: t("modelGateway:models.emptyDescription"),
+              }
+        }
       />
       {editing ? (
         <CatalogDialog

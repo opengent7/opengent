@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   BarChart3Icon,
   BotIcon,
@@ -7,8 +7,9 @@ import {
   KeyIcon,
   KeyRoundIcon,
   LogOutIcon,
+  MonitorSmartphoneIcon,
+  UserPenIcon,
 } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Avatar, AvatarFallback } from "~/components/ui/avatar";
@@ -23,8 +24,8 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { signOut } from "~/features/auth/session";
-import { TimeZoneDialog } from "~/features/shell/components/TimeZoneDialog";
 import { useMe } from "~/features/shell/context";
+import { useShellStore } from "~/features/shell/store";
 import { initials } from "~/lib/format";
 
 export function UserMenu() {
@@ -32,7 +33,8 @@ export function UserMenu() {
   const me = useMe();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [timeZoneOpen, setTimeZoneOpen] = useState(false);
+  const setProfileOpen = useShellStore((s) => s.setProfileOpen);
+  const setTimeZoneOpen = useShellStore((s) => s.setTimeZoneOpen);
 
   const onSignOut = async () => {
     await signOut().catch(() => undefined);
@@ -41,65 +43,70 @@ export function UserMenu() {
   };
 
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-lg"
-              className="rounded-full"
-              aria-label={t("shell:userMenu.open")}
-            />
-          }
-        >
-          <Avatar className="size-7">
-            <AvatarFallback>{initials(me.user.name, me.user.email)}</AvatarFallback>
-          </Avatar>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
-          <DropdownMenuGroup>
-            <DropdownMenuLabel className="flex flex-col gap-0.5">
-              <span className="truncate font-medium text-foreground">{me.user.name}</span>
-              <span className="truncate font-normal">{me.user.email}</span>
-              {me.user.is_super_admin ? (
-                <span className="font-normal">{t("shell:roles.super_admin")}</span>
-              ) : null}
-            </DropdownMenuLabel>
-          </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem onClick={() => setTimeZoneOpen(true)}>
-              <Clock3Icon />
-              {t("shell:userMenu.timeZone")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void navigate({ to: "/account/api-tokens" })}>
-              <KeyIcon />
-              {t("shell:userMenu.apiTokens")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void navigate({ to: "/account/model-keys" })}>
-              <BotIcon />
-              {t("shell:userMenu.modelKeys")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void navigate({ to: "/account/llm-usage" })}>
-              <BarChart3Icon />
-              {t("shell:userMenu.myLlmUsage")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void navigate({ to: "/account/password" })}>
-              <KeyRoundIcon />
-              {t("shell:userMenu.changePassword")}
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem onClick={() => void onSignOut()}>
-              <LogOutIcon />
-              {t("common:actions.signOut")}
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {timeZoneOpen ? <TimeZoneDialog open={timeZoneOpen} onOpenChange={setTimeZoneOpen} /> : null}
-    </>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-lg"
+            className="rounded-full"
+            aria-label={t("shell:userMenu.open")}
+          />
+        }
+      >
+        <Avatar className="size-7">
+          <AvatarFallback>{initials(me.user.name, me.user.email)}</AvatarFallback>
+        </Avatar>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="flex flex-col gap-0.5">
+            <span className="truncate font-medium text-foreground">{me.user.name}</span>
+            <span className="truncate font-normal">{me.user.email}</span>
+            {me.user.is_super_admin ? (
+              <span className="font-normal">{t("shell:roles.super_admin")}</span>
+            ) : null}
+          </DropdownMenuLabel>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem onClick={() => setProfileOpen(true)}>
+            <UserPenIcon />
+            {t("shell:userMenu.profile")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setTimeZoneOpen(true)}>
+            <Clock3Icon />
+            {t("shell:userMenu.timeZone")}
+          </DropdownMenuItem>
+          <DropdownMenuItem render={<Link to="/account/api-tokens" />}>
+            <KeyIcon />
+            {t("shell:userMenu.apiTokens")}
+          </DropdownMenuItem>
+          <DropdownMenuItem render={<Link to="/account/model-keys" />}>
+            <BotIcon />
+            {t("shell:userMenu.modelKeys")}
+          </DropdownMenuItem>
+          <DropdownMenuItem render={<Link to="/account/llm-usage" />}>
+            <BarChart3Icon />
+            {t("shell:userMenu.myLlmUsage")}
+          </DropdownMenuItem>
+          <DropdownMenuItem render={<Link to="/account/sessions" />}>
+            <MonitorSmartphoneIcon />
+            {t("shell:userMenu.sessions")}
+          </DropdownMenuItem>
+          <DropdownMenuItem render={<Link to="/account/password" />}>
+            <KeyRoundIcon />
+            {t("shell:userMenu.changePassword")}
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem onClick={() => void onSignOut()}>
+            <LogOutIcon />
+            {t("common:actions.signOut")}
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

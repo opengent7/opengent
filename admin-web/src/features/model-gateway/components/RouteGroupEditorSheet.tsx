@@ -138,7 +138,9 @@ export function RouteGroupEditorSheet({
   );
   const [sinkMode, setSinkMode] = useState<RouteSinkMode>(initial?.sink_mode ?? "sink");
   const [firstTokenSec, setFirstTokenSec] = useState<number>(initial?.first_token_timeout_sec ?? 0);
+  const [firstTokenDraft, setFirstTokenDraft] = useState<string | null>(null);
   const [patienceSec, setPatienceSec] = useState<number>(initial?.patience_sec ?? 0);
+  const [patienceDraft, setPatienceDraft] = useState<string | null>(null);
   const [manualMemberRef, setManualMemberRef] = useState<string>(initial?.manual_member_ref ?? "");
   const [members, setMembers] = useState<RouteMemberInput[]>(() =>
     (initial?.members ?? []).map((m) => {
@@ -575,11 +577,21 @@ export function RouteGroupEditorSheet({
                           <Switch
                             aria-label={`${m.backend_model} ${t("modelGateway:models.fields.enabled")}`}
                             checked={isEnabled}
-                            onCheckedChange={(checked) =>
-                              setMembers((prev) =>
-                                prev.map((x, j) => (j === idx ? { ...x, enabled: checked } : x)),
-                              )
-                            }
+                            onCheckedChange={(checked) => {
+                              const nextMembers = members.map((x, j) =>
+                                j === idx ? { ...x, enabled: checked } : x,
+                              );
+                              setMembers(nextMembers);
+                              if (
+                                !checked &&
+                                strategy === "manual" &&
+                                m.id &&
+                                manualMemberRef === m.id
+                              ) {
+                                const fallback = nextMembers.find((x) => x.enabled !== false);
+                                setManualMemberRef(fallback?.id ?? "");
+                              }
+                            }}
                           />
                           <div className="flex min-w-0 flex-col">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -845,15 +857,24 @@ export function RouteGroupEditorSheet({
                         max={MAX_FIRST_TOKEN_SEC}
                         className="h-8 w-28 text-xs tabular-nums"
                         placeholder={t("modelGateway:firstToken.custom")}
-                        value={firstTokenSec}
-                        onChange={(e) =>
+                        value={firstTokenDraft ?? String(firstTokenSec)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setFirstTokenDraft(raw);
+                          const parsed = Number.parseInt(raw, 10);
+                          if (!Number.isNaN(parsed)) {
+                            setFirstTokenSec(Math.min(MAX_FIRST_TOKEN_SEC, Math.max(0, parsed)));
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = Number.parseInt(firstTokenDraft ?? "", 10);
                           setFirstTokenSec(
-                            Math.min(
-                              MAX_FIRST_TOKEN_SEC,
-                              Math.max(0, Number.parseInt(e.target.value, 10) || 0),
-                            ),
-                          )
-                        }
+                            Number.isNaN(parsed)
+                              ? 0
+                              : Math.min(MAX_FIRST_TOKEN_SEC, Math.max(0, parsed)),
+                          );
+                          setFirstTokenDraft(null);
+                        }}
                       />
                     </div>
                     <p className="text-xs text-muted-foreground">
@@ -871,7 +892,10 @@ export function RouteGroupEditorSheet({
                             : []
                         }
                         onValueChange={(vals) => {
-                          if (vals[0] !== undefined) setPatienceSec(Number.parseInt(vals[0], 10));
+                          if (vals[0] !== undefined) {
+                            setPatienceSec(Number.parseInt(vals[0], 10));
+                            setPatienceDraft(null);
+                          }
                         }}
                         variant="outline"
                         size="sm"
@@ -896,15 +920,24 @@ export function RouteGroupEditorSheet({
                         max={MAX_PATIENCE_SEC}
                         className="h-8 w-28 text-xs tabular-nums"
                         placeholder={t("modelGateway:patience.custom")}
-                        value={patienceSec}
-                        onChange={(e) =>
+                        value={patienceDraft ?? String(patienceSec)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setPatienceDraft(raw);
+                          const parsed = Number.parseInt(raw, 10);
+                          if (!Number.isNaN(parsed)) {
+                            setPatienceSec(Math.min(MAX_PATIENCE_SEC, Math.max(0, parsed)));
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = Number.parseInt(patienceDraft ?? "", 10);
                           setPatienceSec(
-                            Math.min(
-                              MAX_PATIENCE_SEC,
-                              Math.max(0, Number.parseInt(e.target.value, 10) || 0),
-                            ),
-                          )
-                        }
+                            Number.isNaN(parsed)
+                              ? 0
+                              : Math.min(MAX_PATIENCE_SEC, Math.max(0, parsed)),
+                          );
+                          setPatienceDraft(null);
+                        }}
                       />
                     </div>
                     <p className="text-xs text-muted-foreground">

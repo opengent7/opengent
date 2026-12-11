@@ -2,6 +2,7 @@ import { ChevronsUpDownIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Command,
@@ -26,6 +27,8 @@ type SearchPickerProps = {
   onSearchChange: (search: string) => void;
   onChange: (option: SearchPickerOption) => void;
   loading?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   truncated?: boolean;
   emptyText: string;
   disabled?: boolean;
@@ -41,6 +44,8 @@ export function SearchPicker({
   onSearchChange,
   onChange,
   loading = false,
+  error,
+  onRetry,
   truncated = false,
   emptyText,
   disabled = false,
@@ -49,7 +54,13 @@ export function SearchPicker({
   const [open, setOpen] = useState(false);
   const popupId = useId();
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next && search) onSearchChange("");
+      }}
+    >
       <PopoverTrigger
         render={
           <Button
@@ -79,7 +90,13 @@ export function SearchPicker({
             aria-label={t("search.placeholder")}
           />
           <CommandList>
-            <CommandEmpty>{loading ? <Spinner className="mx-auto" /> : emptyText}</CommandEmpty>
+            {error && !loading ? (
+              <div className="p-2">
+                <ErrorAlert error={error} onRetry={onRetry} />
+              </div>
+            ) : (
+              <CommandEmpty>{loading ? <Spinner className="mx-auto" /> : emptyText}</CommandEmpty>
+            )}
             {options.length > 0 ? (
               <CommandGroup>
                 {options.map((o) => (

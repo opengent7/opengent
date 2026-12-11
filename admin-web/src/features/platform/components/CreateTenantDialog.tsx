@@ -1,11 +1,12 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
@@ -23,6 +24,7 @@ import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { platformKeys, plansQuery, systemSettingsQuery } from "~/features/platform/api";
 import { suggestSlug } from "~/features/projects/slug";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
 import { TIME_ZONES } from "~/lib/timezones";
@@ -48,7 +50,6 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
   const [email, setEmail] = useState("");
   const [adminName, setAdminName] = useState("");
   const [result, setResult] = useState<Result | null>(null);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const emailValid = z.email().max(254).safeParse(email.trim()).success;
   const valid =
@@ -69,7 +70,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
           admin: { email: email.trim(), name: adminName.trim() || undefined },
         },
       }),
-    invalidate: [platformKeys.tenants()],
+    invalidate: [platformKeys.tenants(), platformKeys.overviewAll()],
     success: t("platform:tenants.created"),
     onSuccess: (r) => {
       if (r.admin.initial_password) setResult(r);
@@ -77,9 +78,20 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
     },
   });
   const defaultPlan = plans.data?.items.find((p) => p.is_default);
+  const dirty =
+    result === null &&
+    (name !== "" || slug !== "" || email !== "" || adminName !== "" || plan !== undefined);
+  const guard = useDirtyGuard({ dirty, blocked: create.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+    <Dialog
+      open
+      disablePointerDismissal={result !== null}
+      onOpenChange={(open, details) => {
+        if (!open && result !== null && details?.reason === "outside-press") return;
+        guard.onOpenChange(open);
+      }}
+    >
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("platform:tenants.create")}</DialogTitle>
         </DialogHeader>
@@ -98,21 +110,12 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                 aria-label={t("platform:tenants.passwordTitle")}
                 className="font-mono"
               />
-              <Button
+              <CopyButton
+                value={result.admin.initial_password ?? ""}
+                showLabel
                 variant="outline"
-                onClick={() =>
-                  void navigator.clipboard
-                    .writeText(result.admin.initial_password ?? "")
-                    .then(() => setCopied(true))
-                }
-              >
-                {copied ? (
-                  <CheckIcon data-icon="inline-start" />
-                ) : (
-                  <CopyIcon data-icon="inline-start" />
-                )}
-                {copied ? t("common:actions.copied") : t("common:actions.copy")}
-              </Button>
+                size="sm"
+              />
             </div>
             <DialogFooter>
               <Button onClick={onClose}>{t("common:actions.done")}</Button>
@@ -211,7 +214,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
               <FieldDescription>{t("platform:tenants.adminHelp")}</FieldDescription>
             </FieldGroup>
             <DialogFooter>
-              <Button variant="outline" onClick={onClose}>
+              <Button variant="outline" disabled={create.isPending} onClick={guard.requestClose}>
                 {t("common:actions.cancel")}
               </Button>
               <Button
@@ -228,6 +231,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
           </>
         )}
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

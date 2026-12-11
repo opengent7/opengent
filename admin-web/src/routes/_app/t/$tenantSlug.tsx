@@ -1,8 +1,18 @@
-import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute, Link, Outlet, redirect } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 
 import { setCurrentTenant } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { buttonVariants } from "~/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
 import { hasAdminAccess, tenantAccess } from "~/features/access/permissions";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
@@ -43,8 +53,31 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
   },
   pendingMs: 150,
   pendingComponent: TenantRoutePending,
+  notFoundComponent: TenantNotFound,
   component: TenantLayout,
 });
+
+function TenantNotFound() {
+  const { t } = useTranslation("common");
+  const { tenantSlug } = Route.useParams();
+  return (
+    <Empty className="min-h-80 border">
+      <EmptyHeader>
+        <EmptyTitle>404</EmptyTitle>
+        <EmptyDescription>{t("errors.notFound")}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Link
+          to="/t/$tenantSlug"
+          params={{ tenantSlug }}
+          className={buttonVariants({ variant: "outline" })}
+        >
+          {t("actions.backHome")}
+        </Link>
+      </EmptyContent>
+    </Empty>
+  );
+}
 
 function TenantRoutePending() {
   return (
@@ -60,15 +93,17 @@ function TenantRoutePending() {
 
 function TenantLayout() {
   const { tenant, me } = Route.useRouteContext();
+  const liveTenant = useQuery({ ...tenantQuery(tenant.slug), initialData: tenant });
+  const activeTenant = liveTenant.data ?? tenant;
   const setBrandColor = useThemeStore((s) => s.setBrandColor);
-  const brandColor = tenant.branding.primary_color;
+  const brandColor = activeTenant.branding.primary_color;
 
   useEffect(() => {
     setBrandColor(brandColor);
     return () => setBrandColor(undefined);
   }, [brandColor, setBrandColor]);
 
-  const defaultLocale = tenant.default_locale;
+  const defaultLocale = activeTenant.default_locale;
   const userLocale = me.user.locale;
   useEffect(() => {
     let stored: string | null = null;

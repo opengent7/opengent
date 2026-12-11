@@ -21,6 +21,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
+import { toast } from "~/components/ui/toast";
 import { tenantKeys, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -80,7 +81,8 @@ function sameForm(a: NormalizedPiiForm, b: NormalizedPiiForm): boolean {
 
 export function PIIMaskingSection({ tenant }: { tenant: string }) {
   const detail = useQuery(tenantQuery(tenant));
-  if (detail.isError) return <ErrorAlert error={detail.error} />;
+  if (detail.isError)
+    return <ErrorAlert error={detail.error} onRetry={() => void detail.refetch()} />;
   if (!detail.data) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -88,16 +90,7 @@ export function PIIMaskingSection({ tenant }: { tenant: string }) {
       </div>
     );
   }
-  return (
-    <PIIMaskingEditor
-      key={JSON.stringify({
-        on: detail.data.security_policy.model_gateway_pii_masking ?? false,
-        cfg: detail.data.security_policy.model_gateway_pii_config ?? {},
-      })}
-      tenant={tenant}
-      policy={detail.data.security_policy}
-    />
-  );
+  return <PIIMaskingEditor tenant={tenant} policy={detail.data.security_policy} />;
 }
 
 function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }) {
@@ -105,13 +98,21 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
   const id = useId();
   const initialEnabled = policy.model_gateway_pii_masking ?? false;
   const initialForm = fromPolicyConfig(policy.model_gateway_pii_config);
+  const policySig = JSON.stringify({ on: initialEnabled, cfg: initialForm });
 
+  const [prevSig, setPrevSig] = useState(policySig);
   const [enabled, setEnabled] = useState(initialEnabled);
   const [cfg, setCfg] = useState<NormalizedPiiForm>(initialForm);
   const [customDraft, setCustomDraft] = useState("");
   const [allowDraft, setAllowDraft] = useState("");
   const [sampleText, setSampleText] = useState("");
   const [testResult, setTestResult] = useState<PiiTestResult | null>(null);
+
+  if (policySig !== prevSig) {
+    setPrevSig(policySig);
+    setEnabled(initialEnabled);
+    setCfg(initialForm);
+  }
 
   const dirty = enabled !== initialEnabled || !sameForm(cfg, initialForm);
 
@@ -143,10 +144,18 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
   const addTerm = (kind: "custom_terms" | "allowlist_terms", raw: string, reset: () => void) => {
     const trimmed = raw.trim();
     if (!trimmed) return;
-    setCfg((prev) => {
-      if (prev[kind].includes(trimmed) || prev[kind].length >= 100) return prev;
-      return { ...prev, [kind]: [...prev[kind], trimmed] };
-    });
+    if (cfg[kind].includes(trimmed)) {
+      toast.add({
+        type: "warning",
+        title: t("modelGateway:piiPage.duplicateTerm", { term: trimmed }),
+      });
+      return;
+    }
+    if (cfg[kind].length >= 100) {
+      toast.add({ type: "warning", title: t("modelGateway:piiPage.limitReached") });
+      return;
+    }
+    setCfg((prev) => ({ ...prev, [kind]: [...prev[kind], trimmed] }));
     reset();
   };
 
@@ -300,6 +309,7 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
               </div>
             )}
           </Field>
+          {save.error ? <ErrorAlert error={save.error} /> : null}
         </CardContent>
         <CardFooter className="justify-end border-t pt-4">
           <Button type="button" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>

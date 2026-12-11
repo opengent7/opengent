@@ -23,7 +23,7 @@ test.describe("relay switches", () => {
         updated_at: "2026-10-24T08:00:00Z",
       },
     ];
-    await page.goto("./platform/settings");
+    await page.goto("./platform/settings?tab=sandbox");
     await expect(page.getByText("公网中继", { exact: true })).toBeVisible();
     await page.getByRole("combobox", { name: "谁可以选择平台入口" }).click();
     await page.getByRole("option", { name: "只有超级管理员" }).click();

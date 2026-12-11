@@ -18,6 +18,9 @@ vi.mock("@tanstack/react-router", async () => {
   const actual = await vi.importActual("@tanstack/react-router");
   return {
     ...actual,
+    Link: ({ children, ...rest }: { children?: React.ReactNode }) => (
+      <a {...(rest as React.AnchorHTMLAttributes<HTMLAnchorElement>)}>{children}</a>
+    ),
     useNavigate: () => (opts: { search: EgressSearch }) => mockNavigateImpl?.(opts),
   };
 });

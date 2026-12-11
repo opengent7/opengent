@@ -363,7 +363,11 @@ export function PolicyDialog({
       if (effort !== "") actions.set_reasoning_effort = effort;
       if (preferProviderIds.length > 0) actions.prefer_provider_ids = preferProviderIds;
       if (requirePii) actions.require_pii_redaction = true;
-      if (sysPromptMode !== "" && sysPromptContent.trim() !== "") {
+      if (sysPromptMode !== "") {
+        if (sysPromptContent.trim() === "") {
+          setClientErr(t("modelGateway:policies.dialog.validationSystemPromptContent"));
+          return;
+        }
         actions.inject_system_prompt = {
           mode: sysPromptMode,
           content: sysPromptContent.trim(),
@@ -925,6 +929,13 @@ export function PolicyDialog({
               </div>
             )}
           </div>
+
+          {clientErr ? (
+            <Alert variant="destructive">
+              <AlertDescription>{clientErr}</AlertDescription>
+            </Alert>
+          ) : null}
+          {!clientErr && mutation.isError ? <ErrorAlert error={mutation.error} /> : null}
 
           <DialogFooter>
             <Button

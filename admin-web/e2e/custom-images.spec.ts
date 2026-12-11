@@ -10,7 +10,7 @@ test.describe("custom images", () => {
     await mockApi(page, { persona: "tenantAdmin" });
     const images = await mockCustomImages(page);
     await page.goto("./t/acme");
-    await page.getByRole("link", { name: "自定义镜像" }).click();
+    await page.getByRole("link", { name: "镜像与模板" }).click();
     await expect(page).toHaveURL(/\/t\/acme\/config\/custom-images$/);
     await expect(page.getByText("还没有自定义镜像", { exact: true })).toBeVisible();
 
@@ -131,9 +131,10 @@ test.describe("custom images", () => {
 
     await page.goto("./t/acme/projects/prj_web?tab=images");
     await expect(page.getByText("新实例默认使用：平台标准镜像")).toBeVisible();
-    await page.getByRole("combobox", { name: "项目默认镜像" }).click();
+    const imageCard = page.locator("[data-slot=card]").filter({ hasText: "项目默认镜像" });
+    await imageCard.getByRole("combobox", { name: "项目默认镜像" }).click();
     await page.getByRole("option", { name: `${image.name} (${image.key})` }).click();
-    await page.getByRole("button", { name: "保存" }).click();
+    await imageCard.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("镜像设置已保存")).toBeVisible();
     expect(images.writes.find((w) => w.key === "PATCH /projects/prj_web")?.body).toEqual({
       default_custom_image_id: image.id,
@@ -250,12 +251,15 @@ test.describe("custom images", () => {
       default_custom_image_id: image.id,
     });
 
-    await page.goto("./t/acme/projects/prj_web?tab=images");
+    await page.goto("./t/acme/projects/prj_web?tab=environment");
     await expect(page.getByText(`新实例默认使用：${image.name}`)).toBeVisible();
     await expect(page.getByText("项目没有设置默认镜像，沿用租户默认镜像。")).toBeVisible();
 
-    await page.getByRole("switch", { name: "允许成员选择平台标准镜像" }).click();
-    await page.getByRole("button", { name: "保存" }).click();
+    const imageCard = page
+      .locator("[data-slot=card]")
+      .filter({ hasText: "允许成员选择平台标准镜像" });
+    await imageCard.getByRole("switch", { name: "允许成员选择平台标准镜像" }).click();
+    await imageCard.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("镜像设置已保存")).toBeVisible();
     expect(images.writes.findLast((w) => w.key === "PATCH /projects/prj_web")?.body).toEqual({
       standard_image_choice: true,
@@ -285,6 +289,7 @@ test.describe("custom images", () => {
     await page.getByLabel("回退等待上限（小时）").fill("72");
     await page.getByRole("button", { name: "只读" }).click();
     await page.getByRole("switch", { name: "逐次审计仓库令牌的签发" }).click();
+    await page.getByTestId("image-build-advanced-ops").getByRole("button").first().click();
     await page.getByLabel("SSH：rootfs 不再被引用后保留（小时）").fill("0");
     await expect(page.getByText("必须是 1–8760 之间的整数")).toBeVisible();
     await expect(page.getByRole("button", { name: "保存" })).toBeDisabled();
@@ -402,7 +407,11 @@ test.describe("custom images", () => {
     await page.goto(`./t/acme/config/custom-images/${image.id}?tab=builds`);
     await expect(page.getByRole("row", { name: /cib_seed/ })).toBeVisible();
     await expect(page.getByRole("button", { name: "构建", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("tab", { name: "设置" })).toHaveCount(0);
+    await page.getByRole("tab", { name: "设置" }).click();
+    const saveButtons = page.getByRole("button", { name: "保存" });
+    await expect(saveButtons).toHaveCount(2);
+    await expect(saveButtons.first()).toBeDisabled();
+    await expect(saveButtons.nth(1)).toBeDisabled();
 
     await page.goto("./t/acme/settings?tab=images");
     const policy = page.getByRole("region", { name: "自定义镜像策略" });

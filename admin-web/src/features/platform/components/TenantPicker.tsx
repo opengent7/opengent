@@ -73,6 +73,8 @@ export function TenantPicker({
         onChange(o.value);
       }}
       loading={results.isFetching}
+      error={results.error}
+      onRetry={() => void results.refetch()}
       truncated={Boolean(results.data?.next_page_token)}
       emptyText={t("search.noTenants")}
       disabled={disabled}

@@ -9,6 +9,7 @@ import {
   PlusIcon,
   SearchIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,11 +28,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { toast } from "~/components/ui/toast";
 import {
+  allGatewayProvidersQuery,
   type GatewayProvider,
   gatewayProvidersPageQuery,
   modelGatewayKeys,
@@ -52,10 +59,15 @@ import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 
 type ProvidersPageProps = {
   tenant: string;
   cursor?: string;
+  q?: string;
+  onQueryChange?: (q: string | undefined) => void;
+  magpiePluginsOpen?: boolean;
+  onMagpiePluginsOpenChange?: (open: boolean) => void;
   pluginsOpen?: boolean;
   onPluginsOpenChange?: (open: boolean) => void;
   settingsOpen?: boolean;
@@ -65,6 +77,10 @@ type ProvidersPageProps = {
 export function ProvidersPage({
   tenant,
   cursor,
+  q,
+  onQueryChange,
+  magpiePluginsOpen,
+  onMagpiePluginsOpenChange,
   pluginsOpen,
   onPluginsOpenChange,
   settingsOpen,
@@ -84,6 +100,8 @@ export function ProvidersPage({
           <div className="flex flex-wrap items-center gap-2">
             <MagpieProviderPluginsDrawerButton
               tenant={tenant}
+              open={magpiePluginsOpen}
+              onOpenChange={onMagpiePluginsOpenChange}
               onOpenSettings={() => onSettingsOpenChange?.(true)}
             />
             <PluginsDrawerButton
@@ -106,6 +124,8 @@ export function ProvidersPage({
         <ProvidersTable
           tenant={tenant}
           cursor={cursor}
+          q={q}
+          onQueryChange={onQueryChange}
           externalRequest={externalRequest}
           onClearExternalRequest={() => setExternalRequest(null)}
         />
@@ -117,6 +137,8 @@ export function ProvidersPage({
 function ProvidersTable({
   tenant,
   cursor,
+  q,
+  onQueryChange,
   externalRequest,
   onClearExternalRequest,
 }: ProvidersPageProps & {
@@ -139,27 +161,33 @@ function ProvidersTable({
   const [editing, setEditing] = useState<GatewayProvider | "new" | null>(null);
   const [duplicateTemplate, setDuplicateTemplate] = useState<ProviderEditorDuplicate | null>(null);
   const [deleting, setDeleting] = useState<GatewayProvider | null>(null);
-  const [searchText, setSearchText] = useState("");
+  const [localQ, setLocalQ] = useState<string | undefined>(undefined);
+  const committedQ = onQueryChange ? q : localQ;
+  const searchFilter = useSyncedDebouncedFilter(committedQ, (next) => {
+    if (onQueryChange) onQueryChange(next);
+    else setLocalQ(next);
+  });
+  const needle = searchFilter.text.trim().toLowerCase();
+  const allProvidersQuery = useQuery({
+    ...allGatewayProvidersQuery(tenant),
+    enabled: Boolean(needle),
+  });
   const toggleProvider = useApiMutation({
     mutationFn: ({ provider, active }: { provider: GatewayProvider; active: boolean }) =>
       api.modelGateway.updateProvider({
         path: { provider: provider.id },
         body: { status: active ? "active" : "disabled" },
       }),
-    invalidate: [
-      modelGatewayKeys.providers(tenant),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.globalHealth(tenant),
-    ],
+    invalidate: [modelGatewayKeys.providers(tenant), modelGatewayKeys.all(tenant)],
     success: t("modelGateway:providers.updated"),
     error: (err) => gatewayErrorMessage(err, "providerSave"),
   });
   const activeEditing = externalRequest ? "new" : editing;
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
-  const needle = searchText.trim().toLowerCase();
-  const filteredItems = query.data?.items
+  const sourceItems = needle ? (allProvidersQuery.data ?? query.data?.items) : query.data?.items;
+  const filteredItems = sourceItems
     ? needle
-      ? query.data.items.filter((p) => {
+      ? sourceItems.filter((p) => {
           const hay = [
             p.name,
             p.plugin_key,
@@ -175,7 +203,7 @@ function ProvidersTable({
             .toLowerCase();
           return hay.includes(needle);
         })
-      : query.data.items
+      : sourceItems
     : undefined;
   const columns: ColumnDef<GatewayProvider>[] = [
     {
@@ -283,23 +311,38 @@ function ProvidersTable({
       <DataTable
         columns={columns}
         data={filteredItems}
-        isPending={query.isPending}
-        error={query.error}
-        onRetry={() => void query.refetch()}
+        isPending={needle ? allProvidersQuery.isPending : query.isPending}
+        isRefreshing={
+          needle
+            ? allProvidersQuery.isFetching && !allProvidersQuery.isPending
+            : query.isFetching && query.isPlaceholderData
+        }
+        error={needle ? (allProvidersQuery.error ?? query.error) : query.error}
+        onRetry={() => void (needle ? allProvidersQuery.refetch() : query.refetch())}
         getRowId={(p) => p.id}
-        pagination={pagination}
+        pagination={needle ? undefined : pagination}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <InputGroup className="w-60">
               <InputGroupInput
                 aria-label={t("modelGateway:providers.searchPlaceholder")}
                 placeholder={t("modelGateway:providers.searchPlaceholder")}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
+                value={searchFilter.text}
+                onChange={(e) => searchFilter.onChange(e.target.value)}
               />
               <InputGroupAddon>
                 <SearchIcon />
               </InputGroupAddon>
+              {searchFilter.text ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label={t("common:actions.clear")}
+                    onClick={searchFilter.clear}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
             </InputGroup>
             <Button
               size="sm"
@@ -314,11 +357,24 @@ function ProvidersTable({
             </Button>
           </div>
         }
-        empty={{
-          icon: CableIcon,
-          title: t("modelGateway:providers.empty"),
-          description: t("modelGateway:providers.emptyDescription"),
-        }}
+        empty={
+          needle
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={searchFilter.clear}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: CableIcon,
+                title: t("modelGateway:providers.empty"),
+                description: t("modelGateway:providers.emptyDescription"),
+              }
+        }
       />
       {activeEditing ? (
         <ProviderEditorSheet
@@ -422,7 +478,6 @@ type ProviderRowActionsProps = {
 
 function ProviderRowActions({ tenant, provider, onEdit, onDelete }: ProviderRowActionsProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
-  const navigate = useNavigate();
   const test = useApiMutation({
     mutationFn: () => api.modelGateway.testProvider({ path: { provider: provider.id } }),
     error: (err) => gatewayErrorMessage(err, "providerTest"),
@@ -464,11 +519,11 @@ function ProviderRowActions({ tenant, provider, onEdit, onDelete }: ProviderRowA
               {t("modelGateway:connectionTest.button")}
             </DropdownMenuItem>
             <DropdownMenuItem
-              onClick={() =>
-                void navigate({
-                  to: "/t/$tenantSlug/config/model-gateway/$providerId",
-                  params: { tenantSlug: tenant, providerId: provider.id },
-                })
+              render={
+                <Link
+                  to="/t/$tenantSlug/config/model-gateway/$providerId"
+                  params={{ tenantSlug: tenant, providerId: provider.id }}
+                />
               }
             >
               <ExternalLinkIcon />

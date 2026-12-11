@@ -26,7 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -43,6 +43,7 @@ import { toast } from "~/components/ui/toast";
 import { otlpExportersQuery, settingsKeys } from "~/features/settings/api";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type OtlpExporter = components["schemas"]["TenantOtlpExporter"];
 
@@ -80,7 +81,7 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
   const query = useQuery(otlpExportersQuery(tenant));
   const [editing, setEditing] = useState<OtlpExporter | "new" | null>(null);
   const [deleting, setDeleting] = useState<OtlpExporter | null>(null);
-  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
 
   const remove = useApiMutation({
     mutationFn: (exp: OtlpExporter) =>
@@ -92,7 +93,12 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
 
   const probe = useMutation({
     mutationFn: (exp: OtlpExporter) => api.tenants.testOtlpExporter({ path: { exporter: exp.id } }),
-    onMutate: (exp) => setTestingId(exp.id),
+    onMutate: (exp) =>
+      setTestingIds((prev) => {
+        const next = new Set(prev);
+        next.add(exp.id);
+        return next;
+      }),
     onSuccess: (res, exp) => {
       if (res.ok) {
         toast.add({
@@ -112,7 +118,12 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
       }
     },
     onError: (err) => toast.add({ type: "error", title: errorMessage(err) }),
-    onSettled: () => setTestingId(null),
+    onSettled: (_data, _err, exp) =>
+      setTestingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(exp.id);
+        return next;
+      }),
   });
 
   const items = query.data?.items ?? [];
@@ -134,11 +145,12 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
           </CardAction>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          {query.error ? <ErrorAlert error={query.error} /> : null}
           {query.isPending ? (
             <div className="flex justify-center py-6">
               <Spinner />
             </div>
+          ) : query.isError ? (
+            <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
           ) : items.length === 0 ? (
             <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
               <p className="font-medium text-foreground">{t("settings:otlp.empty")}</p>
@@ -207,10 +219,14 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
                             size="icon-sm"
                             variant="ghost"
                             aria-label={t("settings:otlp.test")}
-                            disabled={testingId === exp.id}
+                            disabled={testingIds.has(exp.id)}
                             onClick={() => probe.mutate(exp)}
                           >
-                            {testingId === exp.id ? <Spinner /> : <SendIcon className="size-3.5" />}
+                            {testingIds.has(exp.id) ? (
+                              <Spinner />
+                            ) : (
+                              <SendIcon className="size-3.5" />
+                            )}
                           </Button>
                           <Button
                             size="icon-sm"
@@ -292,8 +308,10 @@ function OtlpExporterDialog({
     ? { headers: {}, invalidLines: [] as number[] }
     : parseHeadersInput(headersText);
   const hasInvalidHeaderLines = parsedHeaders.invalidLines.length > 0;
+  const endpointTrimmed = endpoint.trim();
+  const endpointInvalid = endpointTrimmed !== "" && !/^https:\/\/\S+$/.test(endpointTrimmed);
   const valid =
-    name.trim().length > 0 && /^https:\/\/\S+$/.test(endpoint.trim()) && !hasInvalidHeaderLines;
+    name.trim().length > 0 && /^https:\/\/\S+$/.test(endpointTrimmed) && !hasInvalidHeaderLines;
 
   const save = useApiMutation({
     mutationFn: () => {
@@ -329,8 +347,19 @@ function OtlpExporterDialog({
     onSuccess: onClose,
   });
 
+  const dirty =
+    name !== (initial?.name ?? "") ||
+    endpoint !== (initial?.endpoint ?? "") ||
+    headersText !== "" ||
+    clearHeaders ||
+    enabled !== (initial?.enabled ?? true) ||
+    exportTraces !== (initial?.export_traces ?? true) ||
+    exportMetrics !== (initial?.export_metrics ?? true) ||
+    includeBodies !== (initial?.include_bodies ?? false);
+  const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
+
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -344,16 +373,21 @@ function OtlpExporterDialog({
               <FieldLabel htmlFor="otlp-name">{t("settings:otlp.name")}</FieldLabel>
               <Input id="otlp-name" value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
-            <Field>
+            <Field data-invalid={endpointInvalid}>
               <FieldLabel htmlFor="otlp-endpoint">{t("settings:otlp.endpoint")}</FieldLabel>
               <Input
                 id="otlp-endpoint"
                 className="font-mono"
                 placeholder="https://otlp-gateway.example.com/otlp"
+                aria-invalid={endpointInvalid}
                 value={endpoint}
                 onChange={(e) => setEndpoint(e.target.value)}
               />
-              <FieldDescription>{t("settings:otlp.endpointHelp")}</FieldDescription>
+              {endpointInvalid ? (
+                <FieldError>{t("settings:alerts.urlInvalid")}</FieldError>
+              ) : (
+                <FieldDescription>{t("settings:otlp.endpointHelp")}</FieldDescription>
+              )}
             </Field>
             <Field>
               <FieldLabel htmlFor="otlp-headers">{t("settings:otlp.headers")}</FieldLabel>
@@ -449,7 +483,7 @@ function OtlpExporterDialog({
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="outline" disabled={save.isPending} onClick={onClose}>
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -464,6 +498,7 @@ function OtlpExporterDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

@@ -120,7 +120,7 @@ it("lists members and marks the current user", async () => {
   expect(alice.queryByText("从未登录")).not.toBeInTheDocument();
 
   const bob = within(await rowOf("bob@example.com"));
-  expect(bob.getAllByText("bob@example.com")).toHaveLength(2);
+  expect(bob.getAllByText("bob@example.com")).toHaveLength(1);
   expect(bob.queryByText("（你）")).not.toBeInTheDocument();
   expect(bob.getByText("从未登录")).toBeVisible();
   expect(within(await rowOf("carol@example.com")).getByText("已停用")).toBeVisible();

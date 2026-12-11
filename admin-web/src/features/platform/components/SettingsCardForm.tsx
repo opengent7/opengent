@@ -44,7 +44,7 @@ export function QuerySettingsCard<T>({
         </CardContent>
       ) : query.isError ? (
         <CardContent>
-          <ErrorAlert error={query.error} />
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         </CardContent>
       ) : (
         children(query.data)
@@ -59,6 +59,7 @@ type SettingsCardFormProps = {
   testId?: string;
   canSave: boolean;
   saving: boolean;
+  error?: unknown;
   onSave: () => void;
   children: ReactNode;
 };
@@ -69,13 +70,17 @@ export function SettingsCardForm({
   testId,
   canSave,
   saving,
+  error,
   onSave,
   children,
 }: SettingsCardFormProps) {
   const { t } = useTranslation("common");
   const body = (
     <>
-      <CardContent>{children}</CardContent>
+      <CardContent className="flex flex-col gap-4">
+        {error ? <ErrorAlert error={error} /> : null}
+        {children}
+      </CardContent>
       <CardFooter className="justify-end">
         <Button disabled={!canSave || saving} onClick={onSave}>
           {saving ? <Spinner data-icon="inline-start" /> : null}

@@ -37,46 +37,62 @@ const isSSHInstallTerminal = (status: string | undefined) =>
 export const sandboxDriversQuery = (tenant: string) =>
   queryOptions({
     queryKey: machineKeys.sandboxDrivers(tenant),
-    queryFn: () => api.targets.listSandboxDrivers({ headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.targets.listSandboxDrivers({ headers: tenantHeaders(tenant), signal }),
   });
 
 export const k8sRbacManifestQuery = (tenant: string) =>
   queryOptions({
     queryKey: machineKeys.k8sRbacManifest(tenant),
-    queryFn: () => api.targets.getK8sRbacManifest({ headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.targets.getK8sRbacManifest({ headers: tenantHeaders(tenant), signal }),
   });
 
 export const targetsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: machineKeys.targetList(tenant, project),
-    queryFn: () =>
-      api.targets.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.targets.list({ query: { project_id: project }, headers: tenantHeaders(tenant), signal }),
+    refetchInterval: (q) =>
+      q.state.data?.items.some((t) => t.status === "pending") ? 5000 : false,
   });
 
 export const egressTranslationQuery = (tenant: string, target: string) =>
   queryOptions({
     queryKey: machineKeys.egressTranslation(tenant, target),
-    queryFn: () =>
-      api.targets.getEgressTranslation({ path: { target }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.targets.getEgressTranslation({
+        path: { target },
+        headers: tenantHeaders(tenant),
+        signal,
+      }),
   });
 
 export const targetQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: machineKeys.target(tenant, id),
-    queryFn: () => api.targets.get({ path: { target: id }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.targets.get({ path: { target: id }, headers: tenantHeaders(tenant), signal }),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 5000 : false),
   });
 
 export const nodesQuery = (tenant: string, target: string, poll = false) =>
   queryOptions({
     queryKey: machineKeys.nodes(tenant, target),
-    queryFn: () => api.targets.listNodes({ path: { target }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.targets.listNodes({ path: { target }, headers: tenantHeaders(tenant), signal }),
     refetchInterval: poll ? 3000 : 30_000,
   });
 
 const sshInstallQuery = (tenant: string, target: string, install: string | undefined) =>
   queryOptions({
     queryKey: machineKeys.sshInstall(tenant, target, install),
-    queryFn: () => api.targets.getSSHInstall({ path: { target, install: install ?? "" } }),
+    queryFn: ({ signal }) =>
+      api.targets.getSSHInstall({
+        path: { target, install: install ?? "" },
+        headers: tenantHeaders(tenant),
+        signal,
+      }),
     enabled: Boolean(install),
     refetchInterval: (query) =>
       query.state.status === "error" || isSSHInstallTerminal(query.state.data?.status)
@@ -92,7 +108,7 @@ export function useCreateSSHInstall(tenant: string, target: string) {
 
   return useMutation({
     mutationFn: (body: SSHInstallRequest) =>
-      api.targets.createSSHInstall({ path: { target }, body }),
+      api.targets.createSSHInstall({ path: { target }, headers: tenantHeaders(tenant), body }),
     gcTime: 0,
     retry: false,
     onSuccess: (install) => {
@@ -121,15 +137,24 @@ export function useSSHInstall(tenant: string, target: string, installId: string 
   return query;
 }
 
-export function useAllNodes(tenant: string, targets: { id: string; name: string }[] | undefined) {
+export function useAllNodes(
+  tenant: string,
+  targets:
+    | { id: string; name: string; type?: string; capabilities?: { nodes?: boolean } }[]
+    | undefined,
+) {
+  // 跳过无节点概念的目标（如 Sandbox / capabilities.nodes === false），消除无效 N+1 轮询。
+  const nodeTargets = (targets ?? []).filter(
+    (t) => t.capabilities?.nodes !== false && t.type !== "sandbox",
+  );
   return useQueries({
-    queries: (targets ?? []).map((t) => nodesQuery(tenant, t.id)),
+    queries: nodeTargets.map((t) => nodesQuery(tenant, t.id)),
     combine: (results) => ({
       isPending: targets === undefined || results.some((r) => r.isPending),
       error: results.find((r) => r.error)?.error ?? null,
       refetch: () => results.forEach((r) => void r.refetch()),
       nodes: results.flatMap((r, i) =>
-        (r.data?.items ?? []).map((n) => ({ ...n, target: targets![i]! })),
+        (r.data?.items ?? []).map((n) => ({ ...n, target: nodeTargets[i]! })),
       ),
     }),
   });

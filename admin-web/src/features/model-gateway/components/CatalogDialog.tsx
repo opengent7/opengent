@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Badge } from "~/components/ui/badge";
@@ -44,6 +45,7 @@ import {
 import { UpstreamModelPicker } from "~/features/model-gateway/components/UpstreamModelPicker";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { formatNumber } from "~/lib/format";
 
 type ModelPrice = components["schemas"]["ModelPrice"];
@@ -195,17 +197,17 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
         return;
       }
       if (res.display_name && !form.getValues("display_name")) {
-        form.setValue("display_name", res.display_name.slice(0, 128));
+        form.setValue("display_name", res.display_name.slice(0, 128), { shouldDirty: true });
       }
       if (res.context_tokens) {
-        form.setValue("context_tokens", String(res.context_tokens));
+        form.setValue("context_tokens", String(res.context_tokens), { shouldDirty: true });
       }
       if (res.price) {
-        form.setValue("price_enabled", true);
-        form.setValue("input", res.price.input_per_mtok);
-        form.setValue("output", res.price.output_per_mtok);
-        form.setValue("cache_read", res.price.cache_read_per_mtok ?? "");
-        form.setValue("cache_write", res.price.cache_write_per_mtok ?? "");
+        form.setValue("price_enabled", true, { shouldDirty: true });
+        form.setValue("input", res.price.input_per_mtok, { shouldDirty: true });
+        form.setValue("output", res.price.output_per_mtok, { shouldDirty: true });
+        form.setValue("cache_read", res.price.cache_read_per_mtok ?? "", { shouldDirty: true });
+        form.setValue("cache_write", res.price.cache_write_per_mtok ?? "", { shouldDirty: true });
       }
       setLookupCaps({
         outputTokens: res.output_tokens,
@@ -273,9 +275,14 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
     error: (err) => gatewayErrorMessage(err, "modelSave"),
     onSuccess: onClose,
   });
+  const guard = useDirtyGuard({
+    dirty: form.formState.isDirty,
+    blocked: save.isPending,
+    onClose,
+  });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && !save.isPending && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -313,15 +320,25 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                 <UpstreamModelPicker
                   provider={provider}
                   onPick={(m) => {
-                    form.setValue("backend_model", m.id, { shouldValidate: true });
+                    form.setValue("backend_model", m.id, {
+                      shouldValidate: true,
+                      shouldDirty: true,
+                    });
                     if (!form.getValues("model_slug")) {
-                      form.setValue("model_slug", m.id, { shouldValidate: true });
+                      form.setValue("model_slug", m.id, {
+                        shouldValidate: true,
+                        shouldDirty: true,
+                      });
                     }
                     if (m.display_name && !form.getValues("display_name")) {
-                      form.setValue("display_name", m.display_name.slice(0, 128));
+                      form.setValue("display_name", m.display_name.slice(0, 128), {
+                        shouldDirty: true,
+                      });
                     }
                     if (m.context_tokens && !form.getValues("context_tokens")) {
-                      form.setValue("context_tokens", String(m.context_tokens));
+                      form.setValue("context_tokens", String(m.context_tokens), {
+                        shouldDirty: true,
+                      });
                     }
                   }}
                 />
@@ -530,7 +547,12 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
             </FieldGroup>
           </div>
           <DialogFooter className="mt-6">
-            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={save.isPending}
+              onClick={guard.requestClose}
+            >
               {t("common:actions.cancel")}
             </Button>
             <Button type="submit" disabled={save.isPending}>
@@ -540,6 +562,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

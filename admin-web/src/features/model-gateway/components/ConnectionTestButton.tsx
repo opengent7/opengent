@@ -9,7 +9,7 @@ import { toast } from "~/components/ui/toast";
 import type { ConnectionTestResult, GatewayProvider } from "~/features/model-gateway/api";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type ConnectionTestButtonProps = {
   provider: GatewayProvider;
@@ -23,12 +23,15 @@ export function ConnectionTestButton({
   showResult = false,
 }: ConnectionTestButtonProps) {
   const { t } = useTranslation("modelGateway");
-  const [result, setResult] = useState<ConnectionTestResult | null>(null);
+  const [result, setResult] = useState<{ providerId: string; data: ConnectionTestResult } | null>(
+    null,
+  );
+  const activeResult = result?.providerId === provider.id ? result.data : null;
   const test = useApiMutation({
     mutationFn: () => api.modelGateway.testProvider({ path: { provider: provider.id } }),
     error: (err) => gatewayErrorMessage(err, "providerTest"),
     onSuccess: (r) => {
-      setResult(r);
+      setResult({ providerId: provider.id, data: r });
       toast.add({
         type: r.ok ? "success" : "error",
         title: t(r.ok ? "connectionTest.ok" : "connectionTest.failed", { name: provider.name }),
@@ -48,7 +51,7 @@ export function ConnectionTestButton({
         )}
         {t("connectionTest.button")}
       </Button>
-      {showResult && result ? <ConnectionTestResultText result={result} /> : null}
+      {showResult && activeResult ? <ConnectionTestResultText result={activeResult} /> : null}
     </div>
   );
 }
@@ -57,6 +60,7 @@ type ConnectionTestResultTextProps = { result: ConnectionTestResult };
 
 function ConnectionTestResultText({ result }: ConnectionTestResultTextProps) {
   const { t } = useTranslation("modelGateway");
+  const { formatDateTime } = useTimeZoneFormats();
   const time = t("connectionTest.checkedAt", { time: formatDateTime(result.checked_at) });
   return (
     <span

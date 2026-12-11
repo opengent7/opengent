@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
@@ -24,6 +25,7 @@ import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { classifyTarget, looksPrivate, parsePorts } from "~/features/config/egress";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 const TENANT = "__tenant__";
@@ -80,8 +82,16 @@ export function EgressRuleDialog({
     { value: TENANT, label: t("config:egress.tenantScope") },
     ...(projects.data ?? []).map((p) => ({ value: p.id, label: p.name })),
   ];
+  const dirty =
+    scope !== (projectId ?? TENANT) ||
+    target !== (initialTarget ?? "") ||
+    portsText !== (initialPorts ?? "") ||
+    action !== "allow" ||
+    expires !== "" ||
+    description !== "";
+  const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("config:egress.addRule")}</DialogTitle>
@@ -175,7 +185,7 @@ export function EgressRuleDialog({
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -190,6 +200,7 @@ export function EgressRuleDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

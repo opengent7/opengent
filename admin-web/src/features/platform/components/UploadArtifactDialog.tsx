@@ -3,6 +3,7 @@ import { FileArchiveIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -49,7 +50,7 @@ export function UploadArtifactDialog({
     onSuccess: onClose,
   });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && !upload.isPending && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -57,6 +58,7 @@ export function UploadArtifactDialog({
           </DialogTitle>
         </DialogHeader>
         <FieldGroup>
+          {upload.error ? <ErrorAlert error={upload.error} /> : null}
           <Field>
             <FieldLabel>{t("platform:agents.artifacts.platform")}</FieldLabel>
             <OptionSelect
@@ -108,7 +110,7 @@ export function UploadArtifactDialog({
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={upload.isPending} onClick={onClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button

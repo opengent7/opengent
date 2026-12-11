@@ -4,6 +4,7 @@ import { ChevronLeftIcon, RocketIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -75,7 +76,7 @@ export function BuildDetailPage({ tenant, buildId, search, onSearchChange }: Bui
           <Skeleton className="h-40" />
         </div>
       ) : query.isError ? (
-        <ErrorAlert error={query.error} />
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <BuildView
           tenant={tenant}
@@ -144,7 +145,14 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
     },
     {
       label: t("fields.imageRef"),
-      value: b.image_ref ? <span className="font-mono text-xs break-all">{b.image_ref}</span> : "—",
+      value: b.image_ref ? (
+        <span className="inline-flex items-center gap-1">
+          <span className="font-mono text-xs break-all">{b.image_ref}</span>
+          <CopyButton value={b.image_ref} label={t("fields.imageRef")} />
+        </span>
+      ) : (
+        "—"
+      ),
     },
     {
       label: t("fields.imageTag"),
@@ -181,7 +189,10 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
             <h1 className="text-2xl font-semibold tracking-tight">{t("buildTitle")}</h1>
             <StatusBadge kind="imageBuild" status={b.status} />
           </div>
-          <p className="font-mono text-sm text-muted-foreground">{b.id}</p>
+          <div className="flex items-center gap-1.5">
+            <p className="font-mono text-sm text-muted-foreground">{b.id}</p>
+            <CopyButton value={b.id} label={t("buildTitle")} />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canPublishBuild ? (

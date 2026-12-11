@@ -148,7 +148,7 @@ it("rotates a key with the default 24 hour overlap", async () => {
   await user.click(within(row).getByRole("button", { name: "轮换 Key" }));
   expect(await screen.findByText("替换 deploy。旧 Key 将在并存时间内保持有效。")).toBeVisible();
   await user.type(screen.getByLabelText("名称"), "deploy-2");
-  await user.click(screen.getByRole("button", { name: "创建" }));
+  await user.click(screen.getByRole("button", { name: "轮换" }));
 
   await waitFor(() =>
     expect(createKey).toHaveBeenCalledExactlyOnceWith({

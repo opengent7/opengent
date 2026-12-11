@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { KeyRoundIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -39,6 +40,7 @@ function BudgetMeter({ used, limit, label }: { used: number; limit: number; labe
 }
 
 type ModelKeysTableProps = {
+  tenant?: string;
   data: ModelVirtualKey[] | undefined;
   isPending: boolean;
   error: unknown;
@@ -53,6 +55,7 @@ type ModelKeysTableProps = {
 };
 
 export function ModelKeysTable({
+  tenant,
   data,
   isPending,
   error,
@@ -233,24 +236,47 @@ export function ModelKeysTable({
     {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      cell: ({ row }) =>
-        row.original.status === "revoked" ? null : (
-          <div className="flex justify-end gap-1">
-            {onEdit ? (
-              <Button variant="ghost" size="sm" onClick={() => onEdit(row.original)}>
-                {t("common:actions.edit")}
-              </Button>
-            ) : null}
-            {onRotate && row.original.status === "active" ? (
-              <Button variant="ghost" size="sm" onClick={() => onRotate(row.original)}>
-                {t("modelKeys:rotate.action")}
-              </Button>
-            ) : null}
-            <Button variant="ghost" size="sm" onClick={() => onRevoke(row.original)}>
-              {t("modelKeys:revoke.action")}
+      cell: ({ row }) => (
+        <div className="flex justify-end gap-1">
+          {tenant ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              nativeButton={false}
+              render={
+                <Link
+                  to="/t/$tenantSlug/usage"
+                  params={{ tenantSlug: tenant }}
+                  search={{
+                    view: "llm",
+                    llm_view: "requests",
+                    llm_virtual_key: row.original.id,
+                  }}
+                />
+              }
+            >
+              {t("modelKeys:viewRequests")}
             </Button>
-          </div>
-        ),
+          ) : null}
+          {row.original.status !== "revoked" ? (
+            <>
+              {onEdit ? (
+                <Button variant="ghost" size="sm" onClick={() => onEdit(row.original)}>
+                  {t("common:actions.edit")}
+                </Button>
+              ) : null}
+              {onRotate && row.original.status === "active" ? (
+                <Button variant="ghost" size="sm" onClick={() => onRotate(row.original)}>
+                  {t("modelKeys:rotate.action")}
+                </Button>
+              ) : null}
+              <Button variant="ghost" size="sm" onClick={() => onRevoke(row.original)}>
+                {t("modelKeys:revoke.action")}
+              </Button>
+            </>
+          ) : null}
+        </div>
+      ),
     },
   ];
   return (

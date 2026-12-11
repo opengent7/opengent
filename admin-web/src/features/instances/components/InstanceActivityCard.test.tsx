@@ -104,10 +104,12 @@ it("lists operations with their initiator and loads more pages", async () => {
   expect(await screen.findByText("Alice")).toBeVisible();
   expect(screen.getByText("NO_CAPACITY: no node has room")).toBeVisible();
   expect(screen.queryByRole("button", { name: "加载更多" })).toBeNull();
-  expect(list).toHaveBeenLastCalledWith({
-    path: { instance: "ins_1" },
-    query: { page_size: 20, page_token: "next" },
-  });
+  expect(list).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      path: { instance: "ins_1" },
+      query: { page_size: 20, page_token: "next" },
+    }),
+  );
   expect(members).toHaveBeenCalledTimes(1);
   expect(members).toHaveBeenCalledWith({
     path: { tenant: "acme" },
@@ -140,10 +142,16 @@ it("shows state changes and warnings on the events tab", async () => {
   expect(await screen.findByText("acp_install_failed")).toBeVisible();
   expect(screen.getByText("integrity mismatch")).toBeVisible();
   expect(screen.getByText("NODE_TIMEOUT")).toBeVisible();
-  expect(events).toHaveBeenCalledWith({
-    path: { instance: "ins_1" },
-    query: { type: ["instance.updated", "instance.warning"], page_size: 20, page_token: undefined },
-  });
+  expect(events).toHaveBeenCalledWith(
+    expect.objectContaining({
+      path: { instance: "ins_1" },
+      query: {
+        type: ["instance.updated", "instance.warning"],
+        page_size: 20,
+        page_token: undefined,
+      },
+    }),
+  );
 });
 
 it("shows errors", async () => {

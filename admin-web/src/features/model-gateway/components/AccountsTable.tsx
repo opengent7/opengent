@@ -74,6 +74,8 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
     invalidate: [
       modelGatewayKeys.accounts(tenant, provider.id),
       modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
       modelGatewayKeys.globalHealth(tenant),
     ],
     success: t("modelGateway:accounts.updated"),
@@ -84,6 +86,8 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
     invalidate: [
       modelGatewayKeys.accounts(tenant, provider.id),
       modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
       modelGatewayKeys.globalHealth(tenant),
     ],
     success: t("modelGateway:accounts.deleted"),

@@ -6,6 +6,7 @@
     "instructions": "Instructions",
     "subagents": "Subagents"
   },
+  "searchPlaceholder": "Search by name, description, or source…",
   "fields": {
     "name": "Name",
     "description": "Description",
@@ -382,6 +383,8 @@
       "authorize": "Authorize in browser",
       "reauthorize": "Reconnect / re-authorize",
       "revoke": "Revoke token",
+      "revokeTitle": "Revoke OAuth token",
+      "revokeDescription": "After revoking, {name} can no longer access the upstream service with the stored OAuth token until re-authorized.",
       "revoked": "OAuth token revoked",
       "callbackOk": "MCP OAuth authorization completed",
       "callbackError": "MCP OAuth authorization failed or was canceled"

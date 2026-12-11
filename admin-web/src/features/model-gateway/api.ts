@@ -225,8 +225,10 @@ export const modelGatewayKeys = {
   plugins: (tenant: string) => [...modelGatewayKeys.all(tenant), "plugins"] as const,
   providerPlugins: (tenant: string) =>
     [...modelGatewayKeys.all(tenant), "provider-plugins"] as const,
+  providerPluginCatalogAll: (tenant: string) =>
+    [...modelGatewayKeys.all(tenant), "provider-plugins", "catalog"] as const,
   providerPluginCatalog: (tenant: string, q?: string) =>
-    [...modelGatewayKeys.all(tenant), "provider-plugins", "catalog", q ?? ""] as const,
+    [...modelGatewayKeys.providerPluginCatalogAll(tenant), q ?? ""] as const,
   policies: (tenant: string) => [...modelGatewayKeys.all(tenant), "policies"] as const,
 };
 

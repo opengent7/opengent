@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -117,7 +118,7 @@ export function ProjectModelDefaultsCard({
         <CardTitle>{t("projects:modelDefaults.title")}</CardTitle>
         <CardDescription>{t("projects:modelDefaults.description")}</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-col gap-4">
         <div className="grid gap-4 sm:grid-cols-3">
           {lanes.map((lane) => {
             const inheritLabel = lane.inherited
@@ -162,6 +163,7 @@ export function ProjectModelDefaultsCard({
             );
           })}
         </div>
+        {save.error ? <ErrorAlert error={save.error} /> : null}
       </CardContent>
       {canEdit ? (
         <CardFooter className="justify-end">

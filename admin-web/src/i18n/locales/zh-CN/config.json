@@ -221,6 +221,7 @@
   "secrets": {
     "tab": "租户级密钥",
     "create": "新建密钥",
+    "searchPlaceholder": "按名称、环境变量或文件名搜索…",
     "edit": "修改 {name}",
     "writeOnly": "密钥值只写不读，保存后只显示末 4 位。",
     "created": "密钥已创建",

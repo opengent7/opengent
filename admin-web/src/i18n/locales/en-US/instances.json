@@ -134,6 +134,22 @@
       "ownerRequired": "Select a project member",
       "noCandidates": "No project members are available to take ownership of this instance"
     },
+    "rename": {
+      "label": "Rename",
+      "title": "Rename instance",
+      "description": "Change the instance display name without interrupting the running workspace. Names must be unique per owner within a project.",
+      "nameLabel": "Instance name",
+      "nameInvalid": "Enter 1–100 characters.",
+      "done": "Instance renamed to {name}"
+    },
+    "revokeSessions": {
+      "label": "Revoke all sessions",
+      "title": "Revoke all sessions on {name}?",
+      "descriptionRunning": "Immediately disconnects every paired client session (including Break-glass) inside this running instance. Clients must reconnect through the platform.",
+      "descriptionStopped": "This instance is not running. A pending revocation will be recorded and applied before the next start.",
+      "revoked": "Revoked {count} active sessions on {name}",
+      "pending": "Scheduled session revocation for {name} on next start"
+    },
     "upgrade": {
       "label": "Upgrade Runtime",
       "title": "Upgrade Runtime",
@@ -163,9 +179,13 @@
     },
     "cancel": {
       "action": "Cancel waiting",
+      "confirmTitle": "Cancel waiting operation?",
+      "confirmDescription": "Request cancellation for this waiting operation so the instance returns to its previous state.",
       "requested": "Cancellation requested; the instance returns to its previous state",
       "pending": "Cancelling…"
     },
+    "backToInstance": "Back to instance",
+    "backToInstances": "Back to instances",
     "types": {
       "create": "Create",
       "start": "Start",

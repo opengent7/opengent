@@ -81,6 +81,7 @@ test.describe("platform area", () => {
 
     await page.getByRole("button", { name: "0.4.0 的操作" }).click();
     await page.getByRole("menuitem", { name: "发布" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "发布" }).click();
     await expect
       .poll(() => state.writes.some((w) => w.key === "POST /runtimes/0.4.0:publish"))
       .toBe(true);
@@ -120,6 +121,7 @@ test.describe("platform area", () => {
       .toBe(true);
     await page.getByRole("button", { name: "2.2.0 的操作" }).click();
     await page.getByRole("menuitem", { name: "发布到 Beta 通道" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "发布到 Beta 通道" }).click();
     await expect
       .poll(
         () =>
@@ -142,11 +144,11 @@ test.describe("platform area", () => {
   test("cross-tenant audit filters by tenant", async ({ page }) => {
     await mockApi(page, { persona: "superAdmin" });
     await page.goto("./platform/audit");
-    await expect(page.getByRole("button", { name: "login" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "账号密码登录" })).toBeVisible();
     await expect(page.getByRole("cell", { name: "平台" })).toBeVisible();
     await page.goto("./platform/audit?tenant=tnt_globex");
-    await expect(page.getByRole("button", { name: "suspendTenant" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "login" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "暂停租户" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "账号密码登录" })).toHaveCount(0);
   });
 
   test("desktop releases list and per-channel policy editing", async ({ page }) => {
@@ -162,7 +164,7 @@ test.describe("platform area", () => {
         created_at: "2026-10-15T08:00:00Z",
       },
     ];
-    await page.goto("./platform/settings");
+    await page.goto("./platform/settings?tab=desktop");
     await expect(
       page.getByRole("row", { name: /1.2.0.*稳定通道.*macOS.*arm64.*25%/ }),
     ).toBeVisible();

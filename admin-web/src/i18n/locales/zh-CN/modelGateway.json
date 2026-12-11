@@ -521,6 +521,7 @@
   },
   "models": {
     "create": "添加模型",
+    "searchPlaceholder": "按模型名、上游 ID 或别名搜索…",
     "edit": "编辑 {name}",
     "created": "已添加到模型目录",
     "updated": "已保存",
@@ -1539,6 +1540,7 @@
       "validationListLimit": "单个列表条件或目标连接最多选择 32 项。",
       "validationMessageChars": "最小消息字符数不能大于最大消息字符数，且须为 0–10000000 的整数。",
       "validationNoAction": "请至少选择一项拒绝或护栏/路由动作。",
+      "validationSystemPromptContent": "已选择系统提示词注入方式，请填写提示词内容。",
       "validationWindow": "UTC 时间窗的开始小时与结束小时须同时填写且不相同。"
     },
     "simulator": {
@@ -1711,6 +1713,8 @@
       "empty": "暂未配置白名单词"
     },
     "saved": "PII 脱敏配置已保存",
+    "duplicateTerm": "「{term}」已在列表中。",
+    "limitReached": "最多可配置 100 条自定义词项。",
     "tryIt": {
       "title": "在线试测（Try it）",
       "description": "使用当前表单中的规则（无需先保存）在 Gateway 内存中实时验证脱敏效果，不记录任何明文。",

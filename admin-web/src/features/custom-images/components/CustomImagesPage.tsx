@@ -14,13 +14,19 @@ import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import {
   Sheet,
   SheetContent,
@@ -147,9 +153,15 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
             {t("customImages:revisionLatest", { n: row.original.latest_revision })}
           </span>
           {row.original.pending_revisions > 0 ? (
-            <Badge variant="outline">
-              {t("customImages:pendingCount", { count: row.original.pending_revisions })}
-            </Badge>
+            <Link
+              to="/t/$tenantSlug/config/custom-images/$imageId"
+              params={{ tenantSlug: tenant, imageId: row.original.id }}
+              search={{ tab: "revisions" }}
+            >
+              <Badge variant="outline" className="hover:bg-accent">
+                {t("customImages:pendingCount", { count: row.original.pending_revisions })}
+              </Badge>
+            </Link>
           ) : null}
         </div>
       ),
@@ -213,6 +225,17 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
               <InputGroupAddon>
                 <SearchIcon />
               </InputGroupAddon>
+              {filters.q ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("common:actions.clear")}
+                    onClick={() => set({ q: undefined })}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
             </InputGroup>
             <FilterSelect
               label={t("customImages:fields.project")}
@@ -239,7 +262,17 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
               onChange={(status) => set({ status: status as CustomImageFilters["status"] })}
             />
             {filters.approval ? (
-              <Badge variant="secondary">{t("customImages:approvalTodo.filter")}</Badge>
+              <Badge variant="secondary" className="gap-1 pr-1">
+                {t("customImages:approvalTodo.filter")}
+                <button
+                  type="button"
+                  aria-label={t("common:actions.clear")}
+                  className="inline-flex size-4 items-center justify-center rounded-sm hover:bg-muted-foreground/20"
+                  onClick={() => set({ approval: undefined })}
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </Badge>
             ) : null}
             {filtered ? (
               <Button
@@ -318,6 +351,11 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
             <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
               {tenantDetail.isPending ? (
                 <Skeleton className="h-48" />
+              ) : tenantDetail.isError ? (
+                <ErrorAlert
+                  error={tenantDetail.error}
+                  onRetry={() => void tenantDetail.refetch()}
+                />
               ) : tenantDetail.data ? (
                 <TenantDefaultImageCard
                   tenant={tenantDetail.data}

@@ -228,22 +228,41 @@ function RecentCapabilities({ tenant }: FeedsProps) {
         </MoreLink>
       }
     >
-      {items.map((c) => (
-        <li key={c.id} className="flex items-center gap-3 px-5 py-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-            <c.icon className="size-4" />
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm font-medium">{c.name}</span>
-            <span className="truncate text-xs text-muted-foreground">
-              {c.description || t(`dashboard:feeds.kind.${c.kind}`)}
-            </span>
-          </div>
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-            {formatRelative(c.updated_at)}
-          </span>
-        </li>
-      ))}
+      {items.map((c) => {
+        const capTab =
+          c.kind === "skill"
+            ? "skills"
+            : c.kind === "mcp"
+              ? "mcp"
+              : c.kind === "plugin"
+                ? "plugins"
+                : c.kind === "instruction"
+                  ? "instructions"
+                  : "subagents";
+        return (
+          <li key={c.id}>
+            <Link
+              to="/t/$tenantSlug/capabilities"
+              params={{ tenantSlug: tenant }}
+              search={{ tab: capTab }}
+              className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-muted/40"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                <c.icon className="size-4" />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-sm font-medium">{c.name}</span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {c.description || t(`dashboard:feeds.kind.${c.kind}`)}
+                </span>
+              </div>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {formatRelative(c.updated_at)}
+              </span>
+            </Link>
+          </li>
+        );
+      })}
     </FeedCard>
   );
 }
@@ -274,28 +293,38 @@ function RecentActivity({ tenant }: FeedsProps) {
         const actor = log.actor_type === "system" ? t("audit:system") : members.name(log.actor_id);
         const ok = log.result === "success";
         return (
-          <li key={log.id} className="flex items-start gap-3 px-5 py-3">
-            {ok ? (
-              <CircleCheckIcon
-                aria-hidden="true"
-                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-              />
-            ) : (
-              <CircleXIcon
-                aria-hidden="true"
-                className="mt-0.5 size-4 shrink-0 text-error-foreground"
-              />
-            )}
-            <span className="sr-only">{t(`audit:results.${log.result}`)}</span>
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm font-medium">{actionLabel(log.action)}</span>
-              <span className="truncate text-xs text-muted-foreground">
-                {resourceTypeLabel(log.resource_type)} · {actor}
+          <li key={log.id}>
+            <Link
+              to="/t/$tenantSlug/audit"
+              params={{ tenantSlug: tenant }}
+              search={{
+                action: log.action,
+                resource_type: log.resource_type || undefined,
+              }}
+              className="flex items-start gap-3 px-5 py-3 transition-colors hover:bg-muted/40"
+            >
+              {ok ? (
+                <CircleCheckIcon
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                />
+              ) : (
+                <CircleXIcon
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0 text-error-foreground"
+                />
+              )}
+              <span className="sr-only">{t(`audit:results.${log.result}`)}</span>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-sm font-medium">{actionLabel(log.action)}</span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {resourceTypeLabel(log.resource_type)} · {actor}
+                </span>
+              </div>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {formatRelative(log.created_at)}
               </span>
-            </div>
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {formatRelative(log.created_at)}
-            </span>
+            </Link>
           </li>
         );
       })}

@@ -48,6 +48,7 @@ import { targetsQuery } from "~/features/machines/api";
 import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Policy = components["schemas"]["LifecyclePolicy"];
@@ -116,7 +117,7 @@ function TenantPolicyCard({ tenant }: TenantScopedProps) {
         {query.isPending ? (
           <Skeleton className="h-40" />
         ) : query.isError ? (
-          <ErrorAlert error={query.error} />
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <LifecycleForm
             key={saved?.updated_at ?? "none"}
@@ -281,8 +282,13 @@ function OverrideDialog({ tenant, initial, tenantSettings, names, onClose }: Ove
   const options =
     level === "project" ? names.projects : level === "target" ? names.targets : names.classes;
   const empty = Object.keys(draft.settings).length === 0;
+  const dirty =
+    level !== ((initial?.level as Level) ?? "project") ||
+    scope !== initial?.scope_id ||
+    JSON.stringify(draft.settings) !== JSON.stringify(initial?.settings ?? {});
+  const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
@@ -291,6 +297,7 @@ function OverrideDialog({ tenant, initial, tenantSettings, names, onClose }: Ove
         </DialogHeader>
         <div className="max-h-[60vh] overflow-y-auto">
           <FieldGroup>
+            {save.error ? <ErrorAlert error={save.error} /> : null}
             <div className="grid grid-cols-2 gap-3">
               <Field>
                 <FieldLabel>{t("config:lifecycle.level")}</FieldLabel>
@@ -329,7 +336,7 @@ function OverrideDialog({ tenant, initial, tenantSettings, names, onClose }: Ove
           </FieldGroup>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -341,6 +348,7 @@ function OverrideDialog({ tenant, initial, tenantSettings, names, onClose }: Ove
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }
@@ -401,7 +409,7 @@ function EffectiveCard({ tenant }: TenantScopedProps) {
         ) : query.isPending ? (
           <Skeleton className="h-40" />
         ) : query.isError ? (
-          <ErrorAlert error={query.error} />
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <div className="overflow-hidden">
             <Table aria-label={t("config:lifecycle.effectiveTitle")}>

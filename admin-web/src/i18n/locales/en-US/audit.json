@@ -19,6 +19,13 @@
   "allResults": "All results",
   "system": "System",
   "clear": "Clear filters",
+  "export": {
+    "button": "Export",
+    "csv": "Export CSV",
+    "json": "Export JSON",
+    "done": "Exported {count} audit records",
+    "truncated": "Exported the first {count} audit records (export limit reached; narrow filters for full range)"
+  },
   "actionPlaceholder": "Filter action…",
   "actionEmpty": "No matching actions",
   "resourcePlaceholder": "Resource type",

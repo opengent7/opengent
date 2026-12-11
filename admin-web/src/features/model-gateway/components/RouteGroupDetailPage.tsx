@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronLeftIcon, PencilIcon, RouteIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { PencilIcon, RouteIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -51,17 +53,9 @@ export function RouteGroupDetailPage(props: RouteGroupDetailPageProps) {
   const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
-      <Button
-        variant="link"
-        className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-        nativeButton={false}
-        render={
-          <Link to="/t/$tenantSlug/config/route-groups" params={{ tenantSlug: props.tenant }} />
-        }
-      >
-        <ChevronLeftIcon data-icon="inline-start" />
+      <BackLink to="/t/$tenantSlug/config/route-groups" params={{ tenantSlug: props.tenant }}>
         {t("items.routeGroups")}
-      </Button>
+      </BackLink>
       <ModelGatewayGate>
         <RouteGroupDetail {...props} />
       </ModelGatewayGate>
@@ -79,8 +73,16 @@ function RouteGroupDetail({ tenant, routeGroupId, tab, onTabChange }: RouteGroup
       </div>
     );
   }
-  if (query.isError) return <ErrorAlert error={query.error} />;
-  return <RouteGroupView tenant={tenant} group={query.data} tab={tab} onTabChange={onTabChange} />;
+  if (query.isError) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
+  return (
+    <RouteGroupView
+      key={query.data.id}
+      tenant={tenant}
+      group={query.data}
+      tab={tab}
+      onTabChange={onTabChange}
+    />
+  );
 }
 
 type GroupProps = { tenant: string; group: RouteGroup };
@@ -146,6 +148,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
     modelGatewayKeys.routeGroup(tenant, g.id),
     modelGatewayKeys.routeGroups(tenant),
     modelGatewayKeys.routeGroupHealth(tenant, g.id),
+    modelGatewayKeys.globalHealth(tenant),
   ];
 
   const publish = useApiMutation({
@@ -199,8 +202,11 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
             <Badge variant="outline">{t("modelGateway:routeGroups.unpublishedChanges")}</Badge>
           ) : null}
         </div>
-        <p className="text-sm text-muted-foreground">
-          <span className="font-mono text-foreground">{g.model_slug}</span>
+        <p className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+          <span className="inline-flex items-center gap-1 font-mono text-foreground">
+            {g.model_slug}
+            <CopyButton value={g.model_slug} label={g.model_slug} />
+          </span>
           {" · "}
           {t(`modelGateway:strategies.${g.strategy}`)}
           {" · "}
@@ -253,7 +259,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
         title={t("modelGateway:publish.title", { name: g.name })}
         description={t("modelGateway:publish.description", {
           version: g.draft_version,
-          count: g.members.length,
+          count: g.members.filter((m) => m.enabled !== false).length,
         })}
         error={
           publishError ? (

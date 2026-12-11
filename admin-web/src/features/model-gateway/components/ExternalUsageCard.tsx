@@ -36,7 +36,8 @@ import {
   providerCapabilitiesQuery,
   type UsageRequest,
 } from "~/features/model-gateway/api";
-import { formatDateTime, formatNumber } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatNumber } from "~/lib/format";
 
 const MANAGEMENT_CAPABILITIES = [
   "quota.read",
@@ -218,6 +219,7 @@ function Meta({
   report: { observed_at: string; backend_version?: string; warnings?: string[] };
 }) {
   const { t } = useTranslation("modelGateway");
+  const { formatDateTime } = useTimeZoneFormats();
   return (
     <p className="text-xs text-muted-foreground">
       {t("external.observedAt", { time: formatDateTime(report.observed_at) })}
@@ -249,6 +251,7 @@ function Rows({ rows }: { rows: [string, ReactNode][] }) {
 
 function QuotaView({ result }: { result: ExternalQuota }) {
   const { t } = useTranslation("modelGateway");
+  const { formatDateTime } = useTimeZoneFormats();
   const q = result.quota;
   if (!q) return null;
   if (q.scope === "accounts") {
@@ -446,6 +449,7 @@ type RequestsViewProps = {
 
 function RequestsView({ requests, truncated, unit, requestId, onFilter }: RequestsViewProps) {
   const { t } = useTranslation("modelGateway");
+  const { formatDateTime } = useTimeZoneFormats();
   const [draft, setDraft] = useState(requestId);
   return (
     <div className="flex flex-col gap-2" data-testid="external-requests">

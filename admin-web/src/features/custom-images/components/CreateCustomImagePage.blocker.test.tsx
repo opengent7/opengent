@@ -68,7 +68,7 @@ describe("CreateCustomImagePage unsaved draft guard", () => {
   it("leaves without prompting when nothing was changed", async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(await screen.findByRole("button", { name: "取消" }));
+    await user.click(await screen.findByRole("link", { name: "取消" }));
     expect(await screen.findByText("image-list")).toBeInTheDocument();
     expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
   });
@@ -77,15 +77,15 @@ describe("CreateCustomImagePage unsaved draft guard", () => {
     const user = userEvent.setup();
     const router = renderPage();
     await user.type(await screen.findByLabelText("名称"), "Java 21");
-    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("link", { name: "取消" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
 
-    await user.click(screen.getAllByRole("button", { name: "取消" }).at(-1)!);
+    await user.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
     expect(router.state.location.pathname).toBe("/t/acme/config/custom-images/new");
     expect(screen.getByLabelText("名称")).toHaveValue("Java 21");
 
-    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("link", { name: "取消" }));
     await user.click(await screen.findByRole("button", { name: "放弃修改" }));
     expect(await screen.findByText("image-list")).toBeInTheDocument();
   });

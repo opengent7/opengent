@@ -1,14 +1,22 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Building2Icon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import {
+  Building2Icon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -21,6 +29,13 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
+import { meKeys } from "~/features/auth/api";
+import {
   platformKeys,
   plansQuery,
   tenantPageQuery,
@@ -28,40 +43,55 @@ import {
 } from "~/features/platform/api";
 import { CreateTenantDialog } from "~/features/platform/components/CreateTenantDialog";
 import { TenantPlanDialog } from "~/features/platform/components/TenantPlanDialog";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Tenant = components["schemas"]["Tenant"];
-type TenantsPageProps = { cursor?: string };
+type TenantStatusFilter = "active" | "suspended" | "deleting";
+export type TenantsSearch = {
+  q?: string;
+  status?: TenantStatusFilter;
+  cursor?: string;
+};
+type TenantsPageProps = { search: TenantsSearch };
+const TENANT_STATUSES: readonly TenantStatusFilter[] = ["active", "suspended", "deleting"];
 
-export function TenantsPage({ cursor }: TenantsPageProps) {
+export function TenantsPage({ search }: TenantsPageProps) {
   const { formatDate, formatDateTime } = useTimeZoneFormats();
-  const { t } = useTranslation(["platform", "nav", "common"]);
+  const { t } = useTranslation(["platform", "nav", "common", "status"]);
   const navigate = useNavigate({ from: "/platform/tenants" });
-  const query = useQuery(tenantPageQuery(cursor));
+  const setSearch = (patch: Partial<TenantsSearch>) =>
+    void navigate({ search: { ...search, cursor: undefined, ...patch }, replace: true });
+  const qFilter = useSyncedDebouncedFilter(search.q, (q) => setSearch({ q }));
+  const query = useQuery(tenantPageQuery(search.cursor, search.q, search.status));
   const plans = useQuery(plansQuery());
   const pagination = useCursorPage(
-    cursor,
-    (c) => void navigate({ search: { cursor: c }, replace: true }),
+    search.cursor,
+    (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
     query.data?.next_page_token,
     query.isPlaceholderData,
-    { list: "platform_tenants" },
+    { list: "platform_tenants", q: search.q ?? "", status: search.status ?? "" },
   );
   const restore = useRestoreTenant();
   const [restoring, setRestoring] = useState<Tenant | null>(null);
   const [creating, setCreating] = useState(false);
   const [planOf, setPlanOf] = useState<Tenant | null>(null);
   const [suspending, setSuspending] = useState<Tenant | null>(null);
-  const invalidate = [platformKeys.tenants()];
+  const queryClient = useQueryClient();
+  const invalidate = [platformKeys.tenants(), platformKeys.overviewAll(), meKeys.me()];
   const suspend = useApiMutation({
     mutationFn: (x: Tenant) => api.tenants.suspend({ path: { tenant: x.id }, body: {} }),
     invalidate,
+    onSuccess: (_, x) => queryClient.invalidateQueries({ queryKey: tenantKeys.detail(x.slug) }),
     success: (_, x) => t("platform:tenants.suspended", { name: x.name }),
   });
   const resume = useApiMutation({
     mutationFn: (x: Tenant) => api.tenants.resume({ path: { tenant: x.id }, body: {} }),
     invalidate,
+    onSuccess: (_, x) => queryClient.invalidateQueries({ queryKey: tenantKeys.detail(x.slug) }),
     success: (_, x) => t("platform:tenants.resumed", { name: x.name }),
   });
   const planName = (id: string) => plans.data?.items.find((p) => p.id === id)?.name ?? id;
@@ -71,13 +101,17 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
       header: t("platform:tenants.name"),
       cell: ({ row }) => (
         <div className="flex flex-col">
-          <Link
-            to="/t/$tenantSlug"
-            params={{ tenantSlug: row.original.slug }}
-            className="font-medium hover:underline"
-          >
-            {row.original.name}
-          </Link>
+          {row.original.status === "deleting" ? (
+            <span className="font-medium text-muted-foreground">{row.original.name}</span>
+          ) : (
+            <Link
+              to="/t/$tenantSlug"
+              params={{ tenantSlug: row.original.slug }}
+              className="font-medium hover:underline"
+            >
+              {row.original.name}
+            </Link>
+          )}
           <span className="font-mono text-muted-foreground">{row.original.slug}</span>
         </div>
       ),
@@ -179,6 +213,11 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
       },
     },
   ];
+  const filtered = Boolean(qFilter.text.trim() || search.q || search.status);
+  const resetFilters = () => {
+    qFilter.clear();
+    setSearch({ q: undefined, status: undefined });
+  };
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -194,11 +233,66 @@ export function TenantsPage({ cursor }: TenantsPageProps) {
         columns={columns}
         data={query.data?.items}
         isPending={query.isPending}
+        isRefreshing={query.isFetching && !query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(x) => x.id}
         pagination={pagination}
-        empty={{ icon: Building2Icon, title: t("platform:tenants.empty") }}
+        toolbar={
+          <>
+            <InputGroup className="w-64">
+              <InputGroupInput
+                placeholder={t("platform:tenants.search")}
+                aria-label={t("platform:tenants.search")}
+                value={qFilter.text}
+                onChange={(e) => qFilter.onChange(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              {qFilter.text ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("common:actions.clear")}
+                    onClick={qFilter.clear}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <FilterSelect
+              label={t("platform:tenants.status")}
+              allLabel={t("platform:tenants.allStatuses")}
+              value={search.status}
+              options={TENANT_STATUSES.map((s) => ({
+                value: s,
+                label: t(`status:tenant.${s}`),
+              }))}
+              onChange={(s) => setSearch({ status: s as TenantStatusFilter | undefined })}
+            />
+            {filtered ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
+          </>
+        }
+        empty={
+          filtered
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : { icon: Building2Icon, title: t("platform:tenants.empty") }
+        }
       />
       {creating ? <CreateTenantDialog onClose={() => setCreating(false)} /> : null}
       {planOf ? <TenantPlanDialog tenant={planOf} onClose={() => setPlanOf(null)} /> : null}

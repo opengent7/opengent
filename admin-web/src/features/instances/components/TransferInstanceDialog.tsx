@@ -1,10 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -20,6 +22,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { projectMemberSearchQuery } from "~/features/projects/api";
 import { ProjectMemberPicker } from "~/features/projects/components/ProjectMemberPicker";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type TransferInstanceDialogProps = {
   tenant: string;
@@ -35,6 +38,7 @@ export function TransferInstanceDialog({
   onConfirm,
 }: TransferInstanceDialogProps) {
   const { t } = useTranslation(["instances", "common"]);
+  const [submitError, setSubmitError] = useState<unknown>(null);
   const members = useQuery(projectMemberSearchQuery(tenant, instance.project_id, ""));
   const noCandidates =
     members.isSuccess &&
@@ -49,12 +53,13 @@ export function TransferInstanceDialog({
     resolver: zodResolver(schema),
     defaultValues: { ownerId: "" },
   });
-  const { errors, isSubmitting } = form.formState;
+  const { errors, isSubmitting, isDirty } = form.formState;
   const ownerId = useWatch({ control: form.control, name: "ownerId" });
   const canSubmit = members.isSuccess && ownerId !== "" && ownerId !== instance.owner_id;
+  const guard = useDirtyGuard({ dirty: isDirty, blocked: isSubmitting, onClose });
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !isSubmitting && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("instances:actions.transfer.title")}</DialogTitle>
@@ -66,19 +71,21 @@ export function TransferInstanceDialog({
           noValidate
           onSubmit={form.handleSubmit(async ({ ownerId }) => {
             if (!canSubmit) return;
+            setSubmitError(null);
             try {
               await onConfirm(ownerId);
               onClose();
-            } catch {
-              // 操作入口负责提示错误；保留选择以便重试。
+            } catch (err) {
+              setSubmitError(err);
             }
           })}
         >
           <FieldGroup>
+            {submitError ? <ErrorAlert error={submitError} /> : null}
             {members.isPending ? (
               <Skeleton className="h-7" />
             ) : members.isError ? (
-              <ErrorAlert error={members.error} />
+              <ErrorAlert error={members.error} onRetry={() => void members.refetch()} />
             ) : (
               <Field data-invalid={Boolean(errors.ownerId)} data-disabled={isSubmitting}>
                 <FieldLabel htmlFor="transfer-instance-owner">
@@ -110,7 +117,12 @@ export function TransferInstanceDialog({
               </Field>
             )}
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={isSubmitting} onClick={onClose}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSubmitting}
+                onClick={guard.requestClose}
+              >
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={!canSubmit || isSubmitting}>
@@ -121,6 +133,7 @@ export function TransferInstanceDialog({
           </FieldGroup>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

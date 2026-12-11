@@ -2,7 +2,14 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { FolderKanbanIcon, MoreHorizontalIcon, PlusIcon, SearchIcon } from "lucide-react";
+import {
+  FolderKanbanIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -17,7 +24,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { can, isTenantAdmin } from "~/features/access/permissions";
 import { CreateProjectDialog } from "~/features/projects/components/CreateProjectDialog";
@@ -197,6 +209,17 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
               <InputGroupAddon>
                 <SearchIcon />
               </InputGroupAddon>
+              {q ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("common:actions.clear")}
+                    onClick={() => setSearch({ q: "" })}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
             </InputGroup>
             <ToggleGroup
               variant="outline"
@@ -214,11 +237,29 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
+            {filtered ? (
+              <Button variant="ghost" size="sm" onClick={() => setSearch({ q: "", status: "all" })}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
           </>
         }
         empty={
           filtered
-            ? { icon: SearchIcon, title: t("projects:empty.filtered") }
+            ? {
+                icon: SearchIcon,
+                title: t("projects:empty.filtered"),
+                action: (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSearch({ q: "", status: "all" })}
+                  >
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
             : {
                 icon: FolderKanbanIcon,
                 title: t("projects:empty.title"),

@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
@@ -24,6 +25,7 @@ import { capKeys } from "~/features/capabilities/api";
 import { configKeys, secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Plugin = components["schemas"]["AgentPlugin"];
 type Version = components["schemas"]["AgentPluginVersion"];
@@ -75,8 +77,14 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
       )}
     </div>
   );
+  const initialRefs = Object.fromEntries(plugin.secret_refs.map((r) => [r.env_name, r.secret_id]));
+  const initialDomains = version.uncovered_domains ?? [];
+  const dirty =
+    JSON.stringify(refs) !== JSON.stringify(initialRefs) ||
+    JSON.stringify(domains) !== JSON.stringify(initialDomains);
+  const guard = useDirtyGuard({ dirty, blocked: approve.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
@@ -195,7 +203,7 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
           ) : null}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={approve.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -212,6 +220,7 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

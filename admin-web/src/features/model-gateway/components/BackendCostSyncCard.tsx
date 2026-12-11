@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldLabel } from "~/components/ui/field";
@@ -75,6 +76,14 @@ export function BackendCostSyncCard({ tenant, provider }: BackendCostSyncCardPro
       <CardContent className="flex flex-col gap-4 text-sm">
         {tenantView.isPending || caps.isPending ? (
           <Skeleton className="h-9 w-96" aria-busy="true" />
+        ) : tenantView.isError || caps.isError ? (
+          <ErrorAlert
+            error={tenantView.error ?? caps.error}
+            onRetry={() => {
+              if (tenantView.isError) void tenantView.refetch();
+              if (caps.isError) void caps.refetch();
+            }}
+          />
         ) : !recording ? (
           <p className="text-muted-foreground" data-testid="backend-cost-sync-off">
             {t("backendCostSync.off")}
@@ -116,6 +125,7 @@ export function BackendCostSyncCard({ tenant, provider }: BackendCostSyncCardPro
                 {t("backendCostSync.sync")}
               </Button>
             </form>
+            {sync.error ? <ErrorAlert error={sync.error} /> : null}
             {!valid ? (
               <FieldError>
                 {t("backendCostSync.invalidRange", { days: MAX_DAYS, retention: RETENTION_DAYS })}

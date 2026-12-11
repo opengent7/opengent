@@ -14,7 +14,7 @@ import { SidebarProvider } from "~/components/ui/sidebar";
 import type { TenantAccess } from "~/features/access/permissions";
 import { AppSidebar } from "~/features/shell/components/AppSidebar";
 
-const accessRef = vi.hoisted(() => ({ current: null as TenantAccess | null }));
+const accessRef = vi.hoisted(() => ({ current: null as TenantAccess | null, platform: false }));
 vi.mock("~/features/shell/context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/features/shell/context")>()),
   useCurrentAccess: () => accessRef.current,
@@ -26,7 +26,7 @@ vi.mock("~/features/shell/context", async (importOriginal) => ({
     branding: {},
     security_policy: { instance_model_gateway: true },
   }),
-  useIsPlatformArea: () => false,
+  useIsPlatformArea: () => accessRef.platform,
 }));
 
 beforeAll(() => {
@@ -48,6 +48,7 @@ beforeAll(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   accessRef.current = null;
+  accessRef.platform = false;
 });
 
 function renderSidebar(access: TenantAccess) {
@@ -191,6 +192,40 @@ describe("AppSidebar pending badges", () => {
     expect(await screen.findByRole("link", { name: "API Token" })).toBeVisible();
     expect(screen.getByRole("link", { name: "模型 API Key" })).toBeVisible();
     expect(screen.getByRole("link", { name: "我的模型用量" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "登录设备" })).toBeVisible();
     expect(screen.getByRole("link", { name: "修改密码" })).toBeVisible();
+  });
+
+  it("keeps platform Tenant Management linking to /platform/tenants even when signup requests are pending", async () => {
+    accessRef.current = null;
+    accessRef.platform = true;
+    vi.spyOn(api.platform, "getOverview").mockResolvedValue({
+      counts: { signup_requests_pending: 4 },
+    } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRootRoute();
+    const page = createRoute({
+      getParentRoute: () => root,
+      path: "/platform",
+      component: () => (
+        <SidebarProvider>
+          <AppSidebar />
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([page]),
+      history: createMemoryHistory({ initialEntries: ["/platform"] }),
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const tenantMgmtLink = await screen.findByRole("link", { name: "租户与审批（4 项待处理）" });
+    expect(tenantMgmtLink).toHaveAttribute("href", "/platform/tenants");
+    const item = tenantMgmtLink.closest("[data-sidebar=menu-item]") as HTMLElement;
+    expect(await within(item).findByText("4")).toBeVisible();
   });
 });

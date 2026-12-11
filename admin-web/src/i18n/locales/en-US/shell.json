@@ -52,11 +52,21 @@
   },
   "userMenu": {
     "open": "User menu",
+    "profile": "Profile",
     "timeZone": "Time zone",
     "changePassword": "Change password",
     "apiTokens": "API Token",
     "modelKeys": "Model API keys",
-    "myLlmUsage": "My model usage"
+    "myLlmUsage": "My model usage",
+    "sessions": "Active sessions"
+  },
+  "profile": {
+    "title": "Profile",
+    "description": "Update how your display name appears across the console and audit logs.",
+    "name": "Display name",
+    "email": "Email",
+    "nameInvalid": "Enter 1–100 characters.",
+    "saved": "Profile updated"
   },
   "timeZone": {
     "title": "Personal time zone",

@@ -114,6 +114,8 @@
     }
   },
   "tenants": {
+    "search": "Search tenant name or slug…",
+    "allStatuses": "All statuses",
     "create": "Create tenant",
     "createDescription": "Create a tenant and set its first tenant admin",
     "created": "Tenant created",
@@ -218,6 +220,14 @@
       "deprecate": "Deprecated",
       "block": "Version {version} blocked"
     },
+    "confirm": {
+      "stableTitle": "Publish {name} {version} to stable?",
+      "stableDescription": "All tenants tracking the stable channel will receive this version.",
+      "betaTitle": "Publish {name} {version} to beta?",
+      "betaDescription": "Tenants tracking the beta channel will receive this version.",
+      "deprecateTitle": "Deprecate {name} {version}?",
+      "deprecateDescription": "New instances will no longer pick this version by default. Running instances are unaffected."
+    },
     "acpInfo": "ACP registry {registry} · model provider {provider} · auth method {auth}",
     "acpTenantEnable": "Enabled per tenant by tenant admins",
     "addAcpVersionDescription": "ACP agent versions must pin their packages; instances install them by package and digest. New versions start unverified and can be published to a channel once verified",
@@ -271,7 +281,34 @@
     "tabs": {
       "versions": "Versions",
       "rollouts": "Rollouts",
+      "cli-overrides": "CLI overrides",
       "policy": "Registration & verification"
+    },
+    "cliOverrides": {
+      "title": "Runtime CLI overrides",
+      "description": "Register emergency or long-tail CLI overrides for all target types. The latest published override per driver is distributed to instances.",
+      "add": "Add CLI override",
+      "addTitle": "Add CLI override",
+      "added": "Published CLI override {driver} {version}",
+      "driver": "Driver",
+      "keyBin": "Key / binary",
+      "version": "Version",
+      "packages": "Package",
+      "status": "Status",
+      "statuses": {
+        "published": "Published",
+        "blocked": "Blocked"
+      },
+      "block": "Block",
+      "blockTitle": "Block CLI override {driver} {version}",
+      "blockDescription": "Instances will stop downloading this override. Enter a reason.",
+      "blocked": "Blocked {driver} {version}",
+      "delete": "Delete",
+      "deleteTitle": "Delete CLI override {driver} {version}?",
+      "deleteDescription": "This cannot be undone. Instances will fall back to the previous published override or the bundled CLI.",
+      "deleted": "Deleted {driver} {version}",
+      "empty": "No CLI overrides yet",
+      "emptyDescription": "Register an npm or binary package here to hotfix or override a bundled agent CLI."
     },
     "add": "Add version",
     "addDescription": "Register a built Runtime image. New versions start in testing",
@@ -308,6 +345,14 @@
       "setDefault": "Made the default version",
       "deprecate": "Deprecated",
       "block": "Runtime {version} blocked"
+    },
+    "confirm": {
+      "publishTitle": "Publish Runtime {version}?",
+      "publishDescription": "Once published, this version becomes available to all tenants and nodes.",
+      "setDefaultTitle": "Make Runtime {version} the platform default?",
+      "setDefaultDescription": "New instances across the platform without a pinned version will use this runtime by default.",
+      "deprecateTitle": "Deprecate Runtime {version}?",
+      "deprecateDescription": "Deprecated versions are discouraged for new instances. Running instances are unaffected."
     },
     "features": {
       "label": "Features",
@@ -426,7 +471,30 @@
     "percentage": "{value, number}%",
     "created": "Registered",
     "empty": "No desktop releases",
-    "emptyDescription": "Publish installers and update manifests, then register the release through the API.",
+    "emptyDescription": "After publishing installers and manifests, click Register release to record metadata.",
+    "register": "Register release",
+    "registerTitle": "Register desktop release",
+    "registerDescription": "Registers release metadata only; publish electron-builder installers and update manifests first.",
+    "registered": "Registered desktop release {version}",
+    "platform": "Platform",
+    "arch": "Architecture",
+    "sha256": "Primary installer SHA-256",
+    "sha256Help": "64-character hex SHA-256 digest.",
+    "stagingHelp": "Integer from 0 to 100; leave blank for 100.",
+    "files": "Release files",
+    "addFile": "Add file",
+    "fileName": "File name",
+    "fileSize": "Size (bytes)",
+    "fileSha512": "SHA-512 (Base64)",
+    "validation": {
+      "version": "Enter a SemVer string without a leading v (e.g. 1.2.0).",
+      "arch": "Architecture may contain letters, digits, dots, underscores, and hyphens.",
+      "sha256": "Enter a 64-character hex SHA-256 digest.",
+      "staging": "Staged rollout must be an integer between 0 and 100.",
+      "fileName": "File name may contain letters, digits, dots, underscores, and hyphens.",
+      "fileSize": "Enter a positive integer byte size.",
+      "fileSha512": "Enter the Base64-encoded SHA-512 digest."
+    },
     "channels": {
       "stable": "Stable",
       "beta": "Beta"

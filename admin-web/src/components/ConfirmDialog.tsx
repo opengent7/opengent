@@ -53,9 +53,18 @@ export function ConfirmDialog({
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(open);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const expected = typeToConfirm !== undefined ? normalizeConfirmText(typeToConfirm) : undefined;
   const blocked = expected !== undefined && normalizeConfirmText(typed) !== expected;
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (!open) {
+      setTyped("");
+      setCopied(false);
+    }
+  }
 
   useEffect(() => {
     return () => {
@@ -64,6 +73,7 @@ export function ConfirmDialog({
   }, []);
 
   const change = (next: boolean) => {
+    if (!next && busy) return;
     if (!next) {
       setTyped("");
       setCopied(false);
@@ -75,9 +85,11 @@ export function ConfirmDialog({
     setBusy(true);
     try {
       await onConfirm();
-      change(false);
+      setTyped("");
+      setCopied(false);
+      onOpenChange(false);
     } catch {
-      // 调用方负责提示错误；对话框保持打开以便重试。
+      // 调用方负责通过 toast（useApiMutation）或显式 error prop 提示错误，避免重复提示；弹窗保持打开以便重试。
     } finally {
       setBusy(false);
     }
@@ -135,7 +147,7 @@ export function ConfirmDialog({
           </Field>
         ) : null}
         <AlertDialogFooter>
-          <AlertDialogCancel>{t("actions.cancel")}</AlertDialogCancel>
+          <AlertDialogCancel disabled={busy}>{t("actions.cancel")}</AlertDialogCancel>
           <Button
             variant={destructive ? "destructive" : "default"}
             disabled={blocked || busy}

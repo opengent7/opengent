@@ -1,11 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronLeftIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
+import { BackLink } from "~/components/BackLink";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
-import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { SecretsTable } from "~/features/config/components/SecretsTable";
@@ -44,19 +43,13 @@ export function ProjectDetailPage({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
-        <Button
-          variant="link"
-          className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-          nativeButton={false}
-          render={<Link to="/t/$tenantSlug/projects" params={{ tenantSlug: tenant }} />}
-        >
-          <ChevronLeftIcon data-icon="inline-start" />
+        <BackLink to="/t/$tenantSlug/projects" params={{ tenantSlug: tenant }}>
           {t("nav:items.projects")}
-        </Button>
+        </BackLink>
         {query.isPending ? (
           <Skeleton className="h-7 w-48" />
         ) : query.isError ? (
-          <ErrorAlert error={query.error} />
+          <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-semibold tracking-tight">{query.data.name}</h1>

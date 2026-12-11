@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -35,10 +36,12 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { serviceAccountKeys } from "~/features/service-accounts/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type Account = components["schemas"]["ServiceAccount"];
 type ServiceAccountDialogProps = {
@@ -91,7 +94,10 @@ export function ServiceAccountDialog({
     },
   });
   const role = useWatch({ control: form.control, name: "role" });
-  const { errors } = form.formState;
+  const { errors, isDirty } = form.formState;
+  const selectableProjects = (projects.data ?? []).filter(
+    (p) => p.status !== "archived" || (account?.project_ids ?? []).includes(p.id),
+  );
   const save = useApiMutation({
     mutationFn: (values: Values) => {
       const body = {
@@ -113,8 +119,9 @@ export function ServiceAccountDialog({
       onClose();
     },
   });
+  const guard = useDirtyGuard({ dirty: isDirty, blocked: save.isPending, onClose });
   return (
-    <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -123,6 +130,7 @@ export function ServiceAccountDialog({
         </DialogHeader>
         <form noValidate onSubmit={form.handleSubmit((values) => save.mutate(values))}>
           <FieldGroup>
+            {save.error ? <ErrorAlert error={save.error} /> : null}
             <Field data-invalid={Boolean(errors.name)}>
               <FieldLabel htmlFor="sa-name">{t("serviceAccounts:fields.name")}</FieldLabel>
               <Input
@@ -181,19 +189,14 @@ export function ServiceAccountDialog({
                 {projects.isPending ? (
                   <Skeleton className="h-16 w-full" />
                 ) : projects.error ? (
-                  <>
-                    <ErrorAlert error={projects.error} />
-                    <Button type="button" variant="outline" onClick={() => void projects.refetch()}>
-                      {t("common:actions.retry")}
-                    </Button>
-                  </>
+                  <ErrorAlert error={projects.error} onRetry={() => void projects.refetch()} />
                 ) : (
                   <Controller
                     control={form.control}
                     name="project_ids"
                     render={({ field }) => (
                       <div className="flex max-h-40 flex-col gap-2 overflow-y-auto">
-                        {(projects.data ?? []).map((project) => (
+                        {selectableProjects.map((project) => (
                           <Field key={project.id} orientation="horizontal">
                             <Checkbox
                               id={`sa-project-${project.id}`}
@@ -215,7 +218,7 @@ export function ServiceAccountDialog({
                             </FieldLabel>
                           </Field>
                         ))}
-                        {projects.data?.length === 0 ? (
+                        {selectableProjects.length === 0 ? (
                           <FieldDescription>{t("serviceAccounts:noProjects")}</FieldDescription>
                         ) : null}
                       </div>
@@ -258,18 +261,25 @@ export function ServiceAccountDialog({
             </FieldSet>
           </FieldGroup>
           <DialogFooter className="mt-6">
-            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={save.isPending}
+              onClick={guard.requestClose}
+            >
               {t("common:actions.cancel")}
             </Button>
             <Button
               type="submit"
               disabled={save.isPending || (role !== "tenant_admin" && !projects.data)}
             >
+              {save.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t(account ? "common:actions.save" : "serviceAccounts:create")}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

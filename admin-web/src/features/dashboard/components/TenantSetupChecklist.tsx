@@ -60,7 +60,15 @@ export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistPr
     !classes.data ||
     !projects.data ||
     !providers.data ||
-    (preferGateway && (routeGroups.isPending || gatewayProviders.isPending))
+    tenantDetail.isError ||
+    classes.isError ||
+    projects.isError ||
+    providers.isError ||
+    (preferGateway &&
+      (routeGroups.isPending ||
+        gatewayProviders.isPending ||
+        routeGroups.isError ||
+        gatewayProviders.isError))
   ) {
     return null;
   }

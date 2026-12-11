@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { HelpTip } from "~/components/HelpTip";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
@@ -84,19 +84,51 @@ function SettingsForm({ settings }: { settings: Settings }) {
   const [value, setValue] = useState<Settings>(settings);
   const initialSpecs = settings.provider_plugin_allowed_specs ?? [];
   const [allowedSpecsText, setAllowedSpecsText] = useState(initialSpecs.join("\n"));
+  const [maxBytesText, setMaxBytesText] = useState(
+    String(settings.body_capture_max_bytes ?? 16384),
+  );
+  const [retentionDaysText, setRetentionDaysText] = useState(
+    String(settings.body_capture_retention_days ?? 7),
+  );
+  const parsedMaxBytes = /^\d+$/.test(maxBytesText.trim())
+    ? Number.parseInt(maxBytesText.trim(), 10)
+    : Number.NaN;
+  const maxBytesValid =
+    Number.isInteger(parsedMaxBytes) && parsedMaxBytes >= 1024 && parsedMaxBytes <= 65536;
+  const parsedRetentionDays = /^\d+$/.test(retentionDaysText.trim())
+    ? Number.parseInt(retentionDaysText.trim(), 10)
+    : Number.NaN;
+  const retentionDaysValid =
+    Number.isInteger(parsedRetentionDays) && parsedRetentionDays >= 1 && parsedRetentionDays <= 30;
   const parsedSpecs = parseAllowedSpecs(allowedSpecsText);
   const specsChanged = JSON.stringify(parsedSpecs) !== JSON.stringify(initialSpecs);
-  const nextPayload: Settings = specsChanged
-    ? { ...value, provider_plugin_allowed_specs: parsedSpecs }
-    : value;
-  const dirty = specsChanged || JSON.stringify(value) !== JSON.stringify(settings);
+  const maxBytesChanged =
+    maxBytesValid && parsedMaxBytes !== (settings.body_capture_max_bytes ?? 16384);
+  const retentionDaysChanged =
+    retentionDaysValid && parsedRetentionDays !== (settings.body_capture_retention_days ?? 7);
+  const nextPayload: Settings = {
+    ...value,
+    ...(specsChanged ? { provider_plugin_allowed_specs: parsedSpecs } : {}),
+    ...(maxBytesChanged ? { body_capture_max_bytes: parsedMaxBytes } : {}),
+    ...(retentionDaysChanged ? { body_capture_retention_days: parsedRetentionDays } : {}),
+  };
+  const dirty =
+    specsChanged ||
+    maxBytesChanged ||
+    retentionDaysChanged ||
+    JSON.stringify(value) !== JSON.stringify(settings);
   const save = useApiMutation({
     mutationFn: () => api.platform.updateModelGatewaySettings({ body: nextPayload }),
     invalidate: [modelGatewaySettingsKey(), tenantKeys.root],
     success: t("settings:saved"),
   });
   return (
-    <SettingsCardForm canSave={dirty} saving={save.isPending} onSave={() => save.mutate()}>
+    <SettingsCardForm
+      canSave={dirty && maxBytesValid && retentionDaysValid}
+      saving={save.isPending}
+      error={save.error}
+      onSave={() => save.mutate()}
+    >
       <FieldGroup>
         {SWITCHES.map((s) => {
           const id = `mgw-setting-${s.key}`;
@@ -161,7 +193,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
             );
           })}
           <div className="grid gap-3 pt-1 sm:grid-cols-2">
-            <Field>
+            <Field data-invalid={!maxBytesValid}>
               <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="mgw-d129-max-bytes">
                   {t("gatewaySwitches:platformSettings.bodyCaptureMaxBytes")}
@@ -173,15 +205,18 @@ function SettingsForm({ settings }: { settings: Settings }) {
                 type="number"
                 min={1024}
                 max={65536}
+                aria-invalid={!maxBytesValid}
                 className="tabular-nums"
-                value={String(value.body_capture_max_bytes ?? 16384)}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isInteger(n)) setValue({ ...value, body_capture_max_bytes: n });
-                }}
+                value={maxBytesText}
+                onChange={(e) => setMaxBytesText(e.target.value)}
               />
+              {!maxBytesValid ? (
+                <FieldError>
+                  {t("gatewaySwitches:platformSettings.bodyCaptureMaxBytesInvalid")}
+                </FieldError>
+              ) : null}
             </Field>
-            <Field>
+            <Field data-invalid={!retentionDaysValid}>
               <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="mgw-d129-retention-days">
                   {t("gatewaySwitches:platformSettings.bodyCaptureRetentionDays")}
@@ -195,13 +230,16 @@ function SettingsForm({ settings }: { settings: Settings }) {
                 type="number"
                 min={1}
                 max={30}
+                aria-invalid={!retentionDaysValid}
                 className="tabular-nums"
-                value={String(value.body_capture_retention_days ?? 7)}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (Number.isInteger(n)) setValue({ ...value, body_capture_retention_days: n });
-                }}
+                value={retentionDaysText}
+                onChange={(e) => setRetentionDaysText(e.target.value)}
               />
+              {!retentionDaysValid ? (
+                <FieldError>
+                  {t("gatewaySwitches:platformSettings.bodyCaptureRetentionDaysInvalid")}
+                </FieldError>
+              ) : null}
             </Field>
           </div>
           <Field className="pt-1">

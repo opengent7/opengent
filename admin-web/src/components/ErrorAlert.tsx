@@ -2,11 +2,19 @@ import { CircleAlertIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { errorMessage, errorRequestId } from "~/api/errors";
+import { CopyButton } from "~/components/CopyButton";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
 
-type ErrorAlertProps = { error: unknown; title?: string; message?: string; className?: string };
+type ErrorAlertProps = {
+  error: unknown;
+  title?: string;
+  message?: string;
+  onRetry?: () => void;
+  className?: string;
+};
 
-export function ErrorAlert({ error, title, message, className }: ErrorAlertProps) {
+export function ErrorAlert({ error, title, message, onRetry, className }: ErrorAlertProps) {
   const { t } = useTranslation();
   const requestId = errorRequestId(error);
   return (
@@ -17,7 +25,17 @@ export function ErrorAlert({ error, title, message, className }: ErrorAlertProps
       <AlertDescription>
         <p>{message ?? errorMessage(error)}</p>
         {requestId ? (
-          <p className="font-mono text-xs">{t("errors.requestId", { id: requestId })}</p>
+          <div className="flex items-center gap-1">
+            <p className="font-mono text-xs">{t("errors.requestId", { id: requestId })}</p>
+            <CopyButton value={requestId} label={requestId} />
+          </div>
+        ) : null}
+        {onRetry ? (
+          <div className="pt-1">
+            <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+              {t("actions.retry")}
+            </Button>
+          </div>
         ) : null}
       </AlertDescription>
     </Alert>

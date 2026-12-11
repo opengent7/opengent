@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CpuIcon, MoreHorizontalIcon } from "lucide-react";
+import { CpuIcon, MoreHorizontalIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,6 +11,12 @@ import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -49,6 +55,19 @@ export function NodesTable({
   toolbar,
 }: NodesTableProps) {
   const { t } = useTranslation(["machines", "common"]);
+  const [searchText, setSearchText] = useState("");
+  const needle = searchText.trim().toLowerCase();
+  const filteredNodes = nodes
+    ? needle
+      ? nodes.filter((n) =>
+          [n.hostname, n.id, n.target?.name, n.status, n.os, n.arch, n.agent_version]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase()
+            .includes(needle),
+        )
+      : nodes
+    : undefined;
   const [confirming, setConfirming] = useState<{
     node: Node;
     action: "cordon" | "drain" | "remove";
@@ -253,14 +272,52 @@ export function NodesTable({
     <>
       <DataTable
         columns={columns}
-        data={nodes}
+        data={filteredNodes}
         isPending={isPending}
         error={error}
         onRetry={onRetry}
         getRowId={(n) => n.id}
         defaultHidden={["agent", "sandbox"]}
-        toolbar={toolbar}
-        empty={{ icon: CpuIcon, ...empty }}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-60">
+              <InputGroupInput
+                aria-label={t("machines:searchNodesPlaceholder")}
+                placeholder={t("machines:searchNodesPlaceholder")}
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              {searchText ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label={t("common:actions.clear")}
+                    onClick={() => setSearchText("")}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            {toolbar}
+          </div>
+        }
+        empty={
+          needle
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : { icon: CpuIcon, ...empty }
+        }
       />
       <ConfirmDialog
         open={confirming !== null}

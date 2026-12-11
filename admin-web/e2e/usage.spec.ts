@@ -269,18 +269,18 @@ test("tenant admin opens the LLM request log, filters it and pages with the curs
   const alice = page.getByRole("row", { name: /Alice Zhang/ });
   await expect(alice.getByRole("cell")).toHaveText([
     "Web",
-    "Alice Zhang <alice@example.com>",
+    "Alice Zhang",
     "2026/10/23 10:15:04",
     "Claude Code",
     "sonnet实际：claude-sonnet-4-5",
     "1,200",
     "640",
-    "48,000",
+    "48,00097.6%",
     /US\$0\.0276|\$0\.0276/,
     "71.1 tokens/s",
     /820/,
     /9\.82/,
-    "成功",
+    "成功排障",
   ]);
   await expect
     .poll(() => gw.llmRequests.find((r) => r.path === "/usage/llm/requests")?.params)

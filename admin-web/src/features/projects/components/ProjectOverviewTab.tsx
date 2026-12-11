@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { CopyButton } from "~/components/CopyButton";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
   Card,
@@ -56,15 +58,19 @@ export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps)
         <form onSubmit={form.handleSubmit((v) => update.mutate(v))} noValidate>
           <CardHeader>
             <CardTitle>{t("projects:overview.general")}</CardTitle>
-            <CardDescription>
-              {t("projects:overview.meta", {
-                id: project.id,
-                created: formatDateTime(project.created_at),
-              })}
+            <CardDescription className="flex flex-wrap items-center gap-1">
+              <span>
+                {t("projects:overview.meta", {
+                  id: project.id,
+                  created: formatDateTime(project.created_at),
+                })}
+              </span>
+              <CopyButton value={project.id} label={project.id} />
             </CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup>
+              {update.error ? <ErrorAlert error={update.error} /> : null}
               <Field data-invalid={Boolean(errors.name)}>
                 <FieldLabel htmlFor="project-edit-name">{t("projects:fields.name")}</FieldLabel>
                 <Input

@@ -442,7 +442,10 @@ export type MockState = {
   passwordChanges: number;
   preferenceUpdates: unknown[];
   userTimezone?: string;
+  userName?: string;
   notifications: Notif[];
+  sessions: S["Session"][];
+  cliOverrides: S["RuntimeCliOverride"][];
   tenants: Rec[];
   plans: Rec[];
   signupMode: "disabled" | "open" | "approval";
@@ -618,7 +621,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         id: "rtv_1",
         version: "0.3.0",
         image: rtImg("a"),
-        status: "published",
+        status: "published" as const,
         is_default: true,
         created_at: NOW,
       }),
@@ -639,7 +642,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     agentVersions: [
       mkAgentVer("agv_2", {
         version: "2.1.40",
-        status: "published",
+        status: "published" as const,
         channel: "stable",
         compatible_runtime: ">=0.3",
       }),
@@ -666,6 +669,27 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       auto_promote: "manual",
     },
     notifications: opts.notifications ?? [],
+    sessions: [
+      {
+        id: "ses_cur",
+        current: true,
+        user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130.0.0.0",
+        ip: "198.51.100.10",
+        created_at: NOW,
+        last_used_at: NOW,
+        expires_at: "2026-10-17T08:00:00Z",
+      },
+      {
+        id: "ses_other",
+        current: false,
+        user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/131.0",
+        ip: "203.0.113.42",
+        created_at: NOW,
+        last_used_at: NOW,
+        expires_at: "2026-10-17T08:00:00Z",
+      },
+    ] as S["Session"][],
+    cliOverrides: [] as S["RuntimeCliOverride"][],
   };
   state.tenants = [tenantRow(acme), tenantRow(globex, { status: "suspended" })];
 
@@ -708,7 +732,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     user: {
       id: "usr_1",
       email: "alice@example.com",
-      name: "Alice Zhang",
+      name: state.userName ?? "Alice Zhang",
       is_super_admin: opts.persona === "superAdmin",
       must_change_password: state.mustChangePassword,
       timezone: state.userTimezone,
@@ -959,9 +983,10 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       });
     },
     "PATCH /me": (c) => {
-      const u = c.rawBody<{ timezone?: string }>();
+      const u = c.rawBody<{ name?: string; timezone?: string }>();
       state.preferenceUpdates.push(u);
       if (Object.hasOwn(u, "timezone")) state.userTimezone = u.timezone || undefined;
+      if (typeof u.name === "string" && u.name.trim()) state.userName = u.name.trim();
       return c.ok(me());
     },
     "PUT /me/password": (c) => {
@@ -991,6 +1016,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       if (n) n.read = true;
       return c.noContent();
     },
+    "GET /me/sessions": (c) => c.list(state.sessions),
+    "DELETE /me/sessions/{id}": removeById(state, "sessions", true, true),
 
     // Tenants & API tokens
     "GET /tenants": (c) => {
@@ -2281,7 +2308,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         );
       return c.noContent();
     },
-    "GET /tenants/acme/members": (c) => {
+    "GET /tenants/(acme|tnt_acme)/members": (c) => {
       const ids = c.qAll("user_id");
       return c.list(
         state.members.filter(
@@ -2579,6 +2606,40 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       c.list(PLATFORM_USERS.filter((x) => matchesQuery(c.q("q"), `${x.name} ${x.email}`))),
     "GET /platform/audit-logs": (c) => c.list(filterBy(SEED_PLATFORM_AUDIT, c, "tenant_id")),
     "GET /desktop-releases": (c) => c.list(filterBy(state.desktopReleases, c, "channel")),
+    "POST /desktop-releases": createIn(state.desktopReleases, (b) => ({
+      ...b,
+      id: `drel_${state.desktopReleases.length + 1}`,
+      created_at: NOW,
+    })),
+    "GET /platform/runtime-cli-overrides": (c) => c.list(state.cliOverrides),
+    "POST /platform/runtime-cli-overrides": createIn(state.cliOverrides, (b) => ({
+      ...(b as unknown as S["RuntimeCliOverride"]),
+      id: `clo_${state.cliOverrides.length + 1}`,
+      key: String(b.driver ?? "opencode"),
+      bin: String(b.driver ?? "opencode"),
+      status: "published" as const,
+      ...STAMPS,
+    })),
+    "POST /platform/runtime-cli-overrides/{id}:block": itemOf(() => state.cliOverrides)((r, c) =>
+      c.ok(
+        Object.assign(r, {
+          status: "blocked",
+          blocked_reason: String(c.body<{ reason?: string }>().reason ?? ""),
+          updated_at: NOW,
+        }),
+      ),
+    ),
+    "DELETE /platform/runtime-cli-overrides/{id}": removeById(state, "cliOverrides", true, true),
+    "PATCH /instances/{id}": onInst((i, c) => {
+      const b = c.body<{ name: string }>();
+      return c.ok(Object.assign(i, { name: b.name }));
+    }),
+    "POST /instances/{id}/sessions:revoke": onInst((i, c) => {
+      c.record(undefined);
+      return c.ok(
+        i.state === "running" ? { status: "revoked", revoked_count: 1 } : { status: "pending" },
+      );
+    }),
     "PUT /desktop-releases/policy/(stable|beta)": (c) =>
       patchItem(
         state.desktopPolicies.find((p) => p.channel === c.params[0])!,

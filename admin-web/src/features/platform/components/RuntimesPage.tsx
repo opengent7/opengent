@@ -14,7 +14,9 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { AdvancedSection } from "~/components/AdvancedSection";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -52,6 +54,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
 import { platformKeys, runtimesQuery, systemSettingsQuery } from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
+import { RuntimeCliOverridesSection } from "~/features/platform/components/RuntimeCliOverridesSection";
 import { RuntimeRegistrationSettingsCard } from "~/features/platform/components/RuntimeRegistrationSettingsCard";
 import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
 import { RuntimeVerificationSettingsCard } from "~/features/platform/components/RuntimeVerificationSettingsCard";
@@ -65,6 +68,7 @@ import {
 import { RUNTIME_TABS, type RuntimeTab } from "~/features/platform/search";
 import { isVerificationGateError } from "~/features/platform/verification";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
@@ -139,6 +143,10 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
   const [blocking, setBlocking] = useState<Runtime | null>(null);
   const [reports, setReports] = useState<Runtime | null>(null);
   const [forcing, setForcing] = useState<Runtime | null>(null);
+  const [confirming, setConfirming] = useState<{
+    rt: Runtime;
+    op: "publish" | "setDefault" | "deprecate";
+  } | null>(null);
   const invalidate = [platformKeys.runtimes()];
   const op = useApiMutation({
     mutationFn: (v: {
@@ -342,32 +350,32 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
                   {t("platform:verification.reports")}
                 </DropdownMenuItem>
                 {s === "testing" || s === "deprecated" ? (
-                  <DropdownMenuItem onClick={() => op.mutate({ rt, op: "publish" })}>
+                  <DropdownMenuItem
+                    disabled={op.isPending}
+                    onClick={() => setConfirming({ rt, op: "publish" })}
+                  >
                     {t("platform:runtimes.publish")}
                   </DropdownMenuItem>
                 ) : null}
                 {s === "published" && !rt.is_default ? (
                   <DropdownMenuItem
+                    disabled={op.isPending}
                     onClick={() => {
                       if (rt.latest_verification?.status !== "passed") {
                         setForcing(rt);
                         return;
                       }
-                      op.mutate(
-                        { rt, op: "setDefault" },
-                        {
-                          onError: (error) => {
-                            if (isVerificationGateError(error)) setForcing(rt);
-                          },
-                        },
-                      );
+                      setConfirming({ rt, op: "setDefault" });
                     }}
                   >
                     {t("platform:runtimes.setDefault")}
                   </DropdownMenuItem>
                 ) : null}
                 {s === "published" && !rt.is_default ? (
-                  <DropdownMenuItem onClick={() => op.mutate({ rt, op: "deprecate" })}>
+                  <DropdownMenuItem
+                    disabled={op.isPending}
+                    onClick={() => setConfirming({ rt, op: "deprecate" })}
+                  >
                     {t("platform:runtimes.deprecate")}
                   </DropdownMenuItem>
                 ) : null}
@@ -432,6 +440,9 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
         <TabsContent value="rollouts" className="pt-4">
           <RuntimeRolloutsSection versions={query.data?.items ?? []} />
         </TabsContent>
+        <TabsContent value="cli-overrides" className="pt-4">
+          <RuntimeCliOverridesSection />
+        </TabsContent>
         <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
           <RuntimeRegistrationSettingsCard />
           <RuntimeVerificationSection />
@@ -440,6 +451,31 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
       {adding ? <AddRuntimeDialog onClose={() => setAdding(false)} /> : null}
       {reports ? (
         <RuntimeVerificationsDialog version={reports.version} onClose={() => setReports(null)} />
+      ) : null}
+      {confirming ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setConfirming(null)}
+          title={t(`platform:runtimes.confirm.${confirming.op}Title`, {
+            version: confirming.rt.version,
+          })}
+          description={t(`platform:runtimes.confirm.${confirming.op}Description`)}
+          confirmLabel={t(`platform:runtimes.${confirming.op}`)}
+          destructive={confirming.op === "deprecate"}
+          onConfirm={async () => {
+            const target = confirming;
+            try {
+              await op.mutateAsync(target);
+            } catch (error) {
+              if (target.op === "setDefault" && isVerificationGateError(error)) {
+                setConfirming(null);
+                setForcing(target.rt);
+                return;
+              }
+              throw error;
+            }
+          }}
+        />
       ) : null}
       {forcing ? (
         <ReasonDialog
@@ -557,14 +593,25 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
   );
 
   const submitting = mode === "auto" ? registerFromImage.isPending : addManual.isPending;
+  const activeError = mode === "auto" ? registerFromImage.error : addManual.error;
   const canSubmit = mode === "auto" ? autoValid : manualValid;
+  const dirty =
+    image !== "" ||
+    versionOverride !== "" ||
+    manifestText !== "" ||
+    manual.version !== "" ||
+    manual.t3_version !== "" ||
+    manual.runtime_agent_version !== "" ||
+    manual.min_client_version !== "";
+  const guard = useDirtyGuard({ dirty, blocked: submitting, onClose });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+    <Dialog open onOpenChange={guard.onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("platform:runtimes.add")}</DialogTitle>
         </DialogHeader>
+        {activeError ? <ErrorAlert error={activeError} /> : null}
         {mode === "auto" ? (
           <FieldGroup>
             <p className="text-xs text-muted-foreground">
@@ -785,7 +832,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
           </FieldGroup>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={submitting} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -797,6 +844,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

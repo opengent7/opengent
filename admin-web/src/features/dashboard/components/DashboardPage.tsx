@@ -38,9 +38,7 @@ import {
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { isTenantAdmin } from "~/features/access/permissions";
 import { useCan } from "~/features/access/useCan";
-import { providerRequestsPendingCountQuery } from "~/features/agents/api";
 import {
   instructionsQuery,
   mcpQuery,
@@ -48,21 +46,19 @@ import {
   skillsQuery,
   subagentsQuery,
 } from "~/features/capabilities/api";
-import { egressPendingCountQuery, tenantQuotaQuery } from "~/features/config/api";
-import { customImagesQuery } from "~/features/custom-images/api";
-import { useCanApproveImages } from "~/features/custom-images/useImageAccess";
+import { tenantQuotaQuery } from "~/features/config/api";
 import { dashboardAlerts, targetUtilization } from "~/features/dashboard/alerts";
 import {
   dashboardInstanceStatsQuery,
   dashboardSystemStatusQuery,
   dashboardUsageQuery,
-  PENDING_COUNT_STALE_MS,
   type TrendDays,
 } from "~/features/dashboard/api";
 import { DashboardFeeds } from "~/features/dashboard/components/DashboardFeeds";
 import { TenantSetupChecklist } from "~/features/dashboard/components/TenantSetupChecklist";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
 import { useCurrentAccess } from "~/features/shell/context";
+import { useTenantPendingCounts } from "~/features/shell/pending";
 import { llmUsageOverviewQuery } from "~/features/usage/api";
 import {
   cacheHitRate,
@@ -80,6 +76,7 @@ type MetricRoute =
   | "/t/$tenantSlug/targets"
   | "/t/$tenantSlug/nodes"
   | "/t/$tenantSlug/instances"
+  | "/t/$tenantSlug/config/quotas"
   | "/t/$tenantSlug/capabilities";
 type MetricProps = {
   icon: LucideIcon;
@@ -101,11 +98,10 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const access = useCurrentAccess();
   const canCaps = useCan("capabilities.view");
   const canInstances = useCan("instances.view");
-  const canEgress = useCan("config.view");
+  const canConfig = useCan("config.view");
   const canUsage = useCan("usage.view");
-  const canProviderRequests = Boolean(access && isTenantAdmin(access));
-  const canImageApprovals = useCanApproveImages();
-  const hasPendingScope = canEgress || canProviderRequests || canImageApprovals;
+  const pending = useTenantPendingCounts(access);
+  const hasPendingScope = pending.hasScope;
 
   const targets = useQuery(targetsQuery(tenant));
   const nodes = useAllNodes(tenant, targets.data?.items);
@@ -122,21 +118,6 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     }),
     enabled: canUsage && Boolean(access?.tenant.id),
     retry: false,
-  });
-  const egress = useQuery({
-    ...egressPendingCountQuery(tenant),
-    staleTime: PENDING_COUNT_STALE_MS,
-    enabled: canEgress,
-  });
-  const providerRequests = useQuery({
-    ...providerRequestsPendingCountQuery(tenant),
-    enabled: canProviderRequests,
-  });
-  const imageApprovals = useQuery({
-    ...customImagesQuery(tenant),
-    staleTime: PENDING_COUNT_STALE_MS,
-    enabled: canImageApprovals,
-    select: (data) => data.items.filter((img) => img.pending_revisions > 0).length,
   });
   const systemStatus = useQuery(dashboardSystemStatusQuery(tenant));
   const skills = useQuery({ ...skillsQuery(tenant), enabled: canCaps });
@@ -188,23 +169,16 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
       : "—";
 
   const alerts = targets.data && instances.data ? dashboardAlerts(nodes.nodes, byState) : null;
-  const pendingEgressCount = canEgress ? (egress.data ?? 0) : 0;
-  const pendingProviderCount = canProviderRequests ? (providerRequests.data ?? 0) : 0;
-  const pendingImageCount = canImageApprovals ? (imageApprovals.data ?? 0) : 0;
-  const totalPending = pendingEgressCount + pendingProviderCount + pendingImageCount;
-  const pendingLoading =
-    (canEgress && egress.isPending) ||
-    (canProviderRequests && providerRequests.isPending) ||
-    (canImageApprovals && imageApprovals.isPending);
-  const pendingError =
-    (canEgress ? egress.error : null) ??
-    (canProviderRequests ? providerRequests.error : null) ??
-    (canImageApprovals ? imageApprovals.error : null) ??
-    null;
+  const alertsError = targets.error ?? instances.error ?? null;
+  const pendingEgressCount = pending.egress;
+  const pendingProviderCount = pending.providerRequests;
+  const pendingImageCount = pending.customImages;
+  const totalPending = pending.total;
+  const pendingLoading = pending.isPending;
+  const pendingError = pending.error;
+  const dayFormatter = new Intl.DateTimeFormat(i18n.language, { month: "numeric", day: "numeric" });
   const trend = (usage.data?.items ?? []).map((d) => ({
-    day: new Intl.DateTimeFormat(i18n.language, { month: "numeric", day: "numeric" }).format(
-      new Date(`${d.date}T00:00:00`),
-    ),
+    day: dayFormatter.format(new Date(`${d.date}T00:00:00`)),
     hours: Math.round((d.instance_running_seconds / 3600) * 10) / 10,
   }));
   const capacity = targetUtilization(nodes.nodes).map((u) => ({
@@ -328,6 +302,8 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                 })
               : ""
           }
+          to={canConfig ? "/t/$tenantSlug/config/quotas" : undefined}
+          tenant={tenant}
         />
         {canCaps ? (
           <Metric
@@ -385,7 +361,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
             {usage.isPending ? (
               <Skeleton className="h-56" />
             ) : usage.isError ? (
-              <ErrorAlert error={usage.error} />
+              <ErrorAlert error={usage.error} onRetry={() => void usage.refetch()} />
             ) : (
               <ChartContainer
                 config={trendConfig}
@@ -431,7 +407,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                 {pendingLoading && totalPending === 0 ? (
                   <Skeleton className="h-16" />
                 ) : totalPending === 0 && pendingError ? (
-                  <ErrorAlert error={pendingError} />
+                  <ErrorAlert error={pendingError} onRetry={pending.refetchAll} />
                 ) : totalPending === 0 ? (
                   <p className="flex items-center gap-2 text-xs text-muted-foreground">
                     <CircleCheckIcon className="size-4 text-success-foreground" />
@@ -530,7 +506,15 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
               <CardTitle>{t("dashboard:alerts.title")}</CardTitle>
             </CardHeader>
             <CardContent>
-              {alerts === null ? (
+              {alertsError && alerts === null ? (
+                <ErrorAlert
+                  error={alertsError}
+                  onRetry={() => {
+                    void targets.refetch();
+                    void instances.refetch();
+                  }}
+                />
+              ) : alerts === null ? (
                 <Skeleton className="h-40" />
               ) : alerts.length === 0 ? (
                 <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -639,7 +623,9 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                   <Skeleton key={i} className="h-14" />
                 ))}
               </div>
-            ) : llmOverview.isError || !llmTotals || llmTotals.request_count === 0 ? (
+            ) : llmOverview.isError ? (
+              <ErrorAlert error={llmOverview.error} onRetry={() => void llmOverview.refetch()} />
+            ) : !llmTotals || llmTotals.request_count === 0 ? (
               <p className="text-xs text-muted-foreground">{t("dashboard:llmUsage.empty")}</p>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -706,7 +692,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
               {instances.isPending ? (
                 <Skeleton className="h-48" />
               ) : instances.isError ? (
-                <ErrorAlert error={instances.error} />
+                <ErrorAlert error={instances.error} onRetry={() => void instances.refetch()} />
               ) : stateSlices.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   {t("dashboard:stateBreakdown.empty")}
@@ -736,20 +722,48 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                     </PieChart>
                   </ChartContainer>
                   <ul className="flex w-full min-w-0 flex-1 flex-col gap-2 text-xs">
-                    {stateSlices.map((s) => (
-                      <li key={s.key} className="flex items-center justify-between gap-2">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span
-                            className="size-2.5 shrink-0 rounded-xs"
-                            style={{ backgroundColor: s.fill }}
-                          />
-                          <span className="truncate text-muted-foreground">
-                            {t(`dashboard:stateBreakdown.${s.key}` as never)}
+                    {stateSlices.map((s) => {
+                      const states =
+                        s.key === "running"
+                          ? (["running"] as const)
+                          : s.key === "hibernated"
+                            ? (["hibernated"] as const)
+                            : s.key === "stopped"
+                              ? (["stopped"] as const)
+                              : s.key === "failed"
+                                ? (["failed", "unavailable"] as const)
+                                : undefined;
+                      const content = (
+                        <>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="size-2.5 shrink-0 rounded-xs"
+                              style={{ backgroundColor: s.fill }}
+                            />
+                            <span className="truncate text-muted-foreground">
+                              {t(`dashboard:stateBreakdown.${s.key}` as never)}
+                            </span>
                           </span>
-                        </span>
-                        <span className="font-medium tabular-nums">{formatNumber(s.count)}</span>
-                      </li>
-                    ))}
+                          <span className="font-medium tabular-nums">{formatNumber(s.count)}</span>
+                        </>
+                      );
+                      return (
+                        <li key={s.key}>
+                          {states ? (
+                            <Link
+                              to="/t/$tenantSlug/instances"
+                              params={{ tenantSlug: tenant }}
+                              search={{ state: [...states] }}
+                              className="flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
+                            >
+                              {content}
+                            </Link>
+                          ) : (
+                            <div className="flex items-center justify-between gap-2">{content}</div>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
@@ -810,7 +824,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                 ))}
               </div>
             ) : systemStatus.isError ? (
-              <ErrorAlert error={systemStatus.error} />
+              <ErrorAlert error={systemStatus.error} onRetry={() => void systemStatus.refetch()} />
             ) : (
               <ul
                 className="flex flex-col divide-y text-sm"

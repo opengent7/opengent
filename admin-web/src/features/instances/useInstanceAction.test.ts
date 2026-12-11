@@ -1,4 +1,4 @@
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -97,6 +97,7 @@ describe("useInstanceAction", () => {
       headers: { "Idempotency-Key": expect.any(String) },
       body: { skip_snapshot: false, snapshot_id: undefined },
     });
+    await waitFor(() => expect(mocks.toastUpdate).toHaveBeenCalled());
     const update = mocks.toastUpdate.mock.calls.at(-1) as unknown as [
       string,
       { type: string; actionProps: { onClick: () => void } },
@@ -218,8 +219,15 @@ describe("Runtime upgrade responses", () => {
     );
   });
 
-  it("tracks the restart operation for asynchronous upgrades", async () => {
+  it("tracks the restart operation for asynchronous upgrades without blocking caller resolution", async () => {
+    let finishOp: (() => void) | undefined;
     mocks.upgrade.mockResolvedValue({ operation: { id: "op_upgrade", status: "running" } });
+    mocks.waitForOperation.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOp = () => resolve({ id: "op_upgrade", status: "succeeded" });
+        }),
+    );
     const { result } = renderHook(() => useInstanceAction("acme"));
     await act(() =>
       result.current(
@@ -237,9 +245,13 @@ describe("Runtime upgrade responses", () => {
         actionProps: expect.objectContaining({ onClick: expect.any(Function) }),
       }),
     );
-    expect(mocks.toastUpdate).toHaveBeenCalledWith(
-      "toast",
-      expect.objectContaining({ type: "success" }),
+    expect(mocks.toastUpdate).not.toHaveBeenCalled();
+    finishOp?.();
+    await waitFor(() =>
+      expect(mocks.toastUpdate).toHaveBeenCalledWith(
+        "toast",
+        expect.objectContaining({ type: "success" }),
+      ),
     );
   });
 });

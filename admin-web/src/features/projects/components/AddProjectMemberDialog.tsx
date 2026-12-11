@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Button } from "~/components/ui/button";
@@ -31,6 +32,7 @@ import {
 import { PROJECT_ROLES } from "~/features/projects/components/ProjectMembersTab";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type AddProjectMemberDialogProps = {
   tenant: string;
@@ -63,7 +65,7 @@ export function AddProjectMemberDialog({
         path: { project: projectId },
         body: { user_id: user!.value, role },
       }),
-    invalidate: [projectKeys.members(tenant, projectId)],
+    invalidate: [projectKeys.members(tenant, projectId), projectKeys.list(tenant)],
     success: t("projects:members.added_toast"),
     onSuccess: () => close(false),
   });
@@ -72,9 +74,15 @@ export function AddProjectMemberDialog({
       setUser(null);
       setSearch("");
       setRole("project_member");
+      add.reset();
     }
     onOpenChange(next);
   }
+  const guard = useDirtyGuard({
+    dirty: user !== null || role !== "project_member",
+    blocked: add.isPending,
+    onClose: () => close(false),
+  });
   const activeMembers = (members.data?.items ?? []).filter(
     (m) => m.status === "active" && !exclude.has(m.user_id),
   );
@@ -113,12 +121,13 @@ export function AddProjectMemberDialog({
   const roleItems = PROJECT_ROLES.map((r) => ({ value: r, label: t(`shell:roles.${r}`) }));
 
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog open={open} onOpenChange={(next) => (next ? close(true) : guard.onOpenChange(false))}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("projects:members.add")}</DialogTitle>
         </DialogHeader>
         <FieldGroup>
+          {add.error ? <ErrorAlert error={add.error} /> : null}
           <Field>
             <FieldLabel htmlFor="add-member-user">{t("projects:members.member")}</FieldLabel>
             <SearchPicker
@@ -158,7 +167,7 @@ export function AddProjectMemberDialog({
             </Select>
           </Field>
           <DialogFooter>
-            <Button variant="outline" onClick={() => close(false)}>
+            <Button variant="outline" disabled={add.isPending} onClick={guard.requestClose}>
               {t("common:actions.cancel")}
             </Button>
             <Button disabled={!selectedUserValid || add.isPending} onClick={() => add.mutate()}>
@@ -168,6 +177,7 @@ export function AddProjectMemberDialog({
           </DialogFooter>
         </FieldGroup>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

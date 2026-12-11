@@ -95,12 +95,12 @@ it("defaults rotation overlap to 24 hours and rejects a value beyond seven days"
   await user.type(screen.getByLabelText("名称"), "rotation");
   await user.clear(screen.getByLabelText("重叠期（小时）"));
   await user.type(screen.getByLabelText("重叠期（小时）"), "169");
-  await user.click(screen.getByRole("button", { name: "创建" }));
+  await user.click(screen.getByRole("button", { name: "轮换" }));
   expect(await screen.findByText("请输入 0 至 168 之间的整数小时数。")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
   await user.clear(screen.getByLabelText("重叠期（小时）"));
   await user.type(screen.getByLabelText("重叠期（小时）"), "0");
-  await user.click(screen.getByRole("button", { name: "创建" }));
+  await user.click(screen.getByRole("button", { name: "轮换" }));
   expect(await screen.findByDisplayValue("ogt_rotated-key")).toBeVisible();
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ overlap_hours: 0 }));
 });

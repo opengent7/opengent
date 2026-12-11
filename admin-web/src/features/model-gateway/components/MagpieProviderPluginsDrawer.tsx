@@ -11,6 +11,7 @@ import {
   SparklesIcon,
   StarIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -30,7 +31,12 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Input } from "~/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import {
   Sheet,
   SheetContent,
@@ -51,19 +57,29 @@ import {
 } from "~/features/model-gateway/api";
 import { MagpiePluginSignInDialog } from "~/features/model-gateway/components/MagpiePluginSignInDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 import { safeHttpsUrl } from "~/lib/safeUrl";
 
 type MagpieProviderPluginsDrawerButtonProps = {
   tenant: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onOpenSettings?: () => void;
 };
 
 export function MagpieProviderPluginsDrawerButton({
   tenant,
+  open: controlledOpen,
+  onOpenChange,
   onOpenSettings,
 }: MagpieProviderPluginsDrawerButtonProps) {
   const { t } = useTranslation("modelGateway");
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
 
   return (
     <>
@@ -106,12 +122,13 @@ function MagpieProviderPluginsPanel({
   const [tab, setTab] = useState<"installed" | "catalog">("installed");
   const [customSpec, setCustomSpec] = useState("");
   const [catalogSearch, setCatalogSearch] = useState("");
+  const debouncedCatalogSearch = useDebouncedValue(catalogSearch.trim());
   const [signInPlugin, setSignInPlugin] = useState<ProviderPlugin | null>(null);
   const [uninstalling, setUninstalling] = useState<ProviderPlugin | null>(null);
 
   const installedQuery = useQuery(providerPluginsQuery(tenant));
   const catalogQuery = useQuery({
-    ...providerPluginCatalogQuery(tenant, catalogSearch),
+    ...providerPluginCatalogQuery(tenant, debouncedCatalogSearch),
     enabled: tab === "catalog",
   });
 
@@ -126,7 +143,7 @@ function MagpieProviderPluginsPanel({
       }),
     invalidate: [
       modelGatewayKeys.providerPlugins(tenant),
-      modelGatewayKeys.providerPluginCatalog(tenant, catalogSearch),
+      modelGatewayKeys.providerPluginCatalogAll(tenant),
     ],
     success: (p) =>
       t("modelGateway:magpiePlugins.install.success", {
@@ -178,7 +195,12 @@ function MagpieProviderPluginsPanel({
         path: { plugin: plugin.id },
         body: {},
       }),
-    invalidate: [modelGatewayKeys.providers(tenant), modelGatewayKeys.routeGroups(tenant)],
+    invalidate: [
+      modelGatewayKeys.providers(tenant),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
+      modelGatewayKeys.allRevisions(tenant),
+    ],
     success: (p) =>
       t("modelGateway:magpiePlugins.installed.providerCreated", {
         name: p.name,
@@ -190,7 +212,7 @@ function MagpieProviderPluginsPanel({
       api.modelGatewayPlugins.deleteModelGatewayProviderPlugin({ path: { plugin: plugin.id } }),
     invalidate: [
       modelGatewayKeys.providerPlugins(tenant),
-      modelGatewayKeys.providerPluginCatalog(tenant, catalogSearch),
+      modelGatewayKeys.providerPluginCatalogAll(tenant),
       modelGatewayKeys.providers(tenant),
       modelGatewayKeys.routeGroups(tenant),
       modelGatewayKeys.routeGroupDetails(tenant),
@@ -218,7 +240,10 @@ function MagpieProviderPluginsPanel({
       </div>
     );
   }
-  if (installedQuery.isError) return <ErrorAlert error={installedQuery.error} />;
+  if (installedQuery.isError)
+    return (
+      <ErrorAlert error={installedQuery.error} onRetry={() => void installedQuery.refetch()} />
+    );
 
   const installedItems = installedQuery.data.items;
 
@@ -417,10 +442,20 @@ function MagpieProviderPluginsPanel({
                         <Button
                           type="button"
                           size="sm"
-                          disabled={!d129Effective || disabled || createProviderMutation.isPending}
+                          disabled={
+                            !d129Effective ||
+                            disabled ||
+                            (createProviderMutation.isPending &&
+                              createProviderMutation.variables?.id === plugin.id)
+                          }
                           onClick={() => createProviderMutation.mutate(plugin)}
                         >
-                          <PlusIcon data-icon="inline-start" />
+                          {createProviderMutation.isPending &&
+                          createProviderMutation.variables?.id === plugin.id ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <PlusIcon data-icon="inline-start" />
+                          )}
                           {t("modelGateway:magpiePlugins.installed.createProvider")}
                         </Button>
                         <Button
@@ -437,10 +472,14 @@ function MagpieProviderPluginsPanel({
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={!d129Effective || disabled || syncMutation.isPending}
+                          disabled={
+                            !d129Effective ||
+                            disabled ||
+                            (syncMutation.isPending && syncMutation.variables?.id === plugin.id)
+                          }
                           onClick={() => syncMutation.mutate(plugin)}
                         >
-                          {syncMutation.isPending ? (
+                          {syncMutation.isPending && syncMutation.variables?.id === plugin.id ? (
                             <Spinner />
                           ) : (
                             <RefreshCwIcon data-icon="inline-start" />
@@ -499,6 +538,16 @@ function MagpieProviderPluginsPanel({
             <InputGroupAddon>
               <SearchIcon />
             </InputGroupAddon>
+            {catalogSearch ? (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  aria-label={t("common:actions.clear")}
+                  onClick={() => setCatalogSearch("")}
+                >
+                  <XIcon />
+                </InputGroupButton>
+              </InputGroupAddon>
+            ) : null}
           </InputGroup>
 
           {catalogQuery.isPending ? (
@@ -507,7 +556,7 @@ function MagpieProviderPluginsPanel({
               <Skeleton className="h-20" />
             </div>
           ) : catalogQuery.isError ? (
-            <ErrorAlert error={catalogQuery.error} />
+            <ErrorAlert error={catalogQuery.error} onRetry={() => void catalogQuery.refetch()} />
           ) : (
             <div className="flex flex-col gap-2.5">
               {!catalogQuery.data.remote_loaded ? (

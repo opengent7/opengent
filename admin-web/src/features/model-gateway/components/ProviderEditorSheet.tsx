@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BoxIcon, CopyIcon, ExternalLinkIcon, SparklesIcon } from "lucide-react";
+import { BoxIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -30,10 +30,7 @@ import {
   type UpstreamCloudConfig,
   validGatewayURL,
 } from "~/features/model-gateway/api";
-import {
-  autoPublishRouteGroupsForProvider,
-  type AutoPublishModelTarget,
-} from "~/features/model-gateway/autoPublishRoutes";
+import { type AutoPublishModelTarget } from "~/features/model-gateway/autoPublishRoutes";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
 import { type EffortRounding } from "~/features/model-gateway/components/EffortRoundingField";
 import {
@@ -42,15 +39,26 @@ import {
 } from "~/features/model-gateway/components/ExternalConnectorEditor";
 import { ProviderAccountsSection } from "~/features/model-gateway/components/ProviderAccountsSection";
 import { ProviderAdvancedSection } from "~/features/model-gateway/components/ProviderAdvancedSection";
+import { ProviderBaseUrlSection } from "~/features/model-gateway/components/ProviderBaseUrlSection";
+import { ProviderCloudConfigSection } from "~/features/model-gateway/components/ProviderCloudConfigSection";
+import {
+  defaultCloudConfigForUpstream,
+  defaultPlaceholderForProtocol,
+  EDITABLE_UPSTREAM_PROVIDERS,
+  initialBaseApi,
+  initialProtocolUrls,
+  runAutoPublishRoutes,
+  syncProviderCatalogModels,
+} from "~/features/model-gateway/components/providerEditorHelpers";
 import { ProviderModelsSection } from "~/features/model-gateway/components/ProviderModelsSection";
 import { ProviderPresetPicker } from "~/features/model-gateway/components/ProviderPresetPicker";
-import { ProviderProbeResultsPanel } from "~/features/model-gateway/components/ProviderProbeResultsPanel";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { displayHost, legacyBaseToVersionedUrl } from "~/features/model-gateway/modelFamilies";
 import {
   type DraftUrls,
   effectiveConfiguredProtocols,
   isCloudUpstreamProvider,
+  isValidBaseSyncUrl,
   type ProviderDraftState,
   resolveProbeTarget,
   transitionClearPreset,
@@ -62,10 +70,7 @@ import {
 import { useProviderAccounts } from "~/features/model-gateway/useProviderAccounts";
 import { useProviderAdvancedSettings } from "~/features/model-gateway/useProviderAdvancedSettings";
 import { useProviderDraftGuard } from "~/features/model-gateway/useProviderDraftGuard";
-import {
-  type ProviderDraftModel,
-  useProviderModels,
-} from "~/features/model-gateway/useProviderModels";
+import { useProviderModels } from "~/features/model-gateway/useProviderModels";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -112,223 +117,6 @@ type ProviderEditorSheetProps = {
   onRequestDelete?: (provider: GatewayProvider) => void;
   onRequestDuplicate?: (template: ProviderEditorDuplicate) => void;
 };
-
-function initialBaseApi(p: GatewayProvider | null): Protocol {
-  if (
-    p?.base_api === "chat" ||
-    p?.base_api === "responses" ||
-    p?.base_api === "anthropic" ||
-    p?.base_api === "gemini"
-  ) {
-    return p.base_api;
-  }
-  if (p?.chat_base_url) return "chat";
-  if (p?.responses_base_url) return "responses";
-  if (p?.anthropic_base_url) return "anthropic";
-  if (p?.gemini_base_url) return "gemini";
-  if (p?.upstream_provider === "anthropic") return "anthropic";
-  if (p?.upstream_provider === "gemini") return "gemini";
-  return "chat";
-}
-
-function initialProtocolUrls(p: GatewayProvider | null, baseApi: Protocol) {
-  let chat = p?.chat_base_url ?? "";
-  let responses = p?.responses_base_url ?? "";
-  let anthropic = p?.anthropic_base_url ?? "";
-  let gemini = p?.gemini_base_url ?? "";
-  if (p?.upstream_base_url && !chat && !responses && !anthropic && !gemini) {
-    if (baseApi === "anthropic") anthropic = p.upstream_base_url;
-    else if (baseApi === "responses") responses = p.upstream_base_url;
-    else if (baseApi === "gemini") gemini = p.upstream_base_url;
-    else chat = p.upstream_base_url;
-  }
-  return { chat, responses, anthropic, gemini };
-}
-
-function defaultPlaceholderForProtocol(proto: Protocol): string {
-  if (proto === "anthropic") return "https://api.anthropic.com";
-  if (proto === "gemini") return "https://generativelanguage.googleapis.com";
-  return "https://api.openai.com/v1";
-}
-
-function vertexHostForLocation(loc: string): string {
-  const clean = loc.trim().toLowerCase();
-  if (!clean || clean === "global") return "aiplatform.googleapis.com";
-  if (clean === "us" || clean === "eu") return `aiplatform.${clean}.rep.googleapis.com`;
-  return `${clean}-aiplatform.googleapis.com`;
-}
-
-function isStandardBedrockUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return true;
-  try {
-    const host = new URL(trimmed).hostname.toLowerCase();
-    return (
-      (host.startsWith("bedrock-runtime.") && host.endsWith(".amazonaws.com")) ||
-      (host.startsWith("bedrock-mantle.") && host.endsWith(".api.aws"))
-    );
-  } catch {
-    return false;
-  }
-}
-
-function isStandardVertexUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return true;
-  try {
-    const host = new URL(trimmed).hostname.toLowerCase();
-    return (
-      host === "aiplatform.googleapis.com" ||
-      host.endsWith("-aiplatform.googleapis.com") ||
-      (host.startsWith("aiplatform.") && host.endsWith(".rep.googleapis.com"))
-    );
-  } catch {
-    return false;
-  }
-}
-
-async function runAutoPublishRoutes(opts: {
-  created: GatewayProvider;
-  targets: AutoPublishModelTarget[];
-  invalidateRouteGroups: () => void;
-  t: ReturnType<typeof useTranslation<["modelGateway", "common"]>>["t"];
-}) {
-  try {
-    const summary = await autoPublishRouteGroupsForProvider(opts.created, opts.targets);
-    opts.invalidateRouteGroups();
-    if (summary.created > 0 || summary.updated > 0) {
-      toast.add({
-        type: summary.failed.length > 0 ? "warning" : "success",
-        title: opts.t("modelGateway:providerEditor.autoPublishDone", {
-          created: summary.created,
-          updated: summary.updated,
-          failed: summary.failed.length,
-        }),
-      });
-    }
-    if (summary.skippedDraftsOrScope > 0) {
-      toast.add({
-        type: "info",
-        title: opts.t("modelGateway:providerEditor.autoPublishSkippedDrafts", {
-          count: summary.skippedDraftsOrScope,
-        }),
-      });
-    }
-    if (summary.failed.length > 0) {
-      toast.add({
-        type: "warning",
-        title: opts.t("modelGateway:providerEditor.autoPublishFailed", {
-          failed: summary.failed.length,
-          reason: gatewayErrorMessage(summary.failed[0]!.error, "publish"),
-        }),
-      });
-    }
-  } catch (err) {
-    toast.add({
-      type: "warning",
-      title: opts.t("modelGateway:providerEditor.autoPublishFailed", {
-        failed: opts.targets.length,
-        reason: gatewayErrorMessage(err, "publish"),
-      }),
-    });
-  }
-}
-
-async function syncProviderCatalogModels(opts: {
-  tenant: string;
-  providerId: string;
-  mergedModels: ProviderDraftModel[];
-  sendPerProtocolUrls: boolean;
-  routableProtos: (protos: Protocol[], enforceConfigured: boolean) => Protocol[];
-  committedCatalog: Set<string>;
-  setProtocolOverrides: (
-    updater: (prev: Record<string, Protocol[]>) => Record<string, Protocol[]>,
-  ) => void;
-  setSelectedOverrides: (
-    updater: (prev: Record<string, boolean>) => Record<string, boolean>,
-  ) => void;
-  fetchFreshCatalog: () => Promise<
-    Awaited<ReturnType<typeof api.modelGateway.listModelCatalogEntries>>["items"]
-  >;
-  invalidateModels: () => void;
-}) {
-  let catalogAttempted = false;
-  try {
-    for (const m of opts.mergedModels) {
-      if (m.existingEntry) {
-        const protosChanged =
-          JSON.stringify([...m.protocols].sort()) !==
-          JSON.stringify([...m.existingEntry.protocols].sort());
-        if (m.selected !== m.existingEntry.enabled || protosChanged) {
-          catalogAttempted = true;
-          await api.modelGateway.updateModelCatalogEntry({
-            path: { provider: opts.providerId, model: m.existingEntry.id },
-            body: {
-              enabled: m.selected,
-              ...(protosChanged ? { protocols: m.protocols } : {}),
-            },
-          });
-        }
-      } else if (m.selected && !opts.committedCatalog.has(m.id)) {
-        const desiredProtos = opts.routableProtos(m.protocols, opts.sendPerProtocolUrls);
-        if (desiredProtos.length === 0) continue;
-        catalogAttempted = true;
-        try {
-          await api.modelGateway.createModelCatalogEntry({
-            path: { provider: opts.providerId },
-            body: {
-              backend_model: m.id,
-              model_slug: m.id,
-              display_name: m.displayName || undefined,
-              protocols: desiredProtos,
-              context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
-              enabled: true,
-            },
-          });
-          opts.committedCatalog.add(m.id);
-        } catch (err) {
-          // Reconcile server state on 409 instead of swallowing it in case a concurrent admin created it differently.
-          if (
-            typeof err === "object" &&
-            err !== null &&
-            "code" in err &&
-            (err as { code?: unknown }).code === "CONFLICT"
-          ) {
-            // Save local overrides before reconciliation PATCH so a failed PATCH + refetch cannot revert chosen protocols.
-            opts.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
-            opts.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
-            const freshEntries = await opts.fetchFreshCatalog();
-            const existing = freshEntries.find(
-              (e) => e.backend_model === m.id && !e.backend_route_ref,
-            );
-            if (!existing) {
-              throw err;
-            }
-            const sameProtos =
-              JSON.stringify([...existing.protocols].sort()) ===
-              JSON.stringify([...desiredProtos].sort());
-            if (!existing.enabled || !sameProtos) {
-              await api.modelGateway.updateModelCatalogEntry({
-                path: { provider: opts.providerId, model: existing.id },
-                body: {
-                  enabled: true,
-                  ...(sameProtos ? {} : { protocols: desiredProtos }),
-                },
-              });
-            }
-            opts.committedCatalog.add(m.id);
-          } else {
-            throw err;
-          }
-        }
-      }
-    }
-  } finally {
-    if (catalogAttempted) {
-      opts.invalidateModels();
-    }
-  }
-}
 
 export function ProviderEditorSheet({
   tenant,
@@ -379,29 +167,6 @@ type NativeProviderEditorProps = Omit<
   initial: GatewayProvider | null;
   onSwitchToExternal?: () => void;
 };
-
-const EDITABLE_UPSTREAM_PROVIDERS = [
-  "openai_compatible",
-  "openai",
-  "anthropic",
-  "gemini",
-  "bedrock",
-  "vertex",
-  "azure",
-] as const;
-
-function defaultCloudConfigForUpstream(upstream: string): UpstreamCloudConfig {
-  if (upstream === "bedrock") {
-    return { aws_region: "us-east-1", aws_auth_mode: "sigv4", aws_api_mode: "invoke_model" };
-  }
-  if (upstream === "vertex") {
-    return { gcp_auth_mode: "service_account", gcp_location: "global", gcp_publisher: "google" };
-  }
-  if (upstream === "azure") {
-    return { azure_api_version: "2025-04-01-preview" };
-  }
-  return {};
-}
 
 function NativeProviderEditor({
   tenant,
@@ -462,6 +227,14 @@ function NativeProviderEditor({
   const [anthropicBaseUrl, setAnthropicBaseUrl] = useState(initUrls.anthropic);
   const [geminiBaseUrl, setGeminiBaseUrl] = useState(initUrls.gemini);
   const [modelsUrl, setModelsUrl] = useState(duplicateFrom?.modelsUrl ?? initial?.models_url ?? "");
+  // 基线快照：Base URL 变更时据此无损联动替换已填写的其他协议/模型列表地址。
+  const urlSyncBaselineRef = useRef<DraftUrls>({
+    chat: initUrls.chat,
+    responses: initUrls.responses,
+    anthropic: initUrls.anthropic,
+    gemini: initUrls.gemini,
+    models: duplicateFrom?.modelsUrl ?? initial?.models_url ?? "",
+  });
   // 初始化后的快照：用于判断基础字段是否存在未保存修改。
   const [baseline] = useState(() => ({
     name,
@@ -580,8 +353,23 @@ function NativeProviderEditor({
     contextEpoch: guard.getEpoch(),
   });
 
-  const handleUrlInputBlur = () =>
+  const applyDraftUrls = (nextUrls: DraftUrls, resetSyncBaseline: boolean) => {
+    setChatBaseUrl(nextUrls.chat);
+    setResponsesBaseUrl(nextUrls.responses);
+    setAnthropicBaseUrl(nextUrls.anthropic);
+    setGeminiBaseUrl(nextUrls.gemini);
+    setModelsUrl(nextUrls.models);
+    if (resetSyncBaseline) {
+      urlSyncBaselineRef.current = nextUrls;
+    }
+  };
+
+  const handleUrlInputBlur = () => {
+    if (isValidBaseSyncUrl(activeBaseUrl)) {
+      urlSyncBaselineRef.current = currentDraftUrls();
+    }
     guard.handleUrlInputBlur(currentDraftState(), accounts.clearDraftKeysUi);
+  };
 
   const consumeKeyClearGuard = (clickedBtn?: HTMLButtonElement | null): boolean =>
     guard.consumeKeyClearGuard(
@@ -602,17 +390,29 @@ function NativeProviderEditor({
       initial?.upstream_base_url,
   );
 
-  const probeConfigSig = [
-    baseApi,
-    effectiveCloudProvider ?? "",
-    JSON.stringify(upstreamConfig),
-    chatBaseUrl.trim(),
-    responsesBaseUrl.trim(),
-    anthropicBaseUrl.trim(),
-    geminiBaseUrl.trim(),
-    modelsUrl.trim(),
-    advanced.authHeader,
-  ].join("\0");
+  const buildProbeConfigSig = (
+    apiKind: Protocol,
+    urls: { chat: string; responses: string; anthropic: string; gemini: string; models: string },
+  ) =>
+    [
+      apiKind,
+      effectiveCloudProvider ?? "",
+      JSON.stringify(upstreamConfig),
+      urls.chat.trim(),
+      urls.responses.trim(),
+      urls.anthropic.trim(),
+      urls.gemini.trim(),
+      urls.models.trim(),
+      advanced.authHeader,
+    ].join("\0");
+
+  const probeConfigSig = buildProbeConfigSig(baseApi, {
+    chat: chatBaseUrl,
+    responses: responsesBaseUrl,
+    anthropic: anthropicBaseUrl,
+    gemini: geminiBaseUrl,
+    models: modelsUrl,
+  });
   const probeStale = probeResult !== null && probeResultSig !== probeConfigSig;
 
   const detectMutation = useMutation({
@@ -762,9 +562,14 @@ function NativeProviderEditor({
     fetchModelsMutation.reset();
   };
 
-  const setProtocolUrl = (proto: Protocol, val: string) => {
+  const setProtocolUrl = (proto: Protocol, val: string, cascadeFromBase = false) => {
     guard.resetBlurKeyGuard();
-    const res = transitionProtocolUrl(currentDraftState(), proto, val);
+    const res = transitionProtocolUrl(
+      currentDraftState(),
+      proto,
+      val,
+      cascadeFromBase ? { syncBaseline: urlSyncBaselineRef.current } : undefined,
+    );
     invalidateAsyncProbes(res.state.contextEpoch);
     setUrlsTouched(true);
     guard.setKeyBinding(res.state.keyBinding);
@@ -777,10 +582,7 @@ function NativeProviderEditor({
       setPresetUpstreamProvider(res.state.upstreamProvider);
     }
     models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-    if (proto === "chat") setChatBaseUrl(val);
-    else if (proto === "responses") setResponsesBaseUrl(val);
-    else if (proto === "gemini") setGeminiBaseUrl(val);
-    else setAnthropicBaseUrl(val);
+    applyDraftUrls(res.state.urls, !cascadeFromBase && isValidBaseSyncUrl(res.state.urls[baseApi]));
   };
 
   const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
@@ -811,11 +613,7 @@ function NativeProviderEditor({
       setName(preset.name);
     }
     setBaseApi(nextBaseApi);
-    setChatBaseUrl(nextUrls.chat);
-    setResponsesBaseUrl(nextUrls.responses);
-    setAnthropicBaseUrl(nextUrls.anthropic);
-    setGeminiBaseUrl(nextUrls.gemini);
-    setModelsUrl(nextUrls.models);
+    applyDraftUrls(nextUrls, true);
     advanced.setAuthHeader(aHeader);
     setUrlsTouched(true);
     setShowMoreEndpoints(Boolean(nextUrls.models || configuredProtos.length > 1));
@@ -856,10 +654,12 @@ function NativeProviderEditor({
         setPresetUpstreamProvider(res.state.upstreamProvider);
       }
       models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-      setChatBaseUrl(res.state.urls.chat);
-      setResponsesBaseUrl(res.state.urls.responses);
-      setAnthropicBaseUrl(res.state.urls.anthropic);
-      setGeminiBaseUrl(res.state.urls.gemini);
+      applyDraftUrls(res.state.urls, true);
+    } else {
+      const cur = currentDraftUrls();
+      if (isValidBaseSyncUrl(cur[nextApi])) {
+        urlSyncBaselineRef.current = cur;
+      }
     }
     setBaseApi(nextApi);
   };
@@ -900,22 +700,9 @@ function NativeProviderEditor({
       upstreamProvider: presetUpstreamProvider,
     });
     models.reconcileForUrls(nextUrls);
-    setChatBaseUrl(nextChat);
-    setResponsesBaseUrl(nextResponses);
-    setAnthropicBaseUrl(nextAnthropic);
-    setGeminiBaseUrl(nextGemini);
+    applyDraftUrls(nextUrls, true);
     setBaseApi(nextApi);
-    setProbeResultSig(
-      [
-        nextApi,
-        nextChat.trim(),
-        nextResponses.trim(),
-        nextAnthropic.trim(),
-        nextGemini.trim(),
-        modelsUrl.trim(),
-        advanced.authHeader,
-      ].join("\0"),
-    );
+    setProbeResultSig(buildProbeConfigSig(nextApi, nextUrls));
     if (probeResult.results.filter((r) => r.ok).length > 1) {
       setShowMoreEndpoints(true);
     }
@@ -1368,403 +1155,44 @@ function NativeProviderEditor({
             ) : null}
 
             {isCloudProvider ? (
-              <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
-                <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                  {t("modelGateway:cloudConfig.heading")}
-                </span>
-                {effectiveCloudProvider === "bedrock" ? (
-                  <div className="flex flex-col gap-3">
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="mgw-cloud-aws-region" className="text-xs">
-                          {t("modelGateway:cloudConfig.awsRegion")}
-                        </Label>
-                        <Input
-                          id="mgw-cloud-aws-region"
-                          className="font-mono text-xs"
-                          placeholder={t("modelGateway:cloudConfig.awsRegionPlaceholder")}
-                          value={upstreamConfig.aws_region ?? ""}
-                          onChange={(e) => {
-                            const region = e.target.value.trim();
-                            const apiMode = upstreamConfig.aws_api_mode || "invoke_model";
-                            setUpstreamConfig({ ...upstreamConfig, aws_region: region });
-                            const canSync =
-                              !editing ||
-                              (isStandardBedrockUrl(chatBaseUrl) &&
-                                isStandardBedrockUrl(responsesBaseUrl) &&
-                                isStandardBedrockUrl(anthropicBaseUrl));
-                            if (canSync && region) {
-                              if (apiMode === "mantle") {
-                                const url = `https://bedrock-mantle.${region}.api.aws`;
-                                setChatBaseUrl(url);
-                                setResponsesBaseUrl(url);
-                                setAnthropicBaseUrl(url);
-                              } else if (apiMode === "converse") {
-                                const url = `https://bedrock-runtime.${region}.amazonaws.com`;
-                                setChatBaseUrl(url);
-                                setResponsesBaseUrl("");
-                                setAnthropicBaseUrl("");
-                              } else {
-                                const url = `https://bedrock-runtime.${region}.amazonaws.com`;
-                                setChatBaseUrl(url);
-                                setAnthropicBaseUrl(url);
-                              }
-                            }
-                          }}
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <Label className="text-xs">
-                          {t("modelGateway:cloudConfig.awsAuthMode")}
-                        </Label>
-                        <ToggleGroup
-                          value={[upstreamConfig.aws_auth_mode || "sigv4"]}
-                          onValueChange={(vals) => {
-                            const next = vals[0] as "sigv4" | "bearer" | undefined;
-                            if (next) setUpstreamConfig({ ...upstreamConfig, aws_auth_mode: next });
-                          }}
-                          variant="outline"
-                          size="sm"
-                          spacing={1}
-                        >
-                          <ToggleGroupItem value="sigv4">
-                            {t("modelGateway:cloudConfig.awsAuthSigv4")}
-                          </ToggleGroupItem>
-                          <ToggleGroupItem value="bearer">
-                            {t("modelGateway:cloudConfig.awsAuthBearer")}
-                          </ToggleGroupItem>
-                        </ToggleGroup>
-                      </div>
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">{t("modelGateway:cloudConfig.awsApiMode")}</Label>
-                      <ToggleGroup
-                        value={[upstreamConfig.aws_api_mode || "invoke_model"]}
-                        onValueChange={(vals) => {
-                          const next = vals[0] as
-                            | "invoke_model"
-                            | "converse"
-                            | "mantle"
-                            | undefined;
-                          if (!next) return;
-                          setUpstreamConfig({ ...upstreamConfig, aws_api_mode: next });
-                          const canSync =
-                            !editing ||
-                            (isStandardBedrockUrl(chatBaseUrl) &&
-                              isStandardBedrockUrl(responsesBaseUrl) &&
-                              isStandardBedrockUrl(anthropicBaseUrl));
-                          if (canSync) {
-                            const region = upstreamConfig.aws_region?.trim() || "us-east-1";
-                            if (next === "mantle") {
-                              const url = `https://bedrock-mantle.${region}.api.aws`;
-                              setChatBaseUrl(url);
-                              setResponsesBaseUrl(url);
-                              setAnthropicBaseUrl(url);
-                              setBaseApi("chat");
-                            } else if (next === "converse") {
-                              const url = `https://bedrock-runtime.${region}.amazonaws.com`;
-                              setChatBaseUrl(url);
-                              setResponsesBaseUrl("");
-                              setAnthropicBaseUrl("");
-                              setBaseApi("chat");
-                            } else {
-                              const url = `https://bedrock-runtime.${region}.amazonaws.com`;
-                              setChatBaseUrl(url);
-                              setResponsesBaseUrl("");
-                              setAnthropicBaseUrl(url);
-                              setBaseApi("anthropic");
-                            }
-                          }
-                        }}
-                        variant="outline"
-                        size="sm"
-                        spacing={1}
-                        className="flex-wrap"
-                      >
-                        <ToggleGroupItem value="invoke_model">
-                          {t("modelGateway:cloudConfig.awsApiInvokeModel")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="converse">
-                          {t("modelGateway:cloudConfig.awsApiConverse")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="mantle">
-                          {t("modelGateway:cloudConfig.awsApiMantle")}
-                        </ToggleGroupItem>
-                      </ToggleGroup>
-                    </div>
-                  </div>
-                ) : null}
-                {effectiveCloudProvider === "vertex" ? (
-                  <div className="flex flex-col gap-3">
-                    <div className="flex flex-col gap-1.5">
-                      <Label className="text-xs">{t("modelGateway:cloudConfig.gcpAuthMode")}</Label>
-                      <ToggleGroup
-                        value={[upstreamConfig.gcp_auth_mode || "service_account"]}
-                        onValueChange={(vals) => {
-                          const next = vals[0] as "service_account" | "api_key" | undefined;
-                          if (!next) return;
-                          setUpstreamConfig({
-                            ...upstreamConfig,
-                            gcp_auth_mode: next,
-                            ...(next === "api_key" && !upstreamConfig.gcp_location
-                              ? { gcp_location: "global" }
-                              : {}),
-                          });
-                          const canSync =
-                            !editing ||
-                            (isStandardVertexUrl(geminiBaseUrl) &&
-                              isStandardVertexUrl(anthropicBaseUrl) &&
-                              isStandardVertexUrl(chatBaseUrl));
-                          if (canSync && next === "api_key") {
-                            const url = `https://${vertexHostForLocation(upstreamConfig.gcp_location || "global")}`;
-                            setGeminiBaseUrl(url);
-                            setChatBaseUrl("");
-                            setAnthropicBaseUrl("");
-                            setBaseApi("gemini");
-                          } else if (canSync && next === "service_account") {
-                            const url = `https://${vertexHostForLocation(upstreamConfig.gcp_location || "global")}`;
-                            setGeminiBaseUrl(url);
-                            setAnthropicBaseUrl(url);
-                            setChatBaseUrl(url);
-                          }
-                        }}
-                        variant="outline"
-                        size="sm"
-                        spacing={1}
-                        className="flex-wrap"
-                      >
-                        <ToggleGroupItem value="service_account">
-                          {t("modelGateway:cloudConfig.gcpAuthServiceAccount")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="api_key">
-                          {t("modelGateway:cloudConfig.gcpAuthApiKey")}
-                        </ToggleGroupItem>
-                      </ToggleGroup>
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="mgw-cloud-gcp-project" className="text-xs">
-                          {t("modelGateway:cloudConfig.gcpProjectId")}
-                        </Label>
-                        <Input
-                          id="mgw-cloud-gcp-project"
-                          className="font-mono text-xs"
-                          placeholder={
-                            upstreamConfig.gcp_auth_mode === "api_key"
-                              ? t("modelGateway:cloudConfig.gcpProjectIdOptionalPlaceholder")
-                              : t("modelGateway:cloudConfig.gcpProjectIdPlaceholder")
-                          }
-                          value={upstreamConfig.gcp_project_id ?? ""}
-                          onChange={(e) =>
-                            setUpstreamConfig({
-                              ...upstreamConfig,
-                              gcp_project_id: e.target.value.trim(),
-                            })
-                          }
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="mgw-cloud-gcp-location" className="text-xs">
-                          {t("modelGateway:cloudConfig.gcpLocation")}
-                        </Label>
-                        <Input
-                          id="mgw-cloud-gcp-location"
-                          className="font-mono text-xs"
-                          placeholder={t("modelGateway:cloudConfig.gcpLocationPlaceholder")}
-                          value={upstreamConfig.gcp_location ?? ""}
-                          onChange={(e) => {
-                            const loc = e.target.value.trim();
-                            setUpstreamConfig({ ...upstreamConfig, gcp_location: loc });
-                            const canSync =
-                              !editing ||
-                              (isStandardVertexUrl(geminiBaseUrl) &&
-                                isStandardVertexUrl(anthropicBaseUrl) &&
-                                isStandardVertexUrl(chatBaseUrl));
-                            if (canSync && loc) {
-                              const url = `https://${vertexHostForLocation(loc)}`;
-                              setGeminiBaseUrl(url);
-                              if (upstreamConfig.gcp_auth_mode === "api_key") {
-                                setAnthropicBaseUrl("");
-                                setChatBaseUrl("");
-                              } else {
-                                setAnthropicBaseUrl(url);
-                                setChatBaseUrl(url);
-                              }
-                            }
-                          }}
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <Label className="text-xs">
-                          {t("modelGateway:cloudConfig.gcpPublisher")}
-                        </Label>
-                        <ToggleGroup
-                          value={[upstreamConfig.gcp_publisher || "google"]}
-                          onValueChange={(vals) => {
-                            const next = vals[0] as "anthropic" | "google" | "openai" | undefined;
-                            if (next) setUpstreamConfig({ ...upstreamConfig, gcp_publisher: next });
-                          }}
-                          variant="outline"
-                          size="sm"
-                          spacing={1}
-                          className="flex-wrap"
-                        >
-                          <ToggleGroupItem value="google">
-                            {t("modelGateway:cloudConfig.gcpPublisherGoogle")}
-                          </ToggleGroupItem>
-                          <ToggleGroupItem value="anthropic">
-                            {t("modelGateway:cloudConfig.gcpPublisherAnthropic")}
-                          </ToggleGroupItem>
-                          <ToggleGroupItem value="openai">
-                            {t("modelGateway:cloudConfig.gcpPublisherOpenai")}
-                          </ToggleGroupItem>
-                        </ToggleGroup>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-                {effectiveCloudProvider === "azure" ? (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="mgw-cloud-azure-ver" className="text-xs">
-                        {t("modelGateway:cloudConfig.azureApiVersion")}
-                      </Label>
-                      <Input
-                        id="mgw-cloud-azure-ver"
-                        className="font-mono text-xs"
-                        placeholder={t("modelGateway:cloudConfig.azureApiVersionPlaceholder")}
-                        value={upstreamConfig.azure_api_version ?? ""}
-                        onChange={(e) =>
-                          setUpstreamConfig({
-                            ...upstreamConfig,
-                            azure_api_version: e.target.value.trim(),
-                          })
-                        }
-                      />
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor="mgw-cloud-azure-deploy" className="text-xs">
-                        {t("modelGateway:cloudConfig.azureDeployment")}
-                      </Label>
-                      <Input
-                        id="mgw-cloud-azure-deploy"
-                        className="font-mono text-xs"
-                        placeholder={t("modelGateway:cloudConfig.azureDeploymentPlaceholder")}
-                        value={upstreamConfig.azure_deployment ?? ""}
-                        onChange={(e) =>
-                          setUpstreamConfig({
-                            ...upstreamConfig,
-                            azure_deployment: e.target.value.trim(),
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-                ) : null}
-              </div>
+              <ProviderCloudConfigSection
+                effectiveCloudProvider={effectiveCloudProvider}
+                editing={editing}
+                upstreamConfig={upstreamConfig}
+                onUpstreamConfigChange={setUpstreamConfig}
+                currentDraftUrls={currentDraftUrls}
+                onApplySyncedUrls={(urls) => applyDraftUrls(urls, true)}
+                onBaseApiChange={setBaseApi}
+              />
             ) : null}
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
-              <Label className="text-muted-foreground sm:pt-2">
-                {t("modelGateway:providerEditor.baseUrl")}
-              </Label>
-              <div className="flex flex-col gap-2.5">
-                <ToggleGroup
-                  value={[baseApi]}
-                  onValueChange={(vals) => {
-                    const next = vals[0] as Protocol | undefined;
-                    if (next) handleProtocolTabChange(next);
-                  }}
-                  variant="outline"
-                  size="sm"
-                  spacing={1}
-                  className="flex-wrap"
-                >
-                  {PROTOCOLS.map((proto) => (
-                    <ToggleGroupItem key={proto} value={proto}>
-                      {t(`modelGateway:providerEditor.protocolTabs.${proto}`)}
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
-
-                <Input
-                  aria-label={t("modelGateway:providerEditor.baseUrl")}
-                  className="font-mono"
-                  placeholder={defaultPlaceholderForProtocol(baseApi)}
-                  value={activeBaseUrl}
-                  onChange={(e) => setProtocolUrl(baseApi, e.target.value)}
-                  onBlur={handleUrlInputBlur}
-                />
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={detectMutation.isPending}
-                    onClick={(e) => {
-                      if (consumeKeyClearGuard(e.currentTarget)) return;
-                      setProbeError(null);
-                      detectMutation.mutate({
-                        perModel: false,
-                        sig: probeConfigSig,
-                        epoch: guard.getEpoch(),
-                      });
-                    }}
-                  >
-                    {detectMutation.isPending ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : (
-                      <SparklesIcon data-icon="inline-start" />
-                    )}
-                    {detectMutation.isPending
-                      ? t("modelGateway:providerEditor.detecting")
-                      : t("modelGateway:providerEditor.detectProtocols")}
-                  </Button>
-                  <Input
-                    className="h-8 min-w-44 flex-1 text-xs"
-                    value={probeModel}
-                    onChange={(e) => {
-                      guard.resetBlurKeyGuard();
-                      setProbeModel(e.target.value);
-                    }}
-                    placeholder={t("modelGateway:providerEditor.probeModelPlaceholder")}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={detectMutation.isPending || models.selectedModels.length === 0}
-                    onClick={(e) => {
-                      if (consumeKeyClearGuard(e.currentTarget)) return;
-                      setProbeError(null);
-                      detectMutation.mutate({
-                        perModel: true,
-                        sig: probeConfigSig,
-                        epoch: guard.getEpoch(),
-                      });
-                    }}
-                  >
-                    {t("modelGateway:providerEditor.probeSelectedModels")}
-                  </Button>
-                </div>
-
-                {probeError ? (
-                  <ErrorAlert
-                    error={probeError}
-                    message={gatewayErrorMessage(probeError, "providerTest")}
-                  />
-                ) : null}
-
-                {probeResult ? (
-                  <ProviderProbeResultsPanel
-                    probeResult={probeResult}
-                    probeStale={probeStale}
-                    onUseDetected={handleUseDetected}
-                  />
-                ) : null}
-              </div>
-            </div>
+            <ProviderBaseUrlSection
+              baseApi={baseApi}
+              onProtocolTabChange={handleProtocolTabChange}
+              activeBaseUrl={activeBaseUrl}
+              onBaseUrlChange={(val) => setProtocolUrl(baseApi, val, true)}
+              onUrlBlur={handleUrlInputBlur}
+              detectPending={detectMutation.isPending}
+              probeModel={probeModel}
+              onProbeModelChange={(val) => {
+                guard.resetBlurKeyGuard();
+                setProbeModel(val);
+              }}
+              hasSelectedModels={models.selectedModels.length > 0}
+              onDetectClick={(e, perModel) => {
+                if (consumeKeyClearGuard(e.currentTarget)) return;
+                setProbeError(null);
+                detectMutation.mutate({
+                  perModel,
+                  sig: probeConfigSig,
+                  epoch: guard.getEpoch(),
+                });
+              }}
+              probeError={probeError}
+              probeResult={probeResult}
+              probeStale={probeStale}
+              onUseDetected={handleUseDetected}
+            />
 
             <ProviderAccountsSection
               editing={editing}
@@ -1825,7 +1253,7 @@ function NativeProviderEditor({
                   responsesBaseUrl,
                   anthropicBaseUrl,
                   geminiBaseUrl,
-                  onProtocolUrlChange: setProtocolUrl,
+                  onProtocolUrlChange: (proto, val) => setProtocolUrl(proto, val, false),
                   modelsUrl,
                   onModelsUrlChange: (nextVal) => {
                     guard.resetBlurKeyGuard();
@@ -1841,7 +1269,7 @@ function NativeProviderEditor({
                       setPresetUpstreamProvider(res.state.upstreamProvider);
                     }
                     models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-                    setModelsUrl(nextVal);
+                    applyDraftUrls(res.state.urls, isValidBaseSyncUrl(res.state.urls[baseApi]));
                   },
                   onUrlBlur: handleUrlInputBlur,
                   defaultPlaceholderForProtocol,

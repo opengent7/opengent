@@ -7,7 +7,7 @@ test.describe("sandbox instance switches", () => {
   test("super admin configures forced-restart notifications", async ({ page }) => {
     await mockApi(page, { persona: "superAdmin" });
     const state = await mockSandboxSwitches(page);
-    await page.goto("./platform/settings");
+    await page.goto("./platform/settings?tab=sandbox");
     const card = page.locator("[data-slot=card]").filter({ hasText: "沙箱实例" });
     await expect(
       card.getByRole("switch", { name: "强制重启时同时通知租户管理员" }),

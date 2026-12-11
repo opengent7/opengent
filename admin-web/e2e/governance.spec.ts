@@ -8,7 +8,7 @@ test.describe("dashboard, audit and settings", () => {
     state.nodes.tgt_main!.push(makeNode("nod_2", { hostname: "worker-2", status: "not_ready" }));
     state.instances[0]!.state = "failed";
     await page.goto("./t/acme");
-    await expect(page.getByRole("link", { name: "实例" }).last()).toContainText("3");
+    await expect(page.getByRole("link", { name: /^实例/ }).last()).toContainText("3");
     await expect(page.getByText("今天已唤醒 4 次")).toBeVisible();
     const alerts = page.getByRole("list", { name: "告警" });
     await expect(alerts).toContainText("main 的节点 worker-2 离线");
@@ -27,12 +27,20 @@ test.describe("dashboard, audit and settings", () => {
   test("audit log filters through the URL and opens the detail drawer", async ({ page }) => {
     await mockApi(page, { persona: "auditor" });
     await page.goto("./t/acme/audit?result=failure");
-    await expect(page.getByRole("button", { name: "deleteTarget" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "createProject" })).toHaveCount(0);
-    await page.getByRole("button", { name: "deleteTarget" }).click();
+    await expect(page.getByRole("button", { name: "删除执行目标" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "创建项目" })).toHaveCount(0);
+    await page.getByRole("button", { name: "删除执行目标" }).click();
     const drawer = page.getByRole("dialog");
-    await expect(drawer).toContainText("target / tgt_main");
+    await expect(drawer).toContainText("执行目标");
+    await expect(drawer).toContainText("tgt_main");
     await expect(drawer).toContainText('"reason": "denied"');
+    await drawer.getByRole("button", { name: "关闭" }).click();
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "导出" }).click();
+    await page.getByRole("menuitem", { name: "导出 CSV" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^audit-acme-\d{4}-\d{2}-\d{2}\.csv$/);
   });
 
   test("tenant settings: branding contrast, SSO and security policy", async ({ page }) => {
@@ -87,8 +95,10 @@ test.describe("dashboard, audit and settings", () => {
   test("agent versions are listed read-only", async ({ page }) => {
     await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/agents");
-    await expect(page.getByText("stable：2.1.40 · beta：—")).toBeVisible();
-    await expect(page.getByRole("row", { name: /2\.1\.10/ })).toContainText("已拉黑");
+    await page.getByRole("button", { name: "Claude Code 版本" }).click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("stable：2.1.40 · beta：—")).toBeVisible();
+    await expect(sheet.getByRole("row", { name: /2\.1\.10/ })).toContainText("已拉黑");
   });
 });
 
@@ -97,11 +107,10 @@ test.describe("project tabs", () => {
     page,
   }) => {
     const state = await mockApi(page, { persona: "projectAdmin" });
-    await page.goto("./t/acme/projects/prj_web?tab=lifecycle");
+    await page.goto("./t/acme/projects/prj_web?tab=environment");
     await expect(page.getByText("存活时间（分钟）").first()).toBeVisible();
     await expect(page.getByText("删除宽限期（小时）")).toHaveCount(0);
 
-    await page.getByRole("tab", { name: "出站" }).click();
     await page.getByRole("button", { name: "申请放行" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("目标").fill("pypi.internal.example.com");
@@ -122,7 +131,7 @@ test.describe("project tabs", () => {
     await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/projects/prj_web?tab=quota");
     await expect(page.getByText("同时运行")).toBeVisible();
-    await page.getByRole("tab", { name: "项目级密钥" }).click();
+    await page.getByRole("tab", { name: "能力与密钥" }).click();
     await page.getByRole("button", { name: "新建密钥" }).first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("button", { name: "API Key" })).toHaveCount(0);

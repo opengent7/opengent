@@ -20,6 +20,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
 import { projectKeys, projectLlmBudgetQuery } from "~/features/projects/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
 type Project = components["schemas"]["Project"];
@@ -51,7 +52,7 @@ export function ProjectLlmBudgetCard({ tenant, project }: { tenant: string; proj
       </CardHeader>
       {budgetQuery.isError ? (
         <CardContent>
-          <ErrorAlert error={budgetQuery.error} />
+          <ErrorAlert error={budgetQuery.error} onRetry={() => void budgetQuery.refetch()} />
         </CardContent>
       ) : budgetQuery.data ? (
         <ProjectLlmBudgetForm
@@ -85,7 +86,7 @@ function ProjectLlmBudgetForm({
   budget: ProjectLlmBudget;
   canEdit: boolean;
 }) {
-  const { t } = useTranslation(["projects", "common"]);
+  const { t, i18n } = useTranslation(["projects", "common"]);
   const id = useId();
   const initialDaily = budget.budget_usd_daily !== undefined ? String(budget.budget_usd_daily) : "";
   const initialMonthly =
@@ -150,13 +151,13 @@ function ProjectLlmBudgetForm({
     {
       key: "tokens",
       label: t("projects:llmBudget.usageTokensDaily", {
-        used: budget.usage_tokens_daily.toLocaleString(),
+        used: formatNumber(budget.usage_tokens_daily, i18n.language),
       }),
       limit: budget.budget_tokens_daily,
       limitText:
         budget.budget_tokens_daily !== undefined
           ? t("projects:llmBudget.usageLimit", {
-              limit: budget.budget_tokens_daily.toLocaleString(),
+              limit: formatNumber(budget.budget_tokens_daily, i18n.language),
             })
           : t("projects:llmBudget.unlimited"),
       used: budget.usage_tokens_daily,

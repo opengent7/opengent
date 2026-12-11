@@ -197,6 +197,7 @@
       "stopReason": "停止原因：{reason}",
       "bytes": "上行 {in} / 下行 {out}",
       "virtualKey": "虚拟 Key {id}",
+      "requestId": "请求 ID {id}",
       "tokensLine": "输入 {in} · 输出 {out}",
       "cacheRead": "缓存命中 {tokens}",
       "cacheWrite": "缓存写入 {tokens}",
@@ -223,6 +224,7 @@
   },
   "backendCosts": {
     "description": "外部后端上报、已同步的实际费用（{from} 至 {to}，UTC；只保留 30 天）。只有租户管理员看得到，不分摊到成员；每条记录对应请求的目录估算在这里标为已冲销，账本与其他报表中的估算不变。",
+    "rangeClamped": "后端费用仅保留最近 {days} 天（UTC），当前显示 {from} 至 {to}。",
     "off": "模型网关设置中未开启“记录外部后端实际费用”，不会同步新的后端费用。",
     "totals": "按连接合计",
     "totalsDescription": "不同单位分别合计（额度点数与美元不相加）；“已冲销的估算”是这些请求原来的目录估算。",

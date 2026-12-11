@@ -10,6 +10,11 @@ import { TenantSwitcher } from "~/features/shell/components/TenantSwitcher";
 import { UserMenu } from "~/features/shell/components/UserMenu";
 import { useShellStore } from "~/features/shell/store";
 
+const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+const COMMAND_SHORTCUT = IS_MAC ? "⌘K" : "Ctrl K";
+
 export function TopBar() {
   const { t } = useTranslation("shell");
   const openCommand = useShellStore((s) => s.setCommandOpen);
@@ -25,7 +30,7 @@ export function TopBar() {
       >
         <SearchIcon />
         <span className="sr-only lg:not-sr-only lg:flex-1 lg:text-left">{t("command.open")}</span>
-        <Kbd className="hidden lg:inline-flex">⌘K</Kbd>
+        <Kbd className="hidden lg:inline-flex">{COMMAND_SHORTCUT}</Kbd>
       </Button>
       <LocaleThemeToggles />
       <NotificationsMenu />

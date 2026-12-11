@@ -26,7 +26,7 @@ test("a member creates, rotates and revokes a model API key shown only once", as
   await create.getByRole("button", { name: "Create", exact: true }).click();
   await expect(create.getByText("Enter a whole number of days between 1 and 60.")).toBeVisible();
   await create.getByLabel("Lifetime (days)").fill("7");
-  await create.getByLabel("Model restriction").fill("claude-*, gpt-5");
+  await create.getByLabel("Scope & models").fill("claude-*, gpt-5");
   await create.getByRole("button", { name: "Create", exact: true }).click();
 
   const once = page.getByRole("dialog", { name: "Save your model API key" });
@@ -101,12 +101,13 @@ test("a tenant admin lists members' keys and revokes one", async ({ page }) => {
 
 test("the tenant admin turns model API keys on in the security policy", async ({ page }) => {
   const state = await mockApi(page, { persona: "tenantAdmin" });
-  await page.goto("./t/acme/settings?tab=security");
-  await page.getByRole("switch", { name: "Allow model API keys (virtual keys)" }).click();
-  await page.getByLabel("Maximum model API key lifetime (days)").fill("400");
-  await expect(page.getByText("Enter a whole number of days between 1 and 365.")).toBeVisible();
-  await page.getByLabel("Maximum model API key lifetime (days)").fill("30");
-  await page.getByRole("button", { name: "Save" }).last().click();
+  await page.goto("./t/acme/config/model-gateway?drawer=settings");
+  const drawer = page.getByRole("dialog");
+  await drawer.getByRole("switch", { name: "Allow model API keys" }).click();
+  await drawer.getByLabel("Maximum model API key lifetime (days)").fill("400");
+  await expect(drawer.getByText("Enter a whole number of days between 1 and 365.")).toBeVisible();
+  await drawer.getByLabel("Maximum model API key lifetime (days)").fill("30");
+  await drawer.getByRole("button", { name: "Save", exact: true }).click();
   await expect
     .poll(() => state.securityPolicy)
     .toMatchObject({

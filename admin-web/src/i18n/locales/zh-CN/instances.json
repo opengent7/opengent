@@ -134,6 +134,22 @@
       "ownerRequired": "请选择项目成员",
       "noCandidates": "暂无可接收此实例的项目成员"
     },
+    "rename": {
+      "label": "重命名",
+      "title": "重命名实例",
+      "description": "修改实例显示名称，不影响正在运行的工作区或连接地址。名称在同一项目内同一所有者的实例中须唯一。",
+      "nameLabel": "实例名称",
+      "nameInvalid": "请输入 1–100 个字符。",
+      "done": "实例已重命名为 {name}"
+    },
+    "revokeSessions": {
+      "label": "吊销全部会话",
+      "title": "吊销 {name} 内的全部会话？",
+      "descriptionRunning": "将立即断开该实例内所有已配对设备的 T3 会话（包含受控访问会话），所有客户端需要重新通过平台连接。",
+      "descriptionStopped": "实例当前未运行，将记录待吊销标记并在下一次启动前清除所有旧会话。",
+      "revoked": "已立即吊销 {name} 的 {count} 个活动会话",
+      "pending": "已为 {name} 登记会话吊销，将在下次启动前生效"
+    },
     "upgrade": {
       "label": "升级 Runtime",
       "title": "升级 Runtime",
@@ -163,9 +179,13 @@
     },
     "cancel": {
       "action": "取消等待",
+      "confirmTitle": "取消等待中的操作？",
+      "confirmDescription": "将请求取消当前等待的操作，实例会回到操作前的状态。",
       "requested": "已请求取消，实例将回到操作前的状态",
       "pending": "正在取消…"
     },
+    "backToInstance": "返回实例详情",
+    "backToInstances": "返回实例列表",
     "types": {
       "create": "创建",
       "start": "启动",

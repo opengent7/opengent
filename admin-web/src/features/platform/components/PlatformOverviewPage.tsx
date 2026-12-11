@@ -157,16 +157,21 @@ export function PlatformOverviewPage() {
 
   const suspendedList = suspendedTenants.data?.items ?? [];
   const suspendedTotal = counts?.tenants_suspended ?? suspendedTenants.data?.total ?? 0;
+  const alertsError = overview.error ?? runtimes.error ?? suspendedTenants.error ?? null;
   const alertsReady = Boolean(overview.data && runtimes.data && suspendedTenants.data);
+  const abnormalPoolTargets = Math.max(
+    0,
+    (targetStats?.pool_targets_total ?? 0) - (targetStats?.pool_targets_ready ?? 0),
+  );
   type PlatformAlertItem = {
     key: string;
     label: string;
     link?:
       | { to: "/platform/runtimes" }
-      | { to: "/platform/tenants" }
+      | { to: "/platform/tenants"; search?: { status?: "suspended" } }
       | { to: "/platform/signup-requests" }
       | { to: "/platform/pool" }
-      | { to: "/platform/image-build"; search: { tab: "queue" } };
+      | { to: "/platform/image-build"; search: { tab: "queue"; status?: "failed" } };
   };
   const alerts: PlatformAlertItem[] = [];
   if (alertsReady) {
@@ -188,7 +193,7 @@ export function PlatformOverviewPage() {
       alerts.push({
         key: `suspended-${x.id}`,
         label: t("platform:overview.suspended", { name: x.name }),
-        link: { to: "/platform/tenants" },
+        link: { to: "/platform/tenants", search: { status: "suspended" } },
       });
     }
     const moreSuspended = suspendedTotal - suspendedList.length;
@@ -196,7 +201,7 @@ export function PlatformOverviewPage() {
       alerts.push({
         key: "more-suspended",
         label: t("platform:overview.moreSuspended", { count: moreSuspended }),
-        link: { to: "/platform/tenants" },
+        link: { to: "/platform/tenants", search: { status: "suspended" } },
       });
     }
     if ((counts?.signup_requests_pending ?? 0) > 0) {
@@ -218,7 +223,7 @@ export function PlatformOverviewPage() {
       alerts.push({
         key: "abnormal-targets",
         label: t("platform:overview.abnormalTargets", { count: abnormalTargets }),
-        link: { to: "/platform/pool" },
+        link: abnormalPoolTargets > 0 ? { to: "/platform/pool" } : undefined,
       });
     }
     if (failedCount > 0) {
@@ -231,17 +236,23 @@ export function PlatformOverviewPage() {
       alerts.push({
         key: "failed-image-builds",
         label: t("platform:overview.failedImageBuilds", { count: imageBuilds?.failed_24h ?? 0 }),
-        link: { to: "/platform/image-build", search: { tab: "queue" } },
+        link: { to: "/platform/image-build", search: { tab: "queue", status: "failed" } },
       });
     }
   }
 
   const error = overview.error ?? suspendedTenants.error ?? runtimes.error ?? agents.error ?? null;
+  const retryAll = () => {
+    void overview.refetch();
+    void suspendedTenants.refetch();
+    void runtimes.refetch();
+    void agents.refetch();
+  };
 
   return (
     <div className="flex flex-col gap-5">
       <PageHeader title={t("nav:items.overview")} />
-      {error ? <ErrorAlert error={error} /> : null}
+      {error ? <ErrorAlert error={error} onRetry={retryAll} /> : null}
       <PlatformSetupChecklist runtimes={runtimes.data?.items} settings={systemSettings.data} />
 
       <div className="grid gap-px overflow-hidden rounded-xl bg-border ring-1 ring-border sm:grid-cols-2 @5xl:grid-cols-5">
@@ -353,7 +364,7 @@ export function PlatformOverviewPage() {
             {overview.isPending ? (
               <Skeleton className="h-56" />
             ) : overview.isError ? (
-              <ErrorAlert error={overview.error} />
+              <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
             ) : (
               <ChartContainer
                 config={trendConfig}
@@ -383,7 +394,9 @@ export function PlatformOverviewPage() {
             <CardTitle>{t("platform:overview.alerts")}</CardTitle>
           </CardHeader>
           <CardContent>
-            {!alertsReady ? (
+            {alertsError ? (
+              <ErrorAlert error={alertsError} onRetry={retryAll} />
+            ) : !alertsReady ? (
               <Skeleton className="h-40" />
             ) : alerts.length === 0 ? (
               <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -419,7 +432,7 @@ export function PlatformOverviewPage() {
             {overview.isPending ? (
               <Skeleton className="h-48" />
             ) : overview.isError ? (
-              <ErrorAlert error={overview.error} />
+              <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
             ) : stateSlices.length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 {t("platform:overview.stateBreakdown.empty")}
@@ -490,7 +503,7 @@ export function PlatformOverviewPage() {
                 ))}
               </div>
             ) : overview.isError ? (
-              <ErrorAlert error={overview.error} />
+              <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
             ) : topTenants.length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 {t("platform:overview.topTenants.empty")}
@@ -556,7 +569,7 @@ export function PlatformOverviewPage() {
                 ))}
               </div>
             ) : overview.isError ? (
-              <ErrorAlert error={overview.error} />
+              <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
             ) : (
               <ul
                 className="flex flex-col divide-y text-sm"

@@ -11,11 +11,12 @@ import {
   RouteIcon,
   WifiOffIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { useSecondTick } from "~/hooks/useSecondTick";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -55,7 +56,7 @@ function formatDuration(sec: number): string {
   return remM > 0 ? `${h}h ${remM}m` : `${h}h`;
 }
 
-/** 独立倒计时叶子组件，避免每秒 tick 触发整个健康总览表格重渲染。 */
+/** 独立倒计时叶子组件，复用全局单 1s tick，避免每个倒计时各开 interval 或触发总览表格重渲染。 */
 function CooldownCountdown({
   checkedAt,
   remainingSeconds,
@@ -64,11 +65,7 @@ function CooldownCountdown({
   remainingSeconds: number;
 }) {
   const { t } = useTranslation("modelGateway");
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+  const nowMs = useSecondTick();
   const checkedMs = Date.parse(checkedAt);
   const elapsed = !Number.isNaN(checkedMs)
     ? Math.max(0, Math.floor((nowMs - checkedMs) / 1000))
@@ -189,7 +186,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
   }
 
   if (healthQuery.isError) {
-    return <ErrorAlert error={healthQuery.error} />;
+    return <ErrorAlert error={healthQuery.error} onRetry={() => void healthQuery.refetch()} />;
   }
 
   const items = healthQuery.data?.items ?? [];
@@ -398,9 +395,12 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={resetGroupMutation.isPending}
+                      disabled={
+                        resetGroupMutation.isPending &&
+                        resetGroupMutation.variables?.routeGroupId === item.route_group_id
+                      }
                       onClick={() =>
-                        void resetGroupMutation.mutateAsync({
+                        resetGroupMutation.mutate({
                           routeGroupId: item.route_group_id,
                           health,
                         })

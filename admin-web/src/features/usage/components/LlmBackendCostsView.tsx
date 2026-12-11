@@ -4,8 +4,9 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { ReceiptIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
-import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -97,8 +98,27 @@ export function LlmBackendCostsView({
       meta: { label: t("backendCosts.columns.backendRequest") },
       cell: ({ row }) => (
         <div className="flex flex-col gap-0.5">
-          <span className="font-mono text-xs break-all">{row.original.backend_request_id}</span>
-          <span className="font-mono text-xs text-muted-foreground">{row.original.request_id}</span>
+          <div className="flex items-center gap-1">
+            <span
+              className="max-w-44 truncate font-mono text-xs"
+              title={row.original.backend_request_id}
+            >
+              {row.original.backend_request_id}
+            </span>
+            <CopyButton
+              value={row.original.backend_request_id}
+              label={t("backendCosts.columns.backendRequest")}
+            />
+          </div>
+          <div className="flex items-center gap-1">
+            <span
+              className="max-w-44 truncate font-mono text-xs text-muted-foreground"
+              title={row.original.request_id}
+            >
+              {row.original.request_id}
+            </span>
+            <CopyButton value={row.original.request_id} label={row.original.request_id} />
+          </div>
         </div>
       ),
     },
@@ -138,6 +158,8 @@ export function LlmBackendCostsView({
     },
   ];
 
+  const clamped = range.from !== from || range.to !== to;
+
   return (
     <div className="flex flex-col gap-4">
       {tenant.isSuccess && !recording ? (
@@ -145,9 +167,18 @@ export function LlmBackendCostsView({
           {t("backendCosts.off")}
         </p>
       ) : null}
-      {costs.error ? (
-        <ErrorAlert error={costs.error} />
-      ) : (
+      {clamped ? (
+        <Alert>
+          <AlertDescription>
+            {t("backendCosts.rangeClamped", {
+              days: RETENTION_DAYS,
+              from: range.from,
+              to: range.to,
+            })}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {costs.error ? null : (
         <Card size="sm">
           <CardHeader>
             <CardTitle>{t("backendCosts.totals")}</CardTitle>

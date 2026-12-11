@@ -22,7 +22,7 @@ import {
 import { RotationOriginalKeyOption } from "~/features/model-gateway/components/ConnectionOptions";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatDateTime } from "~/lib/format";
+import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type KeyRotationCardProps = { tenant: string; provider: GatewayProvider };
 
@@ -154,6 +154,7 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
 
 function OperationView({ operation: o }: { operation: GatewayOperation }) {
   const { t, i18n } = useTranslation("modelGateway");
+  const { formatDateTime } = useTimeZoneFormats();
   const running = operationInProgress(o.status);
   const time = o.finished_at ?? o.started_at ?? o.created_at;
   const errorText = (code: string) => {

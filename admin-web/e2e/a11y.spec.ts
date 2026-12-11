@@ -44,6 +44,7 @@ const PAGES: {
   { name: "platform overview", persona: "superAdmin", path: "./platform" },
   { name: "platform tenants", persona: "superAdmin", path: "./platform/tenants" },
   { name: "platform settings", persona: "superAdmin", path: "./platform/settings" },
+  { name: "account sessions", persona: "tenantAdmin", path: "./account/sessions" },
 ];
 
 // 排除头像缩写：axe 误判其为可见标签触发 WCAG 2.5.3，实际按钮名称为“用户菜单”。

@@ -1,15 +1,22 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRoundIcon, PlusIcon } from "lucide-react";
+import { KeyRoundIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { configKeys, secretsQuery } from "~/features/config/api";
 import { SecretDialog } from "~/features/config/components/SecretDialog";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -26,15 +33,28 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [editing, setEditing] = useState<Secret | "new" | null>(null);
   const [deleting, setDeleting] = useState<Secret | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const needle = searchText.trim().toLowerCase();
   const remove = useApiMutation({
     mutationFn: (s: Secret) => api.secrets.delete({ path: { secret: s.id } }),
     invalidate: [configKeys.secrets(tenant)],
     success: t("config:secrets.deleted"),
   });
   // 指定 project_id 时接口返回该项目可用的全部密钥（含租户级），这里只列本作用域的。
-  const rows = query.data?.items.filter(
+  const scopedRows = query.data?.items.filter(
     (s) => s.scope === scope && (scope === "tenant" || s.project_id === projectId),
   );
+  const rows = scopedRows
+    ? needle
+      ? scopedRows.filter((s) =>
+          [s.name, s.env_name, s.file_name, s.description]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase()
+            .includes(needle),
+        )
+      : scopedRows
+    : undefined;
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
 
   const columns: ColumnDef<Secret>[] = [
@@ -56,13 +76,22 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
       cell: ({ row }) => (
         <div className="flex flex-col gap-0.5">
           <Badge variant="secondary">{t(`config:secrets.types.${row.original.type}`)}</Badge>
-          {row.original.type === "env" ? (
-            <span className="font-mono">{row.original.env_name}</span>
+          {row.original.type === "env" && row.original.env_name ? (
+            <div className="flex items-center gap-1">
+              <span className="font-mono">{row.original.env_name}</span>
+              <CopyButton value={row.original.env_name} label={row.original.env_name} />
+            </div>
           ) : null}
           {row.original.type === "file" ? (
-            <span className="font-mono text-muted-foreground">
-              /run/opengent/secrets/{row.original.file_name}
-            </span>
+            <div className="flex items-center gap-1">
+              <span className="font-mono text-muted-foreground">
+                /run/opengent/secrets/{row.original.file_name}
+              </span>
+              <CopyButton
+                value={`/run/opengent/secrets/${row.original.file_name}`}
+                label={`/run/opengent/secrets/${row.original.file_name}`}
+              />
+            </div>
           ) : null}
         </div>
       ),
@@ -139,16 +168,52 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
         onRetry={() => void query.refetch()}
         getRowId={(s) => s.id}
         toolbar={
-          <Button size="sm" onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" />
-            {t("config:secrets.create")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-60">
+              <InputGroupInput
+                aria-label={t("config:secrets.searchPlaceholder")}
+                placeholder={t("config:secrets.searchPlaceholder")}
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              {searchText ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label={t("common:actions.clear")}
+                    onClick={() => setSearchText("")}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <PlusIcon data-icon="inline-start" />
+              {t("config:secrets.create")}
+            </Button>
+          </div>
         }
-        empty={{
-          icon: KeyRoundIcon,
-          title: t("config:secrets.empty"),
-          description: t("config:secrets.emptyDescription"),
-        }}
+        empty={
+          needle
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: KeyRoundIcon,
+                title: t("config:secrets.empty"),
+                description: t("config:secrets.emptyDescription"),
+              }
+        }
       />
       {editing ? (
         <SecretDialog

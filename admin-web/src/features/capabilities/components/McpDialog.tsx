@@ -1,6 +1,5 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDownIcon, ChevronUpIcon, SparklesIcon } from "lucide-react";
 import { type ClipboardEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -16,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
@@ -28,12 +27,25 @@ import {
   CapabilityDiscoverSection,
   type CustomMcpPrefill,
 } from "~/features/capabilities/components/CapabilityDiscoverSection";
-import { McpPasteManyDialog } from "~/features/capabilities/components/McpPasteManyDialog";
+import { McpDisabledToolsField } from "~/features/capabilities/components/McpDisabledToolsField";
 import {
-  legacyPlaintextKey,
-  ValueRows,
-  type ValueRef,
-} from "~/features/capabilities/components/ValueRows";
+  type CmdLineError,
+  type Install,
+  type Mcp,
+  type OAuthTokenScope,
+  parseDisabledTools,
+  parseScopes,
+  type RemoteMode,
+  type ResolvedDraft,
+  sameOriginUrl,
+  type ViewMode,
+  webSearchCanonicalUrl,
+  type WebSearchProvider,
+} from "~/features/capabilities/components/mcpDialogTypes";
+import { McpPasteManyDialog } from "~/features/capabilities/components/McpPasteManyDialog";
+import { McpRemoteFields } from "~/features/capabilities/components/McpRemoteFields";
+import { McpStdioFields } from "~/features/capabilities/components/McpStdioFields";
+import { legacyPlaintextKey, type ValueRef } from "~/features/capabilities/components/ValueRows";
 import {
   CAPABILITY_DESCRIPTION_MAX,
   CAPABILITY_NAME_RE,
@@ -47,91 +59,11 @@ import {
   type ParsedMcpServer,
   parseMcpJson,
   recordToValueRefs,
-  splitCommandLine,
 } from "~/features/capabilities/mcpPaste";
 import { detectSensitiveCredential, filterMcpSecrets } from "~/features/capabilities/secretFilter";
 import { secretsQuery } from "~/features/config/api";
-import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
-
-type Mcp = components["schemas"]["McpServer"];
-type Install = { type: "npm" | "pypi"; package: string; version: string };
-type ViewMode = "form" | "json" | "market";
-type RemoteMode = "standard" | "oauth" | "web_search";
-type WebSearchProvider = "tavily" | "brave" | "exa" | "searxng";
-type OAuthTokenScope = "shared" | "per_user";
-const NO_INSTALL = "__none__";
-const NO_SECRET = "__none__";
-
-function webSearchCanonicalUrl(provider: WebSearchProvider, baseUrl: string): string {
-  const b = baseUrl.trim();
-  if (b) return b;
-  if (provider === "tavily") return "https://api.tavily.com/search";
-  if (provider === "brave") return "https://api.search.brave.com/res/v1/web/search";
-  if (provider === "exa") return "https://api.exa.ai/search";
-  return "";
-}
-
-function parseScopes(raw: string): string[] {
-  return [
-    ...new Set(
-      raw
-        .split(/[\s,]+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-  ];
-}
-
-function parseDisabledTools(raw: string): string[] {
-  return [
-    ...new Set(
-      raw
-        .split(/[\r\n,，]+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-    ),
-  ];
-}
-
-function sameOriginUrl(a: string | undefined, b: string | undefined): boolean {
-  if (!a || !b) return false;
-  try {
-    return new URL(a).origin === new URL(b).origin;
-  } catch {
-    return false;
-  }
-}
-
-type ResolvedDraft = {
-  name: string;
-  description: string;
-  kind: "stdio" | "remote";
-  command: string;
-  argsText: string;
-  env: ValueRef[];
-  install: Install | null;
-  url: string;
-  transport: "streamable_http" | "sse";
-  deliveryMode: "direct" | "gateway";
-  remoteMode: RemoteMode;
-  wsProvider: WebSearchProvider;
-  wsSecretId: string;
-  wsBaseUrl: string;
-  wsMaxResults: number;
-  oauthIssuerUrl: string;
-  oauthAuthUrl: string;
-  oauthTokenUrl: string;
-  oauthClientId: string;
-  oauthClientSecretId: string;
-  oauthScopesText: string;
-  oauthTokenScope: OAuthTokenScope;
-  headers: ValueRef[];
-  disabledToolsText: string;
-  agents: AgentKind[];
-  mode: "default" | "optional";
-};
 
 type McpDialogProps = {
   tenant: string;
@@ -184,9 +116,7 @@ export function McpDialog({
     }
     return "";
   });
-  const [cmdLineError, setCmdLineError] = useState<"unclosed_quote" | "shell_operator" | null>(
-    null,
-  );
+  const [cmdLineError, setCmdLineError] = useState<CmdLineError>(null);
   const [env, setEnv] = useState<ValueRef[]>(initial?.stdio?.env ?? []);
   const [install, setInstall] = useState<Install | null>(
     (initial?.stdio?.install as Install | undefined) ?? null,
@@ -210,9 +140,12 @@ export function McpDialog({
     initial?.remote?.builtin_web_search?.secret_id ?? "",
   );
   const [wsBaseUrl, setWsBaseUrl] = useState(initial?.remote?.builtin_web_search?.base_url ?? "");
-  const [wsMaxResults, setWsMaxResults] = useState<number>(
-    initial?.remote?.builtin_web_search?.max_results ?? 5,
+  const [wsMaxResultsText, setWsMaxResultsText] = useState(
+    String(initial?.remote?.builtin_web_search?.max_results ?? 5),
   );
+  const wsMaxResults = /^\d+$/.test(wsMaxResultsText.trim())
+    ? Number.parseInt(wsMaxResultsText.trim(), 10)
+    : Number.NaN;
   const [oauthIssuerUrl, setOauthIssuerUrl] = useState(initial?.remote?.oauth?.issuer_url ?? "");
   const [oauthAuthUrl, setOauthAuthUrl] = useState(initial?.remote?.oauth?.authorization_url ?? "");
   const [oauthTokenUrl, setOauthTokenUrl] = useState(initial?.remote?.oauth?.token_url ?? "");
@@ -1002,646 +935,87 @@ export function McpDialog({
                 </ToggleGroup>
               </Field>
               {kind === "stdio" ? (
-                <>
-                  {!advancedArgs ? (
-                    <Field data-invalid={Boolean(cmdLineError)}>
-                      <div className="flex items-center justify-between gap-2">
-                        <FieldLabel htmlFor="mcp-command">
-                          {t("capabilities:mcp.command")}
-                        </FieldLabel>
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                          onClick={() => {
-                            setCmdLineError(null);
-                            setAdvancedArgs(true);
-                          }}
-                        >
-                          <ChevronDownIcon className="size-3.5" />
-                          {t("capabilities:mcp.expandArgs")}
-                        </button>
-                      </div>
-                      <Input
-                        id="mcp-command"
-                        className="font-mono"
-                        placeholder="npx -y @acme/mcp@1.2.3"
-                        value={cmdLine}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setCmdLine(next);
-                          const split = splitCommandLine(next);
-                          if (split.ok) {
-                            setCmdLineError(null);
-                            setCommand(split.command);
-                            setArgsText(split.args.join("\n"));
-                          } else {
-                            setCmdLineError(split.reason);
-                          }
-                        }}
-                      />
-                      <FieldDescription>{t("capabilities:mcp.commandLineHelp")}</FieldDescription>
-                      {cmdLineError ? (
-                        <FieldError>
-                          {t(`capabilities:mcp.commandLineErrors.${cmdLineError}`)}
-                        </FieldError>
-                      ) : null}
-                    </Field>
-                  ) : (
-                    <>
-                      <Field>
-                        <div className="flex items-center justify-between gap-2">
-                          <FieldLabel htmlFor="mcp-command">
-                            {t("capabilities:mcp.command")}
-                          </FieldLabel>
-                          {canUseSingleLine ? (
-                            <button
-                              type="button"
-                              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                              onClick={() => {
-                                setCmdLine(formatCommandLine(command, effectiveArgs));
-                                setCmdLineError(null);
-                                setAdvancedArgs(false);
-                              }}
-                            >
-                              <ChevronUpIcon className="size-3.5" />
-                              {t("capabilities:mcp.collapseArgs")}
-                            </button>
-                          ) : null}
-                        </div>
-                        <Input
-                          id="mcp-command"
-                          className="font-mono"
-                          placeholder="npx"
-                          value={command}
-                          onChange={(e) => setCommand(e.target.value)}
-                          onPaste={(e) => {
-                            if (initial || argsText.trim() !== "") return;
-                            const pasted = e.clipboardData?.getData("text/plain") ?? "";
-                            if (!/\s/.test(pasted.trim()) || pasted.includes("{")) return;
-                            const split = splitCommandLine(pasted);
-                            if (split.ok && split.args.length > 0) {
-                              e.preventDefault();
-                              setCommand(split.command);
-                              setArgsText(split.args.join("\n"));
-                            }
-                          }}
-                        />
-                      </Field>
-                      <Field>
-                        <FieldLabel htmlFor="mcp-args">{t("capabilities:mcp.args")}</FieldLabel>
-                        <Textarea
-                          id="mcp-args"
-                          rows={3}
-                          className="font-mono"
-                          placeholder={"-y\n@acme/mcp@1.2.3"}
-                          value={argsText}
-                          onChange={(e) => setArgsText(e.target.value)}
-                        />
-                        <FieldDescription>{t("capabilities:mcp.argsHelp")}</FieldDescription>
-                      </Field>
-                    </>
-                  )}
-                  {detectedInstall ? (
-                    <button
-                      type="button"
-                      className="inline-flex w-fit items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1 text-xs text-foreground hover:bg-muted"
-                      onClick={() => setInstall(detectedInstall)}
-                    >
-                      <SparklesIcon className="size-3.5 text-primary" />
-                      {t("capabilities:mcp.detectedInstallHint", {
-                        type: detectedInstall.type === "npm" ? "npm" : "PyPI",
-                        pkg: detectedInstall.package,
-                        version: detectedInstall.version,
-                      })}
-                    </button>
-                  ) : null}
-                  <Field>
-                    <FieldLabel>{t("capabilities:mcp.install")}</FieldLabel>
-                    <div className="flex flex-wrap gap-2">
-                      <OptionSelect
-                        className="w-auto min-w-28"
-                        label={t("capabilities:mcp.installType")}
-                        value={install?.type ?? NO_INSTALL}
-                        options={[
-                          { value: NO_INSTALL, label: t("capabilities:mcp.noInstall") },
-                          { value: "npm", label: "npm" },
-                          { value: "pypi", label: "PyPI" },
-                        ]}
-                        onChange={(v) =>
-                          setInstall(
-                            v === NO_INSTALL
-                              ? null
-                              : {
-                                  type: v as Install["type"],
-                                  package: install?.package ?? "",
-                                  version: install?.version ?? "",
-                                },
-                          )
-                        }
-                      />
-                      {install ? (
-                        <>
-                          <Input
-                            aria-label={t("capabilities:mcp.package")}
-                            className="w-56 font-mono"
-                            placeholder="@acme/mcp"
-                            value={install.package}
-                            onChange={(e) => setInstall({ ...install, package: e.target.value })}
-                          />
-                          <Input
-                            aria-label={t("capabilities:mcp.version")}
-                            className="w-28 font-mono"
-                            placeholder="1.2.3"
-                            value={install.version}
-                            onChange={(e) => setInstall({ ...install, version: e.target.value })}
-                          />
-                        </>
-                      ) : null}
-                    </div>
-                    <FieldDescription>{t("capabilities:mcp.installHelp")}</FieldDescription>
-                  </Field>
-                  <Field>
-                    <FieldLabel>{t("capabilities:mcp.env")}</FieldLabel>
-                    <ValueRows
-                      label={t("capabilities:mcp.env")}
-                      rows={env}
-                      onChange={setEnv}
-                      secrets={secretOptions}
-                      namePlaceholder="API_TOKEN"
-                      tenant={tenant}
-                      projectId={projectId}
-                      serverName={name}
-                      fieldKind="env"
-                    />
-                  </Field>
-                </>
-              ) : (
-                <>
-                  <Field>
-                    <FieldLabel>{t("capabilities:mcp.deliveryMode")}</FieldLabel>
-                    <ToggleGroup
-                      variant="outline"
-                      size="sm"
-                      aria-label={t("capabilities:mcp.deliveryMode")}
-                      value={[deliveryMode]}
-                      onValueChange={(v) => {
-                        if (!v[0]) return;
-                        const next = v[0] as "direct" | "gateway";
-                        setDeliveryMode(next);
-                        if (next === "direct") setRemoteMode("standard");
-                      }}
-                    >
-                      <ToggleGroupItem value="gateway">
-                        {t("capabilities:mcp.deliveryModes.gateway")}
-                      </ToggleGroupItem>
-                      <ToggleGroupItem value="direct">
-                        {t("capabilities:mcp.deliveryModes.direct")}
-                      </ToggleGroupItem>
-                    </ToggleGroup>
-                    <FieldDescription>
-                      {deliveryMode === "gateway"
-                        ? t("capabilities:mcp.deliveryHelp.gateway")
-                        : t("capabilities:mcp.deliveryHelp.direct")}
-                    </FieldDescription>
-                  </Field>
-                  {deliveryMode === "gateway" ? (
-                    <Field>
-                      <FieldLabel>{t("capabilities:mcp.remoteModeLabel")}</FieldLabel>
-                      <ToggleGroup
-                        variant="outline"
-                        size="sm"
-                        aria-label={t("capabilities:mcp.remoteModeLabel")}
-                        value={[remoteMode]}
-                        onValueChange={(v) => {
-                          if (!v[0]) return;
-                          const next = v[0] as RemoteMode;
-                          setRemoteMode(next);
-                          if (next === "web_search") {
-                            setTransport("streamable_http");
-                            if (!url) setUrl(webSearchCanonicalUrl(wsProvider, wsBaseUrl));
-                          }
-                        }}
-                      >
-                        <ToggleGroupItem value="standard">
-                          {t("capabilities:mcp.remoteModes.standard")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="oauth">
-                          {t("capabilities:mcp.remoteModes.oauth")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="web_search">
-                          {t("capabilities:mcp.remoteModes.web_search")}
-                        </ToggleGroupItem>
-                      </ToggleGroup>
-                    </Field>
-                  ) : null}
-                  {deliveryMode === "gateway" && remoteMode === "web_search" ? (
-                    <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
-                      <p className="text-xs text-muted-foreground">
-                        {t("capabilities:mcp.webSearch.description")}
-                      </p>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <Field>
-                          <FieldLabel>{t("capabilities:mcp.webSearch.provider")}</FieldLabel>
-                          <OptionSelect
-                            label={t("capabilities:mcp.webSearch.provider")}
-                            value={wsProvider}
-                            options={[
-                              {
-                                value: "tavily",
-                                label: t("capabilities:mcp.webSearch.providers.tavily"),
-                              },
-                              {
-                                value: "brave",
-                                label: t("capabilities:mcp.webSearch.providers.brave"),
-                              },
-                              {
-                                value: "exa",
-                                label: t("capabilities:mcp.webSearch.providers.exa"),
-                              },
-                              {
-                                value: "searxng",
-                                label: t("capabilities:mcp.webSearch.providers.searxng"),
-                              },
-                            ]}
-                            onChange={(v) => {
-                              const next = v as WebSearchProvider;
-                              setWsProvider(next);
-                              setUrl(webSearchCanonicalUrl(next, wsBaseUrl));
-                            }}
-                          />
-                        </Field>
-                        <Field>
-                          <FieldLabel>{t("capabilities:mcp.webSearch.secret")}</FieldLabel>
-                          <OptionSelect
-                            label={t("capabilities:mcp.webSearch.secret")}
-                            value={wsSecretId || NO_SECRET}
-                            options={[
-                              {
-                                value: NO_SECRET,
-                                label:
-                                  wsProvider === "searxng"
-                                    ? t("capabilities:mcp.webSearch.secretOptionalPlaceholder")
-                                    : t("capabilities:mcp.webSearch.secretPlaceholder"),
-                              },
-                              ...secretOptions.map((s) => ({ value: s.id, label: s.name })),
-                            ]}
-                            onChange={(v) => setWsSecretId(v === NO_SECRET ? "" : v)}
-                          />
-                        </Field>
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
-                        <Field>
-                          <FieldLabel htmlFor="mcp-ws-base-url">
-                            {t("capabilities:mcp.webSearch.baseUrl")}
-                          </FieldLabel>
-                          <Input
-                            id="mcp-ws-base-url"
-                            className="font-mono"
-                            placeholder={
-                              wsProvider === "searxng"
-                                ? "https://search.example.com"
-                                : webSearchCanonicalUrl(wsProvider, "")
-                            }
-                            value={wsBaseUrl}
-                            onChange={(e) => {
-                              const next = e.target.value.trim();
-                              setWsBaseUrl(next);
-                              setUrl(webSearchCanonicalUrl(wsProvider, next));
-                            }}
-                          />
-                          <FieldDescription>
-                            {t("capabilities:mcp.webSearch.baseUrlHelp")}
-                          </FieldDescription>
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="mcp-ws-max-results">
-                            {t("capabilities:mcp.webSearch.maxResults")}
-                          </FieldLabel>
-                          <Input
-                            id="mcp-ws-max-results"
-                            type="number"
-                            min={1}
-                            max={20}
-                            value={wsMaxResults}
-                            onChange={(e) => {
-                              const n = Number.parseInt(e.target.value, 10);
-                              setWsMaxResults(Number.isNaN(n) ? 5 : Math.max(1, Math.min(20, n)));
-                            }}
-                          />
-                        </Field>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
-                        <Field>
-                          <FieldLabel htmlFor="mcp-url">{t("capabilities:mcp.url")}</FieldLabel>
-                          <Input
-                            id="mcp-url"
-                            className="font-mono"
-                            placeholder="https://mcp.example.com/mcp"
-                            value={url}
-                            onChange={(e) => setUrl(e.target.value.trim())}
-                          />
-                        </Field>
-                        <Field>
-                          <FieldLabel>{t("capabilities:mcp.transport")}</FieldLabel>
-                          <ToggleGroup
-                            variant="outline"
-                            size="sm"
-                            aria-label={t("capabilities:mcp.transport")}
-                            value={[transport]}
-                            onValueChange={(v) =>
-                              v[0] && setTransport(v[0] as "streamable_http" | "sse")
-                            }
-                          >
-                            <ToggleGroupItem value="streamable_http">
-                              Streamable HTTP
-                            </ToggleGroupItem>
-                            <ToggleGroupItem value="sse">SSE</ToggleGroupItem>
-                          </ToggleGroup>
-                        </Field>
-                      </div>
-                      {transport === "sse" ? (
-                        <FieldDescription>{t("capabilities:mcp.sseHelp")}</FieldDescription>
-                      ) : null}
-                      {deliveryMode === "gateway" && remoteMode === "oauth" ? (
-                        <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-xs text-muted-foreground">
-                              {t("capabilities:mcp.oauth.description")}
-                            </p>
-                            {initial && initial.delivery_mode === "gateway" ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={discoveringOAuth}
-                                onClick={async () => {
-                                  setDiscoveringOAuth(true);
-                                  try {
-                                    const res = await api.mcpServers.discoverOAuth({
-                                      path: { mcp_server: initial.id },
-                                    });
-                                    if (res.issuer_url) setOauthIssuerUrl(res.issuer_url);
-                                    if (res.authorization_url)
-                                      setOauthAuthUrl(res.authorization_url);
-                                    if (res.token_url) setOauthTokenUrl(res.token_url);
-                                    if (res.scopes?.length)
-                                      setOauthScopesText(res.scopes.join(" "));
-                                    toast.add({
-                                      type: "success",
-                                      title: t("capabilities:mcp.oauth.discoverSuccess"),
-                                    });
-                                  } catch (err) {
-                                    setError(err);
-                                  } finally {
-                                    setDiscoveringOAuth(false);
-                                  }
-                                }}
-                              >
-                                {discoveringOAuth ? <Spinner data-icon="inline-start" /> : null}
-                                {discoveringOAuth
-                                  ? t("capabilities:mcp.oauth.discovering")
-                                  : t("capabilities:mcp.oauth.discover")}
-                              </Button>
-                            ) : null}
-                          </div>
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <Field>
-                              <FieldLabel htmlFor="mcp-oauth-auth-url">
-                                {t("capabilities:mcp.oauth.authorizationUrl")}
-                              </FieldLabel>
-                              <Input
-                                id="mcp-oauth-auth-url"
-                                className="font-mono"
-                                placeholder="https://auth.example.com/authorize"
-                                value={oauthAuthUrl}
-                                onChange={(e) => setOauthAuthUrl(e.target.value.trim())}
-                              />
-                            </Field>
-                            <Field>
-                              <FieldLabel htmlFor="mcp-oauth-token-url">
-                                {t("capabilities:mcp.oauth.tokenUrl")}
-                              </FieldLabel>
-                              <Input
-                                id="mcp-oauth-token-url"
-                                className="font-mono"
-                                placeholder="https://auth.example.com/oauth/token"
-                                value={oauthTokenUrl}
-                                onChange={(e) => setOauthTokenUrl(e.target.value.trim())}
-                              />
-                            </Field>
-                          </div>
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <Field>
-                              <FieldLabel htmlFor="mcp-oauth-client-id">
-                                {t("capabilities:mcp.oauth.clientId")}
-                              </FieldLabel>
-                              <Input
-                                id="mcp-oauth-client-id"
-                                className="font-mono"
-                                value={oauthClientId}
-                                onChange={(e) => setOauthClientId(e.target.value)}
-                              />
-                            </Field>
-                            <Field>
-                              <FieldLabel>{t("capabilities:mcp.oauth.clientSecret")}</FieldLabel>
-                              <OptionSelect
-                                label={t("capabilities:mcp.oauth.clientSecret")}
-                                value={oauthClientSecretId || NO_SECRET}
-                                options={[
-                                  {
-                                    value: NO_SECRET,
-                                    label: t("capabilities:mcp.oauth.noClientSecret"),
-                                  },
-                                  ...secretOptions.map((s) => ({ value: s.id, label: s.name })),
-                                ]}
-                                onChange={(v) => setOauthClientSecretId(v === NO_SECRET ? "" : v)}
-                              />
-                            </Field>
-                          </div>
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <Field>
-                              <FieldLabel htmlFor="mcp-oauth-scopes">
-                                {t("capabilities:mcp.oauth.scopes")}
-                              </FieldLabel>
-                              <Input
-                                id="mcp-oauth-scopes"
-                                className="font-mono"
-                                placeholder="read write offline_access"
-                                value={oauthScopesText}
-                                onChange={(e) => setOauthScopesText(e.target.value)}
-                              />
-                            </Field>
-                            <Field>
-                              <FieldLabel>{t("capabilities:mcp.oauth.tokenScope")}</FieldLabel>
-                              <OptionSelect
-                                label={t("capabilities:mcp.oauth.tokenScope")}
-                                value={oauthTokenScope}
-                                options={[
-                                  {
-                                    value: "shared",
-                                    label: t("capabilities:mcp.oauth.tokenScopes.shared"),
-                                  },
-                                  {
-                                    value: "per_user",
-                                    label: t("capabilities:mcp.oauth.tokenScopes.per_user"),
-                                  },
-                                ]}
-                                onChange={(v) => setOauthTokenScope(v as OAuthTokenScope)}
-                              />
-                            </Field>
-                          </div>
-                          <Field>
-                            <FieldLabel htmlFor="mcp-oauth-issuer">
-                              {t("capabilities:mcp.oauth.issuerUrl")}
-                            </FieldLabel>
-                            <Input
-                              id="mcp-oauth-issuer"
-                              className="font-mono"
-                              placeholder="https://auth.example.com"
-                              value={oauthIssuerUrl}
-                              onChange={(e) => setOauthIssuerUrl(e.target.value.trim())}
-                            />
-                          </Field>
-                        </div>
-                      ) : null}
-                      <Field>
-                        <FieldLabel>{t("capabilities:mcp.headers")}</FieldLabel>
-                        <ValueRows
-                          label={t("capabilities:mcp.headers")}
-                          rows={headers}
-                          onChange={setHeaders}
-                          secrets={secretOptions}
-                          namePlaceholder="Authorization"
-                          withPrefix
-                          tenant={tenant}
-                          projectId={projectId}
-                          serverName={name}
-                          fieldKind="header"
-                          legacyPlaintextKeys={legacyPlaintextKeys}
-                        />
-                      </Field>
-                    </>
-                  )}
-                </>
-              )}
-              <Field>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <FieldLabel htmlFor="mcp-disabled-tools">
-                    {t("capabilities:mcp.disabledTools.label")}
-                  </FieldLabel>
-                  {initial && initial.kind === "remote" ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={discoveringTools}
-                      onClick={async () => {
-                        setDiscoveringTools(true);
-                        try {
-                          const res = await api.mcpServers.test({
-                            path: { mcp_server: initial.id },
-                          });
-                          if (!res.ok) {
-                            const reason = res.error_class
-                              ? t(`capabilities:mcp.errorClasses.${res.error_class}`, {
-                                  defaultValue: res.error_class,
-                                })
-                              : t("capabilities:mcp.errorClasses.internal");
-                            toast.add({
-                              type: "error",
-                              title: t("capabilities:mcp.disabledTools.discoverFailed", {
-                                reason: res.status_code
-                                  ? `${reason} (HTTP ${res.status_code})`
-                                  : reason,
-                              }),
-                            });
-                            return;
-                          }
-                          setDiscoveredTools(res.tools ?? []);
-                          setDiscoveredTruncated(Boolean(res.tools_truncated));
-                        } catch (err) {
-                          setError(err);
-                        } finally {
-                          setDiscoveringTools(false);
-                        }
-                      }}
-                    >
-                      {discoveringTools ? <Spinner data-icon="inline-start" /> : null}
-                      {t(
-                        discoveringTools
-                          ? "capabilities:mcp.disabledTools.discovering"
-                          : "capabilities:mcp.disabledTools.discoverAction",
-                      )}
-                    </Button>
-                  ) : null}
-                </div>
-                {discoveredTools ? (
-                  discoveredTools.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      {t("capabilities:mcp.disabledTools.discoveredEmpty")}
-                    </p>
-                  ) : (
-                    <div className="flex flex-col gap-2 rounded-md border bg-muted/20 p-3">
-                      <p className="text-xs font-medium text-muted-foreground">
-                        {t("capabilities:mcp.disabledTools.discoveredSummary", {
-                          count: discoveredTools.length,
-                        })}
-                      </p>
-                      {discoveredTruncated ? (
-                        <p className="text-xs text-muted-foreground">
-                          {t("capabilities:mcp.disabledTools.discoveredTruncated")}
-                        </p>
-                      ) : null}
-                      <div className="flex max-h-48 flex-col gap-1.5 overflow-y-auto pr-1">
-                        {discoveredTools.map((tool) => {
-                          const disabledSet = new Set(parseDisabledTools(disabledToolsText));
-                          const enabled = !disabledSet.has(tool.name);
-                          return (
-                            <label
-                              key={tool.name}
-                              className="flex cursor-pointer items-start gap-2 rounded px-1.5 py-1 text-xs hover:bg-muted/60"
-                            >
-                              <input
-                                type="checkbox"
-                                className="mt-0.5 size-3.5 shrink-0"
-                                checked={enabled}
-                                onChange={(e) => {
-                                  const next = new Set(parseDisabledTools(disabledToolsText));
-                                  if (e.target.checked) next.delete(tool.name);
-                                  else next.add(tool.name);
-                                  setDisabledToolsText([...next].join("\n"));
-                                }}
-                              />
-                              <span className="flex min-w-0 flex-col">
-                                <span className="font-mono font-medium text-foreground">
-                                  {tool.name}
-                                </span>
-                                {tool.description ? (
-                                  <span className="line-clamp-2 text-muted-foreground">
-                                    {tool.description}
-                                  </span>
-                                ) : null}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )
-                ) : null}
-                <Textarea
-                  id="mcp-disabled-tools"
-                  rows={2}
-                  className="font-mono text-xs"
-                  placeholder={t("capabilities:mcp.disabledTools.placeholder")}
-                  value={disabledToolsText}
-                  onChange={(e) => setDisabledToolsText(e.target.value)}
+                <McpStdioFields
+                  tenant={tenant}
+                  projectId={projectId}
+                  serverName={name}
+                  editing={Boolean(initial)}
+                  advancedArgs={advancedArgs}
+                  onAdvancedArgsChange={setAdvancedArgs}
+                  canUseSingleLine={canUseSingleLine}
+                  cmdLine={cmdLine}
+                  onCmdLineChange={setCmdLine}
+                  cmdLineError={cmdLineError}
+                  onCmdLineErrorChange={setCmdLineError}
+                  command={command}
+                  onCommandChange={setCommand}
+                  argsText={argsText}
+                  onArgsTextChange={setArgsText}
+                  effectiveArgs={effectiveArgs}
+                  detectedInstall={detectedInstall}
+                  install={install}
+                  onInstallChange={setInstall}
+                  env={env}
+                  onEnvChange={setEnv}
+                  secretOptions={secretOptions}
                 />
-                <FieldDescription>{t("capabilities:mcp.disabledTools.help")}</FieldDescription>
-              </Field>
+              ) : (
+                <McpRemoteFields
+                  tenant={tenant}
+                  projectId={projectId}
+                  initial={initial}
+                  serverName={name}
+                  deliveryMode={deliveryMode}
+                  onDeliveryModeChange={setDeliveryMode}
+                  remoteMode={remoteMode}
+                  onRemoteModeChange={setRemoteMode}
+                  url={url}
+                  onUrlChange={setUrl}
+                  transport={transport}
+                  onTransportChange={setTransport}
+                  wsProvider={wsProvider}
+                  onWsProviderChange={setWsProvider}
+                  wsSecretId={wsSecretId}
+                  onWsSecretIdChange={setWsSecretId}
+                  wsBaseUrl={wsBaseUrl}
+                  onWsBaseUrlChange={setWsBaseUrl}
+                  wsMaxResultsText={wsMaxResultsText}
+                  onWsMaxResultsTextChange={setWsMaxResultsText}
+                  oauthIssuerUrl={oauthIssuerUrl}
+                  onOauthIssuerUrlChange={setOauthIssuerUrl}
+                  oauthAuthUrl={oauthAuthUrl}
+                  onOauthAuthUrlChange={setOauthAuthUrl}
+                  oauthTokenUrl={oauthTokenUrl}
+                  onOauthTokenUrlChange={setOauthTokenUrl}
+                  oauthClientId={oauthClientId}
+                  onOauthClientIdChange={setOauthClientId}
+                  oauthClientSecretId={oauthClientSecretId}
+                  onOauthClientSecretIdChange={setOauthClientSecretId}
+                  oauthScopesText={oauthScopesText}
+                  onOauthScopesTextChange={setOauthScopesText}
+                  oauthTokenScope={oauthTokenScope}
+                  onOauthTokenScopeChange={setOauthTokenScope}
+                  discoveringOAuth={discoveringOAuth}
+                  onDiscoveringOAuthChange={setDiscoveringOAuth}
+                  headers={headers}
+                  onHeadersChange={setHeaders}
+                  secretOptions={secretOptions}
+                  legacyPlaintextKeys={legacyPlaintextKeys}
+                  onError={setError}
+                />
+              )}
+              <McpDisabledToolsField
+                initial={initial}
+                disabledToolsText={disabledToolsText}
+                onDisabledToolsTextChange={setDisabledToolsText}
+                discoveringTools={discoveringTools}
+                onDiscoveringToolsChange={setDiscoveringTools}
+                discoveredTools={discoveredTools}
+                onDiscoveredToolsChange={setDiscoveredTools}
+                discoveredTruncated={discoveredTruncated}
+                onDiscoveredTruncatedChange={setDiscoveredTruncated}
+                onError={setError}
+              />
               <AgentPicker
                 tenant={tenant}
                 capability="mcp"

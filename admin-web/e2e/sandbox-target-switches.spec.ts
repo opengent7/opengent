@@ -5,7 +5,7 @@ import { mockApi } from "./mockApi";
 test.describe("sandbox target switches", () => {
   test("super admin stops offering a sandbox driver", async ({ page }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
-    await page.goto("./platform/settings");
+    await page.goto("./platform/settings?tab=sandbox");
     const card = page.locator("[data-slot=card]").filter({ hasText: "沙箱平台驱动" });
     await expect(card.getByRole("switch", { name: "CubeSandbox" })).toBeChecked();
     await expect(card.getByRole("switch", { name: "Perplexity SPACE" })).toBeChecked();

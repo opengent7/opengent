@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronLeftIcon, PlayIcon, RocketIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { PlayIcon, RocketIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -52,24 +54,16 @@ export function CustomImageDetailPage(props: CustomImageDetailPageProps) {
   const query = useQuery(customImageQuery(props.tenant, props.imageId));
   return (
     <div className="flex flex-col gap-6">
-      <Button
-        variant="link"
-        className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-        nativeButton={false}
-        render={
-          <Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: props.tenant }} />
-        }
-      >
-        <ChevronLeftIcon data-icon="inline-start" />
+      <BackLink to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: props.tenant }}>
         {t("items.customImages")}
-      </Button>
+      </BackLink>
       {query.isPending ? (
         <div className="flex flex-col gap-3" aria-busy="true">
           <Skeleton className="h-7 w-48" />
           <Skeleton className="h-40" />
         </div>
       ) : query.isError ? (
-        <ErrorAlert error={query.error} />
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <ImageView {...props} image={query.data} />
       )}
@@ -97,6 +91,7 @@ function ImageView({
         image={image}
         canManage={canManage}
         onBuild={() => setBuilding({})}
+        onReviewPending={() => onTabChange("revisions")}
       />
       <ImageReadOnlyNote />
       <Tabs value={current} onValueChange={(v) => onTabChange(v as ImageTab)}>
@@ -104,6 +99,11 @@ function ImageView({
           {tabs.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`customImages:tabs.${x}`)}
+              {x === "revisions" && image.pending_revisions > 0 ? (
+                <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[10px] tabular-nums">
+                  {image.pending_revisions}
+                </Badge>
+              ) : null}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -168,9 +168,10 @@ type ImageHeaderProps = {
   image: CustomImage;
   canManage: boolean;
   onBuild: () => void;
+  onReviewPending: () => void;
 };
 
-function ImageHeader({ tenant, image, canManage, onBuild }: ImageHeaderProps) {
+function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: ImageHeaderProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const navigate = useNavigate();
   const projects = useQuery(tenantProjectsQuery(tenant));
@@ -203,13 +204,18 @@ function ImageHeader({ tenant, image, canManage, onBuild }: ImageHeaderProps) {
           <h1 className="text-2xl font-semibold tracking-tight">{image.name}</h1>
           <StatusBadge kind="customImage" status={image.status} />
           {image.pending_revisions > 0 ? (
-            <Badge variant="outline">
+            <Badge
+              variant="outline"
+              className="cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              render={<button type="button" onClick={onReviewPending} />}
+            >
               {t("customImages:pendingCount", { count: image.pending_revisions })}
             </Badge>
           ) : null}
         </div>
-        <p className="text-sm text-muted-foreground">
+        <p className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
           <span className="font-mono text-foreground">{image.key}</span>
+          <CopyButton value={image.key} label={image.name} />
           {" · "}
           {image.scope === "project"
             ? t("customImages:scope.projectOf", { name: projectName })

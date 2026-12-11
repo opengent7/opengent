@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
@@ -36,6 +37,7 @@ import { targetsQuery } from "~/features/machines/api";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { SLUG_PATTERN } from "~/features/projects/slug";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type InstanceClass = components["schemas"]["InstanceClass"];
 const GiB = 1024 ** 3;
@@ -145,12 +147,13 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
       allowedTargetTypes.includes(x.type as Values["allowed_target_types"][number]) &&
       (x.type === "kubernetes" || (level === "gvisor" && x.type === "docker")),
   ).length;
-  const { errors } = form.formState;
+  const { errors, isDirty } = form.formState;
   const num = { valueAsNumber: true } as const;
+  const guard = useDirtyGuard({ dirty: isDirty, blocked: save.isPending, onClose });
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+    <Dialog open onOpenChange={guard.onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
             {initial ? t("config:classes.edit") : t("config:classes.create")}
@@ -335,7 +338,12 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
             </Field>
             <FieldError errors={[errors.default]} />
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={onClose}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={save.isPending}
+                onClick={guard.requestClose}
+              >
                 {t("common:actions.cancel")}
               </Button>
               <Button type="submit" disabled={!scopeValid || save.isPending}>
@@ -346,6 +354,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
           </FieldGroup>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

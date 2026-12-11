@@ -1,6 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { BotIcon, KeyIcon, ShieldIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "~/components/ui/button";
@@ -19,7 +20,7 @@ import { signOut } from "~/features/auth/session";
 type NoAccessPageProps = { me: components["schemas"]["Me"]; tenantSlug?: string };
 
 export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
-  const { t } = useTranslation(["auth", "common"]);
+  const { t } = useTranslation(["auth", "common", "shell"]);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const current = me.tenants.find((m) => m.slug === tenantSlug);
@@ -66,6 +67,12 @@ export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
                 </>
               ) : null}
             </dl>
+            {me.user.is_super_admin ? (
+              <Button nativeButton={false} render={<Link to="/platform" />}>
+                <ShieldIcon data-icon="inline-start" />
+                {t("auth:noAccess.goPlatform")}
+              </Button>
+            ) : null}
             {others.length > 0 ? (
               <div className="flex flex-col gap-2">
                 <p className="text-xs text-muted-foreground">{t("auth:noAccess.switch")}</p>
@@ -82,6 +89,29 @@ export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
                 ))}
               </div>
             ) : null}
+            <div className="flex flex-col gap-2">
+              <p className="text-xs text-muted-foreground">{t("auth:noAccess.personalTools")}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  nativeButton={false}
+                  render={<Link to="/account/model-keys" />}
+                >
+                  <BotIcon data-icon="inline-start" />
+                  {t("shell:userMenu.modelKeys")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  nativeButton={false}
+                  render={<Link to="/account/api-tokens" />}
+                >
+                  <KeyIcon data-icon="inline-start" />
+                  {t("shell:userMenu.apiTokens")}
+                </Button>
+              </div>
+            </div>
           </CardContent>
           <CardFooter className="justify-end">
             <Button variant="ghost" onClick={onSignOut}>

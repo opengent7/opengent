@@ -57,7 +57,7 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
   const revoke = useApiMutation({
     mutationFn: (key: string) =>
       api.modelVirtualKeys.revoke({ path: { key }, headers: { "X-OpenGent-Tenant": tenant } }),
-    invalidate: [modelKeyKeys.tenantAll(tenant)],
+    invalidate: [modelKeyKeys.tenantAll(tenant), modelKeyKeys.mineAll(me.user.id, tenant)],
     success: t("modelKeys:revoked"),
   });
   const policy = query.data?.policy;
@@ -101,6 +101,7 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
       ) : null}
       <GatewayConnectPanel endpoints={policy?.endpoints} defaultOpen={false} />
       <ModelKeysTable
+        tenant={tenant}
         showMember
         data={query.data?.items}
         isPending={query.isPending}
@@ -160,6 +161,9 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
               body: buildUpdateModelKeyBody(input, false),
             });
             void queryClient.invalidateQueries({ queryKey: modelKeyKeys.tenantAll(tenant) });
+            void queryClient.invalidateQueries({
+              queryKey: modelKeyKeys.mineAll(me.user.id, tenant),
+            });
           }}
         />
       ) : null}

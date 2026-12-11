@@ -1,0 +1,110 @@
+import type { components } from "@opengent/sdk";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import { Spinner } from "~/components/ui/spinner";
+import { capKeys } from "~/features/capabilities/api";
+import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
+import { CAPABILITY_DESCRIPTION_MAX } from "~/features/capabilities/limits";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+
+type Skill = components["schemas"]["Skill"];
+
+export function SkillEditDialog({
+  tenant,
+  initial,
+  onClose,
+}: {
+  tenant: string;
+  initial: Skill;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const [description, setDescription] = useState(initial.description ?? "");
+  const [agents, setAgents] = useState<AgentKind[]>(
+    (initial.applicable_agents as AgentKind[] | undefined) ?? [],
+  );
+  const [error, setError] = useState<unknown>(null);
+  const valid = description.length <= CAPABILITY_DESCRIPTION_MAX;
+  const initialAgents = (initial.applicable_agents as AgentKind[] | undefined) ?? [];
+  const dirty =
+    description !== (initial.description ?? "") ||
+    JSON.stringify(agents) !== JSON.stringify(initialAgents);
+
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.skills.update({
+        path: { skill: initial.id },
+        body: { description, applicable_agents: agents },
+      }),
+    invalidate: [capKeys.all(tenant)],
+    success: t("capabilities:skill.updated"),
+    onSuccess: () => onClose(),
+  });
+  const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
+
+  return (
+    <Dialog open onOpenChange={guard.onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t("capabilities:skill.edit", { name: initial.name })}</DialogTitle>
+        </DialogHeader>
+        <FieldGroup>
+          {error ? <ErrorAlert error={error} /> : null}
+          <Field>
+            <FieldLabel htmlFor="skill-name">{t("capabilities:fields.name")}</FieldLabel>
+            <Input id="skill-name" className="font-mono" disabled value={initial.name} />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="skill-description">
+              {t("capabilities:fields.description")}
+            </FieldLabel>
+            <Input
+              id="skill-description"
+              maxLength={CAPABILITY_DESCRIPTION_MAX}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </Field>
+          <AgentPicker
+            tenant={tenant}
+            capability="skill"
+            idPrefix="skill-agent"
+            value={agents}
+            onChange={setAgents}
+          />
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            disabled={!valid || save.isPending}
+            onClick={() => {
+              setError(null);
+              save.mutate(undefined, { onError: setError });
+            }}
+          >
+            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("common:actions.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
+    </Dialog>
+  );
+}

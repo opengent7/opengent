@@ -9,9 +9,11 @@ import {
   KeyRoundIcon,
   PlugIcon,
   PlusIcon,
+  SearchIcon,
   ServerCogIcon,
   ShieldCheckIcon,
   TriangleAlertIcon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,6 +30,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { toast } from "~/components/ui/toast";
 import { useCan } from "~/features/access/useCan";
 import {
@@ -103,6 +111,43 @@ function nameCell(name: string, description: string) {
   );
 }
 
+function CapabilitySearchInput({
+  value,
+  onChange,
+  onClear,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  onClear: () => void;
+}) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  return (
+    <InputGroup className="w-60">
+      <InputGroupInput
+        aria-label={t("capabilities:searchPlaceholder")}
+        placeholder={t("capabilities:searchPlaceholder")}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <InputGroupAddon>
+        <SearchIcon />
+      </InputGroupAddon>
+      {value ? (
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton aria-label={t("common:actions.clear")} onClick={onClear}>
+            <XIcon />
+          </InputGroupButton>
+        </InputGroupAddon>
+      ) : null}
+    </InputGroup>
+  );
+}
+
+function matchesNeedle(needle: string, fields: readonly (string | undefined | null)[]): boolean {
+  if (!needle) return true;
+  return fields.filter(Boolean).join(" ").toLowerCase().includes(needle);
+}
+
 export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const admin = useCan("capabilities.view");
@@ -110,9 +155,12 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   const [editing, setEditing] = useState<Skill | "new" | null>(null);
   const [uploading, setUploading] = useState<Skill | null>(null);
   const [history, setHistory] = useState<Skill | null>(null);
-  const rows = query.data?.items.filter((s) =>
+  const [searchText, setSearchText] = useState("");
+  const needle = searchText.trim().toLowerCase();
+  const scopedRows = query.data?.items.filter((s) =>
     projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
   );
+  const rows = scopedRows?.filter((s) => matchesNeedle(needle, [s.name, s.description]));
   const columns: ColumnDef<Skill>[] = [
     {
       id: "name",
@@ -130,27 +178,22 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="tabular-nums">v{row.original.current_version}</span>
             {row.original.scan_status && row.original.scan_status !== "pending" ? (
-              <button
-                type="button"
-                className="cursor-pointer"
-                onClick={() => setHistory(row.original)}
+              <Badge
+                variant={
+                  row.original.scan_status === "high"
+                    ? "destructive"
+                    : row.original.scan_status === "warn"
+                      ? "outline"
+                      : "secondary"
+                }
+                className="cursor-pointer text-[10px] hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                render={<button type="button" onClick={() => setHistory(row.original)} />}
               >
-                <Badge
-                  variant={
-                    row.original.scan_status === "high"
-                      ? "destructive"
-                      : row.original.scan_status === "warn"
-                        ? "outline"
-                        : "secondary"
-                  }
-                  className="text-[10px]"
-                >
-                  {t(`capabilities:scan.status.${row.original.scan_status}`)}
-                  {(row.original.scan_findings_count ?? 0) > 0
-                    ? ` (${row.original.scan_findings_count})`
-                    : ""}
-                </Badge>
-              </button>
+                {t(`capabilities:scan.status.${row.original.scan_status}`)}
+                {(row.original.scan_findings_count ?? 0) > 0
+                  ? ` (${row.original.scan_findings_count})`
+                  : ""}
+              </Badge>
             ) : null}
           </div>
         ) : (
@@ -222,16 +265,36 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
         onRetry={() => void query.refetch()}
         getRowId={(s) => s.id}
         toolbar={
-          <Button size="sm" onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" />
-            {t("capabilities:skill.create")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CapabilitySearchInput
+              value={searchText}
+              onChange={setSearchText}
+              onClear={() => setSearchText("")}
+            />
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <PlusIcon data-icon="inline-start" />
+              {t("capabilities:skill.create")}
+            </Button>
+          </div>
         }
-        empty={{
-          icon: BlocksIcon,
-          title: t("capabilities:skill.empty"),
-          description: t("capabilities:skill.emptyDescription"),
-        }}
+        empty={
+          needle
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: BlocksIcon,
+                title: t("capabilities:skill.empty"),
+                description: t("capabilities:skill.emptyDescription"),
+              }
+        }
       />
       {editing ? (
         <SkillDialog
@@ -330,7 +393,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
       toast.add({
         type: "error",
         title: errorMessage(err),
-        description: id ? `request_id: ${id}` : undefined,
+        description: id ? t("common:errors.requestId", { id }) : undefined,
       });
     },
     onSettled: (_data, _err, m) =>
@@ -341,8 +404,13 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
         return next;
       }),
   });
-  const rows = query.data?.items.filter((s) =>
+  const [searchText, setSearchText] = useState("");
+  const needle = searchText.trim().toLowerCase();
+  const scopedRows = query.data?.items.filter((s) =>
     projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
+  );
+  const rows = scopedRows?.filter((s) =>
+    matchesNeedle(needle, [s.name, s.description, s.remote?.url, s.stdio?.command]),
   );
   const columns: ColumnDef<Mcp>[] = [
     {
@@ -545,16 +613,36 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
         onRetry={() => void query.refetch()}
         getRowId={(s) => s.id}
         toolbar={
-          <Button size="sm" onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" />
-            {t("capabilities:mcp.create")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CapabilitySearchInput
+              value={searchText}
+              onChange={setSearchText}
+              onClear={() => setSearchText("")}
+            />
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <PlusIcon data-icon="inline-start" />
+              {t("capabilities:mcp.create")}
+            </Button>
+          </div>
         }
-        empty={{
-          icon: ServerCogIcon,
-          title: t("capabilities:mcp.empty"),
-          description: t("capabilities:mcp.emptyDescription"),
-        }}
+        empty={
+          needle
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: ServerCogIcon,
+                title: t("capabilities:mcp.empty"),
+                description: t("capabilities:mcp.emptyDescription"),
+              }
+        }
       />
       {editing || prefill ? (
         <McpDialog
@@ -670,6 +758,11 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
   const [history, setHistory] = useState<Plugin | null>(null);
   const [egress, setEgress] = useState<Plugin | null>(null);
   const [review, setReview] = useState<{ plugin: Plugin; version: PluginVersion } | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const needle = searchText.trim().toLowerCase();
+  const rows = query.data?.items.filter((p) =>
+    matchesNeedle(needle, [p.name, p.description, p.agent]),
+  );
   const columns: ColumnDef<Plugin>[] = [
     {
       id: "name",
@@ -773,22 +866,42 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
     <>
       <DataTable
         columns={columns}
-        data={query.data?.items}
+        data={rows}
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(p) => p.id}
         toolbar={
-          <Button size="sm" onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" />
-            {t("capabilities:plugin.create")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CapabilitySearchInput
+              value={searchText}
+              onChange={setSearchText}
+              onClear={() => setSearchText("")}
+            />
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <PlusIcon data-icon="inline-start" />
+              {t("capabilities:plugin.create")}
+            </Button>
+          </div>
         }
-        empty={{
-          icon: PlugIcon,
-          title: t("capabilities:plugin.empty"),
-          description: t("capabilities:plugin.emptyDescription"),
-        }}
+        empty={
+          needle
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: PlugIcon,
+                title: t("capabilities:plugin.empty"),
+                description: t("capabilities:plugin.emptyDescription"),
+              }
+        }
       />
       {editing ? (
         <PluginDialog
@@ -853,9 +966,12 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery(instructionsQuery(tenant, projectId));
   const [editing, setEditing] = useState<Instruction | "new" | null>(null);
-  const rows = query.data?.items.filter((i) =>
+  const [searchText, setSearchText] = useState("");
+  const needle = searchText.trim().toLowerCase();
+  const scopedRows = query.data?.items.filter((i) =>
     projectId ? i.scope === "project" && i.project_id === projectId : i.scope === "tenant",
   );
+  const rows = scopedRows?.filter((i) => matchesNeedle(needle, [i.name, i.description]));
   const columns: ColumnDef<Instruction>[] = [
     {
       id: "name",
@@ -925,16 +1041,36 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
         onRetry={() => void query.refetch()}
         getRowId={(i) => i.id}
         toolbar={
-          <Button size="sm" onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" />
-            {t("capabilities:instruction.create")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CapabilitySearchInput
+              value={searchText}
+              onChange={setSearchText}
+              onClear={() => setSearchText("")}
+            />
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <PlusIcon data-icon="inline-start" />
+              {t("capabilities:instruction.create")}
+            </Button>
+          </div>
         }
-        empty={{
-          icon: FileTextIcon,
-          title: t("capabilities:instruction.empty"),
-          description: t("capabilities:instruction.emptyDescription"),
-        }}
+        empty={
+          needle
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: FileTextIcon,
+                title: t("capabilities:instruction.empty"),
+                description: t("capabilities:instruction.emptyDescription"),
+              }
+        }
       />
       {editing ? (
         <InstructionDialog
@@ -952,9 +1088,12 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery(subagentsQuery(tenant, projectId));
   const [editing, setEditing] = useState<Subagent | "new" | null>(null);
-  const rows = query.data?.items.filter((s) =>
+  const [searchText, setSearchText] = useState("");
+  const needle = searchText.trim().toLowerCase();
+  const scopedRows = query.data?.items.filter((s) =>
     projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
   );
+  const rows = scopedRows?.filter((s) => matchesNeedle(needle, [s.name, s.description]));
   const columns: ColumnDef<Subagent>[] = [
     {
       id: "name",
@@ -1043,16 +1182,36 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
         onRetry={() => void query.refetch()}
         getRowId={(s) => s.id}
         toolbar={
-          <Button size="sm" onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" />
-            {t("capabilities:subagent.create")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <CapabilitySearchInput
+              value={searchText}
+              onChange={setSearchText}
+              onClear={() => setSearchText("")}
+            />
+            <Button size="sm" onClick={() => setEditing("new")}>
+              <PlusIcon data-icon="inline-start" />
+              {t("capabilities:subagent.create")}
+            </Button>
+          </div>
         }
-        empty={{
-          icon: BotIcon,
-          title: t("capabilities:subagent.empty"),
-          description: t("capabilities:subagent.emptyDescription"),
-        }}
+        empty={
+          needle
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: BotIcon,
+                title: t("capabilities:subagent.empty"),
+                description: t("capabilities:subagent.emptyDescription"),
+              }
+        }
       />
       {editing ? (
         <SubagentDialog

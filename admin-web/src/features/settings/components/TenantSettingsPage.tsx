@@ -31,7 +31,7 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
       {query.isPending ? (
         <Skeleton className="h-64" />
       ) : query.isError ? (
-        <ErrorAlert error={query.error} />
+        <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <Tabs
           value={tab}
