@@ -226,6 +226,36 @@ describe("authentication", () => {
     expect(onSessionExpired).toHaveBeenCalledOnce();
   });
 
+  it("keeps the session when refresh fails with transient 503", async () => {
+    const { fetch } = mockFetch((req) =>
+      new URL(req.url).pathname.endsWith("/auth/refresh")
+        ? json(503, { error: { code: "UNAVAILABLE", message: "rolling restart" } })
+        : json(401, { error: { code: "UNAUTHENTICATED", message: "expired" } }),
+    );
+    const onSessionExpired = vi.fn();
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "a",
+      refreshToken: "r",
+      fetch,
+      onSessionExpired,
+    });
+    await expect(client.projects.list()).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+    expect(onSessionExpired).not.toHaveBeenCalled();
+    expect(client.session.accessToken).toBe("a");
+  });
+
+  it("adds Idempotency-Key for cookie-authenticated writes without an accessToken", async () => {
+    const { fetch, calls } = mockFetch(() => json(202, { instance, operation: { id: "op_1" } }));
+    const client = createClient({
+      baseUrl: "https://og.test",
+      credentials: "include",
+      fetch,
+    });
+    await client.instances.start({ path: { instance: "ins_1" } });
+    expect(calls[0]!.headers.get("Idempotency-Key")).toBeTruthy();
+  });
+
   it("does not refresh API keys", async () => {
     const { fetch, calls } = mockFetch(() =>
       json(401, { error: { code: "UNAUTHENTICATED", message: "bad key" } }),

@@ -84,8 +84,10 @@ migrate: ## goose up（数据库连接串取自 OPENGENT_DATABASE__URL）
 WEB := @if command -v pnpm >/dev/null 2>&1; then pnpm -C admin-web
 NO_PNPM := ; else echo "pnpm 不可用，跳过 admin-web"; fi
 
-test: ## 单元测试：go test + admin-web vp test
+test: ## 单元测试：go test（server + sdk/go）+ sdk/python + admin-web vp test
 	cd $(SERVER_DIR) && go test ./...
+	cd sdk/go && go test ./...
+	@if command -v uv >/dev/null 2>&1; then cd sdk/python && uv run --frozen pytest -q; else echo "uv 不可用，跳过 sdk/python"; fi
 	$(WEB) test && pnpm test:dependency-security $(NO_PNPM)
 
 test-race: ## 单元测试加竞态检测（go test -race，server 与 sdk/go；不含集成测试）

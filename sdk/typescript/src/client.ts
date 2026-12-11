@@ -134,24 +134,31 @@ export class Session {
 
   /** 发送请求：按需刷新令牌（401 时刷新一次后重试），并对幂等请求按退避重试。 */
   async send(request: Request): Promise<Response> {
-    const original = this.accessToken ? this.withIdempotencyKey(request) : request;
+    const idempotentSupported = supportsIdempotency(request);
+    const hasAuth = Boolean(
+      this.accessToken ||
+        this.options.credentials === "include" ||
+        request.headers.has("Authorization"),
+    );
+    const original = hasAuth ? this.withIdempotencyKey(request, idempotentSupported) : request;
     const isRefresh = new URL(original.url).pathname.endsWith(`${API_PREFIX}/auth/refresh`);
     const canRetryAuth = !isRefresh && this.canRefresh();
     // 第一次发送会消耗请求体，保留一份用于刷新令牌后的重试。
     const spare = canRetryAuth ? original.clone() : undefined;
     const used = this.accessToken;
-    const res = await this.withRetry(original);
+    const res = await this.withRetry(original, idempotentSupported);
     if (res.status !== 401 || !spare) return res;
     if (!(await this.refresh(used))) return res;
+    void res.body?.cancel().catch(() => undefined);
     spare.headers.delete("Authorization");
-    return this.withRetry(spare);
+    return this.withRetry(spare, idempotentSupported);
   }
 
-  private withIdempotencyKey(req: Request): Request {
+  private withIdempotencyKey(req: Request, idempotentSupported: boolean): Request {
     if (
       this.options.autoIdempotency === false ||
       req.headers.has("Idempotency-Key") ||
-      !supportsIdempotency(req)
+      !idempotentSupported
     )
       return req;
     const headers = new Headers(req.headers);
@@ -159,27 +166,29 @@ export class Session {
     return new Request(req, { headers });
   }
 
-  private async withRetry(req: Request): Promise<Response> {
+  private async withRetry(req: Request, idempotentSupported: boolean): Promise<Response> {
     const { attempts = 3, baseDelayMs = 200, maxDelayMs = 5000 } = this.options.retry ?? {};
     const retryable =
       req.method === "GET" ||
       req.method === "HEAD" ||
-      (req.headers.has("Idempotency-Key") && supportsIdempotency(req));
+      (req.headers.has("Idempotency-Key") && idempotentSupported);
     for (let attempt = 1; ; attempt++) {
       const last = !retryable || attempt >= attempts;
       try {
         const res = await this.fetch(this.decorate(last ? req : req.clone()));
         if (last || !RETRY_STATUS.has(res.status)) return res;
+        void res.body?.cancel().catch(() => undefined);
         const after = Number(res.headers.get("Retry-After"));
-        await sleep(
+        const delayMs =
           Number.isFinite(after) && after > 0
-            ? after * 1000
-            : Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)),
-          req.signal,
-        );
+            ? Math.min(after, 60) * 1000
+            : Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)) * (0.5 + Math.random() * 0.5);
+        await sleep(delayMs, req.signal);
       } catch (err) {
         if (last || req.signal?.aborted) throw err;
-        await sleep(Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)), req.signal);
+        const delayMs =
+          Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)) * (0.5 + Math.random() * 0.5);
+        await sleep(delayMs, req.signal);
       }
     }
   }
@@ -201,8 +210,11 @@ export class Session {
           }),
         );
         if (!res.ok) {
-          this.accessToken = undefined;
-          this.options.onSessionExpired?.();
+          void res.body?.cancel().catch(() => undefined);
+          if (res.status === 401 || res.status === 403) {
+            this.accessToken = undefined;
+            this.options.onSessionExpired?.();
+          }
           return false;
         }
         const t = (await res.json()) as { access_token: string; refresh_token?: string };

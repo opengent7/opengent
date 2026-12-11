@@ -9561,11 +9561,11 @@ class UpdateMcpServerRequest(_ExtraModel[Any]):
     description: Unset | str = UNSET
     stdio: Unset | McpStdio = UNSET
     remote: Unset | McpRemote = UNSET
-    disabled_tools: Unset | list[str] = UNSET
     applicable_agents: Unset | list[AgentKind] = UNSET
     status: Unset | UpdateMcpServerRequestStatus = UNSET
     expected_config_version: Unset | int = UNSET
     delivery_mode: Unset | UpdateMcpServerRequestDeliveryMode = UNSET
+    disabled_tools: Unset | list[str] = UNSET
 
 
 @define

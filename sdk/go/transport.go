@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	randv2 "math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -43,16 +44,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errCrossOriginRequest
 	}
 	req = req.Clone(req.Context())
-	if req.Body != nil && req.GetBody == nil {
-		b, err := io.ReadAll(req.Body)
-		_ = req.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		req.Body = io.NopCloser(bytes.NewReader(b))
-		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
-	}
-	access, _, tenant := t.c.state()
+	access, refreshToken, tenant := t.c.state()
 	supported := t.c.supportsIdempotency(req)
 	if !supported && req.Method != http.MethodGet && req.Method != http.MethodHead {
 		// net/http 见到 Idempotency-Key 会在连接失败时自动重放，不支持幂等的操作必须清除。
@@ -71,7 +63,19 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Header.Set(tenantHeader, tenant)
 	}
 	req.Header.Set("User-Agent", userAgent)
-	resp, err := t.withRetry(req)
+	retryable := req.Method == http.MethodGet || req.Method == http.MethodHead ||
+		(supported && req.Header.Get("Authorization") != "" && req.Header.Get("Idempotency-Key") != "")
+	canRefresh := !explicitAuth && req.URL.Path != t.c.refreshPath && t.c.opts.APIKey == "" && refreshToken != ""
+	if req.Body != nil && req.GetBody == nil && (retryable || canRefresh) {
+		b, err := io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(b))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
+	}
+	resp, err := t.withRetry(req, retryable)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || explicitAuth || req.URL.Path == t.c.refreshPath {
 		return resp, err
 	}
@@ -97,7 +101,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	newAccess, _, _ := t.c.state()
 	again.Header.Set("Authorization", "Bearer "+newAccess)
-	return t.withRetry(again)
+	return t.withRetry(again, retryable)
 }
 
 func sameOrigin(a, b *url.URL) bool {
@@ -126,7 +130,7 @@ func rewind(req *http.Request) (*http.Request, error) {
 	return r, nil
 }
 
-func (t *transport) withRetry(req *http.Request) (*http.Response, error) {
+func (t *transport) withRetry(req *http.Request, retryable bool) (*http.Response, error) {
 	o := t.c.opts.Retry
 	attempts, base, maxDelay := o.Attempts, o.BaseDelay, o.MaxDelay
 	if attempts <= 0 {
@@ -138,8 +142,6 @@ func (t *transport) withRetry(req *http.Request) (*http.Response, error) {
 	if maxDelay <= 0 {
 		maxDelay = 5 * time.Second
 	}
-	retryable := req.Method == http.MethodGet || req.Method == http.MethodHead ||
-		(t.c.supportsIdempotency(req) && req.Header.Get("Authorization") != "" && req.Header.Get("Idempotency-Key") != "")
 	delay := min(maxDelay, base)
 	for attempt := 1; ; attempt++ {
 		last := !retryable || attempt >= attempts
@@ -153,7 +155,7 @@ func (t *transport) withRetry(req *http.Request) (*http.Response, error) {
 			}
 		}
 		resp, err := t.next.RoundTrip(r)
-		waitDelay := delay
+		waitDelay := jitterDuration(delay)
 		switch {
 		case err != nil:
 			if last || req.Context().Err() != nil {
@@ -165,7 +167,7 @@ func (t *transport) withRetry(req *http.Request) (*http.Response, error) {
 			if s, perr := strconv.Atoi(resp.Header.Get("Retry-After")); perr == nil && s > 0 {
 				waitDelay = time.Duration(min(s, 60)) * time.Second
 			}
-			_, _ = io.Copy(io.Discard, resp.Body)
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 			_ = resp.Body.Close()
 		}
 		if err := sleep(req.Context(), waitDelay); err != nil {
@@ -174,6 +176,17 @@ func (t *transport) withRetry(req *http.Request) (*http.Response, error) {
 		// 先限制增量再相加，避免较大的配置值或重试次数使 Duration 溢出。
 		delay += min(delay, maxDelay-delay)
 	}
+}
+
+func jitterDuration(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	half := d / 2
+	if half <= 0 {
+		return d
+	}
+	return half + randv2.N(half+1) //nolint:gosec // G404: 重试退避抖动无需密码学随机源
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

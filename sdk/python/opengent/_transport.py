@@ -73,7 +73,7 @@ class _State:
         if self.on_tokens:
             self.on_tokens(Tokens(t.access_token, self.refresh_token))
 
-    def decorate(self, request: httpx.Request) -> tuple[str | None, bool]:
+    def decorate(self, request: httpx.Request, supported: bool) -> tuple[str | None, bool]:
         """补充请求头；返回使用的令牌与是否由调用方显式设置了 Authorization。"""
         access = self.access_token
         explicit = "Authorization" in request.headers
@@ -85,19 +85,14 @@ class _State:
         # 只为契约声明了幂等键的已认证写请求自动添加：公开接口与返回一次性凭据的接口
         # （API Token、服务账号 Key、注册令牌、Gateway 票据、实例配对、创建租户等）服务端不重放，
         # 不添加，也就不会自动重试。
-        if (
-            self.auto_idempotency
-            and "Idempotency-Key" not in request.headers
-            and (access or explicit)
-            and supports_idempotency(request)
-        ):
+        if self.auto_idempotency and "Idempotency-Key" not in request.headers and (access or explicit) and supported:
             request.headers["Idempotency-Key"] = uuid.uuid4().hex
         return access, explicit
 
-    def retryable(self, request: httpx.Request) -> bool:
+    def retryable(self, request: httpx.Request, supported: bool) -> bool:
         if request.method in ("GET", "HEAD"):
             return True
-        return "Idempotency-Key" in request.headers and supports_idempotency(request)
+        return "Idempotency-Key" in request.headers and supported
 
     def delay(self, attempt: int, response: httpx.Response | None) -> float:
         if response is not None:
@@ -120,8 +115,9 @@ class _State:
 
     def refreshed(self, response: httpx.Response) -> bool:
         if response.status_code != 200:
-            with self.lock:
-                self.access_token = None
+            if response.status_code in (401, 403):
+                with self.lock:
+                    self.access_token = None
             return False
         body = response.json()
         self.set_tokens(Tokens(body["access_token"], body.get("refresh_token")))
@@ -134,8 +130,8 @@ class SyncTransport(httpx.BaseTransport):
         self._inner = inner
         self._refresh_lock = threading.Lock()
 
-    def _send(self, request: httpx.Request) -> httpx.Response:
-        attempts = self._s.retry.attempts if self._s.retryable(request) else 1
+    def _send(self, request: httpx.Request, retryable: bool) -> httpx.Response:
+        attempts = self._s.retry.attempts if retryable else 1
         for attempt in range(1, max(1, attempts) + 1):
             last = attempt >= attempts
             try:
@@ -153,22 +149,33 @@ class SyncTransport(httpx.BaseTransport):
         raise AssertionError("unreachable")
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        request.read()
-        used, explicit = self._s.decorate(request)
-        response = self._send(request)
-        if response.status_code != 401 or not self._s.can_refresh(request, explicit):
+        supported = supports_idempotency(request)
+        used, explicit = self._s.decorate(request, supported)
+        retryable = self._s.retryable(request, supported)
+        can_refresh = self._s.can_refresh(request, explicit)
+        if retryable or can_refresh:
+            request.read()
+        response = self._send(request, retryable)
+        if response.status_code != 401 or not can_refresh:
             return response
-        with self._refresh_lock:
-            ok = self._s.access_token not in (None, used)
-            if not ok:
-                r = self._inner.handle_request(self._s.refresh_request())
-                r.read()
-                ok = self._s.refreshed(r)
+        try:
+            with self._refresh_lock:
+                ok = self._s.access_token not in (None, used)
+                if not ok:
+                    r = self._inner.handle_request(self._s.refresh_request())
+                    try:
+                        r.read()
+                        ok = self._s.refreshed(r)
+                    finally:
+                        r.close()
+        except Exception:
+            response.close()
+            raise
         if not ok:
             return response
         response.close()
         request.headers["Authorization"] = f"Bearer {self._s.access_token}"
-        return self._send(request)
+        return self._send(request, retryable)
 
     def close(self) -> None:
         self._inner.close()
@@ -180,8 +187,8 @@ class AsyncTransport(httpx.AsyncBaseTransport):
         self._inner = inner
         self._refresh_lock = asyncio.Lock()
 
-    async def _send(self, request: httpx.Request) -> httpx.Response:
-        attempts = self._s.retry.attempts if self._s.retryable(request) else 1
+    async def _send(self, request: httpx.Request, retryable: bool) -> httpx.Response:
+        attempts = self._s.retry.attempts if retryable else 1
         for attempt in range(1, max(1, attempts) + 1):
             last = attempt >= attempts
             try:
@@ -199,22 +206,33 @@ class AsyncTransport(httpx.AsyncBaseTransport):
         raise AssertionError("unreachable")
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        await request.aread()
-        used, explicit = self._s.decorate(request)
-        response = await self._send(request)
-        if response.status_code != 401 or not self._s.can_refresh(request, explicit):
+        supported = supports_idempotency(request)
+        used, explicit = self._s.decorate(request, supported)
+        retryable = self._s.retryable(request, supported)
+        can_refresh = self._s.can_refresh(request, explicit)
+        if retryable or can_refresh:
+            await request.aread()
+        response = await self._send(request, retryable)
+        if response.status_code != 401 or not can_refresh:
             return response
-        async with self._refresh_lock:
-            ok = self._s.access_token not in (None, used)
-            if not ok:
-                r = await self._inner.handle_async_request(self._s.refresh_request())
-                await r.aread()
-                ok = self._s.refreshed(r)
+        try:
+            async with self._refresh_lock:
+                ok = self._s.access_token not in (None, used)
+                if not ok:
+                    r = await self._inner.handle_async_request(self._s.refresh_request())
+                    try:
+                        await r.aread()
+                        ok = self._s.refreshed(r)
+                    finally:
+                        await r.aclose()
+        except Exception:
+            await response.aclose()
+            raise
         if not ok:
             return response
         await response.aclose()
         request.headers["Authorization"] = f"Bearer {self._s.access_token}"
-        return await self._send(request)
+        return await self._send(request, retryable)
 
     async def aclose(self) -> None:
         await self._inner.aclose()

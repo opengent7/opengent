@@ -95,7 +95,7 @@ export async function* streamEvents(
       attemptAbort.abort();
     }
     if (shouldRetry && !signal?.aborted) {
-      await pause(delay, signal);
+      await pause(delay * (0.5 + Math.random() * 0.5), signal);
       delay = Math.min(maxRetryDelayMs, delay * 2);
     }
   }

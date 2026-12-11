@@ -2925,7 +2925,7 @@ var operationTable = map[string]struct {
 	"listRuntimeVerifications":                 {"GET", "/runtimes/{runtime_version}/verifications", false},
 	"listRuntimes":                             {"GET", "/runtimes", false},
 	"listSandboxDrivers":                       {"GET", "/sandbox-drivers", false},
-	"listSecrets":                              {"GET", "/secrets", true},
+	"listSecrets":                              {"GET", "/secrets", false},
 	"listServiceAccountKeys":                   {"GET", "/service-accounts/{service_account}/keys", false},
 	"listServiceAccounts":                      {"GET", "/service-accounts", false},
 	"listSignupRequests":                       {"GET", "/signup-requests", false},

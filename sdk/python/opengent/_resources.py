@@ -4068,21 +4068,9 @@ class SecretsResource:
         """getSecret (GET /secrets/{secret})."""
         return self._c._call("GET", f"/secrets/{_q(secret)}", Secret)
 
-    def list(
-        self,
-        *,
-        idempotency_key: Unset | str = UNSET,
-        scope: Unset | ListSecretsScope = UNSET,
-        project_id: Unset | str = UNSET,
-    ) -> SecretList:
+    def list(self, *, scope: Unset | ListSecretsScope = UNSET, project_id: Unset | str = UNSET) -> SecretList:
         """listSecrets (GET /secrets)."""
-        return self._c._call(
-            "GET",
-            "/secrets",
-            SecretList,
-            params={"scope": scope, "project_id": project_id},
-            headers={"Idempotency-Key": idempotency_key},
-        )
+        return self._c._call("GET", "/secrets", SecretList, params={"scope": scope, "project_id": project_id})
 
     def list_instance_bindings(self, instance: str) -> InstanceSecretBindingList:
         """listInstanceSecretBindings (GET /instances/{instance}/secret-bindings)."""
@@ -8454,21 +8442,9 @@ class AsyncSecretsResource:
         """getSecret (GET /secrets/{secret})."""
         return await self._c._call("GET", f"/secrets/{_q(secret)}", Secret)
 
-    async def list(
-        self,
-        *,
-        idempotency_key: Unset | str = UNSET,
-        scope: Unset | ListSecretsScope = UNSET,
-        project_id: Unset | str = UNSET,
-    ) -> SecretList:
+    async def list(self, *, scope: Unset | ListSecretsScope = UNSET, project_id: Unset | str = UNSET) -> SecretList:
         """listSecrets (GET /secrets)."""
-        return await self._c._call(
-            "GET",
-            "/secrets",
-            SecretList,
-            params={"scope": scope, "project_id": project_id},
-            headers={"Idempotency-Key": idempotency_key},
-        )
+        return await self._c._call("GET", "/secrets", SecretList, params={"scope": scope, "project_id": project_id})
 
     async def list_instance_bindings(self, instance: str) -> InstanceSecretBindingList:
         """listInstanceSecretBindings (GET /instances/{instance}/secret-bindings)."""
