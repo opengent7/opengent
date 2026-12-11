@@ -6,6 +6,8 @@ Multi-tenant remote Coding Agent platform (`server/` Go + Gin + PostgreSQL, `adm
 - `make gen` — regenerate OpenAPI (`oapi-codegen`), `sqlc`, `buf` proto, K8s CRD, model-gateway digests, `REFERENCE.md`, and SDKs
 - `make lint` — Go `golangci-lint`, Admin Web `typecheck` / `vp lint` / `fmt:check` / i18n parity, and doc link/header checks
 - `make test` — Go unit tests (including structure, migration, OpenAPI, RLS, and domain purity guards) and Admin Web Vitest tests
+- `make e2e` — Admin Web Playwright E2E suite (`make test` excludes E2E; run targeted `pnpm -C admin-web exec playwright test e2e/<spec>.spec.ts` when changing `admin-web` routes, navigation, dialogs, or user flows)
+- **Fast inner-loop first**: Run targeted checks (`cd server && go test ./internal/<pkg>/...`, `pnpm -C admin-web exec vitest run <file>`, `pnpm -C admin-web typecheck`) before full `make lint && make test` to avoid repeated full-suite reruns.
 
 ## Non-Enforceable Security & Isolation Red Lines
 - **Secrets & credentials**: Store secrets envelope-encrypted (`internal/secret`); APIs are write-only (`last4` only). Never log, echo, or audit plaintext secrets, tokens, or pairing credentials.
