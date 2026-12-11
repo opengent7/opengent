@@ -17,6 +17,7 @@ import (
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
 
+	"github.com/opengent7/opengent/server/internal/egress/policy"
 	"github.com/opengent7/opengent/server/internal/secret"
 )
 
@@ -813,6 +814,15 @@ type ModelGateway struct {
 	// auto（默认，Linux 下启用 --unshare-all 空网络命名空间与受控 Unix Socket 出站代理，生产模式缺失可用 bwrap 时默认拒绝启动，仅非生产环境告警降级）、
 	// bwrap（强制模式，任意环境下必须存在可用 bwrap，否则拒绝启动）、off（显式关闭 OS 沙箱）。
 	PluginSandboxMode string `koanf:"plugin_sandbox_mode"`
+	// BlockPrivateUpstreams 开启后禁止模型网关（/m/、/p/、外部连接器与保存前探测）访问 RFC1918/CGNAT/ULA 等私网地址，
+	// 防止多租户 SaaS 中租户探测或代理平台 VPC/K8s 内网服务。默认 false（兼容私有化内网模型）；多租户 SaaS 生产部署建议设为 true。
+	BlockPrivateUpstreams bool `koanf:"block_private_upstreams"`
+	// AllowedPrivateUpstreams 是 BlockPrivateUpstreams=true 时的私网放行白名单（逗号分隔的 CIDR、IP、主机名或 http(s) URL）；
+	// 平台自带的 BundledSub2APIURLs 会自动加入放行名单，云元数据、链路本地与回环地址永不放行。
+	AllowedPrivateUpstreams []string `koanf:"allowed_private_upstreams"`
+	// BundledSub2APIURLs 与 ServerModelGateway 读取同一环境变量（OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS），
+	// 在 BlockPrivateUpstreams=true 时自动豁免平台自带 Sub2API 地址。
+	BundledSub2APIURLs []string `koanf:"bundled_sub2api_urls"`
 }
 
 const (
@@ -909,6 +919,7 @@ var gatewayDefaults = map[string]any{
 	"model_gateway.plugin_digest_mismatch":      PluginDigestMismatchFail,
 	"model_gateway.management_lockout_recovery": ManagementLockoutRestart,
 	"model_gateway.plugin_sandbox_mode":         PluginSandboxAuto,
+	"model_gateway.block_private_upstreams":     false,
 	"relay.connections_per_peer":                2,
 	"relay.max_streams":                         2048,
 	"relay.cert_ttl":                            "2160h",
@@ -1043,6 +1054,14 @@ func (c *Gateway) Validate() error {
 	}
 	if sm := c.ModelGateway.PluginSandboxMode; sm != "" && sm != PluginSandboxAuto && sm != PluginSandboxBwrap && sm != PluginSandboxOff {
 		errs = append(errs, errors.New("model_gateway.plugin_sandbox_mode must be auto, bwrap or off"))
+	}
+	if _, _, err := policy.ParsePrivateAllowlist(c.ModelGateway.AllowedPrivateUpstreams); err != nil {
+		errs = append(errs, fmt.Errorf("model_gateway.allowed_private_upstreams: %w", err))
+	}
+	for _, raw := range c.ModelGateway.BundledSub2APIURLs {
+		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			errs = append(errs, fmt.Errorf("model_gateway.bundled_sub2api_urls: %q is not an http(s) URL", raw))
+		}
 	}
 	if c.Mode != ModeProduction && c.Mode != ModeDevelopment {
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))

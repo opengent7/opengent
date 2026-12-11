@@ -59,8 +59,55 @@ type GuardedDialer struct {
 	Lookup        Lookup
 	BlockLoopback bool
 	// 拒绝非规范字面量 IP 主机名解析到回环（防 DNS 重绑定），放行运维/测试显式写入的规范字面量回环。
-	BlockDNSLoopback bool
-	BlockPrivate     bool
+	BlockDNSLoopback    bool
+	BlockPrivate        bool
+	AllowedPrivateCIDRs []netip.Prefix
+	AllowedPrivateHosts []string
+}
+
+// GuardOptions 配置出站安全护栏的拦截级别与私网白名单（云元数据/链路本地/未指定/组播永不放行）。
+type GuardOptions struct {
+	BlockLoopback       bool
+	BlockDNSLoopback    bool
+	BlockPrivate        bool
+	Direct              bool
+	AllowedPrivateCIDRs []netip.Prefix
+	AllowedPrivateHosts []string
+}
+
+func ParsePrivateAllowlist(entries []string) ([]netip.Prefix, []string, error) {
+	return policy.ParsePrivateAllowlist(entries)
+}
+
+func (d *GuardedDialer) isAllowedPrivateHost(host string) bool {
+	if len(d.AllowedPrivateHosts) == 0 {
+		return false
+	}
+	norm := policy.NormalizeHost(host)
+	if norm == "" || ForbiddenHost(norm) || policy.IsLoopbackHost(norm) {
+		return false
+	}
+	return slices.Contains(d.AllowedPrivateHosts, norm)
+}
+
+func (d *GuardedDialer) isAllowedPrivateAddr(a netip.Addr) bool {
+	if !a.IsValid() || ForbiddenAddr(a) || policy.IsLoopbackAddr(a) {
+		return false
+	}
+	unmapped := a.WithZone("").Unmap()
+	for _, p := range d.AllowedPrivateCIDRs {
+		if p.Contains(unmapped) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *GuardedDialer) isAllowedPrivate(host string, a netip.Addr) bool {
+	if ForbiddenHost(host) || ForbiddenAddr(a) || policy.IsLoopbackAddr(a) {
+		return false
+	}
+	return d.isAllowedPrivateHost(host) || d.isAllowedPrivateAddr(a)
 }
 
 type blockLoopbackCtxKey struct{}
@@ -110,7 +157,8 @@ func (d *GuardedDialer) DialContext(ctx context.Context, network, address string
 	}
 	var candidates []netip.Addr
 	for _, a := range addrs {
-		if ForbiddenAddr(a) || (blockLoopback && policy.IsLoopbackAddr(a)) || (d.BlockPrivate && policy.IsPrivate(a)) {
+		if ForbiddenAddr(a) || (blockLoopback && policy.IsLoopbackAddr(a)) ||
+			(d.BlockPrivate && policy.IsPrivate(a) && !d.isAllowedPrivate(host, a)) {
 			return nil, fmt.Errorf("%w: %s resolves to %s", ErrForbiddenDestination, host, a)
 		}
 		switch {
@@ -134,7 +182,7 @@ func (d *GuardedDialer) DialContext(ctx context.Context, network, address string
 			}
 		}
 		if d.BlockPrivate {
-			if ap, perr := netip.ParseAddrPort(address); perr != nil || policy.IsPrivate(ap.Addr()) {
+			if ap, perr := netip.ParseAddrPort(address); perr != nil || (policy.IsPrivate(ap.Addr()) && !d.isAllowedPrivate(host, ap.Addr())) {
 				return fmt.Errorf("%w: private address %s", ErrForbiddenDestination, address)
 			}
 		}
@@ -195,23 +243,61 @@ func GuardPublicTransport(base *http.Transport, lookup Lookup) http.RoundTripper
 }
 
 func guardTransport(base *http.Transport, lookup Lookup, blockLoopback, blockDNSLoopback, blockPrivate bool) http.RoundTripper {
+	return GuardTransportWithOptions(base, lookup, GuardOptions{
+		BlockLoopback:    blockLoopback,
+		BlockDNSLoopback: blockDNSLoopback,
+		BlockPrivate:     blockPrivate,
+	})
+}
+
+func GuardTransportWithOptions(base *http.Transport, lookup Lookup, opts GuardOptions) http.RoundTripper {
 	if base == nil {
 		base, _ = http.DefaultTransport.(*http.Transport)
 	}
 	tr := base.Clone()
+	if opts.Direct {
+		tr.Proxy = nil
+	}
+	if tr.MaxIdleConns < 256 {
+		tr.MaxIdleConns = 256
+	}
+	if tr.MaxIdleConnsPerHost < 64 {
+		tr.MaxIdleConnsPerHost = 64
+	}
 	// Clone 会把 "h2" 写入 ALPN，但替换 DialContext 后标准库不再自动启用 HTTP/2，会导致以 HTTP/1.1 读 HTTP/2 帧报错；此处显式保留。
 	if tr.TLSClientConfig != nil && slices.Contains(tr.TLSClientConfig.NextProtos, "h2") {
 		tr.ForceAttemptHTTP2 = true
 	}
+	normHosts := make([]string, 0, len(opts.AllowedPrivateHosts))
+	for _, h := range opts.AllowedPrivateHosts {
+		if nh := policy.NormalizeHost(h); nh != "" {
+			normHosts = append(normHosts, nh)
+		}
+	}
 	d := &GuardedDialer{
-		Dialer:           net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second},
-		Lookup:           lookup,
-		BlockLoopback:    blockLoopback,
-		BlockDNSLoopback: blockDNSLoopback,
-		BlockPrivate:     blockPrivate,
+		Dialer:              net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second},
+		Lookup:              lookup,
+		BlockLoopback:       opts.BlockLoopback,
+		BlockDNSLoopback:    opts.BlockDNSLoopback,
+		BlockPrivate:        opts.BlockPrivate,
+		AllowedPrivateCIDRs: slices.Clone(opts.AllowedPrivateCIDRs),
+		AllowedPrivateHosts: normHosts,
 	}
 	tr.DialContext = d.DialContext
-	return &guardedTransport{base: tr, dialer: d, blockLoopback: blockLoopback, blockDNSLoopback: blockDNSLoopback, blockPrivate: blockPrivate}
+	return &guardedTransport{
+		base:             tr,
+		dialer:           d,
+		blockLoopback:    opts.BlockLoopback,
+		blockDNSLoopback: opts.BlockDNSLoopback,
+		blockPrivate:     opts.BlockPrivate,
+	}
+}
+
+func NewGuardedClientWithOptions(base *http.Transport, lookup Lookup, opts GuardOptions) *http.Client {
+	return &http.Client{
+		Transport:     GuardTransportWithOptions(base, lookup, opts),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 type guardedTransport struct {
@@ -255,7 +341,15 @@ func (t *guardedTransport) check(req *http.Request) (bool, error) {
 		return false, fmt.Errorf("%w: %s", ErrForbiddenDestination, host)
 	}
 	if t.blockPrivate && policy.IsPrivateHost(host) {
-		return false, fmt.Errorf("%w: %s", ErrForbiddenDestination, host)
+		allowed := t.dialer.isAllowedPrivateHost(host)
+		if !allowed {
+			if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && t.dialer.isAllowedPrivateAddr(a) {
+				allowed = true
+			}
+		}
+		if !allowed {
+			return false, fmt.Errorf("%w: %s", ErrForbiddenDestination, host)
+		}
 	}
 	if t.base.Proxy == nil {
 		return false, nil
@@ -271,7 +365,8 @@ func (t *guardedTransport) check(req *http.Request) (bool, error) {
 		return false, err
 	}
 	for _, a := range addrs {
-		if ForbiddenAddr(a) || ((t.blockLoopback || t.blockDNSLoopback || t.blockPrivate) && policy.IsLoopbackAddr(a)) || (t.blockPrivate && policy.IsPrivate(a)) {
+		if ForbiddenAddr(a) || ((t.blockLoopback || t.blockDNSLoopback || t.blockPrivate) && policy.IsLoopbackAddr(a)) ||
+			(t.blockPrivate && policy.IsPrivate(a) && !t.dialer.isAllowedPrivate(host, a)) {
 			return false, fmt.Errorf("%w: %s resolves to %s", ErrForbiddenDestination, host, a)
 		}
 	}

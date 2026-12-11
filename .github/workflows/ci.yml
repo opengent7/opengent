@@ -174,7 +174,7 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
       - name: build (route tree is up to date)
         run: pnpm -C admin-web build && git diff --exit-code -- admin-web/src/routeTree.gen.ts && test -z "$(git ls-files --others --exclude-standard -- admin-web/src/routeTree.gen.ts)"
       - uses: actions/upload-artifact@v7
@@ -194,7 +194,7 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
       - name: typecheck
         run: pnpm -C admin-web typecheck
       - name: lint, format and i18n keys
@@ -242,10 +242,19 @@ jobs:
           name: admin-web-dist
           path: admin-web/dist
       # 不加 --with-deps：runner 镜像预装了 Google Chrome 及其系统库；apt 镜像源实测多次以约 20 kB/s 卡住十分钟以上。
+      - uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: playwright (shard ${{ matrix.shard }} of 2)
         env:
           E2E_PREBUILT: "1"
-        run: pnpm -C admin-web exec playwright install chromium && pnpm -C admin-web e2e --shard=${{ matrix.shard }}/2
+        run: |
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+            pnpm -C admin-web exec playwright install chromium
+          fi
+          pnpm -C admin-web e2e --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -336,11 +345,18 @@ jobs:
           cache: pnpm
       - uses: astral-sh/setup-uv@v10.4.2
       - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: M1b end-to-end flow (M1a flow, SDK contract tests, Admin Web against the live platform)
         env:
           GO_BINARIES: go-prebuilt
         run: |
-          pnpm -C admin-web exec playwright install chromium
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+            pnpm -C admin-web exec playwright install chromium
+          fi
           make image-binaries IMAGE_ARCHS=amd64
           make e2e-m1b
       # 平台、Runtime 与测试镜像占满 runner 磁盘时，setup-go 在结束后保存 Go 缓存会失败（No space left on device）。

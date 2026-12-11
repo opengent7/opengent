@@ -9,7 +9,7 @@
 #   --build          本机 buildx 构建（--platform linux/<arch>，需 T3_ARTIFACT 等构建参数）
 set -euo pipefail
 
-VERSION="" RUNTIME_IMAGE="" ARCH=amd64 SOURCE=registry REGISTRY=registry.cn-hangzhou.aliyuncs.com/opengent OUTPUT=dist/offline
+VERSION="" RUNTIME_IMAGE="" ARCH=amd64 SOURCE=registry REGISTRY=registry.cn-hangzhou.aliyuncs.com/opengent OUTPUT=dist/offline INCLUDE_OPTIONAL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION=$2; shift 2 ;;
@@ -17,6 +17,7 @@ while [ $# -gt 0 ]; do
     --arch) ARCH=$2; shift 2 ;;
     --from-registry) SOURCE=registry; REGISTRY=$2; shift 2 ;;
     --build) SOURCE=build; shift ;;
+    --include-optional) INCLUDE_OPTIONAL=1; shift ;;
     --output) OUTPUT=$2; shift 2 ;;
     -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -33,7 +34,7 @@ OUT="$OUTPUT/$NAME"
 rm -rf "$OUT"
 mkdir -p "$OUT"/{images,charts,compose,bin,scripts,sdk}
 PLATFORM="linux/$ARCH"
-COMPONENTS=(server gateway node egress operator)
+COMPONENTS=(server gateway node egress operator relay)
 
 echo "==> platform images ($SOURCE)"
 for c in "${COMPONENTS[@]}"; do
@@ -49,7 +50,14 @@ done
 
 echo "==> third-party images"
 THIRD=()
-while IFS= read -r img; do THIRD+=("$img"); done < <(
+while IFS= read -r img; do
+  if [ "$INCLUDE_OPTIONAL" -eq 0 ]; then
+    case "$img" in
+      *mailpit*|*sub2api*|*silo*) continue ;;
+    esac
+  fi
+  THIRD+=("$img")
+done < <(
   grep -E '^[[:space:]]+image:' "$ROOT/deploy/compose/docker-compose.yml" | sed -E 's/^[[:space:]]+image:[[:space:]]*//' |
     grep -v '^opengent/' | sort -u)
 for img in "${THIRD[@]}"; do
@@ -78,7 +86,16 @@ docker cp "$cid:/opt/opengent/install/opengent-operator.tgz" "$OUT/charts/openge
 cp "$ROOT/deploy/scripts/install-node.sh" "$ROOT/deploy/scripts/uninstall-node.sh" "$OUT/scripts/"
 
 echo "==> charts and compose"
-tar -czf "$OUT/charts/opengent-$VERSION.tgz" -C "$ROOT/deploy/helm" opengent
+if command -v helm >/dev/null 2>&1; then
+  chart_ver="${VERSION#v}"
+  case "$VERSION" in v[0-9]*) ;; *) chart_ver="0.0.0-${VERSION}" ;; esac
+  helm package "$ROOT/deploy/helm/opengent" --version "$chart_ver" --app-version "$VERSION" -d "$OUT/charts" >/dev/null
+  if [ -f "$OUT/charts/opengent-${chart_ver}.tgz" ] && [ "opengent-${chart_ver}.tgz" != "opengent-${VERSION}.tgz" ]; then
+    mv "$OUT/charts/opengent-${chart_ver}.tgz" "$OUT/charts/opengent-${VERSION}.tgz"
+  fi
+else
+  tar -czf "$OUT/charts/opengent-$VERSION.tgz" -C "$ROOT/deploy/helm" opengent
+fi
 cp "$ROOT/deploy/compose/docker-compose.yml" "$ROOT/deploy/compose/.env.example" "$OUT/compose/"
 cp "$ROOT/deploy/offline/install.sh" "$OUT/install.sh"
 chmod +x "$OUT/install.sh"

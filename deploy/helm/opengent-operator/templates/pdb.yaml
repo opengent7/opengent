@@ -1,0 +1,31 @@
+{{- if and .Values.pdb.enabled (gt (int .Values.replicaCount) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "opengent-operator.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable | default 1 }}
+  selector:
+    matchLabels:
+      {{- include "opengent-operator.selector" . | nindent 6 }}
+{{- end }}
+{{- if .Values.metricsService.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "opengent-operator.name" . }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "opengent-operator.selector" . | nindent 6 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.metricsService.port | default 8080 }}
+      targetPort: metrics
+{{- end }}

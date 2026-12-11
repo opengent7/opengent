@@ -244,3 +244,95 @@ func buildPluginCommandWithLookup(
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd, nil
 }
+
+// buildInstallCommand wraps bun add / npm install in bwrap (PID/IPC/UTS/mount isolation) on Linux when configured,
+// while sharing the loopback namespace strictly so the installer can reach the authenticated Go installProxy.
+func buildInstallCommand(
+	ctx context.Context,
+	execPath string,
+	execArgs []string,
+	pkgDir, workHome string,
+	env []string,
+	mode string,
+	production bool,
+	logger *slog.Logger,
+) (*exec.Cmd, error) {
+	normMode := normalizeSandboxMode(mode)
+	useBwrap := false
+	var bwrapPath string
+	var unavailReason string
+	if normMode != SandboxModeOff {
+		if runtime.GOOS != "linux" {
+			unavailReason = "non-linux os=" + runtime.GOOS
+		} else if p, err := exec.LookPath("bwrap"); err != nil || p == "" {
+			unavailReason = "bwrap binary not found in PATH"
+		} else if perr := defaultProbeBwrap(p); perr != nil {
+			unavailReason = fmt.Sprintf("bwrap namespace probe failed: %v", perr)
+		} else {
+			bwrapPath = p
+			useBwrap = true
+		}
+		if !useBwrap {
+			if normMode == SandboxModeBwrap || (normMode == SandboxModeAuto && production) {
+				return nil, fmt.Errorf("%w: %s (mode=%s, production=%v)", ErrSandboxUnavailable, unavailReason, normMode, production)
+			}
+			if logger != nil {
+				logger.Warn("magpie plugin install bwrap unavailable in non-production mode; continuing with HTTP egress proxy only", "reason", unavailReason)
+			}
+		}
+	}
+	if useBwrap {
+		args := []string{
+			"--unshare-all",
+			"--share-net",
+			"--die-with-parent",
+			"--new-session",
+			"--clearenv",
+			"--proc", "/proc",
+			"--dev", "/dev",
+			"--tmpfs", "/tmp",
+		}
+		seenRO := map[string]bool{}
+		addRO := func(p string) {
+			p = filepath.Clean(p)
+			if p == "" || p == "/" || p == "." || seenRO[p] || !defaultPathExists(p) {
+				return
+			}
+			seenRO[p] = true
+			args = append(args, "--ro-bind", p, p)
+		}
+		for _, root := range bwrapReadOnlyRoots {
+			addRO(root)
+		}
+		addRO("/etc/resolv.conf")
+		addRO("/etc/hosts")
+		if resolved, err := filepath.EvalSymlinks(execPath); err == nil && resolved != "" {
+			addRO(filepath.Dir(resolved))
+		}
+		if dir := filepath.Dir(execPath); dir != "" {
+			addRO(dir)
+		}
+		args = append(args,
+			"--bind", filepath.Clean(pkgDir), filepath.Clean(pkgDir),
+			"--bind", filepath.Clean(workHome), filepath.Clean(workHome),
+			"--chdir", filepath.Clean(pkgDir),
+		)
+		for _, kv := range env {
+			if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+				args = append(args, "--setenv", k, v)
+			}
+		}
+		args = append(args, "--", execPath)
+		args = append(args, execArgs...)
+		//nolint:gosec // G204: bwrapPath is resolved from PATH and isolates plugin package installation
+		cmd := exec.CommandContext(ctx, bwrapPath, args...)
+		cmd.Dir = pkgDir
+		cmd.Env = []string{}
+		return cmd, nil
+	}
+	//nolint:gosec // G204: execPath is resolved bun/npm runtime and installSpec is strictly allowlisted
+	cmd := exec.CommandContext(ctx, execPath, execArgs...)
+	cmd.Dir = pkgDir
+	cmd.Env = env
+	return cmd, nil
+}

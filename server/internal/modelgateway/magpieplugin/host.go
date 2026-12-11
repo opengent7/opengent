@@ -35,6 +35,10 @@ const (
 	maxFetchResponseBytes = 64 << 20
 	fetchChunkBuffer      = 64
 	oauthSessionRefTTL    = 15 * time.Minute
+	defaultProcIdleTTL    = 15 * time.Minute
+	defaultMaxProcs       = 64
+	maxProcReapInterval   = time.Minute
+	minProcReapInterval   = 100 * time.Millisecond
 )
 
 type Options struct {
@@ -43,8 +47,10 @@ type Options struct {
 	SandboxMode   string // auto (default), bwrap (strict on Linux), or off
 	Production    bool   // true in production mode: auto enforces working bwrap unless sandbox_mode=off
 	Logger        *slog.Logger
-	AllowLocal    bool // 仅测试放行 file: 本地插件路径，生产永不启用
-	AllowLoopback bool // 仅测试放行宿主内回环地址，生产永不启用
+	AllowLocal    bool          // 仅测试放行 file: 本地插件路径，生产永不启用
+	AllowLoopback bool          // 仅测试放行宿主内回环地址，生产永不启用
+	IdleTTL       time.Duration // 空闲插件子进程回收周期，默认 15 分钟
+	MaxProcs      int           // 单 Gateway 副本最大活跃插件子进程数，默认 64
 }
 
 // Target 标识一个租户隔离的 Magpie 插件运行目标（可选精确版本与完整性摘要校验）。
@@ -135,7 +141,103 @@ type Manager struct {
 	procs     map[string]*pluginProc     // key: tenantID + "\x00" + spec
 	oauthRefs map[string]oauthSessionRef // session_id -> tenant-bound ref
 	closed    bool
+	reapStop  chan struct{}
+	reapDone  chan struct{}
 	startSF   singleflight.Group
+}
+
+func (m *Manager) idleTTL() time.Duration {
+	if m.opt.IdleTTL > 0 {
+		return m.opt.IdleTTL
+	}
+	return defaultProcIdleTTL
+}
+
+func (m *Manager) maxProcs() int {
+	if m.opt.MaxProcs > 0 {
+		return m.opt.MaxProcs
+	}
+	return defaultMaxProcs
+}
+
+func (m *Manager) startReaperLocked() {
+	if m.reapStop != nil || m.closed {
+		return
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	m.reapStop = stop
+	m.reapDone = done
+	interval := min(max(m.idleTTL()/3, minProcReapInterval), maxProcReapInterval)
+	go func() {
+		defer close(done)
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				m.reapIdleProcs()
+			}
+		}
+	}()
+}
+
+func (m *Manager) reapIdleProcs() {
+	now := time.Now()
+	ttl := m.idleTTL()
+	var victims []*pluginProc
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	m.pruneExpiredOAuthRefsLocked(now)
+	for k, p := range m.procs {
+		if !p.alive() || now.Sub(p.lastUsedTime()) >= ttl {
+			delete(m.procs, k)
+			victims = append(victims, p)
+		}
+	}
+	m.mu.Unlock()
+	for _, p := range victims {
+		p.stop()
+	}
+}
+
+// EvictTenantPlugin terminates any live subprocess for (tenantID, spec), clears matching OAuth
+// session refs, and removes any tenant-isolated floating plugin slot on disk.
+func (m *Manager) EvictTenantPlugin(tenantID, spec string) error {
+	tid := strings.TrimSpace(tenantID)
+	sp := strings.TrimSpace(spec)
+	if tid == "" || sp == "" {
+		return nil
+	}
+	key := procKey(tid, sp)
+	var (
+		victim     *pluginProc
+		storageDir string
+	)
+	m.mu.Lock()
+	if p := m.procs[key]; p != nil {
+		delete(m.procs, key)
+		victim = p
+	}
+	for sid, ref := range m.oauthRefs {
+		if ref.procKey == key {
+			delete(m.oauthRefs, sid)
+		}
+	}
+	storageDir = m.storageDirReady
+	if storageDir == "" {
+		storageDir = strings.TrimSpace(m.opt.StorageDir)
+	}
+	m.mu.Unlock()
+	if victim != nil {
+		victim.stop()
+	}
+	return RemoveTenantSlot(storageDir, tid, sp)
 }
 
 func NewManager(opt Options) *Manager {
@@ -176,8 +278,16 @@ func (m *Manager) Close() error {
 	}
 	proxy := m.proxy
 	m.proxy = nil
+	reapStop := m.reapStop
+	reapDone := m.reapDone
+	m.reapStop = nil
+	m.reapDone = nil
 	m.mu.Unlock()
 
+	if reapStop != nil {
+		close(reapStop)
+		<-reapDone
+	}
 	for _, p := range procs {
 		p.stop()
 	}
@@ -267,6 +377,7 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 
 	if existing != nil && existing.alive() {
 		if tgt.ExpectedDigest == "" || existing.pkg.PackageDigest == tgt.ExpectedDigest {
+			existing.touch()
 			return existing, existing.pkg, existing.getLastInspect(), nil
 		}
 	}
@@ -301,7 +412,11 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 		if err != nil {
 			return nil, err
 		}
-		pkg, err := InstallPinnedForTenant(startCtx, storageDir, tgt.TenantID, tgt.Spec, tgt.PinnedVersion, tgt.ExpectedDigest, rt, m.opt.AllowLocal)
+		pkg, err := InstallPinnedForTenantWithOptions(startCtx, storageDir, tgt.TenantID, tgt.Spec, tgt.PinnedVersion, tgt.ExpectedDigest, rt, m.opt.AllowLocal, InstallOptions{
+			SandboxMode: m.opt.SandboxMode,
+			Production:  m.opt.Production,
+			Logger:      m.logger,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -315,7 +430,7 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 			return nil, err
 		}
 
-		var oldProc *pluginProc
+		var evicted []*pluginProc
 		m.mu.Lock()
 		if m.closed {
 			m.mu.Unlock()
@@ -323,13 +438,40 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 			return nil, errors.New("magpie plugin manager closed")
 		}
 		if old := m.procs[key]; old != nil && old != proc {
-			oldProc = old
+			evicted = append(evicted, old)
 		}
+		proc.touch()
 		m.procs[key] = proc
+		if limit := m.maxProcs(); len(m.procs) > limit {
+			for len(m.procs) > limit {
+				var (
+					oldestKey  string
+					oldestProc *pluginProc
+					oldestTime time.Time
+				)
+				for k, p := range m.procs {
+					if k == key {
+						continue
+					}
+					lu := p.lastUsedTime()
+					if oldestProc == nil || lu.Before(oldestTime) {
+						oldestKey = k
+						oldestProc = p
+						oldestTime = lu
+					}
+				}
+				if oldestProc == nil {
+					break
+				}
+				delete(m.procs, oldestKey)
+				evicted = append(evicted, oldestProc)
+			}
+		}
+		m.startReaperLocked()
 		m.mu.Unlock()
 
 		// Never call stop() while holding m.mu.
-		if oldProc != nil {
+		for _, oldProc := range evicted {
 			oldProc.stop()
 		}
 		return started{proc: proc, pkg: pkg, desc: inspect}, nil
@@ -621,11 +763,28 @@ type pluginProc struct {
 	lastInspect InspectResult
 	logger      *slog.Logger
 
-	mu      sync.Mutex
-	calls   map[string]*pendingCall
-	fetches map[string]*pendingFetch
-	dead    bool
-	done    chan struct{}
+	mu       sync.Mutex
+	calls    map[string]*pendingCall
+	fetches  map[string]*pendingFetch
+	dead     bool
+	done     chan struct{}
+	lastUsed int64 // unix nanos, guarded by p.mu
+}
+
+func (p *pluginProc) touch() {
+	p.mu.Lock()
+	p.lastUsed = time.Now().UnixNano()
+	p.mu.Unlock()
+}
+
+func (p *pluginProc) lastUsedTime() time.Time {
+	p.mu.Lock()
+	ns := p.lastUsed
+	p.mu.Unlock()
+	if ns == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns)
 }
 
 func newRandomRPCID(prefix string) string {

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -93,6 +94,12 @@ func startEgressProxy(allowLoopback bool) (*egressProxy, error) {
 	if allowLoopback {
 		base := http.DefaultTransport.(*http.Transport).Clone()
 		base.Proxy = nil
+		if base.MaxIdleConns < 256 {
+			base.MaxIdleConns = 256
+		}
+		if base.MaxIdleConnsPerHost < 64 {
+			base.MaxIdleConnsPerHost = 64
+		}
 		tr = base
 	} else {
 		tr = egress.GuardPublicTransport(nil, nil)
@@ -119,6 +126,7 @@ func startEgressProxy(allowLoopback bool) (*egressProxy, error) {
 	p.srv = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	if unixLn != nil {
 		go func() {
@@ -155,8 +163,10 @@ func (p *egressProxy) checkTargetURL(raw string) (*url.URL, error) {
 	}
 	// Always block cloud metadata addresses, even when allowLoopback is enabled for local tests.
 	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
-	switch host {
-	case "169.254.169.254", "169.254.170.2", "metadata.google.internal", "metadata.goog", "metadata", "fd00:ec2::254":
+	if egresspolicy.ForbiddenHost(host) {
+		return nil, errors.New("blocked cloud metadata host")
+	}
+	if ip, perr := netip.ParseAddr(host); perr == nil && egresspolicy.ForbiddenAddr(ip) {
 		return nil, errors.New("blocked cloud metadata host")
 	}
 	if !p.allowLoopback {

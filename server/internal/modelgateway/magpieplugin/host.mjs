@@ -72,12 +72,22 @@ function sendFrameAsync(msg) {
 const originalFetch = globalThis.fetch.bind(globalThis);
 
 const BLOCKED_METADATA_HOSTS = new Set([
+  "169.254.0.23",
   "169.254.169.254",
   "169.254.170.2",
+  "169.254.170.23",
+  "192.0.0.192",
+  "100.100.100.200",
   "metadata.google.internal",
   "metadata.goog",
   "metadata",
+  "metadata.azure.internal",
+  "metadata.tencentyun.com",
+  "instance-data",
+  "instance-data.ec2.internal",
   "fd00:ec2::254",
+  "fd00:ec2::23",
+  "fd20:ce::254",
 ]);
 
 function ipv4Bytes(ip) {
@@ -90,8 +100,10 @@ function ipv4Bytes(ip) {
 function isBlockedIPv4Bytes(v4) {
   if (!v4 || v4.length !== 4) return true;
   const [a, b] = v4;
-  // Always block cloud metadata & link-local 169.254.0.0/16.
+  // Always block cloud metadata & link-local 169.254.0.0/16 and Oracle/Alibaba metadata IPs.
   if (a === 169 && b === 254) return true;
+  if (a === 192 && b === 0 && v4[2] === 0 && v4[3] === 192) return true;
+  if (a === 100 && b === 100 && v4[2] === 100 && v4[3] === 200) return true;
   if (a === 0) return true;
   if (a === 127) return !allowLoopback;
   if (a === 10) return true;

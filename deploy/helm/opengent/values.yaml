@@ -49,9 +49,17 @@ postgresql:
 server:
   # 副本数（迁移由 advisory lock 串行化，可同时启动）。
   replicas: 1
+  terminationGracePeriodSeconds: 30
+  # 滚动发布下线前等待端点摘除传播的秒数（distroless 镜像无 /bin/sh 时置 0）。
+  preStopSleepSeconds: 0
   resources: {}
   nodeSelector: {}
   tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  pdb:
+    enabled: true
+    minAvailable: 1
   # 可信反向代理（Gateway Pod 网段）。
   trustedProxies: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
   lifecycle:
@@ -60,9 +68,17 @@ server:
 gateway:
   # 大于 1 时须配置 redis 用于多副本隧道归属路由。
   replicas: 1
+  terminationGracePeriodSeconds: 60
+  # 滚动发布下线前等待端点摘除传播的秒数（distroless 镜像无 /bin/sh 时置 0）。
+  preStopSleepSeconds: 0
   resources: {}
   nodeSelector: {}
   tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  pdb:
+    enabled: true
+    minAvailable: 1
   # 公网中继连接器（详见 docs/runtime/ops-sandbox-target.md）；peers 为空则禁用，仅需出站连接。
   relay:
     # 每项含 name、addr（中继连接器端口 host:port）与 spkiSha256（opengent-server relay sign 输出）。
@@ -144,6 +160,12 @@ modelGateway:
   trustedProxies: []
   # 大于 0 时在 Pod 网络内提供模型网关 /metrics（需 enabled）。
   metricsPort: 0
+  # Magpie 插件 OS 沙箱模式：auto（默认）/ bwrap / off。
+  pluginSandboxMode: auto
+  # 多租户 SaaS 生产部署建议设为 true，禁止模型网关访问平台 VPC / K8s 私网地址（自带 Sub2API 会自动放行）。
+  blockPrivateUpstreams: false
+  # blockPrivateUpstreams=true 时的私网白名单（CIDR / IP / 主机名 / URL）；云元数据与回环永不放行。
+  allowedPrivateUpstreams: []
 
 # 可选 Sub2API（LGPL-3.0 独立运行，详见 docs/runtime/ops-deploy-helm.md）；开启后 Gateway 访问 http://<fullname>-sub2api:8080。
 sub2api:
@@ -227,6 +249,8 @@ objectstore:
   region: us-east-1
   bucket: opengent
   addressingStyle: auto
+  # 已有对象存储凭据 Secret（键：access-key、secret-key）；非空时不自动生成 Secret。
+  existingSecret: ""
   accessKey: ""
   secretKey: ""
   silo:
@@ -234,3 +258,4 @@ objectstore:
     image: pgsty/silo:RELEASE.2026-10-15T00-00-00Z@sha256:aaac6bce13eb99316b3c88bd20143fc3c38ab607585256a411a095c44ee57f62
     storage: 20Gi
     storageClassName: ""
+    resources: {}

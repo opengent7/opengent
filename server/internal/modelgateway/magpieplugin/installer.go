@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,13 +29,22 @@ var (
 	ErrDigestMismatch     = errors.New("magpie provider plugin integrity digest mismatch")
 )
 
-var installSlotLocks sync.Map // pkgDir -> *sync.Mutex
+// 固定 64 分片槽位锁，避免长期运行后 sync.Map 条目无限增长。
+var installSlotLocks [64]sync.Mutex
 
 func lockInstallSlot(pkgDir string) func() {
-	v, _ := installSlotLocks.LoadOrStore(pkgDir, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(pkgDir))
+	mu := &installSlotLocks[h.Sum32()%uint32(len(installSlotLocks))]
 	mu.Lock()
 	return mu.Unlock
+}
+
+// InstallOptions 控制安装期的 OS 沙箱行为。
+type InstallOptions struct {
+	SandboxMode string
+	Production  bool
+	Logger      *slog.Logger
 }
 
 type RuntimeKind string
@@ -169,6 +180,23 @@ func pluginSlotDir(storageDir, tenantID, installSpec string) string {
 	return filepath.Join(storageDir, "pkgs", hex.EncodeToString(sum[:12]))
 }
 
+// RemoveTenantSlot cleans up a tenant-isolated floating plugin slot on disk.
+// Shared immutable slots (e.g. pinned npm packages) are preserved so uninstalling
+// for one tenant never disrupts another tenant sharing the same immutable cache.
+func RemoveTenantSlot(storageDir, tenantID, spec string) error {
+	if strings.TrimSpace(storageDir) == "" || strings.TrimSpace(tenantID) == "" || strings.TrimSpace(spec) == "" {
+		return nil
+	}
+	validSpec, err := domain.ValidateMagpiePluginSpec(spec)
+	if err != nil || !isFloatingGitHubSpec(validSpec) {
+		return nil
+	}
+	pkgDir := pluginSlotDir(storageDir, tenantID, validSpec)
+	unlock := lockInstallSlot(pkgDir)
+	defer unlock()
+	return os.RemoveAll(pkgDir)
+}
+
 // InstallPinned 安装插件并按需锁定精确版本、校验全目录树 SHA-256 摘要，防止重启飘逸升级或磁盘篡改。
 func InstallPinned(ctx context.Context, storageDir, spec, pinnedVersion, expectedDigest string, rt Runtime, allowLocal bool) (InstalledPackage, error) {
 	return InstallPinnedForTenant(ctx, storageDir, "", spec, pinnedVersion, expectedDigest, rt, allowLocal)
@@ -177,6 +205,10 @@ func InstallPinned(ctx context.Context, storageDir, spec, pinnedVersion, expecte
 // InstallPinnedForTenant isolates floating github: specs per tenant so concurrent tenants cannot overwrite
 // each other's slot and trigger ErrDigestMismatch, while still sharing immutable pinned packages.
 func InstallPinnedForTenant(ctx context.Context, storageDir, tenantID, spec, pinnedVersion, expectedDigest string, rt Runtime, allowLocal bool) (InstalledPackage, error) {
+	return InstallPinnedForTenantWithOptions(ctx, storageDir, tenantID, spec, pinnedVersion, expectedDigest, rt, allowLocal, InstallOptions{SandboxMode: SandboxModeOff})
+}
+
+func InstallPinnedForTenantWithOptions(ctx context.Context, storageDir, tenantID, spec, pinnedVersion, expectedDigest string, rt Runtime, allowLocal bool, opts InstallOptions) (InstalledPackage, error) {
 	if allowLocal && strings.HasPrefix(spec, "file:") {
 		dir := strings.TrimPrefix(spec, "file:")
 		pkg, err := inspectInstalledDir(spec, dir)
@@ -241,22 +273,43 @@ func InstallPinnedForTenant(ctx context.Context, storageDir, tenantID, spec, pin
 	installCtx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
 
-	var cmd *exec.Cmd
+	// 安装阶段始终经受 egress.GuardPublicTransport 保护的本机认证正向代理出站，防依赖/tarball SSRF。
+	px, err := startInstallProxy()
+	if err != nil {
+		return InstalledPackage{}, fmt.Errorf("%w: %w", ErrInstallFailed, err)
+	}
+	defer px.close()
+
+	var execPath string
+	var execArgs []string
 	switch rt.Kind {
 	case RuntimeBun:
-		//nolint:gosec // G204: rt.Exec 来自配置/PATH，installSpec 经严格白名单正则校验
-		cmd = exec.CommandContext(installCtx, rt.Exec, "add", "--ignore-scripts", "--no-save", installSpec)
+		execPath = rt.Exec
+		execArgs = []string{"add", "--ignore-scripts", "--no-save", installSpec}
 	case RuntimeNode:
 		if rt.NPMExec == "" {
 			return InstalledPackage{}, fmt.Errorf("%w: npm executable not found alongside node", ErrRuntimeUnavailable)
 		}
-		//nolint:gosec // G204: rt.NPMExec 来自 PATH，installSpec 经严格白名单正则校验
-		cmd = exec.CommandContext(installCtx, rt.NPMExec, "install", "--ignore-scripts", "--no-audit", "--no-fund", installSpec)
+		execPath = rt.NPMExec
+		execArgs = []string{"install", "--ignore-scripts", "--no-audit", "--no-fund", installSpec}
 	default:
 		return InstalledPackage{}, ErrRuntimeUnavailable
 	}
-	cmd.Dir = pkgDir
-	cmd.Env = sanitizedEnv(workHome, false, "", "", "")
+	env := sanitizedEnv(workHome, false, "", "", "")
+	env = append(env,
+		"HTTP_PROXY="+px.url,
+		"HTTPS_PROXY="+px.url,
+		"http_proxy="+px.url,
+		"https_proxy="+px.url,
+		"NPM_CONFIG_PROXY="+px.url,
+		"NPM_CONFIG_HTTPS_PROXY="+px.url,
+		"NO_PROXY=",
+		"no_proxy=",
+	)
+	cmd, err := buildInstallCommand(installCtx, execPath, execArgs, pkgDir, workHome, env, opts.SandboxMode, opts.Production, opts.Logger)
+	if err != nil {
+		return InstalledPackage{}, fmt.Errorf("%w: %w", ErrInstallFailed, err)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

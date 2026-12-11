@@ -336,12 +336,28 @@ func TestScrubErrorDetailRedactsSecretsAndRespectsFlag(t *testing.T) {
 	if strings.Contains(eOn.Error(), "bad key") {
 		t.Fatalf("Error() leaked detail: %q", eOn.Error())
 	}
-	// ScrubPreview must redact secrets straddling the truncation boundary as well as JWTs and Google tokens.
+	// ScrubPreview must redact secrets straddling the truncation boundary as well as JWTs, JSON keys,
+	// real OpenGent token prefixes, userinfo URLs, and truncated PEM blocks.
 	jwtTok := "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzNDU2In0.signaturepart123456"
 	raw := []byte(strings.Repeat("a", 50) + " " + jwtTok + " tail")
 	prev, trunc := ScrubPreview(raw, 65)
 	if !trunc || strings.Contains(prev, "eyJhbGci") {
 		t.Fatalf("expected straddling JWT to be scrubbed before truncation, got %q (trunc=%v)", prev, trunc)
+	}
+	payload := `{"api_key": "custom-secret-99999", "client_secret": "cs_secret_val_1234", "tok": "ogt_abcdef1234567890123456", "sa": "ogsa_abcdef1234567890123456", "ps": "ogps2.secretpayload123456", "url": "https://alice:hunter2@proxy.example.com/v1"}` + "\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw"
+	scrubbed, _ := ScrubPreview([]byte(payload), 4096)
+	for _, leak := range []string{
+		"custom-secret-99999",
+		"cs_secret_val_1234",
+		"ogt_abcdef1234567890123456",
+		"ogsa_abcdef1234567890123456",
+		"ogps2.secretpayload123456",
+		"hunter2",
+		"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw",
+	} {
+		if strings.Contains(scrubbed, leak) {
+			t.Errorf("ScrubPreview leaked %q in output: %q", leak, scrubbed)
+		}
 	}
 	_ = time.Second
 }

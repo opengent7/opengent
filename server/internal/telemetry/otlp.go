@@ -129,20 +129,33 @@ type Exporter struct {
 	backoff   map[string]targetBackoffEntry
 }
 
+var (
+	sharedPlatformHTTPClient = sync.OnceValue(func() *http.Client {
+		return &http.Client{
+			Transport: egress.GuardTransport(nil, nil),
+			Timeout:   otlpHTTPTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	})
+	sharedTenantHTTPClient = sync.OnceValue(func() *http.Client {
+		return &http.Client{
+			Transport: egress.GuardPublicTransport(nil, nil),
+			Timeout:   otlpHTTPTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	})
+)
+
 func defaultPlatformHTTPClient() *http.Client {
-	return &http.Client{
-		Timeout: otlpHTTPTimeout,
-	}
+	return sharedPlatformHTTPClient()
 }
 
 func defaultTenantHTTPClient() *http.Client {
-	return &http.Client{
-		Transport: egress.GuardPublicTransport(nil, nil),
-		Timeout:   otlpHTTPTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return sharedTenantHTTPClient()
 }
 
 func NewExporter(opts ExporterOptions) *Exporter {

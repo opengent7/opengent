@@ -74,7 +74,10 @@ jobs:
             echo "missing t3code artifact image $t3_artifact; run make t3-runtime && make t3-publish before pushing the t3code gitlink" >&2
             exit 1
           fi
-          T3_ARTIFACT="$t3_artifact" docker buildx bake -f deploy/docker/docker-bake.hcl --push
+          T3_ARTIFACT="$t3_artifact" docker buildx bake -f deploy/docker/docker-bake.hcl \
+            --set '*.cache-from=type=gha,scope=platform-images' \
+            --set '*.cache-to=type=gha,mode=max,scope=platform-images' \
+            --push
       # 每个提交的构建可能并行完成；只在本提交仍是 main 最新提交时移动 latest，避免旧提交覆盖新提交。
       - name: Tag latest
         if: github.ref == 'refs/heads/main'
@@ -159,6 +162,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           RUNTIME_PUBLISH_IMAGE: ${{ env.NAMESPACE }}/runtime:${{ steps.version.outputs.version }}
+          RUNTIME_BUILD_ARGS: --cache-from=type=gha,scope=runtime-image --cache-to=type=gha,mode=max,scope=runtime-image
         run: |
           ref=$(make runtime-image-multiarch VERSION="$VERSION" PUSH=1 | tail -n 1)
           case "$ref" in

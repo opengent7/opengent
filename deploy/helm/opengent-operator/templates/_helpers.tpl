@@ -14,7 +14,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{- define "opengent-operator.image" -}}
+{{- if .Values.image.digest -}}
+{{ .Values.image.registry }}/{{ .Values.image.repository }}@{{ .Values.image.digest }}
+{{- else -}}
 {{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- end -}}
+{{- end }}
+
+{{- define "opengent-operator.egressImage" -}}
+{{- if .Values.egress.digest -}}
+{{ .Values.image.registry }}/{{ .Values.egress.repository }}@{{ .Values.egress.digest }}
+{{- else -}}
+{{ .Values.image.registry }}/{{ .Values.egress.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- end -}}
 {{- end }}
 
 {{- define "opengent-operator.registrationSecret" -}}

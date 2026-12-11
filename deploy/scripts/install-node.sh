@@ -68,7 +68,7 @@ fi
 if [ "$MODE" = "docker" ]; then
 # 路由实例主隔离边界依赖 nftables，缺失时尝试自动安装。
 if ! command -v nft >/dev/null; then
-  if command -v apt-get >/dev/null; then apt-get install -y -q nftables >/dev/null
+  if command -v apt-get >/dev/null; then apt-get update -qq >/dev/null && apt-get install -y -q nftables >/dev/null
   elif command -v dnf >/dev/null; then dnf install -y -q nftables >/dev/null
   elif command -v yum >/dev/null; then yum install -y -q nftables >/dev/null
   fi
@@ -133,8 +133,8 @@ else
   trap 'rm -f "$tmp" "$checksum"' EXIT
   log "downloading opengent-node (${arch})"
   binary_url="${URL%/}/install/opengent-node-linux-${arch}"
-  curl -fsSL --proto '=https,http' --proto-redir '=https' "$binary_url" -o "$tmp" || fail "download failed"
-  curl -fsSL --proto '=https,http' --proto-redir '=https' "${binary_url}.sha256" -o "$checksum" || fail "download checksum failed"
+  curl -fsSL --connect-timeout 15 --max-time 300 --retry 3 --retry-delay 2 --proto '=https,http' --proto-redir '=https' "$binary_url" -o "$tmp" || fail "download failed"
+  curl -fsSL --connect-timeout 15 --max-time 60 --retry 3 --retry-delay 2 --proto '=https,http' --proto-redir '=https' "${binary_url}.sha256" -o "$checksum" || fail "download checksum failed"
   expected="$(awk 'NR == 1 { print $1 }' "$checksum")"
   case "$expected" in *[!0-9a-f]*|'') fail "download checksum is invalid" ;; esac
   [ "${#expected}" -eq 64 ] || fail "download checksum is invalid"
@@ -168,6 +168,27 @@ if [ "$MODE" = "docker" ] && [ "$container_host" -eq 1 ]; then
   probe_container_host || fail "nested Docker does not work on this container-based host ($virt); use SSH mode instead"
   log "probe container ran on this container-based host ($virt)"
 fi
+
+validate_safe_arg() {
+  local label=$1 val=$2
+  case "$val" in
+    *[[:space:]]*|*\"*|*\'*|*\\*) fail "${label} contains unsafe whitespace or quote characters" ;;
+  esac
+}
+validate_safe_dir() {
+  local label=$1 val=$2
+  validate_safe_arg "$label" "$val"
+  case "$val" in
+    ""|"/"|"/var"|"/var/lib"|"/etc"|"/usr"|"/root"|"/home") fail "refusing unsafe ${label}: '${val}'" ;;
+    /*) ;;
+    *) fail "${label} must be an absolute path: '${val}'" ;;
+  esac
+}
+validate_safe_dir "--state-dir" "$STATE_DIR"
+validate_safe_dir "--data-dir" "$DATA_DIR"
+validate_safe_arg "BIN_PATH" "$BIN_PATH"
+[ -z "${SUBNET_POOL:-}" ] || validate_safe_arg "--subnet-pool" "$SUBNET_POOL"
+[ -z "${EGRESS_IMAGE:-}" ] || validate_safe_arg "--egress-image" "$EGRESS_IMAGE"
 
 if [ -f "${STATE_DIR}/node.json" ] && [ "$FORCE" -ne 1 ]; then
   log "node is already registered (${STATE_DIR}/node.json); use --force to register again"

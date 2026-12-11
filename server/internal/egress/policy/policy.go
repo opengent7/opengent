@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -738,3 +739,52 @@ func WithinPrivate(p netip.Prefix) bool {
 }
 
 func MetadataPrefixes() []netip.Prefix { return slices.Clone(metadataPrefixes) }
+
+// ParsePrivateAllowlist 解析平台级模型网关私网放行白名单条目（支持 CIDR、IP 字面量、主机名或 http(s) URL）。
+// 严禁放行云元数据、链路本地、未指定、组播或回环地址/网段。
+func ParsePrivateAllowlist(entries []string) ([]netip.Prefix, []string, error) {
+	var cidrs []netip.Prefix
+	var hosts []string
+	seenHosts := make(map[string]struct{}, len(entries))
+	for _, raw := range entries {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "://") {
+			u, err := url.Parse(entry)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+				return nil, nil, fmt.Errorf("invalid private allowlist URL %q", raw)
+			}
+			entry = u.Hostname()
+		}
+		if p, err := netip.ParsePrefix(entry); err == nil {
+			p = CanonicalPrefix(p)
+			if OverlapsForbiddenOrLoopback(p) {
+				return nil, nil, fmt.Errorf("private allowlist CIDR %q overlaps forbidden or loopback addresses", raw)
+			}
+			cidrs = append(cidrs, p)
+			continue
+		}
+		if a, err := netip.ParseAddr(strings.Trim(entry, "[]")); err == nil {
+			if ForbiddenAddr(a) || IsLoopbackAddr(a) {
+				return nil, nil, fmt.Errorf("private allowlist IP %q is forbidden or loopback", raw)
+			}
+			a = a.WithZone("").Unmap()
+			cidrs = append(cidrs, netip.PrefixFrom(a, a.BitLen()))
+			continue
+		}
+		host := NormalizeHost(entry)
+		if host == "" || strings.ContainsAny(host, "/*:?@# \t\r\n") {
+			return nil, nil, fmt.Errorf("invalid private allowlist host %q", raw)
+		}
+		if ForbiddenHost(host) || IsLoopbackHost(host) {
+			return nil, nil, fmt.Errorf("private allowlist host %q is forbidden or loopback", raw)
+		}
+		if _, dup := seenHosts[host]; !dup {
+			seenHosts[host] = struct{}{}
+			hosts = append(hosts, host)
+		}
+	}
+	return cidrs, hosts, nil
+}
