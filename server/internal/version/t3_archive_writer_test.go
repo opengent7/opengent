@@ -193,6 +193,10 @@ import io, os, sys, tarfile
 with open(` + strconvQuote(invokedMarker) + `, "a", encoding="utf-8") as fp:
     fp.write("1\n")
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if cmd == "buildx" and len(sys.argv) > 2 and sys.argv[2] == "imagetools" and len(sys.argv) > 3 and sys.argv[3] == "inspect":
+    sys.exit(0 if os.environ.get("MOCK_ARTIFACT_EXISTS") == "1" else 1)
+if cmd == "manifest" and len(sys.argv) > 2 and sys.argv[2] == "inspect":
+    sys.exit(0 if os.environ.get("MOCK_ARTIFACT_EXISTS") == "1" else 1)
 if cmd == "buildx" and len(sys.argv) > 2 and sys.argv[2] == "inspect":
     print("Driver: " + os.environ.get("MOCK_BUILDX_DRIVER", "docker-container"))
     sys.exit(0)
@@ -927,6 +931,91 @@ sys.exit(1)
 		}
 		if _, err := os.Stat(fx.invokedMarker); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("publish-t3-runtime.sh invoked docker despite unpushed t3code commit")
+		}
+	})
+
+	t.Run("build-t3-runtime-reuses-verified-local-cache", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.linkT3Repo(t, sharedT3Repo)
+		fx.seedPublishArchive(t, shortRev, pubVer)
+		cachedBuild := exec.Command("bash", "scripts/build-t3-runtime.sh", "all")
+		cachedBuild.Dir = fx.dir
+		cachedBuild.Env = append([]string{}, fx.baseEnv...)
+		out, err := cachedBuild.CombinedOutput()
+		if err != nil {
+			t.Fatalf("build-t3-runtime.sh failed on verified local cache: %v (%s)", err, out)
+		}
+		if !strings.Contains(string(out), "reusing verified local t3") {
+			t.Fatalf("expected local cache hit log, got: %s", out)
+		}
+		if _, err := os.Stat(fx.invokedMarker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected build-t3-runtime.sh cache hit not to invoke docker")
+		}
+		fx.assertNoStrayBuildFiles(t)
+	})
+
+	t.Run("publish-skips-when-artifact-already-in-registry", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		originBare := filepath.Join(t.TempDir(), "origin.git")
+		localT3 := filepath.Join(fx.dir, "t3code")
+		for _, args := range [][]string{
+			{"init", "--bare", "-b", "main", originBare},
+			{"init", "-b", "main", localT3},
+			{"-C", localT3, "config", "user.email", "test@example.com"},
+			{"-C", localT3, "config", "user.name", "Test"},
+		} {
+			cmd := exec.Command("git", args...) //nolint:gosec // 测试临时 Git 仓库固定参数
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v (%s)", args, err, out)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(localT3, "apps", "server"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(localT3, "apps", "server", "package.json"), []byte("{\n  \"name\": \"server\",\n  \"version\": \"1.2.3\"\n}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"-C", localT3, "add", "apps/server/package.json"},
+			{"-C", localT3, "commit", "-q", "-m", "pushed-base"},
+			{"-C", localT3, "remote", "add", "origin", originBare},
+			{"-C", localT3, "push", "-q", "origin", "main"},
+		} {
+			cmd := exec.Command("git", args...) //nolint:gosec // 测试临时 Git 仓库固定参数
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v (%s)", args, err, out)
+			}
+		}
+		shaOut, err := exec.Command("git", "-C", localT3, "rev-parse", "HEAD").Output() //nolint:gosec // 测试临时目录
+		if err != nil {
+			t.Fatal(err)
+		}
+		pushedRev := strings.TrimSpace(string(shaOut))[:10]
+		fx.seedPublishArchive(t, pushedRev, "1.2.3-og-"+pushedRev)
+		envWithoutForce := make([]string, 0, len(fx.baseEnv))
+		for _, kv := range fx.baseEnv {
+			if !strings.HasPrefix(kv, "T3_PUBLISH_FORCE=") {
+				envWithoutForce = append(envWithoutForce, kv)
+			}
+		}
+		skipPublish := exec.Command("bash", "scripts/publish-t3-runtime.sh")
+		skipPublish.Dir = fx.dir
+		skipPublish.Env = append(envWithoutForce, "T3_PUBLISH_SKIP_SDK_CHECK=1", "MOCK_ARTIFACT_EXISTS=1")
+		out, err := skipPublish.CombinedOutput()
+		if err != nil {
+			t.Fatalf("publish-t3-runtime.sh failed when artifact already exists: %v (%s)", err, out)
+		}
+		if !strings.Contains(string(out), "already published") {
+			t.Fatalf("expected already published skip message, got: %s", out)
+		}
+		invocations, err := os.ReadFile(fx.invokedMarker)
+		if err != nil {
+			t.Fatalf("expected imagetools inspect invocation: %v", err)
+		}
+		if count := len(strings.Split(strings.TrimSpace(string(invocations)), "\n")); count != 1 {
+			t.Fatalf("expected only 1 docker invocation (imagetools inspect), got %d", count)
 		}
 	})
 }
