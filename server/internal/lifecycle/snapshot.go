@@ -92,7 +92,21 @@ func (c *Controller) beginSnapshotCapture(ctx context.Context, op sqlc.Operation
 	if op.ResumeState == string(domain.StateRunning) {
 		return c.setPhase(ctx, op, phaseDrainBeforeSnapshot, 0)
 	}
-	return c.setPhase(ctx, op, phaseSnapshotEnsure, 0)
+	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if c.egress != nil && c.queue != nil {
+			if err := c.queue.EnqueueEgressSync(ctx, tx); err != nil {
+				return err
+			}
+		}
+		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
+			TenantID: op.TenantID, ID: op.ID, Phase: phaseSnapshotEnsure, PhaseAttempts: 0,
+		})
+		return err
+	})
+	if err != nil {
+		return next{}, fmt.Errorf("set phase %s of %s: %w", phaseSnapshotEnsure, op.ID, err)
+	}
+	return proceed, nil
 }
 
 func (c *Controller) drainBeforeSnapshot(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {

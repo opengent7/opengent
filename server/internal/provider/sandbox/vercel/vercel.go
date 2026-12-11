@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -76,8 +77,9 @@ type Driver struct {
 	PlatformEgress   bool
 	Now              func() time.Time
 
-	syncs    singleflight.Group
-	stopGate sandbox.AttemptGate
+	syncs        singleflight.Group
+	amd64Digests sync.Map
+	stopGate     sandbox.AttemptGate
 }
 
 var (
@@ -133,10 +135,14 @@ func (d *Driver) now() time.Time {
 }
 
 func (d *Driver) sleep(ctx context.Context, what string) error {
+	return d.sleepFor(ctx, d.interval(), what)
+}
+
+func (d *Driver) sleepFor(ctx context.Context, dur time.Duration, what string) error {
 	select {
 	case <-ctx.Done():
 		return fmt.Errorf("vercel: %s: %w", what, ctx.Err())
-	case <-time.After(d.interval()):
+	case <-time.After(dur):
 		return nil
 	}
 }
@@ -679,7 +685,7 @@ func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sessionID stri
 	if started.Command.ID == "" {
 		return nil
 	}
-	if err := d.sleep(ctx, "starting og-init"); err != nil {
+	if err := d.sleepFor(ctx, min(d.interval(), 200*time.Millisecond), "starting og-init"); err != nil {
 		return err
 	}
 	var st struct {

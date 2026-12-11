@@ -39,7 +39,7 @@ const DefaultStopGrace = 120
 
 const WithdrawSuffix = "-withdraw"
 
-const pollInterval = time.Second
+const pollInterval = 250 * time.Millisecond
 
 type Cluster struct {
 	c         client.Client

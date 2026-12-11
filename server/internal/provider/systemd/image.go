@@ -21,10 +21,68 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
-const completeMarker = ".opengent-complete"
+const (
+	completeMarker = ".opengent-complete"
+	indexAliasDir  = ".indices"
+)
 
 func rootfsName(digest string) string {
 	return strings.NewReplacer(":", "-", "/", "-").Replace(digest)
+}
+
+func indexAliasPath(dir, indexDigest string) string {
+	return filepath.Join(dir, indexAliasDir, rootfsName(indexDigest)+"-"+runtime.GOARCH)
+}
+
+func verifiedRootfsDir(dir, manifestDigest string) (string, bool) {
+	if !strings.HasPrefix(manifestDigest, "sha256:") {
+		return "", false
+	}
+	final := filepath.Join(dir, rootfsName(manifestDigest))
+	marker, err := os.ReadFile(filepath.Join(final, completeMarker)) //nolint:gosec // 固定缓存目录与已校验 digest
+	if err != nil || strings.TrimSpace(string(marker)) != manifestDigest {
+		return "", false
+	}
+	return filepath.Join(final, "rootfs"), true
+}
+
+func resolveCachedPinnedRootfs(dir, pinnedDigest string) (string, bool) {
+	if rootfs, ok := verifiedRootfsDir(dir, pinnedDigest); ok {
+		return rootfs, true
+	}
+	alias, err := os.ReadFile(indexAliasPath(dir, pinnedDigest)) //nolint:gosec // 固定缓存目录与已校验 digest
+	if err != nil {
+		return "", false
+	}
+	return verifiedRootfsDir(dir, strings.TrimSpace(string(alias)))
+}
+
+func recordIndexDigestAlias(dir string, ref name.Reference, manifestDigest string) {
+	pinned, ok := ref.(name.Digest)
+	if !ok || pinned.DigestStr() == manifestDigest {
+		return
+	}
+	aliasPath := indexAliasPath(dir, pinned.DigestStr())
+	if err := os.MkdirAll(filepath.Dir(aliasPath), 0o755); err != nil { //nolint:gosec // 非机密索引缓存目录
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(aliasPath), ".alias-*")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	if _, werr := tmp.WriteString(manifestDigest + "\n"); werr != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, aliasPath); err != nil {
+		_ = os.Remove(tmpName)
+	}
 }
 
 func insecureRegistry(host string, extra []string) bool {
@@ -61,6 +119,15 @@ func pullRootfs(ctx context.Context, dir, image, registryToken string, insecure 
 			return "", fmt.Errorf("parse image %q: %w", image, err)
 		}
 	}
+	// 无私有凭据的平台镜像（固定单架构或多架构 index digest）命中本地已校验 rootfs 时直接复用，
+	// 免去每次启动/唤醒向远端镜像仓库请求 manifest；带凭据的租户自定义镜像仍经远端鉴权防共享节点跨租户复用。
+	if registryToken == "" {
+		if pinned, ok := ref.(name.Digest); ok {
+			if rootfs, hit := resolveCachedPinnedRootfs(dir, pinned.DigestStr()); hit {
+				return rootfs, ensureMountPoints(rootfs)
+			}
+		}
+	}
 	img, err := remote.Image(ref, remote.WithContext(ctx), pullKeychain(registryToken),
 		remote.WithPlatform(v1.Platform{OS: "linux", Architecture: runtime.GOARCH}))
 	if err != nil {
@@ -73,6 +140,7 @@ func pullRootfs(ctx context.Context, dir, image, registryToken string, insecure 
 	final := filepath.Join(dir, rootfsName(digest.String()))
 	rootfs := filepath.Join(final, "rootfs")
 	if _, err := os.Stat(filepath.Join(final, completeMarker)); err == nil {
+		recordIndexDigestAlias(dir, ref, digest.String())
 		// 之前展平的 rootfs 可能缺少挂载点（旧版本），补齐是幂等的。
 		return rootfs, ensureMountPoints(rootfs)
 	}
@@ -102,10 +170,12 @@ func pullRootfs(ctx context.Context, dir, image, registryToken string, insecure 
 	if err := os.Rename(tmp, final); err != nil {
 		marker, readErr := os.ReadFile(filepath.Join(final, completeMarker)) //nolint:gosec // 固定缓存目录与镜像 digest，不含用户路径
 		if readErr == nil && strings.TrimSpace(string(marker)) == digest.String() {
+			recordIndexDigestAlias(dir, ref, digest.String())
 			return rootfs, nil
 		}
 		return "", fmt.Errorf("publish rootfs %s (existing incomplete directories must be inspected before removal): %w", final, err)
 	}
+	recordIndexDigestAlias(dir, ref, digest.String())
 	return rootfs, nil
 }
 

@@ -1,7 +1,7 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-11-19（模糊测试发现并修复两处漏判：平台端点解析到 `0.0.0.0/8` 时不再连接；保存时的红线判断先去掉 IPv6 zone，D-105）。此前 2026-11-07（平台端点的域名可以解析到内网地址：规则的 `platform` 标记）。此前 2026-10-26（D-086：出站纯规则抽到 egress/policy，避免 domain 传递依赖 HTTP）。此前同日（隐藏租户级规则时的剩余线索：申请不再返回 409 covered、申请与到期提醒不带租户级规则的 ID，第 332 项）。此前 2026-10-25（租户级规则的可见范围开关 hide_tenant_egress_rules，第 197 项）。此前同日（平台进程自身的出站红线：管理员配置的地址保存时与连接时拒绝云元数据 / 链路本地地址，`egress.GuardTransport`）。此前同日（出站同步任务不再去重：执行中放入的同步不会被当作重复丢弃，任务跨副本串行执行并合并等待中的任务）。此前 2026-10-24（沙箱出站的管理开关（D-084，确认事项 106、117）：出站策略警告保存在实例的 `egress_warning` 上并在重新下发成功时清除；tunnel 方式目标的“重新下发出站规则”与启动时的自动处理；同日Docker 节点作用域 `opengent.scope`：代理只接入同一作用域的实例网络，策略来源或作用域不同的旧代理重建；同日 M7-4：Vercel 的原生策略——按 SNI 的域名放行与优先的 `subnets.deny`，部署开关 `sandbox.vercel_platform_egress`；tunnel 方式下 Vercel 只按域名放行平台地址；同日 M7-6：沙箱平台原生策略 `egress=platform` 的翻译、下发与失败收紧，Runtime Agent 的 `OPENGENT_EGRESS_MODE`）。此前 2026-10-21（M6 A2：Agent 制品预设 agent_packages）
+> 最后核对：2026-12-11（基线提交 beed64da；实例启动、唤醒与离线快照时立即同步出站策略并在发 Ensure / PutConfig 前主动推送，代理策略文件轮询默认缩短为 250ms，`OPENGENT_EGRESS_RELOAD_INTERVAL`）。此前 2026-11-19（模糊测试发现并修复两处漏判：平台端点解析到 `0.0.0.0/8` 时不再连接；保存时的红线判断先去掉 IPv6 zone，D-105）。此前 2026-11-07（平台端点的域名可以解析到内网地址：规则的 `platform` 标记）。此前 2026-10-26（D-086：出站纯规则抽到 egress/policy，避免 domain 传递依赖 HTTP）。此前同日（隐藏租户级规则时的剩余线索：申请不再返回 409 covered、申请与到期提醒不带租户级规则的 ID，第 332 项）。此前 2026-10-25（租户级规则的可见范围开关 hide_tenant_egress_rules，第 197 项）。此前同日（平台进程自身的出站红线：管理员配置的地址保存时与连接时拒绝云元数据 / 链路本地地址，`egress.GuardTransport`）。此前同日（出站同步任务不再去重：执行中放入的同步不会被当作重复丢弃，任务跨副本串行执行并合并等待中的任务）。此前 2026-10-24（沙箱出站的管理开关（D-084，确认事项 106、117）：出站策略警告保存在实例的 `egress_warning` 上并在重新下发成功时清除；tunnel 方式目标的“重新下发出站规则”与启动时的自动处理；同日Docker 节点作用域 `opengent.scope`：代理只接入同一作用域的实例网络，策略来源或作用域不同的旧代理重建；同日 M7-4：Vercel 的原生策略——按 SNI 的域名放行与优先的 `subnets.deny`，部署开关 `sandbox.vercel_platform_egress`；tunnel 方式下 Vercel 只按域名放行平台地址；同日 M7-6：沙箱平台原生策略 `egress=platform` 的翻译、下发与失败收紧，Runtime Agent 的 `OPENGENT_EGRESS_MODE`）。此前 2026-10-21（M6 A2：Agent 制品预设 agent_packages）
 > 关联代码：server/internal/egress/policy/（纯规则与地址校验）、server/internal/egress/destination.go（平台进程自身的出站连接防护）、server/internal/lifecycle/queue.go（出站同步任务）、server/internal/service/target_egress_reapply.go、server/internal/provider/sandbox/reapply.go、server/internal/provider/sandbox/vercel/、server/internal/egress/、server/internal/service/egress.go、server/internal/domain/egress.go（预设）、server/internal/nodeagent/egress.go、server/internal/provider/docker/、server/internal/app/egress.go、server/internal/app/egress_k8s.go、server/internal/operator/egress.go、server/internal/operator/egressblocks.go、server/internal/provider/k8s/render.go、server/internal/egress/tunnel.go、server/internal/runtimeagent/egress.go、server/internal/tunnel/hub.go（`Egress`）、server/cmd/egress/、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/internal/service/target_egress.go、server/internal/provider/egress.go、server/internal/store/migrations/20261024040000_sandbox_egress_mode.sql、server/cmd/runtime-agent/main.go、deploy/docker/Dockerfile（target `egress`）、deploy/helm/opengent-operator/templates/egress.yaml
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）、D-041 / D-042（路由隔离与故障保护）。
@@ -34,7 +34,7 @@
 - 实例内：Runtime Agent（`OPENGENT_INSTANCE_TUNNEL=1`）在回环上提供 DNS `127.0.0.53:53`（所有 A 查询应答 `127.0.0.2`，AAAA 返回空结果）、透明入口 `127.0.0.2:80` / `:443` 与 CONNECT 入口 `127.0.0.1:3128`，连接一律经 `TunnelService.Egress` 流交给持有隧道会话的 Gateway（元数据 `og-egress`：`connect` 或 `transparent:<端口>`），实例内不判定规则。沙箱驱动负责把实例的 DNS 设为 `127.0.0.53`、只放行 Gateway；沙箱不允许绑定低端口时对应入口不可用（记录错误，其余入口照常）。沙箱里实例的 DNS 不一定能指向 Runtime Agent（OpenSandbox 的出站组件用 iptables 把 53 端口截给自己的 DNS 代理，E2B 不能改 DNS），透明入口因此可能收不到连接；Runtime Agent 另把 `HTTPS_PROXY` / `HTTP_PROXY`（CONNECT 入口）与 `NODE_USE_ENV_PROXY=1` 写入 Agent 进程（T3、终端、Agent CLI）的环境（管理员已设置的代理优先），读取代理变量的工具都经 CONNECT 入口出站。CONNECT 入口只接受 `CONNECT`：按转发代理发送绝对 URI 的明文 HTTP 请求（例如 `curl http://…`、apt 的 http 源）返回 405。
 - Gateway：进程内的 `egress.TunnelEgress` 以证书中的实例 ID 识别客户端，判定与转发复用代理代码（`Proxy.ConnectAs` / `TransparentAs`），放行后由 Gateway 解析域名并连接目标。只接受实例证书，且实例的控制通道必须连在同一副本上。
 - 流回收：请求头 / ClientHello 读取超过 10 秒、读写期限到期或实例控制会话结束时，Hub 结束对应的出站 RPC，解除阻塞中的 gRPC 读写；转发上下文同时取消并关闭上游连接，两个复制方向与转发协程随之退出。正常完成时先发送完响应数据，再结束 RPC。
-- 规则：控制面的出站同步为每个运行中的隧道实例（没有节点、持有实例证书）生成只含本实例的 `EgressPolicy`，经 `SendControl` 发到持有会话的副本；Hub 截下交给 `TunnelEgress`，不转发给实例。实例隧道连上时立即触发一次同步，收到策略之前拒绝一切出站；会话结束时清除策略。
+- 规则：控制面的出站同步为每个运行中的隧道实例（没有节点、持有实例证书）生成只含本实例的 `EgressPolicy`，经 `SendControl` 发到持有会话的副本；Hub 截下交给 `TunnelEgress`，不转发给实例。实例隧道连上时立即触发一次同步，控制面在向实例下发配置前也会主动补推一次策略，收到策略之前拒绝一切出站；会话结束时清除策略。
 - 拦截记录：`TunnelEgress` 经 `BlockBatcher` 合并后每 10 秒直接写入 `egress_blocks`（只接受没有节点的实例）。实例内的 DNS 不按规则应答，因此不存在的域名也会解析，连接时被拒并记录 `domain_not_allowed`，不产生 `dns_not_allowed`。
 
 ## 沙箱平台原生策略（`egress=platform`，M7-6）
@@ -52,7 +52,7 @@
 
 - 规则：`/egress-rules`（租户级与项目级；域名或 CIDR、端口、允许 / 拒绝、到期时间），内置预设 `/egress-presets`（模型供应商、Agent 制品、Agent 服务端点、Git 托管、包管理器、系统软件源，默认全部启用；Agent 服务端点暂时为 `opengent.com` 与 `*.opengent.com`）。Agent 制品预设（`agent_packages`，M6 A2）按本租户已启用、有生效版本的 ACP Agent 生成：npm 制品为控制面配置 `agents.npm_registry` 的主机（默认 `registry.npmjs.org`，可改为内网或国内镜像，制品仍按 `dist.integrity` 校验），binary 制品为下载地址的主机；不依赖包管理器预设是否开启。启用或停用 ACP Agent 后，最迟在下一次周期同步（30 秒）时下发。模型供应商预设只收集实例可能直接访问的供应商的端点域名：直接注入方式的供应商，以及平台没有配置凭据代换端点时的全部供应商（代换方式的供应商只经 Gateway 访问，D-057）；空 `base_url` 的 `anthropic` / `openai` 分别使用 `api.anthropic.com` / `api.openai.com`，自定义地址使用其主机名。平台另为所有实例隐式放行实例注册服务、凭据代换端点与对象存储的地址（租户规则之外，不可关闭）。项目管理员可以直接添加拒绝规则与已被租户白名单覆盖的放行规则，超出的放行规则返回 `EGRESS_APPROVAL_REQUIRED`，改为提交申请（N4）。
 - 规则的可见范围（第 197 项）：项目成员按项目列出规则时默认包含租户级规则，删除租户级规则为 `PERMISSION_DENIED`；租户安全策略 `hide_tenant_egress_rules` 开启后，对不能管理租户级规则的调用者从列表中去掉租户级规则、删除返回 `NOT_FOUND`（`service.EgressService.ListRules` / `DeleteRule`）。开关开启时还收起两处线索（第 332 项）：不能管理出站的调用者提交申请时不做“已被租户白名单覆盖”的检查（不再返回 `409 {"covered": true}`，申请与新申请一样进入待审批，由租户管理员处理；租户管理员照常 409），`GET /egress-rule-requests` 对他们去掉指向租户级规则（或已删除规则）的 `rule_id`，租户级规则的到期提醒发给不是租户管理员的申请人时不带 `rule_id`（`service.EgressService.CreateRequest` / `ListRequests` / `NotifyEgressExpiry`）。申请人仍能看到自己申请的域名、端口与审批结果。只影响接口的可见范围，下发与生效不变。
-- 实例的规则 = 启用的预设 + 租户级规则 + 所在项目的规则（拒绝优先）。控制面按节点生成 `EgressPolicy`（实例 ID 与每个"租户 / 项目"的规则，内容摘要作为版本）：规则或预设变化、实例放到节点时立即下发，另每 30 秒周期执行（覆盖规则到期与补发）；节点重连后重新下发。Node Agent 换成容器地址后原子写入策略文件，容器创建后再次生成；代理 5 秒内加载。
+- 实例的规则 = 启用的预设 + 租户级规则 + 所在项目的规则（拒绝优先）。控制面按节点生成 `EgressPolicy`（实例 ID 与每个"租户 / 项目"的规则，内容摘要作为版本）：规则或预设变化、实例放到节点、已停止或休眠实例启动 / 唤醒 / 离线快照时立即下发（发 `Ensure` 前另同步推送一次本节点策略），另每 30 秒周期执行（覆盖规则到期与补发）；节点重连后重新下发。Node Agent 换成容器地址后原子写入策略文件，容器创建后再次生成；代理默认 250ms 内加载（`--reload-interval` / `OPENGENT_EGRESS_RELOAD_INTERVAL`）。
 
 ## 工作方式
 
@@ -96,9 +96,9 @@
 
 ## 策略文件
 
-控制面的出站同步任务 `egress_sync` 在规则或预设变更、实例放到节点、实例隧道连上时立即放入（与变更同一事务），另每 30 秒周期执行；按版本摘要只向策略有变化的节点发送。任务不去重：River 的唯一性必须包含执行中状态，执行中放入的任务会被丢弃，而执行中的同步可能已读过变更提交前的状态。执行时以 PostgreSQL advisory lock 跨副本串行（并发会让较旧的策略后发），拿到锁后先删除其余等待中的同步任务（它们的事务已提交，本次读取包含其变更）再读取状态；锁被占用的任务 1 秒后再试。
+控制面的出站同步任务 `egress_sync` 在规则或预设变更、实例放到节点、已停止或休眠实例启动 / 唤醒 / 离线快照、实例隧道连上时立即放入（与变更同一事务），另每 30 秒周期执行；按版本摘要只向策略有变化的节点发送。任务不去重：River 的唯一性必须包含执行中状态，执行中放入的任务会被丢弃，而执行中的同步可能已读过变更提交前的状态。执行时以 PostgreSQL advisory lock 跨副本串行（并发会让较旧的策略后发），拿到锁后先删除其余等待中的同步任务（它们的事务已提交，本次读取包含其变更）再读取状态；锁被占用的任务 1 秒后再试。
 
-代理按来源地址识别实例。策略文件（`--policy-file`，JSON）由 Node Agent 根据控制面下发的规则写入；代理每 5 秒检查修改时间与大小，变化时校验并原子替换，满足"60 秒内生效、不重启实例"。加载失败时保留原有规则并记录错误日志。
+代理按来源地址识别实例。策略文件（`--policy-file`，JSON）由 Node Agent 根据控制面下发的规则写入；代理默认每 250ms（`--reload-interval` / `OPENGENT_EGRESS_RELOAD_INTERVAL`）检查修改时间与大小，变化时校验并原子替换，满足"60 秒内生效、不重启实例"。加载失败时保留原有规则并记录错误日志。
 
 ```json
 {
@@ -136,4 +136,4 @@ opengent-egress-unprivileged run --proxy-ip service:opengent-system/opengent-egr
   --policy-configmap opengent-system/opengent-egress-policy --ports 80=8080,443=8443 --dns-port 5353   # K8s（Operator Chart）
 ```
 
-参数也可用环境变量提供（`OPENGENT_EGRESS_PROXY_IP`、`OPENGENT_EGRESS_POLICY_FILE`、`OPENGENT_EGRESS_PORTS`、`OPENGENT_EGRESS_CONNECT_PORT`、`OPENGENT_EGRESS_DNS_PORT`、`OPENGENT_EGRESS_UPSTREAM_DNS`、`OPENGENT_EGRESS_LISTEN_IP`）；端口变量不是 0–65535 的整数时代理拒绝启动。镜像 `--target egress` 以非 root（UID 65532）运行，可执行文件带 `cap_net_bind_service`，在不允许非特权进程绑定低端口的运行时（`ip_unprivileged_port_start=1024`）也能监听 53 / 80 / 443。停止时关闭全部活动连接。
+参数也可用环境变量提供（`OPENGENT_EGRESS_PROXY_IP`、`OPENGENT_EGRESS_POLICY_FILE`、`OPENGENT_EGRESS_RELOAD_INTERVAL`、`OPENGENT_EGRESS_PORTS`、`OPENGENT_EGRESS_CONNECT_PORT`、`OPENGENT_EGRESS_DNS_PORT`、`OPENGENT_EGRESS_UPSTREAM_DNS`、`OPENGENT_EGRESS_LISTEN_IP`）；端口变量不是 0–65535 的整数时代理拒绝启动。镜像 `--target egress` 以非 root（UID 65532）运行，可执行文件带 `cap_net_bind_service`，在不允许非特权进程绑定低端口的运行时（`ip_unprivileged_port_start=1024`）也能监听 53 / 80 / 443。停止时关闭全部活动连接。

@@ -356,6 +356,9 @@ func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.Ope
 	if err != nil {
 		return fmt.Errorf("record result of %s from %s: %w", opID, nodeID, err)
 	}
+	if s.queue != nil {
+		go s.queue.WakeOperation(context.WithoutCancel(ctx), opID)
+	}
 	return nil
 }
 

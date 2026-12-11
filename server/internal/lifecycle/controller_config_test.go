@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -115,5 +117,30 @@ func TestConfigForAddsEnvironmentIDFile(t *testing.T) {
 	want := runtimeagent.EnvironmentIDFile("ea59a095-3a71-56f1-bba3-3f5fb120672c")
 	if len(cfg.Files) != 1 || !reflect.DeepEqual(cfg.Files[0], want) {
 		t.Fatalf("files = %+v, want %+v", cfg.Files, want)
+	}
+}
+
+func TestStartupPollIntervalAdaptsToPhaseAge(t *testing.T) {
+	now := timeNow()
+	c := NewController(Options{PollInterval: time.Second})
+	if got := c.startupPollInterval(sqlc.Operation{}); got != fastStartupPollInterval {
+		t.Fatalf("unset phase start = %v, want %v", got, fastStartupPollInterval)
+	}
+	if got := c.startupPollInterval(sqlc.Operation{
+		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-5 * time.Second), Valid: true},
+	}); got != fastStartupPollInterval {
+		t.Fatalf("fresh phase = %v, want %v", got, fastStartupPollInterval)
+	}
+	if got := c.startupPollInterval(sqlc.Operation{
+		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-fastStartupPollWindow - 5*time.Second), Valid: true},
+	}); got != time.Second {
+		t.Fatalf("aged phase = %v, want %v", got, time.Second)
+	}
+
+	fastTestController := NewController(Options{PollInterval: 50 * time.Millisecond})
+	if got := fastTestController.startupPollInterval(sqlc.Operation{
+		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-5 * time.Second), Valid: true},
+	}); got != 50*time.Millisecond {
+		t.Fatalf("smaller configured PollInterval = %v, want 50ms", got)
 	}
 }

@@ -51,7 +51,15 @@ RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-a
     else \
       npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
       && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
-    fi; rm -rf /tmp/t3-archive; su -s /bin/sh agent -c 't3 --version'
+    fi; rm -rf /tmp/t3-archive; \
+    mkdir -p /tmp/t3-cache-seed && chown agent:agent /tmp/t3-cache-seed \
+    && XDG_CACHE_HOME=/tmp/t3-cache-seed su -s /bin/sh agent -c 't3 --version && t3 serve --help >/dev/null' \
+    && if [ -d /tmp/t3-cache-seed/t3code/compile-cache ]; then \
+         mkdir -p /opt/t3/compile-cache-seed \
+         && cp -a /tmp/t3-cache-seed/t3code/compile-cache/. /opt/t3/compile-cache-seed/ \
+         && chmod -R a+rX /opt/t3/compile-cache-seed; \
+       fi \
+    && rm -rf /tmp/t3-cache-seed
 # 核心 Agent CLI 独立末层（D-131 Phase 2）：升级任意 CLI 仅重建最薄一层，不击穿 OS / code-server / T3 缓存。
 # npm 下载可选平台二进制失败时仅告警：安装后实测 --version 确保可执行。
 ARG CODEX_VERSION=0.162.1

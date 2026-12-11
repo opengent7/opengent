@@ -78,7 +78,10 @@ func (i *Identity) Replace(cert tls.Certificate) error {
 
 var _ tunnel.CertStore = (*Identity)(nil)
 
-const enrollRetry = 5 * time.Second
+const (
+	enrollRetryInitial = 200 * time.Millisecond
+	enrollRetryMax     = 5 * time.Second
+)
 
 func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, error) {
 	tokenFile := filepath.Join(cfg.Dir, BootstrapTokenFile)
@@ -143,6 +146,7 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 		}))
 	}
 	node := &tunnelv1.NodeInfo{Hostname: cfg.InstanceID, AgentVersion: cfg.Version}
+	retryDelay := enrollRetryInitial
 	for {
 		ectx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		e, err := tunnel.Enroll(ectx, cfg.EnrollAddr, cfg.ServerName, cfg.CAFingerprint, cfg.Token, node, opts...)
@@ -168,12 +172,13 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 		if status.Code(errors.Unwrap(err)) == codes.PermissionDenied || status.Code(err) == codes.PermissionDenied {
 			return nil, fmt.Errorf("instance bootstrap token rejected: %w", err)
 		}
-		cfg.Logger.WarnContext(ctx, "instance enrollment failed; retrying", "error", err)
+		cfg.Logger.WarnContext(ctx, "instance enrollment failed; retrying", "error", err, "retry_in", retryDelay)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(enrollRetry):
+		case <-time.After(retryDelay):
 		}
+		retryDelay = min(retryDelay*2, enrollRetryMax)
 	}
 }
 

@@ -174,12 +174,18 @@ func (c *Controller) RecordProviderResult(ctx context.Context, attemptID string,
 			detail = string(r[:500])
 		}
 	}
-	return c.o.Store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	if err := c.o.Store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		_, err := q.RecordOperationProviderResult(ctx, sqlc.RecordOperationProviderResultParams{
 			ID: opID, Attempts: int32(attempt), NodeResult: result, NodeError: detail, //nolint:gosec // ParseInt 限定 32 位
 		})
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	if c.queue != nil {
+		go c.queue.WakeOperation(context.WithoutCancel(ctx), opID)
+	}
+	return nil
 }
 
 // 跨副本 Stop 围栏：核对 attemptID 仍为当前 await_stop，防迟到副本停掉已恢复沙箱。

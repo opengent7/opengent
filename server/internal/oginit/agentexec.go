@@ -284,6 +284,7 @@ func WriteFilesFromStdin(home, t3Home string) error {
 	if err := os.MkdirAll(t3Home, 0o700); err != nil {
 		return err
 	}
+	seedT3CompileCache(home, DefaultT3CompileCacheSeedDir)
 	for _, f := range files {
 		dst := filepath.Join(home, filepath.Clean(f.Path))
 		if !strings.HasPrefix(dst, filepath.Clean(home)+string(filepath.Separator)) {
@@ -305,6 +306,12 @@ func WriteFilesFromStdin(home, t3Home string) error {
 				return fmt.Errorf("merge %q: %w", f.Path, err)
 			}
 			content = merged
+			if filepath.ToSlash(filepath.Clean(f.Path)) == T3SettingsFile {
+				content, err = applyPlatformSettingsDefaults(content)
+				if err != nil {
+					return fmt.Errorf("apply platform defaults in %q: %w", f.Path, err)
+				}
+			}
 			if len(f.ModelLists) > 0 {
 				content, err = normalizeModelSelections(content, f.ModelLists)
 				if err != nil {
@@ -342,6 +349,49 @@ func writeAtomicFile(dst string, content []byte, mode os.FileMode) error {
 		return fmt.Errorf("replace file: %w", err)
 	}
 	return nil
+}
+
+const DefaultT3CompileCacheSeedDir = "/opt/t3/compile-cache-seed"
+
+// 将镜像构建期预热的 V8 编译缓存补齐到持久卷家目录（K8s PVC / systemd 绑定挂载 / 既有卷均会遮蔽镜像内的 /home/agent/.cache）。
+func seedT3CompileCache(home, seedDir string) {
+	engines, err := os.ReadDir(seedDir)
+	if err != nil {
+		return
+	}
+	dstRoot := filepath.Join(home, ".cache", "t3code", "compile-cache")
+	for _, eng := range engines {
+		if !eng.IsDir() || strings.HasPrefix(eng.Name(), ".") {
+			continue
+		}
+		srcEngine := filepath.Join(seedDir, eng.Name())
+		files, err := os.ReadDir(srcEngine)
+		if err != nil {
+			continue
+		}
+		dstEngine := filepath.Join(dstRoot, eng.Name())
+		createdDir := false
+		for _, f := range files {
+			if !f.Type().IsRegular() || strings.HasPrefix(f.Name(), ".") {
+				continue
+			}
+			dstFile := filepath.Join(dstEngine, f.Name())
+			if _, err := os.Lstat(dstFile); err == nil {
+				continue
+			}
+			if !createdDir {
+				if err := os.MkdirAll(dstEngine, 0o700); err != nil {
+					break
+				}
+				createdDir = true
+			}
+			data, err := os.ReadFile(filepath.Join(srcEngine, f.Name())) //nolint:gosec // 只读镜像固定种子目录
+			if err != nil {
+				continue
+			}
+			_ = writeAtomicFile(dstFile, data, 0o600)
+		}
+	}
 }
 
 // 仅保留固定命令名与退出码，剥离可能含凭据的参数与输出。

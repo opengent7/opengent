@@ -33,6 +33,8 @@ import (
 	"github.com/moby/moby/api/types/registry"
 	"github.com/moby/moby/client"
 	"github.com/moby/moby/client/pkg/versions"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/opengent7/opengent/server/internal/provider"
 )
@@ -173,6 +175,7 @@ type Provider struct {
 	// 宿主机内核无 IPv6 协议栈（如 ipv6.disable=1）时跳过 net.ipv6.* sysctl，否则容器创建失败。
 	kernelWithoutIPv6 bool
 	imageUse          imageUse
+	imagePulls        singleflight.Group
 	imagePolicy       atomic.Pointer[ImageCachePolicy]
 	imageFilter       func(refs []string) bool
 }
@@ -268,12 +271,13 @@ func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	prep, prepCtx := errgroup.WithContext(ctx)
 	for _, v := range []string{homeVolume(spec.InstanceID), workVolume(spec.InstanceID)} {
-		if err := p.ensureVolume(ctx, v, spec); err != nil {
-			return "", err
-		}
+		vol := v
+		prep.Go(func() error { return p.ensureVolume(prepCtx, vol, spec) })
 	}
-	if err := p.ensureImage(ctx, spec.Image, spec.RegistryToken); err != nil {
+	prep.Go(func() error { return p.ensureImage(prepCtx, spec.Image, spec.RegistryToken) })
+	if err := prep.Wait(); err != nil {
 		return "", err
 	}
 	if egressIP.IsValid() {
@@ -985,32 +989,52 @@ func (p *Provider) ensureVolume(ctx context.Context, name string, spec Spec) err
 	return nil
 }
 
+const maxImagePullTimeout = 15 * time.Minute
+
+func dockerImageFlightKey(ref, registryToken string) string {
+	if registryToken == "" {
+		return ref
+	}
+	sum := sha256.Sum256([]byte(registryToken))
+	return ref + "\x00" + hex.EncodeToString(sum[:])
+}
+
 func (p *Provider) ensureImage(ctx context.Context, ref, registryToken string) error {
 	if IsTenantImageRef(ref) {
 		p.imageUse.touch(ref, time.Now())
 	}
-	if _, err := p.cli.ImageInspect(ctx, ref); err == nil {
-		return nil
-	} else if !errdefs.IsNotFound(err) {
-		return fmt.Errorf("inspect image: %w", err)
-	}
-	opts := client.ImagePullOptions{}
-	if registryToken != "" {
-		auth, err := RegistryAuthHeader(registryToken)
-		if err != nil {
-			return err
+	ch := p.imagePulls.DoChan(dockerImageFlightKey(ref, registryToken), func() (any, error) {
+		pullCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), maxImagePullTimeout)
+		defer cancel()
+		if _, err := p.cli.ImageInspect(pullCtx, ref); err == nil {
+			return nil, nil
+		} else if !errdefs.IsNotFound(err) {
+			return nil, fmt.Errorf("inspect image: %w", err)
 		}
-		opts.RegistryAuth = auth
+		opts := client.ImagePullOptions{}
+		if registryToken != "" {
+			auth, err := RegistryAuthHeader(registryToken)
+			if err != nil {
+				return nil, err
+			}
+			opts.RegistryAuth = auth
+		}
+		resp, err := p.cli.ImagePull(pullCtx, ref, opts)
+		if err != nil {
+			return nil, fmt.Errorf("pull %s: %w", ref, err)
+		}
+		defer func() { _ = resp.Close() }()
+		if err := resp.Wait(pullCtx); err != nil {
+			return nil, fmt.Errorf("pull %s: %w", ref, err)
+		}
+		return nil, nil
+	})
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case res := <-ch:
+		return res.Err
 	}
-	resp, err := p.cli.ImagePull(ctx, ref, opts)
-	if err != nil {
-		return fmt.Errorf("pull %s: %w", ref, err)
-	}
-	defer func() { _ = resp.Close() }()
-	if err := resp.Wait(ctx); err != nil {
-		return fmt.Errorf("pull %s: %w", ref, err)
-	}
-	return nil
 }
 
 func (p *Provider) Start(ctx context.Context, instanceID string) error {

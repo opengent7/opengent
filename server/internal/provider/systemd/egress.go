@@ -66,7 +66,7 @@ func NewHostEgress(logger *slog.Logger) *HostEgress {
 }
 
 func (h *HostEgress) Watch(ctx context.Context, policyFile string) {
-	h.Tables.Watch(ctx, policyFile, 2*time.Second, h.Logger)
+	h.Tables.Watch(ctx, policyFile, 250*time.Millisecond, h.Logger)
 }
 
 func (h *HostEgress) Start(instanceID, ns string, key netip.Addr) error {

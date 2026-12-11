@@ -325,6 +325,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | --- | --- | --- |
 | `OPENGENT_EGRESS_CONNECT_PORT` | `3128` | ConnectPort 是 HTTP CONNECT 端口（0 表示关闭）；DNSPort 是 DNS 端口。 |
 | `OPENGENT_EGRESS_DNS_PORT` | `53` | ConnectPort 是 HTTP CONNECT 端口（0 表示关闭）；DNSPort 是 DNS 端口。 |
+| `OPENGENT_EGRESS_RELOAD_INTERVAL` | `250ms` | ReloadInterval 是出站代理轮询检查策略文件元数据变更的周期。 |
 | `OPENGENT_EGRESS_LOG_LEVEL` | `info` | LogLevel 取 debug / info / warn / error。 |
 | `OPENGENT_EGRESS_POLICY_FILE` | `/etc/opengent-egress/policy.json` | PolicyFile 是 Node Agent 写入的出站策略文件。 |
 | `OPENGENT_EGRESS_POLICY_CONFIGMAP` | — | PolicyConfig 是 K8s Operator 写入策略的 ConfigMap（namespace/name），设置后代替 PolicyFile。 |

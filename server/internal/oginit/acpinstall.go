@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -297,7 +298,18 @@ func (i *ACPInstaller) run(ctx context.Context, dir, name string, args ...string
 	}
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // 固定命令，参数已校验
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "npm_config_update_notifier=false", "npm_config_fund=false", "npm_config_audit=false")
+	// 收紧 npm 网络重试与超时上限，防止默认拒绝出站下 npm 默认 10s+60s 退避或 5m 超时拖慢实例冷启动约 2 分钟。
+	cmd.Env = append(os.Environ(),
+		"npm_config_update_notifier=false",
+		"npm_config_fund=false",
+		"npm_config_audit=false",
+		"npm_config_progress=false",
+		"npm_config_prefer_offline=true",
+		"npm_config_fetch_retries=1",
+		"npm_config_fetch_retry_mintimeout=1000",
+		"npm_config_fetch_retry_maxtimeout=3000",
+		"npm_config_fetch_timeout=20000",
+	)
 	// npm stderr 可能含代理/注册表凭据，禁止透传原文，仅提取 npm 错误码排障。
 	stderr := &tailBuffer{max: npmStderrTail}
 	cmd.Stderr = stderr
@@ -423,11 +435,18 @@ func fileDigest(p string, h hash.Hash, limit int64) ([]byte, error) {
 	return h.Sum(nil), nil
 }
 
+var defaultACPHTTPClient = &http.Client{Transport: &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	TLSHandshakeTimeout:   10 * time.Second,
+	ResponseHeaderTimeout: 15 * time.Second,
+}}
+
 func (i *ACPInstaller) client() *http.Client {
 	if i.HTTP != nil {
 		return i.HTTP
 	}
-	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}}
+	return defaultACPHTTPClient
 }
 
 // 保留网络错误链但剥离可能带签名/令牌的 URL。

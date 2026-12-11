@@ -66,8 +66,12 @@ func TestLoadEgressEnv(t *testing.T) {
 	cfg, err := LoadEgressEnv()
 	if err != nil || cfg.PolicyFile != "/tmp/policy.json" || cfg.ListenIP != "127.0.0.1" || cfg.ProxyIP != "auto" ||
 		cfg.Ports != "443,8443" || cfg.ConnectPort != 8080 || cfg.DNSPort != 53 ||
-		cfg.UpstreamDNS != "1.1.1.1:53" || cfg.ReloadInterval != 5*time.Second {
+		cfg.UpstreamDNS != "1.1.1.1:53" || cfg.ReloadInterval != DefaultEgressReloadInterval {
 		t.Fatalf("egress config: %+v, err %v", cfg, err)
+	}
+	t.Setenv("OPENGENT_EGRESS_RELOAD_INTERVAL", "500ms")
+	if cfg, err = LoadEgressEnv(); err != nil || cfg.ReloadInterval != 500*time.Millisecond {
+		t.Fatalf("egress custom reload interval: %+v, err %v", cfg, err)
 	}
 }
 

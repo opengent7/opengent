@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
@@ -127,6 +128,9 @@ func TestRenderFollowsTheDesiredState(t *testing.T) {
 	}
 	if *pod.AutomountServiceAccountToken {
 		t.Fatal("instances must not get a service account token")
+	}
+	if pod.SecurityContext == nil || pod.SecurityContext.FSGroupChangePolicy == nil || *pod.SecurityContext.FSGroupChangePolicy != corev1.FSGroupChangeOnRootMismatch {
+		t.Fatalf("pod security context fsGroupChangePolicy = %+v, want %q", pod.SecurityContext, corev1.FSGroupChangeOnRootMismatch)
 	}
 }
 

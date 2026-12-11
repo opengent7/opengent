@@ -2,10 +2,12 @@ package systemd
 
 import (
 	"context"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,5 +132,59 @@ func TestPruneRootfs(t *testing.T) {
 	}
 	if _, err := os.Stat(newRootfs); err != nil {
 		t.Fatal("rootfs of the running instance removed")
+	}
+}
+
+func TestPruneImagesPreservesInFlightDetachedPull(t *testing.T) {
+	blobArrived := make(chan struct{}, 1)
+	releaseBlob := make(chan struct{})
+	ref, _ := runtimeRegistry(t, func(r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/") {
+			select {
+			case blobArrived <- struct{}{}:
+			default:
+			}
+			<-releaseBlob
+		}
+	})
+	base := t.TempDir()
+	p, err := New(Options{
+		DataDir: filepath.Join(base, "data"),
+		UnitDir: filepath.Join(base, "units"),
+		Run:     func(context.Context, string, ...string) ([]byte, error) { return nil, nil },
+		Chown:   func(string, int, int) error { return nil },
+		NetNS:   &fakeNetNS{created: map[string]bool{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	callerCtx, cancelCaller := context.WithCancel(t.Context())
+	firstErr := make(chan error, 1)
+	go func() {
+		_, err := p.o.Pull(callerCtx, ref, "")
+		firstErr <- err
+	}()
+	<-blobArrived
+	// 调用方取消后后台共享拉取继续执行，PruneImages 不得清理在途的 .pull-* 临时目录。
+	cancelCaller()
+	if err := <-firstErr; err == nil {
+		t.Fatal("expected canceled caller error")
+	}
+	removed, err := p.PruneImages(t.Context(), time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 0 {
+		t.Fatalf("PruneImages deleted active in-flight pull directory: %v", removed)
+	}
+
+	close(releaseBlob)
+	root, err := p.o.Pull(t.Context(), ref, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "marker")); err != nil {
+		t.Fatalf("background pull did not publish valid rootfs: %v", err)
 	}
 }

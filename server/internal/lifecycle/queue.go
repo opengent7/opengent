@@ -378,8 +378,44 @@ func (q *Queue) EnqueueModelGatewayOperation(ctx context.Context, tx pgx.Tx, ten
 	return nil
 }
 
+// 操作队列轮询参数：缩短 JobSnooze 唤醒延迟，配合 WakeOperation 在节点/隧道事件到达时即时推进。
+const (
+	operationQueueFetchCooldown     = 25 * time.Millisecond
+	operationQueueFetchPollInterval = 200 * time.Millisecond
+)
+
 type Queue struct {
 	client *river.Client[pgx.Tx]
+	pool   *pgxpool.Pool
+	logger *slog.Logger
+}
+
+// WakeOperation 原子将正在等待（available/scheduled 且 scheduled_at 未到）的生命周期任务置为立即可执行并通知 River。
+func (q *Queue) WakeOperation(ctx context.Context, operationID string) {
+	if q == nil || q.pool == nil || operationID == "" {
+		return
+	}
+	wctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	const wakeSQL = `
+WITH woken AS (
+	UPDATE river_job
+	SET state = 'available',
+	    scheduled_at = NOW()
+	WHERE kind = ANY($1)
+	  AND state IN ('available', 'scheduled')
+	  AND scheduled_at > NOW()
+	  AND args @> jsonb_build_object('operation_id', $2::text)
+	RETURNING queue
+)
+SELECT count(pg_notify('river_insert', json_build_object('queue', queue)::text))
+FROM (SELECT DISTINCT queue FROM woken) q`
+	var notified int
+	if err := q.pool.QueryRow(wctx, wakeSQL, []string{OperationArgs{}.Kind(), CapabilityAutoRestartOpArgs{}.Kind()}, operationID).Scan(&notified); err != nil {
+		if q.logger != nil {
+			q.logger.DebugContext(wctx, "wake lifecycle operation job", "operation_id", operationID, "error", err)
+		}
+	}
 }
 
 var ErrQueueNotStarted = errors.New("lifecycle queue is not started")
@@ -517,15 +553,15 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		if c.o.DrainV2Only {
 			v2Workers, capWorkers := splitDrainV2Workers(workers)
 			cfg.Queues = map[string]river.QueueConfig{
-				QueueOperationV2:           {MaxWorkers: v2Workers},
-				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers},
+				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
+				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 			}
 		} else {
 			defaultWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
 			cfg.Queues = map[string]river.QueueConfig{
 				river.QueueDefault:         {MaxWorkers: defaultWorkers},
-				QueueOperationV2:           {MaxWorkers: v2Workers},
-				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers},
+				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
+				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 			}
 			cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
 				river.PeriodicInterval(c.o.IdleCheckInterval),
@@ -610,7 +646,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	if err != nil {
 		return nil, nil, fmt.Errorf("create river client: %w", err)
 	}
-	q := &Queue{client: client}
+	q := &Queue{client: client, pool: pool, logger: logger}
 	c.queue = q
 	return q, &Runner{client: client, controller: c, hasWorkers: workers > 0}, nil
 }

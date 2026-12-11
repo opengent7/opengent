@@ -71,7 +71,10 @@ func (p *Provider) PruneImages(_ context.Context, now time.Time) ([]string, erro
 		}
 		dir := filepath.Join(p.runtimesDir(), name)
 		if strings.HasPrefix(name, ".pull-") {
-			// 持有写锁时没有进行中的拉取：临时目录是中断的拉取留下的。
+			if p.inFlightPulls.Load() > 0 {
+				// 后台仍有脱离调用方取消的共享拉取在解包，跳过清理，留待下次无在途拉取时回收。
+				continue
+			}
 			if err := removeTree(dir); err != nil {
 				return removed, err
 			}

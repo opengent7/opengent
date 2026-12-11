@@ -267,6 +267,14 @@ type EgressSyncer interface {
 	NotifyEgressExpiry(ctx context.Context, tenantID, ruleID string, expiresAt time.Time) error
 }
 
+type NodeEgressSyncer interface {
+	SyncNodeEgressNow(ctx context.Context, nodeID string, now time.Time) error
+}
+
+type TunnelInstanceEgressSyncer interface {
+	SyncTunnelInstanceEgressNow(ctx context.Context, tenantID, projectID, instanceID string, now time.Time) error
+}
+
 func (c *Controller) SetSnapshotStorage(s SnapshotStorage) { c.o.Snapshots = s }
 
 type EgressRetrySyncer interface {
@@ -415,6 +423,18 @@ var (
 	proceed  = next{}
 	finished = next{done: true}
 )
+
+const (
+	fastStartupPollInterval = 250 * time.Millisecond
+	fastStartupPollWindow   = 30 * time.Second
+)
+
+func (c *Controller) startupPollInterval(op sqlc.Operation) time.Duration {
+	if !op.PhaseStartedAt.Valid || timeNow().Sub(op.PhaseStartedAt.Time) < fastStartupPollWindow {
+		return min(c.o.PollInterval, fastStartupPollInterval)
+	}
+	return c.o.PollInterval
+}
 
 func waitFor(d time.Duration) next { return next{wait: d} }
 
@@ -1007,6 +1027,12 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if err := lockForSchedule(); err != nil {
 				return err
 			}
+			// 停机/休眠期间实例已从节点出站策略移除，启动/唤醒时必须立即触发同步，避免身份注册等待 30s 周期任务。
+			if c.egress != nil && c.queue != nil {
+				if err := c.queue.EnqueueEgressSync(ctx, tx); err != nil {
+					return err
+				}
+			}
 			_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
 			return err
 		}
@@ -1097,7 +1123,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			}
 		}
 		// 放置后立即触发出站同步，确保容器启动前规则已就位。
-		if c.egress != nil {
+		if c.egress != nil && c.queue != nil {
 			if err := c.queue.EnqueueEgressSync(ctx, tx); err != nil {
 				return err
 			}
@@ -1303,6 +1329,9 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 		}
 		return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 	}
+	if awaitPhase == phaseAwaitEnsure || awaitPhase == phaseAwaitSnapshotEnsure {
+		return waitFor(min(c.o.PollInterval, fastStartupPollInterval)), nil
+	}
 	return waitFor(c.o.PollInterval), nil
 }
 
@@ -1384,6 +1413,16 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			"node_id", inst.NodeID.String, "error", prepErr)
 		op.PhaseAttempts++
 		return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
+	}
+	if inst.NodeID.Valid {
+		if ns, ok := c.egress.(NodeEgressSyncer); ok {
+			ectx, ecancel := context.WithTimeout(ctx, 3*time.Second)
+			if serr := ns.SyncNodeEgressNow(ectx, inst.NodeID.String, timeNow()); serr != nil {
+				c.o.Logger.DebugContext(ctx, "pre-ensure node egress sync skipped; background sync remains queued",
+					"instance_id", inst.ID, "node_id", inst.NodeID.String, "error", serr)
+			}
+			ecancel()
+		}
 	}
 	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error {
 		return p.Ensure(ctx, provider.EnsureRequest{
@@ -1810,6 +1849,9 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 			}
 		}
 		return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeTimeout, "the node did not report a result in time")
+	}
+	if retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure {
+		return waitFor(c.startupPollInterval(op)), nil
 	}
 	return waitFor(c.o.PollInterval), nil
 }
@@ -2331,7 +2373,7 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 			return c.fail(ctx, op, inst, ReasonSessionRevokeFailed, "the runtime sessions could not be revoked before startup")
 		}
 		c.o.Logger.DebugContext(ctx, "runtime agent not reachable for session revocation", "instance_id", inst.ID, "error", err)
-		return waitFor(2 * c.o.PollInterval), nil
+		return waitFor(c.startupPollInterval(op)), nil
 	}
 
 	attempt := op.PhaseAttempts + 1
@@ -2361,7 +2403,17 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, msg)
 		}
 		c.o.Logger.DebugContext(ctx, "runtime agent not ready for configuration", "instance_id", inst.ID, "error", err)
-		return waitFor(2 * c.o.PollInterval), nil
+		return waitFor(c.startupPollInterval(op)), nil
+	}
+	if !inst.NodeID.Valid && inst.TunnelCertSerial != "" {
+		if ts, ok := c.egress.(TunnelInstanceEgressSyncer); ok {
+			ectx, ecancel := context.WithTimeout(ctx, 3*time.Second)
+			if serr := ts.SyncTunnelInstanceEgressNow(ectx, inst.TenantID, inst.ProjectID, inst.ID, timeNow()); serr != nil {
+				c.o.Logger.DebugContext(ctx, "pre-configure tunnel egress sync skipped; background sync remains queued",
+					"instance_id", inst.ID, "error", serr)
+			}
+			ecancel()
+		}
 	}
 	cfg, err := c.configFor(ctx, op.ID, inst, opts)
 	if err != nil {
@@ -2382,7 +2434,7 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime agent did not accept the configuration in time")
 		}
 		c.o.Logger.DebugContext(ctx, "runtime agent not reachable yet", "instance_id", inst.ID, "error", err)
-		return waitFor(2 * c.o.PollInterval), nil
+		return waitFor(c.startupPollInterval(op)), nil
 	}
 	c.reportACPAgents(ctx, inst, res.ACPAgents)
 	c.reportAgentPackages(ctx, inst, cfg.AgentPackageSkips, res.AgentPackages)
@@ -2452,7 +2504,7 @@ func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sql
 	if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime did not become ready in time")
 	}
-	return waitFor(c.o.PollInterval), nil
+	return waitFor(c.startupPollInterval(op)), nil
 }
 
 func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {

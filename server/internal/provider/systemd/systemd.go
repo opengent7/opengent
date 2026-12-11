@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,14 +80,33 @@ type record struct {
 	AgentPackages []string `json:"agent_packages,omitempty"`
 }
 
+type pullFlight struct {
+	done chan struct{}
+	root string
+	err  error
+}
+
+const maxRootfsPullTimeout = 15 * time.Minute
+
+func systemdImageFlightKey(image, registryToken string) string {
+	if registryToken == "" {
+		return image
+	}
+	sum := sha256.Sum256([]byte(registryToken))
+	return image + "\x00" + hex.EncodeToString(sum[:])
+}
+
 type Provider struct {
 	o  Options
 	mu sync.Mutex
-	// Ensure 拉取至记录引用持读锁，rootfs 回收持写锁。
-	pullMu    sync.RWMutex
-	recs      map[string]record
-	stateFile string
-	rootfsTTL atomic.Int64
+	// Ensure 拉取至记录引用持读锁，rootfs 回收持写锁；inFlightPulls 在持读锁时同步递增，防止后台脱离取消的拉取与 PruneImages 冲突。
+	pullMu        sync.RWMutex
+	pullFlightMu  sync.Mutex
+	pullFlights   map[string]*pullFlight
+	inFlightPulls atomic.Int32
+	recs          map[string]record
+	stateFile     string
+	rootfsTTL     atomic.Int64
 }
 
 func New(o Options) (*Provider, error) {
@@ -116,10 +137,43 @@ func New(o Options) (*Provider, error) {
 	if o.NetNS == nil {
 		o.NetNS = realNetNS{}
 	}
-	p := &Provider{o: o, recs: map[string]record{}, stateFile: filepath.Join(o.DataDir, "systemd-instances.json")}
+	p := &Provider{
+		o: o, recs: map[string]record{}, pullFlights: map[string]*pullFlight{},
+		stateFile: filepath.Join(o.DataDir, "systemd-instances.json"),
+	}
 	if o.Pull == nil {
 		p.o.Pull = func(ctx context.Context, image, registryToken string) (string, error) {
-			return pullRootfs(ctx, filepath.Join(o.DataDir, "runtimes"), image, registryToken, o.InsecureRegistries)
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			key := systemdImageFlightKey(image, registryToken)
+			p.pullFlightMu.Lock()
+			f, ok := p.pullFlights[key]
+			if !ok {
+				f = &pullFlight{done: make(chan struct{})}
+				p.pullFlights[key] = f
+				// 在调用方仍持 pullMu.RLock 时同步登记，保证 PruneImages 持写锁看到 inFlightPulls>0 时不清理 .pull-* 临时目录。
+				p.inFlightPulls.Add(1)
+				go func() {
+					defer func() {
+						p.pullFlightMu.Lock()
+						delete(p.pullFlights, key)
+						p.pullFlightMu.Unlock()
+						p.inFlightPulls.Add(-1)
+						close(f.done)
+					}()
+					pullCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), maxRootfsPullTimeout)
+					defer cancel()
+					f.root, f.err = pullRootfs(pullCtx, filepath.Join(o.DataDir, "runtimes"), image, registryToken, o.InsecureRegistries)
+				}()
+			}
+			p.pullFlightMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-f.done:
+				return f.root, f.err
+			}
 		}
 	}
 	b, err := os.ReadFile(p.stateFile)

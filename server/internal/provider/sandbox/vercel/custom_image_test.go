@@ -9,14 +9,18 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -188,4 +192,59 @@ func vcrHas(t *testing.T, x *fixture, ref string) bool {
 	require.NoError(t, err)
 	_, err = remote.Head(r, remote.WithAuth(&authn.Basic{Username: x.f.TeamID, Password: x.f.Token}))
 	return err == nil
+}
+
+func TestSyncImageMultiArchIndexResolvesAMD64DigestAndCachesResolution(t *testing.T) {
+	x := setup(t)
+	var originHits atomic.Int32
+	reg := registry.New()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		originHits.Add(1)
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(origin.Close)
+
+	amd64Img, err := random.Image(256, 1)
+	require.NoError(t, err)
+	amd64Cfg, err := amd64Img.ConfigFile()
+	require.NoError(t, err)
+	amd64Cfg.OS, amd64Cfg.Architecture = "linux", "amd64"
+	amd64Img, err = mutate.ConfigFile(amd64Img, amd64Cfg)
+	require.NoError(t, err)
+	amd64Digest, err := amd64Img.Digest()
+	require.NoError(t, err)
+
+	arm64Img, err := random.Image(256, 1)
+	require.NoError(t, err)
+	arm64Cfg, err := arm64Img.ConfigFile()
+	require.NoError(t, err)
+	arm64Cfg.OS, arm64Cfg.Architecture = "linux", "arm64"
+	arm64Img, err = mutate.ConfigFile(arm64Img, arm64Cfg)
+	require.NoError(t, err)
+
+	idx := mutate.IndexMediaType(mutate.AppendManifests(empty.Index,
+		mutate.IndexAddendum{Add: amd64Img, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "amd64"}}},
+		mutate.IndexAddendum{Add: arm64Img, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "arm64"}}},
+	), types.OCIImageIndex)
+	idxDigest, err := idx.Digest()
+	require.NoError(t, err)
+	require.NotEqual(t, idxDigest.String(), amd64Digest.String())
+
+	host := verceltest.Host(origin)
+	tagRef, err := name.ParseReference(host+"/opengent/runtime:multi", name.Insecure)
+	require.NoError(t, err)
+	require.NoError(t, remote.WriteIndex(tagRef, idx))
+
+	pinnedIndex := host + "/opengent/runtime@" + idxDigest.String()
+	got1, err := x.d.syncImage(context.Background(), x.target, pinnedIndex, nil)
+	require.NoError(t, err)
+	want := "acme/opengent/" + RuntimeRepository + "@" + amd64Digest.String()
+	require.Equal(t, want, got1)
+	require.True(t, vcrHas(t, x, RuntimeRepository+"@"+amd64Digest.String()))
+
+	hitsAfterFirst := originHits.Load()
+	got2, err := x.d.syncImage(context.Background(), x.target, pinnedIndex, nil)
+	require.NoError(t, err)
+	require.Equal(t, want, got2)
+	require.Equal(t, hitsAfterFirst, originHits.Load(), "cached multi-arch index resolution must not re-query origin registry")
 }

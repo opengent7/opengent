@@ -273,6 +273,7 @@ spec:
       runtimeClassName: gvisor
       securityContext:
         fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       terminationGracePeriodSeconds: 60

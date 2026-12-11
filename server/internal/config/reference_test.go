@@ -332,6 +332,7 @@ func entrypointRows(files []*ast.File, fn, typ string, docs map[string]string) (
 var identDefaults = map[string]string{
 	"DefaultAgentPackageConnectTimeout": "`" + DefaultAgentPackageConnectTimeout.String() + "`",
 	"DefaultAgentPackageHeaderTimeout":  "`" + DefaultAgentPackageHeaderTimeout.String() + "`",
+	"DefaultEgressReloadInterval":       "`" + DefaultEgressReloadInterval.String() + "`",
 	"defaultEgressImage":                "与组件版本相同的出站代理镜像",
 	"DefaultOperatorScheduleTimeout":    "`" + DefaultOperatorScheduleTimeout.String() + "`",
 }

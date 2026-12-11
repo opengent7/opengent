@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,10 +19,12 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
 func TestConcurrentPullPreservesPublishedRootfs(t *testing.T) {
@@ -177,5 +180,110 @@ func TestPullRootfsUsesRegistryToken(t *testing.T) {
 	defer mu.Unlock()
 	if len(auths) != 1 || !auths[""] {
 		t.Fatalf("authorization headers without token: %v", auths)
+	}
+}
+
+func TestPullRootfsPinnedDigestReusesLocalRootfsWithoutNetwork(t *testing.T) {
+	var requests atomic.Int32
+	ref, digest := runtimeRegistry(t, func(*http.Request) {
+		requests.Add(1)
+	})
+	dir := t.TempDir()
+	root1, err := pullRootfs(t.Context(), dir, ref, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterInitial := requests.Load()
+	if afterInitial == 0 {
+		t.Fatal("initial pull did not hit registry")
+	}
+
+	pinnedRef := strings.TrimSuffix(ref, ":test") + "@" + digest
+	root2, err := pullRootfs(t.Context(), dir, pinnedRef, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root2 != root1 {
+		t.Fatalf("cached rootfs = %q, want %q", root2, root1)
+	}
+	if got := requests.Load(); got != afterInitial {
+		t.Fatalf("pinned digest cache hit made %d extra registry requests", got-afterInitial)
+	}
+
+	incompleteDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(incompleteDir, rootfsName(digest)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pullRootfs(t.Context(), incompleteDir, pinnedRef, "", nil); err == nil {
+		t.Fatal("unverified directory must not satisfy pinned digest fast path")
+	}
+
+	// 带凭据的租户私有镜像必须继续访问远端鉴权，防共享节点跨租户免鉴权复用。
+	beforeAuthPull := requests.Load()
+	if _, err := pullRootfs(t.Context(), dir, pinnedRef, "tenant-token", nil); err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() == beforeAuthPull {
+		t.Fatal("authenticated custom image pull skipped remote authorization check")
+	}
+}
+
+func TestPullRootfsMultiArchIndexUsesLocalCacheWithoutNetwork(t *testing.T) {
+	var requests atomic.Int32
+	reg := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	tarBytes := tarOf(t, []tar.Header{{Name: "marker", Mode: 0o644}}, map[string]string{"marker": "multiarch"}).Bytes()
+	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(tarBytes)), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostImg, err := mutate.AppendLayers(empty.Image, layer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherArch := "arm64"
+	if runtime.GOARCH == "arm64" {
+		otherArch = "amd64"
+	}
+	idx := mutate.IndexMediaType(mutate.AppendManifests(empty.Index,
+		mutate.IndexAddendum{Add: hostImg, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: runtime.GOARCH}}},
+		mutate.IndexAddendum{Add: empty.Image, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: otherArch}}},
+	), types.OCIImageIndex)
+	idxDigest, err := idx.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := strings.TrimPrefix(srv.URL, "http://")
+	tagRef, err := name.ParseReference(host+"/runtime:multi", name.Insecure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remote.WriteIndex(tagRef, idx, remote.WithContext(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+
+	pinnedIndexRef := host + "/runtime@" + idxDigest.String()
+	dir := t.TempDir()
+	root1, err := pullRootfs(t.Context(), dir, pinnedIndexRef, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterFirst := requests.Load()
+	root2, err := pullRootfs(t.Context(), dir, pinnedIndexRef, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root2 != root1 {
+		t.Fatalf("cached multi-arch rootfs = %q, want %q", root2, root1)
+	}
+	if got := requests.Load(); got != afterFirst {
+		t.Fatalf("second multi-arch index pull made %d extra registry requests", got-afterFirst)
 	}
 }

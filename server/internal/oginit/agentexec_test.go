@@ -113,6 +113,9 @@ func TestWriteFilesFromStdinMergesSettingsAndDeletesFiles(t *testing.T) {
 	if got["theme"] != "dark" {
 		t.Fatalf("merge dropped unrelated setting: %v", got)
 	}
+	if got["enableProviderUpdateChecks"] != false {
+		t.Fatalf("platform default enableProviderUpdateChecks=false was not applied: %v", got["enableProviderUpdateChecks"])
+	}
 	selection, ok := got["textGenerationModelSelection"].(map[string]any)
 	if !ok || selection["model"] != "route-a" {
 		t.Fatalf("invalid model selection was not repaired: %v", got["textGenerationModelSelection"])
@@ -124,6 +127,55 @@ func TestWriteFilesFromStdinMergesSettingsAndDeletesFiles(t *testing.T) {
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatalf("stale config still exists: %v", err)
 	}
+}
+
+func TestWriteFilesFromStdinPreservesExplicitProviderUpdateChecks(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".t3", "userdata", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o700))
+	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"enableProviderUpdateChecks":true}`), 0o600))
+
+	oldStdin := os.Stdin
+	defer func() { os.Stdin = oldStdin }()
+	input, err := os.CreateTemp(t.TempDir(), "files-*.json")
+	require.NoError(t, err)
+	defer func() { _ = input.Close() }()
+	require.NoError(t, json.NewEncoder(input).Encode([]File{
+		{Path: ".t3/userdata/settings.json", Content: `{"providerInstances":{}}`, Mode: 0o600, MergeJSON: true},
+	}))
+	_, err = input.Seek(0, 0)
+	require.NoError(t, err)
+	os.Stdin = input
+	require.NoError(t, WriteFilesFromStdin(home, filepath.Join(home, ".t3")))
+
+	b, err := os.ReadFile(settingsPath) //nolint:gosec // 测试临时目录中的文件
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(b, &got))
+	require.Equal(t, true, got["enableProviderUpdateChecks"])
+}
+
+func TestSeedT3CompileCacheCopiesMissingEntriesWithoutOverwriting(t *testing.T) {
+	home := t.TempDir()
+	seed := t.TempDir()
+	engineDir := filepath.Join(seed, "v24.0.0-linux-x64-10001")
+	require.NoError(t, os.MkdirAll(engineDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(engineDir, "a1b2c3d4"), []byte("seed-a"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(engineDir, "e5f60718"), []byte("seed-b"), 0o600))
+
+	dstEngine := filepath.Join(home, ".cache", "t3code", "compile-cache", "v24.0.0-linux-x64-10001")
+	require.NoError(t, os.MkdirAll(dstEngine, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dstEngine, "a1b2c3d4"), []byte("existing-a"), 0o600))
+
+	seedT3CompileCache(home, seed)
+
+	gotA, err := os.ReadFile(filepath.Join(dstEngine, "a1b2c3d4")) //nolint:gosec // 测试临时目录中的文件
+	require.NoError(t, err)
+	require.Equal(t, "existing-a", string(gotA))
+
+	gotB, err := os.ReadFile(filepath.Join(dstEngine, "e5f60718")) //nolint:gosec // 测试临时目录中的文件
+	require.NoError(t, err)
+	require.Equal(t, "seed-b", string(gotB))
 }
 
 func TestWriteFilesFromStdinRejectsInvalidMergedJSON(t *testing.T) {

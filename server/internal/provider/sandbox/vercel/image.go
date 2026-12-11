@@ -121,22 +121,38 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 	if srcAuth.Robot() {
 		repository, prefix, source = CustomRepository, "ci-", &authn.Basic{Username: srcAuth.Username, Password: srcAuth.Password}
 	}
-	img, err := remote.Image(srcRef, d.remoteOptions(ctx, source)...)
-	if err != nil {
-		return "", fmt.Errorf("vercel: read image %s: %w", image, err)
+	var (
+		img             v1.Image
+		dg              v1.Hash
+		pinnedDigestKey string
+	)
+	if pinned, ok := srcRef.(name.Digest); ok && !srcAuth.Robot() {
+		pinnedDigestKey = pinned.Name()
+		if cached, hit := d.amd64Digests.Load(pinnedDigestKey); hit {
+			dg = cached.(v1.Hash) //nolint:forcetypeassert // amd64Digests 仅存入 v1.Hash
+		}
 	}
-	if srcAuth.Robot() {
-		cfg, err := img.ConfigFile()
+	if dg == (v1.Hash{}) {
+		img, err = remote.Image(srcRef, d.remoteOptions(ctx, source)...)
 		if err != nil {
-			return "", fmt.Errorf("vercel: read the config of %s: %w", image, err)
+			return "", fmt.Errorf("vercel: read image %s: %w", image, err)
 		}
-		if cfg.Architecture != "" && cfg.Architecture != "amd64" {
-			return "", fmt.Errorf("vercel: the image %s is built for %s; Vercel Sandbox only runs linux/amd64", image, cfg.Architecture)
+		if srcAuth.Robot() {
+			cfg, cerr := img.ConfigFile()
+			if cerr != nil {
+				return "", fmt.Errorf("vercel: read the config of %s: %w", image, cerr)
+			}
+			if cfg.Architecture != "" && cfg.Architecture != "amd64" {
+				return "", fmt.Errorf("vercel: the image %s is built for %s; Vercel Sandbox only runs linux/amd64", image, cfg.Architecture)
+			}
 		}
-	}
-	dg, err := img.Digest()
-	if err != nil {
-		return "", err
+		dg, err = img.Digest()
+		if err != nil {
+			return "", err
+		}
+		if pinnedDigestKey != "" {
+			d.amd64Digests.Store(pinnedDigestKey, dg)
+		}
 	}
 	tag := prefix + dg.Hex[:12]
 	repo := strings.Join([]string{d.registry(), acct.TeamSlug, acct.ProjectName, repository}, "/")
@@ -150,6 +166,12 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 	switch {
 	case herr == nil:
 	case registryNotFound(herr):
+		if img == nil {
+			img, err = remote.Image(srcRef, d.remoteOptions(ctx, source)...)
+			if err != nil {
+				return "", fmt.Errorf("vercel: read image %s: %w", image, err)
+			}
+		}
 		d.record(ctx, t, rec)
 		dstTag, err := d.parseRef(repo + ":" + tag)
 		if err != nil {

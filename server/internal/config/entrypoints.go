@@ -214,13 +214,17 @@ type EgressEntrypoint struct {
 	ConnectPort uint
 	DNSPort     uint
 	// UpstreamDNS 是上游 DNS 的 host:port；为空时使用系统解析器。
-	UpstreamDNS    string
+	UpstreamDNS string
+	// ReloadInterval 是出站代理轮询检查策略文件元数据变更的周期。
 	ReloadInterval time.Duration
 }
+
+const DefaultEgressReloadInterval = 250 * time.Millisecond
 
 func LoadEgressEnv() (EgressEntrypoint, error) {
 	connectPort, connectErr := envPort("OPENGENT_EGRESS_CONNECT_PORT", 3128)
 	dnsPort, dnsErr := envPort("OPENGENT_EGRESS_DNS_PORT", 53)
+	reloadInterval, reloadErr := envDuration("OPENGENT_EGRESS_RELOAD_INTERVAL", DefaultEgressReloadInterval)
 	return EgressEntrypoint{
 		LogLevel:       envValue("OPENGENT_EGRESS_LOG_LEVEL", "info"),
 		PolicyFile:     envValue("OPENGENT_EGRESS_POLICY_FILE", "/etc/opengent-egress/policy.json"),
@@ -231,8 +235,8 @@ func LoadEgressEnv() (EgressEntrypoint, error) {
 		ConnectPort:    connectPort,
 		DNSPort:        dnsPort,
 		UpstreamDNS:    envValue("OPENGENT_EGRESS_UPSTREAM_DNS", ""),
-		ReloadInterval: 5 * time.Second,
-	}, errors.Join(connectErr, dnsErr)
+		ReloadInterval: reloadInterval,
+	}, errors.Join(connectErr, dnsErr, reloadErr)
 }
 
 // RuntimeAgentEntrypoint 是实例内 Runtime Agent 的引导配置。

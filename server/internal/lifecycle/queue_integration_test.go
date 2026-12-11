@@ -437,3 +437,61 @@ func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
 		t.Fatalf("DrainV2Only enqueued %d periodic sweep jobs, want 0", sweepCount)
 	}
 }
+
+func TestWakeOperationWakesSnoozedJobWithoutRevivingCompletedJob(t *testing.T) {
+	ctx := context.Background()
+	db, logger := startQueueDB(t)
+	queue, _, err := NewQueue(db.Pool(), NewController(Options{Logger: logger}), 0, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	future := time.Now().UTC().Add(2 * time.Minute)
+	scheduledJob, err := queue.client.Insert(ctx, OperationArgs{
+		TenantID: "tnt_test", OperationID: "op_snoozed",
+	}, &river.InsertOpts{ScheduledAt: future})
+	if err != nil {
+		t.Fatal(err)
+	}
+	availFutureJob, err := queue.client.Insert(ctx, CapabilityAutoRestartOpArgs{
+		TenantID: "tnt_test", OperationID: "op_fast_snoozed",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool().Exec(ctx, `UPDATE river_job SET state='available', scheduled_at=now() + interval '30 seconds' WHERE id=$1`, availFutureJob.Job.ID); err != nil {
+		t.Fatal(err)
+	}
+	completedJob, err := queue.client.Insert(ctx, OperationArgs{
+		TenantID: "tnt_test", OperationID: "op_completed",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool().Exec(ctx, `UPDATE river_job SET state='completed', finalized_at=now(), scheduled_at=now() + interval '30 seconds' WHERE id=$1`, completedJob.Job.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	queue.WakeOperation(ctx, "op_snoozed")
+	queue.WakeOperation(ctx, "op_fast_snoozed")
+	queue.WakeOperation(ctx, "op_completed")
+
+	for _, id := range []int64{scheduledJob.Job.ID, availFutureJob.Job.ID} {
+		var state string
+		var readyNow bool
+		if err := db.Pool().QueryRow(ctx, `SELECT state, scheduled_at <= now() FROM river_job WHERE id=$1`, id).Scan(&state, &readyNow); err != nil {
+			t.Fatal(err)
+		}
+		if state != string(rivertype.JobStateAvailable) || !readyNow {
+			t.Fatalf("job %d not woken: state=%q readyNow=%v", id, state, readyNow)
+		}
+	}
+
+	var compState string
+	if err := db.Pool().QueryRow(ctx, `SELECT state FROM river_job WHERE id=$1`, completedJob.Job.ID).Scan(&compState); err != nil {
+		t.Fatal(err)
+	}
+	if compState != string(rivertype.JobStateCompleted) {
+		t.Fatalf("completed job was revived to %q", compState)
+	}
+}

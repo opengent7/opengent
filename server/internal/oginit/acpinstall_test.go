@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -30,6 +31,33 @@ func TestACPRunDoesNotExposeStderr(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "sensitive-credential")
 	require.Contains(t, err.Error(), "exit status 1")
+}
+
+func TestACPRunBoundsNPMNetworkRetriesAndTimeouts(t *testing.T) {
+	dir := t.TempDir()
+	installer := &ACPInstaller{}
+	require.NoError(t, installer.run(t.Context(), dir, "/bin/sh", "-c", "env > env.txt"))
+	data, err := os.ReadFile(filepath.Join(dir, "env.txt")) //nolint:gosec // 测试临时目录中的文件
+	require.NoError(t, err)
+	lines := strings.Split(string(data), "\n")
+	for _, want := range []string{
+		"npm_config_progress=false",
+		"npm_config_prefer_offline=true",
+		"npm_config_fetch_retries=1",
+		"npm_config_fetch_retry_mintimeout=1000",
+		"npm_config_fetch_retry_maxtimeout=3000",
+		"npm_config_fetch_timeout=20000",
+	} {
+		require.True(t, slices.Contains(lines, want), "missing %q in env", want)
+	}
+}
+
+func TestACPClientConfiguresBoundedTransportTimeouts(t *testing.T) {
+	tr, ok := (&ACPInstaller{}).client().Transport.(*http.Transport)
+	require.True(t, ok)
+	require.NotNil(t, tr.DialContext)
+	require.Equal(t, 10*time.Second, tr.TLSHandshakeTimeout)
+	require.Equal(t, 15*time.Second, tr.ResponseHeaderTimeout)
 }
 
 func TestCommandErrorWithoutArguments(t *testing.T) {

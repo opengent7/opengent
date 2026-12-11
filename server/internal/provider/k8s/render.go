@@ -307,6 +307,7 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 			{Name: "secrets", MountPath: "/run/opengent/secrets"},
 		},
 	}
+	onRootMismatch := corev1.FSGroupChangeOnRootMismatch
 	pod := corev1.PodSpec{
 		InitContainers:                []corev1.Container{prepInit},
 		Containers:                    []corev1.Container{container},
@@ -315,8 +316,9 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 		TerminationGracePeriodSeconds: &grace,
 		Hostname:                      meta.Name,
 		SecurityContext: &corev1.PodSecurityContext{
-			FSGroup:        &fsGroup,
-			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+			FSGroup:             &fsGroup,
+			FSGroupChangePolicy: &onRootMismatch,
+			SeccompProfile:      &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
 		Volumes: []corev1.Volume{
 			{Name: "home", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}}},

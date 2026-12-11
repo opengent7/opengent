@@ -504,7 +504,90 @@ func (s *EgressService) syncNode(ctx context.Context, n sqlc.ListEgressNodesRow,
 	})
 }
 
+const egressSyncAdvisoryKey = "opengent.egress_sync"
+
+func (s *EgressService) withEgressSyncLock(ctx context.Context, fn func(runner store.SessionTxRunner) error) error {
+	if ls, ok := s.store.(advisoryLockStore); ok {
+		return ls.WithAdvisoryLock(ctx, egressSyncAdvisoryKey, fn)
+	}
+	return fn(s.store)
+}
+
+// SyncNodeEgressNow 在下发 Ensure 前持 egress_sync advisory lock 同步推送目标节点策略并更新摘要，
+// 既免去容器启动后等待后台周期同步，又防止无锁并发导致旧快照覆盖新策略（ABA）。
+func (s *EgressService) SyncNodeEgressNow(ctx context.Context, nodeID string, now time.Time) error {
+	if s.nodes == nil || nodeID == "" {
+		return nil
+	}
+	return s.withEgressSyncLock(ctx, func(runner store.SessionTxRunner) error {
+		var (
+			targetNode sqlc.TargetNode
+			found      bool
+			insts      []sqlc.ListNodeEgressInstancesRow
+		)
+		if err := runner.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			n, err := q.GetNodeByID(ctx, nodeID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !n.LastHeartbeatAt.Valid || !n.LastHeartbeatAt.Time.After(now.Add(-nodeHeartbeatGrace)) {
+				return nil
+			}
+			targetNode, found = n, true
+			insts, err = q.ListNodeEgressInstances(ctx, sqlc.ListNodeEgressInstancesParams{NodeID: text(nodeID), States: egressInstanceStates()})
+			return err
+		}); err != nil || !found {
+			return err
+		}
+		msg, err := s.nodePolicyWith(ctx, runner, insts, now, targetNode.TenantID == ids.PoolTenant)
+		if err != nil {
+			return err
+		}
+		if msg.Version == targetNode.EgressPolicyHash {
+			return nil
+		}
+		if err := s.nodes.SendControl(ctx, nodeID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg}}); err != nil {
+			return fmt.Errorf("send egress policy: %w", err)
+		}
+		return runner.WithScope(ctx, store.Scope{TenantID: targetNode.TenantID}, func(q *sqlc.Queries) error {
+			return q.SetNodeEgressPolicyHash(ctx, sqlc.SetNodeEgressPolicyHashParams{
+				TenantID: targetNode.TenantID, ID: nodeID, EgressPolicyHash: msg.Version,
+			})
+		})
+	})
+}
+
+// SyncTunnelInstanceEgressNow 在向实例主动隧道下发 PUT /v1/config 前即时注入本实例出站策略，
+// 防止 PUT /v1/config 内的包下载早于后台 egress_sync 到达 Gateway Hub 被误判拒绝。
+func (s *EgressService) SyncTunnelInstanceEgressNow(ctx context.Context, tenantID, projectID, instanceID string, now time.Time) error {
+	if s.nodes == nil || instanceID == "" || tenantID == "" || projectID == "" {
+		return nil
+	}
+	all, err := s.nodePolicy(ctx, []sqlc.ListNodeEgressInstancesRow{{
+		ID: instanceID, TenantID: tenantID, ProjectID: projectID,
+	}}, now, true)
+	if err != nil {
+		return err
+	}
+	for _, in := range all.GetInstances() {
+		msg := &tunnelv1.EgressPolicy{
+			Version:   all.GetVersion(),
+			Instances: []*tunnelv1.EgressInstance{in},
+			Policies:  map[string]*tunnelv1.EgressRules{in.GetPolicy(): all.GetPolicies()[in.GetPolicy()]},
+		}
+		return s.nodes.SendControl(ctx, in.GetInstanceId(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg}})
+	}
+	return nil
+}
+
 func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgressInstancesRow, now time.Time, stripPrivateCIDRAllow bool) (*tunnelv1.EgressPolicy, error) {
+	return s.nodePolicyWith(ctx, s.store, insts, now, stripPrivateCIDRAllow)
+}
+
+func (s *EgressService) nodePolicyWith(ctx context.Context, runner store.SessionTxRunner, insts []sqlc.ListNodeEgressInstancesRow, now time.Time, stripPrivateCIDRAllow bool) (*tunnelv1.EgressPolicy, error) {
 	msg := &tunnelv1.EgressPolicy{Policies: map[string]*tunnelv1.EgressRules{}}
 	byTenant := map[string][]string{}
 	for _, in := range insts {
@@ -518,7 +601,7 @@ func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgr
 	}
 	sort.Slice(msg.Instances, func(i, j int) bool { return msg.Instances[i].InstanceId < msg.Instances[j].InstanceId })
 	for tenantID, projects := range byTenant {
-		err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		err := runner.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 			rows, err := q.ListEgressRulesForProjects(ctx, sqlc.ListEgressRulesForProjectsParams{TenantID: tenantID, ProjectIds: projects})
 			if err != nil {
 				return err

@@ -70,6 +70,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	self := cfg.Tunnel.ControlAdvertiseAddr
 	instances := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger.With("component", "instance-tunnel"))
 	instances.SetEgressSync(queue.EnqueueEgressSyncNow)
+	instances.SetOperationWake(queue.WakeOperation)
 	tunnelEgress := egress.NewTunnelEgress(egress.TunnelEgressConfig{
 		SendBlocks: instances.RecordEgressBlocks, Logger: logger.With("component", "tunnel-egress"),
 		BlockPrivate: true,
