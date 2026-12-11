@@ -14,11 +14,12 @@ FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS manifests
 WORKDIR /src
 RUN --mount=type=bind,target=/ctx \
     set -eu; cd /ctx; \
-    for f in package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc; do \
+    for f in package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs; do \
       if [ -f "$f" ]; then cp -a "$f" "/src/$f"; fi; \
     done; \
     if [ -d patches ]; then cp -a patches /src/patches; fi; \
     if [ -d apps/mobile/deps ]; then mkdir -p /src/apps/mobile && cp -a apps/mobile/deps /src/apps/mobile/deps; fi; \
+    if [ -d apps/web/deps ]; then mkdir -p /src/apps/web && cp -a apps/web/deps /src/apps/web/deps; fi; \
     find apps evals infra oxlint-plugin-t3code packages scripts -maxdepth 4 -name package.json \
       -exec sh -c 'for p; do mkdir -p "/src/$(dirname "$p")" && cp -a "$p" "/src/$p"; done' sh {} +
 
