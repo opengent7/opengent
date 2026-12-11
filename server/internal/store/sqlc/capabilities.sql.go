@@ -621,6 +621,21 @@ func (q *Queries) DeleteCapabilityDrainHolderIfToken(ctx context.Context, arg De
 	return err
 }
 
+const deleteCapabilityDrainHoldersByInstance = `-- name: DeleteCapabilityDrainHoldersByInstance :exec
+DELETE FROM capability_drain_holders
+WHERE tenant_id = $1 AND instance_id = $2
+`
+
+type DeleteCapabilityDrainHoldersByInstanceParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+func (q *Queries) DeleteCapabilityDrainHoldersByInstance(ctx context.Context, arg DeleteCapabilityDrainHoldersByInstanceParams) error {
+	_, err := q.db.Exec(ctx, deleteCapabilityDrainHoldersByInstance, arg.TenantID, arg.InstanceID)
+	return err
+}
+
 const deleteCapabilityDrainHoldersByRestartOp = `-- name: DeleteCapabilityDrainHoldersByRestartOp :exec
 DELETE FROM capability_drain_holders
 WHERE tenant_id = $1 AND restart_op_id = $2

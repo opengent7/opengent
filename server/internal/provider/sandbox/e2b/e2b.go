@@ -133,11 +133,20 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
 	w := d.wire()
+	addrs := d.policyPlatform(r.Egress, r.Env)
+	type egressRes struct {
+		eg  e2bwire.PlatformEgress
+		err error
+	}
+	egCh := make(chan egressRes, 1)
+	go func() {
+		eg, err := w.PlatformEgress(ctx, addrs)
+		egCh <- egressRes{eg: eg, err: err}
+	}()
 	s, err := w.Find(ctx, t, r.Instance.ID)
 	if err != nil {
 		return err
 	}
-	addrs := d.policyPlatform(r.Egress, r.Env)
 	var sess e2bwire.Session
 	var eg e2bwire.PlatformEgress
 	if s != nil {
@@ -146,24 +155,28 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 		if err != nil {
 			return err
 		}
+		egRes := <-egCh
 		if r.Egress != nil {
-			if eg, err = w.PlatformEgress(ctx, addrs); err != nil {
-				return err
+			if egRes.err != nil {
+				return egRes.err
 			}
+			eg = egRes.eg
 			id := cmp.Or(sess.SandboxID, s.SandboxID)
 			if err := d.updateNetwork(ctx, t, id, eg.Allow, r.Egress); err != nil {
 				return err
 			}
 		} else {
-			eg, _ = w.PlatformEgress(ctx, addrs)
+			eg = egRes.eg
 		}
 	} else {
 		if !r.AllowCreateData {
 			return fmt.Errorf("e2b: %w (%s)", ErrSandboxMissing, r.Instance.ID)
 		}
-		if eg, err = w.PlatformEgress(ctx, addrs); err != nil {
-			return err
+		egRes := <-egCh
+		if egRes.err != nil {
+			return egRes.err
 		}
+		eg = egRes.eg
 		tpl, err := d.template(ctx, t, r.Image, r.Resources, r.RegistryAuth)
 		if err != nil {
 			return sandbox.ImagePrepareError(err)

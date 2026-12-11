@@ -128,17 +128,13 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 			if from == StateArchived {
 				return []InstanceState{StatePurged}
 			}
-			return []InstanceState{StateDeletePending}
+			return []InstanceState{StateDeletePending, StateDeleting}
 		},
 		ActionForceDelete: func(from InstanceState) []InstanceState {
-			switch from {
-			case StateDeletePending:
-				return []InstanceState{StateDeleting}
-			case StateArchived:
+			if from == StateArchived {
 				return []InstanceState{StatePurged}
-			default:
-				return []InstanceState{StateDeletePending}
 			}
+			return []InstanceState{StateDeleting}
 		},
 	}
 

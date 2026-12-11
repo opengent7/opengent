@@ -16,10 +16,24 @@ const PinScript = `if [ "$#" -gt 0 ] && ! grep -q ' # opengent-platform$' /etc/h
   for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done >>/etc/hosts || exit 1
 fi`
 
-// 幂等以 root 启 og-init（内存快照恢复时进程仍在）并固定 /etc/hosts。
+// 幂等以 root 启 og-init（内存快照恢复时进程仍在，校验纯数字 PID > 1 与进程名后向已注册 SIGHUP 的 runtime-agent 踢重连）并固定 /etc/hosts。
 const BaseStartScript = PinScript + `
 p=/run/opengent-init.pid
-if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then exit 0; fi
+if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then
+  k="${OPENGENT_IDENTITY_DIR:-/var/lib/opengent-runtime/identity}/tunnel.kick"
+  if [ -f "$k" ]; then
+    kp=$(cat "$k" 2>/dev/null || true)
+    case "$kp" in
+      ''|*[!0-9]*|0|1) ;;
+      *)
+        if [ -r "/proc/$kp/comm" ] && [ "$(cat "/proc/$kp/comm" 2>/dev/null)" = "runtime-agent" ]; then
+          kill -HUP "$kp" 2>/dev/null || true
+        fi
+        ;;
+    esac
+  fi
+  exit 0
+fi
 init=/opt/opengent/runtime/og-init
 if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- "$init"; fi
 setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &

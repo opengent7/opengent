@@ -15465,7 +15465,9 @@ type LifecyclePolicyList struct {
 
 // LifecycleSettings 一层策略中设置的值；未出现的字段继承上一层
 type LifecycleSettings struct {
-	ArchiveRetentionDays  *int64 `json:"archive_retention_days,omitempty"`
+	ArchiveRetentionDays *int64 `json:"archive_retention_days,omitempty"`
+
+	// DeletionGraceHours 删除宽限期（小时），平台默认 0（立即彻底销毁并释放配额）；大于 0 时先进入 delete_pending 保留可撤销窗口
 	DeletionGraceHours    *int64 `json:"deletion_grace_hours,omitempty"`
 	HibernateGraceSeconds *int64 `json:"hibernate_grace_seconds,omitempty"`
 
@@ -28747,8 +28749,8 @@ type ClientInterface interface {
 
 	// DeleteInstance 删除实例
 	//
-	// 立即释放计算资源，实例进入 `delete_pending`，宽限期（24 小时）内可撤销；到期后删除容器与持久卷（需求文档 §5.3.5）。
-	// `force=true`（仅项目管理员、租户管理员）跳过宽限期立即清除。
+	// 生效策略 `deletion_grace_hours` 为 `0`（平台默认）或指定 `force=true`（仅项目管理员、租户管理员）时，实例直接进入 `deleting` 立即销毁计算资源与持久卷并释放配额；
+	// 策略配置了 `deletion_grace_hours > 0` 且未指定 `force=true` 时，先释放计算资源进入 `delete_pending`，宽限期内可撤销，到期后彻底清除（需求文档 §5.3.5）。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
 	//
 	// Corresponds with DELETE /instances/{instance} (the `DeleteInstance` operationId).
@@ -36116,8 +36118,8 @@ func (c *Client) CreateInstance(ctx context.Context, params *CreateInstanceParam
 
 // DeleteInstance 删除实例
 //
-// 立即释放计算资源，实例进入 `delete_pending`，宽限期（24 小时）内可撤销；到期后删除容器与持久卷（需求文档 §5.3.5）。
-// `force=true`（仅项目管理员、租户管理员）跳过宽限期立即清除。
+// 生效策略 `deletion_grace_hours` 为 `0`（平台默认）或指定 `force=true`（仅项目管理员、租户管理员）时，实例直接进入 `deleting` 立即销毁计算资源与持久卷并释放配额；
+// 策略配置了 `deletion_grace_hours > 0` 且未指定 `force=true` 时，先释放计算资源进入 `delete_pending`，宽限期内可撤销，到期后彻底清除（需求文档 §5.3.5）。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
 //
 // Corresponds with DELETE /instances/{instance} (the `DeleteInstance` operationId).
@@ -77031,8 +77033,8 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteInstanceWithResponse 删除实例
 	//
-	// 立即释放计算资源，实例进入 `delete_pending`，宽限期（24 小时）内可撤销；到期后删除容器与持久卷（需求文档 §5.3.5）。
-	// `force=true`（仅项目管理员、租户管理员）跳过宽限期立即清除。
+	// 生效策略 `deletion_grace_hours` 为 `0`（平台默认）或指定 `force=true`（仅项目管理员、租户管理员）时，实例直接进入 `deleting` 立即销毁计算资源与持久卷并释放配额；
+	// 策略配置了 `deletion_grace_hours > 0` 且未指定 `force=true` 时，先释放计算资源进入 `delete_pending`，宽限期内可撤销，到期后彻底清除（需求文档 §5.3.5）。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -116289,8 +116291,8 @@ func (c *ClientWithResponses) CreateInstanceWithResponse(ctx context.Context, pa
 
 // DeleteInstanceWithResponse 删除实例
 //
-// 立即释放计算资源，实例进入 `delete_pending`，宽限期（24 小时）内可撤销；到期后删除容器与持久卷（需求文档 §5.3.5）。
-// `force=true`（仅项目管理员、租户管理员）跳过宽限期立即清除。
+// 生效策略 `deletion_grace_hours` 为 `0`（平台默认）或指定 `force=true`（仅项目管理员、租户管理员）时，实例直接进入 `deleting` 立即销毁计算资源与持久卷并释放配额；
+// 策略配置了 `deletion_grace_hours > 0` 且未指定 `force=true` 时，先释放计算资源进入 `delete_pending`，宽限期内可撤销，到期后彻底清除（需求文档 §5.3.5）。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
 //
 // Returns a wrapper object for the known response body format(s).

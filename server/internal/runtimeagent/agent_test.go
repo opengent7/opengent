@@ -572,3 +572,97 @@ func TestAgentPipeCancellationClosesIdleConnections(t *testing.T) {
 		t.Fatal("cancellation did not interrupt idle runtime forwarding")
 	}
 }
+
+type warmCapAgent struct {
+	directCapabilityAgent
+}
+
+func (*warmCapAgent) IssueSession(context.Context, []string, string, string) (string, error) {
+	return "drain-tok", nil
+}
+
+type countingDirectRuntime struct {
+	directRuntime
+	starts int
+}
+
+func (r *countingDirectRuntime) Start(env map[string]string, pre []oginit.File) error {
+	r.starts++
+	return r.directRuntime.Start(env, pre)
+}
+
+func TestPutConfigWarmResumeUndrainsAndFallsBackOnFailure(t *testing.T) {
+	var failUndrain bool
+	var undrainCalls int
+	t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && r.URL.Path == "/api/opengent/drain" {
+			undrainCalls++
+			if failUndrain {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer t3.Close()
+
+	ca, _, _, err := pki.GenerateCA("test-ca", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &countingDirectRuntime{}
+	ogSrv := &oginit.Server{Runtime: rt, Agent: &warmCapAgent{}, Logger: quiet}
+	agent, err := New(Config{
+		RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"),
+		CA:          ca.Certificate(),
+		Init:        directInit{server: ogSrv},
+		Logger:      quiet,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(agent.putConfig))
+	defer srv.Close()
+
+	put := func(runOpID string, allowWarm bool) {
+		t.Helper()
+		body, _ := json.Marshal(ConfigRequest{
+			RunOpID:   runOpID,
+			AllowWarm: allowWarm,
+			Env:       map[string]string{"FOO": "bar"},
+			Capabilities: &Capabilities{
+				Revision: 1,
+			},
+		})
+		req, _ := http.NewRequest(http.MethodPut, srv.URL+"/v1/config", bytes.NewReader(body))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+			t.Fatalf("PUT /v1/config status = %d", resp.StatusCode)
+		}
+	}
+
+	// 1. Cold start.
+	put("op_1", false)
+	if rt.starts != 1 || undrainCalls != 0 {
+		t.Fatalf("after cold start: starts=%d undrainCalls=%d", rt.starts, undrainCalls)
+	}
+
+	// 2. Warm wake keeps T3 alive and calls DELETE /api/opengent/drain.
+	put("op_2", true)
+	if rt.starts != 1 || undrainCalls != 1 {
+		t.Fatalf("after warm wake: starts=%d (want 1) undrainCalls=%d (want 1)", rt.starts, undrainCalls)
+	}
+
+	// 3. If undrain fails, runtime-agent automatically falls back to cold restart.
+	failUndrain = true
+	put("op_3", true)
+	if rt.starts != 2 || undrainCalls != 2 {
+		t.Fatalf("after failed warm undrain fallback: starts=%d (want 2) undrainCalls=%d (want 2)", rt.starts, undrainCalls)
+	}
+}

@@ -171,6 +171,10 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	if !ok {
 		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	}
+	return h.sendToSession(ctx, nodeID, s, msg)
+}
+
+func (h *Hub) sendToSession(ctx context.Context, nodeID string, s *session, msg *tunnelv1.ControlMessage) error {
 	if s.instance && !instanceControl(msg) {
 		return fmt.Errorf("%w: %w: %T", ErrExplicitRejection, ErrNotPermitted, msg.GetPayload())
 	}
@@ -231,7 +235,10 @@ func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port ui
 	h.mu.Lock()
 	s, ok := h.sessions[nodeID]
 	h.mu.Unlock()
-	if ok && s.instance && instanceID != nodeID {
+	if !ok {
+		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
+	}
+	if s.instance && instanceID != nodeID {
 		return nil, fmt.Errorf("%w: instance tunnel %s cannot open a stream to %s", ErrNotPermitted, nodeID, instanceID)
 	}
 	id := newStreamID()
@@ -245,7 +252,7 @@ func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port ui
 		delete(h.pending, id)
 		h.mu.Unlock()
 	}()
-	err := h.Send(ctx, nodeID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_OpenStream{
+	err := h.sendToSession(ctx, nodeID, s, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_OpenStream{
 		OpenStream: &tunnelv1.OpenStream{StreamId: id, InstanceId: instanceID, Port: port},
 	}})
 	if err != nil {
@@ -254,6 +261,13 @@ func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port ui
 	select {
 	case r := <-p.ready:
 		return r.conn, r.err
+	case <-s.done:
+		select {
+		case r := <-p.ready:
+			return r.conn, r.err
+		default:
+			return nil, fmt.Errorf("open stream to %s/%s: %w", nodeID, instanceID, ErrNodeOffline)
+		}
 	case <-ctx.Done():
 		return nil, fmt.Errorf("open stream to %s/%s: %w", nodeID, instanceID, ctx.Err())
 	}

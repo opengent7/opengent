@@ -36,7 +36,7 @@ func TestMergeLifecycleAllLevelCombinations(t *testing.T) {
 
 func TestMergeLifecycleRules(t *testing.T) {
 	d := MergeLifecycle(nil)
-	if d.IdleTimeoutMinutes != 120 || !d.MemberAdjustable || d.KeepAwakeMaxHours != 49 || d.DeletionGraceHours != 24 ||
+	if d.IdleTimeoutMinutes != 120 || !d.MemberAdjustable || d.KeepAwakeMaxHours != 49 || d.DeletionGraceHours != 0 ||
 		d.Sources["reclaim_after_days"] != PolicyPlatform {
 		t.Fatalf("platform defaults: %+v", d)
 	}
@@ -89,7 +89,7 @@ func TestMergeLifecycleRules(t *testing.T) {
 			"bounded layers cannot set tenant-only fields",
 			[]PolicyLayer{{Level: PolicyProject, Bounded: true, Settings: LifecycleSettings{DeletionGraceHours: i64(1), MemberPinAllowed: bp(true)}}},
 			func(l Lifecycle) error {
-				if l.DeletionGraceHours != 24 || l.MemberPinAllowed {
+				if l.DeletionGraceHours != 0 || l.MemberPinAllowed {
 					return fmt.Errorf("bounded layer leaked: %+v", l)
 				}
 				return nil

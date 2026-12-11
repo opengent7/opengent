@@ -396,6 +396,10 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 DELETE FROM capability_drain_holders
 WHERE tenant_id = sqlc.arg('tenant_id') AND restart_op_id = sqlc.arg('restart_op_id');
 
+-- name: DeleteCapabilityDrainHoldersByInstance :exec
+DELETE FROM capability_drain_holders
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id');
+
 -- name: DeferCapabilityRestartDrainHoldersByRestartOp :many
 -- 当自动能力重启在确认停止前失败且不存在未决 Stop（unacked_stop_attempt = 0）时，解除 holder 绑定并标记待释放；
 -- 若仍存在结果未决的 Stop（unacked_stop_attempt > 0），保持原记录绑定绝不提前重开排空门闸（D-126）。

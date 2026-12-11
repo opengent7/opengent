@@ -1016,6 +1016,33 @@ func (q *Queries) GetInstanceNodeFenceSeq(ctx context.Context, arg GetInstanceNo
 	return revision, err
 }
 
+const getInstancePurgeFailureState = `-- name: GetInstancePurgeFailureState :one
+SELECT count(*)::bigint AS failed_count,
+       max(finished_at)::timestamptz AS last_finished_at
+FROM operations
+WHERE tenant_id = $1
+  AND instance_id = $2
+  AND type = 'purge'
+  AND status = 'failed'
+`
+
+type GetInstancePurgeFailureStateParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+type GetInstancePurgeFailureStateRow struct {
+	FailedCount    int64
+	LastFinishedAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetInstancePurgeFailureState(ctx context.Context, arg GetInstancePurgeFailureStateParams) (GetInstancePurgeFailureStateRow, error) {
+	row := q.db.QueryRow(ctx, getInstancePurgeFailureState, arg.TenantID, arg.InstanceID)
+	var i GetInstancePurgeFailureStateRow
+	err := row.Scan(&i.FailedCount, &i.LastFinishedAt)
+	return i, err
+}
+
 const getInstanceRoute = `-- name: GetInstanceRoute :one
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id,
        t.status AS tenant_status,
@@ -2543,6 +2570,108 @@ func (q *Queries) ListScheduledWakes(ctx context.Context, before pgtype.Timestam
 	for rows.Next() {
 		var i ListScheduledWakesRow
 		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStuckDeletingInstances = `-- name: ListStuckDeletingInstances :many
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id
+FROM agent_instances i
+WHERE i.state = 'deleting'
+  AND NOT EXISTS (
+      SELECT 1 FROM operations o
+      WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running')
+  )
+ORDER BY i.state_changed_at ASC, i.id ASC
+LIMIT $1
+`
+
+// scope: platform 扫描卡在 deleting 且无活跃操作（如节点曾离线导致清除失败）的实例以补偿重试。
+func (q *Queries) ListStuckDeletingInstances(ctx context.Context, maxRows int32) ([]AgentInstance, error) {
+	rows, err := q.db.Query(ctx, listStuckDeletingInstances, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentInstance{}
+	for rows.Next() {
+		var i AgentInstance
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.State,
+			&i.DesiredState,
+			&i.TargetID,
+			&i.NodeID,
+			&i.InstanceClass,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.DiskBytes,
+			&i.RuntimeVersionID,
+			&i.Image,
+			&i.SandboxRuntime,
+			&i.ActualState,
+			&i.ActualDetail,
+			&i.StatusReason,
+			&i.StatusMessage,
+			&i.DeleteAfter,
+			&i.Pinned,
+			&i.LastActiveAt,
+			&i.StateChangedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
+			&i.ActualStateChangedAt,
+			&i.NodeRecoveryAttempts,
+			&i.NodeRecoveryNotBefore,
+			&i.TunnelCertSerial,
+			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
+			&i.PendingRuntimeVersionID,
+			&i.NextScheduledRunAt,
+			&i.DataGeneration,
+			&i.CustomImageID,
+			&i.CustomImageBuildID,
+			&i.PendingImage,
+			&i.PlatformEntry,
+			&i.ImageWarning,
+			&i.SessionDeadline,
+			&i.SessionCheckedAt,
+			&i.SandboxImage,
+			&i.SandboxRuntimeVersionID,
+			&i.EgressWarning,
+			&i.SessionWarnedAt,
+			&i.RebuildWarning,
+			&i.ModelRestartRequiredAt,
+			&i.AgentVersions,
+			&i.ModelPlatformRestartedAt,
+			&i.EnvironmentIDStatus,
+			&i.EnvironmentIDRunOpID,
+			&i.Revision,
+			&i.CapabilityRestartRequiredAt,
+			&i.CapabilityPlatformRestartedAt,
+			&i.DeliveredDirectMcpRunOpID,
+			&i.DeliveredDirectMcpEnvKeys,
+			&i.McpGatewayUnsupportedServers,
+			&i.CapabilitySyncRevision,
+			&i.RuntimeRunOpID,
+			&i.LastEnsureOpID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

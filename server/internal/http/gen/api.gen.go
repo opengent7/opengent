@@ -15457,7 +15457,9 @@ type LifecyclePolicyList struct {
 
 // LifecycleSettings 一层策略中设置的值；未出现的字段继承上一层
 type LifecycleSettings struct {
-	ArchiveRetentionDays  *int64 `json:"archive_retention_days,omitempty"`
+	ArchiveRetentionDays *int64 `json:"archive_retention_days,omitempty"`
+
+	// DeletionGraceHours 删除宽限期（小时），平台默认 0（立即彻底销毁并释放配额）；大于 0 时先进入 delete_pending 保留可撤销窗口
 	DeletionGraceHours    *int64 `json:"deletion_grace_hours,omitempty"`
 	HibernateGraceSeconds *int64 `json:"hibernate_grace_seconds,omitempty"`
 

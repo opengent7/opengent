@@ -205,6 +205,36 @@ func (d *drainer) undrain(ctx context.Context, holder, expectedRunOpID string) (
 	return false, errors.New("undrain runtime: unauthorized")
 }
 
+// undrainLocked 在调用方已持有 opSem 且 og-init DrainTracker 已为新轮次重置时直接解除存活 T3 的排空态。
+func (d *drainer) undrainLocked(ctx context.Context) error {
+	url := "http://" + d.runtimeAddr + "/api/opengent/drain"
+	for attempt := 0; attempt < 2; attempt++ {
+		token, err := d.sessionToken(ctx, attempt > 0)
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := d.client.Do(req)
+		if err != nil {
+			return fmt.Errorf("undrain warm runtime: %w", err)
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			continue
+		}
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+			return fmt.Errorf("undrain warm runtime: HTTP %d", resp.StatusCode)
+		}
+		return nil
+	}
+	return errors.New("undrain warm runtime: unauthorized")
+}
+
 func (d *drainer) sessionToken(ctx context.Context, renew bool) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

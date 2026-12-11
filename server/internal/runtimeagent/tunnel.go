@@ -10,6 +10,8 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
+const TunnelKickFile = "tunnel.kick"
+
 type TunnelConfig struct {
 	InstanceID string
 	HubAddr    string
@@ -18,6 +20,7 @@ type TunnelConfig struct {
 	Version    string
 	Targets    map[uint32]string
 	Egress     *EgressEntryConfig
+	Reconnect  <-chan struct{}
 	Logger     *slog.Logger
 }
 
@@ -40,8 +43,21 @@ func RunInstanceTunnel(ctx context.Context, cfg TunnelConfig) error {
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", addr)
 		},
-		Logger: cfg.Logger,
+		Logger:          cfg.Logger,
+		DetectClockJump: true,
 	})
+	if cfg.Reconnect != nil {
+		go func() {
+			for {
+				select {
+				case <-cfg.Reconnect:
+					agent.Reconnect()
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
 	if cfg.Egress != nil {
 		ec := *cfg.Egress
 		ec.Open, ec.Logger = agent.OpenEgress, cfg.Logger.With("component", "egress-entry")

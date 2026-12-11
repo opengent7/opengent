@@ -225,6 +225,7 @@ type Querier interface {
 	// 仅当持有者当前的 release_token 与本次释放前声明的唯一令牌一致时才删除记录，
 	// 防止早先清扫迟到的 204 响应误删后续迟到 DrainFor 写入的新一轮补偿记录（D-126）。
 	DeleteCapabilityDrainHolderIfToken(ctx context.Context, arg DeleteCapabilityDrainHolderIfTokenParams) error
+	DeleteCapabilityDrainHoldersByInstance(ctx context.Context, arg DeleteCapabilityDrainHoldersByInstanceParams) error
 	DeleteCapabilityDrainHoldersByRestartOp(ctx context.Context, arg DeleteCapabilityDrainHoldersByRestartOpParams) error
 	DeleteCapabilityReferences(ctx context.Context, arg DeleteCapabilityReferencesParams) error
 	DeleteCustomImage(ctx context.Context, arg DeleteCustomImageParams) (int64, error)
@@ -371,6 +372,7 @@ type Querier interface {
 	// 不依赖墙钟、不受多副本时钟偏差影响，且在迁移回滚与再升级期间持续单调存续（D-126）。
 	GetInstanceNodeFenceSeq(ctx context.Context, arg GetInstanceNodeFenceSeqParams) (int64, error)
 	GetInstancePlatformEgress(ctx context.Context, arg GetInstancePlatformEgressParams) (InstancePlatformEgress, error)
+	GetInstancePurgeFailureState(ctx context.Context, arg GetInstancePurgeFailureStateParams) (GetInstancePurgeFailureStateRow, error)
 	GetInstanceRecovery(ctx context.Context, arg GetInstanceRecoveryParams) (InstanceRecovery, error)
 	// scope: platform Gateway 按实例域名中的全局唯一实例 ID 查找路由与访问条件。
 	GetInstanceRoute(ctx context.Context, id string) (GetInstanceRouteRow, error)
@@ -804,6 +806,8 @@ type Querier interface {
 	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
 	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
 	ListSnapshotPacks(ctx context.Context, arg ListSnapshotPacksParams) ([]SnapshotPack, error)
+	// scope: platform 扫描卡在 deleting 且无活跃操作（如节点曾离线导致清除失败）的实例以补偿重试。
+	ListStuckDeletingInstances(ctx context.Context, maxRows int32) ([]AgentInstance, error)
 	ListSubagents(ctx context.Context, tenantID string) ([]Subagent, error)
 	ListSuperAdmins(ctx context.Context) ([]ListSuperAdminsRow, error)
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)

@@ -3715,8 +3715,8 @@ export interface paths {
     post?: never;
     /**
      * 删除实例
-     * @description 立即释放计算资源，实例进入 `delete_pending`，宽限期（24 小时）内可撤销；到期后删除容器与持久卷（需求文档 §5.3.5）。
-     *     `force=true`（仅项目管理员、租户管理员）跳过宽限期立即清除。
+     * @description 生效策略 `deletion_grace_hours` 为 `0`（平台默认）或指定 `force=true`（仅项目管理员、租户管理员）时，实例直接进入 `deleting` 立即销毁计算资源与持久卷并释放配额；
+     *     策略配置了 `deletion_grace_hours > 0` 且未指定 `force=true` 时，先释放计算资源进入 `delete_pending`，宽限期内可撤销，到期后彻底清除（需求文档 §5.3.5）。
      *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`、`OPERATION_IN_PROGRESS`。
      */
     delete: operations["deleteInstance"];
@@ -10145,7 +10145,10 @@ export interface components {
       /** Format: int64 */
       hibernate_grace_seconds?: number;
       member_pin_allowed?: boolean;
-      /** Format: int64 */
+      /**
+       * Format: int64
+       * @description 删除宽限期（小时），平台默认 0（立即彻底销毁并释放配额）；大于 0 时先进入 delete_pending 保留可撤销窗口
+       */
       deletion_grace_hours?: number;
       /**
        * Format: int64
@@ -40196,7 +40199,7 @@ export interface operations {
            *         "pending_approval_hold_minutes": 0,
            *         "hibernate_grace_seconds": 60,
            *         "member_pin_allowed": false,
-           *         "deletion_grace_hours": 24,
+           *         "deletion_grace_hours": 0,
            *         "reclaim_after_days": 30,
            *         "reclaim_notice_days": [
            *           7,

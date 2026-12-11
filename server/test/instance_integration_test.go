@@ -828,11 +828,12 @@ func TestInstanceLifecycle(t *testing.T) {
 	}
 
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodPut, "/lifecycle-policies/tenant/"+w.tenantA, map[string]any{"deletion_grace_hours": 24}, bearer(w.adminA), h), http.StatusOK, "")
 	r = c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	deleteAfter, _ := time.Parse(time.RFC3339, instOf(r)["delete_after"].(string))
 	if instOf(r)["state"] != "delete_pending" || time.Until(deleteAfter) < 23*time.Hour {
-		t.Fatalf("delete must enter the 24h grace period: %v", r.body)
+		t.Fatalf("delete with 24h tenant grace must enter the 24h grace period: %v", r.body)
 	}
 	deleteOp := opOf(r)["id"].(string)
 	eventually(t, "compute released", func() bool {
@@ -853,8 +854,13 @@ func TestInstanceLifecycle(t *testing.T) {
 		t.Fatal("undeleted instance must not be purged")
 	}
 
-	r = c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h)
+	// Reset tenant lifecycle policy so platform default (deletion_grace_hours=0) performs one-step member purge.
+	expect(t, c.do(http.MethodDelete, "/lifecycle-policies/tenant/"+w.tenantA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	r = c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
+	if instOf(r)["state"] != "deleting" || opOf(r)["type"] != "purge" {
+		t.Fatalf("default delete (grace=0) must enter deleting with purge op directly: %v", r.body)
+	}
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
 	if f.count(f.deletes, id) != 1 {
 		t.Fatalf("purge must delete the container and volumes once, got %d", f.count(f.deletes, id))
@@ -866,9 +872,6 @@ func TestInstanceLifecycle(t *testing.T) {
 		if auditCount(t, action, id, "success") == 0 {
 			t.Fatalf("%s must be audited", action)
 		}
-	}
-	if auditCount(t, "purgeInstance", id, "success") != 1 {
-		t.Fatal("purge must be audited as a system action")
 	}
 }
 

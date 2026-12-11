@@ -96,6 +96,20 @@ func TestTenantDeletionPreservesUnfinishedRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	providerDeletes := f.count(f.deletes, id)
+	// Even with platform default deletion_grace_hours=0, member delete on a D-068 protected instance falls back to 24h delete_pending and remains undeletable.
+	delResp := c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h)
+	expect(t, delResp, http.StatusAccepted, "")
+	deleteAfter, _ := time.Parse(time.RFC3339, instOf(delResp)["delete_after"].(string))
+	if instOf(delResp)["state"] != "delete_pending" || time.Until(deleteAfter) < 23*time.Hour {
+		t.Fatalf("protected delete under grace=0 must keep a 24h undeletable window: %v", delResp.body)
+	}
+	waitOp(opOf(delResp)["id"].(string), "succeeded")
+	undelResp := c.do(http.MethodPost, "/instances/"+id+":undelete", nil, bearer(w.memberA), h)
+	expect(t, undelResp, http.StatusAccepted, "")
+	if instOf(undelResp)["state"] != "stopped" {
+		t.Fatalf("protected instance could not be undeleted: %v", undelResp.body)
+	}
+
 	r = c.do(http.MethodPost, "/tenants/"+w.slugA+":delete", map[string]any{"confirm_slug": w.slugA}, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	later := time.Now().Add(31 * 24 * time.Hour)

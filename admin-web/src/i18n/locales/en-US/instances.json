@@ -57,10 +57,10 @@
     "delete": {
       "label": "Delete",
       "running": "Deleting {name}…",
-      "done": "{name} is pending deletion",
+      "done": "Deletion requested for {name}",
       "failed": "Couldn't delete {name}",
       "title": "Delete instance?",
-      "description": "{name} releases its compute resources now and its data is purged after a 24-hour grace period, during which you can undo."
+      "description": "Permanently purges {name} and its workspace data immediately by default (this cannot be undone unless a deletion grace period is configured in the lifecycle policy)."
     },
     "forceDelete": {
       "label": "Delete now",

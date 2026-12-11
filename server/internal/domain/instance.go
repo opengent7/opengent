@@ -187,17 +187,17 @@ var instanceTransitions = map[InstanceState][]InstanceState{
 	StatePending:       {StateProvisioning, StateFailed},
 	StateProvisioning:  {StateStarting, StateFailed},
 	StateStarting:      {StateRunning, StateFailed},
-	StateRunning:       {StateHibernating, StateRestarting, StateStopping, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
+	StateRunning:       {StateHibernating, StateRestarting, StateStopping, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending, StateDeleting},
 	StateHibernating:   {StateHibernated, StateFailed},
-	StateHibernated:    {StateWaking, StateStopped, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
+	StateHibernated:    {StateWaking, StateStopped, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending, StateDeleting},
 	StateWaking:        {StateRunning, StateFailed},
 	StateRestarting:    {StateRunning, StateFailed},
 	StateStopping:      {StateStopped, StateFailed},
-	StateStopped:       {StateStarting, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending},
+	StateStopped:       {StateStarting, StateReclaiming, StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending, StateDeleting},
 	StateReclaiming:    {StateArchived, StatePurged, StateHibernated, StateStopped, StateFailed},
 	StateArchived:      {StateProvisioning, StatePurged},
-	StateFailed:        {StatePending, StateSnapshotting, StateRebuilding, StateDeletePending},
-	StateUnavailable:   {StateRunning, StateHibernated, StateStopped, StateRebuilding, StateDeletePending},
+	StateFailed:        {StatePending, StateSnapshotting, StateRebuilding, StateDeletePending, StateDeleting},
+	StateUnavailable:   {StateRunning, StateHibernated, StateStopped, StateRebuilding, StateDeletePending, StateDeleting},
 	StateSnapshotting:  {StateRunning, StateHibernated, StateStopped, StateFailed},
 	StateRebuilding:    {StateStarting, StateFailed},
 	StateDeletePending: {StateStopped, StateDeleting},
@@ -222,7 +222,7 @@ func CanTransitionOnCancel(from, to InstanceState) bool {
 
 const MaxKeepAwake = 49 * time.Hour
 
-const DeletionGrace = 24 * time.Hour
+const DeletionGrace = time.Duration(0)
 
 type InstanceClass struct {
 	Key         string

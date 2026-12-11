@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -760,5 +761,68 @@ func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
 	}
 	if rt.stops == 0 {
 		t.Fatalf("expected runtime to be stopped when revoked credentials were found during OpSyncPersonalLogin")
+	}
+}
+
+func TestStartRuntimeWarmResumeAndInvalidation(t *testing.T) {
+	rt, ag := &fakeRuntime{}, &fakeAgent{}
+	srv := &Server{Runtime: rt, Agent: ag, Logger: quiet}
+	ctx := context.Background()
+
+	baseReq := func(runOpID string, rev int64, nonce string, allowWarm bool) Request {
+		return Request{
+			Op:                   OpStartRuntime,
+			RunOpID:              runOpID,
+			AllowWarm:            allowWarm,
+			Env:                  map[string]string{"FOO": "bar"},
+			Files:                []File{{Path: ".t3/userdata/environment-id", Content: "env-1", Mode: 0o600}},
+			Secrets:              []SecretFile{{Name: "API_TOKEN", Content: "s3cr3t"}},
+			Capabilities:         json.RawMessage(`{"revision":` + strconv.FormatInt(rev, 10) + `,"skills":[]}`),
+			CapabilityBaseline:   json.RawMessage(`{"nonce":"` + nonce + `"}`),
+			PersonalLoginDrivers: []string{domain.ProviderDriverClaudeAgent},
+		}
+	}
+
+	// 1. Initial cold start.
+	r1 := srv.Handle(ctx, baseReq("op_1", 1, "n1", false))
+	if !r1.OK || r1.Warm || rt.starts != 1 {
+		t.Fatalf("cold start: resp=%+v starts=%d", r1, rt.starts)
+	}
+
+	// 2. Warm wake with changed RunOpID, capability revision, and baseline nonce skips Runtime.Start.
+	filesBefore := len(ag.files)
+	r2 := srv.Handle(ctx, baseReq("op_2", 2, "n2", true))
+	if !r2.OK || !r2.Warm || rt.starts != 1 {
+		t.Fatalf("warm resume should skip Runtime.Start: resp=%+v starts=%d", r2, rt.starts)
+	}
+	if len(ag.files) != filesBefore {
+		t.Fatalf("warm resume should skip rewriting unchanged files")
+	}
+	if st := srv.Handle(ctx, Request{Op: OpStatus}); !st.OK || st.Status.RunOpID != "op_2" {
+		t.Fatalf("warm resume did not update drain run_op_id: %+v", st)
+	}
+	if bl := srv.Handle(ctx, Request{Op: OpCapabilityBaseline}); !bl.OK || string(bl.CapabilityBaseline) != `{"nonce":"n2"}` {
+		t.Fatalf("warm resume did not update capability baseline: %+v", bl)
+	}
+
+	// 3. Any secret rotation invalidates warm digest and restarts T3.
+	rotated := baseReq("op_3", 3, "n3", true)
+	rotated.Secrets = []SecretFile{{Name: "API_TOKEN", Content: "rotated-s3cr3t"}}
+	r3 := srv.Handle(ctx, rotated)
+	if !r3.OK || r3.Warm || rt.starts != 2 {
+		t.Fatalf("secret rotation must restart runtime: resp=%+v starts=%d", r3, rt.starts)
+	}
+
+	// 4. AllowWarm=false always restarts even when digest matches.
+	r4 := srv.Handle(ctx, rotated)
+	if !r4.OK || !r4.Warm || rt.starts != 2 {
+		t.Fatalf("matching rotated digest should warm-resume: resp=%+v starts=%d", r4, rt.starts)
+	}
+	cold := rotated
+	cold.RunOpID = "op_5"
+	cold.AllowWarm = false
+	r5 := srv.Handle(ctx, cold)
+	if !r5.OK || r5.Warm || rt.starts != 3 {
+		t.Fatalf("AllowWarm=false must restart runtime: resp=%+v starts=%d", r5, rt.starts)
 	}
 }

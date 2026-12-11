@@ -728,3 +728,24 @@ CROSS JOIN LATERAL (
     LIMIT 5
 ) s
 ORDER BY g.tid, k.kind;
+
+-- name: ListStuckDeletingInstances :many
+-- scope: platform 扫描卡在 deleting 且无活跃操作（如节点曾离线导致清除失败）的实例以补偿重试。
+SELECT i.*
+FROM agent_instances i
+WHERE i.state = 'deleting'
+  AND NOT EXISTS (
+      SELECT 1 FROM operations o
+      WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running')
+  )
+ORDER BY i.state_changed_at ASC, i.id ASC
+LIMIT sqlc.arg('max_rows');
+
+-- name: GetInstancePurgeFailureState :one
+SELECT count(*)::bigint AS failed_count,
+       max(finished_at)::timestamptz AS last_finished_at
+FROM operations
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND instance_id = sqlc.arg('instance_id')
+  AND type = 'purge'
+  AND status = 'failed';

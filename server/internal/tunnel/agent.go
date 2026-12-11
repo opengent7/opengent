@@ -29,7 +29,14 @@ var (
 	serverKeepalive = keepalive.EnforcementPolicy{MinTime: 20 * time.Second, PermitWithoutStream: true}
 )
 
-const reconcileSendTimeout = 10 * time.Second
+const (
+	reconcileSendTimeout     = 10 * time.Second
+	reconnectFreshGuard      = 2 * time.Second
+	resumeWatchPollInterval  = 2 * time.Second
+	resumeClockJumpThreshold = 5 * time.Second
+)
+
+var errReconnectRequested = errors.New("tunnel reconnect requested")
 
 func ServerOptions(tlsCfg *tls.Config) []grpc.ServerOption {
 	return []grpc.ServerOption{
@@ -92,14 +99,19 @@ type AgentConfig struct {
 	Backoff           Backoff
 	Logger            *slog.Logger
 	OnConnected       func()
+	// 仅实例主动隧道开启：检测 VM 暂停恢复导致的挂钟前跳以主动重连，节点与 Operator 不启用防 NTP 校时断流。
+	DetectClockJump bool
 }
 
 type Agent struct {
 	cfg AgentConfig
 
-	mu      sync.Mutex
-	current *agentSession
-	client  tunnelv1.TunnelServiceClient
+	mu          sync.Mutex
+	current     *agentSession
+	client      tunnelv1.TunnelServiceClient
+	connectedAt time.Time
+	lastKickAt  time.Time
+	kick        chan struct{}
 }
 
 // 会话结束关闭 done，使排队或等待结果的 Send 立即返回 ErrNotConnected。
@@ -118,7 +130,39 @@ func NewAgent(cfg AgentConfig) *Agent {
 	if cfg.Backoff.Initial <= 0 {
 		cfg.Backoff = DefaultBackoff()
 	}
-	return &Agent{cfg: cfg}
+	return &Agent{cfg: cfg, kick: make(chan struct{}, 1)}
+}
+
+func (a *Agent) kickCh() chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.kick == nil {
+		a.kick = make(chan struct{}, 1)
+	}
+	return a.kick
+}
+
+// Reconnect 主动打断重连退避等待或断开僵死会话以立即重连；2s 内新建的健康会话（按挂钟判定，使暂停超过 2s 后恢复的连接不会被误判为新建）与高频重复请求会被防抖忽略。
+func (a *Agent) Reconnect() bool {
+	a.mu.Lock()
+	now := time.Now().Round(0)
+	freshConn := a.current != nil && !a.connectedAt.IsZero() && !now.Before(a.connectedAt) && now.Sub(a.connectedAt) < reconnectFreshGuard
+	recentKick := !a.lastKickAt.IsZero() && !now.Before(a.lastKickAt) && now.Sub(a.lastKickAt) < reconnectFreshGuard
+	if freshConn || recentKick {
+		a.mu.Unlock()
+		return false
+	}
+	a.lastKickAt = now
+	if a.kick == nil {
+		a.kick = make(chan struct{}, 1)
+	}
+	ch := a.kick
+	a.mu.Unlock()
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+	return true
 }
 
 func (a *Agent) Send(ctx context.Context, msg *tunnelv1.AgentMessage) error {
@@ -187,6 +231,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		if errors.Is(err, errReconnectRequested) {
+			bo.Reset()
+			continue
+		}
 		if connected {
 			bo.Reset()
 		}
@@ -194,6 +242,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		log.WarnContext(ctx, "tunnel disconnected, retrying", "error", err, "retry_in", wait)
 		select {
 		case <-time.After(wait):
+		case <-a.kickCh():
+			bo.Reset()
+			log.InfoContext(ctx, "tunnel reconnect requested during backoff; retrying immediately")
 		case <-ctx.Done():
 			return nil
 		}
@@ -253,6 +304,7 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	sess := &agentSession{send: make(chan outbound, sendQueueDepth), done: make(chan struct{})}
 	a.mu.Lock()
 	a.current = sess
+	a.connectedAt = time.Now().Round(0)
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
@@ -330,8 +382,17 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 		}
 	}()
 
+	kick := a.kickCh()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	var resumeCh <-chan time.Time
+	lastMono := time.Now()
+	lastWall := lastMono.UnixNano()
+	if a.cfg.DetectClockJump && a.cfg.heartbeatInterval == 0 {
+		resumeTicker := time.NewTicker(resumeWatchPollInterval)
+		defer resumeTicker.Stop()
+		resumeCh = resumeTicker.C
+	}
 	for {
 		select {
 		case o := <-sess.send:
@@ -349,6 +410,27 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 				case reconcileNow <- struct{}{}:
 				default: // 上一次枚举未完成时合并周期，避免积压。
 				}
+			}
+		case <-resumeCh:
+			now := time.Now()
+			monoDelta := now.Sub(lastMono)
+			wallDelta := time.Duration(now.UnixNano() - lastWall)
+			lastMono, lastWall = now, now.UnixNano()
+			if wallDelta > monoDelta+resumeClockJumpThreshold {
+				if a.Reconnect() {
+					a.cfg.Logger.InfoContext(ctx, "detected VM pause/resume clock jump; reconnecting tunnel immediately",
+						"mono_delta", monoDelta, "wall_delta", wallDelta)
+					return true, errReconnectRequested
+				}
+			}
+		case <-kick:
+			nowWall := time.Now().Round(0)
+			a.mu.Lock()
+			fresh := !a.connectedAt.IsZero() && !nowWall.Before(a.connectedAt) && nowWall.Sub(a.connectedAt) < reconnectFreshGuard
+			a.mu.Unlock()
+			if !fresh {
+				a.cfg.Logger.InfoContext(ctx, "tunnel reconnect requested; replacing active session")
+				return true, errReconnectRequested
 			}
 		case err := <-recvErr:
 			return true, err

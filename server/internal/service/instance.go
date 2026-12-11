@@ -575,8 +575,14 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 				return err
 			}
 			if !inst.DeleteAfter.Valid || !inst.DeleteAfter.Time.After(s.clock.Now()) {
-				return errs.New(errs.CodeConflict, "instance deletion grace period has expired or force deletion is in progress").
-					WithDetails(map[string]any{"state": inst.State})
+				// 受 D-068 未完成恢复保护的实例即便宽限期已到仍允许撤销删除以继续完成重建恢复，防卡死在 delete_pending。
+				if _, rerr := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID}); rerr != nil {
+					if !errors.Is(rerr, pgx.ErrNoRows) {
+						return rerr
+					}
+					return errs.New(errs.CodeConflict, "instance deletion grace period has expired or force deletion is in progress").
+						WithDetails(map[string]any{"state": inst.State})
+				}
 			}
 			if err := q.SetInstanceDeleteAfter(ctx, sqlc.SetInstanceDeleteAfterParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 				return err
@@ -592,7 +598,7 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 		out = &InstanceOp{Instance: newInstanceView(inst), Operation: newOperationView(op)}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: auditActions[action], ResourceType: "instance", ResourceID: inst.ID,
-			Params: map[string]any{"operation_id": op.ID, "force": action == domain.ActionForceDelete},
+			Params: map[string]any{"operation_id": op.ID, "force": action == domain.ActionForceDelete, "purge": op.Type == lifecycle.OpPurge},
 		})
 	})
 	if err != nil {
@@ -800,33 +806,72 @@ func (s *InstanceService) Rename(ctx context.Context, instanceID, name string) (
 	return newInstanceView(out), nil
 }
 
+const recoveryProtectionGraceHours = 24
+
 func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, force bool,
 	actor lifecycle.Actor, key string,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
-	if force && inst.State == string(domain.StateDeletePending) {
-		return lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpPurge, domain.StateDeleting, actor, key)
-	}
 	if inst.State == string(domain.StateArchived) {
 		return lifecycle.Complete(ctx, q, inst, lifecycle.OpPurge, domain.StatePurged, actor, key)
 	}
-	deleteAfter := s.clock.Now().UTC()
-	if !force {
+	now := s.clock.Now().UTC()
+	var graceHours int64
+	if !force && inst.State != string(domain.StateDeletePending) {
 		policy, err := instanceLifecycle(ctx, q, inst)
 		if err != nil {
 			return sqlc.Operation{}, inst, err
 		}
-		deleteAfter = deleteAfter.Add(time.Duration(policy.DeletionGraceHours) * time.Hour)
+		graceHours = policy.DeletionGraceHours
 	}
-	if err := q.SetInstanceDeleteAfter(ctx, sqlc.SetInstanceDeleteAfterParams{TenantID: inst.TenantID, ID: inst.ID, DeleteAfter: ts(deleteAfter)}); err != nil {
+	immediate := force || inst.State == string(domain.StateDeletePending) || graceHours <= 0
+	if immediate {
+		// 遇到未完成恢复时严格遵循 D-068：非 delete_pending 先软删停机释放算力并赋予至少 24h 可撤销窗口以保留受保护恢复源，已在 delete_pending 则拒绝清除。
+		if _, rerr := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID}); rerr == nil {
+			if inst.State == string(domain.StateDeletePending) {
+				return sqlc.Operation{}, inst, fmt.Errorf("complete the unfinished recovery with rebuild before purge: %w", domain.ErrInvalidState)
+			}
+			immediate = false
+			graceHours = max(graceHours, recoveryProtectionGraceHours)
+		} else if !errors.Is(rerr, pgx.ErrNoRows) {
+			return sqlc.Operation{}, inst, rerr
+		}
+	}
+	if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
+		TenantID: inst.TenantID, ID: inst.ID, DesiredState: "stopped",
+	}); err != nil {
 		return sqlc.Operation{}, inst, err
 	}
+	inst.DesiredState = "stopped"
 	if err := q.MarkInstanceSessionRevokePending(ctx, sqlc.MarkInstanceSessionRevokePendingParams{
 		TenantID: inst.TenantID, ID: inst.ID,
 	}); err != nil {
 		return sqlc.Operation{}, inst, err
 	}
 	inst.SessionRevokeVersion++
-	op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpDelete, domain.StateDeletePending, actor, key)
+	if immediate {
+		if err := q.SetInstanceDeleteAfter(ctx, sqlc.SetInstanceDeleteAfterParams{
+			TenantID: inst.TenantID, ID: inst.ID, DeleteAfter: ts(now),
+		}); err != nil {
+			return sqlc.Operation{}, inst, err
+		}
+		inst.DeleteAfter = ts(now)
+		return lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpPurge, domain.StateDeleting, actor, key)
+	}
+	deleteAfter := now.Add(time.Duration(graceHours) * time.Hour)
+	if err := q.SetInstanceDeleteAfter(ctx, sqlc.SetInstanceDeleteAfterParams{
+		TenantID: inst.TenantID, ID: inst.ID, DeleteAfter: ts(deleteAfter),
+	}); err != nil {
+		return sqlc.Operation{}, inst, err
+	}
+	var (
+		op  sqlc.Operation
+		err error
+	)
+	if inst.State == string(domain.StateStopped) {
+		op, inst, err = lifecycle.Complete(ctx, q, inst, lifecycle.OpDelete, domain.StateDeletePending, actor, key)
+	} else {
+		op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpDelete, domain.StateDeletePending, actor, key)
+	}
 	if err != nil {
 		return op, inst, err
 	}

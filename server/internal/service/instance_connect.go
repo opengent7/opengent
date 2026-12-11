@@ -26,6 +26,15 @@ const GatewayTicketTTL = 60 * time.Second
 
 const GatewayTicketPrefix = "ogt_"
 
+const freshWakeRenewSkipWindow = 60 * time.Second
+
+func skipFreshSandboxRenew(inst sqlc.AgentInstance, now time.Time) bool {
+	return inst.State == string(domain.StateRunning) &&
+		inst.StateChangedAt.Valid &&
+		now.Sub(inst.StateChangedAt.Time) >= 0 &&
+		now.Sub(inst.StateChangedAt.Time) < freshWakeRenewSkipWindow
+}
+
 // 一次性配对凭据仅在响应中返回，严禁写入日志或审计。
 type ConnectResult struct {
 	EnvironmentURL string
@@ -78,8 +87,9 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string) (*Conn
 	if inst.State == string(domain.StateHibernated) {
 		return nil, s.WakeForAccess(ctx, sc.TenantID, instanceID, p.UserID)
 	}
-	// 沙箱可能在续期间隔内被平台自动暂停，进入时先核验并按需同步休眠后唤醒。
-	if inst.State == string(domain.StateRunning) && s.conn.SandboxRenew != nil && inst.TargetID.Valid && !inst.NodeID.Valid {
+	// 沙箱可能在续期间隔内被平台自动暂停，进入时先核验并按需同步休眠后唤醒；刚唤醒进入 running 60s 内已由 Ensure 刷新过租约，跳过外部续期往返。
+	if inst.State == string(domain.StateRunning) && s.conn.SandboxRenew != nil && inst.TargetID.Valid && !inst.NodeID.Valid &&
+		!skipFreshSandboxRenew(inst, s.clock.Now()) {
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		perr := s.conn.SandboxRenew(pctx, provider.Instance{ID: inst.ID, TenantID: inst.TenantID, TargetID: inst.TargetID.String})
 		cancel()

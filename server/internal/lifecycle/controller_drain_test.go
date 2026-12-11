@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 type phaseStore struct {
@@ -270,6 +271,55 @@ func TestIsConfirmedPostgresRollback(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := isConfirmedPostgresRollback(tt.err); got != tt.want {
 				t.Fatalf("isConfirmedPostgresRollback(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRevokePendingSessionsSkipsRetriesWhenTunnelOffline(t *testing.T) {
+	nodes := &reliabilityNodeControl{openErr: tunnel.ErrNodeOffline}
+	logs := &bytes.Buffer{}
+	st := &phaseStore{}
+	c := NewController(Options{
+		Logger:      slog.New(slog.NewTextHandler(logs, nil)),
+		Store:       st,
+		Nodes:       nodes,
+		MaxAttempts: 3,
+	})
+	inst := sqlc.AgentInstance{
+		ID:                   "ins_test",
+		TenantID:             "tnt_test",
+		TargetID:             pgtype.Text{String: "tgt_e2b", Valid: true},
+		SessionRevokeVersion: 1,
+	}
+	op := sqlc.Operation{ID: "op_del", TenantID: "tnt_test", Type: OpDelete, Phase: phaseRevokeBeforeStop}
+	n, err := c.revokePendingSessions(context.Background(), op, inst, phaseStop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.wait != 0 {
+		t.Fatalf("expected 0 wait when tunnel is offline, got %v", n.wait)
+	}
+	if len(st.phases) != 1 || st.phases[0] != phaseStopWithPendingRevoke {
+		t.Fatalf("phases = %v, want [%s]", st.phases, phaseStopWithPendingRevoke)
+	}
+}
+
+func TestSendStopSkipsRevokePhaseWhenRuntimeKnownInactive(t *testing.T) {
+	for _, actual := range []string{"stopped", "missing", "paused"} {
+		t.Run(actual, func(t *testing.T) {
+			c, st, _ := drainController(t, nil)
+			inst := sqlc.AgentInstance{
+				ID:                   "ins_test",
+				TenantID:             "tnt_test",
+				NodeID:               pgtype.Text{String: "nod_test", Valid: true},
+				ActualState:          actual,
+				SessionRevokeVersion: 2,
+			}
+			op := sqlc.Operation{ID: "op_del", TenantID: "tnt_test", Type: OpDelete, Phase: phaseStop}
+			_, _ = c.sendStop(context.Background(), op, inst)
+			if len(st.phases) == 0 || st.phases[0] == phaseRevokeBeforeStop {
+				t.Fatalf("actual=%s entered %v; must skip phaseRevokeBeforeStop", actual, st.phases)
 			}
 		})
 	}

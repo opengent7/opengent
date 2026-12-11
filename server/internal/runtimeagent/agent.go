@@ -17,6 +17,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,6 +72,7 @@ type Agent struct {
 	provider             *capsync.CodexProvider
 	capBaseline          *capabilityBaseline
 	applied              *ConfigRequest
+	appliedOrigACP       []adapter.ACPAgent
 	appliedFiles         []oginit.File
 	appliedManagedPolicy string
 	trimmedSettings      string
@@ -295,6 +298,8 @@ type ConfigRequest struct {
 	PreserveCLIOverrides bool               `json:"preserve_cli_overrides,omitempty"`
 	AgentPackages        []AgentPackage     `json:"agent_packages,omitempty"`
 	AgentPackageSkips    []AgentPackageSkip `json:"-"`
+	// 内存保留型唤醒允许在配置未变且 T3 健康时复用既有热进程并解除排空。
+	AllowWarm bool `json:"allow_warm,omitempty"`
 }
 
 const MaxConfigBytes = 160 << 20
@@ -360,8 +365,18 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.ManagedPolicy = managedPolicy
+	origACPAgents := slices.Clone(req.ACPAgents)
+	canWarm := req.AllowWarm && a.applied != nil &&
+		slices.EqualFunc(origACPAgents, a.appliedOrigACP, equalACPAgent) &&
+		slices.EqualFunc(req.CLIOverrides, a.applied.CLIOverrides, equalCLIOverride) &&
+		req.PreserveCLIOverrides == a.applied.PreserveCLIOverrides
+	skipInstallCalls := canWarm && len(origACPAgents) == 0 && len(req.CLIOverrides) == 0 && len(a.applied.CLIOverrides) == 0
 	var acpStatuses []ACPAgentStatus
-	req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), req.ACPAgents, req.Env)
+	if skipInstallCalls {
+		req.ACPAgents = nil
+	} else {
+		req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), origACPAgents, req.Env)
+	}
 	ex, err := Expand(req)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -402,9 +417,12 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		defer unlockDrain()
 	}
-	// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
-	cliStatuses := a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
-	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{
+	var cliStatuses []ACPAgentStatus
+	if !skipInstallCalls {
+		// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
+		cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
+	}
+	startReq := oginit.Request{
 		Op:                   oginit.OpStartRuntime,
 		RunOpID:              req.RunOpID,
 		Env:                  ex.Env,
@@ -414,7 +432,23 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		CapabilityBaseline:   rawBaseline,
 		ManagedPolicy:        ex.ManagedPolicy,
 		PersonalLoginDrivers: ex.PersonalLoginDrivers,
-	})
+		AllowWarm:            canWarm,
+	}
+	resp, err := a.cfg.Init.Do(r.Context(), startReq)
+	if err == nil && resp != nil && resp.OK && !resp.Stale && !resp.Warm && skipInstallCalls {
+		// og-init 因配置摘要变化执行了冷重启：补做一次空 CLI 覆盖同步以确保清理任何残留。
+		cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
+	}
+	if err == nil && resp != nil && resp.OK && !resp.Stale && resp.Warm {
+		if werr := a.verifyAndUndrainWarmRuntime(r.Context()); werr != nil {
+			a.cfg.Logger.Warn("warm runtime undrain or readiness check failed; falling back to cold restart", "error", werr)
+			if skipInstallCalls {
+				cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
+			}
+			startReq.AllowWarm = false
+			resp, err = a.cfg.Init.Do(r.Context(), startReq)
+		}
+	}
 	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
@@ -435,6 +469,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	a.agentPackages.Store(&pkgStatuses)
 	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.capBaseline = &baseline
+	a.appliedOrigACP = origACPAgents
 	a.applied, a.appliedFiles, a.appliedManagedPolicy, a.trimmedSettings = &req, ex.Files, domain.ManagedPolicyDigest(ex.ManagedPolicy), ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
@@ -764,4 +799,24 @@ func (a *Agent) selfCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp.Checks)
+}
+
+func equalACPAgent(a, b adapter.ACPAgent) bool {
+	return reflect.DeepEqual(a, b)
+}
+
+func equalCLIOverride(a, b adapter.CLIOverride) bool {
+	return reflect.DeepEqual(a, b)
+}
+
+func (a *Agent) verifyAndUndrainWarmRuntime(ctx context.Context) error {
+	if a.drain != nil {
+		if err := a.drain.undrainLocked(ctx); err != nil {
+			return err
+		}
+	}
+	if !a.runtimeAnswers() {
+		return errors.New("warm runtime did not answer readiness probe")
+	}
+	return nil
 }

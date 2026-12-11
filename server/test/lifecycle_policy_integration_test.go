@@ -24,7 +24,7 @@ func TestLifecyclePolicies(t *testing.T) {
 	}
 
 	r := effective(w.memberA, "project_id="+w.p1)
-	if v := r.body["values"].(map[string]any); v["idle_timeout_minutes"] != float64(120) || v["keep_awake_max_hours"] != float64(49) {
+	if v := r.body["values"].(map[string]any); v["idle_timeout_minutes"] != float64(120) || v["keep_awake_max_hours"] != float64(49) || v["deletion_grace_hours"] != float64(0) {
 		t.Fatalf("defaults: %v", r.body)
 	}
 

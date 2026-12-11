@@ -31,7 +31,7 @@ export const PLATFORM_LIFECYCLE_DEFAULTS: Required<LifecycleSettings> = {
   pending_approval_hold_minutes: 0,
   hibernate_grace_seconds: 60,
   member_pin_allowed: false,
-  deletion_grace_hours: 24,
+  deletion_grace_hours: 0,
   reclaim_after_days: 30,
   reclaim_notice_days: [7, 1],
   snapshot_on_reclaim: true,

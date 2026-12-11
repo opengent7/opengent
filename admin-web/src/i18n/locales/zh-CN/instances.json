@@ -57,10 +57,10 @@
     "delete": {
       "label": "删除",
       "running": "正在删除 {name}…",
-      "done": "{name} 已进入待删除",
+      "done": "已提交删除 {name}",
       "failed": "{name} 删除失败",
       "title": "删除实例？",
-      "description": "{name} 会立即释放计算资源，并在 24 小时宽限期后清除数据；宽限期内可以撤销。"
+      "description": "默认立即彻底清除 {name} 的计算资源与工作区数据且不可撤销；仅当生命周期策略配置了删除宽限期时才可在宽限期内撤销。"
     },
     "forceDelete": {
       "label": "立即删除",

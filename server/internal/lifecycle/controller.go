@@ -359,6 +359,13 @@ func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.Agent
 	if err == nil {
 		cfg.RunOpID = opID
 		cfg.Files = append(cfg.Files, runtimeagent.EnvironmentIDFile(envid.ForInstance(inst.ID)))
+		if label := strings.TrimSpace(inst.Name); label != "" && !strings.ContainsRune(label, 0) {
+			cfg.Env = maps.Clone(cfg.Env)
+			if cfg.Env == nil {
+				cfg.Env = map[string]string{}
+			}
+			cfg.Env[runtimeagent.EnvEnvironmentLabel] = label
+		}
 	}
 	c.configMu.Lock()
 	entry.cfg, entry.err = cfg, err
@@ -1493,12 +1500,24 @@ func (c *Controller) imageArch(ctx context.Context, inst sqlc.AgentInstance) (st
 	return domain.PlatformArch(platform), nil
 }
 
+func runtimeKnownInactive(actualState string) bool {
+	switch actualState {
+	case "stopped", "missing", "paused":
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	if !c.placed(ctx, inst) {
 		return c.stopped(ctx, op, inst)
 	}
-	// 撤回未配置的调度超时 Pod 时保留吊销标记待下次启动清理，直接停机释放资源。
+	// 撤回未配置的调度超时 Pod 或已知未运行实例时保留吊销标记待下次启动清理，直接停机释放资源。
 	if inst.SessionRevokeVersion > 0 && effectiveWithdrawReason(op, inst) == "" {
+		if runtimeKnownInactive(inst.ActualState) {
+			return c.sendStopCommand(ctx, op, inst, phaseStopWithPendingRevoke, phaseAwaitStopPendingRevoke)
+		}
 		return c.setPhase(ctx, op, phaseRevokeBeforeStop, 0)
 	}
 	return c.sendStopCommand(ctx, op, inst, phaseStop, phaseAwaitStop)
@@ -2315,7 +2334,7 @@ func (c *Controller) deferAutoCapabilityRestart(ctx context.Context, op sqlc.Ope
 }
 
 func (c *Controller) drainRuntime(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) {
-	if inst.ActualState == "stopped" || inst.ActualState == "missing" {
+	if runtimeKnownInactive(inst.ActualState) {
 		c.o.Logger.InfoContext(ctx, "skip drain: the runtime is not running", "instance_id", inst.ID, "operation_id", op.ID,
 			"actual_state", inst.ActualState)
 		return
@@ -2376,6 +2395,11 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 		return waitFor(c.startupPollInterval(op)), nil
 	}
 
+	if errors.Is(err, tunnel.ErrNodeOffline) || runtimeKnownInactive(inst.ActualState) {
+		c.o.Logger.InfoContext(ctx, "skip pre-stop session revocation retry: runtime tunnel offline; pending marker retained for next startup",
+			"instance_id", inst.ID, "actual_state", inst.ActualState, "error", err)
+		return c.setPhase(ctx, op, phaseStopWithPendingRevoke, 0)
+	}
 	attempt := op.PhaseAttempts + 1
 	c.o.Logger.WarnContext(ctx, "revoke runtime sessions before stop", "instance_id", inst.ID, "attempt", attempt, "error", err)
 	if int(attempt) >= c.o.MaxAttempts {
@@ -2419,6 +2443,10 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	if err != nil {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
 	}
+	cfg.AllowWarm = op.Type == OpWake &&
+		!inst.ModelRestartRequiredAt.Valid &&
+		!inst.CapabilityRestartRequiredAt.Valid &&
+		c.wakeKindFor(ctx, inst) == string(domain.SandboxWakeWarm)
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
 	res, err := c.agent(inst).PutConfigWithResult(cctx, cfg)
@@ -2673,6 +2701,11 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 
 func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := q.DeleteCapabilityDrainHoldersByInstance(ctx, sqlc.DeleteCapabilityDrainHoldersByInstanceParams{
+			TenantID: inst.TenantID, InstanceID: inst.ID,
+		}); err != nil {
+			return err
+		}
 		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
 			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StatePurged),
 		}); err != nil {
@@ -2822,8 +2855,19 @@ func (c *Controller) Purge(ctx context.Context, tenantID, instanceID string) err
 		if err != nil {
 			return err
 		}
-		if inst.State != string(domain.StateDeletePending) || (inst.DeleteAfter.Valid && inst.DeleteAfter.Time.After(timeNow())) {
+		if inst.State != string(domain.StateDeletePending) && inst.State != string(domain.StateDeleting) {
 			return nil
+		}
+		if inst.State == string(domain.StateDeletePending) && inst.DeleteAfter.Valid && inst.DeleteAfter.Time.After(timeNow()) {
+			return nil
+		}
+		if inst.State == string(domain.StateDeleting) {
+			if _, aerr := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: tenantID, InstanceID: instanceID}); aerr == nil {
+				busy = true
+				return nil
+			} else if !errors.Is(aerr, pgx.ErrNoRows) {
+				return aerr
+			}
 		}
 		op, _, err := Begin(ctx, q, tx, c.queue, inst, OpPurge, domain.StateDeleting, Actor{System: true}, "")
 		if errors.Is(err, domain.ErrOperationInProgress) {
@@ -3869,10 +3913,104 @@ func (c *Controller) sweepReclaim(ctx context.Context) error {
 }
 
 func (c *Controller) sweepIdle(ctx context.Context) error {
-	if c.idle == nil {
+	var idleErr error
+	if c.idle != nil {
+		idleErr = c.idle.SweepIdle(ctx, timeNow())
+	}
+	if err := c.sweepStuckDeleting(ctx, timeNow()); err != nil {
+		c.o.Logger.WarnContext(ctx, "sweep stuck deleting instances", "error", err)
+		if idleErr == nil {
+			idleErr = err
+		}
+	}
+	return idleErr
+}
+
+const (
+	stuckDeletingBatch          = 100
+	stuckDeletingAlertThreshold = 5
+)
+
+func stuckDeletingBackoff(failedCount int64) time.Duration {
+	if failedCount <= 0 {
+		return 30 * time.Second
+	}
+	shift := min(failedCount-1, 6)
+	return min(time.Minute<<shift, time.Hour)
+}
+
+func (c *Controller) sweepStuckDeleting(ctx context.Context, now time.Time) error {
+	if c.o.Store == nil || c.queue == nil {
 		return nil
 	}
-	return c.idle.SweepIdle(ctx, timeNow())
+	var candidates []sqlc.AgentInstance
+	if err := c.o.Store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		candidates, err = q.ListStuckDeletingInstances(ctx, stuckDeletingBatch)
+		return err
+	}); err != nil {
+		return fmt.Errorf("list stuck deleting instances: %w", err)
+	}
+	for _, cand := range candidates {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := c.tx(ctx, cand.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+			inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: cand.TenantID, ID: cand.ID})
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && inst.State != string(domain.StateDeleting)) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID}); err == nil {
+				return nil
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			failState, err := q.GetInstancePurgeFailureState(ctx, sqlc.GetInstancePurgeFailureStateParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID,
+			})
+			if err != nil {
+				return err
+			}
+			backoff := stuckDeletingBackoff(failState.FailedCount)
+			ref := inst.StateChangedAt
+			if failState.LastFinishedAt.Valid {
+				ref = failState.LastFinishedAt
+			}
+			if ref.Valid && now.Before(ref.Time.Add(backoff)) {
+				return nil
+			}
+			op, _, err := Begin(ctx, q, tx, c.queue, inst, OpPurge, domain.StateDeleting, Actor{System: true}, "")
+			if errors.Is(err, domain.ErrInvalidState) || errors.Is(err, domain.ErrOperationInProgress) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if failState.FailedCount >= stuckDeletingAlertThreshold {
+				c.o.Logger.ErrorContext(ctx, "retrying stuck deleting instance after repeated purge failures",
+					"tenant_id", inst.TenantID, "instance_id", inst.ID, "operation_id", op.ID, "failed_count", failState.FailedCount)
+			} else {
+				c.o.Logger.InfoContext(ctx, "retrying stuck deleting instance",
+					"tenant_id", inst.TenantID, "instance_id", inst.ID, "operation_id", op.ID, "failed_count", failState.FailedCount)
+			}
+			if c.o.Audit != nil {
+				return c.o.Audit.Record(ctx, q, audit.Entry{
+					TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "purgeInstance",
+					ResourceType: "instance", ResourceID: inst.ID,
+					Params: map[string]any{"operation_id": op.ID, "retry": failState.FailedCount + 1},
+				})
+			}
+			return nil
+		})
+		if err != nil {
+			c.o.Logger.WarnContext(ctx, "retry stuck deleting instance failed",
+				"tenant_id", cand.TenantID, "instance_id", cand.ID, "error", err)
+		}
+	}
+	return nil
 }
 
 // 一次性配对凭据严禁写日志。

@@ -93,6 +93,7 @@ snapshotting>running snapshotting>hibernated snapshotting>stopped snapshotting>f
 running>rebuilding hibernated>rebuilding stopped>rebuilding failed>rebuilding unavailable>rebuilding
 rebuilding>starting rebuilding>failed
 running>delete_pending hibernated>delete_pending stopped>delete_pending failed>delete_pending unavailable>delete_pending
+running>deleting hibernated>deleting stopped>deleting failed>deleting unavailable>deleting
 delete_pending>stopped delete_pending>deleting deleting>purged`
 	want := map[[2]InstanceState]bool{}
 	for _, e := range strings.Fields(edges) {

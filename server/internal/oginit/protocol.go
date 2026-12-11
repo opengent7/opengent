@@ -104,6 +104,8 @@ type Request struct {
 	ManagedPolicy json.RawMessage `json:"managed_policy,omitempty"`
 	// 经平台与租户 D-129 双层开关同时放行的个人订阅登录驱动白名单，仅对命中的驱动跳过订阅凭据清理。
 	PersonalLoginDrivers []string `json:"personal_login_drivers,omitempty"`
+	// 内存保留型唤醒（如 E2B pause/resume）允许在配置摘要未变且 T3 存活时复用热进程免冷重启。
+	AllowWarm bool `json:"allow_warm,omitempty"`
 }
 
 type DrainCommand struct {
@@ -176,6 +178,7 @@ type Response struct {
 	Logs               *LogTail           `json:"logs,omitempty"`
 	Drain              *DrainState        `json:"drain,omitempty"`
 	CapabilityBaseline json.RawMessage    `json:"capability_baseline,omitempty"`
+	Warm               bool               `json:"warm,omitempty"`
 }
 
 type LogTail struct {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 
@@ -87,6 +88,30 @@ func main() {
 				stop()
 				return
 			}
+			reconnectCh := make(chan struct{}, 1)
+			hupCh := make(chan os.Signal, 1)
+			signal.Notify(hupCh, syscall.SIGHUP)
+			defer signal.Stop(hupCh)
+			go func() {
+				for {
+					select {
+					case <-hupCh:
+						select {
+						case reconnectCh <- struct{}{}:
+						default:
+						}
+					case <-ctx.Done():
+						return
+					}
+				}
+			}()
+			if cfg.IdentityDir != "" {
+				kickPath := filepath.Join(cfg.IdentityDir, runtimeagent.TunnelKickFile)
+				if werr := os.WriteFile(kickPath, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); werr == nil {
+					defer func() { _ = os.Remove(kickPath) }()
+				}
+			}
+			tc.Reconnect = reconnectCh
 			tc.Logger = logger.With("component", "instance-tunnel")
 			if err := runtimeagent.RunInstanceTunnel(ctx, tc); err != nil && ctx.Err() == nil {
 				logger.Error("instance tunnel stopped", "error", err)

@@ -196,6 +196,7 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 		t.Fatalf("wake: ensure calls %d, connected %v", platform.count("ensure"), lp.hub.Connected(id))
 	}
 
+	expect(t, c.do(http.MethodPut, "/lifecycle-policies/tenant/"+w.tenantA, map[string]any{"deletion_grace_hours": 24}, bearer(w.adminA), h), http.StatusOK, "")
 	r = c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	deleteOp := opOf(r)["id"].(string)
@@ -208,7 +209,8 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 	}
 
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":undelete", nil, bearer(w.memberA), h), http.StatusAccepted, "")
-	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	expect(t, c.do(http.MethodDelete, "/lifecycle-policies/tenant/"+w.tenantA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+	expect(t, c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
 	if platform.count("delete") != 1 {
 		t.Fatalf("purge must delete the sandbox once: %d", platform.count("delete"))

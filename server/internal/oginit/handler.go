@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"path"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -66,6 +68,22 @@ type Server struct {
 	policyMu             sync.Mutex
 	policyApplied        bool
 	personalLoginDrivers []string
+	warmMu               sync.Mutex
+	lastWarmDigest       string
+	lastWarmRestarts     int
+}
+
+func (s *Server) setWarmState(digest string, restarts int) {
+	s.warmMu.Lock()
+	s.lastWarmDigest = digest
+	s.lastWarmRestarts = restarts
+	s.warmMu.Unlock()
+}
+
+func (s *Server) getWarmState() (string, int) {
+	s.warmMu.Lock()
+	defer s.warmMu.Unlock()
+	return s.lastWarmDigest, s.lastWarmRestarts
 }
 
 func (s *Server) setPersonalLoginDrivers(drivers []string) {
@@ -213,6 +231,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	}
 	switch req.Op {
 	case OpStopRuntime:
+		s.setWarmState("", 0)
 		s.Runtime.Stop()
 		s.drain.ResetForRun("")
 		s.setCapabilityBaseline(nil)
@@ -260,6 +279,19 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if s.acceptCapabilityRevision(req.Capabilities) {
 			return Response{OK: true, Stale: true}
 		}
+		digest := warmStartDigest(req, personalLoginDrivers)
+		if req.AllowWarm {
+			prevDigest, prevRestarts := s.getWarmState()
+			rtStatus := s.Runtime.Status()
+			if prevDigest != "" && prevDigest == digest && rtStatus.RuntimeRunning && rtStatus.Restarts == prevRestarts {
+				s.setPersonalLoginDrivers(personalLoginDrivers)
+				s.drain.ResetForRun(runOpID)
+				s.setCapabilityBaseline(req.CapabilityBaseline)
+				s.Logger.Info("runtime warm-resumed", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
+				return Response{OK: true, Warm: true}
+			}
+		}
+		s.setWarmState("", 0)
 		if err := s.migrateSubscriptionState(ctx, personalLoginDrivers); err != nil {
 			return fail(err)
 		}
@@ -297,6 +329,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		s.appliedPlan = ""
 		if applyErr == nil {
 			s.appliedPlan = planDigest(req.Capabilities)
+			s.setWarmState(digest, s.Runtime.Status().Restarts)
 		}
 		if applyErr != nil {
 			report.Warnings = append(report.Warnings, applyErr.Error())
@@ -313,6 +346,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if s.acceptCapabilityRevision(req.Capabilities) {
 			return Response{OK: true, Stale: true}
 		}
+		s.setWarmState("", 0)
 		report, err := s.syncCapabilities(ctx, req.Capabilities)
 		// 相同计划也会清理同步间隙新增的个人条目，已加载的会话必须重新读取配置。
 		if len(report.Removed) > 0 {
@@ -333,6 +367,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
+		s.setWarmState("", 0)
 		// T3 监听 settings.json 变更并自动重建 Provider，无需重载信号或重启。
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
@@ -347,6 +382,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		allowed := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
+		s.setWarmState("", 0)
 		s.setPersonalLoginDrivers(allowed)
 		if err := s.migrateSubscriptionState(ctx, allowed); err != nil {
 			return fail(err)
@@ -416,6 +452,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		res := s.Agent.InstallACP(ctx, req.ACP, req.Env)
 		for _, r := range res {
+			if !r.OK || !r.Cached {
+				s.setWarmState("", 0)
+			}
 			if r.OK {
 				s.Logger.Info("acp agent installed", "agent", r.Key, "version", r.Version, "cached", r.Cached)
 			} else {
@@ -432,6 +471,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		res := s.Agent.InstallCLI(ctx, req.CLI, req.SyncCLI, req.Env)
 		for _, r := range res {
+			if !r.OK || !r.Cached {
+				s.setWarmState("", 0)
+			}
 			if r.OK {
 				s.Logger.Info("cli override installed", "cli", r.Key, "version", r.Version, "cached", r.Cached)
 			} else {
@@ -580,4 +622,68 @@ func prelaunchFiles(files []File) []File {
 		}
 	}
 	return nil
+}
+
+// 计算启动配置确定性摘要（仅驻留内存，绝不记录日志；排除每次操作变化的 RunOpID、CapabilityBaseline 随机盐与 Capability Revision）。
+func warmStartDigest(req Request, personalLoginDrivers []string) string {
+	h := sha256.New()
+	writeStr := func(v string) {
+		_, _ = io.WriteString(h, strconv.Itoa(len(v))+":")
+		_, _ = io.WriteString(h, v)
+		_, _ = io.WriteString(h, ";")
+	}
+	writeBool := func(v bool) {
+		if v {
+			_, _ = io.WriteString(h, "1;")
+		} else {
+			_, _ = io.WriteString(h, "0;")
+		}
+	}
+	envKeys := slices.Sorted(maps.Keys(req.Env))
+	writeStr("env:" + strconv.Itoa(len(envKeys)))
+	for _, k := range envKeys {
+		writeStr(k)
+		writeStr(req.Env[k])
+	}
+	writeStr("files:" + strconv.Itoa(len(req.Files)))
+	for _, f := range req.Files {
+		writeStr(path.Clean(f.Path))
+		writeStr(f.Content)
+		writeStr(strconv.FormatUint(uint64(f.Mode), 10))
+		writeBool(f.Delete)
+		writeBool(f.MergeJSON)
+		mlKeys := slices.Sorted(maps.Keys(f.ModelLists))
+		writeStr(strconv.Itoa(len(mlKeys)))
+		for _, mk := range mlKeys {
+			writeStr(mk)
+			vals := f.ModelLists[mk]
+			writeStr(strconv.Itoa(len(vals)))
+			for _, mv := range vals {
+				writeStr(mv)
+			}
+		}
+	}
+	secrets := slices.Clone(req.Secrets)
+	slices.SortFunc(secrets, func(a, b SecretFile) int {
+		if a.Name < b.Name {
+			return -1
+		}
+		if a.Name > b.Name {
+			return 1
+		}
+		return 0
+	})
+	writeStr("secrets:" + strconv.Itoa(len(secrets)))
+	for _, sec := range secrets {
+		writeStr(sec.Name)
+		writeStr(sec.Content)
+	}
+	writeStr("plan:" + planDigest(req.Capabilities))
+	writeStr("policy:" + string(req.ManagedPolicy))
+	writeStr("personal:" + strconv.Itoa(len(personalLoginDrivers)))
+	for _, drv := range personalLoginDrivers {
+		writeStr(drv)
+	}
+	sum := h.Sum(nil)
+	return hex.EncodeToString(sum)
 }
