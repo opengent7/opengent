@@ -368,6 +368,62 @@ func (q *Queries) ListTenantProviderPlugins(ctx context.Context, tenantID string
 	return items, nil
 }
 
+const listTenantProviderPluginsByIDs = `-- name: ListTenantProviderPluginsByIDs :many
+SELECT id, tenant_id, spec, package_name, resolved_version, package_digest,
+       provider_id, display_name, website, default_npm, default_api_url,
+       status, last_error, auth_methods, plugin_options_schema, plugin_options,
+       discovered_models, capabilities, installed_at, synced_at, updated_at
+FROM model_gateway_provider_plugins
+WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type ListTenantProviderPluginsByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) ListTenantProviderPluginsByIDs(ctx context.Context, arg ListTenantProviderPluginsByIDsParams) ([]ModelGatewayProviderPlugin, error) {
+	rows, err := q.db.Query(ctx, listTenantProviderPluginsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelGatewayProviderPlugin{}
+	for rows.Next() {
+		var i ModelGatewayProviderPlugin
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Spec,
+			&i.PackageName,
+			&i.ResolvedVersion,
+			&i.PackageDigest,
+			&i.ProviderID,
+			&i.DisplayName,
+			&i.Website,
+			&i.DefaultNpm,
+			&i.DefaultApiUrl,
+			&i.Status,
+			&i.LastError,
+			&i.AuthMethods,
+			&i.PluginOptionsSchema,
+			&i.PluginOptions,
+			&i.DiscoveredModels,
+			&i.Capabilities,
+			&i.InstalledAt,
+			&i.SyncedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateTenantProviderPluginConfig = `-- name: UpdateTenantProviderPluginConfig :one
 UPDATE model_gateway_provider_plugins
 SET status = $3,

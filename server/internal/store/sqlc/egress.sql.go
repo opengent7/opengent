@@ -984,10 +984,11 @@ func (q *Queries) LockEgressRequest(ctx context.Context, arg LockEgressRequestPa
 }
 
 const pruneEgressBlocks = `-- name: PruneEgressBlocks :execrows
-DELETE FROM egress_blocks WHERE created_at < $1
+DELETE FROM egress_blocks
+WHERE ctid IN (SELECT sub.ctid FROM egress_blocks sub WHERE sub.created_at < $1 LIMIT 5000)
 `
 
-// scope: platform 定期清理过期的出站拦截记录。
+// scope: platform 定期清理过期的出站拦截记录（分批删除）。
 func (q *Queries) PruneEgressBlocks(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneEgressBlocks, createdAt)
 	if err != nil {

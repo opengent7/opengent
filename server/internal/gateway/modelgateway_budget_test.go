@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,14 +22,21 @@ type fakeBudgetStore struct {
 	vkUsage     BudgetWindowUsage
 	projQueries atomic.Int32
 	vkQueries   atomic.Int32
+	gate        <-chan struct{}
 }
 
 func (s *fakeBudgetStore) GetProjectBudgetAndUsage(_ context.Context, _, _ string, _, _ time.Time) (BudgetLimit, BudgetWindowUsage, error) {
+	if s.gate != nil {
+		<-s.gate
+	}
 	s.projQueries.Add(1)
 	return s.projLimit, s.projUsage, nil
 }
 
 func (s *fakeBudgetStore) GetVirtualKeyUsageWindow(_ context.Context, _, _ string, _, _ time.Time) (BudgetWindowUsage, error) {
+	if s.gate != nil {
+		<-s.gate
+	}
 	s.vkQueries.Add(1)
 	return s.vkUsage, nil
 }
@@ -121,5 +129,53 @@ func TestBudgetGuardThresholdWarning(t *testing.T) {
 	})
 	if err != nil || !d.Allowed || !d.ThresholdWarning || d.ThresholdScope != "project" {
 		t.Fatalf("expected allowed with project threshold warning, got %+v err=%v", d, err)
+	}
+}
+
+func TestBudgetGuardSingleflightPreventsStampede(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)}
+	gate := make(chan struct{})
+	st := &fakeBudgetStore{
+		projLimit: BudgetLimit{BudgetUSDDaily: f64p(100.0)},
+		projUsage: BudgetWindowUsage{USDDaily: 1.0},
+		vkUsage:   BudgetWindowUsage{USDDaily: 0.5},
+		gate:      gate,
+	}
+	guard := NewBudgetGuard(st, clk)
+	mc := ModelCaller{
+		Upstream:       Upstream{TenantID: "tnt_1", ProjectID: "prj_1"},
+		VirtualKeyID:   "mvk_1",
+		BudgetUSDDaily: f64p(50.0),
+	}
+
+	const workers = 12
+	var wg sync.WaitGroup
+	errsCh := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d, err := guard.CheckAndAcquire(t.Context(), mc)
+			if err != nil {
+				errsCh <- err
+				return
+			}
+			if !d.Allowed {
+				errsCh <- context.Canceled
+				return
+			}
+			d.Release()
+		}()
+	}
+	time.Sleep(25 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+	close(errsCh)
+	for err := range errsCh {
+		t.Fatalf("concurrent CheckAndAcquire failed: %v", err)
+	}
+	if st.projQueries.Load() != 1 || st.vkQueries.Load() != 1 {
+		t.Fatalf("singleflight expected (1, 1) DB calls under %d concurrent misses, got (%d, %d)",
+			workers, st.projQueries.Load(), st.vkQueries.Load())
 	}
 }

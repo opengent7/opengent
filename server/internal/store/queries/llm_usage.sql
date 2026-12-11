@@ -222,13 +222,16 @@ SELECT p.id, p.name FROM model_providers p WHERE p.tenant_id = sqlc.arg('tenant_
 SELECT id, name, model_slug FROM model_route_groups WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: PruneModelUsageEvents :execrows
-DELETE FROM llm_usage_events WHERE tenant_id = $1 AND occurred_at < sqlc.arg('before');
+DELETE FROM llm_usage_events t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_usage_events sub WHERE sub.tenant_id = $1 AND sub.occurred_at < sqlc.arg('before') LIMIT 5000);
 
 -- name: PruneLLMAttemptUsageEvents :execrows
-DELETE FROM llm_attempt_usage_events WHERE tenant_id = $1 AND occurred_at < sqlc.arg('before');
+DELETE FROM llm_attempt_usage_events t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_attempt_usage_events sub WHERE sub.tenant_id = $1 AND sub.occurred_at < sqlc.arg('before') LIMIT 5000);
 
 -- name: PruneModelUsageHourly :execrows
-DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start < sqlc.arg('before');
+DELETE FROM llm_usage_hourly t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_usage_hourly sub WHERE sub.tenant_id = $1 AND sub.period_start < sqlc.arg('before') LIMIT 5000);
 
 -- name: StartLLMAttempt :exec
 INSERT INTO llm_attempts (
@@ -259,7 +262,8 @@ UPDATE llm_attempts SET status = 'unknown', updated_at = now()
 WHERE tenant_id = $1 AND status = 'dispatching' AND started_at < sqlc.arg('before');
 
 -- name: PruneLLMAttempts :execrows
-DELETE FROM llm_attempts WHERE tenant_id = $1 AND started_at < sqlc.arg('before');
+DELETE FROM llm_attempts t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_attempts sub WHERE sub.tenant_id = $1 AND sub.started_at < sqlc.arg('before') LIMIT 5000);
 
 -- name: ListModelUsageTenants :many
 SELECT id FROM tenants ORDER BY id;
@@ -331,5 +335,6 @@ FROM llm_request_payloads
 WHERE tenant_id = sqlc.arg('tenant_id') AND request_id = sqlc.arg('request_id') AND expires_at > now();
 
 -- name: PruneExpiredLLMRequestPayloads :execrows
-DELETE FROM llm_request_payloads
-WHERE tenant_id = sqlc.arg('tenant_id') AND expires_at <= sqlc.arg('now');
+DELETE FROM llm_request_payloads t
+WHERE t.tenant_id = sqlc.arg('tenant_id')
+  AND t.ctid IN (SELECT sub.ctid FROM llm_request_payloads sub WHERE sub.tenant_id = sqlc.arg('tenant_id') AND sub.expires_at <= sqlc.arg('now') LIMIT 5000);

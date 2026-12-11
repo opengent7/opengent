@@ -191,8 +191,10 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 		Runtime: runtime, Agent: agent, IDE: ide, Logs: logs, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger, //nolint:gosec // 已校验范围
 		ManagedPolicyPath: oginit.DefaultManagedPolicyPath, ManagedPolicyLinkPath: oginit.DefaultManagedPolicyLinkPath,
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
 	go func() {
-		if err := srv.Serve(lis); err != nil {
+		if err := srv.ServeContext(ctx, lis); err != nil {
 			logger.Error("init.sock stopped", "error", err)
 		}
 	}()
@@ -204,8 +206,6 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 		Env:  runtimeAgentEnv(), UID: uint32(cfg.RuntimeUID), GID: uint32(cfg.RuntimeGID), Dir: "/", //nolint:gosec // 已校验范围
 	}, 0)
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
 	go scrubSubscriptions(ctx, srv, agent, logger)
 	<-ctx.Done()
 	logger.Info("stopping")

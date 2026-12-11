@@ -210,7 +210,8 @@ func (q *Queries) ListLLMBackendCosts(ctx context.Context, arg ListLLMBackendCos
 }
 
 const pruneLLMBackendCosts = `-- name: PruneLLMBackendCosts :execrows
-DELETE FROM llm_backend_costs WHERE tenant_id = $1 AND started_at < $2
+DELETE FROM llm_backend_costs t
+WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_backend_costs sub WHERE sub.tenant_id = $1 AND sub.started_at < $2 LIMIT 5000)
 `
 
 type PruneLLMBackendCostsParams struct {

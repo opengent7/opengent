@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc/metadata"
 
@@ -83,37 +84,104 @@ func (r *Router) peer(ctx context.Context, nodeID string) (NodeControl, error) {
 	return p, nil
 }
 
+const defaultPeerClientIdleTTL = 10 * time.Minute
+
+type peerClientEntry struct {
+	client   *ControlClient
+	lastUsed time.Time
+}
+
 type PeerClients struct {
-	ServerName string
-	Cert       tls.Certificate
-	CA         *pki.CA
+	ServerName  string
+	Cert        tls.Certificate
+	DynamicCert *pki.DynamicCertificate
+	CA          *pki.CA
+	IdleTTL     time.Duration
 
 	mu      sync.Mutex
-	clients map[string]*ControlClient
+	clients map[string]*peerClientEntry
+}
+
+func (p *PeerClients) idleTTL() time.Duration {
+	if p.IdleTTL > 0 {
+		return p.IdleTTL
+	}
+	return defaultPeerClientIdleTTL
+}
+
+// evictStaleLocked detaches idle peer clients (e.g. terminated K8s Pods after rollouts);
+// callers must Close the returned clients outside p.mu.
+func (p *PeerClients) evictStaleLocked(now time.Time, keepAddr string) []*ControlClient {
+	ttl := p.idleTTL()
+	var stale []*ControlClient
+	for addr, e := range p.clients {
+		if addr == keepAddr {
+			continue
+		}
+		if now.Sub(e.lastUsed) >= ttl {
+			stale = append(stale, e.client)
+			delete(p.clients, addr)
+		}
+	}
+	return stale
 }
 
 func (p *PeerClients) Get(addr string) (NodeControl, error) {
+	now := time.Now()
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if c, ok := p.clients[addr]; ok {
-		return c, nil
+	var stale []*ControlClient
+	if e, ok := p.clients[addr]; ok {
+		e.lastUsed = now
+		stale = p.evictStaleLocked(now, addr)
+		p.mu.Unlock()
+		for _, sc := range stale {
+			_ = sc.Close()
+		}
+		return e.client, nil
 	}
-	c, err := NewControlClient(addr, p.ServerName, p.Cert, p.CA)
+	stale = p.evictStaleLocked(now, addr)
+	p.mu.Unlock()
+	for _, sc := range stale {
+		_ = sc.Close()
+	}
+
+	var (
+		c   *ControlClient
+		err error
+	)
+	if p.DynamicCert != nil {
+		c, err = NewDynamicControlClient(addr, p.ServerName, p.DynamicCert, p.CA)
+	} else {
+		c, err = NewControlClient(addr, p.ServerName, p.Cert, p.CA)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if p.clients == nil {
-		p.clients = map[string]*ControlClient{}
+	now = time.Now()
+	p.mu.Lock()
+	if existing, ok := p.clients[addr]; ok {
+		existing.lastUsed = now
+		p.mu.Unlock()
+		_ = c.Close()
+		return existing.client, nil
 	}
-	p.clients[addr] = c
+	if p.clients == nil {
+		p.clients = map[string]*peerClientEntry{}
+	}
+	p.clients[addr] = &peerClientEntry{client: c, lastUsed: now}
+	p.mu.Unlock()
 	return c, nil
 }
 
 func (p *PeerClients) Close() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for addr, c := range p.clients {
-		_ = c.Close()
+	clients := make([]*ControlClient, 0, len(p.clients))
+	for addr, e := range p.clients {
+		clients = append(clients, e.client)
 		delete(p.clients, addr)
+	}
+	p.mu.Unlock()
+	for _, c := range clients {
+		_ = c.Close()
 	}
 }

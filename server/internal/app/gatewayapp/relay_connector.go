@@ -1,4 +1,4 @@
-package app
+package gatewayapp
 
 import (
 	"context"
@@ -16,6 +16,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/opengent7/opengent/server/internal/app/apphttp"
+	"github.com/opengent7/opengent/server/internal/app/apppki"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -92,7 +94,7 @@ func startRelayConnector(ctx context.Context, cfg *config.Gateway, ca *pki.CA, d
 		}
 		mux := http.NewServeMux()
 		mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-		metricsSrv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		metricsSrv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 		go func() {
 			if err := metricsSrv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Warn("relay connector metrics listener stopped", "error", err)
@@ -112,7 +114,7 @@ func startRelayConnector(ctx context.Context, cfg *config.Gateway, ca *pki.CA, d
 		if metricsSrv != nil {
 			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if err := shutdownHTTP(sctx, metricsSrv); err != nil {
+			if err := apphttp.ShutdownHTTP(sctx, metricsSrv); err != nil {
 				log.Warn("relay metrics shutdown incomplete", "error", err)
 			}
 		}
@@ -177,7 +179,7 @@ func SignRelay(ctx context.Context, cfg *config.Server, name string, csrPEM []by
 	if ttl <= 0 {
 		ttl = relay.DefaultRelayCertTTL
 	}
-	ca, err := loadCAFiles(cfg.Tunnel, false, slog.New(slog.DiscardHandler))
+	ca, err := apppki.LoadCAFiles(cfg.Tunnel, false, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return RelaySigned{}, err
 	}

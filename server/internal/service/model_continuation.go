@@ -96,7 +96,7 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
 		return out, gateway.ErrContinuationRevoked
 	}
-	err := s.store.WithScope(ctx, store.Scope{TenantID: caller.TenantID}, func(q *sqlc.Queries) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: caller.TenantID, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		g, err := q.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: caller.TenantID, ID: b.RouteGroupID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return gateway.ErrContinuationRevoked
@@ -123,7 +123,7 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 		if err != nil {
 			return err
 		}
-		rt, err := s.buildModelRoute(ctx, q, caller, g.ID, g.ModelSlug, rev.ID, rev.StrategySnapshot, rev.MembersSnapshot)
+		rt, err := s.buildModelRoute(ctx, q, tx, caller, g.ID, g.ModelSlug, rev.ID, rev.StrategySnapshot, rev.MembersSnapshot)
 		if err != nil {
 			return err
 		}

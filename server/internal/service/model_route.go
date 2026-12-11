@@ -58,7 +58,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
 		return out, gateway.ErrModelRouteNotFound
 	}
-	err := s.store.WithScope(ctx, store.Scope{TenantID: caller.TenantID}, func(q *sqlc.Queries) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: caller.TenantID, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		g, err := q.GetPublishedModelRoute(ctx, sqlc.GetPublishedModelRouteParams{TenantID: caller.TenantID, ModelSlug: model})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return gateway.ErrModelRouteNotFound
@@ -69,7 +69,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		if !domain.ProjectAllowed(g.AllowedProjectIds, caller.ProjectID) {
 			return gateway.ErrModelRouteNotFound
 		}
-		out, err = s.buildModelRoute(ctx, q, caller, g.RouteGroupID, model, g.RevisionID, g.StrategySnapshot, g.MembersSnapshot)
+		out, err = s.buildModelRoute(ctx, q, tx, caller, g.RouteGroupID, model, g.RevisionID, g.StrategySnapshot, g.MembersSnapshot)
 		if err == nil {
 			out.PIIMaskingOverride = domain.NormalizeRoutePIIOverride(g.PiiMaskingOverride)
 		}
@@ -81,7 +81,7 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 	return out, err
 }
 
-func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, caller gateway.Upstream, groupID, modelSlug, revisionID string,
+func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, caller gateway.Upstream, groupID, modelSlug, revisionID string,
 	strategyRaw, membersRaw []byte,
 ) (gateway.ModelRoute, error) {
 	var strategy domain.RouteStrategySnapshot
@@ -115,28 +115,45 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		return out, nil
 	}
 	tid, pids := caller.TenantID, providerIDs
-	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tid, ProviderIds: pids})
-	if err != nil {
-		return out, err
-	}
-	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tid, ProviderIds: pids})
-	if err != nil {
-		return out, err
-	}
-	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tid, ProviderIds: pids})
-	if err != nil {
-		return out, err
-	}
-	plugins, err := gatewayPluginStates(ctx, q, tid, s.failedPlugins)
-	if err != nil {
-		return out, err
-	}
-	settings, err := modelGatewaySettings(ctx, q)
-	if err != nil {
-		return out, err
-	}
-	policy, err := loadSecurityPolicy(ctx, q, tid)
-	if err != nil {
+	var (
+		providers  []sqlc.ListModelRouteProvidersRow
+		entries    []sqlc.ListModelRouteCatalogEntriesRow
+		accounts   []sqlc.ListModelRouteAccountsRow
+		plugins    map[string]string
+		settings   domain.ModelGatewaySettings
+		policy     domain.SecurityPolicy
+		policyRows []sqlc.ModelGatewayPolicy
+	)
+	if err := store.Batch(ctx, tx, q,
+		func(bq *sqlc.Queries) (err error) {
+			providers, err = bq.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tid, ProviderIds: pids})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			entries, err = bq.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tid, ProviderIds: pids})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			accounts, err = bq.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tid, ProviderIds: pids})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			plugins, err = gatewayPluginStates(ctx, bq, tid, s.failedPlugins)
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			settings, err = modelGatewaySettings(ctx, bq)
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			policy, err = loadSecurityPolicy(ctx, bq, tid)
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			policyRows, err = bq.ListEnabledModelGatewayPolicies(ctx, tid)
+			return err
+		},
+	); err != nil {
 		return out, err
 	}
 	out.LoopGuard = policy.ModelGatewayLoopGuard
@@ -146,12 +163,35 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
 	out.ContentRouting = strategy.ContentRouting
 	out.D129 = domain.ComputeEffectiveModelGatewayD129(settings, policy.ModelGatewayD129Switches)
-	policyRows, err := q.ListEnabledModelGatewayPolicies(ctx, tid)
-	if err != nil {
-		return out, err
-	}
+	var err error
 	if out.Policies, err = decodeModelGatewayPolicies(policyRows); err != nil {
 		return out, err
+	}
+	// 批量加载本路由涉及的租户 Magpie 插件，消除供应商循环内的 N+1 查询。
+	var pluginIDs []string
+	if out.D129.ProviderPlugins {
+		for _, p := range providers {
+			if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
+				continue
+			}
+			if !domain.IsMagpiePluginProvider(p.UpstreamProvider) {
+				continue
+			}
+			cfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+			if cfg.PluginID != "" && !slices.Contains(pluginIDs, cfg.PluginID) {
+				pluginIDs = append(pluginIDs, cfg.PluginID)
+			}
+		}
+	}
+	tenantPlugins := map[string]sqlc.ModelGatewayProviderPlugin{}
+	if len(pluginIDs) > 0 {
+		rows, perr := q.ListTenantProviderPluginsByIDs(ctx, sqlc.ListTenantProviderPluginsByIDsParams{TenantID: tid, Ids: pluginIDs})
+		if perr != nil {
+			return out, perr
+		}
+		for _, pp := range rows {
+			tenantPlugins[pp.ID] = pp
+		}
 	}
 	usable := map[string]sqlc.ListModelRouteProvidersRow{}
 	skipped := map[string]gateway.SkippedMember{}
@@ -172,8 +212,8 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			cfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
 			effSpec := cfg.PluginSpec
 			if cfg.PluginID != "" {
-				pp, perr := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: cfg.PluginID})
-				if perr != nil || pp.Status == domain.ProviderPluginStatusDisabled {
+				pp, ok := tenantPlugins[cfg.PluginID]
+				if !ok || pp.Status == domain.ProviderPluginStatusDisabled {
 					skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: "provider_plugin_disabled"}
 					continue
 				}

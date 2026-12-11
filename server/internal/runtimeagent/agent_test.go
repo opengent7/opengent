@@ -488,6 +488,7 @@ func TestReadinessWaitsForT3ToServe(t *testing.T) {
 	}{
 		{"serving", http.StatusOK, true},
 		{"redirect", http.StatusFound, true},
+		{"trimmed static client (non-static route 404)", http.StatusNotFound, true},
 		{"listening before handlers attach", http.StatusServiceUnavailable, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

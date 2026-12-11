@@ -121,10 +121,13 @@ func (p *Postgres) listen(channel string) {
 	defer p.wg.Done()
 	backoff := time.Second
 	for p.ctx.Err() == nil {
-		err := p.listenOnce(channel)
+		established, err := p.listenOnce(channel)
 		p.listenerDown(channel)
 		if p.ctx.Err() != nil {
 			break
+		}
+		if established {
+			backoff = time.Second
 		}
 		p.logger.Warn("event listener disconnected", "channel", channel, "error", err, "retry_in", backoff)
 		select {
@@ -152,10 +155,10 @@ func (p *Postgres) listenerDown(channel string) {
 	}
 }
 
-func (p *Postgres) listenOnce(channel string) error {
+func (p *Postgres) listenOnce(channel string) (bool, error) {
 	pc, err := p.pool.Acquire(p.ctx)
 	if err != nil {
-		return fmt.Errorf("acquire listener connection: %w", err)
+		return false, fmt.Errorf("acquire listener connection: %w", err)
 	}
 	conn := pc.Hijack() // 只用于 LISTEN，结束时直接关闭不归还池
 	defer func() {
@@ -164,7 +167,7 @@ func (p *Postgres) listenOnce(channel string) error {
 		_ = conn.Close(closeCtx)
 	}()
 	if _, err := conn.Exec(p.ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
-		return fmt.Errorf("listen %s: %w", channel, err)
+		return false, fmt.Errorf("listen %s: %w", channel, err)
 	}
 	p.mu.Lock()
 	close(p.ready[channel])
@@ -172,7 +175,7 @@ func (p *Postgres) listenOnce(channel string) error {
 	for {
 		n, err := conn.WaitForNotification(p.ctx)
 		if err != nil {
-			return err
+			return true, err
 		}
 		p.dispatch(channel, []byte(n.Payload))
 	}

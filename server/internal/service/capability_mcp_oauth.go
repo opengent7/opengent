@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -128,7 +129,7 @@ func mcpOAuthTokenPurpose(tenantID, mcpID, userID, kind string) string {
 	return fmt.Sprintf("mcp_oauth_token:%s:%s:%s:%s", tenantID, mcpID, userID, kind)
 }
 
-func defaultMCPOAuthHTTPClient() *http.Client {
+var sharedMCPOAuthHTTPClient = sync.OnceValue(func() *http.Client {
 	return &http.Client{
 		Transport: egress.GuardPublicTransport(nil, nil),
 		Timeout:   mcpOAuthHTTPTimeout,
@@ -136,6 +137,10 @@ func defaultMCPOAuthHTTPClient() *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
+})
+
+func defaultMCPOAuthHTTPClient() *http.Client {
+	return sharedMCPOAuthHTTPClient()
 }
 
 func (s *CapabilityService) oauthClient() *http.Client {

@@ -148,13 +148,21 @@ GROUP BY 1, 2
 ORDER BY 1, 2;
 
 -- name: PruneUsageEvents :execrows
--- scope: platform 定期清理已汇总的用量事件。
+-- scope: platform 定期清理已汇总的用量事件（分批删除并前置 started_at < $1 以命中 usage_events_started 索引）。
 -- 保留仍在运行的区间（ended_at IS NULL），避免截断进行中的计时。
-DELETE FROM usage_events WHERE coalesce(ended_at, started_at) < $1 AND NOT (kind = 'running' AND ended_at IS NULL);
+DELETE FROM usage_events
+WHERE ctid IN (
+    SELECT sub.ctid FROM usage_events sub
+    WHERE sub.started_at < $1 AND coalesce(sub.ended_at, sub.started_at) < $1 AND NOT (sub.kind = 'running' AND sub.ended_at IS NULL)
+    LIMIT 5000
+);
 
 -- name: PruneUsageRecords :execrows
--- scope: platform 定期清理过期的用量记录。
-DELETE FROM usage_records WHERE period_start < $1;
+-- scope: platform 定期清理过期的用量记录（分批删除）。
+DELETE FROM usage_records
+WHERE ctid IN (
+    SELECT sub.ctid FROM usage_records sub WHERE sub.period_start < $1 LIMIT 5000
+);
 
 -- name: DailyWakeDuration :many
 SELECT (finished_at AT TIME ZONE sqlc.arg('tz')::text)::date AS day,

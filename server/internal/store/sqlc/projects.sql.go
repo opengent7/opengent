@@ -331,6 +331,40 @@ func (q *Queries) ListProjectMembers(ctx context.Context, arg ListProjectMembers
 	return items, nil
 }
 
+const listProjectNamesByIDs = `-- name: ListProjectNamesByIDs :many
+SELECT id, name FROM projects WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type ListProjectNamesByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type ListProjectNamesByIDsRow struct {
+	ID   string
+	Name string
+}
+
+func (q *Queries) ListProjectNamesByIDs(ctx context.Context, arg ListProjectNamesByIDsParams) ([]ListProjectNamesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectNamesByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectNamesByIDsRow{}
+	for rows.Next() {
+		var i ListProjectNamesByIDsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjects = `-- name: ListProjects :many
 SELECT id, tenant_id, name, slug, description, status, quota_overrides, allowed_instance_classes, created_by, created_at, updated_at, default_custom_image_id, member_image_choice, standard_image_choice, model_key_issuers, model_gateway_defaults FROM projects WHERE tenant_id = $1 ORDER BY created_at, id
 `

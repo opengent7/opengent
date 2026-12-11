@@ -1,0 +1,413 @@
+package operator
+
+import (
+	"context"
+	"errors"
+	"net"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/k8s"
+	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+const reconcileTimeout = 30 * time.Second
+
+// 兼顾持久 CR 终态与内存 pendingWithdrawals 收敛超时撤回，仅按实时 CR 确认后清理。
+// 须用 TryLock 取实例锁，防持 reconcileMu 写锁的对账与持实例锁等读锁的操作回报互锁。
+func (a *Agent) sweepPendingWithdrawals(ctx context.Context, list []v1alpha1.AgentInstance) {
+	seen := make(map[string]struct{}, len(list))
+	for i := range list {
+		ai := &list[i]
+		seen[ai.Spec.InstanceID] = struct{}{}
+		if !ai.DeletionTimestamp.IsZero() {
+			continue
+		}
+		crAttempt := unfinishedWithdrawAttempt(ai)
+		pendingAttempt := a.pendingWithdrawal(ai.Spec.InstanceID)
+		if crAttempt == "" && pendingAttempt == "" {
+			continue
+		}
+		a.tryWithdrawInstance(ctx, ai.Spec.InstanceID, ai, &list[i])
+	}
+	for _, instanceID := range a.pendingWithdrawalIDs() {
+		if _, ok := seen[instanceID]; ok {
+			continue
+		}
+		a.tryWithdrawInstance(ctx, instanceID, nil, nil)
+	}
+}
+
+func unfinishedWithdrawAttempt(ai *v1alpha1.AgentInstance) string {
+	if ai == nil {
+		return ""
+	}
+	if ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseFailed &&
+		strings.HasPrefix(ai.Status.Message, k8s.MessageUnschedulable) && ai.Status.ObservedAttemptID == ai.Spec.AttemptID {
+		return ai.Spec.AttemptID
+	}
+	if !ai.Spec.Running && strings.HasSuffix(ai.Spec.AttemptID, withdrawSuffix) {
+		if withdrawalSettledStopped(ai, ai.Spec.AttemptID) {
+			return ""
+		}
+		return strings.TrimSuffix(ai.Spec.AttemptID, withdrawSuffix)
+	}
+	return ""
+}
+
+func (a *Agent) tryWithdrawInstance(ctx context.Context, instanceID string, snapshotAI *v1alpha1.AgentInstance, slot *v1alpha1.AgentInstance) {
+	a.mu.Lock()
+	inFlight := len(a.ensuring[instanceID]) > 0
+	a.mu.Unlock()
+	if inFlight {
+		return
+	}
+	unlock, ok := a.tryLockInstance(instanceID)
+	if !ok {
+		return
+	}
+	defer unlock()
+
+	pendingEntry := a.pendingWithdrawalEntry(instanceID)
+	expectedAttempt := pendingEntry.attemptID
+	expectedFenceSeq := pendingEntry.fenceSeq
+	resourceVersion := ""
+	if expectedAttempt != "" {
+		if snapshotAI != nil && snapshotAI.Spec.Running && snapshotAI.Spec.AttemptID == expectedAttempt {
+			resourceVersion = snapshotAI.ResourceVersion
+			if expectedFenceSeq == 0 {
+				expectedFenceSeq = k8s.FenceSeqForAttempt(snapshotAI.Annotations, snapshotAI.Spec.AttemptID)
+			}
+		} else if snapshotAI != nil && expectedFenceSeq == 0 && snapshotAI.Spec.AttemptID == expectedAttempt+withdrawSuffix {
+			expectedFenceSeq = k8s.FenceSeqForAttempt(snapshotAI.Annotations, snapshotAI.Spec.AttemptID)
+		}
+	} else if crAttempt := unfinishedWithdrawAttempt(snapshotAI); crAttempt != "" {
+		expectedAttempt = crAttempt
+		expectedFenceSeq = k8s.FenceSeqForAttempt(snapshotAI.Annotations, snapshotAI.Spec.AttemptID)
+		if snapshotAI.Spec.Running && snapshotAI.Spec.AttemptID == expectedAttempt {
+			resourceVersion = snapshotAI.ResourceVersion
+		}
+	} else {
+		return
+	}
+
+	withdrawID := expectedAttempt + withdrawSuffix
+	sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	updated, _, err := a.inst.WithdrawAttempt(sctx, instanceID, expectedAttempt, resourceVersion, withdrawID)
+	cancel()
+	if errors.Is(err, k8s.ErrNotFound) {
+		a.clearPendingWithdrawal(instanceID, expectedAttempt)
+		return
+	}
+	if err != nil {
+		a.rememberPendingWithdrawal(instanceID, expectedAttempt, expectedFenceSeq)
+		a.logger.Warn("retry pending unschedulable withdrawal", "instance_id", instanceID, "attempt_id", expectedAttempt, "error", err)
+		return
+	}
+	fctx, fcancel := context.WithTimeout(ctx, 5*time.Second)
+	live, findErr := a.inst.FindDirect(fctx, instanceID)
+	fcancel()
+	if errors.Is(findErr, k8s.ErrNotFound) {
+		a.clearPendingWithdrawal(instanceID, expectedAttempt)
+		return
+	}
+	if findErr != nil || live == nil {
+		a.rememberPendingWithdrawal(instanceID, expectedAttempt, expectedFenceSeq)
+		if updated != nil && slot != nil {
+			*slot = *updated
+		}
+		return
+	}
+	if slot != nil {
+		*slot = *live
+	}
+	if withdrawalSettledStopped(live, withdrawID) ||
+		(live.Spec.AttemptID != expectedAttempt && live.Spec.AttemptID != withdrawID &&
+			!k8s.IsSupersededAttempt(live.Spec.AttemptID, k8s.FenceSeqForAttempt(live.Annotations, live.Spec.AttemptID), expectedAttempt, expectedFenceSeq)) {
+		a.clearPendingWithdrawal(instanceID, expectedAttempt)
+		return
+	}
+	a.rememberPendingWithdrawal(instanceID, expectedAttempt, expectedFenceSeq)
+}
+
+func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.AgentInstance) {
+	type promoItem struct {
+		instanceID  string
+		opID        string
+		fenceSeq    uint64
+		needDurable bool
+	}
+	seen := make(map[string]struct{}, len(list))
+	var (
+		readyPromos   []promoItem
+		missingProbes []promoItem
+	)
+	a.mu.Lock()
+	for i := range list {
+		ai := &list[i]
+		id := ai.Spec.InstanceID
+		seen[id] = struct{}{}
+		if !isStoppedAttemptCR(ai, ai.Spec.AttemptID) {
+			continue
+		}
+		opID := ai.Spec.AttemptID
+		pr := a.pendingResults[id]
+		lr := a.lastResults[id]
+		matchPend := pr != nil && pr.ambiguousStopErr && pr.res != nil && pr.res.GetOperationId() == opID
+		matchLast := lr != nil && lr.ambiguousStopErr && lr.res != nil && lr.res.GetOperationId() == opID
+		if !matchPend && !matchLast {
+			continue
+		}
+		var (
+			fence      uint64
+			reqDurable bool
+			crBacked   = ai.DeletionTimestamp.IsZero()
+		)
+		if matchPend {
+			fence = pr.fenceSeq
+			reqDurable = pr.requireDurableStopAck
+		}
+		if matchLast {
+			if fence == 0 {
+				fence = lr.fenceSeq
+			}
+			reqDurable = reqDurable || lr.requireDurableStopAck
+		}
+		if fence == 0 {
+			fence = k8s.FenceSeqForAttempt(ai.Annotations, opID)
+		}
+		if reqDurable && crBacked {
+			// 受保护 Stop 须直连核实 CR 仍处于匹配停机态，且无论是否删除中一律须落盘 ConfigMap。
+			missingProbes = append(missingProbes, promoItem{
+				instanceID:  id,
+				opID:        opID,
+				fenceSeq:    fence,
+				needDurable: true,
+			})
+			continue
+		}
+		readyPromos = append(readyPromos, promoItem{
+			instanceID:  id,
+			opID:        opID,
+			fenceSeq:    fence,
+			needDurable: reqDurable,
+		})
+	}
+	checkedMissing := make(map[string]struct{})
+	collectMissing := func(src map[string]*trackedOperatorResult) {
+		for id, tr := range src {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			if _, dup := checkedMissing[id]; dup {
+				continue
+			}
+			if tr == nil || !tr.ambiguousStopErr || tr.res == nil || tr.res.GetOperationId() == "" {
+				continue
+			}
+			checkedMissing[id] = struct{}{}
+			reqDurable := tr.requireDurableStopAck
+			if other := a.lastResults[id]; other != nil && other.ambiguousStopErr && other.res.GetOperationId() == tr.res.GetOperationId() {
+				reqDurable = reqDurable || other.requireDurableStopAck
+			}
+			missingProbes = append(missingProbes, promoItem{
+				instanceID:  id,
+				opID:        tr.res.GetOperationId(),
+				fenceSeq:    tr.fenceSeq,
+				needDurable: reqDurable,
+			})
+		}
+	}
+	collectMissing(a.pendingResults)
+	collectMissing(a.lastResults)
+	a.mu.Unlock()
+
+	sort.Slice(missingProbes, func(i, j int) bool { return missingProbes[i].instanceID < missingProbes[j].instanceID })
+	for _, p := range missingProbes {
+		if ctx.Err() != nil {
+			break
+		}
+		fctx, fcancel := context.WithTimeout(ctx, 5*time.Second)
+		ai, err := a.inst.FindDirect(fctx, p.instanceID)
+		fcancel()
+		switch {
+		case errors.Is(err, k8s.ErrNotFound):
+			a.clearPendingWithdrawal(p.instanceID, "")
+			readyPromos = append(readyPromos, promoItem{
+				instanceID:  p.instanceID,
+				opID:        p.opID,
+				fenceSeq:    p.fenceSeq,
+				needDurable: p.needDurable,
+			})
+		case err == nil && ai != nil && isStoppedAttemptCR(ai, p.opID):
+			a.clearPendingWithdrawal(p.instanceID, "")
+			readyPromos = append(readyPromos, promoItem{
+				instanceID:  p.instanceID,
+				opID:        p.opID,
+				fenceSeq:    p.fenceSeq,
+				needDurable: p.needDurable,
+			})
+		}
+	}
+
+	hasStore := a.hasResultStore()
+	for _, item := range readyPromos {
+		if ctx.Err() != nil {
+			return
+		}
+		okRes := &tunnelv1.OperationResult{OperationId: item.opID, Ok: true}
+		if item.needDurable && hasStore {
+			if _, _, err := a.recordResultForReplayOpts(a.leaderContext(), item.instanceID, item.fenceSeq, okRes, true, false, false, true); err != nil {
+				a.logger.Warn("persist promoted durable operator stop result failed; keeping pending until next reconcile",
+					"instance_id", item.instanceID, "operation_id", item.opID, "error", err)
+			}
+			continue
+		}
+		a.mu.Lock()
+		_, preserveStoreHasPending := a.storePendingIDs[item.instanceID]
+		if cur := a.pendingResults[item.instanceID]; cur != nil {
+			preserveStoreHasPending = preserveStoreHasPending || cur.storeHasPending || cur.persisted
+		}
+		if a.promoteResultOrderForLocked(item.instanceID, item.needDurable) {
+			promoted := &trackedOperatorResult{
+				res:                   okRes,
+				fenceSeq:              item.fenceSeq,
+				storeHasPending:       preserveStoreHasPending,
+				durableRequired:       item.needDurable,
+				requireDurableStopAck: item.needDurable,
+			}
+			a.pendingResults[item.instanceID] = promoted
+			a.lastResults[item.instanceID] = promoted
+		}
+		a.mu.Unlock()
+	}
+}
+
+func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
+	listCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
+	list, err := a.inst.List(listCtx)
+	if err != nil {
+		a.logger.WarnContext(ctx, "reconcile", "error", err)
+		replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
+		a.ReplayResults(replayCtx, false)
+		replayCancel()
+		return nil
+	}
+	a.sweepPendingWithdrawals(listCtx, list)
+	a.reconcileSettledStops(listCtx, list)
+	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
+	for i := range list {
+		if !list[i].DeletionTimestamp.IsZero() {
+			continue
+		}
+		r.Instances = append(r.Instances, statusOf(&list[i]))
+	}
+	replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
+	a.ReplayResults(replayCtx, false)
+	replayCancel()
+	return r
+}
+
+// K8s 靠 NetworkPolicy 隔离无宿主防火墙，防火墙状态固定报不需要。
+func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
+	hb := &tunnelv1.Heartbeat{HostFirewall: &tunnelv1.HostFirewallStatus{Healthy: true, TransitionSequence: 1}, ActiveBuilds: a.activeBuilds()}
+	ctx, cancel := context.WithTimeout(a.leaderContext(), 5*time.Second)
+	defer cancel()
+	list, err := a.inst.List(ctx)
+	if err != nil {
+		a.logger.Warn("collect usage", "error", err)
+		return hb
+	}
+	a.sweepPendingWithdrawals(ctx, list)
+	used := &tunnelv1.Resources{}
+	var running int32
+	for i := range list {
+		if list[i].Status.Phase == v1alpha1.PhaseRunning && list[i].Spec.Running && list[i].DeletionTimestamp.IsZero() &&
+			(list[i].Spec.AttemptID == "" || a.pendingWithdrawal(list[i].Spec.InstanceID) != list[i].Spec.AttemptID) {
+			used.CpuMillis += list[i].Spec.Resources.CPUMillis
+			used.MemoryBytes += list[i].Spec.Resources.MemoryBytes
+			running++
+		}
+	}
+	hb.Used, hb.RunningInstances = used, running
+	return hb
+}
+
+// 绑定 leaderCtx，失主或停机时立即中止，避免阻塞 20s 拖延 Lease 释放。
+func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
+	lctx := a.leaderContext()
+	if lctx.Err() != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(lctx, 20*time.Second)
+	defer cancel()
+	n := a.info(ctx)
+	if n != nil {
+		n.DurableStopAck = true
+	}
+	return n
+}
+
+func (a *Agent) Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
+	return a.inst.Dial(ctx, instanceID, port)
+}
+
+func statusOf(ai *v1alpha1.AgentInstance) *tunnelv1.InstanceStatus {
+	st := &tunnelv1.InstanceStatus{InstanceId: ai.Spec.InstanceID, State: StateStopped, Detail: ai.Status.Phase}
+	if !ai.Spec.Running && strings.HasSuffix(ai.Spec.AttemptID, withdrawSuffix) {
+		if origAttempt := strings.TrimSuffix(ai.Spec.AttemptID, withdrawSuffix); origAttempt != "" {
+			if withdrawalSettledStopped(ai, ai.Spec.AttemptID) {
+				st.Detail = v1alpha1.PhaseStopped + ": [withdrawn_attempt=" + origAttempt + "]"
+				return st
+			}
+			st.Detail = ai.Status.Phase + ": [withdrawing_attempt=" + origAttempt + "]"
+			if ai.Status.Message != "" {
+				st.Detail += " " + ai.Status.Message
+			}
+			return st
+		}
+	}
+	if !ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseStopped &&
+		ai.Spec.AttemptID != "" && ai.Status.ObservedAttemptID == ai.Spec.AttemptID {
+		// 对账附带 [stopped_attempt] 标签，防 OperationResult 丢包令控制面卡在 await_stop。
+		st.Detail = provider.FormatStopAttemptDetail(ai.Spec.AttemptID, ai.Status.Message)
+		return st
+	}
+	if ai.Status.Message != "" {
+		if ai.Status.Phase == v1alpha1.PhaseFailed && strings.HasPrefix(ai.Status.Message, k8s.MessageUnschedulable) && ai.Status.ObservedAttemptID != "" {
+			st.Detail += ": [attempt=" + ai.Status.ObservedAttemptID + "] " + ai.Status.Message
+		} else {
+			st.Detail += ": " + ai.Status.Message
+		}
+	}
+	if ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseRunning {
+		st.State = StateRunning
+	}
+	return st
+}
+
+func errorCode(err error) string {
+	switch {
+	case errors.Is(err, errUnschedulableWithdrawFailed):
+		return provider.CodeUnschedulableWithdrawFailed
+	case errors.Is(err, errUnschedulable):
+		return provider.CodeUnschedulable
+	case errors.Is(err, provider.ErrStaleStop):
+		return provider.CodeStaleStop
+	case errors.Is(err, provider.ErrStopNotDispatched):
+		return provider.CodeStopNotDispatched
+	case errors.Is(err, k8s.ErrAttemptSuperseded):
+		return "ATTEMPT_SUPERSEDED"
+	case errors.Is(err, k8s.ErrNotFound):
+		return "INSTANCE_NOT_FOUND"
+	case errors.Is(err, k8s.ErrRegistrySecretForbidden):
+		return provider.CodeRegistrySecretForbidden
+	case errors.Is(err, context.DeadlineExceeded):
+		return "TIMEOUT"
+	}
+	return "PROVIDER_ERROR"
+}

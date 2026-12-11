@@ -5,6 +5,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
@@ -12,6 +14,7 @@ import (
 const (
 	defaultBudgetCacheTTL = 15 * time.Second
 	maxBudgetCacheEntries = 20_000
+	budgetFetchTimeout    = 10 * time.Second
 )
 
 type BudgetLimit struct {
@@ -83,10 +86,12 @@ type BudgetGuard struct {
 	clock    clock.Clock
 	cacheTTL time.Duration
 
-	mu        sync.Mutex
-	inflight  map[string]int32
-	projCache map[string]*budgetCacheEntry
-	vkCache   map[string]*budgetCacheEntry
+	mu         sync.Mutex
+	inflight   map[string]int32
+	projCache  map[string]*budgetCacheEntry
+	vkCache    map[string]*budgetCacheEntry
+	projFlight singleflight.Group
+	vkFlight   singleflight.Group
 }
 
 func NewBudgetGuard(store BudgetStore, clk clock.Clock) *BudgetGuard {
@@ -280,6 +285,11 @@ func (g *BudgetGuard) RecordSpend(tenantID, projectID, virtualKeyID string, usd 
 	}
 }
 
+type projectBudgetResult struct {
+	limit BudgetLimit
+	usage BudgetWindowUsage
+}
+
 func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, projectID string, now, dayStart, monthStart time.Time, dayKey, monthKey string) (BudgetLimit, BudgetWindowUsage, error) {
 	key := tenantID + "|" + projectID
 	g.mu.Lock()
@@ -290,24 +300,48 @@ func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, pr
 	}
 	g.mu.Unlock()
 
-	lim, usage, err := g.store.GetProjectBudgetAndUsage(ctx, tenantID, projectID, dayStart, monthStart)
-	if err != nil {
-		return BudgetLimit{}, BudgetWindowUsage{}, err
-	}
+	flightKey := key + "|" + dayKey + "|" + monthKey
+	ch := g.projFlight.DoChan(flightKey, func() (any, error) {
+		// Re-check cache in case a sibling populated it just before we entered singleflight.
+		g.mu.Lock()
+		if e, ok := g.projCache[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && g.clock.Now().UTC().Sub(e.fetchedAt) < g.cacheTTL {
+			res := projectBudgetResult{limit: e.limit, usage: e.effectiveUsage()}
+			g.mu.Unlock()
+			return res, nil
+		}
+		g.mu.Unlock()
 
-	g.mu.Lock()
-	if len(g.projCache) >= maxBudgetCacheEntries {
-		g.projCache = map[string]*budgetCacheEntry{}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetFetchTimeout)
+		defer cancel()
+		lim, usage, err := g.store.GetProjectBudgetAndUsage(fetchCtx, tenantID, projectID, dayStart, monthStart)
+		if err != nil {
+			return nil, err
+		}
+		fetchedAt := g.clock.Now().UTC()
+		g.mu.Lock()
+		if len(g.projCache) >= maxBudgetCacheEntries {
+			g.projCache = map[string]*budgetCacheEntry{}
+		}
+		g.projCache[key] = &budgetCacheEntry{
+			fetchedAt: fetchedAt,
+			dayKey:    dayKey,
+			monthKey:  monthKey,
+			limit:     lim,
+			base:      usage,
+		}
+		g.mu.Unlock()
+		return projectBudgetResult{limit: lim, usage: usage}, nil
+	})
+	select {
+	case <-ctx.Done():
+		return BudgetLimit{}, BudgetWindowUsage{}, ctx.Err()
+	case r := <-ch:
+		if r.Err != nil {
+			return BudgetLimit{}, BudgetWindowUsage{}, r.Err
+		}
+		res := r.Val.(projectBudgetResult)
+		return res.limit, res.usage, nil
 	}
-	g.projCache[key] = &budgetCacheEntry{
-		fetchedAt: now,
-		dayKey:    dayKey,
-		monthKey:  monthKey,
-		limit:     lim,
-		base:      usage,
-	}
-	g.mu.Unlock()
-	return lim, usage, nil
 }
 
 func (g *BudgetGuard) getVirtualKeyUsage(ctx context.Context, tenantID, virtualKeyID string, now, dayStart, monthStart time.Time, dayKey, monthKey string) (BudgetWindowUsage, error) {
@@ -320,21 +354,43 @@ func (g *BudgetGuard) getVirtualKeyUsage(ctx context.Context, tenantID, virtualK
 	}
 	g.mu.Unlock()
 
-	usage, err := g.store.GetVirtualKeyUsageWindow(ctx, tenantID, virtualKeyID, dayStart, monthStart)
-	if err != nil {
-		return BudgetWindowUsage{}, err
-	}
+	flightKey := key + "|" + dayKey + "|" + monthKey
+	ch := g.vkFlight.DoChan(flightKey, func() (any, error) {
+		g.mu.Lock()
+		if e, ok := g.vkCache[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && g.clock.Now().UTC().Sub(e.fetchedAt) < g.cacheTTL {
+			usage := e.effectiveUsage()
+			g.mu.Unlock()
+			return usage, nil
+		}
+		g.mu.Unlock()
 
-	g.mu.Lock()
-	if len(g.vkCache) >= maxBudgetCacheEntries {
-		g.vkCache = map[string]*budgetCacheEntry{}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetFetchTimeout)
+		defer cancel()
+		usage, err := g.store.GetVirtualKeyUsageWindow(fetchCtx, tenantID, virtualKeyID, dayStart, monthStart)
+		if err != nil {
+			return nil, err
+		}
+		fetchedAt := g.clock.Now().UTC()
+		g.mu.Lock()
+		if len(g.vkCache) >= maxBudgetCacheEntries {
+			g.vkCache = map[string]*budgetCacheEntry{}
+		}
+		g.vkCache[key] = &budgetCacheEntry{
+			fetchedAt: fetchedAt,
+			dayKey:    dayKey,
+			monthKey:  monthKey,
+			base:      usage,
+		}
+		g.mu.Unlock()
+		return usage, nil
+	})
+	select {
+	case <-ctx.Done():
+		return BudgetWindowUsage{}, ctx.Err()
+	case r := <-ch:
+		if r.Err != nil {
+			return BudgetWindowUsage{}, r.Err
+		}
+		return r.Val.(BudgetWindowUsage), nil
 	}
-	g.vkCache[key] = &budgetCacheEntry{
-		fetchedAt: now,
-		dayKey:    dayKey,
-		monthKey:  monthKey,
-		base:      usage,
-	}
-	g.mu.Unlock()
-	return usage, nil
 }

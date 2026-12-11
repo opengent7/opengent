@@ -619,14 +619,11 @@ func loadEventFilter(ctx context.Context, q *sqlc.Queries, tenantID, userID, sco
 }
 
 func PruneEvents(ctx context.Context, s Store, now time.Time) (int64, error) {
-	var n int64
-	err := s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		n, err = q.PruneInstanceEvents(ctx, ts(now.Add(-EventRetention)))
-		return err
+	n, err := pruneBatched(ctx, s, store.Scope{Platform: true}, func(q *sqlc.Queries) (int64, error) {
+		return q.PruneInstanceEvents(ctx, ts(now.Add(-EventRetention)))
 	})
 	if err != nil {
-		return 0, fmt.Errorf("prune instance events: %w", err)
+		return n, fmt.Errorf("prune instance events: %w", err)
 	}
 	return n, nil
 }

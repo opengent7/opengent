@@ -143,6 +143,50 @@ func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (User, error
 	return i, err
 }
 
+const listUsersByIDs = `-- name: ListUsersByIDs :many
+SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at, kind FROM users WHERE id = ANY($1::text[])
+`
+
+func (q *Queries) ListUsersByIDs(ctx context.Context, ids []string) ([]User, error) {
+	rows, err := q.db.Query(ctx, listUsersByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.Name,
+			&i.PasswordHash,
+			&i.Status,
+			&i.IsSuperAdmin,
+			&i.MustChangePassword,
+			&i.Locale,
+			&i.Timezone,
+			&i.Preferences,
+			&i.LastTenantID,
+			&i.LastLoginAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FailedLoginCount,
+			&i.LockedUntil,
+			&i.PasswordChangedAt,
+			&i.PreferencesUpdatedAt,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordLoginFailure = `-- name: RecordLoginFailure :one
 UPDATE users
 SET failed_login_count = CASE WHEN failed_login_count + 1 >= $1::int THEN 0 ELSE failed_login_count + 1 END,

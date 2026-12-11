@@ -37,6 +37,10 @@ RETURNING *;
 -- name: GetInstance :one
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged';
 
+-- name: ListInstanceNamesByIDs :many
+SELECT id, name FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]) AND state <> 'purged';
+
 -- name: InstanceHasPlacementHistory :one
 -- 已完成调度并曾下发过计算资源的操作会离开 schedule / 未发送的 ensure 阶段；用于节点记录缺失时阻止本地卷被误迁移。
 SELECT EXISTS (
@@ -169,25 +173,21 @@ SELECT count(*) FROM agent_instances WHERE tenant_id = $1 AND project_id = $2 AN
 -- 调度候选：指定目标下的节点及其已取得容量的实例之和（只排除仍在启动前 schedule 阶段争取容量的创建/重试/启动/唤醒操作，
 -- 正在运行并提交了 restart / stop / snapshot 等操作的实例仍持有节点容量）。
 SELECT n.*,
-       coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
-                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
-                   AND NOT EXISTS (
-                       SELECT 1 FROM operations o
-                       WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
-                         AND o.status IN ('pending', 'running')
-                         AND o.type IN ('create', 'retry', 'start', 'wake')
-                         AND o.phase IN ('', 'schedule')
-                   )), 0)::bigint AS allocated_cpu_millis,
-       coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
-                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
-                   AND NOT EXISTS (
-                       SELECT 1 FROM operations o
-                       WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
-                         AND o.status IN ('pending', 'running')
-                         AND o.type IN ('create', 'retry', 'start', 'wake')
-                         AND o.phase IN ('', 'schedule')
-                   )), 0)::bigint AS allocated_memory_bytes
+       coalesce(alloc.cpu_millis, 0)::bigint AS allocated_cpu_millis,
+       coalesce(alloc.memory_bytes, 0)::bigint AS allocated_memory_bytes
 FROM target_nodes n
+LEFT JOIN LATERAL (
+    SELECT sum(i.cpu_millis) AS cpu_millis, sum(i.memory_bytes) AS memory_bytes
+    FROM agent_instances i
+    WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
+      AND NOT EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
+            AND o.status IN ('pending', 'running')
+            AND o.type IN ('create', 'retry', 'start', 'wake')
+            AND o.phase IN ('', 'schedule')
+      )
+) alloc ON true
 WHERE n.tenant_id = sqlc.arg('tenant_id') AND n.target_id = ANY(sqlc.arg('target_ids')::text[])
   AND n.firewall_healthy
   AND EXISTS (SELECT 1 FROM execution_targets bt WHERE bt.tenant_id = n.tenant_id AND bt.id = n.target_id AND bt.role = 'instances')
@@ -212,32 +212,23 @@ ORDER BY n.created_at, n.id;
 -- name: GetPlacedNodeCapacity :one
 -- 已放置实例启动或唤醒时读取原节点及其已取得容量的资源之和（原节点可能属于平台资源池，或目标可见范围/规格允许类型后来变更，D-115）。
 SELECT n.*,
-       CASE WHEN n.tenant_id = app_pool_tenant()
-            THEN coalesce((SELECT a.cpu_millis FROM app_pool_node_claimed(n.id, sqlc.arg('running_states')::text[]) a), 0)
-            ELSE coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
-                           WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
-                             AND NOT EXISTS (
-                                 SELECT 1 FROM operations o
-                                 WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.instance_id = i.id
-                                   AND o.status IN ('pending', 'running')
-                                   AND o.type IN ('create', 'retry', 'start', 'wake')
-                                   AND o.phase IN ('', 'schedule')
-                             )), 0)
-       END::bigint AS allocated_cpu_millis,
-       CASE WHEN n.tenant_id = app_pool_tenant()
-            THEN coalesce((SELECT a.memory_bytes FROM app_pool_node_claimed(n.id, sqlc.arg('running_states')::text[]) a), 0)
-            ELSE coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
-                           WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
-                             AND NOT EXISTS (
-                                 SELECT 1 FROM operations o
-                                 WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.instance_id = i.id
-                                   AND o.status IN ('pending', 'running')
-                                   AND o.type IN ('create', 'retry', 'start', 'wake')
-                                   AND o.phase IN ('', 'schedule')
-                             )), 0)
-       END::bigint AS allocated_memory_bytes
+       coalesce(CASE WHEN n.tenant_id = app_pool_tenant() THEN pool_alloc.cpu_millis ELSE tenant_alloc.cpu_millis END, 0)::bigint AS allocated_cpu_millis,
+       coalesce(CASE WHEN n.tenant_id = app_pool_tenant() THEN pool_alloc.memory_bytes ELSE tenant_alloc.memory_bytes END, 0)::bigint AS allocated_memory_bytes
 FROM agent_instances me
 JOIN target_nodes n ON (n.tenant_id = me.tenant_id OR n.tenant_id = app_pool_tenant()) AND n.id = me.node_id AND n.target_id = me.target_id
+LEFT JOIN LATERAL app_pool_node_claimed(n.id, sqlc.arg('running_states')::text[]) pool_alloc ON n.tenant_id = app_pool_tenant()
+LEFT JOIN LATERAL (
+    SELECT sum(i.cpu_millis) AS cpu_millis, sum(i.memory_bytes) AS memory_bytes
+    FROM agent_instances i
+    WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.node_id = n.id AND i.state = ANY(sqlc.arg('running_states')::text[])
+      AND NOT EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.instance_id = i.id
+            AND o.status IN ('pending', 'running')
+            AND o.type IN ('create', 'retry', 'start', 'wake')
+            AND o.phase IN ('', 'schedule')
+      )
+) tenant_alloc ON n.tenant_id <> app_pool_tenant()
 WHERE me.tenant_id = sqlc.arg('tenant_id') AND me.id = sqlc.arg('instance_id');
 
 -- name: RecordInstanceActualState :execrows

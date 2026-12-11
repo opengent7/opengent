@@ -200,8 +200,9 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 	if err != nil {
 		return nil, err
 	}
+	sc.ReadOnly = true
 	var out []*TargetView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var targets []sqlc.ExecutionTarget
 		switch {
 		case projectID != "":
@@ -234,19 +235,242 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 		if err != nil {
 			return err
 		}
-		out = make([]*TargetView, 0, len(targets))
-		for _, t := range targets {
-			v, err := s.view(ctx, q, t)
-			if err != nil {
-				return err
-			}
-			own(v)
-			out = append(out, v)
+		views, err := s.viewsBatch(ctx, q, tx, targets)
+		if err != nil {
+			return err
 		}
+		for _, v := range views {
+			own(v)
+		}
+		out = views
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list targets in %s: %w", sc.TenantID, err)
+	}
+	return out, nil
+}
+
+// viewsBatch 批量加载目标列表关联数据（节点、K8s 凭据、项目分配、沙箱配置与模板计数），将 List 从 O(N) 次串行 SQL 降为 O(1)。
+func (s *TargetService) viewsBatch(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, targets []sqlc.ExecutionTarget) ([]*TargetView, error) {
+	if len(targets) == 0 {
+		return []*TargetView{}, nil
+	}
+	tenantScope, hasScope := tenant.FromContext(ctx)
+	type tenantGroup struct {
+		allIDs     []string
+		apiIDs     []string
+		sandboxIDs []string
+		assignIDs  []string
+	}
+	groupOrder := make([]string, 0, 2)
+	groups := make(map[string]*tenantGroup, 2)
+	for _, t := range targets {
+		g, ok := groups[t.TenantID]
+		if !ok {
+			g = &tenantGroup{}
+			groups[t.TenantID] = g
+			groupOrder = append(groupOrder, t.TenantID)
+		}
+		g.allIDs = append(g.allIDs, t.ID)
+		hidePool := t.TenantID == ids.PoolTenant && (!hasScope || tenantScope.TenantID != ids.PoolTenant)
+		if hidePool {
+			continue
+		}
+		if t.AccessMode == AccessModeAPI {
+			g.apiIDs = append(g.apiIDs, t.ID)
+		}
+		if t.Type == "sandbox" {
+			g.sandboxIDs = append(g.sandboxIDs, t.ID)
+		}
+		if t.Visibility == "projects" {
+			g.assignIDs = append(g.assignIDs, t.ID)
+		}
+	}
+
+	type targetKey struct {
+		tenantID string
+		targetID string
+	}
+	nodesByTarget := make(map[targetKey][]sqlc.TargetNode, len(targets))
+	k8sByTarget := make(map[targetKey]sqlc.TargetK8sCredential)
+	assignByTarget := make(map[targetKey][]string)
+	sandboxCfgByTarget := make(map[targetKey]sqlc.TargetSandboxConfig)
+	templatesByTarget := make(map[targetKey][]sqlc.SandboxTemplate)
+	runningByTarget := make(map[targetKey]int64)
+	otherByTarget := make(map[targetKey]int64)
+	pendingByTarget := make(map[targetKey]int64)
+	type entryChoice struct {
+		editable   bool
+		selectable bool
+	}
+	entryByTenant := make(map[string]entryChoice, 2)
+	var (
+		hasSandbox bool
+		offering   domain.SandboxDriverSettings
+	)
+	for _, tid := range groupOrder {
+		if len(groups[tid].sandboxIDs) > 0 {
+			hasSandbox = true
+			break
+		}
+	}
+
+	steps := make([]func(*sqlc.Queries) error, 0, 12)
+	if hasSandbox {
+		steps = append(steps, func(bq *sqlc.Queries) (err error) {
+			offering, err = sandboxDriverSettings(ctx, bq)
+			return err
+		})
+	}
+	for _, tid := range groupOrder {
+		g := groups[tid]
+		steps = append(steps, func(bq *sqlc.Queries) error {
+			rows, err := bq.ListTargetNodesByTargets(ctx, sqlc.ListTargetNodesByTargetsParams{TenantID: tid, TargetIds: g.allIDs})
+			if err != nil {
+				return err
+			}
+			for _, n := range rows {
+				k := targetKey{tenantID: tid, targetID: n.TargetID}
+				nodesByTarget[k] = append(nodesByTarget[k], n)
+			}
+			return nil
+		})
+		if len(g.apiIDs) > 0 {
+			steps = append(steps, func(bq *sqlc.Queries) error {
+				rows, err := bq.ListTargetK8sCredentialsByTargets(ctx, sqlc.ListTargetK8sCredentialsByTargetsParams{TenantID: tid, TargetIds: g.apiIDs})
+				if err != nil {
+					return err
+				}
+				for _, c := range rows {
+					k8sByTarget[targetKey{tenantID: tid, targetID: c.TargetID}] = c
+				}
+				return nil
+			})
+		}
+		if len(g.assignIDs) > 0 {
+			steps = append(steps, func(bq *sqlc.Queries) error {
+				rows, err := bq.ListTargetAssignmentsByTargets(ctx, sqlc.ListTargetAssignmentsByTargetsParams{TenantID: tid, TargetIds: g.assignIDs})
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					k := targetKey{tenantID: tid, targetID: r.TargetID}
+					assignByTarget[k] = append(assignByTarget[k], r.ProjectID)
+				}
+				return nil
+			})
+		}
+		if len(g.sandboxIDs) > 0 {
+			steps = append(steps,
+				func(bq *sqlc.Queries) error {
+					rows, err := bq.ListTargetSandboxConfigsByTargets(ctx, sqlc.ListTargetSandboxConfigsByTargetsParams{TenantID: tid, TargetIds: g.sandboxIDs})
+					if err != nil {
+						return err
+					}
+					for _, c := range rows {
+						sandboxCfgByTarget[targetKey{tenantID: tid, targetID: c.TargetID}] = c
+					}
+					return nil
+				},
+				func(bq *sqlc.Queries) error {
+					rows, err := bq.CountTargetInstancesByTargets(ctx, sqlc.CountTargetInstancesByTargetsParams{
+						TenantID: tid, TargetIds: g.sandboxIDs, States: domain.RunningStates(),
+					})
+					if err != nil {
+						return err
+					}
+					for _, r := range rows {
+						runningByTarget[targetKey{tenantID: tid, targetID: r.TargetID}] = r.Total
+					}
+					return nil
+				},
+				func(bq *sqlc.Queries) error {
+					rows, err := bq.ListSandboxTemplatesByTargets(ctx, sqlc.ListSandboxTemplatesByTargetsParams{TenantID: tid, TargetIds: g.sandboxIDs})
+					if err != nil {
+						return err
+					}
+					for _, tpl := range rows {
+						k := targetKey{tenantID: tid, targetID: tpl.TargetID}
+						templatesByTarget[k] = append(templatesByTarget[k], tpl)
+					}
+					return nil
+				},
+				func(bq *sqlc.Queries) error {
+					rows, err := bq.CountTargetInstancesOnOtherEntryByTargets(ctx, sqlc.CountTargetInstancesOnOtherEntryByTargetsParams{
+						TenantID: tid, TargetIds: g.sandboxIDs,
+					})
+					if err != nil {
+						return err
+					}
+					for _, r := range rows {
+						otherByTarget[targetKey{tenantID: tid, targetID: r.TargetID}] = r.Total
+					}
+					return nil
+				},
+				func(bq *sqlc.Queries) error {
+					rows, err := bq.CountTargetPlatformEgressPendingByTargets(ctx, sqlc.CountTargetPlatformEgressPendingByTargetsParams{
+						TenantID: tid, TargetIds: g.sandboxIDs,
+					})
+					if err != nil {
+						return err
+					}
+					for _, r := range rows {
+						pendingByTarget[targetKey{tenantID: tid, targetID: r.TargetID}] = r.Total
+					}
+					return nil
+				},
+			)
+		}
+	}
+	if err := store.Batch(ctx, tx, q, steps...); err != nil {
+		return nil, err
+	}
+	for _, tid := range groupOrder {
+		if len(groups[tid].sandboxIDs) == 0 {
+			continue
+		}
+		editable, selectable, err := s.entryChoices(ctx, q, tid)
+		if err != nil {
+			return nil, err
+		}
+		entryByTenant[tid] = entryChoice{editable: editable, selectable: selectable}
+	}
+
+	out := make([]*TargetView, 0, len(targets))
+	for _, t := range targets {
+		v, err := newTargetView(t)
+		if err != nil {
+			return nil, err
+		}
+		v.Pool = t.TenantID == ids.PoolTenant
+		k := targetKey{tenantID: t.TenantID, targetID: t.ID}
+		s.fillNodes(v, nodesByTarget[k])
+		if v.Pool && (!hasScope || tenantScope.TenantID != ids.PoolTenant) {
+			v.Nodes = []NodeInfo{}
+			v.Labels = map[string]string{}
+			out = append(out, v)
+			continue
+		}
+		if t.AccessMode == AccessModeAPI {
+			c, ok := k8sByTarget[k]
+			v.Status = domain.APITargetStatus(v.Status, ok && c.Healthy)
+		}
+		if t.Type == "sandbox" {
+			if cfg, ok := sandboxCfgByTarget[k]; !ok {
+				v.Status = domain.TargetNotReady
+			} else {
+				ec := entryByTenant[t.TenantID]
+				s.applySandboxView(v, cfg, runningByTarget[k], templatesByTarget[k], otherByTarget[k], pendingByTarget[k], ec.editable, ec.selectable, offering)
+			}
+		}
+		if t.Visibility == "projects" {
+			v.ProjectIDs = assignByTarget[k]
+			if v.ProjectIDs == nil {
+				v.ProjectIDs = []string{}
+			}
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }

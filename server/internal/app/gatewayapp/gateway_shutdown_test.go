@@ -1,4 +1,4 @@
-package app
+package gatewayapp
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/app/apphttp"
 )
 
 type gatewayShutdownLogHandler struct {
@@ -141,7 +143,7 @@ func TestShutdownHTTPClosesActiveRequestsAfterTimeout(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := shutdownHTTP(ctx, srv.Config); !errors.Is(err, context.DeadlineExceeded) {
+	if err := apphttp.ShutdownHTTP(ctx, srv.Config); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("shutdown error = %v, want deadline exceeded", err)
 	}
 	select {

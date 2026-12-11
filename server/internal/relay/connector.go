@@ -295,6 +295,7 @@ func (c *Connector) session(ctx, streamCtx context.Context, p Peer, log *slog.Lo
 	defer c.removeSession(s)
 	log.InfoContext(ctx, "relay session connected", "relay_version", hello.GetVersion(),
 		"relay_certificate_expires_at", hello.GetCertificateExpiresAt().AsTime())
+	renewSem := make(chan struct{}, 1)
 	for {
 		m, err := ctrl.Recv()
 		if err != nil {
@@ -304,12 +305,25 @@ func (c *Connector) session(ctx, streamCtx context.Context, p Peer, log *slog.Lo
 		case *relayv1.RelayMessage_Open:
 			c.handleOpen(sctx, s, msg.Open, log)
 		case *relayv1.RelayMessage_RenewRequest:
-			go func() {
-				resp := c.renew(sctx, s, msg.RenewRequest.GetCsrDer(), log)
-				if err := s.send(&relayv1.ConnectorMessage{Payload: &relayv1.ConnectorMessage_RenewResponse{RenewResponse: resp}}); err != nil {
-					log.WarnContext(sctx, "send relay renewal response", "error", err)
+			csr := msg.RenewRequest.GetCsrDer()
+			select {
+			case renewSem <- struct{}{}:
+				go func() {
+					defer func() { <-renewSem }()
+					resp := c.renew(sctx, s, csr, log)
+					if err := s.send(&relayv1.ConnectorMessage{Payload: &relayv1.ConnectorMessage_RenewResponse{RenewResponse: resp}}); err != nil {
+						log.WarnContext(sctx, "send relay renewal response", "error", err)
+					}
+				}()
+			default:
+				c.metrics.renewals.WithLabelValues(s.peer.Name, renewalRefused).Inc()
+				log.WarnContext(sctx, "relay certificate renewal rejected: concurrent renewal already in progress")
+				if err := s.send(&relayv1.ConnectorMessage{Payload: &relayv1.ConnectorMessage_RenewResponse{
+					RenewResponse: &relayv1.RenewResponse{Error: "renewal already in progress"},
+				}}); err != nil {
+					log.WarnContext(sctx, "send relay renewal rejection", "error", err)
 				}
-			}()
+			}
 		default:
 			log.WarnContext(sctx, "unexpected relay message")
 		}
@@ -585,6 +599,13 @@ func (c *Connector) renew(ctx context.Context, s *connectorSession, csrDER []byt
 	if err != nil || fp != normalizeFingerprint(s.peer.SPKISHA256) {
 		return refuse("CSR public key does not match the pinned relay key")
 	}
+	// 先校验续期频控再查库授权，防止频繁请求绕过限流打压控制面数据库。
+	c.mu.Lock()
+	if last, ok := c.lastRenew[s.peer.Name]; ok && now.Sub(last) < minRenewInterval {
+		c.mu.Unlock()
+		return refuse("renewal requested too often")
+	}
+	c.mu.Unlock()
 	if c.cfg.AuthorizeRenewal != nil {
 		req := RenewalRequest{Name: s.peer.Name, SPKISHA256: fp}
 		if leaf != nil {

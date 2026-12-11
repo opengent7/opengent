@@ -64,9 +64,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT $2;
 
 -- name: PruneAlertDeliveries :execrows
--- scope: platform 定期清理超出保留期的告警投递历史记录。
+-- scope: platform 定期清理超出保留期的告警投递历史记录（分批删除）。
 DELETE FROM alert_deliveries
-WHERE created_at < $1;
+WHERE ctid IN (SELECT sub.ctid FROM alert_deliveries sub WHERE sub.created_at < $1 LIMIT 5000);
 
 -- name: CreateTenantOTLPExporter :one
 INSERT INTO tenant_otlp_exporters (

@@ -479,10 +479,10 @@ func (q *Queries) ListTenantOTLPExporters(ctx context.Context, tenantID string) 
 
 const pruneAlertDeliveries = `-- name: PruneAlertDeliveries :execrows
 DELETE FROM alert_deliveries
-WHERE created_at < $1
+WHERE ctid IN (SELECT sub.ctid FROM alert_deliveries sub WHERE sub.created_at < $1 LIMIT 5000)
 `
 
-// scope: platform 定期清理超出保留期的告警投递历史记录。
+// scope: platform 定期清理超出保留期的告警投递历史记录（分批删除）。
 func (q *Queries) PruneAlertDeliveries(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneAlertDeliveries, createdAt)
 	if err != nil {

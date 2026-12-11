@@ -33,6 +33,7 @@ type PreviewOptions struct {
 	Authorizer                   Authorizer
 	Streams                      StreamOpener
 	ClientCert                   tls.Certificate
+	GetClientCertificate         func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 	CookieKey                    []byte
 	PublicScheme                 string
 	Translator                   *i18n.Translator
@@ -88,7 +89,7 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 	p.proxy = &httputil.ReverseProxy{
 		Rewrite: p.rewrite,
 		Transport: &http.Transport{
-			DialTLSContext: p.dial, ForceAttemptHTTP2: false, MaxIdleConnsPerHost: 4,
+			DialTLSContext: p.dial, ForceAttemptHTTP2: false, MaxIdleConns: 128, MaxIdleConnsPerHost: 16,
 			IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 300 * time.Second,
 		},
 		FlushInterval: -1,
@@ -372,11 +373,18 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 	if err != nil {
 		return nil, fmt.Errorf("open preview forwarding stream: %w", err)
 	}
-	tc := tls.Client(raw, &tls.Config{
-		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{p.o.ClientCert},
-		ServerName: runtimeagent.PreviewServerName(route.port), NextProtos: []string{runtimeagent.PreviewALPN},
+	tlsCfg := &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		ServerName:         runtimeagent.PreviewServerName(route.port),
+		NextProtos:         []string{runtimeagent.PreviewALPN},
 		InsecureSkipVerify: true, //nolint:gosec // D-020：实例身份由隧道路径保证
-	})
+	}
+	if p.o.GetClientCertificate != nil {
+		tlsCfg.GetClientCertificate = p.o.GetClientCertificate
+	} else {
+		tlsCfg.Certificates = []tls.Certificate{p.o.ClientCert}
+	}
+	tc := tls.Client(raw, tlsCfg)
 	if err := tc.HandshakeContext(octx); err != nil {
 		_ = raw.Close()
 		return nil, fmt.Errorf("handshake preview forwarding stream: %w", err)

@@ -9,13 +9,12 @@
 FROM ghcr.io/tencentcloud/cubesandbox-base:2026.16@sha256:a1dd972a4eef85448f967daed3bda42c6be2b7f42bf64c1f4d38e63b3e935472 AS cube-envd
 
 FROM node:24-trixie-slim@sha256:7f486cabe892bff8fef04c0f7da8dba84a560be3e4e2740b7a86afc57ebec315
-# libatomic1 为原生 t3 二进制依赖；bubblewrap 为 Codex Linux 沙箱。基础镜像尚无 ca-certificates，apt 保持默认签名校验的 HTTP 源。
+# libatomic1 为原生 t3 二进制依赖；bubblewrap 为 Codex Linux 沙箱；同时装 T3 chrome-headless-shell 系统依赖（Debian 13 使用 t64 后缀）。
+# 基础镜像尚无 ca-certificates，apt 保持默认签名校验的 HTTP 源。
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates curl tini ripgrep fd-find jq procps python3 sqlite3 libatomic1 bubblewrap \
- && rm -rf /var/lib/apt/lists/*
-# T3 chrome-headless-shell 系统依赖（与 t3 browser setup 一致，Debian 13 使用 t64 后缀）。
-RUN apt-get update \
- && apt-get install -y --no-install-recommends libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
+ && apt-get install -y --no-install-recommends \
+    git ca-certificates curl tini ripgrep fd-find jq procps python3 sqlite3 libatomic1 bubblewrap \
+    libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
     libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1 \
     fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
@@ -38,20 +37,23 @@ RUN set -eu; case "$(uname -m)" in \
     echo "${sum}  /tmp/code-server.tar.gz" | sha256sum -c -; \
     mkdir -p /opt/code-server && tar -xzf /tmp/code-server.tar.gz -C /opt/code-server --strip-components=1 --no-same-owner; \
     rm -f /tmp/code-server.tar.gz; /opt/code-server/bin/code-server --version >/dev/null; rm -rf /root/.config /root/.local
-# T3 Runtime：优先安装 .build/t3-archive/ 平台构建归档；无归档时退回上游 npm（仅限本地开发）。
+# T3 Runtime：使用 BuildKit bind mount 挂载 .build/t3-archive/ 避免 337–412 MB 死层写入镜像；无归档时退回上游 npm（仅限本地开发）。
+# 同一 RUN 层内裁剪平台模式无用资产：/opt/t3/client（用户 Web 由 Gateway /opt/opengent/web 提供）、无头 Linux 不可用的 Vulkan 语音库
+# @transcribe-cpp（t3code 平台模式已门控 voiceTranscription=false）与 glibc 镜像中无用的 musl 二进制；保留 @cursor/sdk（D-129 一等 Driver）。
 # ARG 紧贴使用层声明，避免 T3_VERSION 变更击穿前面的 OS / code-server 缓存层。
 ARG T3_VERSION=0.1.15
-COPY .build/t3-archive/ /tmp/t3-archive/
-RUN set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
+RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
+    set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
     archive="$(find /tmp/t3-archive -maxdepth 1 -name "*-$key.tar.gz" | sort | tail -n 1)"; \
     if [ -n "$archive" ]; then \
       mkdir -p /opt/t3 && tar -xzf "$archive" -C /opt/t3 --strip-components=1 --no-same-owner \
+      && rm -rf /opt/t3/client /opt/t3/node_modules/@transcribe-cpp /opt/t3/node_modules/transcribe-cpp /opt/t3/node_modules/@yuuang/ffi-rs-linux-*-musl \
       && chmod -R a+rX /opt/t3 && chmod a+rx /opt/t3/t3 \
       && ln -sf /opt/t3/t3 /usr/local/bin/t3 && echo "archive $(basename "$archive")" > /opt/t3/SOURCE; \
     else \
       npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
       && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
-    fi; rm -rf /tmp/t3-archive; \
+    fi; \
     mkdir -p /tmp/t3-cache-seed && chown agent:agent /tmp/t3-cache-seed \
     && XDG_CACHE_HOME=/tmp/t3-cache-seed su -s /bin/sh agent -c 't3 --version && t3 serve --help >/dev/null' \
     && if [ -d /tmp/t3-cache-seed/t3code/compile-cache ]; then \
@@ -124,8 +126,8 @@ LABEL io.opengent.runtime.schema="1" \
       io.opengent.runtime.cli.opencode="${OPENCODE_VERSION}" \
       io.opengent.runtime.cli.pi="${PI_VERSION}" \
       io.opengent.runtime.cli.antigravity="${ANTIGRAVITY_VERSION}"
-COPY --chmod=0755 scripts/write-runtime-manifest.py /tmp/write-runtime-manifest.py
-RUN python3 /tmp/write-runtime-manifest.py \
+RUN --mount=type=bind,source=scripts/write-runtime-manifest.py,target=/tmp/write-runtime-manifest.py,ro \
+    python3 /tmp/write-runtime-manifest.py \
       "${RUNTIME_VERSION:-${T3_VERSION}}" \
       "${T3_VERSION}" \
       "${MIN_CLIENT_VERSION}" \
@@ -134,7 +136,6 @@ RUN python3 /tmp/write-runtime-manifest.py \
       --cli "codex=${CODEX_VERSION}" \
       --cli "opencode=${OPENCODE_VERSION}" \
       --cli "pi=${PI_VERSION}" \
-      --cli "antigravity=${ANTIGRAVITY_VERSION}" \
-    && rm -f /tmp/write-runtime-manifest.py
+      --cli "antigravity=${ANTIGRAVITY_VERSION}"
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3
 ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]

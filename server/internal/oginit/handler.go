@@ -124,19 +124,41 @@ func (s *Server) getCapabilityBaseline() json.RawMessage {
 }
 
 func (s *Server) Serve(lis net.Listener) error {
+	return s.ServeContext(context.Background(), lis)
+}
+
+func (s *Server) ServeContext(ctx context.Context, lis net.Listener) error {
+	var tempDelay time.Duration
 	for {
 		conn, err := lis.Accept()
 		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			return err
+			// 瞬时 Accept 错误（如 EMFILE/ENFILE/ECONNABORTED）退避重试，避免 PID 1 退出导致容器崩盘。
+			if tempDelay == 0 {
+				tempDelay = 5 * time.Millisecond
+			} else {
+				tempDelay = min(tempDelay*2, time.Second)
+			}
+			if s.Logger != nil {
+				s.Logger.Warn("init.sock accept error, retrying", "error", err, "delay", tempDelay)
+			}
+			timer := time.NewTimer(tempDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
+			continue
 		}
-		go s.handle(conn)
+		tempDelay = 0
+		go s.handle(ctx, conn)
 	}
 }
 
-func (s *Server) handle(conn net.Conn) {
+func (s *Server) handle(parentCtx context.Context, conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Minute))
 	// 授权依据是内核提供的对端 uid：套接字文件本身对所有人可连接（og-init 没有 CAP_CHOWN，无法改属组）。
@@ -164,14 +186,14 @@ func (s *Server) handle(conn net.Conn) {
 	case OpPackVolumes, OpUnpackVolumes:
 		// 解除 10m 连接期限，大快照流由调用方超时控制。
 		_ = conn.SetDeadline(time.Time{})
-		s.handleStream(conn, br, req.Op, req.Format)
+		s.handleStream(parentCtx, conn, br, req.Op, req.Format)
 		return
 	}
 	timeout := 8 * time.Minute
 	if req.Op == OpIssuePairing || req.Op == OpRevokeSessions || req.Op == OpIssueAdminSession || req.Op == OpIssueDrainSession {
 		timeout = 30 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()
 	_ = json.NewEncoder(conn).Encode(s.Handle(ctx, req))
 }
@@ -191,8 +213,7 @@ func readLongLine(br *bufio.Reader, first []byte) ([]byte, error) {
 }
 
 // 打包/解包前 T3 必须已停止（确保 WAL 已合并、无并发写入），明文仅经分帧流走 init.sock。
-func (s *Server) handleStream(conn net.Conn, br *bufio.Reader, op string, format int) {
-	ctx := context.Background()
+func (s *Server) handleStream(ctx context.Context, conn net.Conn, br *bufio.Reader, op string, format int) {
 	respond := func(err error) {
 		if err != nil {
 			s.Logger.Warn("init.sock stream failed", "op", op, "error", err)

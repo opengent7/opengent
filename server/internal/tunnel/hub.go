@@ -3,6 +3,7 @@ package tunnel
 import (
 	"context"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -103,7 +104,11 @@ type OwnerStore interface {
 
 func ownerKey(nodeID string) string { return "opengent:tunnel:owner:" + nodeID }
 
-const ownerOpTimeout = 3 * time.Second
+const (
+	ownerOpTimeout       = 3 * time.Second
+	hubMinRenewInterval  = time.Minute
+	hubMaxRenewTrackSize = 4096
+)
 
 type Hub struct {
 	tunnelv1.UnimplementedTunnelServiceServer
@@ -112,6 +117,9 @@ type Hub struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	pending  map[string]*pendingStream
+
+	renewMu   sync.Mutex
+	lastRenew map[string]time.Time
 }
 
 type queuedControl struct {
@@ -149,7 +157,12 @@ func NewHub(cfg HubConfig) *Hub {
 	if cfg.OwnerTTL <= 0 {
 		cfg.OwnerTTL = 45 * time.Second
 	}
-	return &Hub{cfg: cfg, sessions: map[string]*session{}, pending: map[string]*pendingStream{}}
+	return &Hub{
+		cfg:       cfg,
+		sessions:  map[string]*session{},
+		pending:   map[string]*pendingStream{},
+		lastRenew: map[string]time.Time{},
+	}
 }
 
 // 须在开始服务前调用。
@@ -307,6 +320,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	h.mu.Unlock()
 	log.InfoContext(ctx, "node connected", "hostname", hello.GetNode().GetHostname(), "agent_version", hello.GetNode().GetAgentVersion())
 	ownerDone := h.claim(ctx, nodeID, log)
+	var msgWg sync.WaitGroup
 	defer func() {
 		close(s.done)
 		// 写流循环退出后排空未触碰 Send 的同步请求并回报离线拒绝，防调用方永久阻塞。
@@ -329,6 +343,8 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		h.mu.Unlock()
 		cancel() // defer LIFO：须先取消归属续期并删记录，不能等外层 cancel
 		<-ownerDone
+		// 等待在途的 ev.message 处理完成后再回调 disconnected，防止离线状态被乱序覆盖。
+		msgWg.Wait()
 		if instance && h.cfg.Egress != nil && !h.Connected(nodeID) {
 			h.cfg.Egress.Forget(nodeID)
 		}
@@ -368,7 +384,14 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			if ni := msg.GetNodeInfo(); ni != nil {
 				s.durableStopAck.Store(ni.GetDurableStopAck())
 			}
-			if err := ev.message(msgCtx, nodeID, msg); errors.Is(err, ErrNodeRemoved) {
+			if ctx.Err() != nil {
+				recvErr <- ctx.Err()
+				return
+			}
+			msgWg.Add(1)
+			err = ev.message(msgCtx, nodeID, msg)
+			msgWg.Done()
+			if errors.Is(err, ErrNodeRemoved) {
 				recvErr <- status.Error(codes.PermissionDenied, "node has been removed")
 				return
 			} else if err != nil {
@@ -620,13 +643,44 @@ func metadataValue(ctx context.Context, key string) string {
 }
 
 func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertificateRequest) (*tunnelv1.RenewCertificateResponse, error) {
-	nodeID, serial, instance, err := peerIdentity(ctx)
+	nodeID, serial, instance, leaf, err := peerIdentityWithLeaf(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if h.cfg.CA == nil {
 		return nil, status.Error(codes.Unimplemented, "certificate renewal is not configured")
 	}
+	now := time.Now()
+	minInterval := hubMinRenewInterval
+	if leaf != nil {
+		lifetime := leaf.NotAfter.Sub(leaf.NotBefore)
+		if lifetime > 0 {
+			if leaf.NotAfter.Sub(now) > lifetime/2 {
+				return nil, status.Error(codes.FailedPrecondition, "certificate renewal is not due yet")
+			}
+			if scaled := lifetime / 4; scaled < minInterval {
+				minInterval = scaled
+			}
+		}
+	}
+	h.renewMu.Lock()
+	if h.lastRenew == nil {
+		h.lastRenew = map[string]time.Time{}
+	}
+	if last, ok := h.lastRenew[nodeID]; ok && minInterval > 0 && now.Sub(last) < minInterval {
+		h.renewMu.Unlock()
+		return nil, status.Error(codes.ResourceExhausted, "certificate renewal requested too frequently")
+	}
+	if len(h.lastRenew) >= hubMaxRenewTrackSize {
+		for k, ts := range h.lastRenew {
+			if now.Sub(ts) >= hubMinRenewInterval {
+				delete(h.lastRenew, k)
+			}
+		}
+	}
+	h.lastRenew[nodeID] = now
+	h.renewMu.Unlock()
+
 	sign := h.cfg.CA.SignNode
 	if instance {
 		if h.cfg.Instances == nil {
@@ -650,23 +704,28 @@ func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertifica
 }
 
 func peerIdentity(ctx context.Context) (id, serial string, instance bool, err error) {
+	id, serial, instance, _, err = peerIdentityWithLeaf(ctx)
+	return id, serial, instance, err
+}
+
+func peerIdentityWithLeaf(ctx context.Context) (id, serial string, instance bool, leaf *x509.Certificate, err error) {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
-		return "", "", false, status.Error(codes.Unauthenticated, "no peer")
+		return "", "", false, nil, status.Error(codes.Unauthenticated, "no peer")
 	}
 	info, ok := p.AuthInfo.(credentials.TLSInfo)
 	if !ok || len(info.State.VerifiedChains) == 0 || len(info.State.VerifiedChains[0]) == 0 {
-		return "", "", false, status.Error(codes.Unauthenticated, "client certificate required")
+		return "", "", false, nil, status.Error(codes.Unauthenticated, "client certificate required")
 	}
-	leaf := info.State.VerifiedChains[0][0]
+	leaf = info.State.VerifiedChains[0][0]
 	serial = leaf.SerialNumber.Text(16)
 	if id, err := pki.NodeIDFromCertificate(leaf); err == nil {
-		return id, serial, false, nil
+		return id, serial, false, leaf, nil
 	}
 	if id, err := pki.InstanceIDFromCertificate(leaf); err == nil {
-		return id, serial, true, nil
+		return id, serial, true, leaf, nil
 	}
-	return "", "", false, status.Error(codes.Unauthenticated, "not a node or instance certificate")
+	return "", "", false, nil, status.Error(codes.Unauthenticated, "not a node or instance certificate")
 }
 
 func recvHello(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tunnelv1.ControlMessage]) (*tunnelv1.Hello, error) {

@@ -53,6 +53,11 @@ const reconcileTimeout = 30 * time.Second
 // 控制面收到此错误须保持可重试，不得将实例永久标记为失败。
 var ErrHostFirewallUnhealthy = errors.New("host firewall is unhealthy")
 
+type instanceLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type Agent struct {
 	prov    Provider
 	version string
@@ -60,7 +65,7 @@ type Agent struct {
 
 	mu     sync.Mutex
 	sender Sender
-	locks  map[string]*sync.Mutex
+	locks  map[string]*instanceLock
 	wgMu   sync.Mutex
 	wg     sync.WaitGroup
 	// 保证旧快照不晚于更新的操作结果送达：快照持写锁，回报持读锁。
@@ -210,7 +215,7 @@ func (a *Agent) renderEgress(ctx context.Context, p *tunnelv1.EgressPolicy, forc
 }
 
 func New(prov Provider, version string, logger *slog.Logger) *Agent {
-	return &Agent{prov: prov, version: version, logger: logger, locks: map[string]*sync.Mutex{}, ops: newOpTracker()}
+	return &Agent{prov: prov, version: version, logger: logger, locks: map[string]*instanceLock{}, ops: newOpTracker()}
 }
 
 func (a *Agent) SetSender(s Sender) {
@@ -227,15 +232,29 @@ func (a *Agent) Wait() {
 
 func (a *Agent) ReconcileGuard() sync.Locker { return &a.reconcileMu }
 
-func (a *Agent) lock(instanceID string) *sync.Mutex {
+// lockInstance 按实例串行化操作并在无人持有时释放锁表项，避免已删实例长期泄漏内存。
+func (a *Agent) lockInstance(instanceID string) func() {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	if a.locks == nil {
+		a.locks = map[string]*instanceLock{}
+	}
 	l, ok := a.locks[instanceID]
 	if !ok {
-		l = &sync.Mutex{}
+		l = &instanceLock{}
 		a.locks[instanceID] = l
 	}
-	return l
+	l.refs++
+	a.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		a.mu.Lock()
+		l.refs--
+		if l.refs == 0 && a.locks[instanceID] == l {
+			delete(a.locks, instanceID)
+		}
+		a.mu.Unlock()
+	}
 }
 
 // 脱离会话取消异步执行：隧道中断不打断在途操作，结果留待重连对账。
@@ -310,9 +329,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
-		l := a.lock(instanceID)
-		l.Lock()
-		defer l.Unlock()
+		unlock := a.lockInstance(instanceID)
+		defer unlock()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), operationTimeout)
 		defer cancel()
 		if kind == "ensure" && a.ops != nil && opID != "" {

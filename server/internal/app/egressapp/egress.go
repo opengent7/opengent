@@ -1,4 +1,4 @@
-package app
+package egressapp
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -111,7 +112,14 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 	}
 	dns := &egress.DNSServer{Tables: tables, ProxyIP: cfg.ProxyIP, TTL: 30, Report: report, Now: now, Logger: logger}
 	if cfg.AutoProxyIP {
-		dns.ProxyIPFor = func(client netip.Addr) netip.Addr { return egress.LocalAddrFor(client, interfacePrefixes()) }
+		cache := newInterfacePrefixCache(3 * time.Second)
+		dns.ProxyIPFor = func(client netip.Addr) netip.Addr {
+			if addr := egress.LocalAddrFor(client, cache.get(false)); addr.IsValid() {
+				return addr
+			}
+			// 新租户网桥刚挂载未命中缓存时强制刷新一次，避免漏匹配。
+			return egress.LocalAddrFor(client, cache.get(true))
+		}
 	}
 
 	addr := func(port uint16) string { return net.JoinHostPort(cfg.ListenIP.String(), strconv.Itoa(int(port))) }
@@ -168,7 +176,39 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 	return g.Wait()
 }
 
-// 每次动态读取本机网段，因运行中会接入新租户网络。
+// 按短 TTL 缓存本机网卡网段，避免每次 DNS 查询触发 netlink 系统调用；未命中时允许强制刷新以感知新接入的租户网桥。
+type interfacePrefixCache struct {
+	ttl      time.Duration
+	mu       sync.RWMutex
+	prefixes []netip.Prefix
+	expires  time.Time
+}
+
+func newInterfacePrefixCache(ttl time.Duration) *interfacePrefixCache {
+	return &interfacePrefixCache{ttl: ttl}
+}
+
+func (c *interfacePrefixCache) get(force bool) []netip.Prefix {
+	now := time.Now()
+	if !force {
+		c.mu.RLock()
+		if now.Before(c.expires) {
+			out := c.prefixes
+			c.mu.RUnlock()
+			return out
+		}
+		c.mu.RUnlock()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !force && now.Before(c.expires) {
+		return c.prefixes
+	}
+	c.prefixes = interfacePrefixes()
+	c.expires = time.Now().Add(c.ttl)
+	return c.prefixes
+}
+
 func interfacePrefixes() []netip.Prefix {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {

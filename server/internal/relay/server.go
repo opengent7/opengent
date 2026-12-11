@@ -425,8 +425,15 @@ func (s *Server) open(ctx context.Context, svc relayv1.Service, client string) (
 	case <-ctx.Done():
 	}
 	if !s.forget(id) {
-		// OpenData 已领取，必须收完结果避免遗弃已建流。
-		return s.claimed(<-p.ready, p, &ok)
+		// OpenData 已领取，必须收完结果避免遗弃已建流；若此时已进入停机则关闭连接并不记 forwarded。
+		r := <-p.ready
+		if ctx.Err() != nil {
+			if r.conn != nil {
+				_ = r.conn.Close()
+			}
+			return openResult{}, resultNoConnector
+		}
+		return s.claimed(r, p, &ok)
 	}
 	select {
 	case <-p.sess.done:
@@ -490,6 +497,10 @@ func (s *Server) forward(ctx context.Context, label, client string, c net.Conn, 
 	}
 	m.touch()
 	closeBoth := func() { _ = c.Close(); _ = data.Close() }
+	if ctx.Err() != nil {
+		closeBoth()
+		return
+	}
 	stop := context.AfterFunc(ctx, closeBoth)
 	defer stop()
 	if idle := s.cfg.Limits.IdleTimeout; idle > 0 {
@@ -498,6 +509,10 @@ func (s *Server) forward(ctx context.Context, label, client string, c net.Conn, 
 		go m.watchIdle(idle, finished, closeBoth)
 	}
 	start := time.Now()
+	if ctx.Err() != nil {
+		closeBoth()
+		return
+	}
 	if _, err := data.Write(raw); err != nil {
 		closeBoth()
 		return

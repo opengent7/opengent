@@ -780,6 +780,21 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	if err != nil {
 		return err
 	}
+	s.applySandboxView(v, cfg, running, templates, other, pending, editable, selectable, offering)
+	return nil
+}
+
+func (s *TargetService) applySandboxView(
+	v *TargetView,
+	cfg sqlc.TargetSandboxConfig,
+	running int64,
+	templates []sqlc.SandboxTemplate,
+	other int64,
+	pending int64,
+	editable bool,
+	selectable bool,
+	offering domain.SandboxDriverSettings,
+) {
 	d, st := s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")
 	sv := &SandboxTargetView{
 		PlatformEntryEditable: editable, RelaySelectable: selectable,
@@ -800,7 +815,6 @@ func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *Tar
 	}
 	v.Sandbox = sv
 	v.Status = domain.SandboxTargetStatus(len(cfg.CredentialEnc) > 0 || cfg.KeyLast4 != "", cfg.Healthy)
-	return nil
 }
 
 func sandboxTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string, lock bool) (sqlc.TargetSandboxConfig, error) {

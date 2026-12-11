@@ -45,6 +45,18 @@ type ConnectionTestClient struct {
 const connectionTestClientTimeout = DefaultConnectionTestTimeout + 5*time.Second
 
 func NewConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *pki.CA) *ConnectionTestClient {
+	return newConnectionTestClient(addr, serverName, ca, &tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: ca.Pool(),
+	})
+}
+
+func NewDynamicConnectionTestClient(addr, serverName string, cert *pki.DynamicCertificate, ca *pki.CA) *ConnectionTestClient {
+	return newConnectionTestClient(addr, serverName, ca, &tls.Config{
+		MinVersion: tls.VersionTLS13, GetClientCertificate: cert.GetClientCertificate, RootCAs: ca.Pool(),
+	})
+}
+
+func newConnectionTestClient(addr, serverName string, _ *pki.CA, tlsCfg *tls.Config) *ConnectionTestClient {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		host = addr
@@ -54,11 +66,16 @@ func NewConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *
 	if tlsServerName == "" && host != "" && net.ParseIP(host) == nil {
 		tlsServerName = host
 	}
+	tlsCfg.ServerName = tlsServerName
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
-	tr.TLSClientConfig = &tls.Config{
-		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: ca.Pool(), ServerName: tlsServerName,
+	if tr.MaxIdleConns < 256 {
+		tr.MaxIdleConns = 256
 	}
+	if tr.MaxIdleConnsPerHost < 64 {
+		tr.MaxIdleConnsPerHost = 64
+	}
+	tr.TLSClientConfig = tlsCfg
 	noKeepTr := tr.Clone()
 	noKeepTr.DisableKeepAlives = true
 	return &ConnectionTestClient{
@@ -188,6 +205,26 @@ func (c *ConnectionTestClient) InspectProviderPlugin(ctx context.Context, req Pr
 		return ProviderPluginInspectResponse{}, err
 	}
 	return out, nil
+}
+
+// EvictProviderPlugin fans out plugin process termination and floating slot cleanup to all
+// resolved Gateway replicas (best-effort; falls back to the primary base URL if DNS returns none).
+func (c *ConnectionTestClient) EvictProviderPlugin(ctx context.Context, req ProviderPluginEvictRequest) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	peers := c.resolvePeerAddrs(ctx)
+	if len(peers) == 0 {
+		var out map[string]any
+		return c.postJSON(ctx, ProviderPluginEvictPath, req, 16<<10, 10*time.Second, &out)
+	}
+	var lastErr error
+	for _, peerAddr := range peers {
+		var out map[string]any
+		if _, err := c.postJSONTarget(ctx, c.http, "https://"+peerAddr, c.addr, ProviderPluginEvictPath, req, 16<<10, &out); err != nil {
+			lastErr = err
+		}
+	}
+	return lastErr
 }
 
 func (c *ConnectionTestClient) StartProviderPluginOAuth(ctx context.Context, req ProviderPluginOAuthStartRequest) (magpieplugin.OAuthStartResult, error) {

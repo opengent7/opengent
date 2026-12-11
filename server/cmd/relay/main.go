@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/relayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/version"
@@ -35,7 +35,7 @@ func main() {
 		logger.Info("starting", "component", "relay", "version", version.Version, "commit", version.Commit)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := app.RunRelay(ctx, cfg, logger); err != nil {
+		if err := relayapp.RunRelay(ctx, cfg, logger); err != nil {
 			logger.Error("relay exited", "error", err)
 			os.Exit(1)
 		}

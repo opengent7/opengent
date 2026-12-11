@@ -1,4 +1,4 @@
-package app
+package relayapp
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 
+	"github.com/opengent7/opengent/server/internal/app/apphttp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/relay"
@@ -62,7 +63,7 @@ func RunRelay(ctx context.Context, cfg *config.Relay, logger *slog.Logger) error
 
 	gs := grpc.NewServer(srv.GRPCServerOptions()...)
 	srv.Register(gs)
-	metricsSrv := &http.Server{Handler: srv.HTTPHandler(), ReadHeaderTimeout: 10 * time.Second}
+	metricsSrv := &http.Server{Handler: srv.HTTPHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 
 	logger.InfoContext(ctx, "relay started", "relay_name", certs.Name(), "server_name", cfg.ServerName,
 		"certificate_expires_at", certs.Leaf().NotAfter, "enroll", cfg.Listen.Enroll, "hub", cfg.Listen.Hub,
@@ -93,7 +94,7 @@ func RunRelay(ctx context.Context, cfg *config.Relay, logger *slog.Logger) error
 		<-gctx.Done()
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(gctx), relayShutdownGrace)
 		defer cancel()
-		if err := shutdownHTTP(sctx, metricsSrv); err != nil {
+		if err := apphttp.ShutdownHTTP(sctx, metricsSrv); err != nil {
 			logger.Warn("relay metrics shutdown incomplete", "error", err)
 		}
 		stopped := make(chan struct{})

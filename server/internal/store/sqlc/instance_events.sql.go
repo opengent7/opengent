@@ -259,10 +259,11 @@ func (q *Queries) MaxTenantEventSeq(ctx context.Context, tenantID string) (int64
 }
 
 const pruneInstanceEvents = `-- name: PruneInstanceEvents :execrows
-DELETE FROM instance_events WHERE created_at < $1
+DELETE FROM instance_events
+WHERE ctid IN (SELECT sub.ctid FROM instance_events sub WHERE sub.created_at < $1 LIMIT 5000)
 `
 
-// scope: platform 定期清理过期的实例事件。
+// scope: platform 定期清理过期的实例事件（分批删除）。
 func (q *Queries) PruneInstanceEvents(ctx context.Context, createdAt pgtype.Timestamptz) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneInstanceEvents, createdAt)
 	if err != nil {

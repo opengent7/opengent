@@ -70,7 +70,10 @@ func measureContextSegments(proto wire.Protocol, body []byte) (systemBytes, tool
 		}
 		src, fields = obj.Src, obj.Fields
 	}
+	return measureContextSegmentsFromFields(proto, src, fields)
+}
 
+func measureContextSegmentsFromFields(proto wire.Protocol, src []byte, fields []wire.TopLevelField) (systemBytes, toolsBytes, messagesBytes *int64) {
 	var sysN, toolsN, msgN int64
 	for i := range fields {
 		f := &fields[i]

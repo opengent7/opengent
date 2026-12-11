@@ -1,4 +1,4 @@
-package app
+package gatewayapp
 
 import (
 	"crypto/x509"

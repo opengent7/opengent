@@ -17,6 +17,7 @@ const (
 	ProviderPluginOAuthStartPath  = "/internal/model-gateway/provider-plugins/oauth/start"
 	ProviderPluginOAuthFinishPath = "/internal/model-gateway/provider-plugins/oauth/finish"
 	ProviderPluginAPIKeyPath      = "/internal/model-gateway/provider-plugins/api-key"
+	ProviderPluginEvictPath       = "/internal/model-gateway/provider-plugins/evict"
 )
 
 const (
@@ -76,6 +77,11 @@ type ProviderPluginAPIKeyRequest struct {
 	Inputs         map[string]string `json:"inputs,omitempty"`
 	Key            string            `json:"key,omitempty"`
 	Options        map[string]bool   `json:"options,omitempty"`
+}
+
+type ProviderPluginEvictRequest struct {
+	TenantID string `json:"tenant_id"`
+	Spec     string `json:"spec"`
 }
 
 func scrubPluginErr(msg string) string {
@@ -258,5 +264,18 @@ func (p *CredentialProxy) serveProviderPluginAPIKey(w http.ResponseWriter, r *ht
 			res.Error = scrubPluginErr(res.Error)
 		}
 		return res, http.StatusOK
+	})
+}
+
+func (p *CredentialProxy) serveProviderPluginEvict(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
+	p.serveProviderPluginOp(w, r, leaf, func(_ context.Context, mgr *magpieplugin.Manager) (any, int) {
+		var req ProviderPluginEvictRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil || req.Spec == "" || req.TenantID == "" {
+			return map[string]any{"ok": false, "error": "tenant_id and spec are required"}, http.StatusBadRequest
+		}
+		if err := mgr.EvictTenantPlugin(req.TenantID, req.Spec); err != nil {
+			return map[string]any{"ok": false, "error": scrubPluginErr(err.Error())}, http.StatusOK
+		}
+		return map[string]any{"ok": true}, http.StatusOK
 	})
 }

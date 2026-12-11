@@ -105,6 +105,15 @@ func ServerTLSConfig(serverCert tls.Certificate, ca *pki.CA) *tls.Config {
 	}
 }
 
+func DynamicServerTLSConfig(serverCert *pki.DynamicCertificate, ca *pki.CA) *tls.Config {
+	return &tls.Config{
+		MinVersion:     tls.VersionTLS13,
+		GetCertificate: serverCert.GetCertificate,
+		ClientAuth:     tls.RequireAndVerifyClientCert,
+		ClientCAs:      ca.Pool(),
+	}
+}
+
 func CertificateFingerprint(cert *x509.Certificate) string {
 	sum := sha256.Sum256(cert.Raw)
 	return hex.EncodeToString(sum[:])

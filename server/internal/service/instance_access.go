@@ -88,10 +88,45 @@ func (s *InstanceAccessService) ReauthorizeSession(ctx context.Context, userID, 
 }
 
 func (s *InstanceAccessService) authorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (InstanceRoute, error) {
-	if err := s.checkSession(ctx, userID, sessionID); err != nil {
+	var (
+		user     sqlc.User
+		userErr  error
+		routeRow sqlc.GetInstanceRouteRow
+		routeErr error
+	)
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		return store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				user, userErr = bq.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
+					FamilyID: sessionID, UserID: userID, Now: ts(s.clock.Now()),
+				})
+				if errors.Is(userErr, pgx.ErrNoRows) {
+					return nil
+				}
+				return userErr
+			},
+			func(bq *sqlc.Queries) error {
+				routeRow, routeErr = bq.GetInstanceRoute(ctx, instanceID)
+				if errors.Is(routeErr, pgx.ErrNoRows) {
+					return nil
+				}
+				return routeErr
+			},
+		)
+	})
+	if err != nil {
+		if userErr != nil && !errors.Is(userErr, pgx.ErrNoRows) {
+			return InstanceRoute{}, fmt.Errorf("load session %s: %w", sessionID, userErr)
+		}
+		return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
+	}
+	if err := validateSessionUser(user, userErr, sessionID); err != nil {
 		return InstanceRoute{}, err
 	}
-	r, err := s.route(ctx, userID, instanceID, wake)
+	if routeErr != nil {
+		return InstanceRoute{}, notFoundOrWrap(routeErr, "instance", fmt.Sprintf("route instance %s", instanceID))
+	}
+	r, err := s.finishRoute(ctx, routeRow, userID, wake)
 	r.SessionID = sessionID
 	return r, err
 }
@@ -101,9 +136,13 @@ func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, ins
 	if !strings.HasPrefix(ticket, GatewayTicketPrefix) || len(ticket) > 128 {
 		return InstanceRoute{}, invalid
 	}
-	var t sqlc.ConsumeGatewayTicketRow
+	var (
+		target sqlc.GetInstanceRouteRow
+		t      sqlc.ConsumeGatewayTicketRow
+	)
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		target, err := q.GetInstanceRoute(ctx, instanceID)
+		var err error
+		target, err = q.GetInstanceRoute(ctx, instanceID)
 		if err != nil {
 			return err
 		}
@@ -121,13 +160,22 @@ func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, ins
 	if t.InstanceID != instanceID {
 		return InstanceRoute{}, invalid
 	}
-	return s.AuthorizeSession(ctx, t.UserID, t.SessionID, instanceID, wake)
+	if err := s.checkSession(ctx, t.UserID, t.SessionID); err != nil {
+		return InstanceRoute{}, err
+	}
+	r, err := s.finishRoute(ctx, target, t.UserID, wake)
+	r.SessionID = t.SessionID
+	return r, err
 }
 
 func (s *InstanceAccessService) checkSession(ctx context.Context, userID, sessionID string) error {
 	user, err := s.store.Queries().GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
 		FamilyID: sessionID, UserID: userID, Now: ts(s.clock.Now()),
 	})
+	return validateSessionUser(user, err, sessionID)
+}
+
+func validateSessionUser(user sqlc.User, err error, sessionID string) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errInvalidSession
 	}
@@ -146,7 +194,7 @@ func (s *InstanceAccessService) checkSession(ctx context.Context, userID, sessio
 // 非所有者且无授权时返回 NOT_FOUND，防泄露实例存在性。
 func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID string, wake bool) (InstanceRoute, error) {
 	var r sqlc.GetInstanceRouteRow
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
 		r, err = q.GetInstanceRoute(ctx, instanceID)
 		return err
@@ -154,6 +202,11 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 	if err != nil {
 		return InstanceRoute{}, notFoundOrWrap(err, "instance", fmt.Sprintf("route instance %s", instanceID))
 	}
+	return s.finishRoute(ctx, r, userID, wake)
+}
+
+func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInstanceRouteRow, userID string, wake bool) (InstanceRoute, error) {
+	instanceID := r.ID
 	breakGlass := false
 	if r.OwnerID != userID {
 		ok, err := s.activeBreakGlass(ctx, r.TenantID, r.ID, r.OwnerID, userID)

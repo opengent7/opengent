@@ -1,4 +1,4 @@
-package app
+package gatewayapp
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -16,6 +17,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 
+	"github.com/opengent7/opengent/server/internal/app/apphttp"
+	"github.com/opengent7/opengent/server/internal/app/apppki"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/cache"
@@ -49,7 +52,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		return err
 	}
 	defer db.Close()
-	ca, err := loadCAFiles(cfg.Tunnel, false, logger)
+	ca, err := apppki.LoadCAFiles(cfg.Tunnel, false, logger)
 	if err != nil {
 		return err
 	}
@@ -104,11 +107,22 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	var credErr <-chan error
 	var modelProxy *gateway.CredentialProxy
 	if cfg.Tunnel.CredentialListenAddr != "" {
-		proxy, err := NewCredentialProxy(cfg, db, ca, clk, logger.With("component", "credential-proxy"))
+		masterKey, err := secret.ParseMasterKey(cfg.Secrets.MasterKey)
 		if err != nil {
 			return err
 		}
-		stopTelemetry := attachGatewayTelemetryAndAlerts(cfg, db, queue, proxy, logger)
+		box, err := secret.New(masterKey)
+		if err != nil {
+			return err
+		}
+		if !box.Configured() {
+			return errors.New("the credential proxy requires secrets.master_key")
+		}
+		proxy, err := newCredentialProxyWithDeps(cfg, db, ca, box, instances, clk, logger.With("component", "credential-proxy"))
+		if err != nil {
+			return err
+		}
+		stopTelemetry := attachGatewayTelemetryAndAlerts(cfg, db, box, queue, proxy, logger)
 		defer stopTelemetry()
 		if proxy.ModelGateway != nil && proxy.ModelGateway.MagpiePlugins != nil {
 			defer func() { _ = proxy.ModelGateway.MagpiePlugins.Close() }()
@@ -138,7 +152,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	var httpErr <-chan error
 	if cfg.HTTP.Addr != "" {
-		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: nodes, CA: ca, ModelProxy: modelProxy}, logger)
+		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: nodes, CA: ca, ModelProxy: modelProxy, Queue: queue, Translator: tr}, logger)
 		if err != nil {
 			return err
 		}
@@ -168,11 +182,11 @@ func gatewayRouter(hub *tunnel.Hub, ca *pki.CA, serverName, self string, logger 
 	if self == "" || ca == nil {
 		return hub, func() {}, nil
 	}
-	cert, err := ca.IssuePlatformClient("gateway", 90*24*time.Hour)
+	dynCert, err := pki.NewDynamicPlatformClientCert(ca, "gateway", 90*24*time.Hour)
 	if err != nil {
 		return nil, nil, err
 	}
-	peers := &tunnel.PeerClients{ServerName: serverName, Cert: cert, CA: ca}
+	peers := &tunnel.PeerClients{ServerName: serverName, DynamicCert: dynCert, CA: ca}
 	return &tunnel.Router{Hub: hub, Peers: peers.Get, Self: self, Logger: logger}, peers.Close, nil
 }
 
@@ -180,7 +194,7 @@ func ServeHub(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog
 	if ca == nil {
 		return nil, nil, errors.New("tunnel hub requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
-	cert, err := ca.IssueServer([]string{serverName}, 90*24*time.Hour)
+	dynCert, err := pki.NewDynamicServerCert(ca, []string{serverName}, 90*24*time.Hour)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -188,9 +202,9 @@ func ServeHub(hub *tunnel.Hub, ca *pki.CA, serverName, addr string, logger *slog
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
 	}
-	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, ca))...)
+	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.DynamicServerTLSConfig(dynCert, ca))...)
 	hub.Register(gs)
-	stop, errc := serveGRPC(gs, lis, "tunnel hub", logger)
+	stop, errc := ServeGRPC(gs, lis, "tunnel hub", logger)
 	for _, l := range extra {
 		go func() { _ = gs.Serve(l) }()
 	}
@@ -201,7 +215,7 @@ func ServeNodeControl(nodes tunnel.NodeControl, ca *pki.CA, serverName, addr str
 	if ca == nil {
 		return nil, nil, errors.New("node control requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
-	cert, err := ca.IssueServer([]string{serverName}, 90*24*time.Hour)
+	dynCert, err := pki.NewDynamicServerCert(ca, []string{serverName}, 90*24*time.Hour)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -209,9 +223,9 @@ func ServeNodeControl(nodes tunnel.NodeControl, ca *pki.CA, serverName, addr str
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
 	}
-	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.ServerTLSConfig(cert, ca))...)
+	gs := grpc.NewServer(tunnel.ServerOptions(tunnel.DynamicServerTLSConfig(dynCert, ca))...)
 	(&tunnel.ControlServer{Nodes: nodes, Logger: logger}).Register(gs)
-	stop, errc := serveGRPC(gs, lis, "node control", logger)
+	stop, errc := ServeGRPC(gs, lis, "node control", logger)
 	return stop, errc, nil
 }
 
@@ -221,6 +235,8 @@ type GatewayDeps struct {
 	CA                           *pki.CA
 	WebSocketReauthorizeInterval time.Duration
 	ModelProxy                   *gateway.CredentialProxy
+	Queue                        *lifecycle.Queue
+	Translator                   *i18n.Translator
 }
 
 func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (http.Handler, error) {
@@ -284,24 +300,34 @@ func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (
 	if err != nil {
 		return nil, nil, err
 	}
-	cert, err := deps.CA.IssuePlatformClient("gateway", 90*24*time.Hour)
+	dynCert, err := pki.NewDynamicPlatformClientCert(deps.CA, "gateway", 90*24*time.Hour)
 	if err != nil {
 		return nil, nil, err
 	}
-	tr, err := i18n.New()
+	initialCert, err := dynCert.Certificate()
 	if err != nil {
 		return nil, nil, err
 	}
-	queue, err := lifecycle.NewInsertOnlyQueue(deps.DB.Pool(), logger.With("component", "river"))
-	if err != nil {
-		return nil, nil, err
+	tr := deps.Translator
+	if tr == nil {
+		tr, err = i18n.New()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	queue := deps.Queue
+	if queue == nil {
+		queue, err = lifecycle.NewInsertOnlyQueue(deps.DB.Pool(), logger.With("component", "river"))
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	waker := service.NewInstanceService(deps.DB, audit.NewRecorder(clk), clk, queue, service.ConnectOptions{})
 	access := service.NewInstanceAccessService(deps.DB, verifier, clk, waker)
 	instances := gateway.NewInstanceProxy(gateway.InstanceOptions{
 		Logger: logger, EnvDomain: cfg.HTTP.EnvDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
 		MCP:        mcpAuthorizer{access: access, policy: service.NewMCPEndpointService(deps.DB, nil, nil)},
-		ClientCert: cert, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
+		ClientCert: *initialCert, GetClientCertificate: dynCert.GetClientCertificate, AllowedOrigins: cfg.HTTP.AllowedOrigins, PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
 		CookieKey: gateway.DeriveCookieKey(seed), Activity: access,
 		WebSocketReauthorizeInterval: deps.WebSocketReauthorizeInterval,
 	})
@@ -309,7 +335,7 @@ func instanceProxy(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (
 	if cfg.HTTP.PreviewDomain != "" {
 		previews = gateway.NewPreviewProxy(gateway.PreviewOptions{
 			Logger: logger, PreviewDomain: cfg.HTTP.PreviewDomain, Authorizer: accessAuthorizer{access}, Streams: deps.Hub,
-			ClientCert: cert, CookieKey: gateway.DerivePreviewCookieKey(seed), PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
+			ClientCert: *initialCert, GetClientCertificate: dynCert.GetClientCertificate, CookieKey: gateway.DerivePreviewCookieKey(seed), PublicScheme: cfg.HTTP.PublicScheme, Translator: tr,
 			WebSocketReauthorizeInterval: deps.WebSocketReauthorizeInterval,
 		})
 	}
@@ -376,7 +402,7 @@ func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		if err := shutdownHTTP(ctx, srv); err != nil {
+		if err := apphttp.ShutdownHTTP(ctx, srv); err != nil {
 			logger.Warn("gateway http shutdown incomplete", "error", err)
 		}
 	}, errc, nil
@@ -432,6 +458,14 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 	if !box.Configured() {
 		return nil, errors.New("the credential proxy requires secrets.master_key")
 	}
+	renewer := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger)
+	return newCredentialProxyWithDeps(cfg, db, ca, box, renewer, clk, logger)
+}
+
+func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA, box *secret.Box, renewer *service.InstanceTunnelService, clk clock.Clock, logger *slog.Logger) (*gateway.CredentialProxy, error) {
+	if ca == nil {
+		return nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
+	}
 	creds := service.NewCredentialService(db, box)
 	creds.SetAuditRecorder(audit.NewRecorder(clk))
 	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
@@ -439,12 +473,31 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 	if err != nil {
 		return nil, fmt.Errorf("derive mcp sse endpoint key: %w", err)
 	}
+	allowedPrivateCIDRs, allowedPrivateHosts, err := egress.ParsePrivateAllowlist(cfg.ModelGateway.AllowedPrivateUpstreams)
+	if err != nil {
+		return nil, fmt.Errorf("parse model gateway private allowlist: %w", err)
+	}
+	for _, bundled := range cfg.ModelGateway.BundledSub2APIURLs {
+		c, h, berr := egress.ParsePrivateAllowlist([]string{bundled})
+		if berr != nil {
+			continue // 测试/本地开发允许 BundledSub2APIURLs 使用回环地址，不影响私网白名单解析
+		}
+		allowedPrivateCIDRs = append(allowedPrivateCIDRs, c...)
+		allowedPrivateHosts = append(allowedPrivateHosts, h...)
+	}
+	blockPrivateUpstreams := cfg.ModelGateway.BlockPrivateUpstreams
+	upstreamGuardOpts := egress.GuardOptions{
+		BlockDNSLoopback:    true,
+		BlockPrivate:        blockPrivateUpstreams,
+		AllowedPrivateCIDRs: allowedPrivateCIDRs,
+		AllowedPrivateHosts: allowedPrivateHosts,
+	}
 	proxy := &gateway.CredentialProxy{
 		Resolver: creds,
-		Renewer:  service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger),
+		Renewer:  renewer,
 		CA:       ca, CertTTL: cfg.Tunnel.NodeCertTTL,
 		Limiter:        ratelimit.NewMemory(credentialRateLimit, time.Minute, clk),
-		Transport:      egress.GuardDNSNoLoopbackTransport(nil, nil),
+		Transport:      egress.GuardTransportWithOptions(nil, nil, upstreamGuardOpts),
 		Logger:         logger,
 		Usage:          llmUsage,
 		Clock:          clk,
@@ -467,7 +520,7 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		plugins, err := catalog.New(catalog.Options{
 			Clock: clk, Logger: logger, DigestMismatch: mg.PluginDigestMismatch,
 			ManagementLockoutCooldown: mg.ManagementLockoutCooldownDuration(),
-			Client:                    egress.NewDNSNoLoopbackGuardedClient(nil),
+			Client:                    egress.NewGuardedClientWithOptions(nil, nil, upstreamGuardOpts),
 			MagpieHost:                magpieMgr,
 		})
 		if err != nil {
@@ -480,7 +533,7 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			return nil, fmt.Errorf("model gateway plugin catalog: %w", err)
 		}
 		failed := catalog.IntegrityFailures(entries)
-		logPluginIntegrityFailures(logger, entries)
+		LogPluginIntegrityFailures(logger, entries)
 		creds.SetPluginIntegrityFailures(failed)
 		metrics := gateway.NewModelGatewayMetrics(clk)
 		metrics.PluginDigestMismatch(failed)
@@ -488,6 +541,21 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		if err != nil {
 			_ = magpieMgr.Close()
 			return nil, fmt.Errorf("derive llm session hmac key: %w", err)
+		}
+		transientProbeOpts := egress.GuardOptions{
+			BlockLoopback:       true,
+			BlockDNSLoopback:    true,
+			BlockPrivate:        blockPrivateUpstreams,
+			Direct:              true,
+			AllowedPrivateCIDRs: allowedPrivateCIDRs,
+			AllowedPrivateHosts: allowedPrivateHosts,
+		}
+		savedProbeOpts := egress.GuardOptions{
+			BlockDNSLoopback:    true,
+			BlockPrivate:        blockPrivateUpstreams,
+			Direct:              true,
+			AllowedPrivateCIDRs: allowedPrivateCIDRs,
+			AllowedPrivateHosts: allowedPrivateHosts,
 		}
 		proxy.ModelGateway = &gateway.ModelGateway{
 			Limits:            wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
@@ -508,7 +576,9 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 			KeyRotations:  creds,
 			Metrics:       metrics,
 			Continuations: creds, ContinuationTTL: mg.ContinuationTTL,
-			RevisionFencer: creds,
+			RevisionFencer:         creds,
+			ProbeClient:            egress.NewGuardedClientWithOptions(nil, nil, transientProbeOpts),
+			SavedNativeProbeClient: egress.NewGuardedClientWithOptions(nil, nil, savedProbeOpts),
 		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}
@@ -518,20 +588,13 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 func attachGatewayTelemetryAndAlerts(
 	cfg *config.Gateway,
 	db *store.Store,
+	box *secret.Box,
 	queue *lifecycle.Queue,
 	proxy *gateway.CredentialProxy,
 	logger *slog.Logger,
 ) func() {
 	llmUsage, ok := proxy.Usage.(*service.LLMUsageService)
-	if !ok || llmUsage == nil {
-		return func() {}
-	}
-	masterKey, err := secret.ParseMasterKey(cfg.Secrets.MasterKey)
-	if err != nil {
-		return func() {}
-	}
-	box, err := secret.New(masterKey)
-	if err != nil || !box.Configured() {
+	if !ok || llmUsage == nil || box == nil || !box.Configured() {
 		return func() {}
 	}
 	if queue != nil {
@@ -569,7 +632,7 @@ func attachGatewayTelemetryAndAlerts(
 	}
 }
 
-func logPluginIntegrityFailures(logger *slog.Logger, entries []catalog.Entry) {
+func LogPluginIntegrityFailures(logger *slog.Logger, entries []catalog.Entry) {
 	for _, e := range entries {
 		if !e.Verified() {
 			logger.Error("model gateway plugin disabled: manifest digest mismatch; run make gen and rebuild",
@@ -591,7 +654,7 @@ func serveModelGatewayMetrics(m *gateway.ModelGatewayMetrics, addr string, logge
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		logger.Info("model gateway metrics listening", "addr", lis.Addr().String())
 		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -601,14 +664,14 @@ func serveModelGatewayMetrics(m *gateway.ModelGatewayMetrics, addr string, logge
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := shutdownHTTP(ctx, srv); err != nil {
+		if err := apphttp.ShutdownHTTP(ctx, srv); err != nil {
 			logger.Warn("http shutdown incomplete", "error", err)
 		}
 	}, nil
 }
 
 func serveCredentialProxy(proxy *gateway.CredentialProxy, cfg *config.Gateway, ca *pki.CA, logger *slog.Logger, extra ...net.Listener) (func(), <-chan error, error) {
-	cert, err := ca.IssueServer([]string{cfg.Tunnel.ServerName}, 90*24*time.Hour)
+	dynCert, err := pki.NewDynamicServerCert(ca, []string{cfg.Tunnel.ServerName}, 90*24*time.Hour)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -619,7 +682,7 @@ func serveCredentialProxy(proxy *gateway.CredentialProxy, cfg *config.Gateway, c
 	srv := &http.Server{
 		Handler: proxy, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
 		TLSConfig: &tls.Config{
-			MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
+			MinVersion: tls.VersionTLS13, GetCertificate: dynCert.GetCertificate,
 			ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: ca.Pool(),
 		},
 		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
@@ -637,15 +700,37 @@ func serveCredentialProxy(proxy *gateway.CredentialProxy, cfg *config.Gateway, c
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := shutdownHTTP(ctx, srv); err != nil {
+		if err := apphttp.ShutdownHTTP(ctx, srv); err != nil {
 			logger.Warn("http shutdown incomplete", "error", err)
 		}
 	}, errc, nil
 }
 
-func shutdownHTTP(ctx context.Context, srv *http.Server) error {
-	if err := srv.Shutdown(ctx); err != nil {
-		return errors.Join(err, srv.Close())
-	}
-	return nil
+var GRPCStopGrace = 5 * time.Second
+
+func ServeGRPC(gs *grpc.Server, lis net.Listener, name string, logger *slog.Logger) (func(), <-chan error) {
+	errc := make(chan error, 1)
+	var stopped atomic.Bool
+	go func() {
+		logger.Info(name+" listening", "addr", lis.Addr().String())
+		err := gs.Serve(lis)
+		if stopped.Load() {
+			return
+		}
+		if err == nil {
+			err = errors.New("server stopped unexpectedly")
+		}
+		errc <- err
+	}()
+	return func() {
+		stopped.Store(true)
+		done := make(chan struct{})
+		go func() { gs.GracefulStop(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(GRPCStopGrace):
+			gs.Stop()
+			<-done
+		}
+	}, errc
 }

@@ -1,4 +1,4 @@
-package app
+package apppki
 
 import (
 	"io"
@@ -14,7 +14,7 @@ func TestLoadCAFilesCleansTemporaryCertificateOnKeyFailure(t *testing.T) {
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "ca.crt")
 	keyPath := filepath.Join(dir, "missing", "ca.key")
-	_, err := loadCAFiles(config.Tunnel{CACertFile: certPath, CAKeyFile: keyPath}, true,
+	_, err := LoadCAFiles(config.Tunnel{CACertFile: certPath, CAKeyFile: keyPath}, true,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err == nil {
 		t.Fatal("expected CA generation to fail when key directory is missing")

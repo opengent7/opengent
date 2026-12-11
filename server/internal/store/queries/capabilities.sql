@@ -278,8 +278,9 @@ ORDER BY occurred_at DESC, id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: PruneMcpProxyRequests :execrows
--- scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录。
-DELETE FROM mcp_proxy_requests WHERE occurred_at < sqlc.arg('before');
+-- scope: platform 定期清理超出保留期的远程 MCP Gateway 代理元数据审计记录（分批删除）。
+DELETE FROM mcp_proxy_requests
+WHERE ctid IN (SELECT sub.ctid FROM mcp_proxy_requests sub WHERE sub.occurred_at < sqlc.arg('before') LIMIT 5000);
 
 -- name: InsertCapabilityDrainHolder :exec
 -- 在向 Runtime 发出条件排空前预写持有者记录，确保进程崩溃、503 或补偿队列短暂不可用时仍可复用原 holder 释放（D-126）。

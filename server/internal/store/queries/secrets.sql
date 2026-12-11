@@ -7,6 +7,9 @@ RETURNING *;
 -- name: GetSecret :one
 SELECT * FROM secrets WHERE tenant_id = $1 AND id = $2;
 
+-- name: ListSecretsByIDs :many
+SELECT * FROM secrets WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
+
 -- name: GetSecretForUpdate :one
 SELECT * FROM secrets WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 

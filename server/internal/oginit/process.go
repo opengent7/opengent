@@ -66,6 +66,7 @@ type Proc struct {
 
 	mu       sync.Mutex
 	gen      int
+	stopCh   chan struct{}
 	cmd      *exec.Cmd
 	pgid     int
 	spec     ProcSpec
@@ -90,11 +91,13 @@ func (p *Proc) Run(spec ProcSpec, grace time.Duration) {
 	p.mu.Lock()
 	p.gen++
 	gen := p.gen
+	stopCh := make(chan struct{})
+	p.stopCh = stopCh
 	p.mu.Unlock()
-	go p.loop(gen, spec)
+	go p.loop(gen, stopCh, spec)
 }
 
-func (p *Proc) loop(gen int, spec ProcSpec) {
+func (p *Proc) loop(gen int, stopCh <-chan struct{}, spec ProcSpec) {
 	baseBackoff := p.initialBackoff
 	if baseBackoff <= 0 {
 		baseBackoff = time.Second
@@ -119,7 +122,13 @@ func (p *Proc) loop(gen int, spec ProcSpec) {
 		p.asyncLog(func() {
 			p.logger.Warn("process exited, restarting", "process", p.name, "error", err, "retry_in", retryIn)
 		})
-		time.Sleep(retryIn)
+		timer := time.NewTimer(retryIn)
+		select {
+		case <-stopCh:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 		backoff = min(retryIn*2, 30*time.Second)
 		p.mu.Lock()
 		if p.gen != gen {
@@ -250,22 +259,27 @@ func (p *Proc) cleanupProcessGroup(pgid int, spec ProcSpec, grace time.Duration)
 		return
 	}
 	_ = sig(pgid, syscall.SIGTERM, spec.UID, spec.GID)
-	deadline := time.Now().Add(grace)
-	for time.Now().Before(deadline) {
-		if errors.Is(sig(pgid, 0, spec.UID, spec.GID), syscall.ESRCH) {
-			return
+	pollUntilDead := func(budget time.Duration) bool {
+		deadline := time.Now().Add(budget)
+		wait := 10 * time.Millisecond
+		for {
+			if errors.Is(sig(pgid, 0, spec.UID, spec.GID), syscall.ESRCH) {
+				return true
+			}
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				return false
+			}
+			time.Sleep(min(wait, rem))
+			wait = min(wait*2, 100*time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
+	}
+	if pollUntilDead(grace) {
+		return
 	}
 	_ = sig(pgid, syscall.SIGKILL, spec.UID, spec.GID)
 	killWait := min(max(grace, 50*time.Millisecond), 500*time.Millisecond)
-	killDeadline := time.Now().Add(killWait)
-	for time.Now().Before(killDeadline) {
-		if errors.Is(sig(pgid, 0, spec.UID, spec.GID), syscall.ESRCH) {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	_ = pollUntilDead(killWait)
 }
 
 // 转发失败后继续排空管道，防子进程写满缓冲区卡死无法退出。
@@ -308,6 +322,10 @@ func (p *Proc) Stop(grace time.Duration) {
 	// BeforeStart 只取消不等待（无权强杀 agent 子进程），其返回后因代数过期不会启动。
 	p.mu.Lock()
 	p.gen++
+	if p.stopCh != nil {
+		close(p.stopCh)
+		p.stopCh = nil
+	}
 	if p.cancelLaunch != nil {
 		p.cancelLaunch()
 		p.cancelLaunch = nil

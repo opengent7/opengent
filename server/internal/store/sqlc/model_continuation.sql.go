@@ -181,7 +181,9 @@ func (q *Queries) GetModelContinuationBinding(ctx context.Context, arg GetModelC
 }
 
 const pruneModelContinuationBindings = `-- name: PruneModelContinuationBindings :execrows
-DELETE FROM model_continuation_bindings WHERE tenant_id = $1 AND expires_at <= $2::timestamptz
+DELETE FROM model_continuation_bindings t
+WHERE t.tenant_id = $1
+  AND t.ctid IN (SELECT sub.ctid FROM model_continuation_bindings sub WHERE sub.tenant_id = $1 AND sub.expires_at <= $2::timestamptz LIMIT 5000)
 `
 
 type PruneModelContinuationBindingsParams struct {

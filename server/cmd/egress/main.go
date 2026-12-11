@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/egressapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 	"github.com/opengent7/opengent/server/internal/version"
@@ -52,7 +52,7 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		logger.Info("starting", "component", "egress", "version", version.Version, "commit", version.Commit)
-		if err := app.RunEgress(ctx, cfg, logger); err != nil {
+		if err := egressapp.RunEgress(ctx, cfg, logger); err != nil {
 			logger.Error("egress proxy stopped", "error", err)
 			os.Exit(1)
 		}
@@ -63,8 +63,8 @@ func main() {
 	}
 }
 
-func buildConfig(policy, policyConfigMap, listen, proxyIP, ports string, connect, dnsPort uint, upstream string, reload time.Duration) (app.EgressConfig, error) {
-	cfg := app.EgressConfig{PolicyFile: policy, PolicyConfigMap: policyConfigMap, UpstreamDNS: upstream, ReloadInterval: reload}
+func buildConfig(policy, policyConfigMap, listen, proxyIP, ports string, connect, dnsPort uint, upstream string, reload time.Duration) (egressapp.EgressConfig, error) {
+	cfg := egressapp.EgressConfig{PolicyFile: policy, PolicyConfigMap: policyConfigMap, UpstreamDNS: upstream, ReloadInterval: reload}
 	var err error
 	if cfg.ListenIP, err = netip.ParseAddr(listen); err != nil {
 		return cfg, fmt.Errorf("listen-ip: %w", err)

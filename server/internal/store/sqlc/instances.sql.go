@@ -1294,32 +1294,23 @@ func (q *Queries) GetOperationByIdempotencyKey(ctx context.Context, arg GetOpera
 
 const getPlacedNodeCapacity = `-- name: GetPlacedNodeCapacity :one
 SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at,
-       CASE WHEN n.tenant_id = app_pool_tenant()
-            THEN coalesce((SELECT a.cpu_millis FROM app_pool_node_claimed(n.id, $1::text[]) a), 0)
-            ELSE coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
-                           WHERE i.tenant_id = $2 AND i.node_id = n.id AND i.state = ANY($1::text[])
-                             AND NOT EXISTS (
-                                 SELECT 1 FROM operations o
-                                 WHERE o.tenant_id = $2 AND o.instance_id = i.id
-                                   AND o.status IN ('pending', 'running')
-                                   AND o.type IN ('create', 'retry', 'start', 'wake')
-                                   AND o.phase IN ('', 'schedule')
-                             )), 0)
-       END::bigint AS allocated_cpu_millis,
-       CASE WHEN n.tenant_id = app_pool_tenant()
-            THEN coalesce((SELECT a.memory_bytes FROM app_pool_node_claimed(n.id, $1::text[]) a), 0)
-            ELSE coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
-                           WHERE i.tenant_id = $2 AND i.node_id = n.id AND i.state = ANY($1::text[])
-                             AND NOT EXISTS (
-                                 SELECT 1 FROM operations o
-                                 WHERE o.tenant_id = $2 AND o.instance_id = i.id
-                                   AND o.status IN ('pending', 'running')
-                                   AND o.type IN ('create', 'retry', 'start', 'wake')
-                                   AND o.phase IN ('', 'schedule')
-                             )), 0)
-       END::bigint AS allocated_memory_bytes
+       coalesce(CASE WHEN n.tenant_id = app_pool_tenant() THEN pool_alloc.cpu_millis ELSE tenant_alloc.cpu_millis END, 0)::bigint AS allocated_cpu_millis,
+       coalesce(CASE WHEN n.tenant_id = app_pool_tenant() THEN pool_alloc.memory_bytes ELSE tenant_alloc.memory_bytes END, 0)::bigint AS allocated_memory_bytes
 FROM agent_instances me
 JOIN target_nodes n ON (n.tenant_id = me.tenant_id OR n.tenant_id = app_pool_tenant()) AND n.id = me.node_id AND n.target_id = me.target_id
+LEFT JOIN LATERAL app_pool_node_claimed(n.id, $1::text[]) pool_alloc ON n.tenant_id = app_pool_tenant()
+LEFT JOIN LATERAL (
+    SELECT sum(i.cpu_millis) AS cpu_millis, sum(i.memory_bytes) AS memory_bytes
+    FROM agent_instances i
+    WHERE i.tenant_id = $2 AND i.node_id = n.id AND i.state = ANY($1::text[])
+      AND NOT EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = $2 AND o.instance_id = i.id
+            AND o.status IN ('pending', 'running')
+            AND o.type IN ('create', 'retry', 'start', 'wake')
+            AND o.phase IN ('', 'schedule')
+      )
+) tenant_alloc ON n.tenant_id <> app_pool_tenant()
 WHERE me.tenant_id = $2 AND me.id = $3
 `
 
@@ -1763,6 +1754,41 @@ func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidates
 			&i.RuntimeRunOpID,
 			&i.LastEnsureOpID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInstanceNamesByIDs = `-- name: ListInstanceNamesByIDs :many
+SELECT id, name FROM agent_instances
+WHERE tenant_id = $1 AND id = ANY($2::text[]) AND state <> 'purged'
+`
+
+type ListInstanceNamesByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type ListInstanceNamesByIDsRow struct {
+	ID   string
+	Name string
+}
+
+func (q *Queries) ListInstanceNamesByIDs(ctx context.Context, arg ListInstanceNamesByIDsParams) ([]ListInstanceNamesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listInstanceNamesByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInstanceNamesByIDsRow{}
+	for rows.Next() {
+		var i ListInstanceNamesByIDsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2311,25 +2337,21 @@ func (q *Queries) ListReclaimCandidates(ctx context.Context, arg ListReclaimCand
 
 const listSchedulableNodes = `-- name: ListSchedulableNodes :many
 SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at,
-       coalesce((SELECT sum(i.cpu_millis) FROM agent_instances i
-                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY($1::text[])
-                   AND NOT EXISTS (
-                       SELECT 1 FROM operations o
-                       WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
-                         AND o.status IN ('pending', 'running')
-                         AND o.type IN ('create', 'retry', 'start', 'wake')
-                         AND o.phase IN ('', 'schedule')
-                   )), 0)::bigint AS allocated_cpu_millis,
-       coalesce((SELECT sum(i.memory_bytes) FROM agent_instances i
-                 WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY($1::text[])
-                   AND NOT EXISTS (
-                       SELECT 1 FROM operations o
-                       WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
-                         AND o.status IN ('pending', 'running')
-                         AND o.type IN ('create', 'retry', 'start', 'wake')
-                         AND o.phase IN ('', 'schedule')
-                   )), 0)::bigint AS allocated_memory_bytes
+       coalesce(alloc.cpu_millis, 0)::bigint AS allocated_cpu_millis,
+       coalesce(alloc.memory_bytes, 0)::bigint AS allocated_memory_bytes
 FROM target_nodes n
+LEFT JOIN LATERAL (
+    SELECT sum(i.cpu_millis) AS cpu_millis, sum(i.memory_bytes) AS memory_bytes
+    FROM agent_instances i
+    WHERE i.tenant_id = n.tenant_id AND i.node_id = n.id AND i.state = ANY($1::text[])
+      AND NOT EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
+            AND o.status IN ('pending', 'running')
+            AND o.type IN ('create', 'retry', 'start', 'wake')
+            AND o.phase IN ('', 'schedule')
+      )
+) alloc ON true
 WHERE n.tenant_id = $2 AND n.target_id = ANY($3::text[])
   AND n.firewall_healthy
   AND EXISTS (SELECT 1 FROM execution_targets bt WHERE bt.tenant_id = n.tenant_id AND bt.id = n.target_id AND bt.role = 'instances')
