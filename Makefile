@@ -6,7 +6,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk t3-runtime t3-publish t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
 
 # 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
 SQLC ?= go tool sqlc
@@ -53,6 +53,14 @@ ogctl: ## 单独构建运维命令行工具 bin/ogctl
 
 image-binaries: ## 交叉编译平台镜像的 Go 可执行文件到 .build/images（IMAGE_ARCHS，默认 amd64 arm64），再以 GO_BINARIES=go-prebuilt 构建镜像
 	VERSION=$(VERSION) ./scripts/build-image-binaries.sh $(IMAGE_ARCHS)
+
+comma := ,
+IMAGE_NAMESPACE ?= registry.cn-hangzhou.aliyuncs.com/opengent
+IMAGE_PLATFORMS ?= linux/amd64,linux/arm64
+platform-images: ## 宿主机交叉编译双架构 Go 二进制并一次 bake 全部平台组件镜像（server/gateway/node/egress/operator/relay）；发版推送加 PUSH=1
+	VERSION=$(VERSION) COMMIT=$(shell git rev-parse HEAD 2>/dev/null || echo none) ./scripts/build-image-binaries.sh $(subst linux/,,$(subst $(comma), ,$(IMAGE_PLATFORMS)))
+	VERSION=$(VERSION) COMMIT=$(shell git rev-parse HEAD 2>/dev/null || echo none) NAMESPACE=$(IMAGE_NAMESPACE) PLATFORMS=$(IMAGE_PLATFORMS) T3_ARTIFACT=$(T3_ARTIFACT) \
+		docker buildx bake -f deploy/docker/docker-bake.hcl $(if $(filter 1,$(PUSH)),--push)
 
 gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要 + 配置参考（server/internal/config/REFERENCE.md）生成；有 pnpm 时同时生成 TypeScript SDK（CI 的 sdk-typescript 任务检查一致性）
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
@@ -158,11 +166,18 @@ fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
 	$(WEB) fmt $(NO_PNPM)
 
-t3-runtime: ## 从 t3code 子模块构建 Linux CLI 归档到 runtime/.build/t3-archive（M3 R-B；需要代理时设置 T3_BUILD_PROXY）
+PR_PREP_ARGS ?=
+pr-prep: ## 提交 PR 前一键快速准备：按改动范围跳过无关镜像构建，仅在 t3code 变更且远端缺失制品时单次构建推送 t3code:<rev>
+	./scripts/pr-prep.sh $(PR_PREP_ARGS)
+
+t3-runtime: ## 从 t3code 子模块单次原生构建双架构 Linux CLI 与用户 Web 归档（默认 all；本机单架构联调传 T3_PLATFORM=native）
 	./scripts/build-t3-runtime.sh $(T3_PLATFORM)
 
-t3-publish: ## 把 runtime/.build/t3-archive 中当前 t3code 提交的两种架构归档发布为制品镜像（registry.cn-hangzhou.aliyuncs.com/opengent/t3code:<提交>）
+t3-publish: ## 把 runtime/.build/t3-archive 中当前 t3code 提交的归档三层并发发布为制品镜像（已存在时自动跳过；强制重推传 T3_PUBLISH_OVERWRITE=1）
 	./scripts/publish-t3-runtime.sh
+
+t3-ensure: ## 确保远端已存在当前 t3code 提交的制品镜像（已存在则秒级跳过，缺失才构建并推送）
+	./scripts/pr-prep.sh --ensure-t3 --skip-checks --allow-dirty
 
 t3-fetch: ## 按主仓库记录的 t3code 提交拉取制品镜像，取出归档到 runtime/.build/t3-archive（CI 使用，不需要子模块访问权限）
 	./scripts/fetch-t3-runtime.sh
@@ -201,7 +216,6 @@ runtime-image-push: runtime-image ## 构建 Runtime 镜像并推送到本地仓�
 	@docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) | grep '^$(RUNTIME_REGISTRY)/'
 
 # 需开启 containerd 镜像存储（如 OrbStack）或 docker-container buildx builder（RUNTIME_BUILDER）与双架构归档（make t3-fetch）；DRY_RUN=1 仅打印命令。
-comma := ,
 RUNTIME_PLATFORMS ?= linux/amd64,linux/arm64
 RUNTIME_PUBLISH_IMAGE ?= registry.cn-hangzhou.aliyuncs.com/opengent/runtime:$(VERSION)
 RUNTIME_BUILDER ?=

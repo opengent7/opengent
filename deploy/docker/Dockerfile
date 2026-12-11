@@ -29,12 +29,11 @@ FROM scratch AS no-t3-artifact
 COPY deploy/docker/.keep /t3-archive/.keep
 FROM ${T3_ARTIFACT} AS t3-artifact
 FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS user-web
-COPY --from=t3-artifact /t3-archive/ /tmp/t3-archive/
-COPY scripts/precompress-static.mjs /tmp/precompress-static.mjs
-RUN mkdir -p /opt/opengent/web \
+RUN --mount=type=bind,from=t3-artifact,source=/t3-archive,target=/tmp/t3-archive,ro \
+    --mount=type=bind,source=scripts/precompress-static.mjs,target=/tmp/precompress-static.mjs,ro \
+    mkdir -p /opt/opengent/web \
  && for f in /tmp/t3-archive/t3-web-opengent-*.tar.gz; do if [ -f "$f" ]; then tar -xzf "$f" -C /opt/opengent/web; fi; done \
- && node /tmp/precompress-static.mjs /opt/opengent/web \
- && rm -rf /tmp/t3-archive /tmp/precompress-static.mjs
+ && node /tmp/precompress-static.mjs /opt/opengent/web
 
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS go-src
 ARG GOPROXY=https://proxy.golang.org,direct
