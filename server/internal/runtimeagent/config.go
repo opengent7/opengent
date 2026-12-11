@@ -21,6 +21,8 @@ const T3SettingsPath = ".t3/userdata/settings.json"
 
 const T3EnvironmentIDPath = oginit.EnvironmentIDFilePath
 
+const EnvEnvironmentLabel = "T3CODE_ENVIRONMENT_LABEL"
+
 func EnvironmentIDFile(environmentID string) oginit.File {
 	return oginit.File{Path: T3EnvironmentIDPath, Content: environmentID + "\n", Mode: 0o600}
 }
@@ -156,6 +158,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	modelLists := map[string][]string{}
 	protected := map[string]bool{
 		domain.EnvPersonalLoginDrivers: true,
+		EnvEnvironmentLabel:            true,
 	}
 	var enabledDrivers []string
 	managedDriverEnv := map[string][]domain.ManagedProviderEnvVar{}

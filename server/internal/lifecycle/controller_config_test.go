@@ -107,16 +107,26 @@ func TestConfigForErrorIsNotCached(t *testing.T) {
 }
 
 func TestConfigForAddsEnvironmentIDFile(t *testing.T) {
+	sourceEnv := map[string]string{"EXISTING": "1"}
 	c := NewController(Options{Config: func(context.Context, sqlc.AgentInstance, ConfigOptions) (runtimeagent.ConfigRequest, error) {
-		return runtimeagent.ConfigRequest{Env: map[string]string{}}, nil
+		return runtimeagent.ConfigRequest{Env: sourceEnv}, nil
 	}})
-	cfg, err := c.configFor(context.Background(), "op_env", sqlc.AgentInstance{ID: "ins_01j9z3k6x8q2w5e7r9t1y3u5i7"}, ConfigOptions{})
+	cfg, err := c.configFor(context.Background(), "op_env", sqlc.AgentInstance{
+		ID:   "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+		Name: "  test2  ",
+	}, ConfigOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := runtimeagent.EnvironmentIDFile("ea59a095-3a71-56f1-bba3-3f5fb120672c")
 	if len(cfg.Files) != 1 || !reflect.DeepEqual(cfg.Files[0], want) {
 		t.Fatalf("files = %+v, want %+v", cfg.Files, want)
+	}
+	if cfg.Env[runtimeagent.EnvEnvironmentLabel] != "test2" || cfg.Env["EXISTING"] != "1" {
+		t.Fatalf("env = %+v, want %s=test2 and EXISTING=1", cfg.Env, runtimeagent.EnvEnvironmentLabel)
+	}
+	if _, mutated := sourceEnv[runtimeagent.EnvEnvironmentLabel]; mutated {
+		t.Fatalf("source env map must not be mutated: %+v", sourceEnv)
 	}
 }
 

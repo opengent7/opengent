@@ -520,3 +520,19 @@ func TestExpandMemberCodexLaunchArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandProtectsEnvironmentLabel(t *testing.T) {
+	ex, err := Expand(ConfigRequest{
+		Env:     map[string]string{EnvEnvironmentLabel: "test2"},
+		Secrets: []Secret{{FileName: "label", EnvName: EnvEnvironmentLabel, Value: "spoofed"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex.Env[EnvEnvironmentLabel] != "test2" {
+		t.Fatalf("%s = %q, want test2", EnvEnvironmentLabel, ex.Env[EnvEnvironmentLabel])
+	}
+	if len(ex.Warnings) == 0 {
+		t.Fatalf("expected warning when secret tries to override %s", EnvEnvironmentLabel)
+	}
+}
