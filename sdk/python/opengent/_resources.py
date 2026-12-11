@@ -901,9 +901,9 @@ class BreakGlassResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
-    def connect_grant(self, grant: str) -> ConnectResponse:
+    def connect_grant(self, grant: str, *, wake: Unset | bool = True) -> ConnectResponse:
         """connectBreakGlassGrant (POST /break-glass-grants/{grant}:connect)."""
-        return self._c._call("POST", f"/break-glass-grants/{_q(grant)}:connect", ConnectResponse)
+        return self._c._call("POST", f"/break-glass-grants/{_q(grant)}:connect", ConnectResponse, params={"wake": wake})
 
     def create_grant(
         self, instance: str, *, body: CreateBreakGlassGrantRequest, idempotency_key: Unset | str = UNSET
@@ -1519,9 +1519,9 @@ class InstancesResource:
             "POST", f"/operations/{_q(operation)}:cancel", Operation, headers={"Idempotency-Key": idempotency_key}
         )
 
-    def connect(self, instance: str) -> ConnectResponse:
+    def connect(self, instance: str, *, wake: Unset | bool = True) -> ConnectResponse:
         """connectInstance (POST /instances/{instance}:connect)."""
-        return self._c._call("POST", f"/instances/{_q(instance)}:connect", ConnectResponse)
+        return self._c._call("POST", f"/instances/{_q(instance)}:connect", ConnectResponse, params={"wake": wake})
 
     def create(self, *, body: CreateInstanceRequest, idempotency_key: Unset | str = UNSET) -> InstanceOperation:
         """createInstance (POST /instances)."""
@@ -5219,9 +5219,11 @@ class AsyncBreakGlassResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
-    async def connect_grant(self, grant: str) -> ConnectResponse:
+    async def connect_grant(self, grant: str, *, wake: Unset | bool = True) -> ConnectResponse:
         """connectBreakGlassGrant (POST /break-glass-grants/{grant}:connect)."""
-        return await self._c._call("POST", f"/break-glass-grants/{_q(grant)}:connect", ConnectResponse)
+        return await self._c._call(
+            "POST", f"/break-glass-grants/{_q(grant)}:connect", ConnectResponse, params={"wake": wake}
+        )
 
     async def create_grant(
         self, instance: str, *, body: CreateBreakGlassGrantRequest, idempotency_key: Unset | str = UNSET
@@ -5849,9 +5851,9 @@ class AsyncInstancesResource:
             "POST", f"/operations/{_q(operation)}:cancel", Operation, headers={"Idempotency-Key": idempotency_key}
         )
 
-    async def connect(self, instance: str) -> ConnectResponse:
+    async def connect(self, instance: str, *, wake: Unset | bool = True) -> ConnectResponse:
         """connectInstance (POST /instances/{instance}:connect)."""
-        return await self._c._call("POST", f"/instances/{_q(instance)}:connect", ConnectResponse)
+        return await self._c._call("POST", f"/instances/{_q(instance)}:connect", ConnectResponse, params={"wake": wake})
 
     async def create(self, *, body: CreateInstanceRequest, idempotency_key: Unset | str = UNSET) -> InstanceOperation:
         """createInstance (POST /instances)."""

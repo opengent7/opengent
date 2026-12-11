@@ -22,6 +22,7 @@ func TestWakeOnAccess(t *testing.T) {
 	id := instOf(r)["id"].(string)
 	lp.waitState(t, id, "running")
 	host := id + "." + envDomain
+	pvHost := "8080-" + id + "." + previewDomain
 	owner := map[string]string{"X-OpenGent-Authorization": "Bearer " + w.memberA}
 	hibernate := func() {
 		t.Helper()
@@ -45,13 +46,25 @@ func TestWakeOnAccess(t *testing.T) {
 		t.Fatalf("unauthorized access must not wake the instance: %s", s)
 	}
 
+	// 普通实例 Gateway 被动访问与 :connect?wake=false 不得自动唤醒休眠实例（防客户端后台重连幽灵唤醒）。
+	resp, body := gwRequest(t, gw, http.MethodGet, host, "/", owner)
+	if resp.StatusCode != http.StatusConflict || errCode(body) != "INSTANCE_UNAVAILABLE" || errDetails(body)["state"] != "hibernated" {
+		t.Fatalf("passive instance gateway access on hibernated: %d %v", resp.StatusCode, body)
+	}
+	r = c.do(http.MethodPost, "/instances/"+id+":connect?wake=false", nil, bearer(w.memberA), h)
+	expect(t, r, http.StatusConflict, "INSTANCE_UNAVAILABLE")
+	if s := lp.instance(w.memberA, id).str("state"); s != "hibernated" || wakes() != 0 {
+		t.Fatalf("passive access must leave the instance hibernated without waking: state=%s wakes=%d", s, wakes())
+	}
+
+	// 端口预览入口（用户显式打开预览链接）保持自动唤醒，并发访问只唤醒一次。
 	var wg sync.WaitGroup
 	codes := make([]string, 8)
 	for i := range codes {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, body := gwRequest(t, gw, http.MethodGet, host, "/", owner)
+			resp, body := gwRequest(t, gw, http.MethodGet, pvHost, "/", owner)
 			if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Retry-After") == "3" {
 				codes[i] = errCode(body)
 			}
@@ -81,7 +94,7 @@ func TestWakeOnAccess(t *testing.T) {
 
 	hibernate()
 	expect(t, c.do(http.MethodPut, "/projects/"+w.p1+"/quota", map[string]any{"running_instances": 0}, bearer(w.adminA), h), http.StatusOK, "")
-	resp, body := gwRequest(t, gw, http.MethodGet, host, "/", owner)
+	resp, body = gwRequest(t, gw, http.MethodGet, pvHost, "/", owner)
 	if resp.StatusCode != http.StatusConflict || errCode(body) != "INSTANCE_WAKE_FAILED" || errDetails(body)["reason"] != "QUOTA_EXCEEDED" {
 		t.Fatalf("quota-rejected wake: %d %v", resp.StatusCode, body)
 	}
@@ -91,7 +104,7 @@ func TestWakeOnAccess(t *testing.T) {
 	expect(t, c.do(http.MethodPut, "/projects/"+w.p1+"/quota", map[string]any{}, bearer(w.adminA), h), http.StatusOK, "")
 
 	f.failEnsure.Store(true)
-	resp, body = gwRequest(t, gw, http.MethodGet, host, "/", owner)
+	resp, body = gwRequest(t, gw, http.MethodGet, pvHost, "/", owner)
 	if resp.StatusCode != http.StatusServiceUnavailable || errCode(body) != "INSTANCE_WAKING" {
 		t.Fatalf("wake start: %d %v", resp.StatusCode, body)
 	}

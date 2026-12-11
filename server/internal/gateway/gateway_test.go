@@ -275,15 +275,15 @@ func TestCanceledInstanceRequestIsNotAnError(t *testing.T) {
 
 type cancelAuthorizer struct{}
 
-func (cancelAuthorizer) AuthorizeToken(ctx context.Context, _, _ string) (Route, error) {
+func (cancelAuthorizer) AuthorizeToken(ctx context.Context, _, _ string, _ bool) (Route, error) {
 	return Route{}, ctx.Err()
 }
 
-func (cancelAuthorizer) AuthorizeTicket(ctx context.Context, _, _ string) (Route, error) {
+func (cancelAuthorizer) AuthorizeTicket(ctx context.Context, _, _ string, _ bool) (Route, error) {
 	return Route{}, ctx.Err()
 }
 
-func (cancelAuthorizer) AuthorizeSession(ctx context.Context, _, _, _ string) (Route, error) {
+func (cancelAuthorizer) AuthorizeSession(ctx context.Context, _, _, _ string, _ bool) (Route, error) {
 	return Route{}, ctx.Err()
 }
 

@@ -7656,6 +7656,7 @@ class Operation(_ExtraModel[Any]):
     created_at: datetime.datetime
     project_id: Unset | str = UNSET
     instance_name: Unset | str = UNSET
+    phase: Unset | str = UNSET
     snapshot_id: Unset | str = UNSET
     restore_snapshot_id: Unset | str = UNSET
     actor_type: Unset | OperationActorType = UNSET

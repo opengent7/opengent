@@ -1826,8 +1826,17 @@ paths:
         本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
         申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
         （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+        `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
         错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
         `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
+      parameters:
+        - name: wake
+          in: query
+          required: false
+          description: 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
+          schema:
+            type: boolean
+            default: true
       responses:
         "200":
           description: 结果
@@ -8483,8 +8492,17 @@ paths:
         不能调用（`PERMISSION_DENIED`）。经实例内 Runtime Agent
         签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
         配对凭据只出现在响应中，不写日志与审计。
+        `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
         错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`（启动中，稍后重试）、`INSTANCE_STOPPED`、
-        `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例未能签发凭据）。
+        `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例已休眠且 `wake=false`，或实例未能签发凭据）。
+      parameters:
+        - name: wake
+          in: query
+          required: false
+          description: 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
+          schema:
+            type: boolean
+            default: true
       responses:
         "200":
           description: 配对信息
@@ -26105,6 +26123,9 @@ components:
         status:
           type: string
           enum: [pending, running, succeeded, failed]
+        phase:
+          type: string
+          description: 当前执行子阶段（如 `schedule`、`ensure`、`await_ensure`、`configure`、`await_ready` 等），未进入子阶段时省略；与事件流 `operation.updated.phase` 一致
         snapshot_id:
           type: string
           description: 本次操作创建的快照（`snapshot` 的手动快照、`rebuild` 的重建前快照）

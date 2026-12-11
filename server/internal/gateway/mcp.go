@@ -41,6 +41,8 @@ func classifyMCPPath(p string) mcpPathKind {
 		return mcpEndpoint
 	case clean == mcpExchangePath:
 		return mcpExchange
+	case under("/api/opengent"):
+		return mcpBlocked
 	}
 	return mcpNone
 }

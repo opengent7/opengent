@@ -56,6 +56,7 @@ type OperationView struct {
 	InstanceName      string
 	Type              string
 	Status            string
+	Phase             string
 	ErrorCode         string
 	ErrorMessage      string
 	SnapshotID        string
@@ -120,7 +121,7 @@ func newOperationViews(rows []sqlc.Operation) []OperationView {
 
 func newOperationView(o sqlc.Operation) OperationView {
 	return OperationView{
-		ID: o.ID, ProjectID: o.ProjectID, InstanceID: o.InstanceID, Type: o.Type, Status: o.Status,
+		ID: o.ID, ProjectID: o.ProjectID, InstanceID: o.InstanceID, Type: o.Type, Status: o.Status, Phase: o.Phase,
 		ErrorCode: o.ErrorCode, ErrorMessage: o.ErrorMessage,
 		SnapshotID: o.SnapshotID.String, RestoreSnapshotID: o.RestoreSnapshotID.String,
 		ActorType: o.ActorType, RequestedBy: o.RequestedBy.String,

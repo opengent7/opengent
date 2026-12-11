@@ -46,12 +46,12 @@ type InstanceRoute struct {
 	Grant      bool
 }
 
-func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken, instanceID string) (InstanceRoute, error) {
+func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken, instanceID string, wake bool) (InstanceRoute, error) {
 	claims, err := s.tokens.Verify(accessToken)
 	if err != nil {
 		return InstanceRoute{}, errs.Wrap(errs.CodeUnauthenticated, "invalid access token", err)
 	}
-	return s.AuthorizeSession(ctx, claims.Subject, claims.SessionID, instanceID)
+	return s.AuthorizeSession(ctx, claims.Subject, claims.SessionID, instanceID, wake)
 }
 
 // 仅用于外部 MCP 端点，要求个人 write API Token，拒绝服务账号 Key。
@@ -79,8 +79,8 @@ func (s *InstanceAccessService) AuthorizeAPIToken(ctx context.Context, token, in
 	return s.route(ctx, row.ID, instanceID, true)
 }
 
-func (s *InstanceAccessService) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (InstanceRoute, error) {
-	return s.authorizeSession(ctx, userID, sessionID, instanceID, true)
+func (s *InstanceAccessService) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (InstanceRoute, error) {
+	return s.authorizeSession(ctx, userID, sessionID, instanceID, wake)
 }
 
 func (s *InstanceAccessService) ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (InstanceRoute, error) {
@@ -96,7 +96,7 @@ func (s *InstanceAccessService) authorizeSession(ctx context.Context, userID, se
 	return r, err
 }
 
-func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, instanceID string) (InstanceRoute, error) {
+func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, instanceID string, wake bool) (InstanceRoute, error) {
 	invalid := errs.New(errs.CodeUnauthenticated, "invalid or expired gateway ticket")
 	if !strings.HasPrefix(ticket, GatewayTicketPrefix) || len(ticket) > 128 {
 		return InstanceRoute{}, invalid
@@ -121,7 +121,7 @@ func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, ins
 	if t.InstanceID != instanceID {
 		return InstanceRoute{}, invalid
 	}
-	return s.AuthorizeSession(ctx, t.UserID, t.SessionID, instanceID)
+	return s.AuthorizeSession(ctx, t.UserID, t.SessionID, instanceID, wake)
 }
 
 func (s *InstanceAccessService) checkSession(ctx context.Context, userID, sessionID string) error {
@@ -275,10 +275,12 @@ func InstanceReachable(instanceID string, state domain.InstanceState) error {
 	case domain.StateRunning:
 		return nil
 	case domain.StatePending, domain.StateProvisioning, domain.StateStarting, domain.StateWaking,
-		domain.StateRestarting, domain.StateHibernated, domain.StateHibernating:
+		domain.StateRestarting:
 		return errs.New(errs.CodeInstanceWaking, "the instance is starting").WithDetails(details)
 	case domain.StateStopped, domain.StateStopping:
 		return errs.New(errs.CodeInstanceStopped, "the instance is stopped").WithDetails(details)
+	case domain.StateHibernated, domain.StateHibernating:
+		return errs.New(errs.CodeInstanceUnavailable, "the instance is hibernated").WithDetails(details)
 	}
 	return errs.New(errs.CodeInstanceUnavailable, "the instance is not available").WithDetails(details)
 }

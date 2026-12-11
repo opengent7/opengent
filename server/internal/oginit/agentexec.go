@@ -238,13 +238,30 @@ func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, labe
 	return lines[len(lines)-1], nil
 }
 
+func isInternalHelperSession(label string, scopes []string) bool {
+	if len(scopes) != 1 {
+		return false
+	}
+	switch label {
+	case "opengent-admin":
+		return scopes[0] == "access:write"
+	case "opengent-drain":
+		return scopes[0] == "environment:maintain"
+	case "opengent-activity":
+		return scopes[0] == "orchestration:read"
+	default:
+		return false
+	}
+}
+
 func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, error) {
 	out, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "list", "--json")
 	if err != nil {
 		return 0, err
 	}
 	var sessions []struct {
-		SessionID string `json:"sessionId"`
+		SessionID string   `json:"sessionId"`
+		Scopes    []string `json:"scopes"`
 		Client    struct {
 			Label string `json:"label"`
 		} `json:"client"`
@@ -254,7 +271,14 @@ func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, erro
 	}
 	n := 0
 	for _, s := range sessions {
-		if s.SessionID == "" || (label != "" && s.Client.Label != label) {
+		if s.SessionID == "" {
+			continue
+		}
+		if label != "" {
+			if s.Client.Label != label {
+				continue
+			}
+		} else if isInternalHelperSession(s.Client.Label, s.Scopes) {
 			continue
 		}
 		if _, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "revoke", s.SessionID); err != nil {

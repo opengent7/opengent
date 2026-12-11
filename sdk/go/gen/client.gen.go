@@ -18948,7 +18948,10 @@ type Operation struct {
 
 	// InstanceName 实例名称（`listOperations` 列表返回）
 	InstanceName *string `json:"instance_name,omitempty"`
-	ProjectId    *string `json:"project_id,omitempty"`
+
+	// Phase 当前执行子阶段（如 `schedule`、`ensure`、`await_ensure`、`configure`、`await_ready` 等），未进入子阶段时省略；与事件流 `operation.updated.phase` 一致
+	Phase     *string `json:"phase,omitempty"`
+	ProjectId *string `json:"project_id,omitempty"`
 
 	// RequestedBy 发起操作的用户（`actor_type=user` 且用户仍存在时）
 	RequestedBy *string `json:"requested_by,omitempty"`
@@ -23219,6 +23222,9 @@ type ApproveBreakGlassGrantParams struct {
 
 // ConnectBreakGlassGrantParams defines parameters for ConnectBreakGlassGrant.
 type ConnectBreakGlassGrantParams struct {
+	// Wake 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
+	Wake *bool `form:"wake,omitempty" json:"wake,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -23884,6 +23890,9 @@ type ArchiveInstanceParams struct {
 
 // ConnectInstanceParams defines parameters for ConnectInstance.
 type ConnectInstanceParams struct {
+	// Wake 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
+	Wake *bool `form:"wake,omitempty" json:"wake,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -28019,6 +28028,7 @@ type ClientInterface interface {
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 	// 申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
 	// （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+	// `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
 	// `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
 	//
@@ -29076,8 +29086,9 @@ type ClientInterface interface {
 	// 不能调用（`PERMISSION_DENIED`）。经实例内 Runtime Agent
 	// 签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
 	// 配对凭据只出现在响应中，不写日志与审计。
+	// `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`（启动中，稍后重试）、`INSTANCE_STOPPED`、
-	// `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例未能签发凭据）。
+	// `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例已休眠且 `wake=false`，或实例未能签发凭据）。
 	//
 	// Corresponds with POST /instances/{instance}:connect (the `ConnectInstance` operationId).
 	ConnectInstance(ctx context.Context, instance InstancePath, params *ConnectInstanceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -34643,6 +34654,7 @@ func (c *Client) ApproveBreakGlassGrant(ctx context.Context, grant string, param
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
 // （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+// `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
 // `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
 //
@@ -36722,8 +36734,9 @@ func (c *Client) ArchiveInstance(ctx context.Context, instance InstancePath, par
 // 不能调用（`PERMISSION_DENIED`）。经实例内 Runtime Agent
 // 签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
 // 配对凭据只出现在响应中，不写日志与审计。
+// `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`（启动中，稍后重试）、`INSTANCE_STOPPED`、
-// `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例未能签发凭据）。
+// `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例已休眠且 `wake=false`，或实例未能签发凭据）。
 //
 // Corresponds with POST /instances/{instance}:connect (the `ConnectInstance` operationId).
 func (c *Client) ConnectInstance(ctx context.Context, instance InstancePath, params *ConnectInstanceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -49119,6 +49132,33 @@ func NewConnectBreakGlassGrantRequest(server string, grant string, params *Conne
 		return nil, err
 	}
 
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Wake != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "wake", *params.Wake, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
@@ -53957,6 +53997,33 @@ func NewConnectInstanceRequest(server string, instance InstancePath, params *Con
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Wake != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "wake", *params.Wake, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
@@ -76243,6 +76310,7 @@ type ClientWithResponsesInterface interface {
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 	// 申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
 	// （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+	// `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
 	// `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
 	//
@@ -77384,8 +77452,9 @@ type ClientWithResponsesInterface interface {
 	// 不能调用（`PERMISSION_DENIED`）。经实例内 Runtime Agent
 	// 签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
 	// 配对凭据只出现在响应中，不写日志与审计。
+	// `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`（启动中，稍后重试）、`INSTANCE_STOPPED`、
-	// `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例未能签发凭据）。
+	// `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例已休眠且 `wake=false`，或实例未能签发凭据）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -115038,6 +115107,7 @@ func (c *ClientWithResponses) ApproveBreakGlassGrantWithResponse(ctx context.Con
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
 // 申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
 // （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+// `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
 // `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
 //
@@ -116809,8 +116879,9 @@ func (c *ClientWithResponses) ArchiveInstanceWithResponse(ctx context.Context, i
 // 不能调用（`PERMISSION_DENIED`）。经实例内 Runtime Agent
 // 签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
 // 配对凭据只出现在响应中，不写日志与审计。
+// `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`（启动中，稍后重试）、`INSTANCE_STOPPED`、
-// `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例未能签发凭据）。
+// `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例已休眠且 `wake=false`，或实例未能签发凭据）。
 //
 // Returns a wrapper object for the known response body format(s).
 //

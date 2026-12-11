@@ -47,9 +47,9 @@ type Credentials struct {
 }
 
 type Authorizer interface {
-	AuthorizeToken(ctx context.Context, token, instanceID string) (Route, error)
-	AuthorizeTicket(ctx context.Context, ticket, instanceID string) (Route, error)
-	AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (Route, error)
+	AuthorizeToken(ctx context.Context, token, instanceID string, wake bool) (Route, error)
+	AuthorizeTicket(ctx context.Context, ticket, instanceID string, wake bool) (Route, error)
+	AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (Route, error)
 	// 重验已建立连接，不得触发实例唤醒等副作用。
 	ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (Route, error)
 }
@@ -106,7 +106,7 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 	if o.WebSocketReauthorizeInterval <= 0 {
 		o.WebSocketReauthorizeInterval = activityInterval
 	}
-	p := &instanceProxy{o: o, ws: map[string]int{}, touched: map[string]time.Time{}, cookies: cookieCodec{key: o.CookieKey}}
+	p := &instanceProxy{o: o, ws: map[string]int{}, touched: map[string]time.Time{}, revoking: map[string]*revokeState{}, cookies: cookieCodec{key: o.CookieKey}}
 	transport := &http.Transport{
 		DialTLSContext:        p.dial,
 		ForceAttemptHTTP2:     false,
@@ -131,13 +131,19 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 	return p
 }
 
+type revokeState struct {
+	rerun bool
+	route Route
+}
+
 type instanceProxy struct {
-	o       InstanceOptions
-	proxy   *httputil.ReverseProxy
-	cookies cookieCodec
-	mu      sync.Mutex
-	ws      map[string]int
-	touched map[string]time.Time
+	o        InstanceOptions
+	proxy    *httputil.ReverseProxy
+	cookies  cookieCodec
+	mu       sync.Mutex
+	ws       map[string]int
+	touched  map[string]time.Time
+	revoking map[string]*revokeState
 }
 
 const sessionPath = "/_og/session"
@@ -259,35 +265,68 @@ func revokesRuntimeSessions(code errs.Code) bool {
 	return false
 }
 
+const runtimeSessionRevokeTimeout = 15 * time.Second
+
 func (p *instanceProxy) revokeRuntimeSessions(route Route) {
-	go func() {
-		client := &runtimeagent.Client{Cert: p.o.ClientCert, Dial: func(ctx context.Context) (net.Conn, error) {
-			return p.o.Streams.OpenStream(ctx, route.tunnelKey(), route.InstanceID, runtimeagent.ControlPort)
-		}}
-		for attempt := 1; attempt <= 3; attempt++ {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			revoked, err := client.RevokeSessions(ctx)
-			cancel()
-			if err == nil {
-				p.o.Logger.Info("runtime sessions revoked", "instance_id", route.InstanceID, "count", revoked)
-				return
+	p.mu.Lock()
+	if p.revoking == nil {
+		p.revoking = map[string]*revokeState{}
+	}
+	if st := p.revoking[route.InstanceID]; st != nil {
+		st.rerun = true
+		st.route = route
+		p.mu.Unlock()
+		return
+	}
+	p.revoking[route.InstanceID] = &revokeState{route: route}
+	p.mu.Unlock()
+
+	go func(current Route) {
+		for {
+			client := &runtimeagent.Client{Cert: p.o.ClientCert, Dial: func(ctx context.Context) (net.Conn, error) {
+				return p.o.Streams.OpenStream(ctx, current.tunnelKey(), current.InstanceID, runtimeagent.ControlPort)
+			}}
+			ok := false
+			for attempt := 1; attempt <= 3; attempt++ {
+				ctx, cancel := context.WithTimeout(context.Background(), runtimeSessionRevokeTimeout)
+				revoked, err := client.RevokeSessions(ctx)
+				cancel()
+				if err == nil {
+					p.o.Logger.Info("runtime sessions revoked", "instance_id", current.InstanceID, "count", revoked)
+					ok = true
+					break
+				}
+				p.o.Logger.Warn("revoke runtime sessions", "instance_id", current.InstanceID, "attempt", attempt, "error", err)
+				if attempt < 3 {
+					time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+				}
 			}
-			p.o.Logger.Warn("revoke runtime sessions", "instance_id", route.InstanceID, "attempt", attempt, "error", err)
-			if attempt < 3 {
-				time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+			if !ok {
+				p.o.Logger.Error("runtime sessions could not be revoked", "instance_id", current.InstanceID)
 			}
+			p.mu.Lock()
+			st := p.revoking[current.InstanceID]
+			if st != nil && st.rerun {
+				st.rerun = false
+				current = st.route
+				p.mu.Unlock()
+				continue
+			}
+			delete(p.revoking, current.InstanceID)
+			p.mu.Unlock()
+			return
 		}
-		p.o.Logger.Error("runtime sessions could not be revoked", "instance_id", route.InstanceID)
-	}()
+	}(route)
 }
 
 // 仅 GET/HEAD 非升级请求接受 og_gw Cookie 防 CSRF；og_ticket 仅限标准 GET WS 升级一次性使用。
+// 普通实例入口属客户端已保存环境的被动访问，一律传 wake=false，防止后台重连把刚休眠的实例重新唤醒。
 func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id string, c Credentials) (Route, error) {
 	switch {
 	case c.AccessToken != "":
-		return p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id)
+		return p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id, false)
 	case c.Ticket != "" && isWebSocketUpgrade(r):
-		return p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id)
+		return p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id, false)
 	case c.Session != "" && len(p.o.CookieKey) > 0:
 		claims, err := p.cookies.decode(c.Session, p.o.Now())
 		if err != nil || claims.InstanceID != id {
@@ -297,7 +336,7 @@ func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id str
 			return Route{}, errs.New(errs.CodePermissionDenied,
 				"state-changing requests and WebSocket upgrades need X-OpenGent-Authorization or og_ticket")
 		}
-		route, err := p.o.Authorizer.AuthorizeSession(r.Context(), claims.UserID, claims.SessionID, id)
+		route, err := p.o.Authorizer.AuthorizeSession(r.Context(), claims.UserID, claims.SessionID, id, false)
 		if err != nil {
 			return Route{}, err
 		}
@@ -320,9 +359,9 @@ func (p *instanceProxy) session(w http.ResponseWriter, r *http.Request, id strin
 	)
 	switch {
 	case c.AccessToken != "":
-		route, err = p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id)
+		route, err = p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id, false)
 	case c.Ticket != "":
-		route, err = p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id)
+		route, err = p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id, false)
 	default:
 		err = errs.New(errs.CodeUnauthenticated, "a gateway ticket or access token is required")
 	}

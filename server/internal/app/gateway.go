@@ -327,16 +327,16 @@ func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
 	return gateway.Route{InstanceID: r.InstanceID, TenantID: r.TenantID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID, Grant: r.Grant}, nil
 }
 
-func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string) (gateway.Route, error) {
-	return toRoute(a.s.AuthorizeToken(ctx, token, instanceID))
+func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string, wake bool) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizeToken(ctx, token, instanceID, wake))
 }
 
-func (a accessAuthorizer) AuthorizeTicket(ctx context.Context, ticket, instanceID string) (gateway.Route, error) {
-	return toRoute(a.s.AuthorizeTicket(ctx, ticket, instanceID))
+func (a accessAuthorizer) AuthorizeTicket(ctx context.Context, ticket, instanceID string, wake bool) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizeTicket(ctx, ticket, instanceID, wake))
 }
 
-func (a accessAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (gateway.Route, error) {
-	return toRoute(a.s.AuthorizeSession(ctx, userID, sessionID, instanceID))
+func (a accessAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizeSession(ctx, userID, sessionID, instanceID, wake))
 }
 
 func (a accessAuthorizer) ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (gateway.Route, error) {

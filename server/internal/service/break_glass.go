@@ -457,7 +457,7 @@ func revokeBreakGlassGrantsFor(
 	return revoked, nil
 }
 
-func (s *BreakGlassService) Connect(ctx context.Context, grantID string) (*ConnectResult, error) {
+func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bool) (*ConnectResult, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -512,6 +512,10 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string) (*Conne
 			}
 		}
 		if inst.State == string(domain.StateHibernated) {
+			if !wake {
+				return errs.New(errs.CodeInstanceUnavailable, "the instance is hibernated").
+					WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
+			}
 			return nil
 		}
 		if err := wakeFailure(ctx, q, inst); err != nil {

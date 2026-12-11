@@ -18,15 +18,15 @@ type reauthOnlyAuthorizer struct {
 	reauthorized   chan struct{}
 }
 
-func (*reauthOnlyAuthorizer) AuthorizeToken(context.Context, string, string) (Route, error) {
+func (*reauthOnlyAuthorizer) AuthorizeToken(context.Context, string, string, bool) (Route, error) {
 	return Route{}, nil
 }
 
-func (*reauthOnlyAuthorizer) AuthorizeTicket(context.Context, string, string) (Route, error) {
+func (*reauthOnlyAuthorizer) AuthorizeTicket(context.Context, string, string, bool) (Route, error) {
 	return Route{}, nil
 }
 
-func (a *reauthOnlyAuthorizer) AuthorizeSession(context.Context, string, string, string) (Route, error) {
+func (a *reauthOnlyAuthorizer) AuthorizeSession(context.Context, string, string, string, bool) (Route, error) {
 	a.authorizeCalls.Add(1)
 	return Route{}, nil
 }

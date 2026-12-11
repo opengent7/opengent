@@ -28,7 +28,7 @@ type InstanceService interface {
 	Restore(ctx context.Context, instanceID string, in service.RestoreInput) (*service.InstanceOp, error)
 	Archive(ctx context.Context, instanceID, reason, idempotencyKey string) (*service.InstanceOp, error)
 	Transfer(ctx context.Context, instanceID, ownerID string) (service.InstanceView, error)
-	Connect(ctx context.Context, instanceID string) (*service.ConnectResult, error)
+	Connect(ctx context.Context, instanceID string, wake bool) (*service.ConnectResult, error)
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
 	OpenPreview(ctx context.Context, instanceID string, port int) (*service.InstancePreview, error)
 	OpenIDE(ctx context.Context, instanceID string) (*service.InstanceIDE, error)
@@ -96,7 +96,8 @@ func (a *API) gatedInstance(ctx context.Context, fn func() (service.InstanceView
 }
 
 func (a *API) ConnectInstance(ctx context.Context, req gen.ConnectInstanceRequestObject) (gen.ConnectInstanceResponseObject, error) {
-	out, err := a.Instances.Connect(ctx, req.Instance)
+	wake := req.Params.Wake == nil || *req.Params.Wake
+	out, err := a.Instances.Connect(ctx, req.Instance, wake)
 	if err != nil {
 		return nil, err
 	}
@@ -508,6 +509,7 @@ func (a *API) UnpinInstance(ctx context.Context, req gen.UnpinInstanceRequestObj
 func operationDTO(o service.OperationView) gen.Operation {
 	out := gen.Operation{
 		Id: o.ID, InstanceId: o.InstanceID, Type: gen.OperationType(o.Type), Status: gen.OperationStatus(o.Status),
+		Phase:     optStr(o.Phase),
 		ErrorCode: o.ErrorCode, ErrorMessage: o.ErrorMessage, CreatedAt: o.CreatedAt,
 		StartedAt: o.StartedAt, FinishedAt: o.FinishedAt,
 		ProjectId: optStr(o.ProjectID), InstanceName: optStr(o.InstanceName),

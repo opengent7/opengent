@@ -131,7 +131,7 @@ E2B 云（Pro，部署配置 `sandbox.e2b_session_cap`，默认 24 小时）与 
 
 ## 访问唤醒
 
-- 所有者经 Gateway 访问（HTTP 或 WebSocket 升级）或调用 `:connect` 时，休眠的实例被唤醒（审计 `wakeInstance`，`reason=access`），响应 `503 INSTANCE_WAKING`；未通过平台层鉴权的请求不会触发唤醒。唤醒在行锁内发起，并发访问只产生一个唤醒操作。
+- 所有者访问端口预览、外部 MCP API Token 入口或调用 `:connect`（默认 `wake=true`）时，休眠的实例被唤醒（审计 `wakeInstance`，`reason=access`），响应 `503 INSTANCE_WAKING`；普通实例 Gateway 被动访问与 `:connect?wake=false` 不触发唤醒，响应 `409 INSTANCE_UNAVAILABLE`（`details.state=hibernated`）；未通过平台层鉴权的请求不会触发唤醒。唤醒在行锁内发起，并发访问只产生一个唤醒操作。
 - 唤醒与 `:wake` 一样检查项目状态、实例所在节点是否正在排空与运行配额，被拒绝时返回 `409 INSTANCE_WAKE_FAILED`（实例保持休眠）；唤醒操作失败后实例为 `failed`，之后的访问与 `:connect` 返回 `INSTANCE_WAKE_FAILED` 与失败原因，可用 `:retry` 恢复。
 - Gateway 不运行控制器，只在事务中放入唤醒操作，由控制面执行；客户端可订阅事件流获取进度。
 

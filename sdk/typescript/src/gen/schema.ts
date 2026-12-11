@@ -949,6 +949,7 @@ export interface paths {
      * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
      *     申请人在授权生效期间调用，返回与 `connectInstance` 相同的连接信息；配对凭据只含 `orchestration:read`
      *     （申请包含文件时另加 `filesystem:read`），不能操作实例。必须以登录会话调用。
+     *     `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
      *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`（不是申请人）、`INVALID_STATE`（授权未生效或已结束）、`INSTANCE_WAKING`、
      *     `INSTANCE_STOPPED`、`INSTANCE_UNAVAILABLE`。
      */
@@ -4232,8 +4233,9 @@ export interface paths {
      *     不能调用（`PERMISSION_DENIED`）。经实例内 Runtime Agent
      *     签发一次性配对凭据（12 项成员权限），返回实例地址与 T3 的配对链接；客户端经 Gateway 向 T3 兑换会话。
      *     配对凭据只出现在响应中，不写日志与审计。
+     *     `wake=false` 时被动核验连接，遇到 `hibernated` 实例不触发唤醒而返回 409 `INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。
      *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INSTANCE_WAKING`（启动中，稍后重试）、`INSTANCE_STOPPED`、
-     *     `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例未能签发凭据）。
+     *     `INVALID_STATE`、`INSTANCE_UNAVAILABLE`（实例已休眠且 `wake=false`，或实例未能签发凭据）。
      */
     post: operations["connectInstance"];
     delete?: never;
@@ -12913,6 +12915,8 @@ export interface components {
         | "restore";
       /** @enum {string} */
       status: "pending" | "running" | "succeeded" | "failed";
+      /** @description 当前执行子阶段（如 `schedule`、`ensure`、`await_ensure`、`configure`、`await_ready` 等），未进入子阶段时省略；与事件流 `operation.updated.phase` 一致 */
+      phase?: string;
       /** @description 本次操作创建的快照（`snapshot` 的手动快照、`rebuild` 的重建前快照） */
       snapshot_id?: string;
       /** @description 重建时恢复的快照（`rebuild`） */
@@ -21275,7 +21279,10 @@ export interface operations {
   };
   connectBreakGlassGrant: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`） */
+        wake?: boolean;
+      };
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
@@ -28515,7 +28522,10 @@ export interface operations {
   };
   connectInstance: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`） */
+        wake?: boolean;
+      };
       header: {
         /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];

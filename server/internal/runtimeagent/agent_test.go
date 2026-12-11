@@ -666,3 +666,149 @@ func TestPutConfigWarmResumeUndrainsAndFallsBackOnFailure(t *testing.T) {
 		t.Fatalf("after failed warm undrain fallback: starts=%d (want 2) undrainCalls=%d (want 2)", rt.starts, undrainCalls)
 	}
 }
+
+type stubAccessInit struct {
+	mu            sync.Mutex
+	adminTokens   int
+	fallbackPairs int
+	fallbackRevs  int
+}
+
+func (s *stubAccessInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch req.Op {
+	case oginit.OpIssueAdminSession:
+		s.adminTokens++
+		return &oginit.Response{OK: true, Token: fmt.Sprintf("adm-%d", s.adminTokens)}, nil
+	case oginit.OpIssuePairing:
+		s.fallbackPairs++
+		return &oginit.Response{OK: true, Pairing: &oginit.Pairing{ID: "fb-1", Credential: "fb-cred", Scopes: oginit.MemberScopes, ExpiresAt: "2026-12-12T00:00:00Z"}}, nil
+	case oginit.OpRevokeSessions:
+		s.fallbackRevs++
+		return &oginit.Response{OK: true, Revoked: 4}, nil
+	default:
+		return &oginit.Response{Error: "unexpected op"}, nil
+	}
+}
+
+func TestAccessManagerLoopbackPairingRevokeAndFallback(t *testing.T) {
+	init := &stubAccessInit{}
+	var (
+		mu           sync.Mutex
+		validToken   = "adm-1"
+		return404    = false
+		revokeGate   = make(chan struct{})
+		gateEnabled  = false
+		loopbackRevs = 0
+	)
+	rt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		fourOhFour := return404
+		wantTok := validToken
+		gated := gateEnabled
+		mu.Unlock()
+		if fourOhFour {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+wantTok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case runtimePairingPath:
+			writeJSON(w, http.StatusOK, map[string]any{
+				"id":         "lp-1",
+				"credential": "lp-cred",
+				"scopes":     oginit.MemberScopes,
+				"expiresAt":  "2026-12-12T00:00:00Z",
+			})
+		case runtimeRevokeSessionsPath:
+			if gated {
+				<-revokeGate
+			}
+			mu.Lock()
+			loopbackRevs++
+			mu.Unlock()
+			writeJSON(w, http.StatusOK, map[string]int{"revoked": 3})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer rt.Close()
+
+	mgr := newAccessManager(init, strings.TrimPrefix(rt.URL, "http://"))
+
+	// 1. Fast loopback pairing issues 1 cached admin token and skips CLI fallback.
+	p, err := mgr.issuePairing(context.Background(), nil, "")
+	if err != nil || p.ID != "lp-1" || p.Credential != "lp-cred" {
+		t.Fatalf("loopback pairing = (%+v, %v)", p, err)
+	}
+	if init.adminTokens != 1 || init.fallbackPairs != 0 {
+		t.Fatalf("tokens=%d fallbackPairs=%d", init.adminTokens, init.fallbackPairs)
+	}
+
+	// 2. Expired/rejected admin token renews once automatically on 401.
+	mu.Lock()
+	validToken = "adm-2"
+	mu.Unlock()
+	p2, err := mgr.issuePairing(context.Background(), nil, "")
+	if err != nil || p2.ID != "lp-1" || init.adminTokens != 2 {
+		t.Fatalf("renewed pairing = (%+v, %v), tokens=%d", p2, err, init.adminTokens)
+	}
+
+	// 3. Mid-flight full revocations coalesce into 1 follow-up pass so sessions created after
+	// an active pass started are still revoked before mid-flight callers return.
+	mu.Lock()
+	gateEnabled = true
+	mu.Unlock()
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		if n, rerr := mgr.revokeSessions(context.Background(), ""); rerr != nil || n != 3 {
+			t.Errorf("first revoke = (%d, %v), want (3, nil)", n, rerr)
+		}
+	}()
+	time.Sleep(20 * time.Millisecond)
+
+	var wg sync.WaitGroup
+	results := make([]int, 5)
+	for i := range results {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			n, rerr := mgr.revokeSessions(context.Background(), "")
+			if rerr != nil {
+				t.Errorf("revoke %d: %v", idx, rerr)
+			}
+			results[idx] = n
+		}(i)
+	}
+	time.Sleep(30 * time.Millisecond)
+	close(revokeGate)
+	<-firstDone
+	wg.Wait()
+	for i, n := range results {
+		if n != 3 {
+			t.Fatalf("result[%d] = %d, want 3", i, n)
+		}
+	}
+	if loopbackRevs != 2 || init.fallbackRevs != 0 {
+		t.Fatalf("loopbackRevs=%d (want 2: 1 active + 1 coalesced follow-up), fallbackRevs=%d (want 0)", loopbackRevs, init.fallbackRevs)
+	}
+
+	// 4. Older Runtime image returning 404 seamlessly falls back to og-init CLI.
+	mu.Lock()
+	return404 = true
+	gateEnabled = false
+	mu.Unlock()
+	p3, err := mgr.issuePairing(context.Background(), nil, "")
+	if err != nil || p3.ID != "fb-1" || init.fallbackPairs != 1 {
+		t.Fatalf("404 fallback pairing = (%+v, %v), fallbackPairs=%d", p3, err, init.fallbackPairs)
+	}
+	rev3, err := mgr.revokeSessions(context.Background(), "")
+	if err != nil || rev3 != 4 || init.fallbackRevs != 1 {
+		t.Fatalf("404 fallback revoke = (%d, %v), fallbackRevs=%d", rev3, err, init.fallbackRevs)
+	}
+}

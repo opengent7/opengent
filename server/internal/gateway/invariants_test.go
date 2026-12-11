@@ -52,12 +52,14 @@ type stubRouteAuthorizer struct {
 	ticketCalls int
 	tokenCalls  int
 	sessCalls   int
+	wakeFlags   []bool
 	mu          sync.Mutex
 }
 
-func (a *stubRouteAuthorizer) AuthorizeToken(_ context.Context, token, instanceID string) (Route, error) {
+func (a *stubRouteAuthorizer) AuthorizeToken(_ context.Context, token, instanceID string, wake bool) (Route, error) {
 	a.mu.Lock()
 	a.tokenCalls++
+	a.wakeFlags = append(a.wakeFlags, wake)
 	a.mu.Unlock()
 	if token != "valid-access-token" {
 		return Route{}, errs.New(errs.CodeUnauthenticated, "bad token")
@@ -67,9 +69,10 @@ func (a *stubRouteAuthorizer) AuthorizeToken(_ context.Context, token, instanceI
 	return r, nil
 }
 
-func (a *stubRouteAuthorizer) AuthorizeTicket(_ context.Context, ticket, instanceID string) (Route, error) {
+func (a *stubRouteAuthorizer) AuthorizeTicket(_ context.Context, ticket, instanceID string, wake bool) (Route, error) {
 	a.mu.Lock()
 	a.ticketCalls++
+	a.wakeFlags = append(a.wakeFlags, wake)
 	a.mu.Unlock()
 	if ticket != "ogt_valid_ticket" {
 		return Route{}, errs.New(errs.CodeUnauthenticated, "bad ticket")
@@ -79,9 +82,10 @@ func (a *stubRouteAuthorizer) AuthorizeTicket(_ context.Context, ticket, instanc
 	return r, nil
 }
 
-func (a *stubRouteAuthorizer) AuthorizeSession(_ context.Context, _, _, instanceID string) (Route, error) {
+func (a *stubRouteAuthorizer) AuthorizeSession(_ context.Context, _, _, instanceID string, wake bool) (Route, error) {
 	a.mu.Lock()
 	a.sessCalls++
+	a.wakeFlags = append(a.wakeFlags, wake)
 	a.mu.Unlock()
 	r := a.route
 	r.InstanceID = instanceID

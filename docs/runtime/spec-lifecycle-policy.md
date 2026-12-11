@@ -61,7 +61,7 @@ PRD §5.3.1 的条件 5（浏览器标签页可见）与 7（CPU 阈值）目前
 ## 唤醒
 
 - 显式：`:wake`（受运行配额限制）；`:keep-awake` 仅在 `hours>0` 时同时唤醒休眠实例；`hours=0` 只取消保持唤醒，不改变休眠状态。
-- 访问唤醒：通过平台层鉴权的**所有者**经 Gateway 访问休眠实例，或调用 `:connect`，在行锁内发起 `wake`，返回 `503 INSTANCE_WAKING`（`Retry-After: 3`）；并发请求只唤醒一次。匿名与非所有者的访问不会唤醒（401 / 404）。唤醒被拒绝或失败返回 `409 INSTANCE_WAKE_FAILED` 与 `details.reason`（错误码见 `spec-api-errors.md`，Gateway 行为见 `arch-gateway-auth.md`）。
+- 访问唤醒：通过平台层鉴权的**所有者**访问端口预览、外部 MCP API Token 入口或调用 `:connect`（默认 `wake=true`）遇到休眠实例时，在行锁内发起 `wake`，返回 `503 INSTANCE_WAKING`（`Retry-After: 3`）；并发请求只唤醒一次。普通实例 Gateway 被动入口与 `:connect?wake=false` 不触发唤醒，返回 `409 INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。匿名与非所有者的访问不会唤醒（401 / 404）。唤醒被拒绝或失败返回 `409 INSTANCE_WAKE_FAILED` 与 `details.reason`（错误码见 `spec-api-errors.md`，Gateway 行为见 `arch-gateway-auth.md`）。
 - 性能（测试主机 4 核 6G、真实 Runtime 镜像，各 20 次；2026-10-14 M1b 验收）：休眠 P95 2.2 秒，访问唤醒 P95 5.3 秒，`:wake` P95 6.3 秒，其中排队 ≤ 0.1 秒、容器启动到就绪约 4–6 秒、Runtime 首个响应 0.2 秒。复测方法见 `ops-deploy-compose.md` 的"端到端检查"。
 
 ## 长期未用回收（M4，D-064）

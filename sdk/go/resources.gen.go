@@ -341,8 +341,8 @@ func (r *BreakGlassResource) ApproveGrant(ctx context.Context, grant string, req
 }
 
 // ConnectGrant 调用 connectBreakGlassGrant（POST /break-glass-grants/{grant}:connect）。
-func (r *BreakGlassResource) ConnectGrant(ctx context.Context, grant string, reqEditors ...gen.RequestEditorFn) (*gen.ConnectResponse, error) {
-	return doJSON[gen.ConnectResponse](r.c.raw.ConnectBreakGlassGrant(ctx, grant, nil, reqEditors...))
+func (r *BreakGlassResource) ConnectGrant(ctx context.Context, grant string, params *gen.ConnectBreakGlassGrantParams, reqEditors ...gen.RequestEditorFn) (*gen.ConnectResponse, error) {
+	return doJSON[gen.ConnectResponse](r.c.raw.ConnectBreakGlassGrant(ctx, grant, params, reqEditors...))
 }
 
 // CreateGrant 调用 createBreakGlassGrant（POST /instances/{instance}/break-glass-grants）。
@@ -665,8 +665,8 @@ func (r *InstancesResource) CancelOperation(ctx context.Context, operation strin
 }
 
 // Connect 调用 connectInstance（POST /instances/{instance}:connect）。
-func (r *InstancesResource) Connect(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.ConnectResponse, error) {
-	return doJSON[gen.ConnectResponse](r.c.raw.ConnectInstance(ctx, instance, nil, reqEditors...))
+func (r *InstancesResource) Connect(ctx context.Context, instance gen.InstancePath, params *gen.ConnectInstanceParams, reqEditors ...gen.RequestEditorFn) (*gen.ConnectResponse, error) {
+	return doJSON[gen.ConnectResponse](r.c.raw.ConnectInstance(ctx, instance, params, reqEditors...))
 }
 
 // Create 调用 createInstance（POST /instances）。

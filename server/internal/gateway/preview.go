@@ -231,7 +231,7 @@ func owner(route Route, err error) (Route, error) {
 // 故凭 og_pv Cookie 的状态变更与 WS 升级必须通过 previewCrossOrigin 同源校验。
 func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id string, port int, c Credentials) (Route, error) {
 	if c.AccessToken != "" {
-		return owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id))
+		return owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id, true))
 	}
 	if c.Session == "" || len(p.o.CookieKey) == 0 {
 		return Route{}, errs.New(errs.CodeUnauthenticated, "open the preview from OpenGent to sign in")
@@ -243,7 +243,7 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 	if err != nil || claims.InstanceID != id || claims.Port != port {
 		return Route{}, errs.New(errs.CodeUnauthenticated, "invalid or expired preview session")
 	}
-	route, err := owner(p.o.Authorizer.AuthorizeSession(r.Context(), claims.UserID, claims.SessionID, id))
+	route, err := owner(p.o.Authorizer.AuthorizeSession(r.Context(), claims.UserID, claims.SessionID, id, true))
 	if err != nil {
 		return Route{}, err
 	}
@@ -309,9 +309,9 @@ func (p *previewProxy) session(w http.ResponseWriter, r *http.Request, id string
 	)
 	switch {
 	case c.Ticket != "":
-		route, err = owner(p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id))
+		route, err = owner(p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id, true))
 	case c.AccessToken != "":
-		route, err = owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id))
+		route, err = owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id, true))
 	default:
 		err = errs.New(errs.CodeUnauthenticated, "platform credentials are required")
 	}

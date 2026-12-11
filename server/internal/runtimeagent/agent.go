@@ -57,6 +57,7 @@ type Agent struct {
 	cfg      Config
 	activity *activityReader
 	drain    *drainer
+	access   *accessManager
 	tls      *tls.Config
 	fwd      net.Listener
 	ctl      net.Listener
@@ -119,11 +120,12 @@ func New(cfg Config) (*Agent, error) {
 		init: cfg.Init, runtimeAddr: cfg.RuntimeAddr, timeout: DrainTimeout,
 		client: &http.Client{Timeout: DrainTimeout + 10*time.Second},
 	}
+	access := newAccessManager(cfg.Init, cfg.RuntimeAddr)
 	manifest, manifestErrCode, manifestErr := loadRuntimeManifest(cfg.ManifestPath)
 	if manifestErr != nil && cfg.Logger != nil {
 		cfg.Logger.Warn("ignore invalid runtime manifest", "error_class", manifestErrCode, "error", manifestErr)
 	}
-	return &Agent{cfg: cfg, activity: reader, drain: drain, manifest: manifest, manifestError: manifestErrCode, tls: &tls.Config{
+	return &Agent{cfg: cfg, activity: reader, drain: drain, access: access, manifest: manifest, manifestError: manifestErrCode, tls: &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
 	}}, nil
@@ -603,18 +605,24 @@ func readPairingRequest(w http.ResponseWriter, r *http.Request) (pairingRequest,
 	return req, true
 }
 
+func (a *Agent) accessClient() *accessManager {
+	if a.access != nil {
+		return a.access
+	}
+	return newAccessManager(a.cfg.Init, a.cfg.RuntimeAddr)
+}
+
 func (a *Agent) issuePairing(w http.ResponseWriter, r *http.Request) {
 	pr, ok := readPairingRequest(w, r)
 	if !ok {
 		return
 	}
-	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpIssuePairing, Scopes: pr.Scopes, Label: pr.Label})
-	if err != nil || resp.Pairing == nil {
+	p, err := a.accessClient().issuePairing(r.Context(), pr.Scopes, pr.Label)
+	if err != nil || p == nil {
 		a.cfg.Logger.Warn("issue pairing", "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "pairing failed"})
 		return
 	}
-	p := resp.Pairing
 	writeJSON(w, http.StatusOK, map[string]any{"id": p.ID, "credential": p.Credential, "scopes": p.Scopes, "expires_at": p.ExpiresAt})
 }
 
@@ -623,12 +631,12 @@ func (a *Agent) revokeSessions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpRevokeSessions, Label: pr.Label})
+	revoked, err := a.accessClient().revokeSessions(r.Context(), pr.Label)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "revoke failed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"revoked": resp.Revoked})
+	writeJSON(w, http.StatusOK, map[string]int{"revoked": revoked})
 }
 
 func (a *Agent) getActivity(w http.ResponseWriter, r *http.Request) {

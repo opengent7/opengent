@@ -18940,7 +18940,10 @@ type Operation struct {
 
 	// InstanceName 实例名称（`listOperations` 列表返回）
 	InstanceName *string `json:"instance_name,omitempty"`
-	ProjectId    *string `json:"project_id,omitempty"`
+
+	// Phase 当前执行子阶段（如 `schedule`、`ensure`、`await_ensure`、`configure`、`await_ready` 等），未进入子阶段时省略；与事件流 `operation.updated.phase` 一致
+	Phase     *string `json:"phase,omitempty"`
+	ProjectId *string `json:"project_id,omitempty"`
 
 	// RequestedBy 发起操作的用户（`actor_type=user` 且用户仍存在时）
 	RequestedBy *string `json:"requested_by,omitempty"`
@@ -23208,6 +23211,9 @@ type ApproveBreakGlassGrantParams struct {
 
 // ConnectBreakGlassGrantParams defines parameters for ConnectBreakGlassGrant.
 type ConnectBreakGlassGrantParams struct {
+	// Wake 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
+	Wake *bool `form:"wake,omitempty" json:"wake,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -23731,6 +23737,9 @@ type ArchiveInstanceParams struct {
 
 // ConnectInstanceParams defines parameters for ConnectInstance.
 type ConnectInstanceParams struct {
+	// Wake 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
+	Wake *bool `form:"wake,omitempty" json:"wake,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -31032,6 +31041,14 @@ func (siw *ServerInterfaceWrapper) ConnectBreakGlassGrant(c *gin.Context) {
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ConnectBreakGlassGrantParams
 
+	// ------------- Optional query parameter "wake" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "wake", c.Request.URL.Query(), &params.Wake, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter wake: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	headers := c.Request.Header
 
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
@@ -34573,6 +34590,14 @@ func (siw *ServerInterfaceWrapper) ConnectInstance(c *gin.Context) {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ConnectInstanceParams
+
+	// ------------- Optional query parameter "wake" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "wake", c.Request.URL.Query(), &params.Wake, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter wake: %w", err), http.StatusBadRequest)
+		return
+	}
 
 	headers := c.Request.Header
 

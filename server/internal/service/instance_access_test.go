@@ -284,10 +284,28 @@ func TestBreakGlassConnectRevalidation(t *testing.T) {
 			svc := &BreakGlassService{store: instanceErrorStore{q: q}, clock: fixedClock(now)}
 			ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_req"})
 			ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: tc.tenantRole})
-			_, err := svc.Connect(ctx, "bgg_1")
+			_, err := svc.Connect(ctx, "bgg_1", true)
 			if got := errs.From(err).Code; got != tc.wantCode {
 				t.Fatalf("Connect() code = %q (err=%v), want %q", got, err, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestInstanceReachableHibernatedReturnsUnavailable(t *testing.T) {
+	for _, st := range []domain.InstanceState{domain.StateHibernated, domain.StateHibernating} {
+		err := InstanceReachable("ins_1", st)
+		if err == nil {
+			t.Fatalf("InstanceReachable(%s) = nil", st)
+		}
+		e := errs.From(err)
+		if e.Code != errs.CodeInstanceUnavailable || e.Details["state"] != string(st) {
+			t.Fatalf("InstanceReachable(%s) = code %q details %v, want INSTANCE_UNAVAILABLE", st, e.Code, e.Details)
+		}
+	}
+	for _, st := range []domain.InstanceState{domain.StatePending, domain.StateProvisioning, domain.StateStarting, domain.StateWaking, domain.StateRestarting} {
+		if got := errs.From(InstanceReachable("ins_1", st)).Code; got != errs.CodeInstanceWaking {
+			t.Fatalf("InstanceReachable(%s) = %q, want INSTANCE_WAKING", st, got)
+		}
 	}
 }

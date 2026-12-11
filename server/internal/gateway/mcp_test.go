@@ -23,6 +23,10 @@ func TestClassifyMCPPath(t *testing.T) {
 		{"/mcpx", mcpNone},
 		{"/api/opengent/mcp-client-session", mcpExchange},
 		{"/api/opengent/mcp-client-session/", mcpExchange},
+		{"/api/opengent/drain", mcpBlocked},
+		{"/api/opengent/pairing", mcpBlocked},
+		{"/api/opengent/sessions/revoke", mcpBlocked},
+		{"/API/OpenGent/Pairing", mcpBlocked},
 		{"/oauth/mcp/authorize", mcpBlocked},
 		{"/oauth/mcp", mcpBlocked},
 		{"/OAuth/MCP/register", mcpBlocked},
@@ -58,7 +62,7 @@ type tokenAuthorizer struct {
 	routes map[string]Route
 }
 
-func (a tokenAuthorizer) AuthorizeToken(_ context.Context, token, _ string) (Route, error) {
+func (a tokenAuthorizer) AuthorizeToken(_ context.Context, token, _ string, _ bool) (Route, error) {
 	if r, ok := a.routes[token]; ok {
 		return r, nil
 	}

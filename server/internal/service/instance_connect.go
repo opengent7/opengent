@@ -63,7 +63,7 @@ func ownedInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID st
 	return inst, nil
 }
 
-func (s *InstanceService) Connect(ctx context.Context, instanceID string) (*ConnectResult, error) {
+func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake bool) (*ConnectResult, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -74,6 +74,10 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string) (*Conn
 			return err
 		}
 		if inst.State == string(domain.StateHibernated) {
+			if !wake {
+				return errs.New(errs.CodeInstanceUnavailable, "the instance is hibernated").
+					WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
+			}
 			return nil // 在事务外唤醒（WakeForAccess 自己加锁）
 		}
 		if err := wakeFailure(ctx, q, inst); err != nil {
@@ -95,6 +99,10 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string) (*Conn
 		cancel()
 		if errors.Is(perr, sandbox.ErrSandboxPaused) {
 			if changed, curState, herr := markSandboxHibernated(ctx, s.store, sc.TenantID, instanceID); herr == nil && (changed || curState == string(domain.StateHibernated)) {
+				if !wake {
+					return nil, errs.New(errs.CodeInstanceUnavailable, "the instance is hibernated").
+						WithDetails(map[string]any{"instance_id": inst.ID, "state": string(domain.StateHibernated)})
+				}
 				return nil, s.WakeForAccess(ctx, sc.TenantID, instanceID, p.UserID)
 			}
 		}

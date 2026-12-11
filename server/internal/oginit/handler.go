@@ -71,6 +71,7 @@ type Server struct {
 	warmMu               sync.Mutex
 	lastWarmDigest       string
 	lastWarmRestarts     int
+	revokeMu             sync.Mutex
 }
 
 func (s *Server) setWarmState(digest string, restarts int) {
@@ -166,7 +167,11 @@ func (s *Server) handle(conn net.Conn) {
 		s.handleStream(conn, br, req.Op, req.Format)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	timeout := 8 * time.Minute
+	if req.Op == OpIssuePairing || req.Op == OpRevokeSessions || req.Op == OpIssueAdminSession || req.Op == OpIssueDrainSession {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	_ = json.NewEncoder(conn).Encode(s.Handle(ctx, req))
 }
@@ -417,7 +422,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if req.Label != "" && !breakGlassLabel.MatchString(req.Label) {
 			return fail(fmt.Errorf("invalid session label %q", req.Label))
 		}
+		s.revokeMu.Lock()
 		n, err := s.Agent.RevokeSessions(ctx, req.Label)
+		s.revokeMu.Unlock()
 		if err != nil {
 			return fail(err)
 		}
@@ -442,6 +449,13 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return fail(err)
 		}
 		s.Logger.Info("drain session issued")
+		return Response{OK: true, Token: token}
+	case OpIssueAdminSession:
+		token, err := s.Agent.IssueSession(ctx, AdminScopes, "10m", "opengent-admin")
+		if err != nil {
+			return fail(err)
+		}
+		s.Logger.Info("admin session issued")
 		return Response{OK: true, Token: token}
 	case OpInstallACP:
 		if err := ValidateACPInstalls(req.ACP); err != nil {

@@ -20,6 +20,7 @@ const (
 	OpNextScheduledRun   = "next_scheduled_run"
 	OpSyncCapabilities   = "sync_capabilities"
 	OpIssueDrainSession  = "issue_drain_session"
+	OpIssueAdminSession  = "issue_admin_session"
 	OpDrainState         = "drain_state"
 	OpCapabilityBaseline = "capability_baseline"
 
@@ -46,6 +47,9 @@ var ReaderScopes = []string{"orchestration:read"}
 
 // 仅防未认证回环调用排空（成员本就同 uid 控制 T3，故共享 environment:maintain）。
 var DrainScopes = []string{"environment:maintain"}
+
+// 仅由 og-init 签发给 runtime-agent 的回环管理令牌（成员、分享、受控访问与 MCP 会话均不含 access:write）。
+var AdminScopes = []string{"access:write"}
 
 var BreakGlassAllowedScopes = []string{"orchestration:read", "filesystem:read"}
 
