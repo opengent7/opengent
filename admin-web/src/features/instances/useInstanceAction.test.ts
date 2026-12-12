@@ -129,6 +129,58 @@ describe("useInstanceAction", () => {
     });
   });
 
+  it("includes target_id for cross-target rebuild and omits it when empty", async () => {
+    mocks.rebuild.mockResolvedValue({ operation: { id: "op_rebuild", status: "queued" } });
+    const { result } = renderHook(() => useInstanceAction("acme"));
+
+    await act(() =>
+      result.current(
+        "rebuild",
+        { id: "ins_1", name: "Development" },
+        { snapshotId: "snp_1", targetId: "" },
+      ),
+    );
+    expect(mocks.rebuild).toHaveBeenLastCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "Idempotency-Key": expect.any(String) },
+      body: { skip_snapshot: false, snapshot_id: "snp_1" },
+    });
+
+    await act(() =>
+      result.current(
+        "rebuild",
+        { id: "ins_1", name: "Development" },
+        { snapshotId: "snp_1", targetId: "tgt_2" },
+      ),
+    );
+    expect(mocks.rebuild).toHaveBeenLastCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "Idempotency-Key": expect.any(String) },
+      body: { skip_snapshot: false, snapshot_id: "snp_1", target_id: "tgt_2" },
+    });
+  });
+
+  it("includes target_id for cross-target restore and omits body when empty", async () => {
+    const { result } = renderHook(() => useInstanceAction("acme"));
+
+    await act(() =>
+      result.current("restore", { id: "ins_1", name: "Development" }, { targetId: "" }),
+    );
+    expect(mocks.restore).toHaveBeenLastCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "Idempotency-Key": expect.any(String) },
+    });
+
+    await act(() =>
+      result.current("restore", { id: "ins_1", name: "Development" }, { targetId: "tgt_2" }),
+    );
+    expect(mocks.restore).toHaveBeenLastCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "Idempotency-Key": expect.any(String) },
+      body: { target_id: "tgt_2" },
+    });
+  });
+
   it("sends the archive reason", async () => {
     const { result } = renderHook(() => useInstanceAction("acme"));
 

@@ -31,7 +31,7 @@ const createSecret = `-- name: CreateSecret :one
 INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description,
                      value_enc, last4, allowed_project_ids, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version
+RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id
 `
 
 type CreateSecretParams struct {
@@ -88,6 +88,7 @@ func (q *Queries) CreateSecret(ctx context.Context, arg CreateSecretParams) (Sec
 		&i.UpdatedAt,
 		&i.Purpose,
 		&i.ValueVersion,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
@@ -142,7 +143,7 @@ func (q *Queries) DeleteSecret(ctx context.Context, arg DeleteSecretParams) (int
 }
 
 const getSecret = `-- name: GetSecret :one
-SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version FROM secrets WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id FROM secrets WHERE tenant_id = $1 AND id = $2
 `
 
 type GetSecretParams struct {
@@ -172,12 +173,13 @@ func (q *Queries) GetSecret(ctx context.Context, arg GetSecretParams) (Secret, e
 		&i.UpdatedAt,
 		&i.Purpose,
 		&i.ValueVersion,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
 
 const getSecretForUpdate = `-- name: GetSecretForUpdate :one
-SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version FROM secrets WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id FROM secrets WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetSecretForUpdateParams struct {
@@ -207,12 +209,13 @@ func (q *Queries) GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdate
 		&i.UpdatedAt,
 		&i.Purpose,
 		&i.ValueVersion,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
 
 const listInstanceSecretBindings = `-- name: ListInstanceSecretBindings :many
-SELECT s.id, s.tenant_id, s.scope, s.project_id, s.owner_id, s.name, s.type, s.env_name, s.file_name, s.description, s.value_enc, s.last4, s.allowed_project_ids, s.created_by, s.created_at, s.updated_at, s.purpose, s.value_version FROM instance_secret_bindings b JOIN secrets s ON s.tenant_id = b.tenant_id AND s.id = b.secret_id
+SELECT s.id, s.tenant_id, s.scope, s.project_id, s.owner_id, s.name, s.type, s.env_name, s.file_name, s.description, s.value_enc, s.last4, s.allowed_project_ids, s.created_by, s.created_at, s.updated_at, s.purpose, s.value_version, s.project_ref_id FROM instance_secret_bindings b JOIN secrets s ON s.tenant_id = b.tenant_id AND s.id = b.secret_id
 WHERE b.tenant_id = $1 AND b.instance_id = $2
 ORDER BY s.name, s.id
 `
@@ -250,6 +253,7 @@ func (q *Queries) ListInstanceSecretBindings(ctx context.Context, arg ListInstan
 			&i.UpdatedAt,
 			&i.Purpose,
 			&i.ValueVersion,
+			&i.ProjectRefID,
 		); err != nil {
 			return nil, err
 		}
@@ -262,7 +266,7 @@ func (q *Queries) ListInstanceSecretBindings(ctx context.Context, arg ListInstan
 }
 
 const listSecretsByIDs = `-- name: ListSecretsByIDs :many
-SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version FROM secrets WHERE tenant_id = $1 AND id = ANY($2::text[])
+SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id FROM secrets WHERE tenant_id = $1 AND id = ANY($2::text[])
 `
 
 type ListSecretsByIDsParams struct {
@@ -298,6 +302,7 @@ func (q *Queries) ListSecretsByIDs(ctx context.Context, arg ListSecretsByIDsPara
 			&i.UpdatedAt,
 			&i.Purpose,
 			&i.ValueVersion,
+			&i.ProjectRefID,
 		); err != nil {
 			return nil, err
 		}
@@ -310,7 +315,7 @@ func (q *Queries) ListSecretsByIDs(ctx context.Context, arg ListSecretsByIDsPara
 }
 
 const listTenantSecrets = `-- name: ListTenantSecrets :many
-SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version FROM secrets
+SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id FROM secrets
 WHERE tenant_id = $1 AND purpose = 'general' AND (scope <> 'user' OR owner_id = $2)
 ORDER BY scope, project_id, name, id
 `
@@ -349,6 +354,7 @@ func (q *Queries) ListTenantSecrets(ctx context.Context, arg ListTenantSecretsPa
 			&i.UpdatedAt,
 			&i.Purpose,
 			&i.ValueVersion,
+			&i.ProjectRefID,
 		); err != nil {
 			return nil, err
 		}
@@ -408,7 +414,7 @@ SET name = coalesce($1, name),
     allowed_project_ids = coalesce($7::text[], allowed_project_ids),
     updated_at = now()
 WHERE tenant_id = $8 AND id = $9
-RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version
+RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id
 `
 
 type UpdateSecretParams struct {
@@ -455,6 +461,7 @@ func (q *Queries) UpdateSecret(ctx context.Context, arg UpdateSecretParams) (Sec
 		&i.UpdatedAt,
 		&i.Purpose,
 		&i.ValueVersion,
+		&i.ProjectRefID,
 	)
 	return i, err
 }

@@ -16309,9 +16309,12 @@ type McpStdioInstallType string
 
 // Me defines model for Me.
 type Me struct {
-	LastTenantId *string            `json:"last_tenant_id,omitempty"`
-	Tenants      []TenantMembership `json:"tenants"`
-	User         User               `json:"user"`
+	LastTenantId *string `json:"last_tenant_id,omitempty"`
+
+	// PortPreviewsEnabled 平台是否启用了端口预览与在线 IDE 能力
+	PortPreviewsEnabled *bool              `json:"port_previews_enabled,omitempty"`
+	Tenants             []TenantMembership `json:"tenants"`
+	User                User               `json:"user"`
 }
 
 // MemberQuota defines model for MemberQuota.

@@ -301,6 +301,56 @@ func TestProxyUnknownClient(t *testing.T) {
 	}
 }
 
+func TestProxyConnectUnknownClientReturns403(t *testing.T) {
+	env := startProxy(t, netip.MustParseAddr("172.30.0.5"), nil, "127.0.0.1:1")
+
+	conn, err := net.Dial("tcp", env.connect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	req, err := http.NewRequest(http.MethodConnect, "http://storage.example.com:443", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.URL.Opaque = "storage.example.com:443"
+	req.Host = "storage.example.com:443"
+	if err := req.Write(conn); err != nil {
+		t.Fatalf("write CONNECT: %v", err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		t.Fatalf("read CONNECT response (must be clean HTTP 403, not TCP RST): %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %s, want 403 Forbidden", resp.Status)
+	}
+	if !resp.Close {
+		t.Fatal("expected Connection: close (resp.Close == true)")
+	}
+	if _, err := br.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatalf("after 403 response, expected clean EOF, got %v", err)
+	}
+	if e := env.rep.last(); e.Reason != ReasonUnknownClient || e.ClientIP != loopback {
+		t.Fatalf("block event: %+v", e)
+	}
+
+	// Non-HTTP garbage from an unknown client still closes cleanly without hanging.
+	badConn, err := net.Dial("tcp", env.connect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = badConn.Close() }()
+	_ = badConn.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(badConn, "NOT-HTTP\r\n")
+	if b, _ := io.ReadAll(badConn); len(b) != 0 {
+		t.Fatalf("malformed unknown client request must not get HTTP response: %q", b)
+	}
+}
+
 func TestProxyServeStopsActiveTransparentTransfer(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

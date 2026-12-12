@@ -131,6 +131,39 @@ func (c *Controller) loadSnapshot(ctx context.Context, tenantID, id string) (sql
 	return snap, err
 }
 
+func (c *Controller) syncInstanceEgressNow(ctx context.Context, inst sqlc.AgentInstance) {
+	if c.egress == nil {
+		return
+	}
+	if inst.NodeID.Valid && inst.NodeID.String != "" {
+		if ns, ok := c.egress.(NodeEgressSyncer); ok {
+			ectx, ecancel := context.WithTimeout(ctx, 3*time.Second)
+			if serr := ns.SyncNodeEgressNow(ectx, inst.NodeID.String, timeNow()); serr != nil && c.o.Logger != nil {
+				c.o.Logger.WarnContext(ctx, "pre-snapshot node egress sync failed; continuing best-effort",
+					"instance_id", inst.ID, "node_id", inst.NodeID.String, "error", serr)
+			}
+			ecancel()
+		}
+		return
+	}
+	tunneled := inst.TunnelCertSerial != ""
+	if !tunneled {
+		if p := c.providerFor(ctx, inst); p != nil {
+			tunneled = p.Capabilities().Access == provider.AccessInstanceTunnel
+		}
+	}
+	if tunneled {
+		if ts, ok := c.egress.(TunnelInstanceEgressSyncer); ok {
+			ectx, ecancel := context.WithTimeout(ctx, 3*time.Second)
+			if serr := ts.SyncTunnelInstanceEgressNow(ectx, inst.TenantID, inst.ProjectID, inst.ID, timeNow()); serr != nil && c.o.Logger != nil {
+				c.o.Logger.WarnContext(ctx, "pre-snapshot tunnel egress sync failed; continuing best-effort",
+					"instance_id", inst.ID, "error", serr)
+			}
+			ecancel()
+		}
+	}
+}
+
 func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	if c.o.Snapshots == nil {
 		return c.snapshotFailed(ctx, op, inst, "object storage is not configured")
@@ -205,6 +238,7 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 		c.o.Logger.WarnContext(ctx, "presign snapshot upload", "instance_id", inst.ID, "snapshot_id", snap.ID, "error", err)
 		return c.retryAgentCall(ctx, op, inst, "object storage could not sign the upload")
 	}
+	c.syncInstanceEgressNow(ctx, inst)
 	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
 	err = c.agent(inst).StartSnapshot(actx, runtimeagent.SnapshotRequest{
 		SnapshotID: snap.ID, Key: key, SegmentSize: segSize, URLs: urls,
@@ -519,6 +553,7 @@ func (c *Controller) startRestore(ctx context.Context, op sqlc.Operation, inst s
 		c.o.Logger.WarnContext(ctx, "presign snapshot download", "instance_id", inst.ID, "snapshot_id", snap.ID, "error", err)
 		return c.retryAgentCall(ctx, op, inst, "object storage could not sign the download")
 	}
+	c.syncInstanceEgressNow(ctx, inst)
 	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
 	err = c.agent(inst).StartRestore(actx, runtimeagent.RestoreRequest{SnapshotID: snap.ID, Key: key, URLs: urls})
 	cancel()
@@ -686,6 +721,7 @@ func (c *Controller) startSnapshotUploadV2(ctx context.Context, op sqlc.Operatio
 		}
 		req.Previous = &runtimeagent.PreviousIndex{SnapshotID: prev.ID, URL: get[0]}
 	}
+	c.syncInstanceEgressNow(ctx, inst)
 	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
 	err = c.agent(inst).StartSnapshot(actx, req)
 	cancel()
@@ -827,6 +863,7 @@ func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst
 	for i, p := range packs {
 		req.PackURLs[p.ID] = urls[i+1]
 	}
+	c.syncInstanceEgressNow(ctx, inst)
 	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
 	err = c.agent(inst).StartRestore(actx, req)
 	cancel()

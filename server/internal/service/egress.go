@@ -422,7 +422,10 @@ func (s *EgressService) changed(ctx context.Context, tx pgx.Tx) error {
 	return s.queue.EnqueueEgressSync(ctx, tx)
 }
 
-func egressInstanceStates() []string { return domain.RunningStates() }
+// Reclaiming 实例在归档快照上传期间需要访问对象存储，仍不计入运行配额与调度容量。
+func egressInstanceStates() []string {
+	return append(domain.RunningStates(), string(domain.StateReclaiming))
+}
 
 // 须与调度器的节点在线心跳上限一致。
 const nodeHeartbeatGrace = 2 * time.Minute

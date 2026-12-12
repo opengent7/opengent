@@ -9974,6 +9974,8 @@ export interface components {
       user: components["schemas"]["User"];
       tenants: components["schemas"]["TenantMembership"][];
       last_tenant_id?: string;
+      /** @description 平台是否启用了端口预览与在线 IDE 能力 */
+      port_previews_enabled?: boolean;
     };
     Session: {
       id: string;
@@ -20046,7 +20048,8 @@ export interface operations {
            *           "status": "active"
            *         }
            *       ],
-           *       "last_tenant_id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7"
+           *       "last_tenant_id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "port_previews_enabled": true
            *     }
            */
           "application/json": components["schemas"]["Me"];

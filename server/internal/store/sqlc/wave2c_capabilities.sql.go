@@ -41,7 +41,7 @@ INSERT INTO instructions (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, 'active', 1, $9
 )
-RETURNING id, tenant_id, scope, project_id, name, description, content, applicable_agents, status, version, created_by, created_at, updated_at
+RETURNING id, tenant_id, scope, project_id, name, description, content, applicable_agents, status, version, created_by, created_at, updated_at, project_ref_id
 `
 
 type CreateInstructionParams struct {
@@ -83,6 +83,7 @@ func (q *Queries) CreateInstruction(ctx context.Context, arg CreateInstructionPa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
@@ -126,7 +127,7 @@ INSERT INTO subagents (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', 1, $12
 )
-RETURNING id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort
+RETURNING id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort, project_ref_id
 `
 
 type CreateSubagentParams struct {
@@ -177,6 +178,7 @@ func (q *Queries) CreateSubagent(ctx context.Context, arg CreateSubagentParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Effort,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
@@ -252,7 +254,7 @@ func (q *Queries) DeleteSubagent(ctx context.Context, arg DeleteSubagentParams) 
 }
 
 const getInstruction = `-- name: GetInstruction :one
-SELECT id, tenant_id, scope, project_id, name, description, content, applicable_agents, status, version, created_by, created_at, updated_at FROM instructions
+SELECT id, tenant_id, scope, project_id, name, description, content, applicable_agents, status, version, created_by, created_at, updated_at, project_ref_id FROM instructions
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -278,6 +280,7 @@ func (q *Queries) GetInstruction(ctx context.Context, arg GetInstructionParams) 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
@@ -312,7 +315,7 @@ func (q *Queries) GetMCPOAuthToken(ctx context.Context, arg GetMCPOAuthTokenPara
 }
 
 const getSubagent = `-- name: GetSubagent :one
-SELECT id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort FROM subagents
+SELECT id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort, project_ref_id FROM subagents
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -341,12 +344,13 @@ func (q *Queries) GetSubagent(ctx context.Context, arg GetSubagentParams) (Subag
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Effort,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
 
 const listInstructions = `-- name: ListInstructions :many
-SELECT id, tenant_id, scope, project_id, name, description, content, applicable_agents, status, version, created_by, created_at, updated_at FROM instructions
+SELECT id, tenant_id, scope, project_id, name, description, content, applicable_agents, status, version, created_by, created_at, updated_at, project_ref_id FROM instructions
 WHERE tenant_id = $1
 ORDER BY created_at DESC, id DESC
 `
@@ -374,6 +378,7 @@ func (q *Queries) ListInstructions(ctx context.Context, tenantID string) ([]Inst
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProjectRefID,
 		); err != nil {
 			return nil, err
 		}
@@ -386,7 +391,7 @@ func (q *Queries) ListInstructions(ctx context.Context, tenantID string) ([]Inst
 }
 
 const listSubagents = `-- name: ListSubagents :many
-SELECT id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort FROM subagents
+SELECT id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort, project_ref_id FROM subagents
 WHERE tenant_id = $1
 ORDER BY created_at DESC, id DESC
 `
@@ -417,6 +422,7 @@ func (q *Queries) ListSubagents(ctx context.Context, tenantID string) ([]Subagen
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Effort,
+			&i.ProjectRefID,
 		); err != nil {
 			return nil, err
 		}
@@ -504,7 +510,7 @@ SET
     version = version + 1,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, scope, project_id, name, description, content, applicable_agents, status, version, created_by, created_at, updated_at
+RETURNING id, tenant_id, scope, project_id, name, description, content, applicable_agents, status, version, created_by, created_at, updated_at, project_ref_id
 `
 
 type UpdateInstructionParams struct {
@@ -542,6 +548,7 @@ func (q *Queries) UpdateInstruction(ctx context.Context, arg UpdateInstructionPa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
@@ -560,7 +567,7 @@ SET
     version = version + 1,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort
+RETURNING id, tenant_id, scope, project_id, name, description, model, tools, prompt, applicable_agents, status, version, created_by, created_at, updated_at, effort, project_ref_id
 `
 
 type UpdateSubagentParams struct {
@@ -607,6 +614,7 @@ func (q *Queries) UpdateSubagent(ctx context.Context, arg UpdateSubagentParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Effort,
+		&i.ProjectRefID,
 	)
 	return i, err
 }

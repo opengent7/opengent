@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -140,6 +142,9 @@ func TestDialViaProxyCancellation(t *testing.T) {
 					if got.err == nil {
 						t.Fatal("canceled CONNECT unexpectedly succeeded")
 					}
+					if errors.Is(got.err, errEgressRefused) {
+						t.Fatalf("canceled CONNECT must not be classified as errEgressRefused: %v", got.err)
+					}
 					return
 				}
 				if got.err != nil {
@@ -161,5 +166,91 @@ func TestDialViaProxyCancellation(t *testing.T) {
 				t.Fatal("CONNECT did not return promptly")
 			}
 		})
+	}
+}
+
+func TestDialViaProxyClassifiesHandshakeDropsAnd403AsEgressRefused(t *testing.T) {
+	cases := []struct {
+		name      string
+		respond   func(conn net.Conn)
+		wantCause error
+	}{
+		{
+			name: "403 forbidden",
+			respond: func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				req, err := http.ReadRequest(bufio.NewReader(conn))
+				if err == nil {
+					_ = req.Body.Close()
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+			},
+		},
+		{
+			name: "eof before response",
+			respond: func(conn net.Conn) {
+				defer func() { _ = conn.Close() }()
+				req, err := http.ReadRequest(bufio.NewReader(conn))
+				if err == nil {
+					_ = req.Body.Close()
+				}
+			},
+			wantCause: io.ErrUnexpectedEOF,
+		},
+		{
+			name: "tcp reset during handshake",
+			respond: func(conn net.Conn) {
+				req, err := http.ReadRequest(bufio.NewReader(conn))
+				if err == nil {
+					_ = req.Body.Close()
+				}
+				if tc, ok := conn.(*net.TCPConn); ok {
+					_ = tc.SetLinger(0)
+				}
+				_ = conn.Close()
+			},
+			wantCause: syscall.ECONNRESET,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ln.Close() }()
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				tc.respond(conn)
+			}()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			conn, err := dialViaProxy(ctx, ln.Addr().String(), "storage.example.com:443")
+			if conn != nil {
+				_ = conn.Close()
+			}
+			<-done
+
+			if !errors.Is(err, errEgressRefused) {
+				t.Fatalf("dialViaProxy error = %v, want errors.Is(err, errEgressRefused)", err)
+			}
+			if tc.wantCause != nil && !errors.Is(err, tc.wantCause) {
+				t.Fatalf("dialViaProxy error = %v, want underlying %v", err, tc.wantCause)
+			}
+		})
+	}
+	if !isConnectHandshakeRefusal(io.EOF) || !isConnectHandshakeRefusal(io.ErrUnexpectedEOF) || !isConnectHandshakeRefusal(syscall.ECONNRESET) {
+		t.Fatal("isConnectHandshakeRefusal must match EOF, ErrUnexpectedEOF, and ECONNRESET")
+	}
+	if isConnectHandshakeRefusal(context.Canceled) || isConnectHandshakeRefusal(net.ErrClosed) {
+		t.Fatal("isConnectHandshakeRefusal must not match cancellation or local close errors")
 	}
 }

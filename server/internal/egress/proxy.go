@@ -161,9 +161,29 @@ func (p *Proxy) transparentWithMatcher(ctx context.Context, conn net.Conn, port 
 func (p *Proxy) handleConnect(ctx context.Context, conn net.Conn) {
 	c, m, ok := p.clientMatcher(conn)
 	if !ok {
+		p.RejectUnknownConnect(conn)
 		return
 	}
 	p.connectWithMatcher(ctx, conn, c, m)
+}
+
+// RejectUnknownConnect 在未知客户端走显式 CONNECT 时先读尽请求头再回 403，避免未读内核缓冲触发 TCP RST 绕过客户端退避重试。
+func (p *Proxy) RejectUnknownConnect(conn net.Conn) {
+	if p.SniffTimeout > 0 {
+		_ = conn.SetReadDeadline(time.Now().Add(p.SniffTimeout))
+	}
+	br := bufio.NewReaderSize(io.LimitReader(conn, maxSniffBytes), 4096)
+	req, err := http.ReadRequest(br)
+	_ = conn.SetReadDeadline(time.Time{})
+	if err != nil {
+		return
+	}
+	_ = req.Body.Close()
+	if p.SniffTimeout > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(p.SniffTimeout))
+	}
+	_, _ = io.WriteString(conn, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+	_ = conn.SetWriteDeadline(time.Time{})
 }
 
 // 调用方负责关闭 conn。

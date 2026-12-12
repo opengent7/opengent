@@ -577,6 +577,21 @@ func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPagePara
 	return items, nil
 }
 
+const lockProject = `-- name: LockProject :exec
+SELECT 1 FROM projects WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type LockProjectParams struct {
+	TenantID string
+	ID       string
+}
+
+// 删除项目前独占锁定项目行，阻塞并发创建实例（agent_instances 外键 FOR KEY SHARE），消除删项目与建实例的事务内竞态。
+func (q *Queries) LockProject(ctx context.Context, arg LockProjectParams) error {
+	_, err := q.db.Exec(ctx, lockProject, arg.TenantID, arg.ID)
+	return err
+}
+
 const lockTenantProjects = `-- name: LockTenantProjects :exec
 SELECT pg_advisory_xact_lock(hashtextextended('opengent.projects:' || $1::text, 0))
 `

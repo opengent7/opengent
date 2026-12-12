@@ -50,5 +50,15 @@ describe("errorMessage", () => {
       providers: 2,
     });
     expect(errorMessage(inUseErr)).toContain("2");
+
+    const managedEnvErr = new OpenGentApiError(400, "INVALID_ARGUMENT", "managed model env", {
+      field: "secret_ids",
+      reason: "managed_model_env",
+      env_name: "OPENAI_API_KEY",
+    });
+    expect(errorMessage(managedEnvErr)).toContain("OPENAI_API_KEY");
+    expect(errorMessage(managedEnvErr)).not.toBe(
+      errorMessage(new OpenGentApiError(400, "INVALID_ARGUMENT", "generic")),
+    );
   });
 });

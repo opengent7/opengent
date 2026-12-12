@@ -41,7 +41,8 @@ type InstanceIDE struct {
 // 仅允许实例所有者打开，受控访问与只读分享不可使用。
 func (s *InstanceService) OpenIDE(ctx context.Context, instanceID string) (*InstanceIDE, error) {
 	if s.conn.PreviewDomain == "" {
-		return nil, errs.New(errs.CodeUnavailable, "the IDE is opened through port previews, which are not enabled on this platform")
+		return nil, errs.New(errs.CodeUnavailable, "the IDE is opened through port previews, which are not enabled on this platform").
+			WithDetails(map[string]any{"reason": "previews_disabled"})
 	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

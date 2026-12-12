@@ -109,7 +109,9 @@
       "label": "Restore",
       "running": "Restoring {name}…",
       "done": "{name} restored",
-      "failed": "Couldn't restore {name}"
+      "failed": "Couldn't restore {name}",
+      "title": "Restore archived instance?",
+      "description": "Restores {name}'s workspace data from its archive snapshot and allocates fresh compute resources."
     },
     "archive": {
       "label": "Archive",
@@ -255,6 +257,24 @@
       "optional": "Optional"
     }
   },
+  "secretBindings": {
+    "title": "Secret bindings",
+    "description": "Bind project-visible environment variable or file secrets to this instance. Plaintext values are only injected into the running instance environment or tmpfs files.",
+    "restartNotice": "This instance is currently running; secret binding changes take effect on the next restart.",
+    "empty": "No bindable secrets are available in this project.",
+    "updated": "Instance secret bindings updated",
+    "unusable": "Unavailable",
+    "toggle": "Toggle secret binding {name}",
+    "scopes": {
+      "tenant": "Tenant",
+      "project": "Project",
+      "user": "Personal"
+    },
+    "types": {
+      "env": "Env var",
+      "file": "File"
+    }
+  },
   "desired": {
     "hibernated": "Hibernated",
     "running": "Running",
@@ -332,6 +352,15 @@
     "description": "The current data of {name} could not be backed up. Rebuilding again restores the latest snapshot into fresh volumes; changes after that snapshot stay in the old volumes, which are kept and can be exported by an administrator.",
     "confirm": "Restore snapshot",
     "failed": "{name} needs confirmation to restore an earlier snapshot"
+  },
+  "targetSelect": {
+    "label": "Execution target",
+    "keepCurrent": "Keep current target",
+    "autoSchedule": "Original target or auto-schedule",
+    "current": "current",
+    "currentOption": "{name} ({type} · current)",
+    "option": "{name} ({type})",
+    "hint": "Leave on the default to stay on the current target, or pick another ready target available to this project to migrate across targets."
   },
   "activity": {
     "title": "Activity",

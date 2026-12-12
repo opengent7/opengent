@@ -606,6 +606,7 @@ paths:
                     role: member
                     status: active
                 last_tenant_id: tnt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                port_previews_enabled: true
         "401":
           $ref: "#/components/responses/Error"
     patch:
@@ -21680,6 +21681,9 @@ components:
             $ref: "#/components/schemas/TenantMembership"
         last_tenant_id:
           type: string
+        port_previews_enabled:
+          type: boolean
+          description: 平台是否启用了端口预览与在线 IDE 能力
 
     Session:
       type: object

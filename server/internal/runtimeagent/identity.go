@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"google.golang.org/grpc"
@@ -273,6 +274,10 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 
 var errEgressRefused = errors.New("egress proxy refused CONNECT")
 
+func isConnectHandshakeRefusal(err error) bool {
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
+}
+
 func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", proxy)
@@ -292,12 +297,18 @@ func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: addr}, Host: addr, Header: http.Header{}}
 	if err := req.Write(conn); err != nil {
 		_ = conn.Close()
+		if ctx.Err() == nil && (errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)) {
+			return nil, fmt.Errorf("%w %s: %w", errEgressRefused, addr, err)
+		}
 		return nil, err
 	}
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, req)
 	if err != nil {
 		_ = conn.Close()
+		if ctx.Err() == nil && isConnectHandshakeRefusal(err) {
+			return nil, fmt.Errorf("%w %s: %w", errEgressRefused, addr, err)
+		}
 		return nil, err
 	}
 	_ = resp.Body.Close()

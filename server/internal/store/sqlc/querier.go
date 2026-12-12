@@ -765,6 +765,8 @@ type Querier interface {
 	ListProjectNamesByIDs(ctx context.Context, arg ListProjectNamesByIDsParams) ([]ListProjectNamesByIDsRow, error)
 	ListProjectPendingEgressRequests(ctx context.Context, arg ListProjectPendingEgressRequestsParams) ([]ListProjectPendingEgressRequestsRow, error)
 	ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error)
+	ListProjectSnapshotIDs(ctx context.Context, arg ListProjectSnapshotIDsParams) ([]string, error)
+	ListProjectSnapshotPackInstanceIDs(ctx context.Context, arg ListProjectSnapshotPackInstanceIDsParams) ([]string, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]ListProjectsForMemberPageRow, error)
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error)
@@ -910,6 +912,8 @@ type Querier interface {
 	LockPlatformSettings(ctx context.Context) error
 	// 跨租户调度到平台资源池时按目标串行化容量计算；按目标 ID 排序加锁避免死锁。
 	LockPoolTargets(ctx context.Context, targetIds []string) error
+	// 删除项目前独占锁定项目行，阻塞并发创建实例（agent_instances 外键 FOR KEY SHARE），消除删项目与建实例的事务内竞态。
+	LockProject(ctx context.Context, arg LockProjectParams) error
 	LockProviderEnableRequest(ctx context.Context, arg LockProviderEnableRequestParams) (ProviderEnableRequest, error)
 	// 串行化同一（租户、目标）的机器人凭据签发与轮换。
 	LockRegistryRobots(ctx context.Context, arg LockRegistryRobotsParams) error

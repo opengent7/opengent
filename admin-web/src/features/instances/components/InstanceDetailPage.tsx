@@ -37,6 +37,7 @@ import { instanceKeys, instanceQuery, instanceRuntimesQuery } from "~/features/i
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
 import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
 import { InstanceLogsCard } from "~/features/instances/components/InstanceLogsCard";
+import { InstanceSecretBindingsCard } from "~/features/instances/components/InstanceSecretBindingsCard";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
 import { RenameInstanceDialog } from "~/features/instances/components/RenameInstanceDialog";
 import {
@@ -471,6 +472,12 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         </Card>
       </div>
       <InstanceCapabilitiesCard
+        tenant={tenant}
+        instance={inst}
+        isOwner={me.user.id === inst.owner_id}
+      />
+      <InstanceSecretBindingsCard
+        key={`secrets:${inst.id}`}
         tenant={tenant}
         instance={inst}
         isOwner={me.user.id === inst.owner_id}

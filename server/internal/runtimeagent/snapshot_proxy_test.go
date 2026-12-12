@@ -19,6 +19,7 @@ type connectOnlyProxy struct {
 	connects []string
 	others   int
 	refuse   int
+	dropRST  int
 }
 
 func (p *connectOnlyProxy) serve(t *testing.T) string {
@@ -56,11 +57,21 @@ func (p *connectOnlyProxy) handle(c net.Conn) {
 	}
 	p.mu.Lock()
 	p.connects = append(p.connects, req.Host)
-	refused := p.refuse != 0
-	if p.refuse > 0 {
+	reset := p.dropRST != 0
+	if p.dropRST > 0 {
+		p.dropRST--
+	}
+	refused := !reset && p.refuse != 0
+	if !reset && p.refuse > 0 {
 		p.refuse--
 	}
 	p.mu.Unlock()
+	if reset {
+		if tc, ok := c.(*net.TCPConn); ok {
+			_ = tc.SetLinger(0)
+		}
+		return
+	}
 	if refused {
 		_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
 		return
@@ -130,5 +141,69 @@ func TestPutSegmentRetriesWhileEgressPolicyIsPending(t *testing.T) {
 	err := a.putSegment(context.Background(), store.URL+"/bucket/key", []byte("data"))
 	if !errors.Is(err, errEgressRefused) {
 		t.Fatalf("a permanently refused upload must fail with errEgressRefused, got %v", err)
+	}
+}
+
+func TestGetRangeRetriesWhileEgressPolicyIsPending(t *testing.T) {
+	oldDelay := egressRetryInitialDelay
+	egressRetryInitialDelay = 10 * time.Millisecond
+	t.Cleanup(func() { egressRetryInitialDelay = oldDelay })
+
+	payload := []byte("0123456789abcdef")
+	var gotRange string
+	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotRange = r.Header.Get("Range")
+		if gotRange == "bytes=4-9" {
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(payload[4:10])
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer store.Close()
+
+	for _, tc := range []struct {
+		name  string
+		proxy *connectOnlyProxy
+	}{
+		{name: "403 refusal", proxy: &connectOnlyProxy{refuse: 2}},
+		{name: "legacy tcp reset refusal", proxy: &connectOnlyProxy{dropRST: 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotRange = ""
+			a := &Agent{cfg: Config{EgressProxy: "http://" + tc.proxy.serve(t)}}
+			rc, err := a.getRange(context.Background(), store.URL+"/bucket/pack", 4, 6)
+			if err != nil {
+				t.Fatalf("getRange must succeed once policy arrives: %v", err)
+			}
+			got, err := io.ReadAll(rc)
+			_ = rc.Close()
+			if err != nil {
+				t.Fatalf("read range body: %v", err)
+			}
+			if string(got) != "456789" || gotRange != "bytes=4-9" {
+				t.Fatalf("got %q (Range=%q), want %q (Range=bytes=4-9)", got, gotRange, "456789")
+			}
+			tc.proxy.mu.Lock()
+			connects := len(tc.proxy.connects)
+			tc.proxy.mu.Unlock()
+			if connects != 3 {
+				t.Fatalf("expected 2 refused and 1 accepted CONNECT, got %d", connects)
+			}
+		})
+	}
+
+	oldWindow := egressRetryWindow
+	egressRetryWindow = 80 * time.Millisecond
+	t.Cleanup(func() { egressRetryWindow = oldWindow })
+	denied := &connectOnlyProxy{refuse: -1}
+	a := &Agent{cfg: Config{EgressProxy: "http://" + denied.serve(t)}}
+	rc, err := a.getRange(context.Background(), store.URL+"/bucket/pack", 4, 6)
+	if rc != nil {
+		_ = rc.Close()
+	}
+	if !errors.Is(err, errEgressRefused) {
+		t.Fatalf("a permanently refused range download must fail with errEgressRefused, got %v", err)
 	}
 }

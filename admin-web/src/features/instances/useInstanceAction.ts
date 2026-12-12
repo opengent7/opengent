@@ -15,6 +15,7 @@ export type RunOptions = {
   runtimeVersionId?: string;
   hours?: number;
   snapshotId?: string;
+  targetId?: string;
   reason?: string;
   ownerId?: string;
   confirmSnapshotFallback?: boolean;
@@ -66,11 +67,16 @@ async function callInstanceAction(
         body: {
           skip_snapshot: false,
           snapshot_id: opts.snapshotId,
+          ...(opts.targetId ? { target_id: opts.targetId } : {}),
           ...(opts.confirmSnapshotFallback ? { confirm_snapshot_fallback: true } : {}),
         },
       });
     case "restore":
-      return api.instances.restore({ path, headers });
+      return api.instances.restore({
+        path,
+        headers,
+        ...(opts.targetId ? { body: { target_id: opts.targetId } } : {}),
+      });
     case "archive":
       return api.instances.archive({ path, headers, body: { reason: opts.reason ?? "" } });
     case "transfer":

@@ -403,11 +403,11 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGl
 	return view, nil
 }
 
-// 成员离职/禁用/降权时批量吊销其待审批或生效中的受控访问授权，使后台会话回收器立即终止已打开的会话。
+// 成员离职/禁用/降权时批量吊销其待审批或生效中的受控访问授权（离职/禁用时一并吊销其作为实例所有者发出的 share，但保留管理员对其名下实例的 break_glass），使后台会话回收器立即终止已打开的会话。
 func revokeBreakGlassGrantsFor(
 	ctx context.Context, q *sqlc.Queries,
 	tenantID, projectID, userID, kindOnly string, keepProjectAdmins map[string]bool,
-	now time.Time, actorID string,
+	revokeOwnedShares bool, now time.Time, actorID string,
 ) (int, error) {
 	const batch = 200
 	revoked := 0
@@ -429,7 +429,8 @@ func revokeBreakGlassGrantsFor(
 				return revoked, err
 			}
 			for _, g := range rows {
-				if g.RequesterID != userID {
+				revoke := g.RequesterID == userID || (revokeOwnedShares && g.OwnerID == userID && g.Kind == domain.GrantKindShare)
+				if !revoke {
 					continue
 				}
 				if projectID != "" && g.ProjectID != projectID {

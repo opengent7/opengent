@@ -339,6 +339,7 @@ type CapabilityAssignment struct {
 	Mode           string
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+	ProjectRefID   pgtype.Text
 }
 
 type CapabilityDrainHolder struct {
@@ -674,6 +675,7 @@ type Instruction struct {
 	CreatedBy        string
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	ProjectRefID     pgtype.Text
 }
 
 type LifecyclePolicy struct {
@@ -966,6 +968,7 @@ type McpServer struct {
 	UpdatedAt        pgtype.Timestamptz
 	ScanStatus       string
 	ScanReport       []byte
+	ProjectRefID     pgtype.Text
 }
 
 type Membership struct {
@@ -1699,6 +1702,7 @@ type Secret struct {
 	UpdatedAt         pgtype.Timestamptz
 	Purpose           string
 	ValueVersion      int64
+	ProjectRefID      pgtype.Text
 }
 
 type ServiceAccount struct {
@@ -1747,6 +1751,7 @@ type Skill struct {
 	CreatedBy        pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	ProjectRefID     pgtype.Text
 }
 
 type SkillVersion struct {
@@ -1828,6 +1833,7 @@ type Subagent struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 	Effort           string
+	ProjectRefID     pgtype.Text
 }
 
 type TargetK8sCredential struct {

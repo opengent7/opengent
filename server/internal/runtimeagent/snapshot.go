@@ -577,6 +577,16 @@ func (a *Agent) runRestoreV2(vs VolumeStreamer, req RestoreRequest, st *JobStatu
 }
 
 func (a *Agent) getRange(ctx context.Context, rawURL string, off, n int64) (io.ReadCloser, error) {
+	var rc io.ReadCloser
+	err := retryEgress(ctx, func() error {
+		var err error
+		rc, err = a.getRangeOnce(ctx, rawURL, off, n)
+		return err
+	})
+	return rc, err
+}
+
+func (a *Agent) getRangeOnce(ctx context.Context, rawURL string, off, n int64) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, errors.New("invalid download url")

@@ -6169,6 +6169,7 @@ class Me(_ExtraModel[Any]):
     user: User
     tenants: list[TenantMembership]
     last_tenant_id: Unset | str = UNSET
+    port_previews_enabled: Unset | bool = UNSET
 
 
 @define

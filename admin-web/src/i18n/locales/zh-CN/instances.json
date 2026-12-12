@@ -109,7 +109,9 @@
       "label": "恢复归档",
       "running": "正在恢复 {name}…",
       "done": "{name} 已恢复",
-      "failed": "{name} 恢复失败"
+      "failed": "{name} 恢复失败",
+      "title": "恢复归档实例？",
+      "description": "将从归档快照恢复 {name} 的工作区数据并重新分配计算资源。"
     },
     "archive": {
       "label": "归档",
@@ -255,6 +257,24 @@
       "optional": "可选"
     }
   },
+  "secretBindings": {
+    "title": "密钥绑定",
+    "description": "将项目可见的环境变量或文件密钥绑定到此实例。密钥明文仅注入运行中的实例环境或 tmpfs 文件。",
+    "restartNotice": "实例当前正在运行，密钥绑定变更将在下次重启实例后生效。",
+    "empty": "当前项目下暂无可绑定的密钥。",
+    "updated": "已更新实例密钥绑定",
+    "unusable": "当前不可用",
+    "toggle": "切换密钥 {name} 绑定状态",
+    "scopes": {
+      "tenant": "租户",
+      "project": "项目",
+      "user": "个人"
+    },
+    "types": {
+      "env": "环境变量",
+      "file": "文件"
+    }
+  },
   "desired": {
     "hibernated": "休眠",
     "running": "运行",
@@ -332,6 +352,15 @@
     "description": "{name} 的当前数据无法备份。再次重建会把最近的快照恢复到一组新卷；快照之后的改动留在原卷中，原卷会保留，可由管理员导出。",
     "confirm": "从快照恢复",
     "failed": "{name} 需要确认后才能从更早的快照恢复"
+  },
+  "targetSelect": {
+    "label": "执行目标",
+    "keepCurrent": "保持当前执行目标",
+    "autoSchedule": "使用原目标或自动调度",
+    "current": "当前",
+    "currentOption": "{name}（{type} · 当前）",
+    "option": "{name}（{type}）",
+    "hint": "保持默认将沿用原执行目标；也可选择该项目可用的其他就绪执行目标进行跨目标迁移。"
   },
   "activity": {
     "title": "活动记录",

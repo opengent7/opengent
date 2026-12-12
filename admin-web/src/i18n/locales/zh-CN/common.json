@@ -83,6 +83,10 @@
       "originChangeHeaders": "修改目标地址域名（Origin）时，为防止已有加密自定义请求头泄露到新域名，请重新填写或清空自定义请求头。",
       "originChangeSecret": "修改目标地址域名（Origin）时，为防止已有签名密钥泄露到新域名，请重新填写或清除签名密钥。",
       "pluginInUse": "仍有 {count} 个模型网关供应商正在引用该插件，请先删除对应供应商后再卸载。",
+      "managedModelEnvNamed": "环境变量 {env} 由平台托管用于模型访问，不能通过密钥绑定覆盖。",
+      "managedModelEnv": "该密钥对应的环境变量由平台托管用于模型访问，不能通过密钥绑定覆盖。",
+      "reservedEnvNameNamed": "环境变量 {env} 为平台保留变量，不能通过密钥绑定设置。",
+      "reservedEnvName": "该密钥对应的环境变量为平台保留变量，不能通过密钥绑定设置。",
       "providerPlugin": {
         "allowlist": "该插件包不在平台审批通过的 Magpie 供应商插件白名单中，请联系超级管理员在「平台设置 → 模型网关」中添加后重试。",
         "platform_disabled": "平台总闸门 allow_provider_plugins（D-129）未开启，请联系超级管理员在「平台设置 → 模型网关」中放开。",
