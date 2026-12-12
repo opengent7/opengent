@@ -2481,3 +2481,181 @@ func TestRound7FinalRegressions(t *testing.T) {
 		})
 	}
 }
+
+func TestRound8FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		tsBefore = "2026-12-11T10:00:00Z"
+		tsMiddle = "2026-12-11T11:00:00Z"
+		tsCutoff = "2026-12-11T12:00:00Z"
+		tsAfter  = "2026-12-11T13:00:00Z"
+		v1Base   = `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
+	)
+
+	// 1. P1-D: og_pv, ogt_/ogvk. tokens, JSON array values under sensitive keys, parens before %74oken,
+	// 4-level embedded JSON, excessive nesting fail-closed, AND safe [REDACTED] brackets.
+	marker := "SyntheticMarkerValue1234567890abcd"
+	for _, tc := range []struct {
+		name, text string
+		reject     bool
+	}{
+		{"safe-brackets", "https://example.invalid/?og_ticket=[REDACTED]&return_to=%2F", false},
+		{"og-pv-cookie", "Cookie: og_pv=" + marker, true},
+		{"ogt-token", "trace ogt_" + marker, true},
+		{"ogvk-token", "trace ogvk.k1." + marker, true},
+		{"url-values-array", `{"og_ticket":["` + marker + `"]}`, true},
+		{"parens-then-encoded-token", "https://example.invalid/?filter=a(b)&%74oken=" + marker, true},
+		{"deep-embedded-json", `{"request":{"context":{"details":{"header":"Cookie: og_gw=` + marker + `"}}}}`, true},
+		{"excessive-nesting-fail-closed", strings.Repeat(`{"a":`, 40) + `"ok"` + strings.Repeat(`}`, 40), true},
+	} {
+		t.Run("r8-cred-"+tc.name, func(t *testing.T) {
+			err := checkNoSecrets(tc.text)
+			if (err != nil) != tc.reject {
+				t.Fatalf("checkNoSecrets(%s) reject=%v got err=%v", tc.name, tc.reject, err)
+			}
+			// Also verify select-candidates redacts without leaking.
+			threads := []T3ThreadSummary{{ProjectID: "proj", ThreadID: "c1", LatestRunID: "r1", Status: "completed", Title: tc.text, Link: tc.text}}
+			inRaw, _ := json.Marshal(T3ThreadListInput{ProjectID: "proj", Threads: &threads})
+			var out bytes.Buffer
+			if serr := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir()}, bytes.NewReader(inRaw), &out); serr != nil {
+				t.Fatalf("select-candidates failed: %v", serr)
+			}
+			if tc.reject && bytes.Contains(out.Bytes(), []byte(marker)) {
+				t.Fatalf("select-candidates leaked marker for %s", tc.name)
+			}
+		})
+	}
+
+	// 2. P1-D: Duplicate JSON object member in V1 line cannot mask earlier secret from backup.
+	dupDir := t.TempDir()
+	dupLine := strings.Replace(v1Base, `"score":0.4`, `"score":0.4,"reason":"Cookie: og_gw=dup_secret_val","reason":"safe"`, 1)
+	_ = os.WriteFile(filepath.Join(dupDir, v1ScoresName), []byte(dupLine+"\n"), 0o600)
+	if _, derr := MigrateV1Ledger(loaded, dupDir, "proj", true); derr == nil {
+		t.Fatalf("dry-run V1 migration must reject duplicate JSON keys")
+	}
+	if _, rerr := MigrateV1Ledger(loaded, dupDir, "proj", false); rerr == nil {
+		t.Fatalf("real V1 migration must reject duplicate JSON keys")
+	}
+	if backups, _ := filepath.Glob(filepath.Join(dupDir, "opengent-scores.v1.backup-*.jsonl")); len(backups) != 0 {
+		t.Fatalf("rejected duplicate-key V1 migration must not write backup")
+	}
+
+	// 3. P1-E: Mutating v1_migration recordedAt away from finishedAt marks corrupt and blocks replay/scoring.
+	wmDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(wmDir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loaded, wmDir, "proj", false); err != nil {
+		t.Fatal(err)
+	}
+	rawWM, _ := os.ReadFile(filepath.Join(wmDir, eventsV2Name))
+	var wmEv LedgerEvent
+	_ = json.Unmarshal(bytes.TrimSpace(rawWM), &wmEv)
+	wmEv.RecordedAt = tsBefore
+	encWM, _ := marshalJSONNoEscape(wmEv)
+	_ = os.WriteFile(filepath.Join(wmDir, eventsV2Name), append(encWM, '\n'), 0o600)
+	if _, derr := MigrateV1Ledger(loaded, wmDir, "proj", true); derr == nil {
+		t.Fatalf("tampered v1 recordedAt must fail dry-run replay")
+	}
+	evsWM, corruptWM, _ := readLedgerEvents(wmDir, loaded)
+	one := 1
+	stWM := ComputeLedgerState(loaded, evsWM, corruptWM, "proj", &one)
+	if corruptWM == 0 || stWM.Gate.ProposalAllowed {
+		t.Fatalf("tampered v1 recordedAt must mark corrupt & close gate: corrupt=%d", corruptWM)
+	}
+
+	// 4. P1-E: Conflicting task_scored revision requires explicit supersedesEventId matching revised scorer (not empty or another scorer).
+	for _, mode := range []string{"missing", "wrong-scorer"} {
+		t.Run("r8-supersede-"+mode, func(t *testing.T) {
+			sDir := t.TempDir()
+			for _, th := range []string{"one", "two"} {
+				_, _, _ = RecordJudgeScores(loaded, sDir, JudgeInput{
+					ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: tsBefore,
+					Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+				}, "rev", "drv", "mdl")
+			}
+			_, _, _ = RecordJudgeScores(loaded, sDir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "three", RunID: "r1", Status: "completed", RecordedAt: tsBefore,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+			}, "rev", "drv", "mdl")
+			otherEv, _, err := RecordJudgeScores(loaded, sDir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "three", RunID: "r1", Status: "completed", RecordedAt: tsMiddle,
+				Judgments: map[string]JudgeScoreItem{"test-quality": {Label: "well_tested", Category: "pass"}},
+			}, "rev", "drv", "mdl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = RecordJudgeScores(loaded, sDir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "three", RunID: "r1", Status: "completed", RecordedAt: tsAfter, Supersede: true,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rawS, _ := os.ReadFile(filepath.Join(sDir, eventsV2Name))
+			linesS := strings.Split(strings.TrimSuffix(string(rawS), "\n"), "\n")
+			var lastS LedgerEvent
+			_ = json.Unmarshal([]byte(linesS[len(linesS)-1]), &lastS)
+			if mode == "missing" {
+				lastS.SupersedesEventID = ""
+			} else {
+				lastS.SupersedesEventID = otherEv.EventID
+			}
+			encS, _ := marshalJSONNoEscape(lastS)
+			linesS[len(linesS)-1] = string(encS)
+			_ = os.WriteFile(filepath.Join(sDir, eventsV2Name), []byte(strings.Join(linesS, "\n")+"\n"), 0o600)
+			evsS, corruptS, _ := readLedgerEvents(sDir, loaded)
+			three := 3
+			stS := ComputeLedgerState(loaded, evsS, corruptS, "proj", &three)
+			if corruptS == 0 || stS.Gate.ProposalAllowed {
+				t.Fatalf("supersession damage %s must mark corrupt & close gate: corrupt=%d gate=%+v", mode, corruptS, stS.Gate)
+			}
+		})
+	}
+
+	// 5. P1-E: Removing finding.refType on migrated PR/commit event must mark corrupt.
+	rtDir := t.TempDir()
+	v1PR := strings.Replace(v1Base, `"resolved":false`, `"resolved":true,"prUrl":"https://github.com/org/repo/pull/1"`, 1)
+	_ = os.WriteFile(filepath.Join(rtDir, v1ScoresName), []byte(v1PR+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loaded, rtDir, "proj", false); err != nil {
+		t.Fatal(err)
+	}
+	rawRT, _ := os.ReadFile(filepath.Join(rtDir, eventsV2Name))
+	linesRT := strings.Split(strings.TrimSuffix(string(rawRT), "\n"), "\n")
+	var lastRT LedgerEvent
+	_ = json.Unmarshal([]byte(linesRT[len(linesRT)-1]), &lastRT)
+	lastRT.Finding.RefType = ""
+	encRT, _ := marshalJSONNoEscape(lastRT)
+	linesRT[len(linesRT)-1] = string(encRT)
+	_ = os.WriteFile(filepath.Join(rtDir, eventsV2Name), []byte(strings.Join(linesRT, "\n")+"\n"), 0o600)
+	if _, corruptRT, _ := readLedgerEvents(rtDir, loaded); corruptRT == 0 {
+		t.Fatalf("missing finding.refType on migrated pr_opened must mark corrupt")
+	}
+
+	// 6. P1-B: Ambiguous short commit SHA in V1 migration must be deterministically rejected regardless of order.
+	prefix := "https://github.com/org/repo/commit/1234567"
+	makeLine := func(th, u string) string {
+		l := strings.Replace(v1Base, `"threadId":"old"`, `"threadId":"`+th+`"`, 1)
+		return strings.Replace(l, `"resolved":false`, `"resolved":true,"prUrl":"`+u+`"`, 1)
+	}
+	for _, shortFirst := range []bool{false, true} {
+		ambDir := t.TempDir()
+		var rows []string
+		if shortFirst {
+			rows = append(rows, makeLine("short", prefix))
+		}
+		for _, ch := range []string{"a", "b", "c", "d"} {
+			rows = append(rows, makeLine("full-"+ch, prefix+strings.Repeat(ch, 33)))
+		}
+		if !shortFirst {
+			rows = append(rows, makeLine("short", prefix))
+		}
+		_ = os.WriteFile(filepath.Join(ambDir, v1ScoresName), []byte(strings.Join(rows, "\n")+"\n"), 0o600)
+		_, ambErr := MigrateV1Ledger(loaded, ambDir, "proj", true)
+		if ambErr == nil || !strings.Contains(strings.ToLower(ambErr.Error()), "ambig") {
+			t.Fatalf("shortFirst=%v must deterministically reject ambiguous short SHA, got: %v", shortFirst, ambErr)
+		}
+	}
+	_ = tsCutoff
+}

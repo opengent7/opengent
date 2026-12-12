@@ -40,11 +40,13 @@ const (
 	maxFindingNoteLen  = 400
 	maxLedgerLineBytes = 64 * 1024
 	maxReadLineBytes   = 16 * 1024 * 1024
+	maxSecretScanDepth = 32
 )
 
 var (
 	hardSecretPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})\b`),
+		// Provider, VCS, cloud, and OpenGent platform token prefixes (aligned with internal/domain/instance_logs.go).
+		regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|ogvk\.[A-Za-z0-9_]+\.[A-Za-z0-9_-]{20,}|og(?:t|r|i|n|s|sa|v)_[A-Za-z0-9_-]{20,})\b`),
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
 		regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
 		// Reject ANY RFC 3986 URI scheme ([a-z][a-z0-9+.-]*://, any length >= 1) carrying userinfo before host
@@ -52,10 +54,10 @@ var (
 		regexp.MustCompile(`(?i)(?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s?#"<>]*@`),
 	}
 	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+(?:"([^"]+)"|'([^']+)'|([^\s"',;}{]+))`)
-	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token|og_ticket|og_gw|x[_-]?opengent[_-]?authorization|opengent[_-]?(?:platform|tenant)[_-]?token|__host-[a-z0-9_.-]+|x[_-]?(?:api[_-]?key|auth[_-]?token|access[_-]?token|gitlab[_-]?token|hub[_-]?signature(?:[_-]?256)?)|authorization)["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{&]+))`)
-	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:access[_-]?token|api[_-]?key|apikey|token|secret|password|passwd|sig|signature|auth|og_ticket|og_gw|x[_-]?opengent[_-]?authorization|authorization)=([^&\s"<>]+)`)
-	sensitiveKeyNamePattern = regexp.MustCompile(`(?i)^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token|og_ticket|og_gw|x[_-]?opengent[_-]?authorization|opengent[_-]?(?:platform|tenant)[_-]?token|__host-[a-z0-9_.-]+|x[_-]?(?:api[_-]?key|auth[_-]?token|access[_-]?token|gitlab[_-]?token|hub[_-]?signature(?:[_-]?256)?)|authorization)$`)
-	sensitiveQueryKeyRegexp = regexp.MustCompile(`(?i)^(?:access[_-]?token|api[_-]?key|apikey|token|secret|secret[_-]?key|client[_-]?secret|refresh[_-]?token|private[_-]?key|password|passwd|sig|signature|auth|authorization|og_ticket|og_gw|x[_-]?opengent[_-]?authorization|opengent[_-]?(?:platform|tenant)[_-]?token|__host-[a-z0-9_.-]+)$`)
+	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|passphrase|private[_-]?key|secret|token|_authtoken|og_ticket|og_gw|og_pv|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|opengent[_-]?(?:platform|tenant)[_-]?token|__host-[a-z0-9_.-]+|x[_-]?(?:api[_-]?key|auth[_-]?token|access[_-]?token|goog[_-]?api[_-]?key|gitlab[_-]?token|hub[_-]?signature(?:[_-]?256)?)|(?:proxy[_-])?authorization)["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{&]+))`)
+	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:access[_-]?token|api[_-]?key|apikey|token|secret|password|passwd|passphrase|sig|signature|auth|og_ticket|og_gw|og_pv|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|authorization)=([^&\s"<>]+)`)
+	sensitiveKeyNamePattern = regexp.MustCompile(`(?i)^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|passphrase|private[_-]?key|secret|token|_authtoken|og_ticket|og_gw|og_pv|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|opengent[_-]?(?:platform|tenant)[_-]?token|__host-[a-z0-9_.-]+|x[_-]?(?:api[_-]?key|auth[_-]?token|access[_-]?token|goog[_-]?api[_-]?key|gitlab[_-]?token|hub[_-]?signature(?:[_-]?256)?)|(?:proxy[_-])?authorization)$`)
+	sensitiveQueryKeyRegexp = regexp.MustCompile(`(?i)^(?:access[_-]?token|api[_-]?key|apikey|token|secret|secret[_-]?key|client[_-]?secret|refresh[_-]?token|private[_-]?key|password|passwd|passphrase|sig|signature|auth|(?:proxy[_-])?authorization|_authtoken|og_ticket|og_gw|og_pv|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|x[_-]?goog[_-]?api[_-]?key|opengent[_-]?(?:platform|tenant)[_-]?token|__host-[a-z0-9_.-]+)$`)
 	safeRedactionValue      = regexp.MustCompile(`(?i)^(?:\*{3,}|x{4,}|redacted|\[redacted\]|<redacted>|\\u003credacted\\u003e|<secret>|\\u003csecret\\u003e|<token>|\\u003ctoken\\u003e|\$\{[A-Z0-9_]+\})$`)
 	threadProjectPrefixRe   = regexp.MustCompile(`^thread:project:[^:]+:(.+)$`)
 	pullPathRe              = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/pull/[1-9][0-9]*/?$`)
@@ -554,8 +556,11 @@ func hasURIWithUserinfo(s string) bool {
 }
 
 func checkDecodedQueryStringSecrets(rawQuery string, depth int) error {
-	if rawQuery == "" || depth > 4 {
+	if rawQuery == "" {
 		return nil
+	}
+	if depth > maxSecretScanDepth {
+		return errors.New("payload rejected: query nesting depth exceeds secret inspection limit")
 	}
 	vals, err := url.ParseQuery(rawQuery)
 	if err != nil {
@@ -606,9 +611,40 @@ func checkDecodedQueryStringSecrets(rawQuery string, depth int) error {
 	return nil
 }
 
+func trimUnmatchedClosingWrappers(seg string) string {
+	for len(seg) > 0 {
+		last := seg[len(seg)-1]
+		switch last {
+		case ')':
+			if strings.Count(seg, ")") > strings.Count(seg, "(") {
+				seg = seg[:len(seg)-1]
+				continue
+			}
+		case ']':
+			if strings.Count(seg, "]") > strings.Count(seg, "[") {
+				seg = seg[:len(seg)-1]
+				continue
+			}
+		case '}':
+			if strings.Count(seg, "}") > strings.Count(seg, "{") {
+				seg = seg[:len(seg)-1]
+				continue
+			}
+		case ',', ';':
+			seg = seg[:len(seg)-1]
+			continue
+		}
+		break
+	}
+	return seg
+}
+
 func checkURLQuerySecrets(s string, depth int) error {
-	if depth > 4 || (!strings.Contains(s, "?") && !strings.Contains(s, "#")) {
+	if !strings.Contains(s, "?") && !strings.Contains(s, "#") {
 		return nil
+	}
+	if depth > maxSecretScanDepth {
+		return errors.New("payload rejected: query nesting depth exceeds secret inspection limit")
 	}
 	extractSeg := func(start int, stopChars string) string {
 		end := start
@@ -618,19 +654,20 @@ func checkURLQuerySecrets(s string, depth int) error {
 			}
 			end++
 		}
-		return s[start:end]
+		return trimUnmatchedClosingWrappers(s[start:end])
 	}
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
 		case '?':
-			q := extractSeg(i+1, " \t\r\n#\"'<>)]}")
+			// Keep balanced (), [], {} inside RFC 3986 queries (e.g. ?filter=a(b)&%74oken=... and ?og_ticket=[REDACTED]).
+			q := extractSeg(i+1, " \t\r\n#\"'<>")
 			if strings.Contains(q, "=") {
 				if err := checkDecodedQueryStringSecrets(q, depth); err != nil {
 					return err
 				}
 			}
 		case '#':
-			frag := extractSeg(i+1, " \t\r\n\"'<>)]}")
+			frag := extractSeg(i+1, " \t\r\n\"'<>")
 			if strings.Contains(frag, "=") {
 				if err := checkDecodedQueryStringSecrets(frag, depth); err != nil {
 					return err
@@ -641,18 +678,105 @@ func checkURLQuerySecrets(s string, depth int) error {
 	return nil
 }
 
+// scanJSONTokensNoSecrets walks every token of a JSON document in wire order without overwriting
+// duplicate object keys, enforcing fail-closed recursion depth and sensitive-key container checks.
+func scanJSONTokensNoSecrets(raw []byte, rejectDuplicateKeys bool, depth int) error {
+	if depth > maxSecretScanDepth {
+		return errors.New("payload rejected: JSON nesting depth exceeds secret inspection limit")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := scanJSONValue(dec, false, rejectDuplicateKeys, depth); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("invalid trailing JSON tokens")
+	}
+	return nil
+}
+
+func scanJSONValue(dec *json.Decoder, underSensitiveKey, rejectDuplicateKeys bool, depth int) error {
+	if depth > maxSecretScanDepth {
+		return errors.New("payload rejected: JSON nesting depth exceeds secret inspection limit")
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch v := tok.(type) {
+	case json.Delim:
+		switch v {
+		case '{':
+			seen := map[string]bool{}
+			for dec.More() {
+				keyTok, kerr := dec.Token()
+				if kerr != nil {
+					return kerr
+				}
+				key, ok := keyTok.(string)
+				if !ok {
+					return errors.New("expected JSON object key string")
+				}
+				if rejectDuplicateKeys && seen[key] {
+					return errors.New("payload rejected: duplicate JSON object member")
+				}
+				seen[key] = true
+				if serr := checkNoSecretsDepth(key, depth+1); serr != nil {
+					return serr
+				}
+				childSensitive := underSensitiveKey || sensitiveKeyNamePattern.MatchString(strings.TrimSpace(key))
+				if verr := scanJSONValue(dec, childSensitive, rejectDuplicateKeys, depth+1); verr != nil {
+					return verr
+				}
+			}
+			if _, err := dec.Token(); err != nil {
+				return err
+			}
+		case '[':
+			for dec.More() {
+				if verr := scanJSONValue(dec, underSensitiveKey, rejectDuplicateKeys, depth+1); verr != nil {
+					return verr
+				}
+			}
+			if _, err := dec.Token(); err != nil {
+				return err
+			}
+		default:
+			return errors.New("unexpected JSON delimiter")
+		}
+	case string:
+		if underSensitiveKey {
+			trimmed := strings.TrimSpace(v)
+			if trimmed != "" && !safeRedactionValue.MatchString(trimmed) {
+				return errors.New("payload rejected: sensitive credential key holds non-redacted value")
+			}
+		}
+		if serr := checkNoSecretsDepth(v, depth+1); serr != nil {
+			return serr
+		}
+	case json.Number:
+		if underSensitiveKey && strings.TrimSpace(v.String()) != "" {
+			return errors.New("payload rejected: sensitive credential key holds non-redacted value")
+		}
+	}
+	return nil
+}
+
 func checkNoSecretsDepth(s string, depth int) error {
-	if s == "" || depth > 4 {
+	if s == "" {
 		return nil
 	}
-	// If string itself is a valid JSON object/array, decode first so JSON escapes (\u0026, \u0040, etc.)
-	// are properly unescaped before scanning keys, values, URLs, and query parameters (P1-D).
+	if depth > maxSecretScanDepth {
+		return errors.New("payload rejected: nesting depth exceeds secret inspection limit")
+	}
+	// If string itself is a valid JSON object/array, walk its raw tokens first so JSON escapes
+	// (\u0026, \u0040), arrays under sensitive keys, deeply nested objects, and duplicate keys are all scanned.
 	trimmed := strings.TrimSpace(s)
 	if (strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) ||
 		(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")) {
-		var nested any
-		if json.Unmarshal([]byte(trimmed), &nested) == nil {
-			return checkDecodedValueNoSecrets(nested, depth+1)
+		var probe any
+		if json.Unmarshal([]byte(trimmed), &probe) == nil {
+			return scanJSONTokensNoSecrets([]byte(trimmed), false, depth+1)
 		}
 	}
 	if hasURIWithUserinfo(s) {
@@ -706,15 +830,33 @@ func checkNoSecretsDepth(s string, depth int) error {
 }
 
 func checkDecodedValueNoSecrets(v any, depth int) error {
-	if depth > 6 {
-		return nil
+	return checkDecodedValueNoSecretsFlag(v, false, depth)
+}
+
+func checkDecodedValueNoSecretsFlag(v any, underSensitiveKey bool, depth int) error {
+	if depth > maxSecretScanDepth {
+		return errors.New("payload rejected: nesting depth exceeds secret inspection limit")
 	}
 	switch val := v.(type) {
 	case string:
+		if underSensitiveKey {
+			trimmed := strings.TrimSpace(val)
+			if trimmed != "" && !safeRedactionValue.MatchString(trimmed) {
+				return errors.New("payload rejected: sensitive credential key holds non-redacted value")
+			}
+		}
 		return checkNoSecretsDepth(val, depth)
+	case json.Number:
+		if underSensitiveKey && strings.TrimSpace(val.String()) != "" {
+			return errors.New("payload rejected: sensitive credential key holds non-redacted value")
+		}
+	case float64:
+		if underSensitiveKey {
+			return errors.New("payload rejected: sensitive credential key holds non-redacted value")
+		}
 	case []any:
 		for _, item := range val {
-			if err := checkDecodedValueNoSecrets(item, depth+1); err != nil {
+			if err := checkDecodedValueNoSecretsFlag(item, underSensitiveKey, depth+1); err != nil {
 				return err
 			}
 		}
@@ -723,15 +865,8 @@ func checkDecodedValueNoSecrets(v any, depth int) error {
 			if err := checkNoSecretsDepth(k, depth+1); err != nil {
 				return err
 			}
-			if sensitiveKeyNamePattern.MatchString(strings.TrimSpace(k)) {
-				if sv, ok := item.(string); ok {
-					trimmed := strings.TrimSpace(sv)
-					if trimmed != "" && !safeRedactionValue.MatchString(trimmed) {
-						return errors.New("payload rejected: sensitive credential key holds non-redacted value")
-					}
-				}
-			}
-			if err := checkDecodedValueNoSecrets(item, depth+1); err != nil {
+			childSensitive := underSensitiveKey || sensitiveKeyNamePattern.MatchString(strings.TrimSpace(k))
+			if err := checkDecodedValueNoSecretsFlag(item, childSensitive, depth+1); err != nil {
 				return err
 			}
 		}
@@ -896,6 +1031,9 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 	if len(rawLine) > maxLedgerLineBytes {
 		return LedgerEvent{}, fmt.Errorf("ledger line size %d exceeds max %d bytes", len(rawLine), maxLedgerLineBytes)
 	}
+	if err := scanJSONTokensNoSecrets(rawLine, true, 0); err != nil {
+		return LedgerEvent{}, err
+	}
 	var rawObj any
 	dec := json.NewDecoder(bytes.NewReader(rawLine))
 	dec.UseNumber()
@@ -924,13 +1062,19 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 	if strings.TrimSpace(ev.ProjectID) == "" {
 		return LedgerEvent{}, errors.New("missing projectId")
 	}
-	if _, err := parseTimestamp(ev.RecordedAt); err != nil {
+	recTime, err := parseTimestamp(ev.RecordedAt)
+	if err != nil {
 		return LedgerEvent{}, errors.New("invalid recordedAt timestamp")
 	}
+	var finTime time.Time
+	hasFinTime := false
 	if ev.Task != nil && strings.TrimSpace(ev.Task.FinishedAt) != "" {
-		if _, err := parseTimestamp(ev.Task.FinishedAt); err != nil {
+		ft, ferr := parseTimestamp(ev.Task.FinishedAt)
+		if ferr != nil {
 			return LedgerEvent{}, errors.New("invalid task.finishedAt timestamp")
 		}
+		finTime = ft
+		hasFinTime = true
 	}
 	if ev.SupersedesEventID != "" && ev.SupersedesEventID == ev.EventID {
 		return LedgerEvent{}, errors.New("supersedesEventId must not equal eventId")
@@ -952,8 +1096,11 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			return LedgerEvent{}, errors.New("task_scored requires evidenceComplete=true")
 		}
 		if isV1Source {
-			if ev.Task.RunID != "legacy" || ev.Task.Status != "legacy" || strings.TrimSpace(ev.Task.FinishedAt) == "" {
+			if ev.Task.RunID != "legacy" || ev.Task.Status != "legacy" || !hasFinTime {
 				return LedgerEvent{}, errors.New(`v1_migration task_scored requires runId="legacy", status="legacy", and non-empty finishedAt`)
+			}
+			if !recTime.Equal(finTime) {
+				return LedgerEvent{}, errors.New("v1_migration task_scored recordedAt must match task.finishedAt instant")
 			}
 			if len(ev.Scores) != len(frozenV1Scorers) {
 				return LedgerEvent{}, fmt.Errorf("v1_migration task_scored must contain all %d frozen V1 scorers", len(frozenV1Scorers))
@@ -1099,8 +1246,11 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 				return LedgerEvent{}, fmt.Errorf("v1_migration %s finding.taskKeys must reference legacy tasks", ev.Event)
 			}
 		}
-		// P1-E: Replay validates remediation refType/refUrl identically to write side (including strict v1_migration rules)!
+		// P1-E: Replay validates remediation refType/refUrl identically to write side (including explicit refType)!
 		refType := ev.Finding.RefType
+		if (ev.Event == "pr_opened" || ev.Event == "pr_merged" || ev.Event == "pr_closed") && refType == "" {
+			return LedgerEvent{}, fmt.Errorf("%s requires explicit finding.refType", ev.Event)
+		}
 		if refType == "" && ev.Finding.RefURL != "" {
 			refType = classifyRefURL(ev.Finding.RefURL)
 		}
@@ -1161,16 +1311,18 @@ type replayCauseKey struct {
 }
 
 type replayIntegrityState struct {
-	seenIDs       map[string]LedgerEvent
-	taskScores    map[string]map[string]LedgerScore
-	failedByCause map[replayCauseKey]map[string]bool
+	seenIDs           map[string]LedgerEvent
+	taskScores        map[string]map[string]LedgerScore
+	latestScorerEvent map[string]map[string]string
+	failedByCause     map[replayCauseKey]map[string]bool
 }
 
 func newReplayIntegrityState() *replayIntegrityState {
 	return &replayIntegrityState{
-		seenIDs:       map[string]LedgerEvent{},
-		taskScores:    map[string]map[string]LedgerScore{},
-		failedByCause: map[replayCauseKey]map[string]bool{},
+		seenIDs:           map[string]LedgerEvent{},
+		taskScores:        map[string]map[string]LedgerScore{},
+		latestScorerEvent: map[string]map[string]string{},
+		failedByCause:     map[replayCauseKey]map[string]bool{},
 	}
 }
 
@@ -1201,9 +1353,53 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 		if ev.Task != nil {
 			tKey := taskKeyFor(ev.ProjectID, ev.Task.RootThreadID, ev.Task.RunID)
 			curScores := rs.taskScores[tKey]
+			curLatest := rs.latestScorerEvent[tKey]
+			// P1-E: Any conflicting revision of an already-scored dimension MUST carry a valid supersedesEventId
+			// pointing to the current effective event of a revised scorer (never missing or pointing to another dimension!).
+			var changedSlugs []string
+			var overlapSlugs []string
+			for _, slug := range sortedKeys(ev.Scores) {
+				if prevSc, existed := curScores[slug]; existed {
+					overlapSlugs = append(overlapSlugs, slug)
+					if prevSc.RubricDigest != ev.Scores[slug].RubricDigest || !scoreValuesEqual(prevSc, ev.Scores[slug]) {
+						changedSlugs = append(changedSlugs, slug)
+					}
+				}
+			}
+			if len(changedSlugs) > 0 {
+				if ev.SupersedesEventID == "" {
+					return fmt.Errorf("conflicting task_scored revision for %s requires explicit supersedesEventId", tKey)
+				}
+				matchedChangedPred := false
+				for _, slug := range changedSlugs {
+					if curLatest[slug] == ev.SupersedesEventID {
+						matchedChangedPred = true
+						break
+					}
+				}
+				if !matchedChangedPred {
+					return fmt.Errorf("supersedesEventId %s does not match current effective event of revised scorer(s) for %s", ev.SupersedesEventID, tKey)
+				}
+			} else if len(overlapSlugs) > 0 && ev.SupersedesEventID != "" {
+				matchedOverlapPred := false
+				for _, slug := range overlapSlugs {
+					if curLatest[slug] == ev.SupersedesEventID {
+						matchedOverlapPred = true
+						break
+					}
+				}
+				if !matchedOverlapPred {
+					return fmt.Errorf("supersedesEventId %s does not match current effective event of overlapped scorer(s) for %s", ev.SupersedesEventID, tKey)
+				}
+			}
+
 			if curScores == nil {
 				curScores = map[string]LedgerScore{}
 				rs.taskScores[tKey] = curScores
+			}
+			if curLatest == nil {
+				curLatest = map[string]string{}
+				rs.latestScorerEvent[tKey] = curLatest
 			}
 			prevFailed := map[string]bool{}
 			for slug, sc := range curScores {
@@ -1217,6 +1413,7 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 			}
 			for slug, sc := range ev.Scores {
 				curScores[slug] = sc
+				curLatest[slug] = ev.EventID
 			}
 			nextFailed := map[string]bool{}
 			for slug, sc := range curScores {
@@ -1359,6 +1556,13 @@ func readAllFile(f *os.File) ([]byte, error) {
 }
 
 func eventsSemanticallyEqual(a, b LedgerEvent) bool {
+	if a.Source == "v1_migration" || b.Source == "v1_migration" {
+		tA, errA := parseTimestamp(a.RecordedAt)
+		tB, errB := parseTimestamp(b.RecordedAt)
+		if errA != nil || errB != nil || !tA.Equal(tB) {
+			return false
+		}
+	}
 	norm := func(e LedgerEvent) string {
 		e.RecordedAt = ""
 		e.Factory = nil
@@ -1584,60 +1788,15 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 	var warnings []string
 	var parseErrs []string
 
-	type refGroup struct {
-		refType    string
-		refURL     string
-		categories map[string]bool
-		taskKeys   map[string]bool
-		recordedAt string
-		recordedTm time.Time
+	type rawV1Ref struct {
+		refType     string
+		canonURL    string
+		ts          string
+		tsTime      time.Time
+		taskKey     string
+		failingCats []string
 	}
-	refGroups := map[string]*refGroup{}
-	addRef := func(groupKey, refType, refURL, ts string, tsTime time.Time, taskKey string, effScore, tqScore LedgerScore) {
-		var failingCats []string
-		if !effScore.Passed && effScore.Applicable && effScore.Category != "" && effScore.Category != "pass" {
-			failingCats = append(failingCats, effScore.Category)
-		}
-		if !tqScore.Passed && tqScore.Applicable && tqScore.Category != "" && tqScore.Category != "pass" {
-			failingCats = append(failingCats, tqScore.Category)
-		}
-		if len(failingCats) == 0 {
-			// Do not attach a passing task to a finding's taskKeys.
-			return
-		}
-		// Deduplicate commit refs sharing long/short SHA prefix within the same V1 file.
-		if refURL != "" {
-			for k, existing := range refGroups {
-				if existing.refURL != "" && sameCanonicalRef(existing.refURL, refURL) {
-					groupKey = k
-					if len(refURL) > len(existing.refURL) {
-						existing.refURL = refURL
-					}
-					break
-				}
-			}
-		}
-		g, exists := refGroups[groupKey]
-		if !exists {
-			g = &refGroup{
-				refType:    refType,
-				refURL:     refURL,
-				categories: map[string]bool{},
-				taskKeys:   map[string]bool{},
-				recordedAt: ts,
-				recordedTm: tsTime,
-			}
-			refGroups[groupKey] = g
-		}
-		if tsTime.After(g.recordedTm) {
-			g.recordedTm = tsTime
-			g.recordedAt = ts
-		}
-		for _, c := range failingCats {
-			g.categories[c] = true
-		}
-		g.taskKeys[taskKey] = true
-	}
+	var rawRefs []rawV1Ref
 
 	lines := strings.Split(string(normalizeLF(rawV1)), "\n")
 	sourceCount := 0
@@ -1647,18 +1806,14 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		if line == "" {
 			continue
 		}
-		// P1-D: Decode JSON first (unescaping \u0026/\u0040/etc.), then recursively scan every key/value!
-		var rawObj any
-		if uerr := json.Unmarshal([]byte(line), &rawObj); uerr != nil {
-			if serr := checkNoSecrets(line); serr != nil {
-				parseErrs = append(parseErrs, fmt.Sprintf("line %d: %v (redact raw V1 record before migrating)", lineNum, serr))
+		// P1-D: Walk raw JSON tokens in wire order BEFORE Unmarshal (catches duplicate keys, container values,
+		// deeply nested secrets, and \uXXXX escapes before any backup file is created!).
+		if serr := scanJSONTokensNoSecrets([]byte(line), true, 0); serr != nil {
+			if rawErr := checkNoSecrets(line); rawErr != nil {
+				parseErrs = append(parseErrs, fmt.Sprintf("line %d: %v (redact raw V1 record before migrating)", lineNum, rawErr))
 				continue
 			}
-			parseErrs = append(parseErrs, fmt.Sprintf("line %d: invalid JSON", lineNum))
-			continue
-		}
-		if serr := checkDecodedValueNoSecrets(rawObj, 0); serr != nil {
-			parseErrs = append(parseErrs, fmt.Sprintf("line %d: %v (redact raw V1 record before migrating)", lineNum, serr))
+			parseErrs = append(parseErrs, fmt.Sprintf("line %d: %v (redact or repair raw V1 record before migrating)", lineNum, serr))
 			continue
 		}
 
@@ -1730,6 +1885,13 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		events = append(events, ev)
 
 		if rec.Resolved {
+			var failingCats []string
+			if !effScore.Passed && effScore.Applicable && effScore.Category != "" && effScore.Category != "pass" {
+				failingCats = append(failingCats, effScore.Category)
+			}
+			if !tqScore.Passed && tqScore.Applicable && tqScore.Category != "" && tqScore.Category != "pass" {
+				failingCats = append(failingCats, tqScore.Category)
+			}
 			u := strings.TrimSpace(rec.PRURL)
 			if u != "" {
 				rt := classifyRefURL(u)
@@ -1742,16 +1904,122 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 					parseErrs = append(parseErrs, fmt.Sprintf("line %d prUrl: %v", lineNum, rerr))
 					continue
 				}
-				canonURL := canonicalRefURL(u)
-				addRef("url:"+canonURL, rt, canonURL, ts, tsTime, tKey, effScore, tqScore)
-			} else {
-				addRef("legacy_no_ref", "legacy", "", ts, tsTime, tKey, effScore, tqScore)
+				if len(failingCats) > 0 {
+					rawRefs = append(rawRefs, rawV1Ref{
+						refType:     rt,
+						canonURL:    canonicalRefURL(u),
+						ts:          ts,
+						tsTime:      tsTime,
+						taskKey:     tKey,
+						failingCats: failingCats,
+					})
+				}
+			} else if len(failingCats) > 0 {
+				rawRefs = append(rawRefs, rawV1Ref{
+					refType:     "legacy",
+					canonURL:    "",
+					ts:          ts,
+					tsTime:      tsTime,
+					taskKey:     tKey,
+					failingCats: failingCats,
+				})
 			}
 		}
 	}
 
 	if len(parseErrs) > 0 {
 		return nil, sourceCount, warnings, fmt.Errorf("v1 migration validation failed (%d error(s)):\n  - %s", len(parseErrs), strings.Join(parseErrs, "\n  - "))
+	}
+
+	// P1-B: Deterministic commit SHA resolution & ambiguity rejection (independent of map iteration or line order!).
+	commitSHAsByPrefix := map[string]map[string]bool{}
+	for _, r := range rawRefs {
+		if r.canonURL == "" {
+			continue
+		}
+		if prefix, sha, ok := splitCommitRefURL(r.canonURL); ok {
+			if commitSHAsByPrefix[prefix] == nil {
+				commitSHAsByPrefix[prefix] = map[string]bool{}
+			}
+			commitSHAsByPrefix[prefix][sha] = true
+		}
+	}
+	resolvedCommitURL := map[string]string{}
+	for _, prefix := range sortedKeys(commitSHAsByPrefix) {
+		shas := sortedKeys(commitSHAsByPrefix[prefix])
+		slices.SortFunc(shas, func(a, b string) int {
+			if len(a) != len(b) {
+				return len(b) - len(a) // longest first
+			}
+			return strings.Compare(a, b)
+		})
+		var maximal []string
+		for _, s := range shas {
+			covered := false
+			for _, m := range maximal {
+				if strings.HasPrefix(m, s) {
+					covered = true
+					break
+				}
+			}
+			if !covered {
+				maximal = append(maximal, s)
+			}
+		}
+		for _, s := range shas {
+			var matches []string
+			for _, m := range maximal {
+				if strings.HasPrefix(m, s) {
+					matches = append(matches, m)
+				}
+			}
+			if len(matches) > 1 {
+				return nil, sourceCount, warnings, fmt.Errorf("v1 migration validation failed: ambiguous short commit SHA %q matches %d distinct commits in %s", s, len(matches), prefix)
+			}
+			if len(matches) == 1 {
+				resolvedCommitURL[prefix+s] = prefix + matches[0]
+			}
+		}
+	}
+
+	type refGroup struct {
+		refType    string
+		refURL     string
+		categories map[string]bool
+		taskKeys   map[string]bool
+		recordedAt string
+		recordedTm time.Time
+	}
+	refGroups := map[string]*refGroup{}
+	for _, r := range rawRefs {
+		finalURL := r.canonURL
+		if mapped, ok := resolvedCommitURL[finalURL]; ok {
+			finalURL = mapped
+		}
+		gKey := "legacy_no_ref"
+		if finalURL != "" {
+			gKey = "url:" + finalURL
+		}
+		g, exists := refGroups[gKey]
+		if !exists {
+			g = &refGroup{
+				refType:    r.refType,
+				refURL:     finalURL,
+				categories: map[string]bool{},
+				taskKeys:   map[string]bool{},
+				recordedAt: r.ts,
+				recordedTm: r.tsTime,
+			}
+			refGroups[gKey] = g
+		}
+		if r.tsTime.After(g.recordedTm) {
+			g.recordedTm = r.tsTime
+			g.recordedAt = r.ts
+		}
+		for _, c := range r.failingCats {
+			g.categories[c] = true
+		}
+		g.taskKeys[r.taskKey] = true
 	}
 
 	for _, gKey := range sortedKeys(refGroups) {
@@ -2175,6 +2443,7 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		allIdentical := len(scores) > 0
 		replacesAnyScorer := false
 		var replacedScorerEventID string
+		var overlapScorerEventID string
 		var matchedReplayEvent *LedgerEvent
 		for _, slug := range sortedKeys(scores) {
 			incoming := scores[slug]
@@ -2184,6 +2453,7 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 				continue
 			}
 			prevEv := latestEventByScorer[slug]
+			overlapScorerEventID = prevEv.EventID
 			if prev.RubricDigest == incoming.RubricDigest {
 				if !scoreValuesEqual(prev, incoming) {
 					allIdentical = false
@@ -2253,10 +2523,13 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		baseEventID := deterministicEventID("live", "task_scored", in.ProjectID, canonThread, in.RunID, strings.Join(digestParts, ","))
 		eventID := baseEventID
 		supersedesID := ""
-		if in.Supersede || replacesAnyScorer || existingIDs[baseEventID] {
-			if replacedScorerEventID != "" {
+		if in.Supersede || replacesAnyScorer || overlapScorerEventID != "" || existingIDs[baseEventID] {
+			switch {
+			case replacedScorerEventID != "":
 				supersedesID = replacedScorerEventID
-			} else if latestTaskEvent != nil {
+			case overlapScorerEventID != "":
+				supersedesID = overlapScorerEventID
+			case latestTaskEvent != nil:
 				supersedesID = latestTaskEvent.EventID
 			}
 			if in.Supersede || existingIDs[baseEventID] {
@@ -2515,9 +2788,22 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 					return fmt.Errorf("category cannot record finding_reopened from status %q", curStatus)
 				}
 				if findingCopy.RefURL != "" {
-					matchesKnown := containsCanonicalRef(fs.OpenRefs, findingCopy.RefURL) || containsCanonicalRef(fs.MergedRefs, findingCopy.RefURL)
-					if !matchesKnown {
+					matchCount := 0
+					for _, ref := range fs.OpenRefs {
+						if sameCanonicalRef(ref, findingCopy.RefURL) {
+							matchCount++
+						}
+					}
+					for _, ref := range fs.MergedRefs {
+						if sameCanonicalRef(ref, findingCopy.RefURL) {
+							matchCount++
+						}
+					}
+					if matchCount == 0 {
 						return errors.New("refUrl does not match any active or merged ref for this category")
+					}
+					if matchCount > 1 {
+						return errors.New("ambiguous short commit SHA refUrl matches multiple refs for this category")
 					}
 				}
 			}
@@ -2770,9 +3056,15 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			scoredThreads[canonThread] = ev.Task.RunID
 			if ev.Source == "v1_migration" {
 				ck := legacyCutoffKey(ev.ProjectID, canonThread)
-				if prevT, ok := legacyCutoffTimes[ck]; !ok || evTime.After(prevT) {
-					legacyCutoffTimes[ck] = evTime
-					legacyCutoffs[ck] = ev.RecordedAt
+				cutoffTime := evTime
+				cutoffStr := ev.RecordedAt
+				if te.hasFinishedAt && te.effectiveTime.After(cutoffTime) {
+					cutoffTime = te.effectiveTime
+					cutoffStr = te.finishedAt
+				}
+				if prevT, ok := legacyCutoffTimes[ck]; !ok || cutoffTime.After(prevT) {
+					legacyCutoffTimes[ck] = cutoffTime
+					legacyCutoffs[ck] = cutoffStr
 				}
 			}
 			for _, slug := range sortedKeys(ev.Scores) {
@@ -2822,11 +3114,19 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					if rr, ok := ct.refs[targetURL]; ok {
 						return targetURL, rr, true
 					}
+					var matchedKey string
+					var matchedRec *refRecord
+					matchCount := 0
 					for _, rk := range ct.refOrder {
 						rr := ct.refs[rk]
 						if rr.refURL != "" && sameCanonicalRef(rr.refURL, targetURL) {
-							return rk, rr, true
+							matchedKey = rk
+							matchedRec = rr
+							matchCount++
 						}
+					}
+					if matchCount == 1 {
+						return matchedKey, matchedRec, true
 					}
 					return "", nil, false
 				}

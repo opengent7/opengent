@@ -246,6 +246,12 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if serr := scanJSONTokensNoSecrets(raw, true, 0); serr != nil {
+		if rawErr := checkNoSecrets(string(raw)); rawErr != nil {
+			return rawErr
+		}
+		return serr
+	}
 	var in JudgeInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return fmt.Errorf("parse judge input JSON: %w", err)
@@ -284,6 +290,12 @@ func runFindingEvent(args []string, stdin io.Reader, stdout io.Writer) error {
 	raw, err := readInput(*inputPath, stdin)
 	if err != nil {
 		return err
+	}
+	if serr := scanJSONTokensNoSecrets(raw, true, 0); serr != nil {
+		if rawErr := checkNoSecrets(string(raw)); rawErr != nil {
+			return rawErr
+		}
+		return serr
 	}
 	var in FindingInput
 	if err := json.Unmarshal(raw, &in); err != nil {
