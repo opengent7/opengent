@@ -157,9 +157,19 @@ func continueAfterScan(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder
 			return err
 		}
 	}
+	buildCreator := b.CreatedBy.String
+	if configured.OwnerID == "" && img.ProjectID.String != "" {
+		owner, err := resolveProjectVerificationOwner(ctx, q, b.TenantID, img.ProjectID.String, buildCreator)
+		if err != nil {
+			return err
+		}
+		if owner != "" {
+			buildCreator = owner
+		}
+	}
 	verifier, ok := domain.ResolveImageVerifier(domain.ImageVerifier{
 		ProjectID: configured.ProjectID, OwnerID: configured.OwnerID, InstanceClass: configured.InstanceClass,
-	}, img.ProjectID.String, b.CreatedBy.String)
+	}, img.ProjectID.String, buildCreator)
 	if !ok {
 		if policy.RequireTenantImageVerification {
 			return setBuildOutcome(ctx, q, rec, b, domain.BuildRejected, domain.BuildErrVerificationNotConfigured,
@@ -185,6 +195,36 @@ func continueAfterScan(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder
 		return err
 	}
 	return setBuildOutcome(ctx, q, rec, b, domain.BuildVerifying, "", "", domain.VerificationRunning, v.ID)
+}
+
+func resolveProjectVerificationOwner(ctx context.Context, q *sqlc.Queries, tenantID, projectID, creator string) (string, error) {
+	project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return creator, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if creator != "" {
+		err := checkInstanceOwner(ctx, q, project, creator)
+		if err == nil {
+			return creator, nil
+		}
+		var ae *errs.Error
+		if !errors.As(err, &ae) || ae.Code != errs.CodeInvalidArgument {
+			return "", err
+		}
+	}
+	fallback, err := q.FindFallbackVerificationOwner(ctx, sqlc.FindFallbackVerificationOwnerParams{
+		TenantID: tenantID, ProjectID: projectID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return creator, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return fallback, nil
 }
 
 func setBuildOutcome(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, b sqlc.CustomImageBuild, status, code, msg, verification, verificationID string) error {

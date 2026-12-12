@@ -529,6 +529,9 @@ func (s *CustomImageService) Delete(ctx context.Context, id string) error {
 		if n > 0 {
 			return errs.New(errs.CodeImageInUse, "the custom image is used by instances").WithDetails(map[string]any{"instances": n})
 		}
+		if err := q.ClearPurgedCustomImageRefs(ctx, sqlc.ClearPurgedCustomImageRefsParams{TenantID: a.tenantID, CustomImageID: id}); err != nil {
+			return err
+		}
 		if _, err := q.DeleteCustomImage(ctx, sqlc.DeleteCustomImageParams{TenantID: a.tenantID, ID: id}); err != nil {
 			return err
 		}

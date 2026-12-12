@@ -69,8 +69,8 @@
 
 ## 在线验证（D-070 泛化）
 
-- 扫描通过（或豁免）后，修订还没有通过验证的构建（手动、修订触发或重新扫描；Runtime 发布或拉黑触发的自动重建不做）进入 `verifying`：控制面写一条 `runtime_verifications`（`custom_image_build_id` 非空），由 Runtime 验证的同一个周期任务（每分钟）以构建产物建一个正常受配额约束的实例（`custom_image_id` / `custom_image_build_id` 指向该构建，拉取凭据照常签发），实例运行后经 og-init `selfcheck` 检查，再强制删除。通过为 `succeeded` / `verification_status = passed`，失败或 15 分钟未就绪为 `rejected` / `IMAGE_VERIFICATION_FAILED`。
-- 验证用的项目与所有者：镜像设置 `verification`（项目、所有者、可选规格）；没有设置时项目自用镜像用该项目与构建的发起人；租户公用镜像没有设置时跳过在线验证（只做构建机上的检查与冒烟，`verification_status = skipped`；租户开关 `require_tenant_image_verification` 打开时改为拒绝，见"管理开关"）。
+- 扫描通过（或豁免）后，修订还没有通过验证的构建（手动、修订触发或重新扫描；Runtime 发布或拉黑触发的自动重建不做）进入 `verifying`：控制面写一条 `runtime_verifications`（`custom_image_build_id` 非空），由 Runtime 验证的同一个周期任务（每分钟）以构建产物建一个临时系统验证实例（`custom_image_id` / `custom_image_build_id` 指向该构建，拉取凭据照常签发，且豁免成员/项目/租户实例配额以免日常配额占满阻塞验证），实例运行后经 og-init `selfcheck` 检查，再强制删除。通过为 `succeeded` / `verification_status = passed`，失败或 15 分钟未就绪为 `rejected` / `IMAGE_VERIFICATION_FAILED`（验证实例创建失败时透出安全的归类原因）。
+- 验证用的项目与所有者：镜像设置 `verification`（项目、所有者、可选规格）；没有设置时项目自用镜像优先使用该项目与构建发起人，当发起人非项目/租户可建实例的活跃人类成员（例如平台超管或服务账号）时自动回退到该项目中具备建实例权限的活跃人类成员（优先项目管理员、项目成员，其次租户管理员）；租户公用镜像没有设置时跳过在线验证（只做构建机上的检查与冒烟，`verification_status = skipped`；租户开关 `require_tenant_image_verification` 打开时改为拒绝，见"管理开关"）。
 - 验证频率是租户开关 `verification_mode`（默认 `first_build_per_revision`，即上一条；`every_build` 每个构建都验证，含自动重建与重新扫描；`never` 不做在线验证），不能比平台下限 `verification_min_mode` 宽松。
 - 清理遵循 D-068：OpenSandbox 目标返回 `DATA_CLEANUP_REQUIRED` 时保留数据与记录，待人工确认。
 

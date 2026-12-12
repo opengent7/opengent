@@ -333,6 +333,46 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		t.Fatalf("second build of a verified revision: %v", r.body)
 	}
 
+	// 平台超管（非租户成员）触发项目自定义镜像构建且未显式配置 verification.owner_id 时，应自动回退到项目内活跃成员完成在线验证，且验证实例 purged 后可直接删除镜像。
+	superImgRes := c.do(http.MethodPost, "/custom-images", map[string]any{
+		"key": "proj-super", "name": "Proj Super", "project_id": w.p2,
+		"spec": map[string]any{"version": 1, "apt": []string{"git"}},
+	}, bearer(w.super), hA)
+	expect(t, superImgRes, http.StatusCreated, "")
+	superImg := superImgRes.str("id")
+	expect(t, c.do(http.MethodPost, "/custom-images/"+superImg+"/revisions/1:approve", nil, bearer(w.adminA), hA), http.StatusOK, "")
+	node.rt.selfcheckFails.Store(false)
+	superBuildID := c.do(http.MethodPost, "/custom-images/"+superImg+":build", nil, bearer(w.super), hA).str("id")
+	superBuild := waitBuild(superBuildID, domain.BuildVerifying, domain.BuildSucceeded, domain.BuildRejected, domain.BuildFailed)
+	if superBuild.str("status") != domain.BuildVerifying || superBuild.str("verification_id") == "" {
+		t.Fatalf("super-triggered build verifying: %v", superBuild.body)
+	}
+	if err := lp.built.RuntimeVerifications.SweepVerifications(ctx, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	var superVerifInst string
+	if err := platformRow(`SELECT coalesce(instance_id, '') FROM runtime_verifications WHERE id = $1`, superBuild.str("verification_id")).Scan(&superVerifInst); err != nil || superVerifInst == "" {
+		t.Fatalf("super-triggered verification instance: %q %v", superVerifInst, err)
+	}
+	eventually(t, "super verification instance running", func() bool {
+		var state string
+		return platformRow(`SELECT state FROM agent_instances WHERE id = $1`, superVerifInst).Scan(&state) == nil &&
+			(state == "running" || state == "deleting" || state == "purged")
+	})
+	if err := lp.built.RuntimeVerifications.SweepVerifications(ctx, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "super verification instance purged", func() bool {
+		var state string
+		return platformRow(`SELECT state FROM agent_instances WHERE id = $1`, superVerifInst).Scan(&state) == nil && state == "purged"
+	})
+	superDone := c.do(http.MethodGet, "/custom-image-builds/"+superBuildID, nil, bearer(w.adminA), hA)
+	if superDone.str("status") != domain.BuildSucceeded || superDone.str("verification_status") != domain.VerificationPassed {
+		t.Fatalf("super-triggered build passed: %v", superDone.body)
+	}
+	expect(t, c.do(http.MethodPost, "/custom-images/"+superImg+":publish", map[string]any{"revision": 1}, bearer(w.adminA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodDelete, "/custom-images/"+superImg, nil, bearer(w.adminA), hA), http.StatusNoContent, "")
+
 	if _, err := platformExec(`UPDATE tenants SET quota_overrides = quota_overrides || '{"image_storage_gib": 0}'::jsonb WHERE id = $1`, w.tenantA); err != nil {
 		t.Fatal(err)
 	}
