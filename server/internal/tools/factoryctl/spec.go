@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +17,16 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 )
+
+var forbiddenDeliveryIDHeaders = map[string]bool{
+	"authorization":            true,
+	"proxy-authorization":      true,
+	"cookie":                   true,
+	"set-cookie":               true,
+	"x-api-key":                true,
+	"x-auth-token":             true,
+	"x-opengent-authorization": true,
+}
 
 type LoadedFactory struct {
 	RepoRoot     string
@@ -225,10 +237,20 @@ func (a *AutomationDef) IsEnabled() bool {
 	return a.Enabled == nil || *a.Enabled
 }
 
+type repoKey struct {
+	owner string
+	name  string
+	forge string
+}
+
 func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	absRepo, err := filepath.Abs(filepath.Clean(repoRoot))
 	if err != nil {
 		return nil, fmt.Errorf("resolve repo root: %w", err)
+	}
+	realRepo, err := filepath.EvalSymlinks(absRepo)
+	if err != nil {
+		return nil, fmt.Errorf("eval repo root symlinks: %w", err)
 	}
 	factoryDir := filepath.Join(absRepo, ".factory")
 	info, err := os.Lstat(factoryDir)
@@ -236,7 +258,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		return nil, fmt.Errorf("stat .factory directory: %w", err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return nil, fmt.Errorf(".factory must be a real directory (not a symlink)")
+		return nil, errors.New(".factory must be a real directory (not a symlink)")
 	}
 
 	// Reject any symlinks anywhere inside .factory/ (SPEC.md §2).
@@ -244,25 +266,39 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		return nil, err
 	}
 
-	readOptional := func(rel string) ([]byte, error) {
-		p := filepath.Join(factoryDir, rel)
-		raw, rerr := os.ReadFile(p) //nolint:gosec // validated path inside .factory directory
-		if errors.Is(rerr, os.ErrNotExist) {
-			return nil, nil
+	readRequiredRegular := func(rel string) ([]byte, error) {
+		p, perr := safeJoinContained(factoryDir, rel)
+		if perr != nil {
+			return nil, perr
 		}
-		return raw, rerr
+		st, serr := os.Lstat(p)
+		if serr != nil {
+			return nil, fmt.Errorf("missing required file .factory/%s: %w", filepath.ToSlash(rel), serr)
+		}
+		if st.IsDir() || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+			return nil, fmt.Errorf(".factory/%s must be a regular non-symlink file", filepath.ToSlash(rel))
+		}
+		raw, rerr := os.ReadFile(p) //nolint:gosec // validated regular file inside .factory
+		if rerr != nil {
+			return nil, rerr
+		}
+		if len(bytes.TrimSpace(raw)) == 0 {
+			return nil, fmt.Errorf(".factory/%s must not be empty", filepath.ToSlash(rel))
+		}
+		return raw, nil
 	}
-	extSchemaRaw, err := readOptional(filepath.Join("contracts", "opengent.schema.json"))
+
+	extSchemaRaw, err := readRequiredRegular(filepath.Join("contracts", "opengent.schema.json"))
 	if err != nil {
-		return nil, fmt.Errorf("read opengent contract schema: %w", err)
+		return nil, err
 	}
-	stageResultRaw, err := readOptional(filepath.Join("contracts", "stage-result.schema.json"))
+	stageResultRaw, err := readRequiredRegular(filepath.Join("contracts", "stage-result.schema.json"))
 	if err != nil {
-		return nil, fmt.Errorf("read stage-result contract schema: %w", err)
+		return nil, err
 	}
-	ledgerEventRaw, err := readOptional(filepath.Join("contracts", "ledger-event.schema.json"))
+	ledgerEventRaw, err := readRequiredRegular(filepath.Join("contracts", "ledger-event.schema.json"))
 	if err != nil {
-		return nil, fmt.Errorf("read ledger-event contract schema: %w", err)
+		return nil, err
 	}
 
 	schemas, err := compileAllSchemas(extSchemaRaw, stageResultRaw, ledgerEventRaw)
@@ -275,11 +311,10 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		errs = append(errs, fmt.Sprintf(format, args...))
 	}
 
-	// 1. Parse & validate factory.yaml.
-	factoryPath := filepath.Join(factoryDir, "factory.yaml")
-	factoryRaw, err := os.ReadFile(factoryPath) //nolint:gosec // validated path inside .factory directory
+	// 1. Parse & validate factory.yaml (strict single YAML document, no duplicate keys).
+	factoryRaw, err := readRequiredRegular("factory.yaml")
 	if err != nil {
-		return nil, fmt.Errorf("read .factory/factory.yaml: %w", err)
+		return nil, err
 	}
 	factoryMap, err := parseStrictYAMLMap(factoryRaw, "factory.yaml")
 	if err != nil {
@@ -288,47 +323,63 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	if err := validateAgainstSchema(schemas.factory, factoryMap, "factory.yaml"); err != nil {
 		addErr("%v", err)
 	}
-	if schemas.extFactory != nil {
-		if extVal, ok := factoryMap["x-opengent"]; ok {
-			if err := validateAgainstSchema(schemas.extFactory, extVal, "factory.yaml#x-opengent"); err != nil {
-				addErr("%v", err)
-			}
-		} else {
-			addErr("factory.yaml: missing required x-opengent extension")
+	if extVal, ok := factoryMap["x-opengent"]; ok {
+		if err := validateAgainstSchema(schemas.extFactory, extVal, "factory.yaml#x-opengent"); err != nil {
+			addErr("%v", err)
 		}
+	} else {
+		addErr("factory.yaml: missing required x-opengent extension")
 	}
+
 	var manifest FactoryManifest
-	if err := yaml.Unmarshal(factoryRaw, &manifest); err != nil {
-		return nil, fmt.Errorf("decode factory.yaml: %w", err)
+	if err := decodeStrictSingleYAML(factoryRaw, &manifest, "factory.yaml"); err != nil {
+		return nil, err
 	}
 
 	// Repository invariants & x-opengent.
-	repoSet := map[string]int{}
+	forgeSet := map[string]bool{}
+	for _, f := range manifest.CodeForges {
+		forgeSet[f] = true
+	}
+	defaultForge := ""
+	if len(manifest.CodeForges) == 1 {
+		defaultForge = manifest.CodeForges[0]
+	}
+
+	repoByOwnerName := map[string]int{}
+	repoTuples := map[repoKey]bool{}
 	for idx, r := range manifest.Repositories {
-		if len(manifest.CodeForges) > 1 && strings.TrimSpace(r.CodeForge) == "" {
-			addErr("factory.yaml: repositories[%d] (%s/%s) must declare codeForge when multiple codeForges are enabled", idx, r.Owner, r.Name)
+		forge := strings.TrimSpace(r.CodeForge)
+		if forge == "" {
+			if len(manifest.CodeForges) > 1 {
+				addErr("factory.yaml: repositories[%d] (%s/%s) must declare codeForge when multiple codeForges are enabled", idx, r.Owner, r.Name)
+			} else {
+				forge = defaultForge
+			}
+		} else if len(forgeSet) > 0 && !forgeSet[forge] {
+			addErr("factory.yaml: repositories[%d] (%s/%s) uses codeForge %q not enabled in factory.yaml codeForges", idx, r.Owner, r.Name, forge)
 		}
 		key := r.Owner + "/" + r.Name
-		repoSet[key]++
-		if schemas.extRepository != nil {
-			if rawRepos, ok := factoryMap["repositories"].([]any); ok && idx < len(rawRepos) {
-				if rm, ok := rawRepos[idx].(map[string]any); ok {
-					if ext, ok := rm["x-opengent"]; ok {
-						if err := validateAgainstSchema(schemas.extRepository, ext, fmt.Sprintf("factory.yaml#repositories[%d].x-opengent", idx)); err != nil {
-							addErr("%v", err)
-						}
+		repoByOwnerName[key]++
+		repoTuples[repoKey{owner: r.Owner, name: r.Name, forge: forge}] = true
+
+		if rawRepos, ok := factoryMap["repositories"].([]any); ok && idx < len(rawRepos) {
+			if rm, ok := rawRepos[idx].(map[string]any); ok {
+				if ext, ok := rm["x-opengent"]; ok {
+					if err := validateAgainstSchema(schemas.extRepository, ext, fmt.Sprintf("factory.yaml#repositories[%d].x-opengent", idx)); err != nil {
+						addErr("%v", err)
 					}
 				}
 			}
 		}
 		if r.XOpengent != nil {
 			if r.XOpengent.Path != "" {
-				if _, perr := safeJoinContained(absRepo, r.XOpengent.Path); perr != nil {
+				if _, perr := safeJoinContainedReal(absRepo, realRepo, r.XOpengent.Path, false); perr != nil {
 					addErr("factory.yaml: repository %s x-opengent.path %q: %v", key, r.XOpengent.Path, perr)
 				}
 			}
 			if r.XOpengent.Gitlink != "" {
-				if _, gerr := safeJoinContained(absRepo, r.XOpengent.Gitlink); gerr != nil {
+				if _, gerr := safeJoinContainedReal(absRepo, realRepo, r.XOpengent.Gitlink, false); gerr != nil {
 					addErr("factory.yaml: repository %s x-opengent.gitlink %q: %v", key, r.XOpengent.Gitlink, gerr)
 				}
 			}
@@ -383,6 +434,15 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	loadYAMLDir("runners", schemas.runner, loaded.Runners)
 	loadYAMLDir("webhooks", schemas.webhook, loaded.Webhooks)
 
+	// Validate webhook security invariants (deliveryIdHeader must not be a credential header).
+	for whName, wh := range loaded.Webhooks {
+		if hdr, ok := wh["deliveryIdHeader"].(string); ok {
+			if forbiddenDeliveryIDHeaders[strings.ToLower(strings.TrimSpace(hdr))] {
+				addErr("webhooks/%s.yaml: deliveryIdHeader %q must not reference a credential/auth header", whName, hdr)
+			}
+		}
+	}
+
 	// 3. Load workers/<name>/worker.md (at least 1, exactly 1 foreman).
 	workersDir := filepath.Join(factoryDir, "workers")
 	workerEntries, err := os.ReadDir(workersDir)
@@ -413,17 +473,15 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			if err := validateAgainstSchema(schemas.worker, fmMap, "workers/"+slug+"/worker.md"); err != nil {
 				addErr("%v", err)
 			}
-			if schemas.extWorker != nil {
-				if ext, ok := fmMap["x-opengent"]; ok {
-					if err := validateAgainstSchema(schemas.extWorker, ext, "workers/"+slug+"/worker.md#x-opengent"); err != nil {
-						addErr("%v", err)
-					}
+			if ext, ok := fmMap["x-opengent"]; ok {
+				if err := validateAgainstSchema(schemas.extWorker, ext, "workers/"+slug+"/worker.md#x-opengent"); err != nil {
+					addErr("%v", err)
 				}
 			}
 			var w WorkerDef
 			if len(strings.TrimSpace(string(fmRaw))) > 0 {
-				if uerr := yaml.Unmarshal(fmRaw, &w); uerr != nil {
-					addErr("decode workers/%s/worker.md: %v", slug, uerr)
+				if uerr := decodeStrictSingleYAML(fmRaw, &w, "workers/"+slug+"/worker.md"); uerr != nil {
+					addErr("%v", uerr)
 					continue
 				}
 			}
@@ -453,7 +511,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			}
 		}
 		for _, rr := range w.Required {
-			checkRequiredRepo(repoSet, manifest.CodeForges, "workers/"+slug+"/worker.md", rr, addErr)
+			checkRequiredRepo(repoByOwnerName, repoTuples, forgeSet, defaultForge, manifest.CodeForges, "workers/"+slug+"/worker.md", rr, addErr)
 		}
 	}
 	slices.Sort(foremen)
@@ -500,6 +558,13 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		}
 		seenStages := map[string]bool{}
 		validateBlueprintScope(loaded, factoryDir, foremanSlug, manifest.Blueprint.Worker, manifest.Blueprint.Start, manifest.Blueprint.Stages, []string{manifest.Blueprint.Worker}, seenStages, true, addErr)
+
+		// OpenGent invariant: every declared stage must have at least one path to 'end' (prevents dead-end/trapped self-loops).
+		for _, stageName := range sortedKeys(loaded.BlueprintAll) {
+			if !canReachEndFrom(loaded.BlueprintAll, stageName) {
+				addErr("factory.yaml: stage %q cannot reach 'end' (dead-end or non-terminating loop)", stageName)
+			}
+		}
 	}
 
 	// 5. Load & validate scorers/<slug>/scorer.md.
@@ -533,16 +598,14 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			if err := validateAgainstSchema(schemas.scorer, fmMap, "scorers/"+slug+"/scorer.md"); err != nil {
 				addErr("%v", err)
 			}
-			if schemas.extScorer != nil {
-				if ext, ok := fmMap["x-opengent"]; ok {
-					if err := validateAgainstSchema(schemas.extScorer, ext, "scorers/"+slug+"/scorer.md#x-opengent"); err != nil {
-						addErr("%v", err)
-					}
+			if ext, ok := fmMap["x-opengent"]; ok {
+				if err := validateAgainstSchema(schemas.extScorer, ext, "scorers/"+slug+"/scorer.md#x-opengent"); err != nil {
+					addErr("%v", err)
 				}
 			}
 			var sc ScorerDef
-			if uerr := yaml.Unmarshal(fmRaw, &sc); uerr != nil {
-				addErr("decode scorers/%s/scorer.md: %v", slug, uerr)
+			if uerr := decodeStrictSingleYAML(fmRaw, &sc, "scorers/"+slug+"/scorer.md"); uerr != nil {
+				addErr("%v", uerr)
 				continue
 			}
 			sc.Slug = slug
@@ -605,6 +668,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 
 	// 6. Load & validate automations/<name>/automation.md.
 	autoDir := filepath.Join(factoryDir, "automations")
+	seenScheduledTaskIDs := map[string]string{}
 	if autoEntries, aerr := os.ReadDir(autoDir); aerr == nil {
 		for _, e := range autoEntries {
 			if !e.IsDir() {
@@ -630,16 +694,14 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			if err := validateAgainstSchema(schemas.automation, fmMap, "automations/"+slug+"/automation.md"); err != nil {
 				addErr("%v", err)
 			}
-			if schemas.extAutomation != nil {
-				if ext, ok := fmMap["x-opengent"]; ok {
-					if err := validateAgainstSchema(schemas.extAutomation, ext, "automations/"+slug+"/automation.md#x-opengent"); err != nil {
-						addErr("%v", err)
-					}
+			if ext, ok := fmMap["x-opengent"]; ok {
+				if err := validateAgainstSchema(schemas.extAutomation, ext, "automations/"+slug+"/automation.md#x-opengent"); err != nil {
+					addErr("%v", err)
 				}
 			}
 			var a AutomationDef
-			if uerr := yaml.Unmarshal(fmRaw, &a); uerr != nil {
-				addErr("decode automations/%s/automation.md: %v", slug, uerr)
+			if uerr := decodeStrictSingleYAML(fmRaw, &a, "automations/"+slug+"/automation.md"); uerr != nil {
+				addErr("%v", uerr)
 				continue
 			}
 			a.Slug = slug
@@ -664,11 +726,13 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 				}
 			}
 			for _, rr := range a.Required {
-				checkRequiredRepo(repoSet, manifest.CodeForges, "automations/"+slug+"/automation.md", rr, addErr)
+				checkRequiredRepo(repoByOwnerName, repoTuples, forgeSet, defaultForge, manifest.CodeForges, "automations/"+slug+"/automation.md", rr, addErr)
 			}
 			unnamedSchedules := 0
+			scheduleTriggerCount := 0
 			for ti, tr := range a.Triggers {
 				if tr.Provider == "schedule" && tr.Event == "cron_fired" {
+					scheduleTriggerCount++
 					if tr.Schedule == nil {
 						addErr("automations/%s/automation.md: trigger[%d] missing schedule", slug, ti)
 						continue
@@ -676,7 +740,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 					if strings.TrimSpace(tr.Schedule.Name) == "" {
 						unnamedSchedules++
 					}
-					if _, _, cerr := parseFiveFieldCron(tr.Schedule.Cron); cerr != nil {
+					if cerr := validateStandardCron(tr.Schedule.Cron); cerr != nil {
 						addErr("automations/%s/automation.md: trigger[%d] invalid cron %q: %v", slug, ti, tr.Schedule.Cron, cerr)
 					}
 				}
@@ -684,37 +748,50 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			if unnamedSchedules > 1 {
 				addErr("automations/%s/automation.md: at most one inline schedule may omit schedule.name", slug)
 			}
+			if a.XOpengent != nil && a.XOpengent.ScheduledTaskID != "" {
+				if scheduleTriggerCount > 1 {
+					addErr("automations/%s/automation.md: has %d schedule triggers but only one x-opengent.scheduledTaskId (%s)", slug, scheduleTriggerCount, a.XOpengent.ScheduledTaskID)
+				}
+				if prev, dup := seenScheduledTaskIDs[a.XOpengent.ScheduledTaskID]; dup {
+					addErr("automations/%s/automation.md: duplicate x-opengent.scheduledTaskId %q (already used by %s)", slug, a.XOpengent.ScheduledTaskID, prev)
+				}
+				seenScheduledTaskIDs[a.XOpengent.ScheduledTaskID] = slug
+			}
 			loaded.Automations[slug] = &a
 		}
 	} else if !errors.Is(aerr, os.ErrNotExist) {
 		addErr("read automations/: %v", aerr)
 	}
 
-	// 7. Validate x-opengent cross-references (timezone, skillRoot, runbooks, owners, enabled lists).
+	// 7. Validate optional benchmarks/<suite>/suite.yaml and tasks/<task>.yaml.
+	validateBenchmarks(loaded, factoryDir, addErr)
+
+	// 8. Validate x-opengent cross-references (timezone, skillRoot, runbooks, owners, enabled lists).
 	if manifest.XOpengent != nil {
 		ext := manifest.XOpengent
 		if _, tzErr := time.LoadLocation(ext.TimeZone); tzErr != nil {
 			addErr("factory.yaml: invalid x-opengent.timeZone %q: %v", ext.TimeZone, tzErr)
 		}
-		if skillPath, serr := safeJoinContained(absRepo, ext.SkillRoot); serr != nil {
+		if skillPath, serr := safeJoinContainedReal(absRepo, realRepo, ext.SkillRoot, true); serr != nil {
 			addErr("factory.yaml: invalid x-opengent.skillRoot %q: %v", ext.SkillRoot, serr)
-		} else if st, stErr := os.Stat(skillPath); stErr != nil || !st.IsDir() {
+		} else if st, stErr := os.Lstat(skillPath); stErr != nil || !st.IsDir() {
 			addErr("factory.yaml: x-opengent.skillRoot %q does not exist or is not a directory", ext.SkillRoot)
 		}
-		for k, rel := range ext.Runbooks {
-			p, perr := safeJoinContained(absRepo, rel)
+		for _, k := range sortedKeys(ext.Runbooks) {
+			rel := ext.Runbooks[k]
+			p, perr := safeJoinContainedReal(absRepo, realRepo, rel, true)
 			if perr != nil {
 				addErr("factory.yaml: x-opengent.runbooks.%s (%q): %v", k, rel, perr)
 				continue
 			}
-			if _, stErr := os.Stat(p); stErr != nil {
-				addErr("factory.yaml: x-opengent.runbooks.%s (%q) does not exist", k, rel)
+			if st, stErr := os.Lstat(p); stErr != nil || !st.Mode().IsRegular() {
+				addErr("factory.yaml: x-opengent.runbooks.%s (%q) does not exist as a regular file", k, rel)
 			}
 		}
-		if ownersPath, oerr := safeJoinContained(absRepo, ext.SelfImprovement.Owners); oerr != nil {
+		if ownersPath, oerr := safeJoinContainedReal(absRepo, realRepo, ext.SelfImprovement.Owners, true); oerr != nil {
 			addErr("factory.yaml: x-opengent.selfImprovement.owners %q: %v", ext.SelfImprovement.Owners, oerr)
-		} else if _, stErr := os.Stat(ownersPath); stErr != nil {
-			addErr("factory.yaml: x-opengent.selfImprovement.owners %q does not exist", ext.SelfImprovement.Owners)
+		} else if st, stErr := os.Lstat(ownersPath); stErr != nil || !st.Mode().IsRegular() {
+			addErr("factory.yaml: x-opengent.selfImprovement.owners %q does not exist as a regular file", ext.SelfImprovement.Owners)
 		}
 		for _, slug := range ext.Automations {
 			if _, ok := loaded.Automations[slug]; !ok {
@@ -738,6 +815,83 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	}
 	loaded.Digest = digest
 	return loaded, nil
+}
+
+func validateBenchmarks(loaded *LoadedFactory, factoryDir string, addErr func(string, ...any)) {
+	benchDir := filepath.Join(factoryDir, "benchmarks")
+	suiteEntries, err := os.ReadDir(benchDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		addErr("read benchmarks/: %v", err)
+		return
+	}
+	seenSuiteNames := map[string]string{}
+	for _, se := range suiteEntries {
+		if !se.IsDir() {
+			continue
+		}
+		slug := se.Name()
+		suitePath := filepath.Join(benchDir, slug, "suite.yaml")
+		raw, rerr := os.ReadFile(suitePath) //nolint:gosec // validated path under .factory/benchmarks
+		if rerr != nil {
+			addErr("benchmarks/%s: missing suite.yaml: %v", slug, rerr)
+			continue
+		}
+		sm, perr := parseStrictYAMLMap(raw, "benchmarks/"+slug+"/suite.yaml")
+		if perr != nil {
+			addErr("%v", perr)
+			continue
+		}
+		if err := validateAgainstSchema(loaded.Schemas.benchmarkSuite, sm, "benchmarks/"+slug+"/suite.yaml"); err != nil {
+			addErr("%v", err)
+		}
+		if name, ok := sm["name"].(string); ok && name != "" {
+			if prev, dup := seenSuiteNames[name]; dup {
+				addErr("benchmarks/%s/suite.yaml: duplicate suite name %q (already used by %s)", slug, name, prev)
+			}
+			seenSuiteNames[name] = slug
+		}
+		if w, ok := sm["worker"].(string); ok && w != "" {
+			if _, exists := loaded.Workers[w]; !exists {
+				addErr("benchmarks/%s/suite.yaml: targets unknown worker %q", slug, w)
+			}
+		}
+		if st, ok := sm["stage"].(string); ok && st != "" {
+			if loaded.Manifest.Blueprint == nil {
+				addErr("benchmarks/%s/suite.yaml: stage %q requires blueprint in factory.yaml", slug, st)
+			} else if _, exists := loaded.BlueprintAll[st]; !exists {
+				addErr("benchmarks/%s/suite.yaml: targets unknown blueprint stage %q", slug, st)
+			}
+		}
+		if tasksRaw, ok := sm["tasks"].([]any); ok {
+			for _, tItem := range tasksRaw {
+				tSlug, ok := tItem.(string)
+				if !ok || strings.TrimSpace(tSlug) == "" {
+					continue
+				}
+				tPath, terr := safeJoinContained(filepath.Join(benchDir, slug, "tasks"), tSlug+".yaml")
+				if terr != nil {
+					addErr("benchmarks/%s/suite.yaml: task %q: %v", slug, tSlug, terr)
+					continue
+				}
+				traw, rerr := os.ReadFile(tPath) //nolint:gosec // validated path inside .factory/benchmarks
+				if rerr != nil {
+					addErr("benchmarks/%s/tasks/%s.yaml: %v", slug, tSlug, rerr)
+					continue
+				}
+				tm, perr := parseStrictYAMLMap(traw, "benchmarks/"+slug+"/tasks/"+tSlug+".yaml")
+				if perr != nil {
+					addErr("%v", perr)
+					continue
+				}
+				if err := validateAgainstSchema(loaded.Schemas.benchmarkTask, tm, "benchmarks/"+slug+"/tasks/"+tSlug+".yaml"); err != nil {
+					addErr("%v", err)
+				}
+			}
+		}
+	}
 }
 
 func validateBlueprintScope(
@@ -776,6 +930,9 @@ func validateBlueprintScope(
 		if _, ok := loaded.Workers[st.Worker]; !ok {
 			addErr("factory.yaml: stage %q references unknown worker %q", name, st.Worker)
 		}
+		if !isRoot && foremanSlug != "" && st.Worker == foremanSlug {
+			addErr("factory.yaml: nested stage %q must not use root foreman worker %q", name, foremanSlug)
+		}
 		edges, eerr := parseBlueprintEdges(st.To)
 		if eerr != nil {
 			addErr("factory.yaml: stage %q to: %v", name, eerr)
@@ -804,19 +961,32 @@ func validateBlueprintScope(
 				nextStack := append(append([]string{}, workerStack...), st.Worker)
 				validateBlueprintScope(loaded, factoryDir, foremanSlug, st.Worker, *st.Start, st.Stages, nextStack, seenStages, false, addErr)
 			}
-		} else if st.Prompt.Kind == yaml.MappingNode {
-			var pFile struct {
-				File string `yaml:"file"`
-			}
-			if uerr := st.Prompt.Decode(&pFile); uerr != nil {
-				addErr("factory.yaml: stage %q prompt.file decode: %v", name, uerr)
-			} else {
-				info.PromptFile = pFile.File
-				resolved, perr := safeJoinContained(factoryDir, pFile.File)
-				if perr != nil {
-					addErr("factory.yaml: stage %q prompt.file %q: %v", name, pFile.File, perr)
-				} else if stInfo, serr := os.Lstat(resolved); serr != nil || stInfo.IsDir() || stInfo.Mode()&os.ModeSymlink != 0 {
-					addErr("factory.yaml: stage %q prompt.file %q does not exist as a regular file inside .factory/", name, pFile.File)
+		} else {
+			promptNode := derefYAMLNode(&st.Prompt)
+			switch {
+			case promptNode != nil && promptNode.Kind == yaml.MappingNode:
+				var pFile struct {
+					File string `yaml:"file"`
+				}
+				if uerr := promptNode.Decode(&pFile); uerr != nil {
+					addErr("factory.yaml: stage %q prompt.file decode: %v", name, uerr)
+				} else {
+					info.PromptFile = pFile.File
+					resolved, perr := safeJoinContained(factoryDir, pFile.File)
+					if perr != nil {
+						addErr("factory.yaml: stage %q prompt.file %q: %v", name, pFile.File, perr)
+					} else if stInfo, serr := os.Lstat(resolved); serr != nil || stInfo.IsDir() || stInfo.Mode()&os.ModeSymlink != 0 || !stInfo.Mode().IsRegular() {
+						addErr("factory.yaml: stage %q prompt.file %q does not exist as a regular file inside .factory/", name, pFile.File)
+					} else if bodyRaw, rerr := os.ReadFile(resolved); rerr != nil { //nolint:gosec // validated regular file inside .factory
+						addErr("factory.yaml: stage %q prompt.file %q read failed: %v", name, pFile.File, rerr)
+					} else if strings.TrimSpace(string(bodyRaw)) == "" {
+						addErr("factory.yaml: stage %q prompt.file %q must not be empty", name, pFile.File)
+					}
+				}
+			case promptNode != nil && promptNode.Kind == yaml.ScalarNode:
+				var inline string
+				if uerr := promptNode.Decode(&inline); uerr == nil && strings.TrimSpace(inline) == "" {
+					addErr("factory.yaml: stage %q inline prompt must not be empty", name)
 				}
 			}
 		}
@@ -855,6 +1025,19 @@ func validateBlueprintScope(
 	}
 }
 
+func derefYAMLNode(n *yaml.Node) *yaml.Node {
+	seen := map[*yaml.Node]bool{}
+	cur := n
+	for cur != nil && cur.Kind == yaml.AliasNode {
+		if seen[cur] {
+			return cur
+		}
+		seen[cur] = true
+		cur = cur.Alias
+	}
+	return cur
+}
+
 func canReachEndFrom(all map[string]BlueprintStageInfo, startStage string) bool {
 	visited := map[string]bool{startStage: true}
 	queue := []string{startStage}
@@ -879,33 +1062,56 @@ func canReachEndFrom(all map[string]BlueprintStageInfo, startStage string) bool 
 }
 
 func parseBlueprintEdges(node yaml.Node) ([]BlueprintEdge, error) {
-	if node.Kind == 0 {
+	resolved := derefYAMLNode(&node)
+	if resolved == nil || resolved.Kind == 0 {
 		return nil, errors.New("missing 'to' transition")
 	}
-	if node.Kind == yaml.ScalarNode {
+	if resolved.Kind == yaml.ScalarNode {
 		var target string
-		if err := node.Decode(&target); err != nil {
+		if err := resolved.Decode(&target); err != nil {
 			return nil, err
 		}
 		return []BlueprintEdge{{Stage: target}}, nil
 	}
-	if node.Kind == yaml.SequenceNode {
+	if resolved.Kind == yaml.SequenceNode {
 		var edges []BlueprintEdge
-		if err := node.Decode(&edges); err != nil {
+		if err := resolved.Decode(&edges); err != nil {
 			return nil, err
 		}
 		return edges, nil
 	}
-	return nil, fmt.Errorf("unexpected YAML node kind %d for 'to'", node.Kind)
+	return nil, fmt.Errorf("unexpected YAML node kind %d for 'to'", resolved.Kind)
 }
 
-func checkRequiredRepo(repoSet map[string]int, forges []string, source string, rr RepositoryDef, addErr func(string, ...any)) {
+func checkRequiredRepo(
+	repoByOwnerName map[string]int,
+	repoTuples map[repoKey]bool,
+	forgeSet map[string]bool,
+	defaultForge string,
+	forges []string,
+	source string,
+	rr RepositoryDef,
+	addErr func(string, ...any),
+) {
 	key := rr.Owner + "/" + rr.Name
-	count := repoSet[key]
+	count := repoByOwnerName[key]
 	if count == 0 {
 		addErr("%s: requiredRepos references undeclared repository %q", source, key)
-	} else if count > 1 && strings.TrimSpace(rr.CodeForge) == "" && len(forges) > 1 {
-		addErr("%s: requiredRepos %q must specify codeForge to disambiguate", source, key)
+		return
+	}
+	forge := strings.TrimSpace(rr.CodeForge)
+	if forge == "" {
+		if count > 1 && len(forges) > 1 {
+			addErr("%s: requiredRepos %q must specify codeForge to disambiguate", source, key)
+			return
+		}
+		forge = defaultForge
+	} else if len(forgeSet) > 0 && !forgeSet[forge] {
+		addErr("%s: requiredRepos %q references disabled codeForge %q", source, key, forge)
+		return
+	}
+	if forge != "" && !repoTuples[repoKey{owner: rr.Owner, name: rr.Name, forge: forge}] {
+		addErr("%s: requiredRepos %q on codeForge %q is not declared in factory.yaml repositories", source, key, forge)
 	}
 }
 
@@ -940,6 +1146,37 @@ func safeJoinContained(baseDir, rel string) (string, error) {
 	return cleaned, nil
 }
 
+// safeJoinContainedReal enforces lexical containment AND realpath symlink containment within realBaseDir.
+// When mustExist is true, it also rejects symlinks at the target itself and ensures EvalSymlinks stays inside realBaseDir.
+func safeJoinContainedReal(baseDir, realBaseDir, rel string, mustExist bool) (string, error) {
+	cleaned, err := safeJoinContained(baseDir, rel)
+	if err != nil {
+		return "", err
+	}
+	info, lerr := os.Lstat(cleaned)
+	if lerr != nil {
+		if !mustExist && errors.Is(lerr, os.ErrNotExist) {
+			return cleaned, nil
+		}
+		return "", lerr
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("symlinks are forbidden for referenced path %q", rel)
+	}
+	resolved, rerr := filepath.EvalSymlinks(cleaned)
+	if rerr != nil {
+		return "", rerr
+	}
+	relReal, err := filepath.Rel(realBaseDir, resolved)
+	if err != nil {
+		return "", err
+	}
+	if relReal == ".." || strings.HasPrefix(relReal, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("resolved realpath escapes repository root %s", realBaseDir)
+	}
+	return cleaned, nil
+}
+
 func normalizeLF(raw []byte) []byte {
 	s := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
@@ -948,7 +1185,10 @@ func normalizeLF(raw []byte) []byte {
 
 func splitFrontmatter(raw []byte, label string) ([]byte, string, error) {
 	text := string(normalizeLF(raw))
-	if !strings.HasPrefix(text, "---\n") && text != "---" {
+	if text == "---" {
+		return nil, "", fmt.Errorf("%s: missing closing '---' YAML frontmatter fence", label)
+	}
+	if !strings.HasPrefix(text, "---\n") {
 		return nil, "", fmt.Errorf("%s: missing opening '---' YAML frontmatter fence", label)
 	}
 	rest := text[len("---\n"):]
@@ -969,21 +1209,39 @@ func splitFrontmatter(raw []byte, label string) ([]byte, string, error) {
 	return nil, "", fmt.Errorf("%s: missing closing '---' YAML frontmatter fence", label)
 }
 
+func decodeStrictSingleYAML(raw []byte, dst any, label string) error {
+	norm := normalizeLF(raw)
+	if strings.TrimSpace(string(norm)) == "" {
+		return nil
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(norm))
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("%s: decode YAML: %w", label, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err == nil {
+		return fmt.Errorf("%s: multi-document YAML is forbidden", label)
+	} else if !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%s: unexpected trailing YAML document: %w", label, err)
+	}
+	return nil
+}
+
 func parseStrictYAMLMap(raw []byte, label string) (map[string]any, error) {
 	norm := normalizeLF(raw)
 	if strings.TrimSpace(string(norm)) == "" {
 		return map[string]any{}, nil
 	}
 	var root yaml.Node
-	if err := yaml.Unmarshal(norm, &root); err != nil {
-		return nil, fmt.Errorf("%s: invalid YAML: %w", label, err)
+	if err := decodeStrictSingleYAML(norm, &root, label); err != nil {
+		return nil, err
 	}
 	if err := checkDuplicateYAMLKeys(&root, label); err != nil {
 		return nil, err
 	}
 	var out any
-	if err := yaml.Unmarshal(norm, &out); err != nil {
-		return nil, fmt.Errorf("%s: decode YAML: %w", label, err)
+	if err := decodeStrictSingleYAML(norm, &out, label); err != nil {
+		return nil, err
 	}
 	if out == nil {
 		return map[string]any{}, nil

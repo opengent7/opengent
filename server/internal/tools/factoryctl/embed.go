@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -35,6 +36,16 @@ type compiledSchemas struct {
 }
 
 func compileAllSchemas(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte) (*compiledSchemas, error) {
+	if len(bytes.TrimSpace(opengentSchemaRaw)) == 0 {
+		return nil, errors.New("missing or empty required contract schema: .factory/contracts/opengent.schema.json")
+	}
+	if len(bytes.TrimSpace(stageResultRaw)) == 0 {
+		return nil, errors.New("missing or empty required contract schema: .factory/contracts/stage-result.schema.json")
+	}
+	if len(bytes.TrimSpace(ledgerEventRaw)) == 0 {
+		return nil, errors.New("missing or empty required contract schema: .factory/contracts/ledger-event.schema.json")
+	}
+
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 
@@ -60,9 +71,6 @@ func compileAllSchemas(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte)
 	}
 
 	addContract := func(url string, raw []byte) error {
-		if len(raw) == 0 {
-			return nil
-		}
 		doc, derr := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 		if derr != nil {
 			return fmt.Errorf("parse contract schema %s: %w", url, derr)
@@ -119,32 +127,26 @@ func compileAllSchemas(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte)
 		return nil, cerr
 	}
 
-	if len(opengentSchemaRaw) > 0 {
-		if out.extFactory, cerr = compile(contractBase + "opengent.schema.json#/$defs/factoryExtension"); cerr != nil {
-			return nil, cerr
-		}
-		if out.extRepository, cerr = compile(contractBase + "opengent.schema.json#/$defs/repositoryExtension"); cerr != nil {
-			return nil, cerr
-		}
-		if out.extWorker, cerr = compile(contractBase + "opengent.schema.json#/$defs/workerExtension"); cerr != nil {
-			return nil, cerr
-		}
-		if out.extScorer, cerr = compile(contractBase + "opengent.schema.json#/$defs/scorerExtension"); cerr != nil {
-			return nil, cerr
-		}
-		if out.extAutomation, cerr = compile(contractBase + "opengent.schema.json#/$defs/automationExtension"); cerr != nil {
-			return nil, cerr
-		}
+	if out.extFactory, cerr = compile(contractBase + "opengent.schema.json#/$defs/factoryExtension"); cerr != nil {
+		return nil, cerr
 	}
-	if len(stageResultRaw) > 0 {
-		if out.stageResult, cerr = compile(contractBase + "stage-result.schema.json"); cerr != nil {
-			return nil, cerr
-		}
+	if out.extRepository, cerr = compile(contractBase + "opengent.schema.json#/$defs/repositoryExtension"); cerr != nil {
+		return nil, cerr
 	}
-	if len(ledgerEventRaw) > 0 {
-		if out.ledgerEvent, cerr = compile(contractBase + "ledger-event.schema.json"); cerr != nil {
-			return nil, cerr
-		}
+	if out.extWorker, cerr = compile(contractBase + "opengent.schema.json#/$defs/workerExtension"); cerr != nil {
+		return nil, cerr
+	}
+	if out.extScorer, cerr = compile(contractBase + "opengent.schema.json#/$defs/scorerExtension"); cerr != nil {
+		return nil, cerr
+	}
+	if out.extAutomation, cerr = compile(contractBase + "opengent.schema.json#/$defs/automationExtension"); cerr != nil {
+		return nil, cerr
+	}
+	if out.stageResult, cerr = compile(contractBase + "stage-result.schema.json"); cerr != nil {
+		return nil, cerr
+	}
+	if out.ledgerEvent, cerr = compile(contractBase + "ledger-event.schema.json"); cerr != nil {
+		return nil, cerr
 	}
 	return out, nil
 }

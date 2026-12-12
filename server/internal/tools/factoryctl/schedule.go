@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -13,6 +14,7 @@ type ExpectedScheduleEntry struct {
 	DisplayName     string `json:"displayName"`
 	Enabled         bool   `json:"enabled"`
 	Stage           string `json:"stage"`
+	StagePromptFile string `json:"stagePromptFile,omitempty"`
 	ScheduledTaskID string `json:"scheduledTaskId,omitempty"`
 	UTCCron         string `json:"utcCron"`
 	TimeZone        string `json:"timeZone"`
@@ -35,11 +37,12 @@ type SchedulePlanOutput struct {
 }
 
 type T3ScheduledTaskList struct {
-	Tasks []T3ScheduledTask `json:"tasks"`
+	Tasks *[]T3ScheduledTask `json:"tasks"`
 }
 
 type T3ScheduledTask struct {
 	ScheduledTaskID string `json:"scheduledTaskId"`
+	ProjectID       string `json:"projectId,omitempty"`
 	Title           string `json:"title"`
 	Prompt          string `json:"prompt"`
 	Enabled         bool   `json:"enabled"`
@@ -50,7 +53,11 @@ type T3ScheduledTask struct {
 	} `json:"schedule"`
 }
 
-func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList) (*SchedulePlanOutput, error) {
+func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, projectIDFilter string) (*SchedulePlanOutput, error) {
+	if current != nil && current.Tasks == nil {
+		return nil, errors.New("invalid current schedules JSON: missing required 'tasks' array")
+	}
+
 	tzName := "UTC"
 	if loaded.Manifest.XOpengent != nil && loaded.Manifest.XOpengent.TimeZone != "" {
 		tzName = loaded.Manifest.XOpengent.TimeZone
@@ -61,62 +68,107 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList) (*Sc
 	}
 
 	out := &SchedulePlanOutput{TimeZone: tzName}
+	seenIDs := map[string]string{}
 	slugs := sortedKeys(loaded.Automations)
 	for _, slug := range slugs {
 		auto := loaded.Automations[slug]
+		schedCount := 0
 		for _, tr := range auto.Triggers {
 			if tr.Provider != "schedule" || tr.Event != "cron_fired" || tr.Schedule == nil {
 				continue
 			}
+			schedCount++
 			localTime, localDays, cerr := utcCronToLocalFixedTime(tr.Schedule.Cron, loc)
 			if cerr != nil {
-				return nil, fmt.Errorf("automation %s cron %q: %w", slug, tr.Schedule.Cron, cerr)
+				return nil, fmt.Errorf("automation %s cron %q cannot map to T3 fixed_time schedule: %w", slug, tr.Schedule.Cron, cerr)
 			}
 			taskID := ""
 			if auto.XOpengent != nil {
 				taskID = auto.XOpengent.ScheduledTaskID
 			}
+			if taskID != "" {
+				if schedCount > 1 {
+					return nil, fmt.Errorf("automation %s has multiple schedule triggers sharing one scheduledTaskId %q", slug, taskID)
+				}
+				if prev, dup := seenIDs[taskID]; dup {
+					return nil, fmt.Errorf("duplicate scheduledTaskId %q across automations %s and %s", taskID, prev, slug)
+				}
+				seenIDs[taskID] = slug
+			}
 			display := auto.DisplayName
 			if display == "" {
 				display = slug
+			}
+			stagePrompt := ""
+			if auto.Stage != "" {
+				if info, ok := loaded.BlueprintAll[auto.Stage]; ok {
+					stagePrompt = info.PromptFile
+				}
 			}
 			out.Expected = append(out.Expected, ExpectedScheduleEntry{
 				Automation:      slug,
 				DisplayName:     display,
 				Enabled:         auto.IsEnabled(),
 				Stage:           auto.Stage,
+				StagePromptFile: stagePrompt,
 				ScheduledTaskID: taskID,
 				UTCCron:         tr.Schedule.Cron,
 				TimeZone:        tzName,
 				LocalTimeOfDay:  localTime,
 				LocalWeekdays:   localDays,
-				ThinPrompt:      renderThinPrompt(slug, auto),
+				ThinPrompt:      renderThinPrompt(loaded, slug, auto),
 			})
 		}
 	}
 
 	if current != nil {
+		tasks := *current.Tasks
 		byID := map[string]T3ScheduledTask{}
-		byTitle := map[string]T3ScheduledTask{}
-		for _, t := range current.Tasks {
-			byID[t.ScheduledTaskID] = t
-			byTitle[t.Title] = t
-		}
-		for _, exp := range out.Expected {
-			actual, ok := byID[exp.ScheduledTaskID]
-			if !ok {
-				actual, ok = byTitle[exp.DisplayName]
+		byTitle := map[string][]T3ScheduledTask{}
+		for _, t := range tasks {
+			if t.ScheduledTaskID != "" {
+				if _, dup := byID[t.ScheduledTaskID]; dup {
+					return nil, fmt.Errorf("current schedules JSON contains duplicate scheduledTaskId %q", t.ScheduledTaskID)
+				}
+				byID[t.ScheduledTaskID] = t
 			}
+			byTitle[t.Title] = append(byTitle[t.Title], t)
+		}
+
+		for _, exp := range out.Expected {
+			var actual T3ScheduledTask
+			var ok bool
+			if exp.ScheduledTaskID != "" {
+				// Strict ID match whenever scheduledTaskId is declared in automation.md.
+				actual, ok = byID[exp.ScheduledTaskID]
+			} else if matches := byTitle[exp.DisplayName]; len(matches) == 1 {
+				actual, ok = matches[0], true
+			} else if len(matches) > 1 {
+				out.Diffs = append(out.Diffs, ScheduleDiffItem{
+					Automation:  exp.Automation,
+					Status:      "drift",
+					Differences: []string{fmt.Sprintf("ambiguous title match: %d tasks share title %q; pin x-opengent.scheduledTaskId", len(matches), exp.DisplayName)},
+				})
+				continue
+			}
+
 			if !ok {
 				out.Diffs = append(out.Diffs, ScheduleDiffItem{
 					Automation:      exp.Automation,
 					ScheduledTaskID: exp.ScheduledTaskID,
 					Status:          "missing",
-					Differences:     []string{"no matching T3 scheduled task found"},
+					Differences:     []string{fmt.Sprintf("no T3 scheduled task found for id=%q", exp.ScheduledTaskID)},
 				})
 				continue
 			}
+
 			var diffs []string
+			if projectIDFilter != "" && actual.ProjectID != "" && actual.ProjectID != projectIDFilter {
+				diffs = append(diffs, fmt.Sprintf("projectId: actual=%q expected=%q", actual.ProjectID, projectIDFilter))
+			}
+			if strings.TrimSpace(actual.Title) != strings.TrimSpace(exp.DisplayName) {
+				diffs = append(diffs, fmt.Sprintf("title: actual=%q expected=%q", actual.Title, exp.DisplayName))
+			}
 			if actual.Enabled != exp.Enabled {
 				diffs = append(diffs, fmt.Sprintf("enabled: actual=%v expected=%v", actual.Enabled, exp.Enabled))
 			}
@@ -126,8 +178,9 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList) (*Sc
 			if actual.Schedule.TimeOfDay != exp.LocalTimeOfDay {
 				diffs = append(diffs, fmt.Sprintf("schedule.timeOfDay: actual=%q expected=%q", actual.Schedule.TimeOfDay, exp.LocalTimeOfDay))
 			}
-			if !slices.Equal(actual.Schedule.Weekdays, exp.LocalWeekdays) {
-				diffs = append(diffs, fmt.Sprintf("schedule.weekdays: actual=%v expected=%v", actual.Schedule.Weekdays, exp.LocalWeekdays))
+			actualDays := normalizeWeekdays(actual.Schedule.Weekdays)
+			if !slices.Equal(actualDays, exp.LocalWeekdays) {
+				diffs = append(diffs, fmt.Sprintf("schedule.weekdays: actual=%v expected=%v", actualDays, exp.LocalWeekdays))
 			}
 			if strings.TrimSpace(actual.Prompt) != strings.TrimSpace(exp.ThinPrompt) {
 				diffs = append(diffs, "prompt: inline prompt differs from canonical thin trigger")
@@ -147,81 +200,187 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList) (*Sc
 	return out, nil
 }
 
-func renderThinPrompt(slug string, auto *AutomationDef) string {
-	switch slug {
-	case "self-improvement":
-		return strings.TrimSpace(`
+func renderThinPrompt(loaded *LoadedFactory, slug string, auto *AutomationDef) string {
+	stagePrompt := ""
+	if auto.Stage != "" {
+		if info, ok := loaded.BlueprintAll[auto.Stage]; ok && info.PromptFile != "" {
+			stagePrompt = ".factory/" + info.PromptFile
+		}
+	}
+	if slug == "self-improvement" && auto.Stage == "measure" {
+		return strings.TrimSpace(fmt.Sprintf(`
 [Self-Improvement]
 
-在 OpenGent 项目中执行仓库统一 Factory Spec 定义的 self-improvement Automation。
+在 OpenGent 项目中执行仓库统一 Factory Spec 定义的 self-improvement Automation（entry stage: %s）。
 
 1. 读取 AGENTS.md、.factory/factory.yaml 与 .factory/automations/self-improvement/automation.md；
 2. 先执行 make factory-check 校验规范完整性；
-3. 严格按 .factory/stages/measure.md 与统一 Blueprint 推进增量评分、PR 状态对账、V2 账本更新（通过 factoryctl）与防过拟合门禁判定；
+3. 严格按 %s 与统一 Blueprint 推进增量评分、PR/Commit 状态对账、V2 账本更新（通过 factoryctl）与防过拟合门禁判定；
 4. 仅使用当前已授权的工具与操作范围，严禁记录任何明文密钥/Token；规范缺失、校验失败或环境不满足时直接报告 BLOCKED，不得自行推断规则、阈值或发布授权。
-`)
-	case "t3-sync":
-		return strings.TrimSpace(`
-在 OpenGent 项目中执行仓库统一 Factory Spec 定义的 t3-sync Automation。
-
-1. 读取 AGENTS.md、.factory/factory.yaml、.factory/automations/t3-sync/automation.md 与注册的同步手册 docs/runtime/dev-t3code-sync.md；
-2. 严格按 .factory/stages/sync.md、.factory/stages/deliver.md 与统一 Blueprint 推进上游同步、跨仓边界审计、先发双架构 t3-runtime 制品再提主仓 PR 及本地门禁校验；
-3. 保留主工作区已有未提交改动（使用独立临时 worktree 操作，完成后按 handoff.md 清理）；
-4. 只执行本自动化原有授权范围内的交付操作，遇到跨仓契约风险、门禁失败或缺少授权时报告 BLOCKED。
-`)
-	default:
-		return fmt.Sprintf("Execute OpenGent Factory automation %q via .factory/factory.yaml and .factory/automations/%s/automation.md (stage: %s).", slug, slug, auto.Stage)
+`, auto.Stage, stagePrompt))
 	}
+	if slug == "t3-sync" && auto.Stage == "sync" {
+		syncRunbook := "docs/runtime/dev-t3code-sync.md"
+		if loaded.Manifest.XOpengent != nil && loaded.Manifest.XOpengent.Runbooks["sync"] != "" {
+			syncRunbook = loaded.Manifest.XOpengent.Runbooks["sync"]
+		}
+		return strings.TrimSpace(fmt.Sprintf(`
+在 OpenGent 项目中执行仓库统一 Factory Spec 定义的 t3-sync Automation（entry stage: %s）。
+
+1. 读取 AGENTS.md、.factory/factory.yaml、.factory/automations/t3-sync/automation.md 与注册的同步手册 %s；
+2. 严格按 %s、.factory/stages/deliver.md 与统一 Blueprint 推进上游同步、跨仓边界审计、先发双架构 t3-runtime 制品再提主仓 PR 及本地门禁校验；
+3. 保留主工作区已有未提交改动（使用独立临时 worktree 操作，完成后按 .factory/stages/handoff.md 清理）；
+4. 只执行本自动化原有授权范围内的交付操作，遇到跨仓契约风险、门禁失败或缺少授权时报告 BLOCKED。
+`, auto.Stage, syncRunbook, stagePrompt))
+	}
+	if stagePrompt != "" {
+		return fmt.Sprintf("Execute OpenGent Factory automation %q via .factory/factory.yaml, .factory/automations/%s/automation.md, and %s (stage: %s).", slug, slug, stagePrompt, auto.Stage)
+	}
+	return fmt.Sprintf("Execute OpenGent Factory automation %q via .factory/factory.yaml and .factory/automations/%s/automation.md (worker: %s).", slug, slug, auto.Worker)
 }
 
-func parseFiveFieldCron(expr string) (int, int, error) {
-	fields := strings.Fields(strings.TrimSpace(expr))
+func validateStandardCron(expr string) error {
+	trimmed := strings.TrimSpace(expr)
+	switch trimmed {
+	case "@yearly", "@annually", "@monthly", "@weekly", "@daily", "@midnight", "@hourly":
+		return nil
+	}
+	fields := strings.Fields(trimmed)
 	if len(fields) != 5 {
-		return 0, 0, fmt.Errorf("expected 5-field UTC cron expression, got %d fields", len(fields))
+		return fmt.Errorf("expected 5-field UTC cron expression or standard @macro, got %d fields", len(fields))
 	}
-	minVal, err := strconv.Atoi(fields[0])
-	if err != nil || minVal < 0 || minVal > 59 {
-		return 0, 0, fmt.Errorf("minute field %q must be integer 0..59", fields[0])
+	bounds := [5][2]int{
+		{0, 59}, // minute
+		{0, 23}, // hour
+		{1, 31}, // day of month
+		{1, 12}, // month
+		{0, 7},  // day of week (0 and 7 both mean Sunday)
 	}
-	hourVal, err := strconv.Atoi(fields[1])
-	if err != nil || hourVal < 0 || hourVal > 23 {
-		return 0, 0, fmt.Errorf("hour field %q must be integer 0..23", fields[1])
+	names := [5]string{"minute", "hour", "day-of-month", "month", "day-of-week"}
+	for i, f := range fields {
+		if err := validateCronField(f, bounds[i][0], bounds[i][1]); err != nil {
+			return fmt.Errorf("%s field %q: %w", names[i], f, err)
+		}
 	}
-	if fields[2] != "*" || fields[3] != "*" {
-		return 0, 0, fmt.Errorf("day-of-month/month fields (%s %s) must be '* *' for fixed_time mapping", fields[2], fields[3])
+	return nil
+}
+
+func validateCronField(field string, minVal, maxVal int) error {
+	if field == "" {
+		return errors.New("empty field")
 	}
-	return hourVal, minVal, nil
+	for part := range strings.SplitSeq(field, ",") {
+		if part == "" {
+			return errors.New("empty list element")
+		}
+		base := part
+		if strings.Contains(part, "/") {
+			segs := strings.Split(part, "/")
+			if len(segs) != 2 || segs[1] == "" {
+				return fmt.Errorf("invalid step expression %q", part)
+			}
+			step, err := strconv.Atoi(segs[1])
+			if err != nil || step <= 0 || step > maxVal-minVal+1 {
+				return fmt.Errorf("invalid step value %q", segs[1])
+			}
+			base = segs[0]
+		}
+		if base == "*" {
+			continue
+		}
+		if strings.Contains(base, "-") {
+			bounds := strings.Split(base, "-")
+			if len(bounds) != 2 {
+				return fmt.Errorf("invalid range %q", base)
+			}
+			lo, err1 := strconv.Atoi(bounds[0])
+			hi, err2 := strconv.Atoi(bounds[1])
+			if err1 != nil || err2 != nil || lo < minVal || hi > maxVal || lo > hi {
+				return fmt.Errorf("range %q out of bounds [%d..%d]", base, minVal, maxVal)
+			}
+			continue
+		}
+		val, err := strconv.Atoi(base)
+		if err != nil || val < minVal || val > maxVal {
+			return fmt.Errorf("value %q out of bounds [%d..%d]", base, minVal, maxVal)
+		}
+	}
+	return nil
+}
+
+func normalizeWeekdays(days []int) []int {
+	if len(days) == 0 {
+		return nil
+	}
+	var out []int
+	for _, d := range days {
+		norm := ((d % 7) + 7) % 7
+		if !slices.Contains(out, norm) {
+			out = append(out, norm)
+		}
+	}
+	slices.Sort(out)
+	if len(out) == 7 {
+		return nil
+	}
+	return out
 }
 
 func utcCronToLocalFixedTime(expr string, loc *time.Location) (string, []int, error) {
-	hourUTC, minUTC, err := parseFiveFieldCron(expr)
-	if err != nil {
+	if err := validateStandardCron(expr); err != nil {
 		return "", nil, err
 	}
-	fields := strings.Fields(strings.TrimSpace(expr))
-	dowField := fields[4]
+	trimmed := strings.TrimSpace(expr)
+	switch trimmed {
+	case "@daily", "@midnight":
+		trimmed = "0 0 * * *"
+	case "@weekly":
+		trimmed = "0 0 * * 0"
+	case "@hourly", "@monthly", "@yearly", "@annually":
+		return "", nil, fmt.Errorf("macro %q is not expressible as a T3 fixed_time schedule", trimmed)
+	}
+
+	fields := strings.Fields(trimmed)
+	minVal, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return "", nil, fmt.Errorf("minute field %q must be a single integer for T3 fixed_time mapping", fields[0])
+	}
+	hourVal, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return "", nil, fmt.Errorf("hour field %q must be a single integer for T3 fixed_time mapping", fields[1])
+	}
+	if fields[2] != "*" || fields[3] != "*" {
+		return "", nil, fmt.Errorf("day-of-month/month (%s %s) must be '* *' for T3 fixed_time mapping", fields[2], fields[3])
+	}
 
 	// Fixed reference Sunday (2026-12-06 is Sunday) so day-of-week shifts convert accurately.
-	refSunday := time.Date(2026, 12, 6, hourUTC, minUTC, 0, 0, time.UTC)
+	refSunday := time.Date(2026, 12, 6, hourVal, minVal, 0, 0, time.UTC)
 	localRef := refSunday.In(loc)
 	localTime := localRef.Format("15:04")
 
+	dowField := fields[4]
 	if dowField == "*" {
 		return localTime, nil, nil
 	}
 	dayShift := int(localRef.Weekday()) - int(refSunday.Weekday())
 	var days []int
 	for part := range strings.SplitSeq(dowField, ",") {
-		d, derr := strconv.Atoi(strings.TrimSpace(part))
-		if derr != nil || d < 0 || d > 7 {
-			return "", nil, fmt.Errorf("invalid day-of-week %q", part)
+		if strings.Contains(part, "/") {
+			return "", nil, fmt.Errorf("step expression %q in day-of-week is not expressible as T3 fixed_time", part)
 		}
-		d %= 7
-		shifted := (d + dayShift + 7) % 7
-		if !slices.Contains(days, shifted) {
-			days = append(days, shifted)
+		if strings.Contains(part, "-") {
+			bounds := strings.Split(part, "-")
+			lo, _ := strconv.Atoi(bounds[0])
+			hi, _ := strconv.Atoi(bounds[1])
+			for d := lo; d <= hi; d++ {
+				shifted := ((d % 7) + dayShift + 7) % 7
+				days = append(days, shifted)
+			}
+			continue
 		}
+		d, _ := strconv.Atoi(part)
+		shifted := ((d % 7) + dayShift + 7) % 7
+		days = append(days, shifted)
 	}
-	slices.Sort(days)
-	return localTime, days, nil
+	return localTime, normalizeWeekdays(days), nil
 }

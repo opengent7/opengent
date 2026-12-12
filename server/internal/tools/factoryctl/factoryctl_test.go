@@ -5,17 +5,20 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func repoRootForTest(t *testing.T) string {
 	t.Helper()
-	abs, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
+	wd, err := os.Getwd()
 	if err != nil {
-		t.Fatalf("resolve repo root: %v", err)
+		t.Fatalf("getwd: %v", err)
 	}
-	return abs
+	// server/internal/tools/factoryctl -> repo root is 4 levels up.
+	return filepath.Clean(filepath.Join(wd, "..", "..", "..", ".."))
 }
 
 func copyFactoryFixture(t *testing.T) string {
@@ -23,7 +26,6 @@ func copyFactoryFixture(t *testing.T) string {
 	srcRoot := repoRootForTest(t)
 	dstRoot := t.TempDir()
 
-	// Copy .factory, .agents/skills, .github/CODEOWNERS, and referenced docs/runtime files.
 	copyTree := func(rel string) {
 		src := filepath.Join(srcRoot, rel)
 		dst := filepath.Join(dstRoot, rel)
@@ -45,8 +47,8 @@ func copyFactoryFixture(t *testing.T) string {
 	if err := os.MkdirAll(filepath.Join(dstRoot, "docs", "runtime"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	for _, doc := range []string{"dev-local-dev.md", "dev-t3code-sync.md", "dev-release.md", "dev-desktop-release.md"} {
-		if err := os.WriteFile(filepath.Join(dstRoot, "docs", "runtime", doc), []byte("# doc\n"), 0o600); err != nil {
+	for _, f := range []string{"dev-local-dev.md", "dev-t3code-sync.md", "dev-release.md", "dev-desktop-release.md"} {
+		if err := os.WriteFile(filepath.Join(dstRoot, "docs", "runtime", f), []byte("# stub\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -55,13 +57,12 @@ func copyFactoryFixture(t *testing.T) string {
 
 func TestLiveRepositoryFactorySpecValid(t *testing.T) {
 	t.Parallel()
-	root := repoRootForTest(t)
-	loaded, err := LoadAndValidateFactory(root)
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatalf("live .factory validation failed: %v", err)
 	}
 	if loaded.Manifest.SchemaVersion != "0.1" {
-		t.Fatalf("unexpected schemaVersion %q", loaded.Manifest.SchemaVersion)
+		t.Fatalf("expected schemaVersion 0.1, got %q", loaded.Manifest.SchemaVersion)
 	}
 	if len(loaded.Workers) != 3 {
 		t.Fatalf("expected 3 workers, got %d", len(loaded.Workers))
@@ -72,137 +73,417 @@ func TestLiveRepositoryFactorySpecValid(t *testing.T) {
 	if len(loaded.Automations) != 2 {
 		t.Fatalf("expected 2 automations, got %d", len(loaded.Automations))
 	}
-	if len(loaded.BlueprintAll) != 8 {
-		t.Fatalf("expected 8 blueprint stages, got %d", len(loaded.BlueprintAll))
+	if !strings.HasPrefix(loaded.Digest, "sha256:") {
+		t.Fatalf("expected sha256 digest, got %q", loaded.Digest)
 	}
-	for _, entry := range []string{"triage", "measure", "sync"} {
-		if !canReachEndFrom(loaded.BlueprintAll, entry) {
-			t.Fatalf("stage %q cannot reach end", entry)
+	// P1-08: ensure factory self-improvement cannot autonomously edit factory control-plane stages.
+	for _, area := range loaded.Manifest.XOpengent.SelfImprovement.AllowedAreas {
+		if area == "factory-stages" {
+			t.Fatalf("factory-stages must not be in allowedAreas")
 		}
+	}
+	foundForbidden := false
+	for _, area := range loaded.Manifest.XOpengent.SelfImprovement.ForbiddenAreas {
+		if area == "factory-control-plane" {
+			foundForbidden = true
+		}
+	}
+	if !foundForbidden {
+		t.Fatalf("expected factory-control-plane in forbiddenAreas")
 	}
 }
 
 func TestFactoryValidationNegativeCases(t *testing.T) {
 	t.Parallel()
 
-	t.Run("rejects unknown top-level core field", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		p := filepath.Join(root, ".factory", "factory.yaml")
-		raw, _ := os.ReadFile(p)
-		_ = os.WriteFile(p, append(raw, []byte("\nselfImprovement:\n  failedRunThreshold: 3\n")...), 0o600)
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "selfImprovement") {
-			t.Fatalf("expected rejection of non-x top-level selfImprovement, got: %v", err)
-		}
-	})
+	cases := []struct {
+		name    string
+		mutate  func(t *testing.T, root string)
+		wantErr string
+	}{
+		{
+			name: "rejects unknown top-level core field",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "factory.yaml")
+				raw, _ := os.ReadFile(p)
+				raw = append(raw, []byte("\nselfImprovement:\n  enabled: true\n")...)
+				_ = os.WriteFile(p, raw, 0o600)
+			},
+			wantErr: "additional properties 'selfImprovement' not allowed",
+		},
+		{
+			name: "rejects duplicate YAML keys",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "factory.yaml")
+				raw, _ := os.ReadFile(p)
+				raw = append(raw, []byte("\nname: duplicate-name\n")...)
+				_ = os.WriteFile(p, raw, 0o600)
+			},
+			wantErr: "duplicate YAML key",
+		},
+		{
+			name: "rejects multi-document YAML",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "factory.yaml")
+				raw, _ := os.ReadFile(p)
+				raw = append(raw, []byte("\n---\nextra: doc\n")...)
+				_ = os.WriteFile(p, raw, 0o600)
+			},
+			wantErr: "multi-document YAML is forbidden",
+		},
+		{
+			name: "rejects frontmatter with only --- without panicking",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "workers", "builder", "worker.md")
+				_ = os.WriteFile(p, []byte("---"), 0o600)
+			},
+			wantErr: "missing closing '---'",
+		},
+		{
+			name: "rejects multiple foremen",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "workers", "builder", "worker.md")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw), "workerRole: implement", "workerRole: foreman", 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "exactly one worker with workerRole: foreman",
+		},
+		{
+			name: "rejects nested leaf stage staffed by root foreman",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "factory.yaml")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw),
+					"    handoff:\n      displayName: Handoff\n      description: Produce concise evidence-backed final report and enforce workspace hygiene cleanup.\n      worker: foreman\n      inputs: Outputs from completed stages, remaining risks, and temporary worktree/log inventory.\n      outputs: Structured completion summary with verified evidence, explicit unverified boundaries, and workspace cleanup status.\n      prompt:\n        file: stages/handoff.md\n      to: end",
+					"    handoff:\n      displayName: Handoff\n      description: Nested handoff.\n      worker: builder\n      start:\n        to: inner_leaf\n      stages:\n        inner_leaf:\n          displayName: Inner\n          worker: foreman\n          prompt: Inline prompt.\n          to: end\n      to: end",
+					1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "nested stage \"inner_leaf\" must not use root foreman worker \"foreman\"",
+		},
+		{
+			name: "rejects spawnableBy when blueprint exists",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "workers", "builder", "worker.md")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw), "workerRole: implement", "workerRole: implement\nspawnableBy:\n  - foreman", 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "spawnableBy is forbidden",
+		},
+		{
+			name: "rejects stage-targeted automation with model override",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "automations", "self-improvement", "automation.md")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw), "stage: measure", "stage: measure\nmodel: claude-opus-4-6", 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "schema validation failed",
+		},
+		{
+			name: "rejects prompt.file path escape",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "factory.yaml")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw), "file: stages/triage.md", "file: ../AGENTS.md", 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "escapes base directory",
+		},
+		{
+			name: "rejects prompt.file path escape via YAML alias",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "factory.yaml")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw),
+					"      prompt:\n        file: stages/triage.md",
+					"      prompt: &esc\n        file: ../AGENTS.md", 1)
+				s = strings.Replace(s,
+					"      prompt:\n        file: stages/spec.md",
+					"      prompt: *esc", 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "escapes base directory",
+		},
+		{
+			name: "rejects empty stage prompt file body",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "stages", "measure.md")
+				_ = os.WriteFile(p, []byte("   \n\t\n"), 0o600)
+			},
+			wantErr: "must not be empty",
+		},
+		{
+			name: "rejects symlink inside .factory",
+			mutate: func(_ *testing.T, root string) {
+				_ = os.Symlink(filepath.Join(root, "docs", "runtime", "dev-t3code-sync.md"), filepath.Join(root, ".factory", "stages", "evil-link.md"))
+			},
+			wantErr: "symlinks are forbidden",
+		},
+		{
+			name: "rejects symlinked runbook pointing outside repo",
+			mutate: func(t *testing.T, root string) {
+				outside := filepath.Join(t.TempDir(), "outside.md")
+				_ = os.WriteFile(outside, []byte("# outside\n"), 0o600)
+				target := filepath.Join(root, "docs", "runtime", "dev-t3code-sync.md")
+				_ = os.Remove(target)
+				_ = os.Symlink(outside, target)
+			},
+			wantErr: "symlinks are forbidden",
+		},
+		{
+			name: "rejects deleted opengent extension contract schema",
+			mutate: func(_ *testing.T, root string) {
+				_ = os.Remove(filepath.Join(root, ".factory", "contracts", "opengent.schema.json"))
+			},
+			wantErr: "missing required file .factory/contracts/opengent.schema.json",
+		},
+		{
+			name: "rejects emptied ledger-event contract schema",
+			mutate: func(_ *testing.T, root string) {
+				_ = os.WriteFile(filepath.Join(root, ".factory", "contracts", "ledger-event.schema.json"), []byte("  "), 0o600)
+			},
+			wantErr: "must not be empty",
+		},
+		{
+			name: "rejects deleted stage-result contract schema",
+			mutate: func(_ *testing.T, root string) {
+				_ = os.Remove(filepath.Join(root, ".factory", "contracts", "stage-result.schema.json"))
+			},
+			wantErr: "missing required file .factory/contracts/stage-result.schema.json",
+		},
+		{
+			name: "rejects scorer without failing label",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "scorers", "efficiency", "scorer.md")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw), "passingScore: 0.5", "passingScore: 0.1", 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "at least one score >= passingScore",
+		},
+		{
+			name: "rejects renamed or missing runbook path",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "factory.yaml")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw), "docs/runtime/dev-t3code-sync.md", "docs/runtime/ops-t3code-sync.md", 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "ops-t3code-sync.md",
+		},
+		{
+			name: "rejects blueprint that cannot reach end",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "factory.yaml")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw), "to: end", "to: triage", 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "cannot reach 'end'",
+		},
+		{
+			name: "rejects trapped self-loop stage even when another path reaches end",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "factory.yaml")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw),
+					"    implement:\n      displayName: Implement & Verify\n      description: Execute minimal, well-tested changes using fast inner-loop verification followed by targeted full gates.\n      worker: builder\n      inputs: Work order, target repository and base revision, acceptance matrix, and any prior review findings.\n      outputs: Base revision, diff/commit fingerprint, structured per-check verification statuses (PASS/FAIL/BLOCKED/NOT_RUN/SKIPPED), and remaining risks.\n      prompt:\n        file: stages/implement.md\n      to:\n        - stage: review\n          when: Changes are ready and required verification checks have recorded results.\n        - stage: handoff\n          when: No changes are needed or execution is blocked on an external dependency/missing authorization.",
+					"    implement:\n      displayName: Implement & Verify\n      description: Trapped loop.\n      worker: builder\n      prompt:\n        file: stages/implement.md\n      to: implement",
+					1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "stage \"implement\" cannot reach 'end'",
+		},
+		{
+			name: "rejects requiredRepos with wrong codeForge",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "workers", "builder", "worker.md")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw), "workerRole: implement", "workerRole: implement\nrequiredRepos:\n  - owner: opengent7\n    name: opengent\n    codeForge: gitlab", 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "disabled codeForge \"gitlab\"",
+		},
+		{
+			name: "rejects webhook with credential deliveryIdHeader",
+			mutate: func(_ *testing.T, root string) {
+				dir := filepath.Join(root, ".factory", "webhooks")
+				_ = os.MkdirAll(dir, 0o750)
+				_ = os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("displayName: Bad\nverification:\n  type: none\ndeliveryIdHeader: Authorization\n"), 0o600)
+			},
+			wantErr: "must not reference a credential/auth header",
+		},
+		{
+			name: "rejects invalid benchmark suite",
+			mutate: func(_ *testing.T, root string) {
+				dir := filepath.Join(root, ".factory", "benchmarks", "smoke")
+				_ = os.MkdirAll(dir, 0o750)
+				_ = os.WriteFile(filepath.Join(dir, "suite.yaml"), []byte("name: Smoke\nworker: nonexistent\n"), 0o600)
+			},
+			wantErr: "targets unknown worker \"nonexistent\"",
+		},
+		{
+			name: "rejects invalid cron DOW=8",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "automations", "self-improvement", "automation.md")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw), `cron: "30 20 * * *"`, `cron: "30 20 * * 8"`, 1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "day-of-week field",
+		},
+		{
+			name: "rejects multiple schedule triggers sharing one scheduledTaskId",
+			mutate: func(_ *testing.T, root string) {
+				p := filepath.Join(root, ".factory", "automations", "self-improvement", "automation.md")
+				raw, _ := os.ReadFile(p)
+				s := strings.Replace(string(raw),
+					`      cron: "30 20 * * *"`,
+					"      cron: \"30 20 * * *\"\n  - provider: schedule\n    event: cron_fired\n    schedule:\n      name: second\n      cron: \"0 10 * * *\"",
+					1)
+				_ = os.WriteFile(p, []byte(s), 0o600)
+			},
+			wantErr: "has 2 schedule triggers but only one x-opengent.scheduledTaskId",
+		},
+	}
 
-	t.Run("rejects duplicate YAML keys", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		p := filepath.Join(root, ".factory", "factory.yaml")
-		raw, _ := os.ReadFile(p)
-		_ = os.WriteFile(p, append(raw, []byte("\nname: duplicate\n")...), 0o600)
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "duplicate YAML key") {
-			t.Fatalf("expected duplicate YAML key error, got: %v", err)
-		}
-	})
-
-	t.Run("rejects multiple foremen", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		p := filepath.Join(root, ".factory", "workers", "builder", "worker.md")
-		_ = os.WriteFile(p, []byte("---\nworkerRole: foreman\n---\nDuplicate foreman\n"), 0o600)
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "exactly one worker with workerRole: foreman") {
-			t.Fatalf("expected multiple foreman rejection, got: %v", err)
-		}
-	})
-
-	t.Run("rejects spawnableBy when blueprint exists", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		p := filepath.Join(root, ".factory", "workers", "builder", "worker.md")
-		_ = os.WriteFile(p, []byte("---\nworkerRole: implement\nspawnableBy: [foreman]\n---\nBuilder\n"), 0o600)
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "spawnableBy is forbidden") {
-			t.Fatalf("expected spawnableBy rejection, got: %v", err)
-		}
-	})
-
-	t.Run("rejects symlink inside .factory", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		if err := os.Symlink(filepath.Join(root, ".github", "CODEOWNERS"), filepath.Join(root, ".factory", "bad-link")); err != nil {
-			t.Skipf("symlink unsupported: %v", err)
-		}
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "symlinks are forbidden") {
-			t.Fatalf("expected symlink rejection, got: %v", err)
-		}
-	})
-
-	t.Run("rejects stage-targeted automation with model override", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		p := filepath.Join(root, ".factory", "automations", "self-improvement", "automation.md")
-		_ = os.WriteFile(p, []byte("---\nstage: measure\nmodel: gemini-4-carbon\ntriggers:\n  - provider: schedule\n    event: cron_fired\n    schedule:\n      cron: \"30 20 * * *\"\n---\nRun.\n"), 0o600)
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "schema validation failed") {
-			t.Fatalf("expected stage+model override rejection, got: %v", err)
-		}
-	})
-
-	t.Run("rejects scorer without failing label", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		p := filepath.Join(root, ".factory", "scorers", "efficiency", "scorer.md")
-		_ = os.WriteFile(p, []byte("---\nname: Efficiency\nscopeMode: task\npassingScore: 0.5\nlabels:\n  - value: a\n    score: 0.8\n  - value: b\n    score: 1.0\n---\nRubric body.\n"), 0o600)
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "at least one score >= passingScore") {
-			t.Fatalf("expected missing failing label rejection, got: %v", err)
-		}
-	})
-
-	t.Run("rejects renamed or missing runbook path", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		_ = os.Remove(filepath.Join(root, "docs", "runtime", "dev-t3code-sync.md"))
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "runbooks.sync") {
-			t.Fatalf("expected missing runbook error, got: %v", err)
-		}
-	})
-
-	t.Run("rejects prompt.file path escape", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		p := filepath.Join(root, ".factory", "factory.yaml")
-		raw, _ := os.ReadFile(p)
-		replaced := strings.Replace(string(raw), "file: stages/triage.md", "file: ../AGENTS.md", 1)
-		_ = os.WriteFile(p, []byte(replaced), 0o600)
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "escapes base directory") {
-			t.Fatalf("expected path escape error, got: %v", err)
-		}
-	})
-
-	t.Run("rejects blueprint that cannot reach end", func(t *testing.T) {
-		t.Parallel()
-		root := copyFactoryFixture(t)
-		p := filepath.Join(root, ".factory", "factory.yaml")
-		raw, _ := os.ReadFile(p)
-		replaced := strings.Replace(string(raw), "to: end", "to: triage", 1)
-		_ = os.WriteFile(p, []byte(replaced), 0o600)
-		_, err := LoadAndValidateFactory(root)
-		if err == nil || !strings.Contains(err.Error(), "cannot reach 'end'") {
-			t.Fatalf("expected unreachable end error, got: %v", err)
-		}
-	})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := copyFactoryFixture(t)
+			tc.mutate(t, root)
+			_, err := LoadAndValidateFactory(root)
+			if err == nil {
+				t.Fatalf("expected validation error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got:\n%v", tc.wantErr, err)
+			}
+		})
+	}
 }
 
-func TestLedgerScoringThresholdsLifecycleAndPrivacy(t *testing.T) {
+func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
+	t.Parallel()
+	root := copyFactoryFixture(t)
+	loaded, err := LoadAndValidateFactory(root)
+	if err != nil {
+		t.Fatalf("load fixture: %v", err)
+	}
+
+	// 1. Fresh machine with no V1 file returns clean no_v1_ledger status.
+	freshDir := filepath.Join(t.TempDir(), "fresh-ledger")
+	freshRes, err := MigrateV1Ledger(loaded, freshDir, "proj-1", false)
+	if err != nil {
+		t.Fatalf("fresh machine migrate should succeed cleanly, got: %v", err)
+	}
+	if freshRes.Status != "no_v1_ledger" || freshRes.SourceRecords != 0 {
+		t.Fatalf("expected no_v1_ledger, got %+v", freshRes)
+	}
+
+	// 2. Dry-run parity: invalid V1 record (missing threadId or credential URL) must fail in BOTH dry-run and real run.
+	badDir := filepath.Join(t.TempDir(), "bad-v1")
+	_ = os.MkdirAll(badDir, 0o700)
+	badV1 := `{"timestamp":"2026-12-11T16:33:00Z","threadId":"","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"c1"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"},"resolved":true,"prUrl":"https://user:secretpass@github.com/opengent7/opengent/pull/1"}` + "\n"
+	_ = os.WriteFile(filepath.Join(badDir, v1ScoresName), []byte(badV1), 0o600)
+	if _, err := MigrateV1Ledger(loaded, badDir, "proj-1", true); err == nil {
+		t.Fatalf("dry-run must reject missing threadId and credential URL")
+	}
+
+	// 3. Valid V1 records covering PR ref, commit ref, resolved-without-URL, and bare vs prefixed threadIds.
+	ledgerDir := filepath.Join(t.TempDir(), "v1-ledger")
+	_ = os.MkdirAll(ledgerDir, 0o700)
+	v1Lines := strings.Join([]string{
+		`{"timestamp":"2026-12-11T16:33:00Z","threadId":"51474d05-1a48-4e05-be81-759b48dfb793","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"win_pkg"},"testQuality":{"label":"insufficient_evidence","score":0.5,"category":"exempt_non_code"},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/pull/534"}`,
+		`{"timestamp":"2026-12-11T16:33:00Z","threadId":"8f1abaf0-69bd-4dde-8b4c-878a9d6bb547","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"win_pkg"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/pull/534"}`,
+		`{"timestamp":"2026-12-11T16:33:00Z","threadId":"cddce2b8-4285-4dd0-bcb5-872017c1ad7b","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"win_pkg"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/pull/534"}`,
+		`{"timestamp":"2026-12-11T20:30:00Z","threadId":"thread:project:proj-1:66e6c43e-7616-4d67-9d1e-4f8d6f6a2f0f","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cors_gap"},"testQuality":{"label":"missing_or_partial_coverage","score":0.2,"category":"cors_gap"},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/commit/d8f62ef3"}`,
+		`{"timestamp":"2026-12-11T16:33:00Z","threadId":"no-ref-thread-1","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"legacy_fixed"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"},"resolved":true,"prUrl":""}`,
+	}, "\n") + "\n"
+	_ = os.WriteFile(filepath.Join(ledgerDir, v1ScoresName), []byte(v1Lines), 0o600)
+	_ = os.WriteFile(filepath.Join(ledgerDir, v1StateName), []byte(`{"projectId":"proj-1"}`), 0o600)
+
+	dry, err := MigrateV1Ledger(loaded, ledgerDir, "", true)
+	if err != nil {
+		t.Fatalf("dry-run failed: %v", err)
+	}
+	if dry.SourceRecords != 5 || dry.AppendedEvents != 0 {
+		t.Fatalf("unexpected dry-run result: %+v", dry)
+	}
+	if dry.State.Findings["legacy_fixed"].UnresolvedCount != 0 {
+		t.Fatalf("resolved=true without prUrl must be covered as legacy, got %+v", dry.State.Findings["legacy_fixed"])
+	}
+	if dry.State.Findings["cors_gap"].ActiveRefType != "commit" || dry.State.Findings["win_pkg"].ActiveRefType != "pr" {
+		t.Fatalf("refType mismatch: cors=%+v win=%+v", dry.State.Findings["cors_gap"], dry.State.Findings["win_pkg"])
+	}
+
+	res1, err := MigrateV1Ledger(loaded, ledgerDir, "", false)
+	if err != nil {
+		t.Fatalf("migrate-v1 failed: %v", err)
+	}
+	if res1.AppendedEvents != 8 || res1.BackupPath == "" {
+		t.Fatalf("expected 8 events (5 tasks + 3 findings) and backup, got %+v", res1)
+	}
+
+	// Mutate scorer.md rubric digest and re-run migration: must be 100% idempotent (0 new events, no reopen)!
+	effPath := filepath.Join(root, ".factory", "scorers", "efficiency", "scorer.md")
+	effRaw, _ := os.ReadFile(effPath)
+	_ = os.WriteFile(effPath, append(effRaw, []byte("\n<!-- rubric edit -->\n")...), 0o600)
+	loadedUpdated, err := LoadAndValidateFactory(root)
+	if err != nil {
+		t.Fatalf("reload updated factory: %v", err)
+	}
+	res2, err := MigrateV1Ledger(loadedUpdated, ledgerDir, "", false)
+	if err != nil {
+		t.Fatalf("second migrate after rubric change failed: %v", err)
+	}
+	if res2.AppendedEvents != 0 {
+		t.Fatalf("re-migration after rubric change must append 0 events, got %d", res2.AppendedEvents)
+	}
+	if res2.State.Findings["win_pkg"].Status != "monitoring" || res2.State.Gate.Triggered {
+		t.Fatalf("re-migration must not reopen win_pkg: %+v", res2.State.Findings["win_pkg"])
+	}
+
+	// P1-01: SelectCandidates AND RecordJudgeScores must block re-scoring the 3 already-resolved V1 runs!
+	candThreads := []T3ThreadSummary{
+		{ThreadID: "thread:project:proj-1:51474d05-1a48-4e05-be81-759b48dfb793", ProjectID: "proj-1", Status: "completed", LatestRunID: "run:old:1", UpdatedAt: "2026-12-11T12:00:00.123Z"},
+		{ThreadID: "8f1abaf0-69bd-4dde-8b4c-878a9d6bb547", ProjectID: "proj-1", Status: "completed", LatestRunID: "run:old:2", UpdatedAt: "2026-12-11T16:33:00Z"},
+		{ThreadID: "66e6c43e-7616-4d67-9d1e-4f8d6f6a2f0f", ProjectID: "proj-1", Status: "completed", LatestRunID: "run:new:9", UpdatedAt: "2026-12-12T08:00:00.456Z"},
+	}
+	candRes, err := SelectCandidates(loadedUpdated, res2.State, T3ThreadListInput{
+		ProjectID: "proj-1",
+		Threads:   &candThreads,
+	}, "", "")
+	if err != nil {
+		t.Fatalf("SelectCandidates failed: %v", err)
+	}
+	if candRes.SelectedCount != 1 || candRes.Selected[0].RootThreadID != "66e6c43e-7616-4d67-9d1e-4f8d6f6a2f0f" {
+		t.Fatalf("expected only genuinely newer run after V1 cutoff to be selected, got %+v", candRes)
+	}
+	if _, err := SelectCandidates(loadedUpdated, res2.State, T3ThreadListInput{}, "", ""); err == nil {
+		t.Fatalf("SelectCandidates must reject JSON missing 'threads' array")
+	}
+
+	// Direct RecordJudgeScores on historical V1 thread with old finishedAt must be rejected!
+	if _, _, err := RecordJudgeScores(loadedUpdated, ledgerDir, JudgeInput{
+		ProjectID:      "proj-1",
+		RootThreadID:   "thread:project:proj-1:51474d05-1a48-4e05-be81-759b48dfb793",
+		RunID:          "run:old:1",
+		TaskFinishedAt: "2026-12-11T12:00:00Z",
+		Status:         "completed",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "mostly_inefficient", Category: "win_pkg"},
+			"test-quality": {Label: "well_tested", Category: "pass"},
+		},
+	}, "rev1", "antigravity", "gemini-4-neon"); err == nil {
+		t.Fatalf("expected RecordJudgeScores to reject historical V1 run <= legacy cutoff")
+	}
+}
+
+func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 	t.Parallel()
 	root := copyFactoryFixture(t)
 	loaded, err := LoadAndValidateFactory(root)
@@ -211,280 +492,519 @@ func TestLedgerScoringThresholdsLifecycleAndPrivacy(t *testing.T) {
 	}
 	ledgerDir := filepath.Join(t.TempDir(), "ledger")
 
-	// 1. Reject unknown label.
-	_, _, err = RecordJudgeScores(loaded, ledgerDir, JudgeInput{
-		ProjectID:    "proj-1",
-		RootThreadID: "th-bad",
-		RunID:        "run-1",
-		Status:       "completed",
-		Judgments: map[string]JudgeScoreItem{
-			"efficiency": {Label: "made_up_label", Category: "pass"},
-		},
-	}, "abc1234", "antigravity", "gemini-4-carbon")
-	if err == nil || !strings.Contains(err.Error(), "not defined in scorer") {
-		t.Fatalf("expected invalid label error, got: %v", err)
-	}
-
-	// 2. Reject plaintext secret / credential URL.
-	_, _, err = RecordJudgeScores(loaded, ledgerDir, JudgeInput{
-		ProjectID:    "proj-1",
-		RootThreadID: "th-secret",
-		RunID:        "run-1",
-		Status:       "completed",
-		Judgments: map[string]JudgeScoreItem{
-			"efficiency": {Label: "highly_efficient", Category: "pass", Summary: "used https://admin:supersecret@example.com"},
-		},
-	}, "abc1234", "antigravity", "gemini-4-carbon")
-	if err == nil || !strings.Contains(err.Error(), "plaintext secret") {
-		t.Fatalf("expected secret rejection error, got: %v", err)
-	}
-
-	// 3. Test deduplication & 7 threshold boundary cases.
-	record := func(threadID, runID, effLabel, effCat, tqLabel, tqCat string) *LedgerStateV2 {
-		t.Helper()
-		_, st, rerr := RecordJudgeScores(loaded, ledgerDir, JudgeInput{
+	record := func(threadID, runID, ts, effLabel, effCat string, supersede bool) (*LedgerEvent, *LedgerStateV2, error) {
+		return RecordJudgeScores(loaded, ledgerDir, JudgeInput{
 			ProjectID:    "proj-1",
+			RecordedAt:   ts,
 			RootThreadID: threadID,
 			RunID:        runID,
 			Status:       "completed",
+			Supersede:    supersede,
 			Judgments: map[string]JudgeScoreItem{
-				"efficiency":   {Label: effLabel, Category: effCat, EvidenceRefs: []string{"activity:10"}},
-				"test-quality": {Label: tqLabel, Category: tqCat, EvidenceRefs: []string{"activity:20"}},
+				"efficiency":   {Label: effLabel, Category: effCat, Summary: "ok"},
+				"test-quality": {Label: "well_tested", Category: "pass", Summary: "ok"},
 			},
-		}, "abc1234", "antigravity", "gemini-4-carbon")
-		if rerr != nil {
-			t.Fatalf("record %s/%s: %v", threadID, runID, rerr)
+		}, "rev1", "antigravity", "gemini-4-neon")
+	}
+
+	// 1. Score 3 tasks failing cause_a -> gate triggers.
+	_, _, err = record("t1", "r1", "2026-12-12T01:00:00Z", "mostly_inefficient", "cause_a", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = record("t2", "r1", "2026-12-12T02:00:00Z", "mostly_inefficient", "cause_a", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev3, st, err := record("t3", "r1", "2026-12-12T03:00:00Z", "mostly_inefficient", "cause_a", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Gate.Triggered || st.Gate.UnresolvedUniqueTasks != 3 {
+		t.Fatalf("expected gate triggered with 3 unresolved, got %+v", st.Gate)
+	}
+
+	// 2. P1-02: Conflicting re-submission without supersede MUST error (never return unsaved passed event!).
+	if _, _, err := record("t3", "r1", "2026-12-12T03:05:00Z", "highly_efficient", "pass", false); err == nil {
+		t.Fatalf("expected conflicting score for same task+rubric without supersede to fail")
+	}
+	// Exact idempotent replay returns the stored event cleanly.
+	ev3Replay, _, err := record("t3", "r1", "2026-12-12T03:06:00Z", "mostly_inefficient", "cause_a", false)
+	if err != nil || ev3Replay.EventID != ev3.EventID {
+		t.Fatalf("idempotent replay failed: err=%v id=%q want=%q", err, ev3Replay.EventID, ev3.EventID)
+	}
+
+	// 3. P1-02: Superseding all 3 failed tasks to passing clears allFailedTasks and stops gate!
+	for _, tid := range []string{"t1", "t2", "t3"} {
+		_, st, err = record(tid, "r1", "2026-12-12T04:00:00Z", "highly_efficient", "pass", true)
+		if err != nil {
+			t.Fatalf("supersede %s: %v", tid, err)
 		}
-		return st
+	}
+	if st.Gate.Triggered || st.Gate.UnresolvedUniqueTasks != 0 || st.Metrics["efficiency"].RawPassed != 3 {
+		t.Fatalf("after superseding all 3 tasks to passing, gate must clear: gate=%+v metrics=%+v", st.Gate, st.Metrics["efficiency"])
 	}
 
-	// Boundary A: exact passing score 0.5 (insufficient_evidence) excluded from applicable pass rate and does not trigger failure.
-	st := record("th-exempt", "run-1", "highly_efficient", "pass", "insufficient_evidence", "exempt_non_code")
-	if st.Gate.Triggered {
-		t.Fatalf("passing/exempt task must not trigger gate")
+	// 4. P1-03: Finding lifecycle transition guards & per-ref coverage isolation.
+	for i, tid := range []string{"f1", "f2", "f3"} {
+		_, _, err = record(tid, "r1", "2026-12-12T05:0"+string(rune('0'+i))+":00Z", "mostly_inefficient", "cause_b", false)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	if st.Metrics["test-quality"].ApplicableTotal != 0 || st.Metrics["test-quality"].RawPassed != 1 {
-		t.Fatalf("insufficient_evidence should be raw-passed but excluded from applicable: %+v", st.Metrics["test-quality"])
+	// Direct verification_completed without pr_merged must be rejected.
+	if _, _, err := RecordFindingTransition(loaded, ledgerDir, FindingInput{
+		ProjectID: "proj-1",
+		Event:     "verification_completed",
+		Finding:   LedgerFinding{Categories: []string{"cause_b"}},
+	}); err == nil {
+		t.Fatalf("verification_completed from observed must be rejected")
 	}
-
-	// Boundary B: same task recorded 10 times idempotently must NOT trigger.
-	for range 10 {
-		st = record("th-dup", "run-1", "mostly_inefficient", "cause_a", "missing_or_partial_coverage", "cause_a")
-	}
-	if st.Gate.Triggered || st.Gate.UnresolvedUniqueTasks != 1 {
-		t.Fatalf("duplicate recordings of 1 task must deduplicate to 1 task, got triggered=%v count=%d", st.Gate.Triggered, st.Gate.UnresolvedUniqueTasks)
-	}
-
-	// Boundary C: 2 tasks with same cause -> still below sameCauseMin (3).
-	st = record("th-a2", "run-1", "mostly_inefficient", "cause_a", "well_tested", "pass")
-	if st.Gate.Triggered {
-		t.Fatalf("2 tasks with same cause should not trigger (need 3)")
-	}
-
-	// Boundary D: 3rd distinct task with same cause -> triggers!
-	st = record("th-a3", "run-1", "mostly_inefficient", "cause_a", "well_tested", "pass")
-	if !st.Gate.Triggered || len(st.Gate.EligibleCategories) != 1 || st.Gate.EligibleCategories[0] != "cause_a" {
-		t.Fatalf("3 distinct tasks with same cause should trigger cause_a, got: %+v", st.Gate)
-	}
-
-	// Boundary E: open PR covers cause_a -> suppresses re-trigger!
-	_, st, err = RecordFindingTransition(loaded, ledgerDir, FindingInput{
+	// pr_opened without valid PR URL must be rejected.
+	if _, _, err := RecordFindingTransition(loaded, ledgerDir, FindingInput{
 		ProjectID: "proj-1",
 		Event:     "pr_opened",
+		Finding:   LedgerFinding{Categories: []string{"cause_b"}, RefType: "pr", RefURL: ""},
+	}); err == nil {
+		t.Fatalf("pr_opened with empty URL must be rejected")
+	}
+	// Open and merge PR #10 covering f1, f2, f3.
+	_, _, err = RecordFindingTransition(loaded, ledgerDir, FindingInput{
+		ProjectID:  "proj-1",
+		RecordedAt: "2026-12-12T06:00:00Z",
+		Event:      "pr_opened",
 		Finding: LedgerFinding{
-			Categories: []string{"cause_a"},
-			TaskKeys:   []string{"proj-1|th-dup|run-1", "proj-1|th-a2|run-1", "proj-1|th-a3|run-1"},
+			Categories: []string{"cause_b"},
+			TaskKeys:   []string{"proj-1|f1|r1", "proj-1|f2|r1", "proj-1|f3|r1"},
 			RefType:    "pr",
-			RefURL:     "https://github.com/opengent7/opengent/pull/999",
+			RefURL:     "https://github.com/opengent7/opengent/pull/10",
 		},
 	})
 	if err != nil {
-		t.Fatalf("record pr_opened: %v", err)
+		t.Fatal(err)
 	}
-	if st.Gate.Triggered {
-		t.Fatalf("active PR covering cause_a should suppress re-trigger, got: %+v", st.Gate)
-	}
-
-	// Boundary F: PR closed unmerged -> reopens cause_a and triggers again!
 	_, st, err = RecordFindingTransition(loaded, ledgerDir, FindingInput{
-		ProjectID: "proj-1",
-		Event:     "pr_closed",
+		ProjectID:  "proj-1",
+		RecordedAt: "2026-12-12T07:00:00Z",
+		Event:      "pr_merged",
 		Finding: LedgerFinding{
-			Categories: []string{"cause_a"},
+			Categories: []string{"cause_b"},
+			TaskKeys:   []string{"proj-1|f1|r1", "proj-1|f2|r1", "proj-1|f3|r1"},
 			RefType:    "pr",
-			RefURL:     "https://github.com/opengent7/opengent/pull/999",
+			RefURL:     "https://github.com/opengent7/opengent/pull/10",
+		},
+	})
+	if err != nil || st.Findings["cause_b"].Status != "monitoring" || st.Findings["cause_b"].UnresolvedCount != 0 {
+		t.Fatalf("expected monitoring with 0 unresolved, err=%v finding=%+v", err, st.Findings["cause_b"])
+	}
+
+	// Post-merge recurrence f4 reopens cause_b!
+	_, st, err = record("f4", "r1", "2026-12-12T08:00:00Z", "mostly_inefficient", "cause_b", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Findings["cause_b"].Status != "reopened" || st.Findings["cause_b"].UnresolvedCount != 1 {
+		t.Fatalf("post-merge recurrence must reopen with 1 unresolved, got %+v", st.Findings["cause_b"])
+	}
+
+	// Open PR #11 covering f4; closing unrelated PR #99 must fail; closing PR #11 must ONLY un-cover f4 (keeping f1..f3 covered by PR #10)!
+	_, _, err = RecordFindingTransition(loaded, ledgerDir, FindingInput{
+		ProjectID:  "proj-1",
+		RecordedAt: "2026-12-12T09:00:00Z",
+		Event:      "pr_opened",
+		Finding: LedgerFinding{
+			Categories: []string{"cause_b"},
+			TaskKeys:   []string{"proj-1|f4|r1"},
+			RefType:    "pr",
+			RefURL:     "https://github.com/opengent7/opengent/pull/11",
 		},
 	})
 	if err != nil {
-		t.Fatalf("record pr_closed: %v", err)
+		t.Fatal(err)
 	}
-	if !st.Gate.Triggered || st.Findings["cause_a"].Status != "reopened" {
-		t.Fatalf("closed unmerged PR should reopen cause_a and trigger, got gate=%+v finding=%+v", st.Gate, st.Findings["cause_a"])
+	if _, _, err := RecordFindingTransition(loaded, ledgerDir, FindingInput{
+		ProjectID:  "proj-1",
+		RecordedAt: "2026-12-12T09:30:00Z",
+		Event:      "pr_closed",
+		Finding: LedgerFinding{
+			Categories: []string{"cause_b"},
+			RefType:    "pr",
+			RefURL:     "https://github.com/opengent7/opengent/pull/99",
+		},
+	}); err == nil {
+		t.Fatalf("pr_closed for unrelated PR #99 must be rejected")
 	}
-
-	// Boundary G: PR merged -> enters monitoring (no longer triggering until recurrence).
 	_, st, err = RecordFindingTransition(loaded, ledgerDir, FindingInput{
-		ProjectID: "proj-1",
-		Event:     "pr_merged",
+		ProjectID:  "proj-1",
+		RecordedAt: "2026-12-12T10:00:00Z",
+		Event:      "pr_closed",
 		Finding: LedgerFinding{
-			Categories: []string{"cause_a"},
+			Categories: []string{"cause_b"},
 			RefType:    "pr",
-			RefURL:     "https://github.com/opengent7/opengent/pull/1000",
+			RefURL:     "https://github.com/opengent7/opengent/pull/11",
 		},
 	})
 	if err != nil {
-		t.Fatalf("record pr_merged: %v", err)
+		t.Fatal(err)
 	}
-	if st.Gate.Triggered || st.Findings["cause_a"].Status != "monitoring" {
-		t.Fatalf("merged PR should move cause_a to monitoring and stop trigger, got gate=%+v finding=%+v", st.Gate, st.Findings["cause_a"])
-	}
-
-	// Verify 0700 dir & 0600 file permissions.
-	dInfo, err := os.Stat(ledgerDir)
-	if err != nil || dInfo.Mode().Perm() != 0o700 {
-		t.Fatalf("expected ledger dir perm 0700, got %o (err=%v)", dInfo.Mode().Perm(), err)
-	}
-	fInfo, err := os.Stat(filepath.Join(ledgerDir, eventsV2Name))
-	if err != nil || fInfo.Mode().Perm() != 0o600 {
-		t.Fatalf("expected events-v2.jsonl perm 0600, got %o (err=%v)", fInfo.Mode().Perm(), err)
-	}
-
-	// Verify 10 distinct tasks with zero common cause do NOT trigger, while 10th task sharing a cause (>=2) DOES trigger.
-	for i := 1; i <= 9; i++ {
-		_ = record("th-uniq-"+string(rune('0'+i)), "run-1", "mostly_inefficient", "unique_cause_"+string(rune('0'+i)), "well_tested", "pass")
-	}
-	st = record("th-uniq-10", "run-1", "mostly_inefficient", "unique_cause_10", "well_tested", "pass")
-	if st.Gate.Triggered {
-		t.Fatalf("10 completely distinct causes with no commonCauseMin>=2 must not trigger: %+v", st.Gate)
-	}
-	st = record("th-uniq-11", "run-1", "mostly_inefficient", "unique_cause_10", "well_tested", "pass")
-	if !st.Gate.Triggered || len(st.Gate.EligibleCategories) != 1 || st.Gate.EligibleCategories[0] != "unique_cause_10" {
-		t.Fatalf("10+ unresolved tasks with shared cause (>=2) should trigger: %+v", st.Gate)
+	if st.Findings["cause_b"].UnresolvedCount != 1 {
+		t.Fatalf("closing PR #11 must preserve PR #10 coverage of f1..f3 leaving exactly 1 unresolved (f4), got %+v", st.Findings["cause_b"])
 	}
 }
 
-func TestV1MigrationIdempotencyAndCommitVsPRRef(t *testing.T) {
+func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 	t.Parallel()
 	root := copyFactoryFixture(t)
 	loaded, err := LoadAndValidateFactory(root)
 	if err != nil {
 		t.Fatalf("load fixture: %v", err)
 	}
-	ledgerDir := t.TempDir()
-	v1Data := strings.Join([]string{
-		`{"timestamp":"2026-12-11T16:33:00Z","threadId":"th-1","link":"[t1](t3-thread://v2/e/th-1)","title":"t1","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"win_pkg","reason":"r"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass","reason":"r"},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/pull/534"}`,
-		`{"timestamp":"2026-12-11T16:33:00Z","threadId":"th-2","link":"[t2](t3-thread://v2/e/th-2)","title":"t2","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"sync_order","reason":"r"},"testQuality":{"label":"missing_or_partial_coverage","score":0.2,"category":"cors_gap","reason":"r"},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/commit/d8f62ef3"}`,
-		`{"timestamp":"2026-12-11T16:33:00Z","threadId":"th-3","link":"[t3](t3-thread://v2/e/th-3)","title":"t3","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"arch_export","reason":"r"},"testQuality":{"label":"insufficient_evidence","score":0.5,"category":"exempt_non_code","reason":"r"},"resolved":false,"prUrl":null}`,
-	}, "\n") + "\n"
-	if err := os.WriteFile(filepath.Join(ledgerDir, v1ScoresName), []byte(v1Data), 0o600); err != nil {
-		t.Fatal(err)
+
+	// 1. P1-05: Unterminated tail line refuses append instead of silently swallowing new events.
+	corruptDir := filepath.Join(t.TempDir(), "corrupt-tail")
+	_ = os.MkdirAll(corruptDir, 0o700)
+	_ = os.WriteFile(filepath.Join(corruptDir, eventsV2Name), []byte(`{"schemaVersion":2,"event":"partial`), 0o600)
+	if _, _, err := RecordJudgeScores(loaded, corruptDir, JudgeInput{
+		ProjectID:    "proj-1",
+		RootThreadID: "th-1",
+		RunID:        "run-1",
+		Status:       "completed",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency": {Label: "highly_efficient", Category: "pass"},
+		},
+	}, "rev", "antigravity", "gemini-4-neon"); err == nil || !strings.Contains(err.Error(), "unterminated last line") {
+		t.Fatalf("expected unterminated last line error, got: %v", err)
 	}
 
-	dryRes, err := MigrateV1Ledger(loaded, ledgerDir, "proj-test", true)
-	if err != nil {
-		t.Fatalf("dry-run migrate: %v", err)
-	}
-	if dryRes.SourceRecords != 3 || dryRes.State.TotalTasksScored != 3 {
-		t.Fatalf("unexpected dry-run result: %+v", dryRes)
-	}
-	if _, serr := os.Stat(filepath.Join(ledgerDir, eventsV2Name)); !os.IsNotExist(serr) {
-		t.Fatalf("dry-run must not write events-v2.jsonl")
+	// 2. P1-05: `{}` and `null` lines are counted as corruptLines, NOT valid events.
+	badJSONDir := filepath.Join(t.TempDir(), "invalid-objs")
+	_ = os.MkdirAll(badJSONDir, 0o700)
+	_ = os.WriteFile(filepath.Join(badJSONDir, eventsV2Name), []byte("{}\nnull\n"), 0o600)
+	evs, corrupt, err := readLedgerEvents(badJSONDir, loaded)
+	if err != nil || len(evs) != 0 || corrupt != 2 {
+		t.Fatalf("expected 0 valid events and 2 corrupt lines for {}/null, got evs=%d corrupt=%d err=%v", len(evs), corrupt, err)
 	}
 
-	res1, err := MigrateV1Ledger(loaded, ledgerDir, "proj-test", false)
-	if err != nil {
-		t.Fatalf("real migrate #1: %v", err)
-	}
-	if res1.AppendedEvents != 5 { // 3 task_scored + 2 remediation refs (PR #534 and commit d8f62ef3)
-		t.Fatalf("expected 5 appended events, got %d", res1.AppendedEvents)
-	}
-	if res1.State.Findings["win_pkg"].ActiveRefType != "pr" || res1.State.Findings["cors_gap"].ActiveRefType != "commit" {
-		t.Fatalf("expected pr vs commit refType distinction, got: %+v", res1.State.Findings)
-	}
-	if res1.State.Gate.UnresolvedUniqueTasks != 1 || res1.State.Gate.Triggered {
-		t.Fatalf("expected 1 unresolved task (th-3) and no trigger, got: %+v", res1.State.Gate)
+	// 3. P1-06: Symlink events-v2.jsonl pointing outside ledgerDir must be rejected.
+	symDir := filepath.Join(t.TempDir(), "sym-ledger")
+	_ = os.MkdirAll(symDir, 0o700)
+	outside := filepath.Join(t.TempDir(), "outside-events.jsonl")
+	_ = os.WriteFile(outside, nil, 0o600)
+	_ = os.Symlink(outside, filepath.Join(symDir, eventsV2Name))
+	if _, _, err := RecordJudgeScores(loaded, symDir, JudgeInput{
+		ProjectID:    "proj-1",
+		RootThreadID: "th-1",
+		RunID:        "run-1",
+		Status:       "completed",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency": {Label: "highly_efficient", Category: "pass"},
+		},
+	}, "rev", "antigravity", "gemini-4-neon"); err == nil {
+		t.Fatalf("expected symlinked events-v2.jsonl to be rejected")
 	}
 
-	// Second migration must append 0 events (idempotent replay).
-	res2, err := MigrateV1Ledger(loaded, ledgerDir, "proj-test", false)
-	if err != nil {
-		t.Fatalf("real migrate #2: %v", err)
+	// 4. P1-06: Pre-existing 0644 lock file is tightened to 0600 on lock acquire.
+	lockDir := filepath.Join(t.TempDir(), "lock-perm")
+	_ = os.MkdirAll(lockDir, 0o700)
+	_ = os.WriteFile(filepath.Join(lockDir, lockFileName), nil, 0o644) //nolint:gosec // intentional loose mode fixture
+	if err := withLedgerLock(lockDir, func(_ *os.Root) error { return nil }); err != nil {
+		t.Fatalf("withLedgerLock: %v", err)
 	}
-	if res2.AppendedEvents != 0 || res2.State.TotalTasksScored != 3 {
-		t.Fatalf("repeat migration must be idempotent, got: %+v", res2)
+	if info, err := os.Stat(filepath.Join(lockDir, lockFileName)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected lock file tightened to 0600, got %o (err=%v)", info.Mode().Perm(), err)
+	}
+
+	// 5. P1-06: Secret detector catches bare Bearer, quoted JSON key, fine-grained GH PAT, query param, PKCS#8, JWT; allows safe redacted text & normal refs.
+	mustReject := []string{
+		"Authorization header had Bearer eyJhbGciOiJIUzI1NiJ9_tokenvalue",
+		`{"api_key": "supersecretvalue123"}`,
+		"leaked github_pat_11ABCDEFGH0123456789_abcdefghijklmnop",
+		"https://example.com/api?access_token=abcdef123456",
+		"-----BEGIN PRIVATE KEY-----",
+		"-----BEGIN ENCRYPTED PRIVATE KEY-----",
+		"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+	}
+	for _, sample := range mustReject {
+		if err := checkNoSecrets(sample); err == nil {
+			t.Errorf("checkNoSecrets must reject %q", sample)
+		}
+	}
+	mustAllow := []string{
+		"secret: REDACTED",
+		"token: <REDACTED>",
+		"password: ***",
+		"Commit 462ab1070978989cb6e55a540876359e40b1c986 merged at https://github.com/opengent7/opengent/pull/534",
+		"Plain summary with base64-like hash sha256:4f0fde0334eb68c2124488d53f4a50b559511e36454c444a1f360849697fe93f",
+	}
+	for _, sample := range mustAllow {
+		if err := checkNoSecrets(sample); err != nil {
+			t.Errorf("checkNoSecrets falsely rejected %q: %v", sample, err)
+		}
 	}
 }
 
-func TestSchedulePlanUTCToShanghaiAndDriftDetection(t *testing.T) {
+func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.T) {
 	t.Parallel()
-	root := repoRootForTest(t)
+	root := copyFactoryFixture(t)
 	loaded, err := LoadAndValidateFactory(root)
 	if err != nil {
-		t.Fatalf("load live factory: %v", err)
+		t.Fatalf("load fixture: %v", err)
 	}
 
-	plan, err := BuildSchedulePlan(loaded, nil)
-	if err != nil {
-		t.Fatalf("build schedule plan: %v", err)
-	}
-	if len(plan.Expected) != 2 {
-		t.Fatalf("expected 2 scheduled automations, got %d", len(plan.Expected))
-	}
-	bySlug := map[string]ExpectedScheduleEntry{}
-	for _, e := range plan.Expected {
-		bySlug[e.Automation] = e
-	}
-	if bySlug["self-improvement"].LocalTimeOfDay != "04:30" {
-		t.Fatalf("expected self-improvement UTC 20:30 -> Asia/Shanghai 04:30, got %q", bySlug["self-improvement"].LocalTimeOfDay)
-	}
-	if bySlug["t3-sync"].LocalTimeOfDay != "03:30" {
-		t.Fatalf("expected t3-sync UTC 19:30 -> Asia/Shanghai 03:30, got %q", bySlug["t3-sync"].LocalTimeOfDay)
-	}
-
-	// Check drift detection when prompt differs.
-	current := &T3ScheduledTaskList{
-		Tasks: []T3ScheduledTask{
-			{
-				ScheduledTaskID: bySlug["self-improvement"].ScheduledTaskID,
-				Title:           bySlug["self-improvement"].DisplayName,
-				Prompt:          "old giant inline prompt",
-				Enabled:         true,
-				Schedule: struct {
-					Type      string `json:"type"`
-					TimeOfDay string `json:"timeOfDay"`
-					Weekdays  []int  `json:"weekdays"`
-				}{Type: "fixed_time", TimeOfDay: "04:30"},
+	// 1. Cross-project isolation (P2-03): 2 failures in proj-a + 1 in proj-b must NOT combine into >=3!
+	ledgerDir := filepath.Join(t.TempDir(), "multi-proj")
+	for _, item := range []struct{ proj, th string }{{"proj-a", "a1"}, {"proj-a", "a2"}, {"proj-b", "b1"}} {
+		_, _, err = RecordJudgeScores(loaded, ledgerDir, JudgeInput{
+			ProjectID:    item.proj,
+			RootThreadID: item.th,
+			RunID:        "r1",
+			Status:       "completed",
+			Judgments: map[string]JudgeScoreItem{
+				"efficiency":   {Label: "mostly_inefficient", Category: "shared_cat"},
+				"test-quality": {Label: "well_tested", Category: "pass"},
 			},
-		},
+		}, "rev", "antigravity", "gemini-4-neon")
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	diffPlan, err := BuildSchedulePlan(loaded, current)
+	allEvs, corrupt, err := readLedgerEvents(ledgerDir, loaded)
 	if err != nil {
-		t.Fatalf("build schedule diff plan: %v", err)
+		t.Fatal(err)
 	}
-	var foundDrift, foundMissing bool
-	for _, d := range diffPlan.Diffs {
-		if d.Automation == "self-improvement" && d.Status == "drift" {
-			foundDrift = true
+	stMulti := ComputeLedgerState(loaded, allEvs, corrupt, "", nil)
+	if stMulti.Gate.ThresholdMet || stMulti.Gate.Triggered {
+		t.Fatalf("failures across different projects must not combine to trigger gate: %+v", stMulti.Gate)
+	}
+
+	// 2. P2-03: evidence_pending keyed by full task key (scoring run-2 must not clear pending run-1).
+	evFalse := false
+	_, _, err = RecordJudgeScores(loaded, ledgerDir, JudgeInput{
+		ProjectID:        "proj-a",
+		RootThreadID:     "th-ev",
+		RunID:            "run-1",
+		Status:           "completed",
+		EvidenceComplete: &evFalse,
+	}, "rev", "antigravity", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stAfterRun2, err := RecordJudgeScores(loaded, ledgerDir, JudgeInput{
+		ProjectID:    "proj-a",
+		RootThreadID: "th-ev",
+		RunID:        "run-2",
+		Status:       "completed",
+		Judgments:    map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+	}, "rev", "antigravity", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stAfterRun2.EvidencePending) != 1 || stAfterRun2.EvidencePending[0] != "proj-a|th-ev|run-1" {
+		t.Fatalf("scoring run-2 must not clear evidence_pending on run-1, got %v", stAfterRun2.EvidencePending)
+	}
+
+	// 3. P1-08: mode=report-only AND newTasks=0 keep ThresholdMet=true but ProposalAllowed=false / Triggered=false.
+	_, _, err = RecordJudgeScores(loaded, ledgerDir, JudgeInput{
+		ProjectID:    "proj-a",
+		RootThreadID: "a3",
+		RunID:        "r1",
+		Status:       "completed",
+		Judgments:    map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "shared_cat"}},
+	}, "rev", "antigravity", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allEvs, corrupt, _ = readLedgerEvents(ledgerDir, loaded)
+	zero := 0
+	stZero := ComputeLedgerState(loaded, allEvs, corrupt, "proj-a", &zero)
+	if !stZero.Gate.ThresholdMet || stZero.Gate.ProposalAllowed || stZero.Gate.Triggered {
+		t.Fatalf("newTasks=0 must preserve ThresholdMet=true and block ProposalAllowed: %+v", stZero.Gate)
+	}
+	loadedReportOnly := *loaded
+	extCopy := *loaded.Manifest.XOpengent
+	extCopy.SelfImprovement.Mode = "report-only"
+	loadedReportOnly.Manifest.XOpengent = &extCopy
+	one := 1
+	stRO := ComputeLedgerState(&loadedReportOnly, allEvs, corrupt, "proj-a", &one)
+	if !stRO.Gate.ThresholdMet || stRO.Gate.ProposalAllowed || stRO.Gate.Triggered || stRO.Gate.BlockedReason == "" {
+		t.Fatalf("mode=report-only must block ProposalAllowed: %+v", stRO.Gate)
+	}
+
+	// 4. P2-03: 40-task window where latest 20 are all insufficient_evidence renders N/A instead of 0.0% / -100.0pp!
+	winDir := filepath.Join(t.TempDir(), "win-na")
+	for i := 0; i < 40; i++ {
+		tq := "well_tested"
+		if i >= 20 {
+			tq = "insufficient_evidence"
 		}
-		if d.Automation == "t3-sync" && d.Status == "missing" {
-			foundMissing = true
+		_, _, err = RecordJudgeScores(loaded, winDir, JudgeInput{
+			ProjectID:    "proj-w",
+			RootThreadID: "wt-" + string(rune('A'+i/26)) + string(rune('a'+i%26)),
+			RunID:        "r1",
+			Status:       "completed",
+			Judgments: map[string]JudgeScoreItem{
+				"efficiency":   {Label: "highly_efficient", Category: "pass"},
+				"test-quality": {Label: tq, Category: ""},
+			},
+		}, "rev", "antigravity", "gemini-4-neon")
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
-	if !foundDrift || !foundMissing {
-		raw, _ := json.MarshalIndent(diffPlan.Diffs, "", "  ")
-		t.Fatalf("expected drift for self-improvement and missing for t3-sync, got:\n%s", raw)
+	winEvs, winCorrupt, _ := readLedgerEvents(winDir, loaded)
+	winState := ComputeLedgerState(loaded, winEvs, winCorrupt, "proj-w", nil)
+	if winState.Windows.InsufficientSamples || winState.Windows.Latest["test-quality"].HasApplicable {
+		t.Fatalf("expected full 40-task window with HasApplicable=false in latest, got %+v", winState.Windows)
+	}
+	var md bytes.Buffer
+	if err := renderMarkdownReport(&md, winState); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(md.String(), "`test-quality` 100.0% -> N/A") {
+		t.Fatalf("expected N/A trend for zero applicable samples, got:\n%s", md.String())
+	}
+
+	// 5. P2-03: ObservationPool must NOT duplicate categories already in EligibleCategories when volume gate triggers!
+	volDir := filepath.Join(t.TempDir(), "vol-gate")
+	for i := 0; i < 9; i++ {
+		_, _, err = RecordJudgeScores(loaded, volDir, JudgeInput{
+			ProjectID:    "proj-v",
+			RootThreadID: "vt-" + string(rune('a'+i)),
+			RunID:        "r1",
+			Status:       "completed",
+			Judgments:    map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "uniq_" + string(rune('a'+i))}},
+		}, "rev", "antigravity", "gemini-4-neon")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, stVol, err := RecordJudgeScores(loaded, volDir, JudgeInput{
+		ProjectID:    "proj-v",
+		RootThreadID: "vt-shared",
+		RunID:        "r1",
+		Status:       "completed",
+		Judgments:    map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "uniq_a"}},
+	}, "rev", "antigravity", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stVol.Gate.Triggered || len(stVol.Gate.EligibleCategories) != 1 || stVol.Gate.EligibleCategories[0] != "uniq_a" {
+		t.Fatalf("expected volume gate eligible=[uniq_a], got %+v", stVol.Gate)
+	}
+	for _, obs := range stVol.Gate.ObservationPool {
+		if strings.HasPrefix(obs, "uniq_a ") {
+			t.Fatalf("eligible category uniq_a must not also appear in observationPool: %v", stVol.Gate.ObservationPool)
+		}
 	}
 }
 
-func TestCLICheckAndPlanCommands(t *testing.T) {
+func TestSchedulePlanStrictMatchingWeekdaysAndDynamicStage(t *testing.T) {
+	t.Parallel()
+	root := copyFactoryFixture(t)
+	loaded, err := LoadAndValidateFactory(root)
+	if err != nil {
+		t.Fatalf("load fixture: %v", err)
+	}
+
+	// 1. Missing 'tasks' field ({}) must error!
+	if _, err := BuildSchedulePlan(loaded, &T3ScheduledTaskList{}, ""); err == nil {
+		t.Fatalf("expected error when tasks array is missing")
+	}
+
+	planNoLive, err := BuildSchedulePlan(loaded, nil, "")
+	if err != nil {
+		t.Fatalf("BuildSchedulePlan: %v", err)
+	}
+	if len(planNoLive.Expected) != 2 {
+		t.Fatalf("expected 2 schedule entries, got %d", len(planNoLive.Expected))
+	}
+
+	// 2. P1-11: Missing ID must report missing even if a task has the exact same title; title drift must report drift!
+	liveTasks := []T3ScheduledTask{
+		{
+			ScheduledTaskID: "scheduled-task:wrong-id",
+			Title:           planNoLive.Expected[0].DisplayName,
+			Prompt:          planNoLive.Expected[0].ThinPrompt,
+			Enabled:         true,
+		},
+		{
+			ScheduledTaskID: planNoLive.Expected[1].ScheduledTaskID,
+			Title:           "Renamed Title",
+			Prompt:          planNoLive.Expected[1].ThinPrompt,
+			Enabled:         true,
+		},
+	}
+	liveTasks[0].Schedule.Type = "fixed_time"
+	liveTasks[0].Schedule.TimeOfDay = planNoLive.Expected[0].LocalTimeOfDay
+	liveTasks[1].Schedule.Type = "fixed_time"
+	liveTasks[1].Schedule.TimeOfDay = planNoLive.Expected[1].LocalTimeOfDay
+	liveTasks[1].Schedule.Weekdays = []int{0, 1, 2, 3, 4, 5, 6} // should normalize to daily (nil) without spurious weekday diff!
+
+	planDiff, err := BuildSchedulePlan(loaded, &T3ScheduledTaskList{Tasks: &liveTasks}, "")
+	if err != nil {
+		t.Fatalf("BuildSchedulePlan diff: %v", err)
+	}
+	if planDiff.Diffs[0].Status != "missing" {
+		t.Fatalf("wrong scheduledTaskId must report missing (never title fallback), got %+v", planDiff.Diffs[0])
+	}
+	if planDiff.Diffs[1].Status != "drift" || !strings.Contains(strings.Join(planDiff.Diffs[1].Differences, ";"), "title:") {
+		t.Fatalf("renamed title must report title drift, got %+v", planDiff.Diffs[1])
+	}
+	if strings.Contains(strings.Join(planDiff.Diffs[1].Differences, ";"), "weekdays") {
+		t.Fatalf("full 7-day weekdays must normalize to daily without drift, got %+v", planDiff.Diffs[1].Differences)
+	}
+
+	// 3. P1-11: Changing t3-sync target stage to measure must dynamically update generated thinPrompt!
+	t3Path := filepath.Join(root, ".factory", "automations", "t3-sync", "automation.md")
+	t3Raw, _ := os.ReadFile(t3Path)
+	_ = os.WriteFile(t3Path, []byte(strings.Replace(string(t3Raw), "stage: sync", "stage: measure", 1)), 0o600)
+	loadedChanged, err := LoadAndValidateFactory(root)
+	if err != nil {
+		t.Fatalf("reload modified automation: %v", err)
+	}
+	planChanged, err := BuildSchedulePlan(loadedChanged, nil, "")
+	if err != nil {
+		t.Fatalf("schedule plan on changed stage: %v", err)
+	}
+	for _, exp := range planChanged.Expected {
+		if exp.Automation == "t3-sync" {
+			if strings.Contains(exp.ThinPrompt, "sync.md") || !strings.Contains(exp.ThinPrompt, "stages/measure.md") {
+				t.Fatalf("thinPrompt must reflect stage: measure dynamically, got: %s", exp.ThinPrompt)
+			}
+		}
+	}
+
+	// 4. P2-02: Cross-day weekday range conversion (UTC 20:30 Mon-Fri -> Asia/Shanghai 04:30 Tue-Sat).
+	shanghaiLoc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("load Asia/Shanghai: %v", err)
+	}
+	localTime, localDays, err := utcCronToLocalFixedTime("30 20 * * 1-5", shanghaiLoc)
+	if err != nil {
+		t.Fatalf("utcCronToLocalFixedTime range: %v", err)
+	}
+	if localTime != "04:30" || !slices.Equal(localDays, []int{2, 3, 4, 5, 6}) {
+		t.Fatalf("expected 04:30 [2 3 4 5 6], got %s %v", localTime, localDays)
+	}
+	if err := validateStandardCron("0 */6 * * 1-5"); err != nil {
+		t.Fatalf("valid standard cron should pass validateStandardCron: %v", err)
+	}
+	if err := validateStandardCron("@daily"); err != nil {
+		t.Fatalf("@daily should pass validateStandardCron: %v", err)
+	}
+}
+
+func TestCLISubcommandsAndValidateResult(t *testing.T) {
 	t.Parallel()
 	root := repoRootForTest(t)
+
 	var out bytes.Buffer
 	if err := run([]string{"check", "--repo", root, "--json"}, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("cli check failed: %v", err)
 	}
-	if !strings.Contains(out.String(), `"status": "ok"`) {
-		t.Fatalf("unexpected check output: %s", out.String())
+	var chk map[string]any
+	if err := json.Unmarshal(out.Bytes(), &chk); err != nil || chk["status"] != "ok" {
+		t.Fatalf("unexpected check JSON: %s", out.String())
 	}
 
 	out.Reset()
@@ -493,5 +1013,17 @@ func TestCLICheckAndPlanCommands(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"entryStage": "measure"`) {
 		t.Fatalf("unexpected plan output: %s", out.String())
+	}
+
+	// P2-04: validate-result accepts valid measure/deliver results and rejects missing required fields.
+	out.Reset()
+	validMeasure := `{"stage":"measure","factoryDigest":"sha256:abcdef12","newTasksScored":2,"gateTriggered":false,"proposalAllowed":false}`
+	if err := run([]string{"validate-result", "--repo", root, "--input", "-"}, strings.NewReader(validMeasure), &out); err != nil {
+		t.Fatalf("validate-result failed on valid measure result: %v", err)
+	}
+	out.Reset()
+	invalidMeasure := `{"stage":"measure","newTasksScored":2}`
+	if err := run([]string{"validate-result", "--repo", root, "--input", "-"}, strings.NewReader(invalidMeasure), &out); err == nil {
+		t.Fatalf("validate-result should reject incomplete measure stage result")
 	}
 }

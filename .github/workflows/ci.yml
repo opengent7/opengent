@@ -54,7 +54,7 @@ jobs:
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
             t3: [*ci, "t3code", "runtime/t3/build.Dockerfile", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
-            factory: [*ci, ".factory/**", "server/internal/tools/factoryctl/**"]
+            factory: [*ci, ".factory/**", "server/internal/tools/factoryctl/**", ".github/CODEOWNERS", ".agents/skills/**", "docs/runtime/dev-local-dev.md", "docs/runtime/dev-t3code-sync.md", "docs/runtime/dev-release.md", "docs/runtime/dev-desktop-release.md"]
             e2e:
               - *ci
               - *js

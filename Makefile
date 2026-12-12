@@ -6,7 +6,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt factory-check factory-plan factory-report factory-schedule-plan runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt factory-check factory-plan factory-migrate factory-report factory-schedule-plan runtime-image runtime-image-push runtime-image-multiarch
 
 # 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
 SQLC ?= go tool sqlc
@@ -199,6 +199,9 @@ factory-check: ## 校验统一 Software Factory 规范（.factory/factory.yaml�
 
 factory-plan: ## 渲染并查看指定入口阶段的 Factory 执行计划（默认 triage；可传 FACTORY_ARGS="--entry measure" 或 "--entry sync"）
 	cd $(SERVER_DIR) && go run ./internal/tools/factoryctl plan --repo .. $(FACTORY_ARGS)
+
+factory-migrate: ## 将 ~/.opengent/factory-self-improvement V1 账本幂等迁移至 V2（无 V1 时初始化目录；可传 FACTORY_ARGS="--dry-run"）
+	cd $(SERVER_DIR) && go run ./internal/tools/factoryctl migrate-v1 --repo .. $(FACTORY_ARGS)
 
 factory-report: ## 汇总 ~/.opengent/factory-self-improvement V2 账本的滚动窗口指标与自动改进门控（可传 FACTORY_ARGS="--format json"）
 	cd $(SERVER_DIR) && go run ./internal/tools/factoryctl report --repo .. $(FACTORY_ARGS)

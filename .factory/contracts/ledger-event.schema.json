@@ -49,6 +49,10 @@
         "v1_migration"
       ]
     },
+    "supersedesEventId": {
+      "type": "string",
+      "minLength": 8
+    },
     "task": {
       "type": "object",
       "additionalProperties": false,
@@ -68,6 +72,10 @@
         },
         "kind": {
           "type": "string"
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "status": {
           "type": "string",
@@ -152,7 +160,8 @@
             "type": "array",
             "items": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 300
             }
           },
           "summary": {
@@ -214,7 +223,8 @@
           "enum": [
             "pr",
             "commit",
-            "issue"
+            "issue",
+            "legacy"
           ]
         },
         "refUrl": {

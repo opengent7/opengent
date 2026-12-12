@@ -68,13 +68,13 @@ x-opengent:
       - ci
       - build
       - test-fixtures
-      - factory-stages
     forbiddenAreas:
       - security-red-lines
       - merged-migrations
       - prd-open-decisions
       - self-improvement-thresholds
       - historical-ledger-evidence
+      - factory-control-plane
     mode: propose-pr
     autoMerge: false
     owners: .github/CODEOWNERS

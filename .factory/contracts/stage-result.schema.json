@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OpenGent Blueprint Stage Result Envelope (v1)",
-  "description": "Structured stage output contracts for triage, implement, review, and deliver handoffs.",
+  "description": "Structured stage output contracts for all OpenGent blueprint stages.",
   "type": "object",
   "required": [
     "stage"
@@ -105,6 +105,106 @@
       "if": {
         "properties": {
           "stage": {
+            "const": "spec"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "summary",
+          "verificationMatrix",
+          "rollbackPlan",
+          "gateDecision"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verificationMatrix": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "rollbackPlan": {
+            "type": "string",
+            "minLength": 1
+          },
+          "gateDecision": {
+            "type": "string",
+            "enum": [
+              "not_required",
+              "approve",
+              "revise",
+              "stop"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "implement"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "baseRevision",
+          "diffFingerprint",
+          "checks"
+        ],
+        "properties": {
+          "baseRevision": {
+            "type": "string",
+            "minLength": 7
+          },
+          "diffFingerprint": {
+            "type": "string",
+            "minLength": 7
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "status"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "PASS",
+                    "FAIL",
+                    "BLOCKED",
+                    "NOT_RUN",
+                    "SKIPPED"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": {
             "const": "review"
           }
         }
@@ -170,53 +270,161 @@
       "if": {
         "properties": {
           "stage": {
-            "const": "implement"
+            "const": "deliver"
           }
         }
       },
       "then": {
         "required": [
-          "baseRevision",
-          "diffFingerprint",
-          "checks"
+          "deliveryStatus",
+          "authorizedScope"
         ],
         "properties": {
-          "baseRevision": {
+          "deliveryStatus": {
             "type": "string",
-            "minLength": 7
+            "enum": [
+              "completed",
+              "draft_pr",
+              "next_leg",
+              "blocked"
+            ]
           },
-          "diffFingerprint": {
+          "authorizedScope": {
             "type": "string",
-            "minLength": 7
+            "enum": [
+              "local",
+              "pr",
+              "merge",
+              "publish",
+              "deploy"
+            ]
           },
-          "checks": {
+          "prUrls": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "name",
-                "status"
-              ],
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "status": {
-                  "type": "string",
-                  "enum": [
-                    "PASS",
-                    "FAIL",
-                    "BLOCKED",
-                    "NOT_RUN",
-                    "SKIPPED"
-                  ]
-                },
-                "note": {
-                  "type": "string"
-                }
-              }
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "artifactTags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "blockingReason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "measure"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "factoryDigest",
+          "newTasksScored",
+          "gateTriggered",
+          "proposalAllowed"
+        ],
+        "properties": {
+          "factoryDigest": {
+            "type": "string",
+            "minLength": 8
+          },
+          "newTasksScored": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "gateTriggered": {
+            "type": "boolean"
+          },
+          "proposalAllowed": {
+            "type": "boolean"
+          },
+          "eligibleCategories": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "sync"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "upstreamDelta",
+          "prevUpstreamBaseline",
+          "newUpstreamHead"
+        ],
+        "properties": {
+          "upstreamDelta": {
+            "type": "boolean"
+          },
+          "prevUpstreamBaseline": {
+            "type": "string",
+            "minLength": 7
+          },
+          "newUpstreamHead": {
+            "type": "string",
+            "minLength": 7
+          },
+          "t3ForkHead": {
+            "type": "string",
+            "minLength": 7
+          },
+          "mainGitlink": {
+            "type": "string",
+            "minLength": 7
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "handoff"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "outcome",
+          "workspaceCleaned"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "no_changes",
+              "blocked"
+            ]
+          },
+          "workspaceCleaned": {
+            "type": "boolean"
+          },
+          "unverifiedBoundaries": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }

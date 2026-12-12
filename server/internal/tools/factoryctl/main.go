@@ -21,7 +21,7 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: factoryctl <check|plan|migrate-v1|score-record|finding-event|report|schedule-plan> [flags]")
+		return errors.New("usage: factoryctl <check|plan|migrate-v1|select-candidates|score-record|finding-event|report|schedule-plan|validate-result> [flags]")
 	}
 	cmd := args[0]
 	rest := args[1:]
@@ -33,6 +33,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return runPlan(rest, stdout)
 	case "migrate-v1":
 		return runMigrateV1(rest, stdout)
+	case "select-candidates":
+		return runSelectCandidates(rest, stdin, stdout)
 	case "score-record":
 		return runScoreRecord(rest, stdin, stdout)
 	case "finding-event":
@@ -41,6 +43,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return runReport(rest, stdout)
 	case "schedule-plan":
 		return runSchedulePlan(rest, stdout)
+	case "validate-result":
+		return runValidateResult(rest, stdin, stdout)
 	default:
 		return fmt.Errorf("unknown subcommand %q", cmd)
 	}
@@ -51,13 +55,16 @@ func defaultRepoRoot() string {
 	if err != nil {
 		return "."
 	}
-	// If invoked from server/, walk up to repo root containing .factory/.
-	if _, serr := os.Stat(filepath.Join(wd, ".factory", "factory.yaml")); serr == nil {
-		return wd
-	}
-	parent := filepath.Dir(wd)
-	if _, serr := os.Stat(filepath.Join(parent, ".factory", "factory.yaml")); serr == nil {
-		return parent
+	cur := wd
+	for {
+		if _, serr := os.Stat(filepath.Join(cur, ".factory", "factory.yaml")); serr == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
 	}
 	return wd
 }
@@ -118,7 +125,6 @@ func runPlan(args []string, stdout io.Writer) error {
 		return fmt.Errorf("unknown entry stage %q", *entry)
 	}
 
-	// Collect reachable stages in deterministic BFS order from entry.
 	visited := map[string]bool{*entry: true}
 	queue := []string{*entry}
 	var stages []BlueprintStageInfo
@@ -171,13 +177,52 @@ func runMigrateV1(args []string, stdout io.Writer) error {
 	return writeJSON(stdout, res)
 }
 
+func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error {
+	fs := flag.NewFlagSet("select-candidates", flag.ContinueOnError)
+	repo := fs.String("repo", defaultRepoRoot(), "repository root")
+	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
+	threadsPath := fs.String("threads", "-", "JSON file from t3_thread_list or '-' for stdin")
+	projectID := fs.String("project-id", "", "project ID filter")
+	excludeThread := fs.String("exclude-thread", "", "current thread ID to exclude")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	loaded, err := LoadAndValidateFactory(*repo)
+	if err != nil {
+		return err
+	}
+	dir, err := resolveLedgerDir(loaded, *ledgerDir)
+	if err != nil {
+		return err
+	}
+	raw, err := readInput(*threadsPath, stdin)
+	if err != nil {
+		return err
+	}
+	var list T3ThreadListInput
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return fmt.Errorf("parse threads JSON: %w", err)
+	}
+	events, corrupt, err := readLedgerEvents(dir, loaded)
+	if err != nil {
+		return err
+	}
+	state := ComputeLedgerState(loaded, events, corrupt, *projectID, nil)
+	res, err := SelectCandidates(loaded, state, list, *projectID, *excludeThread)
+	if err != nil {
+		return err
+	}
+	return writeJSON(stdout, res)
+}
+
 func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("score-record", flag.ContinueOnError)
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
 	inputPath := fs.String("input", "-", "JSON input file or '-' for stdin")
-	judgeDriver := fs.String("judge-driver", "", "judge driver override")
-	judgeModel := fs.String("judge-model", "", "judge model override")
+	judgeDriver := fs.String("judge-driver", "", "actual executing judge driver")
+	judgeModel := fs.String("judge-model", "", "actual executing judge model")
+	supersede := fs.Bool("supersede", false, "record an explicit superseding revision for an already-scored task")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -196,6 +241,9 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	var in JudgeInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return fmt.Errorf("parse judge input JSON: %w", err)
+	}
+	if *supersede {
+		in.Supersede = true
 	}
 	rev := gitHeadSHA(loaded.RepoRoot)
 	ev, state, err := RecordJudgeScores(loaded, dir, in, rev, *judgeDriver, *judgeModel)
@@ -247,6 +295,8 @@ func runReport(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
+	projectID := fs.String("project-id", "", "optional project ID filter")
+	newTasks := fs.Int("new-tasks", -1, "number of new tasks scored in this cycle (-1 = unset)")
 	format := fs.String("format", "md", "output format: md or json")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -259,11 +309,16 @@ func runReport(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	events, corrupt, err := readLedgerEvents(dir)
+	events, corrupt, err := readLedgerEvents(dir, loaded)
 	if err != nil {
 		return err
 	}
-	state := ComputeLedgerState(loaded, events, corrupt)
+	var newTasksPtr *int
+	if *newTasks >= 0 {
+		v := *newTasks
+		newTasksPtr = &v
+	}
+	state := ComputeLedgerState(loaded, events, corrupt, *projectID, newTasksPtr)
 	if *format == "json" {
 		return writeJSON(stdout, state)
 	}
@@ -277,6 +332,7 @@ func runSchedulePlan(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("schedule-plan", flag.ContinueOnError)
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	currentPath := fs.String("current", "", "optional JSON file exported from T3 list_scheduled_tasks")
+	projectID := fs.String("project-id", "", "optional expected T3 projectId")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -296,11 +352,39 @@ func runSchedulePlan(args []string, stdout io.Writer) error {
 		}
 		current = &parsed
 	}
-	plan, err := BuildSchedulePlan(loaded, current)
+	plan, err := BuildSchedulePlan(loaded, current, *projectID)
 	if err != nil {
 		return err
 	}
 	return writeJSON(stdout, plan)
+}
+
+func runValidateResult(args []string, stdin io.Reader, stdout io.Writer) error {
+	fs := flag.NewFlagSet("validate-result", flag.ContinueOnError)
+	repo := fs.String("repo", defaultRepoRoot(), "repository root")
+	inputPath := fs.String("input", "-", "stage result JSON file or '-' for stdin")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	loaded, err := LoadAndValidateFactory(*repo)
+	if err != nil {
+		return err
+	}
+	raw, err := readInput(*inputPath, stdin)
+	if err != nil {
+		return err
+	}
+	if err := checkNoSecrets(string(raw)); err != nil {
+		return fmt.Errorf("stage result: %w", err)
+	}
+	var obj any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return fmt.Errorf("parse stage result JSON: %w", err)
+	}
+	if err := validateAgainstSchema(loaded.Schemas.stageResult, obj, "stage-result"); err != nil {
+		return err
+	}
+	return writeJSON(stdout, map[string]any{"status": "ok"})
 }
 
 func renderMarkdownReport(w io.Writer, st LedgerStateV2) error {
@@ -314,9 +398,12 @@ func renderMarkdownReport(w io.Writer, st LedgerStateV2) error {
 
 	printf("### Factory Ledger Report (v2)\n\n")
 	printf("- **Total scored tasks**: `%d` (`%d` events, `%d` corrupt lines)\n", st.TotalTasksScored, st.TotalEvents, st.CorruptLines)
-	printf("- **Self-Improvement Gate**: triggered=`%v` (`%s`), unresolved unique tasks=`%d` (thresholds: sameCause>=`%d`, or unresolved>=`%d` & commonCause>=`%d`)\n",
-		st.Gate.Triggered, st.Gate.TriggerReason, st.Gate.UnresolvedUniqueTasks,
+	printf("- **Self-Improvement Gate**: mode=`%s`, thresholdMet=`%v`, proposalAllowed=`%v` (`%s`), unresolved unique tasks=`%d` (thresholds: sameCause>=`%d`, or unresolved>=`%d` & commonCause>=`%d`)\n",
+		st.Gate.Mode, st.Gate.ThresholdMet, st.Gate.ProposalAllowed, st.Gate.TriggerReason, st.Gate.UnresolvedUniqueTasks,
 		st.Gate.SameCauseMin, st.Gate.UnresolvedTasksMin, st.Gate.CommonCauseMin)
+	if st.Gate.BlockedReason != "" {
+		printf("- **Gate Guard**: %s\n", st.Gate.BlockedReason)
+	}
 	if st.Windows.InsufficientSamples {
 		printf("- **Non-overlapping Window Trend**: insufficient samples for two full `%d`-task windows (have `%d`)\n", st.Windows.WindowSize, st.Windows.TotalTasks)
 	} else {
@@ -324,8 +411,17 @@ func renderMarkdownReport(w io.Writer, st LedgerStateV2) error {
 		for _, slug := range sortedKeys(st.Windows.Latest) {
 			latest := st.Windows.Latest[slug]
 			prev := st.Windows.Previous[slug]
-			delta := (latest.ApplicablePassRate - prev.ApplicablePassRate) * 100
-			parts = append(parts, fmt.Sprintf("`%s` %.1f%% -> %.1f%% (%+.1fpp)", slug, prev.ApplicablePassRate*100, latest.ApplicablePassRate*100, delta))
+			switch {
+			case !latest.HasApplicable && !prev.HasApplicable:
+				parts = append(parts, fmt.Sprintf("`%s` N/A -> N/A", slug))
+			case !prev.HasApplicable:
+				parts = append(parts, fmt.Sprintf("`%s` N/A -> %.1f%%", slug, latest.ApplicablePassRate*100))
+			case !latest.HasApplicable:
+				parts = append(parts, fmt.Sprintf("`%s` %.1f%% -> N/A", slug, prev.ApplicablePassRate*100))
+			default:
+				delta := (latest.ApplicablePassRate - prev.ApplicablePassRate) * 100
+				parts = append(parts, fmt.Sprintf("`%s` %.1f%% -> %.1f%% (%+.1fpp)", slug, prev.ApplicablePassRate*100, latest.ApplicablePassRate*100, delta))
+			}
 		}
 		printf("- **Non-overlapping Window Trend** (prev `%d` vs latest `%d` tasks, applicable pass rate): %s\n",
 			st.Windows.WindowSize, st.Windows.WindowSize, strings.Join(parts, "; "))
@@ -334,9 +430,15 @@ func renderMarkdownReport(w io.Writer, st LedgerStateV2) error {
 	printf("| --- | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, slug := range sortedKeys(st.Metrics) {
 		m := st.Metrics[slug]
-		printf("| `%s` | %d | %.1f%% (%d/%d) | %d | %.1f%% (%d/%d) | %.3f |\n",
+		appRate := "N/A"
+		appMean := "N/A"
+		if m.HasApplicable {
+			appRate = fmt.Sprintf("%.1f%% (%d/%d)", m.ApplicablePassRate*100, m.ApplicablePassed, m.ApplicableTotal)
+			appMean = fmt.Sprintf("%.3f", m.ApplicableMean)
+		}
+		printf("| `%s` | %d | %.1f%% (%d/%d) | %d | %s | %s |\n",
 			slug, m.Total, m.RawPassRate*100, m.RawPassed, m.Total,
-			m.ApplicableTotal, m.ApplicablePassRate*100, m.ApplicablePassed, m.ApplicableTotal, m.ApplicableMean)
+			m.ApplicableTotal, appRate, appMean)
 	}
 	if len(st.Gate.EligibleCategories) > 0 {
 		printf("\n- **Eligible Improvement Causes**: %s\n", strings.Join(st.Gate.EligibleCategories, ", "))
