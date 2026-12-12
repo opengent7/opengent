@@ -21,6 +21,7 @@
       "enum": [
         "task_scored",
         "evidence_pending",
+        "evidence_dismissed",
         "finding_observed",
         "proposal_created",
         "pr_opened",
@@ -195,6 +196,14 @@
     },
     "evidenceComplete": {
       "type": "boolean"
+    },
+    "dismissReason": {
+      "type": "string",
+      "enum": [
+        "covered_by_v1_legacy_cutoff",
+        "excluded_self_improvement",
+        "not_applicable"
+      ]
     },
     "finding": {
       "type": "object",

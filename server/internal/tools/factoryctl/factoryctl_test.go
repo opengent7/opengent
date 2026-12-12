@@ -1750,7 +1750,7 @@ func TestRound5FinalRegressions(t *testing.T) {
 	for i := range 20 {
 		if _, _, err = RecordJudgeScores(loaded, dirVer, JudgeInput{
 			ProjectID: "proj", RootThreadID: fmt.Sprintf("post-ver-%d", i), RunID: "r1", Status: "completed",
-			RecordedAt: "2026-12-12T10:30:00Z", TaskFinishedAt: "2026-12-12T10:30:00Z",
+			RecordedAt: "2026-12-11T18:01:00Z", TaskFinishedAt: "2026-12-11T18:01:00Z",
 			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatal(err)
@@ -3727,5 +3727,201 @@ func TestRound14FinalRegressions(t *testing.T) {
 	}
 	if selUnbound.SelectedCount != 2 || selUnbound.Selected[0].NeedsScheduleOriginCheck || !selUnbound.Selected[1].NeedsScheduleOriginCheck {
 		t.Fatalf("NeedsScheduleOriginCheck mismatch: selected=%+v", selUnbound.Selected)
+	}
+}
+
+func TestRound15FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. P1-1: YAML flow mappings (`{name: K, value: V}`, `env: [{...}]`) and `slog.Group` dotted attributes rejected,
+	// while flow-redacted, secretKeyRef, and masked group controls stay accepted.
+	marker := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, 32))
+	key := "OPENGENT_AUTH__SIGNING_KEY"
+	var grpBuf, maskedBuf bytes.Buffer
+	slog.New(slog.NewTextHandler(&grpBuf, nil)).Info("env", slog.Group("env", "name", key, "value", marker))
+	slog.New(slog.NewTextHandler(&maskedBuf, nil)).WithGroup("env").Info("env", "name", key, "value", "[REDACTED]")
+	for _, tc := range []struct {
+		name, text string
+		safe       bool
+	}{
+		{"yaml_flow", "env:\n  - {name: " + key + ", value: \"" + marker + "\"}", false},
+		{"yaml_inline", "env: [{name: " + key + ", value: " + marker + "}]", false},
+		{"yaml_flow_redacted", "env: [{name: " + key + ", value: \"[REDACTED]\"}]", true},
+		{"slog_group", grpBuf.String(), false},
+		{"slog_group_masked", maskedBuf.String(), true},
+	} {
+		if (checkNoSecrets(tc.text) == nil) != tc.safe {
+			t.Fatalf("%s: checkNoSecrets mismatch (wantSafe=%v)", tc.name, tc.safe)
+		}
+	}
+
+	// 2. P1-2: Invalid manifest diagnostics (stage, cron, timeZone, duplicate scheduledTaskId) redact secret markers across check and schedule-plan.
+	unsafe := key + "=" + marker
+	for _, tc := range []struct {
+		name, file, before, after string
+	}{
+		{"timeZone", ".factory/factory.yaml", "Asia/Shanghai", unsafe},
+		{"cron", ".factory/automations/self-improvement/automation.md", "30 20 * * *", unsafe},
+		{"stage", ".factory/automations/self-improvement/automation.md", "stage: measure", "stage: " + unsafe},
+	} {
+		root := copyFactoryFixture(t)
+		p := filepath.Join(root, tc.file)
+		orig, _ := os.ReadFile(p)
+		_ = os.WriteFile(p, []byte(strings.Replace(string(orig), tc.before, tc.after, 1)), 0o600)
+		for _, cmd := range []string{"check", "schedule-plan"} {
+			var out bytes.Buffer
+			err := run([]string{cmd, "--repo", root}, nil, &out)
+			if err == nil || bytes.Contains(out.Bytes(), []byte(marker)) || strings.Contains(err.Error(), marker) {
+				t.Fatalf("%s/%s leaked marker or accepted invalid config: err=%v out=%s", tc.name, cmd, err, out.String())
+			}
+		}
+	}
+
+	// 3. P2-1 & P2-2: V1 migration timestamps do not inflate confirmed postMergeTasks; backdated and premature replay verifications are rejected/ignored.
+	dirWin := t.TempDir()
+	v1Batch := `{"timestamp":"2026-12-12T20:38:49Z","threadId":"v1-batch","efficiency":{"label":"mostly_efficient","score":0.8,"category":"pass"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"}}` + "\n"
+	_ = os.WriteFile(filepath.Join(dirWin, v1ScoresName), []byte(v1Batch), 0o600)
+	if _, err := MigrateV1Ledger(loaded, dirWin, "proj", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := RecordJudgeScores(loaded, dirWin, JudgeInput{
+		ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
+		RecordedAt: "2026-12-12T01:00:00Z", TaskFinishedAt: "2026-12-12T01:00:00Z",
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+	}, "rev", "drv", "mdl"); err != nil {
+		t.Fatal(err)
+	}
+	prRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/534", MergedAt: "2026-12-12T02:12:28Z"}
+	if _, _, err := RecordFindingTransition(loaded, dirWin, FindingInput{ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-12T02:12:28Z", Finding: prRef}); err != nil {
+		t.Fatal(err)
+	}
+	evsWin, corruptWin, _ := readLedgerEvents(dirWin, loaded)
+	stWin := ComputeLedgerState(loaded, evsWin, corruptWin, "proj", nil)
+	if stWin.Findings["cause"].PostMergeTasks != 0 {
+		t.Fatalf("uncertain V1 batch timestamp must not count as confirmed postMergeTasks, got %d", stWin.Findings["cause"].PostMergeTasks)
+	}
+	for i := range 20 {
+		if _, _, err := RecordJudgeScores(loaded, dirWin, JudgeInput{
+			ProjectID: "proj", RootThreadID: fmt.Sprintf("live-post-%d", i), RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-12T10:00:00Z", TaskFinishedAt: "2026-12-12T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: prRef.RefURL}
+	// Backdated verification (02:15 < 10:00 observations) MUST be rejected!
+	if _, _, err := RecordFindingTransition(loaded, dirWin, FindingInput{
+		ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-12T02:15:00Z", Finding: verRef,
+	}); err == nil {
+		t.Fatalf("backdated verification_completed before observations must be rejected")
+	}
+	// Timely verification (11:00 >= 10:00) succeeds!
+	if _, stOK, err := RecordFindingTransition(loaded, dirWin, FindingInput{
+		ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-12T11:00:00Z", Finding: verRef,
+	}); err != nil || stOK.Findings["cause"].Status != "verified" {
+		t.Fatalf("timely verification_completed failed: err=%v status=%s", err, stOK.Findings["cause"].Status)
+	}
+
+	// 4. P2-3: Supersede without finishedAt updates BOTH effectiveTime and activeFailed consistently!
+	dirCov := t.TempDir()
+	for _, id := range []string{"seed", "e0", "e1", "e2"} {
+		if _, _, err := RecordJudgeScores(loaded, dirCov, JudgeInput{
+			ProjectID: "proj", RootThreadID: id, RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z",
+			Judgments:  map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	covRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/91"}
+	if _, _, err := RecordFindingTransition(loaded, dirCov, FindingInput{ProjectID: "proj", Event: "pr_opened", RecordedAt: "2026-12-11T11:00:00Z", Finding: covRef}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"e0", "e1", "e2"} {
+		if _, _, err := RecordJudgeScores(loaded, dirCov, JudgeInput{
+			ProjectID: "proj", RootThreadID: id, RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T13:00:00Z", Supersede: true,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, stCov, err := RecordFindingTransition(loaded, dirCov, FindingInput{
+		ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T14:00:00Z", MergedAt: "2026-12-11T12:00:00Z", Finding: covRef,
+	}); err != nil || stCov.Findings["cause"].Status != "reopened" || stCov.Findings["cause"].UnresolvedCount != 3 {
+		t.Fatalf("no-finish-fallback supersede across merge must reopen with 3 unresolved: err=%v finding=%+v", err, stCov.Findings["cause"])
+	}
+
+	// 5. P2-4: Stale evidence_pending rejected after scoring, and confirmed historical V1 pending dismissed cleanly via evidence_dismissed!
+	dirPend := t.TempDir()
+	v1Old := `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"}}` + "\n"
+	_ = os.WriteFile(filepath.Join(dirPend, v1ScoresName), []byte(v1Old), 0o600)
+	if _, err := MigrateV1Ledger(loaded, dirPend, "proj", false); err != nil {
+		t.Fatal(err)
+	}
+	evFalse := false
+	if _, _, err := RecordJudgeScores(loaded, dirPend, JudgeInput{
+		ProjectID: "proj", RootThreadID: "old", RunID: "r1", Status: "completed", EvidenceComplete: &evFalse,
+	}, "rev", "drv", "mdl"); err != nil {
+		t.Fatal(err)
+	}
+	// Dismiss confirmed historical V1 pending run without scoring it!
+	_, stDismiss, err := RecordJudgeScores(loaded, dirPend, JudgeInput{
+		ProjectID: "proj", RootThreadID: "old", RunID: "r1", Status: "completed",
+		TaskFinishedAt: "2026-12-11T10:00:00Z", DismissReason: "covered_by_v1_legacy_cutoff",
+	}, "rev", "drv", "mdl")
+	if err != nil || len(stDismiss.EvidencePending) != 0 || stDismiss.TotalTasksScored != 1 {
+		t.Fatalf("historical dismissal must clear pending without scoring: err=%v pending=%v scored=%d", err, stDismiss.EvidencePending, stDismiss.TotalTasksScored)
+	}
+	// Stale pending retry on fully scored fresh task must be rejected!
+	if _, _, err := RecordJudgeScores(loaded, dirPend, JudgeInput{
+		ProjectID: "proj", RootThreadID: "fresh", RunID: "r1", Status: "completed",
+		RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "mostly_efficient", Category: "pass"},
+			"test-quality": {Label: "well_tested", Category: "pass"},
+		},
+	}, "rev", "drv", "mdl"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := RecordJudgeScores(loaded, dirPend, JudgeInput{
+		ProjectID: "proj", RootThreadID: "fresh", RunID: "r1", Status: "completed",
+		TaskFinishedAt: "2026-12-11T13:00:00Z", EvidenceComplete: &evFalse,
+	}, "rev", "drv", "mdl"); err == nil {
+		t.Fatalf("stale evidence_pending on already fully scored task must be rejected")
+	}
+
+	// 6. P2-5 & P2-6: --scored-in-cycle enforces cycle budget, foreign binding keeps local origin check,
+	// whitespace scheduledTaskId is normalized, and duplicate rows propagate self-exclusion regardless of order!
+	selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
+	bfRows := make([]T3ThreadSummary, 25)
+	for i := range bfRows {
+		bfRows[i] = T3ThreadSummary{ThreadID: fmt.Sprintf("r-%d", i), ProjectID: "proj", LatestRunID: "r1", Status: "completed", UpdatedAt: "2026-12-11T13:00:00Z"}
+	}
+	bfSel, err := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{
+		ProjectID:            "proj",
+		AlreadyScoredInCycle: 4,
+		Threads:              &bfRows,
+	}, "", "")
+	if err != nil || bfSel.SelectedCount != 16 {
+		t.Fatalf("AlreadyScoredInCycle=4 must cap selection to 16 (remaining of 20), got err=%v count=%d", err, bfSel.SelectedCount)
+	}
+	dupRows := []T3ThreadSummary{
+		{ThreadID: "renamed", ProjectID: "proj", LatestRunID: "r1", Status: "completed", UpdatedAt: "2026-12-11T13:00:00Z"},
+		{ThreadID: "thread:project:proj:renamed", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "scheduled-task-message:" + selfTaskID + ":1:scheduled"},
+		{ThreadID: "padded", ProjectID: "proj", LatestRunID: "r1", Status: "completed", ScheduledTaskID: " " + selfTaskID + " "},
+		{ThreadID: "local-unknown", ProjectID: "proj", LatestRunID: "r1", Status: "completed", UpdatedAt: "2026-12-11T13:00:00Z"},
+	}
+	scopeSel, err := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{
+		ProjectID:      "proj",
+		ScheduledTasks: []T3ScheduledTask{{ScheduledTaskID: selfTaskID, ProjectID: "other", BoundThreadID: "other-bound"}},
+		Threads:        &dupRows,
+	}, "", "")
+	if err != nil || scopeSel.SelectedCount != 1 || scopeSel.Selected[0].RootThreadID != "local-unknown" || !scopeSel.Selected[0].NeedsScheduleOriginCheck {
+		t.Fatalf("scope/duplicate propagation failed: err=%v sel=%+v skip=%+v", err, scopeSel.Selected, scopeSel.Skipped)
 	}
 }

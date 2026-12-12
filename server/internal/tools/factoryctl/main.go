@@ -19,7 +19,12 @@ func main() {
 	}
 }
 
-func run(args []string, stdin io.Reader, stdout io.Writer) error {
+func run(args []string, stdin io.Reader, stdout io.Writer) (retErr error) {
+	defer func() {
+		if retErr != nil && checkNoSecrets(retErr.Error()) != nil {
+			retErr = errors.New("command rejected: diagnostic redacted because input or configuration matched secret pattern")
+		}
+	}()
 	if len(args) == 0 {
 		return errors.New("usage: factoryctl <check|plan|migrate-v1|select-candidates|score-record|finding-event|report|schedule-plan|validate-result> [flags]")
 	}
@@ -188,8 +193,12 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	schedulesPath := fs.String("schedules", "", "optional JSON file from list_scheduled_tasks to exclude bound self-improvement threadIds")
 	projectID := fs.String("project-id", "", "project ID filter")
 	excludeThread := fs.String("exclude-thread", "", "current thread ID to exclude")
+	scoredInCycle := fs.Int("scored-in-cycle", 0, "number of tasks already scored in the current cycle (subtracts from batchSize on mid-cycle backfill)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *scoredInCycle < 0 {
+		return fmt.Errorf("--scored-in-cycle must be >= 0 (got %d)", *scoredInCycle)
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
@@ -226,6 +235,9 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 			return errors.New("invalid schedules JSON: missing required 'tasks' array")
 		}
 		list.ScheduledTasks = append(list.ScheduledTasks, *slist.Tasks...)
+	}
+	if *scoredInCycle > 0 {
+		list.AlreadyScoredInCycle += *scoredInCycle
 	}
 	events, corrupt, err := readLedgerEvents(dir, loaded)
 	if err != nil {
@@ -277,6 +289,7 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	judgeDriver := fs.String("judge-driver", "", "actual executing judge driver")
 	judgeModel := fs.String("judge-model", "", "actual executing judge model")
 	supersede := fs.Bool("supersede", false, "record an explicit superseding revision for an already-scored task")
+	dismissReason := fs.String("dismiss-reason", "", "dismiss an evidence_pending run without scoring (covered_by_v1_legacy_cutoff|excluded_self_improvement|not_applicable)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -304,6 +317,9 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	if *supersede {
 		in.Supersede = true
+	}
+	if strings.TrimSpace(*dismissReason) != "" {
+		in.DismissReason = strings.TrimSpace(*dismissReason)
 	}
 	rev := gitHeadSHA(loaded.RepoRoot)
 	ev, state, err := RecordJudgeScores(loaded, dir, in, rev, *judgeDriver, *judgeModel)

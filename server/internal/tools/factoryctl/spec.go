@@ -311,7 +311,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 
 	var errs []string
 	addErr := func(format string, args ...any) {
-		errs = append(errs, fmt.Sprintf(format, args...))
+		errs = append(errs, sanitizeSpecDiagnostic(fmt.Sprintf(format, args...)))
 	}
 
 	// 1. Parse & validate factory.yaml (strict single YAML document, no duplicate keys).
@@ -321,7 +321,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	}
 	factoryMap, err := parseStrictYAMLMap(factoryRaw, "factory.yaml")
 	if err != nil {
-		return nil, err
+		return nil, errors.New(sanitizeSpecDiagnostic(err.Error()))
 	}
 	if err := validateAgainstSchema(schemas.factory, factoryMap, "factory.yaml"); err != nil {
 		addErr("%v", err)
@@ -336,7 +336,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 
 	var manifest FactoryManifest
 	if err := decodeStrictSingleYAML(factoryRaw, &manifest, "factory.yaml"); err != nil {
-		return nil, err
+		return nil, errors.New(sanitizeSpecDiagnostic(err.Error()))
 	}
 
 	// Repository invariants & x-opengent.
@@ -710,22 +710,30 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			a.Slug = slug
 			a.Body = body
 
+			if err := checkNoSecrets(a.DisplayName); err != nil {
+				addErr("automations/%s/automation.md: displayName rejected (matched secret pattern)", slug)
+			}
+			if a.XOpengent != nil {
+				if err := checkNoSecrets(a.XOpengent.ScheduledTaskID); err != nil {
+					addErr("automations/%s/automation.md: x-opengent.scheduledTaskId rejected (matched secret pattern)", slug)
+				}
+			}
 			if a.Stage != "" {
 				if manifest.Blueprint == nil {
-					addErr("automations/%s/automation.md: stage %q requires blueprint in factory.yaml", slug, a.Stage)
+					addErr("automations/%s/automation.md: stage %q requires blueprint in factory.yaml", slug, safeDiagValue(a.Stage))
 				} else if _, ok := loaded.BlueprintAll[a.Stage]; !ok {
-					addErr("automations/%s/automation.md: targets unknown blueprint stage %q", slug, a.Stage)
+					addErr("automations/%s/automation.md: targets unknown blueprint stage %q", slug, safeDiagValue(a.Stage))
 				} else if !canReachEndFrom(loaded.BlueprintAll, a.Stage) {
-					addErr("automations/%s/automation.md: stage %q cannot reach 'end'", slug, a.Stage)
+					addErr("automations/%s/automation.md: stage %q cannot reach 'end'", slug, safeDiagValue(a.Stage))
 				}
 			} else if a.Worker != "" {
 				if _, ok := loaded.Workers[a.Worker]; !ok {
-					addErr("automations/%s/automation.md: targets unknown worker %q", slug, a.Worker)
+					addErr("automations/%s/automation.md: targets unknown worker %q", slug, safeDiagValue(a.Worker))
 				}
 			}
 			if a.Runner != nil && *a.Runner != "" {
 				if _, ok := loaded.Runners[*a.Runner]; !ok {
-					addErr("automations/%s/automation.md: runner %q not found under runners/", slug, *a.Runner)
+					addErr("automations/%s/automation.md: runner %q not found under runners/", slug, safeDiagValue(*a.Runner))
 				}
 			}
 			for _, rr := range a.Required {
@@ -744,7 +752,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 						unnamedSchedules++
 					}
 					if cerr := validateStandardCron(tr.Schedule.Cron); cerr != nil {
-						addErr("automations/%s/automation.md: trigger[%d] invalid cron %q: %v", slug, ti, tr.Schedule.Cron, cerr)
+						addErr("automations/%s/automation.md: trigger[%d] invalid cron %q: %v", slug, ti, safeDiagValue(tr.Schedule.Cron), sanitizeSpecDiagnostic(cerr.Error()))
 					}
 				}
 			}
@@ -753,10 +761,10 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			}
 			if a.XOpengent != nil && a.XOpengent.ScheduledTaskID != "" {
 				if scheduleTriggerCount > 1 {
-					addErr("automations/%s/automation.md: has %d schedule triggers but only one x-opengent.scheduledTaskId (%s)", slug, scheduleTriggerCount, a.XOpengent.ScheduledTaskID)
+					addErr("automations/%s/automation.md: has %d schedule triggers but only one x-opengent.scheduledTaskId (%s)", slug, scheduleTriggerCount, safeDiagValue(a.XOpengent.ScheduledTaskID))
 				}
 				if prev, dup := seenScheduledTaskIDs[a.XOpengent.ScheduledTaskID]; dup {
-					addErr("automations/%s/automation.md: duplicate x-opengent.scheduledTaskId %q (already used by %s)", slug, a.XOpengent.ScheduledTaskID, prev)
+					addErr("automations/%s/automation.md: duplicate x-opengent.scheduledTaskId %q (already used by %s)", slug, safeDiagValue(a.XOpengent.ScheduledTaskID), prev)
 				}
 				seenScheduledTaskIDs[a.XOpengent.ScheduledTaskID] = slug
 			}
@@ -773,7 +781,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	if manifest.XOpengent != nil {
 		ext := manifest.XOpengent
 		if _, tzErr := time.LoadLocation(ext.TimeZone); tzErr != nil {
-			addErr("factory.yaml: invalid x-opengent.timeZone %q: %v", ext.TimeZone, tzErr)
+			addErr("factory.yaml: invalid x-opengent.timeZone %q: %v", safeDiagValue(ext.TimeZone), sanitizeSpecDiagnostic(tzErr.Error()))
 		}
 		if skillPath, serr := safeJoinContainedReal(absRepo, realRepo, ext.SkillRoot, true); serr != nil {
 			addErr("factory.yaml: invalid x-opengent.skillRoot %q: %v", ext.SkillRoot, serr)
@@ -1365,4 +1373,24 @@ func computeFactoryDigest(factoryDir string) (string, error) {
 		_, _ = h.Write([]byte{0})
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func safeDiagValue(val string) string {
+	if checkNoSecrets(val) != nil {
+		return "[REDACTED]"
+	}
+	return val
+}
+
+func sanitizeSpecDiagnostic(msg string) string {
+	if checkNoSecrets(msg) == nil {
+		return msg
+	}
+	if idx := strings.IndexByte(msg, ':'); idx > 0 {
+		prefix := strings.TrimSpace(msg[:idx])
+		if prefix != "" && checkNoSecrets(prefix) == nil {
+			return prefix + ": invalid configuration value (redacted: matched secret pattern)"
+		}
+	}
+	return "invalid configuration value (redacted: matched secret pattern)"
 }
