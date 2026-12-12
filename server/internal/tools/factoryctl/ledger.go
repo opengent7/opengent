@@ -179,6 +179,7 @@ type JudgeInput struct {
 	Supersede        bool                      `json:"supersede,omitempty"`
 	EvidenceComplete *bool                     `json:"evidenceComplete,omitempty"`
 	DismissReason    string                    `json:"dismissReason,omitempty"`
+	RemainingBudget  *int                      `json:"remainingBudget,omitempty"`
 	Signals          *LedgerSignals            `json:"signals,omitempty"`
 	Judgments        map[string]JudgeScoreItem `json:"judgments"`
 }
@@ -199,24 +200,26 @@ type FindingInput struct {
 }
 
 type LedgerStateV2 struct {
-	SchemaVersion      int                         `json:"schemaVersion"`
-	RebuiltAt          string                      `json:"rebuiltAt"`
-	ProjectID          string                      `json:"projectId,omitempty"`
-	TotalEvents        int                         `json:"totalEvents"`
-	CorruptLines       int                         `json:"corruptLines"`
-	TotalTasksScored   int                         `json:"totalTasksScored"`
-	NewTasksDelta      int                         `json:"newTasksDelta,omitempty"`
-	ScoredOpsDelta     int                         `json:"scoredOpsDelta,omitempty"`
-	EvidencePending    []string                    `json:"evidencePending,omitempty"`
-	DismissedTasks     map[string]string           `json:"dismissedTasks,omitempty"`
-	LegacyCutoffs      map[string]string           `json:"legacyCutoffs,omitempty"`
-	ScoredSnapshots    map[string][]string         `json:"scoredSnapshots"`
-	ScoredThreads      map[string]string           `json:"scoredThreads"`
-	Metrics            map[string]ScorerMetrics    `json:"metrics"`
-	Windows            WindowComparison            `json:"windows"`
-	Findings           map[string]FindingState     `json:"findings"`
-	Gate               SelfImprovementGateDecision `json:"gate"`
-	LastImprovementRef string                      `json:"lastImprovementRef,omitempty"`
+	SchemaVersion       int                         `json:"schemaVersion"`
+	RebuiltAt           string                      `json:"rebuiltAt"`
+	ProjectID           string                      `json:"projectId,omitempty"`
+	TotalEvents         int                         `json:"totalEvents"`
+	CorruptLines        int                         `json:"corruptLines"`
+	TotalTasksScored    int                         `json:"totalTasksScored"`
+	NewTasksDelta       int                         `json:"newTasksDelta,omitempty"`
+	EffectiveTasksDelta int                         `json:"effectiveTasksDelta,omitempty"`
+	ScoredOpsDelta      int                         `json:"scoredOpsDelta,omitempty"`
+	LastTaskKey         string                      `json:"-"`
+	EvidencePending     []string                    `json:"evidencePending,omitempty"`
+	DismissedTasks      map[string]string           `json:"dismissedTasks,omitempty"`
+	LegacyCutoffs       map[string]string           `json:"legacyCutoffs,omitempty"`
+	ScoredSnapshots     map[string][]string         `json:"scoredSnapshots"`
+	ScoredThreads       map[string]string           `json:"scoredThreads"`
+	Metrics             map[string]ScorerMetrics    `json:"metrics"`
+	Windows             WindowComparison            `json:"windows"`
+	Findings            map[string]FindingState     `json:"findings"`
+	Gate                SelfImprovementGateDecision `json:"gate"`
+	LastImprovementRef  string                      `json:"lastImprovementRef,omitempty"`
 }
 
 type ScorerMetrics struct {
@@ -1725,15 +1728,62 @@ func scanYAMLStreamTrimTrailing(raw string, depth int, budget *int) (bool, error
 	return decoded, firstParseErr, nil
 }
 
-func isTopLevelYAMLStart(line string) bool {
-	if line == "" || line[0] == ' ' || line[0] == '\t' {
-		return false
+func leadingIndentWidth(line string) int {
+	w := 0
+	for w < len(line) && (line[w] == ' ' || line[w] == '\t') {
+		w++
 	}
+	return w
+}
+
+func dedentContiguousBlock(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	baseIndent := leadingIndentWidth(lines[0])
+	if baseIndent == 0 {
+		return strings.Join(lines, "\n")
+	}
+	var out []string
+	for _, ln := range lines {
+		if strings.TrimSpace(ln) == "" {
+			out = append(out, "")
+			continue
+		}
+		if leadingIndentWidth(ln) < baseIndent {
+			break
+		}
+		out = append(out, ln[baseIndent:])
+	}
+	return strings.Join(out, "\n")
+}
+
+func looksLikeYAMLKeyOrSeqStart(line string) bool {
 	tr := strings.TrimSpace(line)
 	if tr == "" || strings.HasPrefix(tr, "#") {
 		return false
 	}
-	return tr == "---" || strings.HasPrefix(tr, "- ") || tr == "-" || strings.Contains(tr, ":")
+	if tr == "---" || strings.HasPrefix(tr, "- ") || tr == "-" || strings.HasPrefix(tr, "{") || strings.HasPrefix(tr, "[") {
+		return true
+	}
+	// YAML 1.2 block mapping keys require ':' followed by whitespace or EOL (skipping prose timestamps like "10:30").
+	for i := 0; i < len(tr); i++ {
+		if tr[i] == ':' {
+			if i+1 == len(tr) || tr[i+1] == ' ' || tr[i+1] == '\t' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func mayContainYAMLCredentialCue(s string) bool {
+	lower := strings.ToLower(s)
+	hasAnchorOrMerge := strings.Contains(s, "&") || strings.Contains(s, "*") || strings.Contains(s, "<<")
+	hasEscape := strings.Contains(s, `\u`) || strings.Contains(s, `\U`) || strings.Contains(s, `\x`)
+	hasNameOrKey := strings.Contains(lower, "name") || strings.Contains(lower, "key")
+	hasValue := strings.Contains(lower, "value") || strings.Contains(lower, "raw")
+	return hasAnchorOrMerge || hasEscape || mayContainSensitiveKeyCore(s, lower) || (hasNameOrKey && hasValue)
 }
 
 func scanYAMLStreamWithTrim(raw string, depth int, budget *int) (bool, error) {
@@ -1741,25 +1791,35 @@ func scanYAMLStreamWithTrim(raw string, depth int, budget *int) (bool, error) {
 	if secretErr != nil {
 		return decoded, secretErr
 	}
-	if parseErr == nil {
+	if parseErr == nil && decoded {
 		return decoded, nil
 	}
-	// P1-01: When leading prose contains a colon (e.g. "Build failed at 10:30 UTC.") and causes
-	// YAML parsing to fail before the real YAML snippet, retry bounded alternative top-level YAML start lines.
+	// P1-01: When leading prose (including colons/timestamps) causes YAML parsing to fail before an embedded
+	// or indented YAML snippet, retry bounded candidate start lines (dedenting indented blocks) and fail closed
+	// if inspection limits are exhausted while uninspected lines still carry YAML credential cues.
+	const maxYAMLStartRetries = 32
 	lines := strings.Split(raw, "\n")
 	tried := 0
-	for start := 1; start < len(lines) && tried < 12; start++ {
-		if !isTopLevelYAMLStart(lines[start]) {
+	for start := 1; start < len(lines); start++ {
+		if !looksLikeYAMLKeyOrSeqStart(lines[start]) {
 			continue
 		}
+		if tried >= maxYAMLStartRetries {
+			remaining := strings.Join(lines[start:], "\n")
+			if mayContainYAMLCredentialCue(remaining) {
+				return decoded, errors.New("payload rejected: YAML credential inspection limit exceeded")
+			}
+			break
+		}
 		tried++
-		d2, p2, s2 := scanYAMLStreamTrimTrailing(strings.Join(lines[start:], "\n"), depth, budget)
+		candidate := dedentContiguousBlock(lines[start:])
+		d2, p2, s2 := scanYAMLStreamTrimTrailing(candidate, depth, budget)
 		if s2 != nil {
 			return d2, s2
 		}
 		if d2 {
 			decoded = true
-			if p2 == nil {
+			if p2 == nil && leadingIndentWidth(lines[start]) == 0 {
 				return decoded, nil
 			}
 		}
@@ -2768,22 +2828,6 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 				}
 			}
 			rs.dismissedTasks[tKey] = ev.DismissReason
-			// P2-02b: Remove any prior partial scores/failures for a terminally dismissed attempt!
-			if prevScores, hadScores := rs.taskScores[tKey]; hadScores {
-				for slug, sc := range prevScores {
-					if !sc.Passed && sc.Applicable {
-						cat := sc.Category
-						if cat == "" || cat == "pass" {
-							cat = slug + ":" + sc.Label
-						}
-						if m := rs.failedByCause[replayCauseKey{evProj, cat}]; m != nil {
-							delete(m, tKey)
-						}
-					}
-				}
-				delete(rs.taskScores, tKey)
-				delete(rs.latestScorerEvent, tKey)
-			}
 		}
 	case "task_scored":
 		if ev.Task != nil {
@@ -3834,6 +3878,9 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		return nil, nil, errors.New("rootThreadId project prefix does not match projectId")
 	}
 	canonThread := canonicalThreadID(in.RootThreadID)
+	if in.RemainingBudget != nil && *in.RemainingBudget < 0 {
+		return nil, nil, errors.New("remainingBudget must be >= 0")
+	}
 	if in.Status == "" {
 		in.Status = "completed"
 	}
@@ -3925,6 +3972,7 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 					storedEvent = ex
 					zero := 0
 					state = ComputeLedgerState(loaded, existing, corrupt, in.ProjectID, &zero)
+					state.LastTaskKey = tKey
 					return nil
 				}
 			}
@@ -3956,6 +4004,8 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			}
 			zero := 0
 			state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &zero)
+			state.EffectiveTasksDelta = state.TotalTasksScored - curState.TotalTasksScored
+			state.LastTaskKey = tKey
 			persisted := ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, nil)
 			return writeAtomicJSONLocked(root, ledgerDir, stateV2Name, persisted)
 		}
@@ -4262,6 +4312,16 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			})
 		}
 
+		if in.RemainingBudget != nil {
+			plan, perr := planLedgerAppend(existing, corrupt, endsWithNL, loaded, toAppend)
+			if perr != nil {
+				return perr
+			}
+			if len(plan.toWrite) > *in.RemainingBudget {
+				return fmt.Errorf("score-record requires %d appended event(s), exceeding remaining cycle write budget (%d)", len(plan.toWrite), *in.RemainingBudget)
+			}
+		}
+
 		appended, eff, aerr := appendLedgerEventsLocked(root, loaded, toAppend)
 		if aerr != nil {
 			return aerr
@@ -4275,13 +4335,11 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		if appended > 0 && !in.Supersede && priorEventCount == 0 {
 			newTasks = 1
 		}
-		scoredOps := 0
-		if appended > 0 {
-			scoredOps = 1
-		}
 		state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &newTasks)
 		state.NewTasksDelta = newTasks
-		state.ScoredOpsDelta = scoredOps
+		state.EffectiveTasksDelta = state.TotalTasksScored - curState.TotalTasksScored
+		state.ScoredOpsDelta = appended
+		state.LastTaskKey = tKey
 		// Persist cycle-agnostic default-closed state-v2.json (report --new-tasks <N> authorizes proposals).
 		persisted := ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, nil)
 		return writeAtomicJSONLocked(root, ledgerDir, stateV2Name, persisted)
@@ -4289,6 +4347,7 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 	if err != nil {
 		return nil, nil, err
 	}
+	state.LastTaskKey = taskKeyFor(in.ProjectID, canonThread, in.RunID)
 	return &storedEvent, &state, nil
 }
 
@@ -4909,7 +4968,6 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				}
 			}
 
-			scoredThreads[canonThread] = ev.Task.RunID
 			if ev.Source == "v1_migration" {
 				ck := legacyCutoffKey(ev.ProjectID, canonThread)
 				cutoffTime := evTime
@@ -5318,6 +5376,10 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 		return a.appendOrder - b.appendOrder
 	})
+	// P2-02b-1: Derive scoredThreads strictly from surviving effective (non-dismissed) tasks.
+	for _, te := range ordered {
+		scoredThreads[te.rootThreadID] = te.runID
+	}
 
 	aggregateMetrics := func(slice []*taskEntry) map[string]ScorerMetrics {
 		type acc struct {
@@ -5818,6 +5880,7 @@ type T3ThreadListInput struct {
 }
 
 type CandidateDecision struct {
+	ProjectID                string `json:"projectId,omitempty"`
 	RootThreadID             string `json:"rootThreadId"`
 	RawThreadID              string `json:"rawThreadId"`
 	RunID                    string `json:"runId"`
@@ -5980,7 +6043,6 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 
 	var boundSelfExclusions []scopedThreadExclusion
 	boundSelfTaskProjects := map[string]bool{}
-	boundSelfTaskGlobal := false
 	for _, st := range list.ScheduledTasks {
 		for _, field := range []string{st.ScheduledTaskID, st.ProjectID, st.BoundThreadID} {
 			if err := checkNoSecrets(field); err != nil {
@@ -6004,8 +6066,6 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 		if boundProj != "" {
 			boundSelfTaskProjects[boundProj] = true
-		} else {
-			boundSelfTaskGlobal = true
 		}
 		boundSelfExclusions = append(boundSelfExclusions, scopedThreadExclusion{
 			canonID: canonicalThreadID(bound),
@@ -6190,6 +6250,26 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		return len(seen) > 1
 	}
 
+	// P2-04: Only treat an unscoped binding as globally confirmed when it is unambiguous across projects!
+	allKnownProjects := map[string]bool{}
+	for _, ps := range pendingProjectsByCanon {
+		for p := range ps {
+			allKnownProjects[p] = true
+		}
+	}
+	for _, ps := range inputProjectsByCanon {
+		for p := range ps {
+			allKnownProjects[p] = true
+		}
+	}
+	hasConfirmedGlobalBound := false
+	for _, ex := range boundSelfExclusions {
+		if ex.project == "" && !isUnscopedBindingAmbiguous(ex.canonID) && (effectiveFilter != "" || len(allKnownProjects) <= 1) {
+			hasConfirmedGlobalBound = true
+			break
+		}
+	}
+
 	// Reconcile any bound self-improvement thread strictly within its own bound project (P2-04).
 	for _, ex := range boundSelfExclusions {
 		if effectiveFilter != "" && ex.project != "" && ex.project != effectiveFilter {
@@ -6274,10 +6354,11 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			safeLink = "[REDACTED: contained potential credential]"
 		}
 
-		hasBoundForRow := boundSelfTaskGlobal || (proj != "" && boundSelfTaskProjects[proj])
+		hasBoundForRow := hasConfirmedGlobalBound || (proj != "" && boundSelfTaskProjects[proj])
 		needsOriginCheck := selfTaskID != "" && !hasBoundForRow &&
 			rowSchedID == "" && rowFirstMsg == "" && !confirmedOriginByThread[threadKey]
 		base := CandidateDecision{
+			ProjectID:                proj,
 			RootThreadID:             canonID,
 			RawThreadID:              rawID,
 			RunID:                    runID,

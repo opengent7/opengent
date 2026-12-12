@@ -30,7 +30,10 @@ func run(args []string, stdin io.Reader, stdout io.Writer) (retErr error) {
 		return errors.New("usage: factoryctl <check|plan|migrate-v1|select-candidates|score-record|finding-event|report|schedule-plan|validate-result> [flags]")
 	}
 	cmd := args[0]
-	rest := args[1:]
+	rest, err := expandSafeEnvArgs(args[1:])
+	if err != nil {
+		return err
+	}
 
 	switch cmd {
 	case "check":
@@ -152,28 +155,167 @@ func safeRegisteredFlagNameFromError(fs *flag.FlagSet, msg string) string {
 	return ""
 }
 
+// expandSafeEnvArgs resolves "--args-from-env FACTORY_ARGS" (used by Makefile recipes so user-supplied
+// FACTORY_ARGS are never expanded into shell recipe text, preventing make -n / Bash syntax-error leaks).
+// Strictly allowlists only FACTORY_ARGS so arbitrary environment variables can never be probed.
+func expandSafeEnvArgs(args []string) ([]string, error) {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		var envName string
+		switch {
+		case tok == "--args-from-env" || tok == "-args-from-env":
+			rem := args[i+1:]
+			if len(rem) == 0 {
+				return nil, errors.New("flag -args-from-env requires an argument")
+			}
+			envName = rem[0]
+			i++
+		case strings.HasPrefix(tok, "--args-from-env="):
+			envName = strings.TrimPrefix(tok, "--args-from-env=")
+		case strings.HasPrefix(tok, "-args-from-env="):
+			envName = strings.TrimPrefix(tok, "-args-from-env=")
+		default:
+			out = append(out, tok)
+			continue
+		}
+		if envName != "FACTORY_ARGS" {
+			return nil, errors.New("unsupported --args-from-env variable (only FACTORY_ARGS is allowed)")
+		}
+		raw, ok := os.LookupEnv(envName) //nolint:forbidigo // standalone CLI tool reads allowlisted Makefile FACTORY_ARGS transport env var (not server config)
+		if !ok || strings.TrimSpace(raw) == "" {
+			continue
+		}
+		parsed, err := splitCLIArgs(raw)
+		if err != nil {
+			return nil, errors.New("invalid FACTORY_ARGS syntax")
+		}
+		out = append(out, parsed...)
+	}
+	return out, nil
+}
+
+// splitCLIArgs performs POSIX-style quote/escape word splitting without shell execution or variable expansion.
+func splitCLIArgs(raw string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	inTok := false
+	var quote byte
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if quote != 0 {
+			if quote == '"' && ch == '\\' && i+1 < len(raw) {
+				next := raw[i+1]
+				if next == '"' || next == '\\' || next == '$' || next == '`' {
+					cur.WriteByte(next)
+					i++
+					continue
+				}
+			}
+			if ch == quote {
+				quote = 0
+				continue
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		switch ch {
+		case ' ', '\t', '\r', '\n':
+			if inTok {
+				out = append(out, cur.String())
+				cur.Reset()
+				inTok = false
+			}
+		case '"', '\'':
+			quote = ch
+			inTok = true
+		case '\\':
+			if i+1 >= len(raw) {
+				return nil, errors.New("dangling escape")
+			}
+			i++
+			cur.WriteByte(raw[i])
+			inTok = true
+		default:
+			cur.WriteByte(ch)
+			inTok = true
+		}
+	}
+	if quote != 0 {
+		return nil, errors.New("unclosed quote")
+	}
+	if inTok {
+		out = append(out, cur.String())
+	}
+	return out, nil
+}
+
+type boolFlagValue interface {
+	IsBoolFlag() bool
+}
+
+// validateRawFlagTokens inspects EVERY argument token before flag.FlagSet.Parse so:
+//   - stray positional arguments are rejected before --ledger-dir could be skipped,
+//   - omitted values followed by another registered flag (including =form like --ledger-dir=/x or -ledger-dir= and repeated flags)
+//     are rejected immediately without redirecting writes to $HOME,
+//   - stdin sentinel "-" is preserved cleanly.
+func validateRawFlagTokens(fs *flag.FlagSet, args []string) error {
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			if i+1 < len(args) {
+				return errors.New("unexpected positional arguments (all options must be passed as flags)")
+			}
+			return nil
+		}
+		if tok == "-" || !strings.HasPrefix(tok, "-") {
+			return errors.New("unexpected positional arguments (all options must be passed as flags)")
+		}
+		namePart := strings.TrimPrefix(strings.TrimPrefix(tok, "-"), "-")
+		flagName, _, hasEq := strings.Cut(namePart, "=")
+		if flagName == "" {
+			return errors.New("unknown command-line flag")
+		}
+		if flagName == "h" || flagName == "help" {
+			continue
+		}
+		f := fs.Lookup(flagName)
+		if f == nil {
+			return errors.New("unknown command-line flag")
+		}
+		isBool := false
+		if bf, ok := f.Value.(boolFlagValue); ok && bf.IsBoolFlag() {
+			isBool = true
+		}
+		if isBool || hasEq {
+			continue
+		}
+		if i+1 >= len(args) {
+			return fmt.Errorf("flag -%s requires an argument", flagName)
+		}
+		next := args[i+1]
+		if next != "-" && strings.HasPrefix(next, "-") {
+			nextPart := strings.TrimPrefix(strings.TrimPrefix(next, "-"), "-")
+			nextName, _, _ := strings.Cut(nextPart, "=")
+			if nextName == "h" || nextName == "help" || (nextName != "" && fs.Lookup(nextName) != nil) {
+				return fmt.Errorf("flag -%s requires an argument", flagName)
+			}
+		}
+		i++
+	}
+	return nil
+}
+
 func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := validateRawFlagTokens(fs, args); err != nil {
+		return err
+	}
 	err := fs.Parse(args)
 	if err == nil {
-		// P2-07: Reject unexpected positional arguments AND flag values that consumed another registered flag
-		// (e.g. `score-record stray --ledger-dir /x` or `--judge-driver --ledger-dir /x`) so --ledger-dir is never silently skipped!
 		if fs.NArg() > 0 {
 			return errors.New("unexpected positional arguments (all options must be passed as flags)")
 		}
-		var consumedErr error
-		fs.Visit(func(f *flag.Flag) {
-			if consumedErr != nil {
-				return
-			}
-			val := f.Value.String()
-			if strings.HasPrefix(val, "-") {
-				cand := strings.TrimPrefix(strings.TrimPrefix(val, "-"), "-")
-				if cand != "" && fs.Lookup(cand) != nil {
-					consumedErr = fmt.Errorf("flag -%s requires an argument", f.Name)
-				}
-			}
-		})
-		return consumedErr
+		return nil
 	}
 	if errors.Is(err, flag.ErrHelp) {
 		var buf bytes.Buffer
@@ -504,8 +646,12 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	judgeModel := fs.String("judge-model", "", "actual executing judge model")
 	supersede := fs.Bool("supersede", false, "record an explicit superseding revision for an already-scored task")
 	dismissReason := fs.String("dismiss-reason", "", "dismiss an evidence_pending run without scoring (covered_by_v1_legacy_cutoff|excluded_self_improvement|not_applicable)")
+	remainingBudget := fs.Int("remaining-budget", 0, "optional remaining event write budget for this cycle (rejects multi-event appends exceeding this cap)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+	if *remainingBudget < 0 {
+		return fmt.Errorf("--remaining-budget must be >= 0 (got %d)", *remainingBudget)
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
@@ -535,18 +681,27 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	if strings.TrimSpace(*dismissReason) != "" {
 		in.DismissReason = strings.TrimSpace(*dismissReason)
 	}
+	if flagWasSet(fs, "remaining-budget") {
+		if in.RemainingBudget != nil && *in.RemainingBudget != *remainingBudget {
+			return fmt.Errorf("conflicting --remaining-budget (%d) and input JSON remainingBudget (%d)", *remainingBudget, *in.RemainingBudget)
+		}
+		rb := *remainingBudget
+		in.RemainingBudget = &rb
+	}
 	rev := gitHeadSHA(loaded.RepoRoot)
 	ev, state, err := RecordJudgeScores(loaded, dir, in, rev, *judgeDriver, *judgeModel)
 	if err != nil {
 		return err
 	}
 	return writeJSON(stdout, map[string]any{
-		"event":          ev,
-		"gate":           state.Gate,
-		"total":          state.TotalTasksScored,
-		"newTaskScored":  state.NewTasksDelta > 0,
-		"newTasksDelta":  state.NewTasksDelta,
-		"scoredOpsDelta": state.ScoredOpsDelta,
+		"event":               ev,
+		"taskKey":             state.LastTaskKey,
+		"gate":                state.Gate,
+		"total":               state.TotalTasksScored,
+		"newTaskScored":       state.NewTasksDelta > 0,
+		"newTasksDelta":       state.NewTasksDelta,
+		"effectiveTasksDelta": state.EffectiveTasksDelta,
+		"scoredOpsDelta":      state.ScoredOpsDelta,
 	})
 }
 

@@ -193,7 +193,12 @@ fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
 	$(WEB) fmt $(NO_PNPM)
 
-FACTORY_ARGS ?=
+ifneq ($(origin FACTORY_ARGS),undefined)
+export FACTORY_ARGS
+FACTORY_ARGS_FLAG := --args-from-env FACTORY_ARGS
+else
+FACTORY_ARGS_FLAG :=
+endif
 ifneq ($(origin FACTORY_LEDGER_DIR),undefined)
 export FACTORY_LEDGER_DIR
 FACTORY_LEDGER_FLAG := --ledger-dir "$$FACTORY_LEDGER_DIR"
@@ -201,19 +206,19 @@ else
 FACTORY_LEDGER_FLAG :=
 endif
 factory-check: ## 校验统一 Software Factory 规范（.factory/factory.yaml、Open Factory Spec v0.1 Schema、图连通性与扩展契约）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl check --repo .. $(FACTORY_ARGS)
+	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl check --repo .. $(FACTORY_ARGS_FLAG)
 
 factory-plan: ## 渲染并查看指定入口阶段的 Factory 执行计划（默认 triage；可传 FACTORY_ARGS="--entry measure" 或 "--entry sync"）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl plan --repo .. $(FACTORY_ARGS)
+	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl plan --repo .. $(FACTORY_ARGS_FLAG)
 
 factory-migrate: ## 将 V1 账本幂等迁移至 V2（默认 ~/.opengent/factory-self-improvement；可传 FACTORY_LEDGER_DIR=/path 与 FACTORY_ARGS="--dry-run"）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl migrate-v1 --repo .. $(FACTORY_LEDGER_FLAG) $(FACTORY_ARGS)
+	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl migrate-v1 --repo .. $(FACTORY_LEDGER_FLAG) $(FACTORY_ARGS_FLAG)
 
 factory-report: ## 汇总 V2 账本的滚动窗口指标与自动改进门控（默认 ~/.opengent/factory-self-improvement；可传 FACTORY_LEDGER_DIR=/path 与 FACTORY_ARGS="--format json"）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl report --repo .. $(FACTORY_LEDGER_FLAG) $(FACTORY_ARGS)
+	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl report --repo .. $(FACTORY_LEDGER_FLAG) $(FACTORY_ARGS_FLAG)
 
 factory-schedule-plan: ## 比对 .factory/automations 与本地定时任务定义，输出无漂移同步计划（可传 FACTORY_ARGS="--current /path/to/tasks.json"）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl schedule-plan --repo .. $(FACTORY_ARGS)
+	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl schedule-plan --repo .. $(FACTORY_ARGS_FLAG)
 
 PR_PREP_ARGS ?=
 pr-prep: ## 提交 PR 前一键快速准备：按改动范围跳过无关镜像构建，仅在 t3code 变更且远端缺失制品时单次构建推送 t3code:<rev>
