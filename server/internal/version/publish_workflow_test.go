@@ -1,0 +1,848 @@
+package version_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+type publishPlanJSON struct {
+	Base              string              `json:"base"`
+	Head              string              `json:"head"`
+	FallbackReason    string              `json:"fallback_reason"`
+	ChangedFilesCount int                 `json:"changed_files_count"`
+	PlatformTargets   []string            `json:"platform_targets"`
+	AliasTargets      []string            `json:"alias_targets"`
+	SkippedTargets    []string            `json:"skipped_targets"`
+	NeedT3Artifact    bool                `json:"need_t3_artifact"`
+	NeedRuntime       bool                `json:"need_runtime"`
+	NeedCharts        bool                `json:"need_charts"`
+	NeedDesktop       bool                `json:"need_desktop"`
+	NeedQEMU          bool                `json:"need_qemu"`
+	NeedT3ForGateway  bool                `json:"need_t3_for_gateway"`
+	NeedSDKSync       bool                `json:"need_sdk_sync"`
+	NeedAPICompat     bool                `json:"need_api_compat"`
+	HasAnyImage       bool                `json:"has_any_image"`
+	Reasons           map[string][]string `json:"reasons"`
+}
+
+func runDetectWithFiles(t *testing.T, repoRoot string, files []string, extraArgs ...string) publishPlanJSON {
+	t.Helper()
+	args := []string{"scripts/detect-publish-targets.sh", "--format", "json"}
+	if files != nil {
+		listPath := filepath.Join(t.TempDir(), "changed-files.txt")
+		if err := os.WriteFile(listPath, []byte(strings.Join(files, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--files-file", listPath)
+	}
+	args = append(args, extraArgs...)
+
+	cmd := exec.Command("bash", args...) //nolint:gosec // 测试调用仓库内固定检测脚本
+	cmd.Dir = repoRoot
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("detect-publish-targets.sh %v failed: %v\n%s", args, err, out)
+	}
+	var plan publishPlanJSON
+	if err := json.Unmarshal(out, &plan); err != nil {
+		t.Fatalf("unmarshal plan JSON failed: %v\nraw:\n%s", err, out)
+	}
+	return plan
+}
+
+func TestDetectPublishTargetsScenarioMatrix(t *testing.T) {
+	t.Parallel()
+	repoRoot, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	allSix := []string{"server", "gateway", "node", "egress", "operator", "relay"}
+
+	cases := []struct {
+		name             string
+		files            []string
+		extraArgs        []string
+		wantPlatform     []string
+		wantT3           bool
+		wantRuntime      bool
+		wantCharts       bool
+		wantDesktop      bool
+		wantQEMU         bool
+		wantT3ForGateway bool
+		wantSDKSync      bool
+		wantAPICompat    bool
+		wantAnyImage     bool
+	}{
+		{
+			name:         "docs-only",
+			files:        []string{"docs/runtime/ops-release.md", "README.md", "AGENTS.md"},
+			wantPlatform: []string{},
+			wantAnyImage: false,
+		},
+		{
+			name: "tests-only",
+			files: []string{
+				"server/internal/service/instance_test.go",
+				"server/test/instance_integration_test.go",
+				"admin-web/e2e/instances.spec.ts",
+				"admin-web/src/App.test.tsx",
+			},
+			wantPlatform: []string{},
+			wantAnyImage: false,
+		},
+		{
+			name:         "bootstrap-runtime-digest-bump",
+			files:        []string{"deploy/helm/opengent/values.yaml", "deploy/compose/.env.example"},
+			wantPlatform: []string{},
+			wantCharts:   true,
+			wantAnyImage: false,
+		},
+		{
+			name:             "admin-web-only",
+			files:            []string{"admin-web/src/App.tsx"},
+			wantPlatform:     []string{"gateway"},
+			wantT3ForGateway: true,
+			wantAnyImage:     true,
+		},
+		{
+			name:         "server-http-handler-only",
+			files:        []string{"server/internal/http/handler/auth.go"},
+			wantPlatform: []string{"server"},
+			wantAnyImage: true,
+		},
+		{
+			name:             "domain-control-plane-only-does-not-trigger-runtime",
+			files:            []string{"server/internal/domain/alert.go"},
+			wantPlatform:     []string{"server", "gateway"},
+			wantT3ForGateway: true,
+			wantRuntime:      false,
+			wantAnyImage:     true,
+		},
+		{
+			name:             "domain-managed-policy-triggers-runtime",
+			files:            []string{"server/internal/domain/managed_policy.go"},
+			wantPlatform:     []string{"server", "gateway", "node"},
+			wantQEMU:         true,
+			wantT3ForGateway: true,
+			wantRuntime:      true,
+			wantAnyImage:     true,
+		},
+		{
+			name:         "config-reference-markdown-ignored",
+			files:        []string{"server/internal/config/REFERENCE.md"},
+			wantPlatform: []string{},
+			wantAnyImage: false,
+		},
+		{
+			name:             "config-relay-only",
+			files:            []string{"server/internal/config/relay.go"},
+			wantPlatform:     []string{"server", "gateway", "relay"},
+			wantT3ForGateway: true,
+			wantAnyImage:     true,
+		},
+		{
+			name:             "go-embed-sql-migration",
+			files:            []string{"server/internal/store/migrations/20261213000000_sample.sql"},
+			wantPlatform:     []string{"server", "gateway"},
+			wantT3ForGateway: true,
+			wantAnyImage:     true,
+		},
+		{
+			name:         "runtime-dockerfile-only",
+			files:        []string{"runtime/Dockerfile"},
+			wantPlatform: []string{},
+			wantRuntime:  true,
+			wantAnyImage: true,
+		},
+		{
+			name:             "t3code-gitlink-bump",
+			files:            []string{"t3code"},
+			wantPlatform:     []string{"gateway"},
+			wantT3:           true,
+			wantRuntime:      true,
+			wantDesktop:      true,
+			wantT3ForGateway: true,
+			wantSDKSync:      true,
+			wantAnyImage:     true,
+		},
+		{
+			name:             "operator-chart-embeds-into-gateway",
+			files:            []string{"deploy/helm/opengent-operator/values.yaml"},
+			wantPlatform:     []string{"gateway"},
+			wantCharts:       true,
+			wantT3ForGateway: true,
+			wantAnyImage:     true,
+		},
+		{
+			name:             "install-node-script-only-gateway",
+			files:            []string{"deploy/scripts/install-node.sh"},
+			wantPlatform:     []string{"gateway"},
+			wantT3ForGateway: true,
+			wantAnyImage:     true,
+		},
+		{
+			name:             "egress-cmd-couples-node-server-gateway",
+			files:            []string{"server/cmd/egress/main.go"},
+			wantPlatform:     []string{"server", "gateway", "node", "egress"},
+			wantQEMU:         true,
+			wantT3ForGateway: true,
+			wantAnyImage:     true,
+		},
+		{
+			name:          "openapi-spec-embed-and-compat",
+			files:         []string{"server/api/openapi.yaml"},
+			wantPlatform:  []string{"server"},
+			wantAPICompat: true,
+			wantAnyImage:  true,
+		},
+		{
+			name:             "platform-dockerfile-builds-six-without-runtime",
+			files:            []string{"deploy/docker/Dockerfile"},
+			wantPlatform:     allSix,
+			wantQEMU:         true,
+			wantT3ForGateway: true,
+			wantRuntime:      false,
+			wantAnyImage:     true,
+		},
+		{
+			name:             "server-gomod-builds-six-and-runtime",
+			files:            []string{"server/go.mod"},
+			wantPlatform:     allSix,
+			wantQEMU:         true,
+			wantT3ForGateway: true,
+			wantRuntime:      true,
+			wantAnyImage:     true,
+		},
+		{
+			name:             "explicit-single-target",
+			files:            nil,
+			extraArgs:        []string{"--targets", "gateway"},
+			wantPlatform:     []string{"gateway"},
+			wantT3ForGateway: true,
+			wantAnyImage:     true,
+		},
+		{
+			name:             "explicit-all-targets",
+			files:            nil,
+			extraArgs:        []string{"--all"},
+			wantPlatform:     allSix,
+			wantT3:           true,
+			wantRuntime:      true,
+			wantCharts:       true,
+			wantQEMU:         true,
+			wantT3ForGateway: true,
+			wantAnyImage:     true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			plan := runDetectWithFiles(t, repoRoot, tc.files, tc.extraArgs...)
+			if !slices.Equal(plan.PlatformTargets, tc.wantPlatform) {
+				t.Errorf("platform_targets = %v, want %v (reasons=%v)", plan.PlatformTargets, tc.wantPlatform, plan.Reasons)
+			}
+			if plan.NeedT3Artifact != tc.wantT3 {
+				t.Errorf("need_t3_artifact = %v, want %v", plan.NeedT3Artifact, tc.wantT3)
+			}
+			if plan.NeedRuntime != tc.wantRuntime {
+				t.Errorf("need_runtime = %v, want %v", plan.NeedRuntime, tc.wantRuntime)
+			}
+			if plan.NeedCharts != tc.wantCharts {
+				t.Errorf("need_charts = %v, want %v", plan.NeedCharts, tc.wantCharts)
+			}
+			if plan.NeedDesktop != tc.wantDesktop {
+				t.Errorf("need_desktop = %v, want %v", plan.NeedDesktop, tc.wantDesktop)
+			}
+			if plan.NeedQEMU != tc.wantQEMU {
+				t.Errorf("need_qemu = %v, want %v", plan.NeedQEMU, tc.wantQEMU)
+			}
+			if plan.NeedT3ForGateway != tc.wantT3ForGateway {
+				t.Errorf("need_t3_for_gateway = %v, want %v", plan.NeedT3ForGateway, tc.wantT3ForGateway)
+			}
+			if plan.NeedSDKSync != tc.wantSDKSync {
+				t.Errorf("need_sdk_sync = %v, want %v", plan.NeedSDKSync, tc.wantSDKSync)
+			}
+			if plan.NeedAPICompat != tc.wantAPICompat {
+				t.Errorf("need_api_compat = %v, want %v", plan.NeedAPICompat, tc.wantAPICompat)
+			}
+			if plan.HasAnyImage != tc.wantAnyImage {
+				t.Errorf("has_any_image = %v, want %v", plan.HasAnyImage, tc.wantAnyImage)
+			}
+		})
+	}
+}
+
+func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
+	t.Parallel()
+	repoRoot, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverDir := filepath.Join(repoRoot, "server")
+
+	// 以真实 `go list` 的传递依赖作为基准，核对代表性跨组件包不会漏报任何镜像目标。
+	const modPrefix = "github.com/opengent7/opengent/server/"
+	cmdToTarget := map[string]string{
+		"server":        "server",
+		"gateway":       "gateway",
+		"node":          "node",
+		"egress":        "egress",
+		"operator":      "operator",
+		"relay":         "relay",
+		"og-init":       "runtime",
+		"runtime-agent": "runtime",
+	}
+
+	pkgExpectedTargets := make(map[string]map[string]bool)
+	for cmdName, target := range cmdToTarget {
+		out, listErr := exec.Command("go", "list", "-C", serverDir, "-f", "{{range .Deps}}{{.}}\n{{end}}", "./cmd/"+cmdName).Output() //nolint:gosec // 固定命令名列表
+		if listErr != nil {
+			t.Fatalf("go list ./cmd/%s: %v", cmdName, listErr)
+		}
+		for line := range strings.SplitSeq(string(out), "\n") {
+			if !strings.HasPrefix(line, modPrefix) {
+				continue
+			}
+			rel := strings.TrimPrefix(line, modPrefix)
+			if pkgExpectedTargets[rel] == nil {
+				pkgExpectedTargets[rel] = make(map[string]bool)
+			}
+			pkgExpectedTargets[rel][target] = true
+		}
+	}
+
+	samplePkgs := []string{
+		"internal/http/handler",
+		"internal/service",
+		"internal/gateway",
+		"internal/nodeagent",
+		"internal/egress",
+		"internal/operator",
+		"internal/relay",
+		"internal/oginit",
+		"internal/runtimeagent",
+		"internal/snapshot",
+		"internal/pki",
+	}
+
+	for _, pkg := range samplePkgs {
+		wantTargets := pkgExpectedTargets[pkg]
+		if len(wantTargets) == 0 {
+			t.Fatalf("expected non-empty go list dependents for %s", pkg)
+		}
+		plan := runDetectWithFiles(t, repoRoot, []string{"server/" + pkg + "/probe_soundness.go"})
+		got := make(map[string]bool, len(plan.PlatformTargets)+1)
+		for _, pt := range plan.PlatformTargets {
+			got[pt] = true
+		}
+		if plan.NeedRuntime {
+			got["runtime"] = true
+		}
+		for want := range wantTargets {
+			if !got[want] {
+				t.Errorf("package %s: go list requires target %q, but detect-publish-targets returned %v", pkg, want, got)
+			}
+		}
+	}
+}
+
+func TestPublishChangedIncrementalExecution(t *testing.T) {
+	t.Parallel()
+	repoRoot, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	newSandbox := func(t *testing.T) (dir, logFile string, env []string) {
+		t.Helper()
+		dir = t.TempDir()
+		helperDir := t.TempDir()
+		scriptsDir := filepath.Join(dir, "scripts")
+		binDir := filepath.Join(helperDir, "bin")
+		logFile = filepath.Join(helperDir, "invocations.log")
+		for _, d := range []string{scriptsDir, binDir, filepath.Join(dir, "admin-web", "src"), filepath.Join(dir, "docs")} {
+			if err := os.MkdirAll(d, 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// 复制真实增量检测、发布与 PR 准备脚本。
+		for _, name := range []string{"detect-publish-targets.sh", "publish-changed.sh", "pr-prep.sh"} {
+			raw, readErr := os.ReadFile(filepath.Join(repoRoot, "scripts", name)) //nolint:gosec // 读取仓库内固定脚本
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			dst := filepath.Join(scriptsDir, name)
+			if err := os.WriteFile(dst, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dst, 0o700); err != nil { //nolint:gosec // 测试脚本需要执行位
+				t.Fatal(err)
+			}
+		}
+
+		// Stub 子脚本：记录调用参数而非执行真实 Go/Docker 构建。
+		stubScript := func(name string) {
+			body := "#!/usr/bin/env bash\nprintf '%s %s\\n' " + strconvQuote(name) + " \"$*\" >> " + strconvQuote(logFile) + "\nexit 0\n"
+			p := filepath.Join(scriptsDir, name)
+			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(p, 0o700); err != nil { //nolint:gosec // 测试 stub 需要执行位
+				t.Fatal(err)
+			}
+		}
+		for _, stub := range []string{
+			"build-image-binaries.sh",
+			"build-t3-runtime.sh",
+			"publish-t3-runtime.sh",
+			"fetch-t3-runtime.sh",
+			"build-runtime-multiarch.sh",
+			"t3code-preflight.sh",
+			"sync-t3code-sdk.sh",
+			"package-charts.sh",
+		} {
+			stubScript(stub)
+		}
+		if err := os.WriteFile(filepath.Join(scriptsDir, "check-doc-links.mjs"), []byte("process.exit(0);\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Mock docker：记录所有 docker buildx bake / imagetools create 调用，并支持通过 MOCK_MISSING_IMAGES 模拟远端缺失镜像。
+		mockDocker := filepath.Join(binDir, "docker")
+		mockDockerSrc := `#!/usr/bin/env python3
+import os, sys
+log_path = ` + strconvQuote(logFile) + `
+args = sys.argv[1:]
+if len(args) >= 3 and args[0] == "buildx" and args[1] == "imagetools" and args[2] == "inspect":
+    img = args[3] if len(args) > 3 else ""
+    missing = {x.strip() for x in os.environ.get("MOCK_MISSING_IMAGES", "").split(",") if x.strip()}
+    sys.exit(1 if any(m in img for m in missing) else 0)
+if len(args) >= 2 and args[0] == "manifest" and args[1] == "inspect":
+    img = args[2] if len(args) > 2 else ""
+    missing = {x.strip() for x in os.environ.get("MOCK_MISSING_IMAGES", "").split(",") if x.strip()}
+    sys.exit(1 if any(m in img for m in missing) else 0)
+with open(log_path, "a", encoding="utf-8") as fh:
+    fh.write("docker " + " ".join(args) + "\n")
+sys.exit(0)
+`
+		if err := os.WriteFile(mockDocker, []byte(mockDockerSrc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(mockDocker, 0o700); err != nil { //nolint:gosec // 测试 mock docker
+			t.Fatal(err)
+		}
+
+		// 初始化含真实 gitlink（t3code）的临时 git 仓库。
+		runGit := func(workDir string, gitArgs ...string) string {
+			c := exec.Command("git", gitArgs...) //nolint:gosec // 测试临时 git 仓库
+			c.Dir = workDir
+			c.Env = append(os.Environ(),
+				"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+				"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+			)
+			out, gErr := c.CombinedOutput()
+			if gErr != nil {
+				t.Fatalf("git %v: %v (%s)", gitArgs, gErr, out)
+			}
+			return strings.TrimSpace(string(out))
+		}
+
+		t3Sub := filepath.Join(dir, "t3code")
+		if err := os.MkdirAll(t3Sub, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t3Sub, "init", "-q", "-b", "main")
+		runGit(t3Sub, "commit", "--allow-empty", "-q", "-m", "t3 base")
+		t3SHA := runGit(t3Sub, "rev-parse", "HEAD")
+
+		runGit(dir, "init", "-q", "-b", "main")
+		if err := os.WriteFile(filepath.Join(dir, "docs", "note.md"), []byte("v1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "admin-web", "src", "App.tsx"), []byte("export const v = 1;\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runGit(dir, "add", "docs/note.md", "admin-web/src/App.tsx", "scripts")
+		runGit(dir, "update-index", "--add", "--cacheinfo", "160000,"+t3SHA+",t3code")
+		runGit(dir, "commit", "-q", "-m", "base")
+
+		env = append(append([]string{}, os.Environ()...),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		)
+		return dir, logFile, env
+	}
+
+	commitFile := func(t *testing.T, dir, relPath, content, msg string) {
+		t.Helper()
+		full := filepath.Join(dir, relPath)
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{
+			{"add", relPath},
+			{"commit", "-q", "-m", msg},
+		} {
+			c := exec.Command("git", args...) //nolint:gosec // 测试临时 git 仓库
+			c.Dir = dir
+			c.Env = append(os.Environ(),
+				"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+				"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+			)
+			if out, err := c.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v (%s)", args, err, out)
+			}
+		}
+	}
+
+	t.Run("docs-only-skips-all", func(t *testing.T) {
+		t.Parallel()
+		dir, logFile, env := newSandbox(t)
+		commitFile(t, dir, "docs/note.md", "v2\n", "docs: update")
+
+		cmd := exec.Command("bash", "scripts/publish-changed.sh", "--base", "HEAD~1", "--push", "--tag-latest", "--alias-from", "v0.1.15")
+		cmd.Dir = dir
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("publish-changed failed: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "nothing to build or publish") {
+			t.Fatalf("expected skip message, got:\n%s", out)
+		}
+		if _, err := os.Stat(logFile); !os.IsNotExist(err) {
+			raw, _ := os.ReadFile(logFile)
+			t.Fatalf("expected 0 invocations for docs-only change, got:\n%s", raw)
+		}
+	})
+
+	t.Run("admin-web-only-builds-gateway-and-aliases-rest", func(t *testing.T) {
+		t.Parallel()
+		dir, logFile, env := newSandbox(t)
+		commitFile(t, dir, "admin-web/src/App.tsx", "export const v = 2;\n", "feat(admin-web): ui tweak")
+
+		cmd := exec.Command("bash", "scripts/publish-changed.sh",
+			"--base", "HEAD~1",
+			"--version", "v0.1.16",
+			"--push", "--tag-latest", "--alias-from", "v0.1.15",
+		)
+		cmd.Dir = dir
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("publish-changed failed: %v\n%s", err, out)
+		}
+		rawLog, err := os.ReadFile(logFile) //nolint:gosec // 读取测试临时日志文件
+		if err != nil {
+			t.Fatalf("read log: %v\noutput:\n%s", err, out)
+		}
+		logText := string(rawLog)
+		for _, want := range []string{
+			"build-image-binaries.sh --targets gateway amd64 arm64",
+			"docker buildx bake -f deploy/docker/docker-bake.hcl --push gateway",
+			"docker buildx imagetools create -t registry.cn-hangzhou.aliyuncs.com/opengent/gateway:latest registry.cn-hangzhou.aliyuncs.com/opengent/gateway:v0.1.16",
+			"docker buildx imagetools create -t registry.cn-hangzhou.aliyuncs.com/opengent/server:v0.1.16 registry.cn-hangzhou.aliyuncs.com/opengent/server:v0.1.15",
+			"docker buildx imagetools create -t registry.cn-hangzhou.aliyuncs.com/opengent/relay:v0.1.16 registry.cn-hangzhou.aliyuncs.com/opengent/relay:v0.1.15",
+		} {
+			if !strings.Contains(logText, want) {
+				t.Errorf("log missing %q\nfull log:\n%s", want, logText)
+			}
+		}
+		for _, forbid := range []string{
+			"build-runtime-multiarch.sh",
+			"build-t3-runtime.sh",
+			"server:latest",
+			"relay:latest",
+		} {
+			if strings.Contains(logText, forbid) {
+				t.Errorf("log unexpectedly contains %q\nfull log:\n%s", forbid, logText)
+			}
+		}
+	})
+
+	t.Run("missing-alias-promotes-component-to-build", func(t *testing.T) {
+		t.Parallel()
+		dir, logFile, env := newSandbox(t)
+		commitFile(t, dir, "admin-web/src/App.tsx", "export const v = 3;\n", "feat(admin-web): ui tweak 2")
+
+		cmd := exec.Command("bash", "scripts/publish-changed.sh",
+			"--base", "HEAD~1",
+			"--version", "v0.1.16",
+			"--push", "--alias-from", "v0.1.15",
+		)
+		cmd.Dir = dir
+		cmd.Env = append(env, "MOCK_MISSING_IMAGES=relay:v0.1.15")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("publish-changed failed: %v\n%s", err, out)
+		}
+		rawLog, err := os.ReadFile(logFile) //nolint:gosec // 读取测试临时日志文件
+		if err != nil {
+			t.Fatalf("read log: %v\noutput:\n%s", err, out)
+		}
+		logText := string(rawLog)
+		if !strings.Contains(logText, "build-image-binaries.sh --targets gateway relay amd64 arm64") {
+			t.Errorf("expected relay to be promoted into build targets, got:\n%s", logText)
+		}
+		if !strings.Contains(logText, "docker buildx bake -f deploy/docker/docker-bake.hcl --push gateway relay") {
+			t.Errorf("expected bake to build gateway and relay, got:\n%s", logText)
+		}
+		if strings.Contains(logText, "relay:v0.1.15") {
+			t.Errorf("promoted relay should not be aliased from missing tag, got:\n%s", logText)
+		}
+	})
+
+	t.Run("pr-prep-skips-image-builds-for-web-pr", func(t *testing.T) {
+		t.Parallel()
+		dir, logFile, env := newSandbox(t)
+		commitFile(t, dir, "admin-web/src/App.tsx", "export const v = 4;\n", "fix(admin-web): button")
+
+		cmd := exec.Command("bash", "scripts/pr-prep.sh", "--base", "HEAD~1", "--dry-run")
+		cmd.Dir = dir
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("pr-prep.sh failed: %v\n%s", err, out)
+		}
+		text := string(out)
+		if !strings.Contains(text, "publish  : gateway") {
+			t.Errorf("expected incremental plan showing gateway only, got:\n%s", text)
+		}
+		if !strings.Contains(text, "t3code artifact unchanged") {
+			t.Errorf("expected t3code skip message, got:\n%s", text)
+		}
+		if _, err := os.Stat(logFile); !os.IsNotExist(err) {
+			raw, _ := os.ReadFile(logFile)
+			t.Fatalf("pr-prep --dry-run should not invoke builders, got:\n%s", raw)
+		}
+	})
+}
+
+func TestWorkflowsAndDockerfileContracts(t *testing.T) {
+	t.Parallel()
+	repoRoot, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("ci-yml-valid-and-ci-ok-covers-all-jobs", func(t *testing.T) {
+		raw, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "ci.yml")) //nolint:gosec // 读取仓库工作流
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Jobs map[string]struct {
+				Needs any `yaml:"needs"`
+			} `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("ci.yml invalid YAML: %v", err)
+		}
+		ciOK, ok := doc.Jobs["ci-ok"]
+		if !ok {
+			t.Fatal("ci.yml missing ci-ok job")
+		}
+		rawNeeds, ok := ciOK.Needs.([]any)
+		if !ok {
+			t.Fatalf("ci-ok.needs has unexpected type %T", ciOK.Needs)
+		}
+		needSet := make(map[string]bool, len(rawNeeds))
+		for _, item := range rawNeeds {
+			s, _ := item.(string)
+			needSet[s] = true
+		}
+		for jobName := range doc.Jobs {
+			if jobName == "ci-ok" {
+				continue
+			}
+			if !needSet[jobName] {
+				t.Errorf("ci-ok.needs missing job %q", jobName)
+			}
+		}
+		text := string(raw)
+		if !strings.Contains(text, "github.event_name == 'pull_request' || github.event_name == 'push'") {
+			t.Errorf("ci.yml changes filter should apply to both pull_request and push")
+		}
+	})
+
+	t.Run("images-yml-valid-and-incremental", func(t *testing.T) {
+		raw, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "images.yml")) //nolint:gosec // 读取仓库工作流
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Jobs map[string]struct {
+				Needs any    `yaml:"needs"`
+				If    string `yaml:"if"`
+			} `yaml:"jobs"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("images.yml invalid YAML: %v", err)
+		}
+		for _, name := range []string{"plan", "publish", "runtime"} {
+			if _, ok := doc.Jobs[name]; !ok {
+				t.Errorf("images.yml missing job %q", name)
+			}
+		}
+		if !strings.Contains(doc.Jobs["publish"].If, "needs.plan.outputs.run_publish == 'true'") {
+			t.Errorf("images.yml publish job must be gated on plan.outputs.run_publish, got %q", doc.Jobs["publish"].If)
+		}
+		if !strings.Contains(doc.Jobs["runtime"].If, "needs.plan.outputs.need_runtime == 'true'") {
+			t.Errorf("images.yml runtime job must be gated on plan.outputs.need_runtime, got %q", doc.Jobs["runtime"].If)
+		}
+	})
+
+	t.Run("dockerfile-per-component-stages", func(t *testing.T) {
+		raw, err := os.ReadFile(filepath.Join(repoRoot, "deploy", "docker", "Dockerfile")) //nolint:gosec // 读取仓库 Dockerfile
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for _, c := range []string{"server", "gateway", "node", "egress", "operator", "relay"} {
+			for _, want := range []string{
+				"AS go-build-" + c,
+				"AS go-prebuilt-" + c,
+				"FROM ${GO_BINARIES}-" + c + " AS bin-" + c,
+			} {
+				if !strings.Contains(text, want) {
+					t.Errorf("deploy/docker/Dockerfile missing %q", want)
+				}
+			}
+		}
+		if !strings.Contains(text, "AS egress-caps") || !strings.Contains(text, "AS build-dirs") {
+			t.Errorf("deploy/docker/Dockerfile should isolate build-dirs and egress-caps stages")
+		}
+	})
+}
+
+func TestBuildImageBinariesSelectiveTargets(t *testing.T) {
+	t.Parallel()
+	repoRoot, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptRaw, err := os.ReadFile(filepath.Join(repoRoot, "scripts", "build-image-binaries.sh")) //nolint:gosec // 读取仓库脚本
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	setup := func(t *testing.T) (dir, goLog string, env []string) {
+		t.Helper()
+		dir = t.TempDir()
+		binDir := filepath.Join(dir, "bin")
+		goLog = filepath.Join(dir, "go-calls.log")
+		for _, d := range []string{filepath.Join(dir, "scripts"), filepath.Join(dir, "server"), binDir} {
+			if err := os.MkdirAll(d, 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dst := filepath.Join(dir, "scripts", "build-image-binaries.sh")
+		if err := os.WriteFile(dst, scriptRaw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dst, 0o700); err != nil { //nolint:gosec // 测试脚本需要执行位
+			t.Fatal(err)
+		}
+		// Mock go build：记录 GOARCH 与编译目标，并在 -o 目录下创建占位可执行文件。
+		mockGo := filepath.Join(binDir, "go")
+		mockGoSrc := `#!/usr/bin/env python3
+import os, sys
+log_path = ` + strconvQuote(goLog) + `
+args = sys.argv[1:]
+arch = os.environ.get("GOARCH", "")
+out_dir = ""
+pkgs = []
+i = 0
+while i < len(args):
+    if args[i] == "-o" and i + 1 < len(args):
+        out_dir = args[i + 1]
+        i += 2
+        continue
+    if args[i].startswith("./cmd/"):
+        pkgs.append(args[i])
+    i += 1
+with open(log_path, "a", encoding="utf-8") as fh:
+    fh.write(f"{arch}:{' '.join(pkgs)}\n")
+if out_dir:
+    os.makedirs(out_dir, exist_ok=True)
+    for p in pkgs:
+        name = os.path.basename(p)
+        fp = os.path.join(out_dir, name)
+        with open(fp, "wb") as bf:
+            bf.write(b"fake-bin-" + name.encode() + b"-" + arch.encode())
+        os.chmod(fp, 0o755)
+`
+		if err := os.WriteFile(mockGo, []byte(mockGoSrc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(mockGo, 0o700); err != nil { //nolint:gosec // 测试 mock go
+			t.Fatal(err)
+		}
+		env = append(append([]string{}, os.Environ()...),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"VERSION=v0.1.16",
+			"COMMIT=abcdef1234",
+		)
+		return dir, goLog, env
+	}
+
+	t.Run("server-only-skips-other-cmds-and-node-install", func(t *testing.T) {
+		t.Parallel()
+		dir, goLog, env := setup(t)
+		cmd := exec.Command("bash", "scripts/build-image-binaries.sh", "--targets", "server", "amd64", "arm64")
+		cmd.Dir = dir
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build-image-binaries.sh failed: %v\n%s", err, out)
+		}
+		raw, err := os.ReadFile(goLog) //nolint:gosec // 读取测试日志
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "amd64:./cmd/server\narm64:./cmd/server\n"
+		if string(raw) != want {
+			t.Fatalf("go calls = %q, want %q", string(raw), want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".build", "images", "install")); !os.IsNotExist(err) {
+			t.Fatalf("expected .build/images/install to be omitted when gateway is not selected")
+		}
+	})
+
+	t.Run("gateway-only-builds-gateway-and-dual-arch-node-install", func(t *testing.T) {
+		t.Parallel()
+		dir, goLog, env := setup(t)
+		cmd := exec.Command("bash", "scripts/build-image-binaries.sh", "--targets", "gateway", "amd64")
+		cmd.Dir = dir
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build-image-binaries.sh failed: %v\n%s", err, out)
+		}
+		raw, err := os.ReadFile(goLog) //nolint:gosec // 读取测试日志
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "amd64:./cmd/gateway\namd64:./cmd/node\narm64:./cmd/node\n"
+		if string(raw) != want {
+			t.Fatalf("go calls = %q, want %q", string(raw), want)
+		}
+		for _, f := range []string{
+			"opengent-node-linux-amd64",
+			"opengent-node-linux-amd64.sha256",
+			"opengent-node-linux-arm64",
+			"opengent-node-linux-arm64.sha256",
+		} {
+			if _, err := os.Stat(filepath.Join(dir, ".build", "images", "install", f)); err != nil {
+				t.Errorf("missing expected gateway install asset %s: %v", f, err)
+			}
+		}
+	})
+}

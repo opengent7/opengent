@@ -46,12 +46,38 @@ ARG VERSION=dev
 ARG COMMIT=none
 ENV LDFLAGS="-s -w -X github.com/opengent7/opengent/server/internal/version.Version=${VERSION} -X github.com/opengent7/opengent/server/internal/version.Commit=${COMMIT}"
 
-FROM go-src AS go-build
+# 按组件拆分编译与预编译阶段，使增量发布单个组件（如仅 gateway 或仅 server）时：
+#   1. 无需编译/存在其余组件二进制（如不依赖 egress 即可构建 server/gateway）；
+#   2. 组件间不共享二进制层，互不击穿 BuildKit 缓存。
+FROM go-src AS go-build-server
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    for c in server gateway node egress operator relay; do \
-      GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$LDFLAGS" -o /out/$c ./cmd/$c || exit 1; \
-    done
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$LDFLAGS" -o /out/server ./cmd/server
+
+FROM go-src AS go-build-gateway
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$LDFLAGS" -o /out/gateway ./cmd/gateway
+
+FROM go-src AS go-build-node
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$LDFLAGS" -o /out/node ./cmd/node
+
+FROM go-src AS go-build-egress
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$LDFLAGS" -o /out/egress ./cmd/egress
+
+FROM go-src AS go-build-operator
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$LDFLAGS" -o /out/operator ./cmd/operator
+
+FROM go-src AS go-build-relay
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "$LDFLAGS" -o /out/relay ./cmd/relay
 
 # Gateway 下载物固定含双架构 Node Agent；与目标架构无关，多架构构建只编译一次。
 FROM go-src AS go-build-install
@@ -62,28 +88,56 @@ RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.
         && (cd /out/install && sha256sum opengent-node-linux-$arch > opengent-node-linux-$arch.sha256) || exit 1; \
     done
 
-FROM scratch AS go-prebuilt
+FROM scratch AS go-prebuilt-server
 ARG TARGETARCH
-COPY .build/images/linux-${TARGETARCH}/ /out/
+COPY .build/images/linux-${TARGETARCH}/server /out/server
+
+FROM scratch AS go-prebuilt-gateway
+ARG TARGETARCH
+COPY .build/images/linux-${TARGETARCH}/gateway /out/gateway
+
+FROM scratch AS go-prebuilt-node
+ARG TARGETARCH
+COPY .build/images/linux-${TARGETARCH}/node /out/node
+
+FROM scratch AS go-prebuilt-egress
+ARG TARGETARCH
+COPY .build/images/linux-${TARGETARCH}/egress /out/egress
+
+FROM scratch AS go-prebuilt-operator
+ARG TARGETARCH
+COPY .build/images/linux-${TARGETARCH}/operator /out/operator
+
+FROM scratch AS go-prebuilt-relay
+ARG TARGETARCH
+COPY .build/images/linux-${TARGETARCH}/relay /out/relay
 
 FROM scratch AS go-prebuilt-install
 COPY .build/images/install/ /out/install/
 
-FROM ${GO_BINARIES} AS go-binaries
+FROM ${GO_BINARIES}-server AS bin-server
+FROM ${GO_BINARIES}-gateway AS bin-gateway
+FROM ${GO_BINARIES}-node AS bin-node
+FROM ${GO_BINARIES}-egress AS bin-egress
+FROM ${GO_BINARIES}-operator AS bin-operator
+FROM ${GO_BINARIES}-relay AS bin-relay
 FROM ${GO_BINARIES}-install AS node-install
 
-FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS build
-# 先装 setcap 并预建目录以维持层缓存；命名卷首次挂载时继承这些属主与权限（65532 为 distroless nonroot）。
+# 纯静态目录骨架（不依赖任何二进制，长期命中缓存）；命名卷首次挂载时继承这些属主与权限（65532 为 distroless nonroot）。
+FROM --platform=$BUILDPLATFORM busybox:1.37 AS build-dirs
+RUN mkdir -p /out/data && chown 65532:65532 /out/data && chmod 0700 /out/data \
+ && mkdir -p /out/relay-data && chown 65532:65532 /out/relay-data && chmod 0700 /out/relay-data \
+ # /srv/opengent/downloads 独立于 /var/lib/opengent：Compose 以只读挂载后者，无法在其下新建嵌套挂载点。
+ && mkdir -p /out/downloads && chown 65532:65532 /out/downloads \
+ # 仓库容器只读挂载 token.crt，因此目录设为 0755。
+ && mkdir -p /out/registry-auth && chown 65532:65532 /out/registry-auth && chmod 0755 /out/registry-auth
+
+# 仅 egress 目标需要 libcap2-bin 与 setcap；构建其他组件时完全跳过本阶段。
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS egress-caps
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
-RUN mkdir -p /out/data && chown 65532:65532 /out/data && chmod 0700 /out/data
-RUN mkdir -p /out/relay-data && chown 65532:65532 /out/relay-data && chmod 0700 /out/relay-data
-# /srv/opengent/downloads 独立于 /var/lib/opengent：Compose 以只读挂载后者，无法在其下新建嵌套挂载点。
-RUN mkdir -p /out/downloads && chown 65532:65532 /out/downloads
-# 仓库容器只读挂载 token.crt，因此目录设为 0755。
-RUN mkdir -p /out/registry-auth && chown 65532:65532 /out/registry-auth && chmod 0755 /out/registry-auth
-COPY --from=go-binaries /out/ /out/
+COPY --from=bin-egress /out/egress /out/egress
 # 非 root 绑定 53/80/443 仅授予二进制文件能力；K8s 下 drop ALL + 禁提权不能执行带文件能力的二进制，另留无能力副本。
 RUN cp /out/egress /out/egress-unprivileged && setcap cap_net_bind_service=+ep /out/egress
 
@@ -100,15 +154,15 @@ RUN case "$VERSION" in \
  && mkdir -p /out && tar -czf /out/opengent-operator.tgz -C /chart opengent-operator
 
 FROM gcr.io/distroless/static-debian12:nonroot AS server
-COPY --from=build /out/server /usr/local/bin/opengent-server
-COPY --from=build --chown=65532:65532 /out/data /var/lib/opengent
-COPY --from=build --chown=65532:65532 /out/registry-auth /var/lib/opengent-registry
+COPY --from=bin-server /out/server /usr/local/bin/opengent-server
+COPY --from=build-dirs --chown=65532:65532 /out/data /var/lib/opengent
+COPY --from=build-dirs --chown=65532:65532 /out/registry-auth /var/lib/opengent-registry
 VOLUME ["/var/lib/opengent"]
 ENTRYPOINT ["/usr/local/bin/opengent-server"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS gateway
-COPY --from=build /out/gateway /usr/local/bin/opengent-gateway
-COPY --from=build --chown=65532:65532 /out/downloads /srv/opengent/downloads
+COPY --from=bin-gateway /out/gateway /usr/local/bin/opengent-gateway
+COPY --from=build-dirs --chown=65532:65532 /out/downloads /srv/opengent/downloads
 COPY --from=web /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
 COPY --from=user-web /opt/opengent/web /opt/opengent/web
@@ -127,7 +181,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /var/lib/opengent/magpie-plugins /srv/opengent/downloads \
  && chown -R 65532:65532 /var/lib/opengent /srv/opengent/downloads
-COPY --from=build /out/gateway /usr/local/bin/opengent-gateway
+COPY --from=bin-gateway /out/gateway /usr/local/bin/opengent-gateway
 COPY --from=web /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
 COPY --from=user-web /opt/opengent/web /opt/opengent/web
@@ -144,24 +198,24 @@ ENTRYPOINT ["/usr/local/bin/opengent-gateway"]
 # Node Agent 需访问宿主机 Docker 套接字与维护 nftables，以 root 运行。
 FROM alpine:3.22 AS node
 RUN apk add --no-cache nftables
-COPY --from=build /out/node /usr/local/bin/opengent-node
+COPY --from=bin-node /out/node /usr/local/bin/opengent-node
 ENTRYPOINT ["/usr/local/bin/opengent-node"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS egress
-COPY --from=build /out/egress /usr/local/bin/opengent-egress
-COPY --from=build /out/egress-unprivileged /usr/local/bin/opengent-egress-unprivileged
+COPY --from=egress-caps /out/egress /usr/local/bin/opengent-egress
+COPY --from=egress-caps /out/egress-unprivileged /usr/local/bin/opengent-egress-unprivileged
 ENTRYPOINT ["/usr/local/bin/opengent-egress"]
 CMD ["run"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS operator
-COPY --from=build /out/operator /usr/local/bin/opengent-operator
+COPY --from=bin-operator /out/operator /usr/local/bin/opengent-operator
 ENTRYPOINT ["/usr/local/bin/opengent-operator"]
 CMD ["run"]
 
 # 公网中继仅透传 TCP、不终止平台 TLS；所有默认端口均为非特权端口，私钥/证书保存在 /var/lib/opengent-relay。
 FROM gcr.io/distroless/static-debian12:nonroot AS relay
-COPY --from=build /out/relay /usr/local/bin/opengent-relay
-COPY --from=build --chown=65532:65532 /out/relay-data /var/lib/opengent-relay
+COPY --from=bin-relay /out/relay /usr/local/bin/opengent-relay
+COPY --from=build-dirs --chown=65532:65532 /out/relay-data /var/lib/opengent-relay
 VOLUME ["/var/lib/opengent-relay"]
 EXPOSE 8443 8444 8446 7443
 ENTRYPOINT ["/usr/local/bin/opengent-relay"]

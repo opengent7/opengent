@@ -16,32 +16,56 @@ permissions:
 env:
   TESTCONTAINERS_RYUK_DISABLED: "true"
 jobs:
-  # 拉取请求按改动范围决定运行哪些任务；main 上的提交全部运行。
+  # 拉取请求与 main 推送均按改动范围决定运行哪些任务（未命中分组自动跳过，ci-ok 汇总结果）；
+  # 仅在无法通过 paths-filter 判定的事件下保守全量运行。
   changes:
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
     outputs:
-      go: ${{ github.event_name != 'pull_request' || steps.filter.outputs.go == 'true' }}
-      web: ${{ github.event_name != 'pull_request' || steps.filter.outputs.web == 'true' }}
-      sdk-ts: ${{ github.event_name != 'pull_request' || steps.filter.outputs.sdk-ts == 'true' }}
-      sdk-py: ${{ github.event_name != 'pull_request' || steps.filter.outputs.sdk-py == 'true' }}
-      t3: ${{ github.event_name != 'pull_request' || steps.filter.outputs.t3 == 'true' }}
-      e2e: ${{ github.event_name != 'pull_request' || steps.filter.outputs.e2e == 'true' }}
+      go: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.go == 'true' }}
+      web: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.web == 'true' }}
+      sdk-ts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-ts == 'true' }}
+      sdk-py: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-py == 'true' }}
+      t3: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.t3 == 'true' }}
+      e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.e2e == 'true' }}
     steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0
       - uses: dorny/paths-filter@v4
         id: filter
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
           filters: |
-            ci: &ci [".github/workflows/**", "scripts/ci/**", "Makefile"]
+            ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
             js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
-            go: [*ci, "server/**", "sdk/go/**", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
+            go: [*ci, ".github/workflows/images.yml", "server/**", "sdk/go/**", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh", "scripts/build-image-binaries.sh", "scripts/pr-prep.sh", "scripts/detect-publish-targets.sh", "scripts/publish-changed.sh", "scripts/desktop-dev-signing.*"]
             web: [*ci, *js, "admin-web/**", "sdk/typescript/**"]
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
-            t3: [*ci, "t3code", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
-            e2e: [*ci, *js, "server/**", "admin-web/**", "sdk/**", "deploy/**", "scripts/**"]
+            t3: [*ci, "t3code", "runtime/t3/build.Dockerfile", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
+            e2e:
+              - *ci
+              - *js
+              - "server/**"
+              - "!server/**/*_test.go"
+              - "!server/test/**"
+              - "!server/**/*.md"
+              - "admin-web/**"
+              - "!admin-web/e2e/**"
+              - "!admin-web/**/*.test.*"
+              - "!admin-web/**/*.spec.*"
+              - "sdk/**"
+              - "deploy/compose/**"
+              - "deploy/docker/**"
+              - "deploy/e2e/**"
+              - "deploy/scripts/**"
+              - "scripts/e2e-m1a.sh"
+              - "scripts/build-image-binaries.sh"
+              - "scripts/precompress-static.mjs"
 
   # 文档的相对链接、运行时文档"关联代码"中的路径与文档索引（scripts/check-doc-links.mjs，与 make lint 相同）。代码移动或删除也会
   # 让关联路径失效，所以每个拉取请求都运行；只用 Node 内置模块，不安装依赖。t3code 子模块未检出，其中的路径跳过。

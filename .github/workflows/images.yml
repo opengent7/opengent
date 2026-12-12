@@ -1,9 +1,13 @@
-# 平台组件镜像（server、gateway、node、egress、operator、relay）与实例 Runtime 镜像（runtime）发布到阿里云镜像仓库，每个组件一个仓库 {命名空间}/{组件}：
+# 平台组件镜像（server、gateway、node、egress、operator、relay）与实例 Runtime 镜像（runtime）按改动范围增量发布到阿里云镜像仓库，每个组件一个仓库 {命名空间}/{组件}：
 # Operator Chart 打包在 Gateway 镜像中（/install/opengent-operator.tgz）；阿里云个人版仓库不接受 Helm 的 OCI 制品。
-#   main 上的提交：{短提交号}，仍是 main 最新提交时同时更新 latest；标签 v*：{标签}。
-#   runtime 任务在标签 v*、手动触发或改动 runtime/t3code/og-init/runtime-agent 时执行，推送多架构 index；
-#   配置 OPENGENT_BASE_URL 与 OPENGENT_PLATFORM_TOKEN Secrets 时自动调用 ogctl 幂等登记（D-131）。
-# 版本号同时注入二进制（version.Version），Node Agent 默认拉取同版本的出站代理镜像 egress:{版本}。
+#   plan 任务调用 scripts/detect-publish-targets.sh（与本地 make publish-changed 共享同一依赖图），只构建并推送真正受影响的组件：
+#     - main 提交：仅构建受影响的平台组件（短提交号），仍是 main 最新提交时仅移动这些组件的 latest；未改动组件通过 imagetools create 零上传别称到短提交号，
+#       若 0 个平台组件受影响（如仅改文档/单测/Helm values/SDK），直接跳过 publish 任务；
+#     - 标签 v*：默认对比上一个 v* 标签，仅重新构建改动组件，未改动平台组件通过 imagetools create 零上传复用上一标签（缺失时自动回退构建）；
+#       runtime 仅在相对上一标签改动了 runtime/t3code/og-init/runtime-agent（或首个标签、或手动指定 all/runtime）时构建推送；
+#     - 手动触发（workflow_dispatch）：支持 targets=auto|all|逗号分隔子集（如 gateway 或 server,gateway,runtime）。
+#   配置 OPENGENT_BASE_URL 与 OPENGENT_PLATFORM_TOKEN Secrets 时自动调用 ogctl 幂等登记 Runtime（D-131）。
+# 版本号同时注入二进制（version.Version），Node Agent 默认拉取同版本的出站代理镜像 egress:{版本}（detect-publish-targets.sh 自动处理版本耦合）。
 # 阿里云仓库不接受 BuildKit 的证明清单（application/vnd.oci.empty.v1+json），构建时关闭 provenance / SBOM。
 # 发布凭据只保存在仓库 Secrets：ALIYUN_REGISTRY_USERNAME、ALIYUN_REGISTRY_PASSWORD。
 name: images
@@ -12,14 +16,35 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    # 只改文档的提交不重新构建镜像。
+    # 只改文档的提交不触发镜像流水线。
     paths-ignore: ["docs/**", "**/*.md", "LICENSE"]
   workflow_dispatch:
+    inputs:
+      targets:
+        description: "构建目标：auto（按改动）、all（全量），或逗号分隔子集（如 gateway、server,gateway,runtime）"
+        required: false
+        default: "auto"
+      base_ref:
+        description: "targets=auto 时可选对比基线（留空自动推导）"
+        required: false
+        default: ""
+      version:
+        description: "可选覆盖镜像版本标签（留空取标签名或 7 位提交号）"
+        required: false
+        default: ""
+      alias_unchanged:
+        description: "未改动平台组件是否以 imagetools create 零上传复用前序版本标签"
+        type: boolean
+        default: true
+      tag_latest:
+        description: "手动触发时是否同步更新本次改动组件的 latest 标签"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# 每个提交单独成组、不取消：main 上的每个提交都完整构建发布（同一组只保留一个等待中的运行，按引用分组会丢掉中间的提交）。
+# 每个提交单独成组、不取消：main 上的每个提交都按其改动范围完成增量发布，避免按引用分组丢掉中间提交。
 concurrency:
   group: images-${{ github.sha }}
   cancel-in-progress: false
@@ -28,140 +53,260 @@ env:
   NAMESPACE: registry.cn-hangzhou.aliyuncs.com/opengent
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+      platform_targets: ${{ steps.detect.outputs.platform_targets }}
+      alias_targets: ${{ steps.detect.outputs.alias_targets }}
+      alias_from: ${{ steps.detect.outputs.alias_from }}
+      need_platform: ${{ steps.detect.outputs.need_platform }}
+      need_runtime: ${{ steps.detect.outputs.need_runtime }}
+      run_publish: ${{ steps.detect.outputs.run_publish }}
+      tag_latest: ${{ steps.detect.outputs.tag_latest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Detect changed publish targets
+        id: detect
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          INPUT_TARGETS: ${{ inputs.targets }}
+          INPUT_BASE_REF: ${{ inputs.base_ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_ALIAS_UNCHANGED: ${{ inputs.alias_unchanged }}
+          INPUT_TAG_LATEST: ${{ inputs.tag_latest }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            ver="$INPUT_VERSION"
+          elif [ "${GITHUB_REF_TYPE}" = tag ]; then
+            ver="${GITHUB_REF_NAME}"
+          else
+            ver="${GITHUB_SHA::7}"
+          fi
+
+          targets="auto"
+          base_ref=""
+          alias_from=""
+          tag_latest="false"
+
+          if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then
+            targets="${INPUT_TARGETS:-auto}"
+            base_ref="$INPUT_BASE_REF"
+            if [ "${INPUT_ALIAS_UNCHANGED:-true}" = "true" ] && [ "$targets" != "all" ]; then
+              alias_from="latest"
+            fi
+            [ "${INPUT_TAG_LATEST:-false}" = "true" ] && tag_latest="true"
+          elif [ "${GITHUB_REF_TYPE}" = tag ]; then
+            prev_tag=$(git tag --merged HEAD --list 'v*' --sort=-v:refname | grep -vxF "$GITHUB_REF_NAME" | head -n 1 || true)
+            if [ -n "$prev_tag" ]; then
+              base_ref="$prev_tag"
+              alias_from="$prev_tag"
+              targets="auto"
+            else
+              targets="all"
+            fi
+          else
+            base_ref="$BEFORE_SHA"
+            alias_from="latest"
+            [ "${GITHUB_REF}" = "refs/heads/main" ] && tag_latest="true"
+          fi
+
+          detect_args=(--head HEAD)
+          [ -n "$base_ref" ] && detect_args+=(--base "$base_ref")
+          [ "$targets" != "auto" ] && detect_args+=(--targets "$targets")
+
+          scripts/detect-publish-targets.sh "${detect_args[@]}" --format text
+          scripts/detect-publish-targets.sh "${detect_args[@]}" --format github-output >> "$GITHUB_OUTPUT"
+
+          plan_env=$(scripts/detect-publish-targets.sh "${detect_args[@]}" --format env)
+          eval "$plan_env"
+
+          run_publish="false"
+          if [ -n "${PLATFORM_TARGETS:-}" ]; then
+            run_publish="true"
+          elif [ "${GITHUB_REF_TYPE}" = tag ] && [ -n "${ALIAS_TARGETS:-}" ] && [ -n "$alias_from" ]; then
+            run_publish="true"
+          fi
+
+          {
+            echo "version=$ver"
+            echo "alias_from=$alias_from"
+            echo "run_publish=$run_publish"
+            echo "tag_latest=$tag_latest"
+          } >> "$GITHUB_OUTPUT"
+
   publish:
+    needs: plan
+    if: needs.plan.outputs.run_publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Version
-        id: version
+      - uses: docker/login-action@v4
+        with:
+          registry: registry.cn-hangzhou.aliyuncs.com
+          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
+          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      # 校验未改动组件的前序标签在仓库中是否存在；缺失时自动回退加入本次构建清单，保证版本号集合完整。
+      - name: Resolve build vs fast-alias targets
+        id: resolve
+        env:
+          PLAN_BUILD: ${{ needs.plan.outputs.platform_targets }}
+          PLAN_ALIAS: ${{ needs.plan.outputs.alias_targets }}
+          ALIAS_FROM: ${{ needs.plan.outputs.alias_from }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then
-            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          build_list=()
+          if [ -n "$PLAN_BUILD" ]; then
+            read -r -a build_list <<< "$PLAN_BUILD"
           fi
-      # Go 可执行文件在 runner 上交叉编译（Go 构建缓存由 setup-go 持久），镜像只打包；不在 QEMU 模拟的 arm64 中编译。
+          alias_list=()
+          if [ -n "$ALIAS_FROM" ] && [ "$ALIAS_FROM" != "$VERSION" ] && [ -n "$PLAN_ALIAS" ]; then
+            read -r -a candidates <<< "$PLAN_ALIAS"
+            for c in "${candidates[@]}"; do
+              if docker buildx imagetools inspect "${NAMESPACE}/${c}:${ALIAS_FROM}" >/dev/null 2>&1; then
+                alias_list+=("$c")
+              else
+                echo "${NAMESPACE}/${c}:${ALIAS_FROM} missing in registry; promoting $c to build list"
+                build_list+=("$c")
+              fi
+            done
+          fi
+
+          need_go="false"
+          need_qemu="false"
+          need_gateway="false"
+          for c in "${build_list[@]+"${build_list[@]}"}"; do
+            need_go="true"
+            [ "$c" = "node" ] && need_qemu="true"
+            if [ "$c" = "gateway" ] || [ "$c" = "gateway-plugins" ]; then
+              need_gateway="true"
+            fi
+          done
+
+          build_joined=""
+          [ "${#build_list[@]}" -gt 0 ] && build_joined="${build_list[*]}"
+          alias_joined=""
+          [ "${#alias_list[@]}" -gt 0 ] && alias_joined="${alias_list[*]}"
+
+          echo "build targets: ${build_joined:-none}"
+          echo "alias targets: ${alias_joined:-none} (from ${ALIAS_FROM:-none})"
+          {
+            echo "build_targets=$build_joined"
+            echo "alias_targets=$alias_joined"
+            echo "need_go=$need_go"
+            echo "need_qemu=$need_qemu"
+            echo "need_gateway=$need_gateway"
+          } >> "$GITHUB_OUTPUT"
+      # 仅在确实有需要编译的平台组件时安装 Go 与交叉编译对应二进制。
       - uses: actions/setup-go@v7
+        if: steps.resolve.outputs.need_go == 'true'
         with:
           go-version-file: server/go.mod
           cache-dependency-path: |
             server/go.sum
             scripts/build-image-binaries.sh
             deploy/docker/docker-bake.hcl
-      - name: Go binaries (amd64, arm64)
-        run: VERSION=${{ steps.version.outputs.version }} COMMIT=$GITHUB_SHA scripts/build-image-binaries.sh amd64 arm64
-      # 只有最终镜像中 node 目标的 apk add 需要在 arm64 上执行。
+      - name: Go binaries (changed targets, amd64 & arm64)
+        if: steps.resolve.outputs.need_go == 'true'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ github.sha }}
+          BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
+        run: scripts/build-image-binaries.sh --targets "$BUILD_TARGETS" amd64 arm64
+      # 只有 node 目标的 apk add 需要在 arm64 模拟下执行；未改动 node 时跳过 QEMU 安装。
       - uses: docker/setup-qemu-action@v4
+        if: steps.resolve.outputs.need_qemu == 'true'
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
-        with:
-          registry: registry.cn-hangzhou.aliyuncs.com
-          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
-          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
-      # 一次 bake 构建全部组件：只加载一次构建上下文，公共阶段（Admin Web、用户 Web、setcap、Chart）共享，各镜像并行构建与推送。
-      - name: Build and push
+        if: steps.resolve.outputs.need_go == 'true'
+      # 一次 bake 仅构建并推送受影响组件（共享构建上下文与公共阶段）。
+      - name: Build and push changed components
+        if: steps.resolve.outputs.need_go == 'true'
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ github.sha }}
+          BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
+          NEED_GATEWAY: ${{ steps.resolve.outputs.need_gateway }}
         run: |
-          t3_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
-          [ -n "$t3_rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
-          t3_artifact="${NAMESPACE}/t3code:${t3_rev}"
-          if ! docker buildx imagetools inspect "$t3_artifact" >/dev/null 2>&1; then
-            echo "missing t3code artifact image $t3_artifact; run make t3-runtime && make t3-publish before pushing the t3code gitlink" >&2
-            exit 1
+          t3_artifact="no-t3-artifact"
+          if [ "$NEED_GATEWAY" = "true" ]; then
+            t3_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
+            [ -n "$t3_rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
+            t3_artifact="${NAMESPACE}/t3code:${t3_rev}"
+            if ! docker buildx imagetools inspect "$t3_artifact" >/dev/null 2>&1; then
+              echo "missing t3code artifact image $t3_artifact; run make t3-runtime && make t3-publish before pushing the t3code gitlink" >&2
+              exit 1
+            fi
           fi
+          read -r -a targets <<< "$BUILD_TARGETS"
           T3_ARTIFACT="$t3_artifact" docker buildx bake -f deploy/docker/docker-bake.hcl \
             --set '*.cache-from=type=gha,scope=platform-images' \
             --set '*.cache-to=type=gha,mode=max,scope=platform-images' \
-            --push
-      # 每个提交的构建可能并行完成；只在本提交仍是 main 最新提交时移动 latest，避免旧提交覆盖新提交。
-      - name: Tag latest
-        if: github.ref == 'refs/heads/main'
+            --push "${targets[@]}"
+      # 服务端零上传别称未改动组件，确保 VERSION 标签集合完整。
+      - name: Fast-alias unchanged components
+        if: steps.resolve.outputs.alias_targets != ''
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          ALIAS_FROM: ${{ needs.plan.outputs.alias_from }}
+          ALIAS_TARGETS: ${{ steps.resolve.outputs.alias_targets }}
+        run: |
+          read -r -a targets <<< "$ALIAS_TARGETS"
+          for c in "${targets[@]}"; do
+            echo "aliasing ${NAMESPACE}/${c}:${VERSION} <- ${ALIAS_FROM}"
+            docker buildx imagetools create -t "${NAMESPACE}/${c}:${VERSION}" "${NAMESPACE}/${c}:${ALIAS_FROM}"
+          done
+      # 仅在本提交仍是 main 最新提交时，只移动本次实际构建组件的 latest 标签（未改动组件维持原 latest 不变）。
+      - name: Tag latest (changed components only)
+        if: needs.plan.outputs.tag_latest == 'true' && steps.resolve.outputs.build_targets != ''
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
-          if [ "$head" != "$GITHUB_SHA" ]; then echo "main has moved to $head; latest left alone"; exit 0; fi
-          for c in server gateway node egress operator relay; do
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+            if [ "$head" != "$GITHUB_SHA" ]; then echo "main has moved to $head; latest left alone"; exit 0; fi
+          fi
+          read -r -a targets <<< "$BUILD_TARGETS"
+          for c in "${targets[@]}"; do
             docker buildx imagetools create -t "${NAMESPACE}/${c}:latest" "${NAMESPACE}/${c}:${VERSION}"
           done
 
   runtime:
+    needs: plan
+    if: needs.plan.outputs.need_runtime == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 20
-      - name: Decide whether to build Runtime
-        id: check
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ] || [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          base_ref="HEAD~1"
-          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-              base_ref="$BEFORE_SHA"
-            else
-              # Push spans beyond shallow history or force-pushed; build conservatively.
-              echo "build=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          elif ! git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git diff --name-only "$base_ref" HEAD | grep -Eq '^(runtime/|t3code$|server/cmd/(og-init|runtime-agent)/|server/internal/(oginit|runtimeagent)/|server/internal/domain/runtime_manifest\.go$|scripts/(build-runtime-multiarch|fetch-t3-runtime|t3-version)\.sh$)'; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "build=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Version
-        id: version
-        if: steps.check.outputs.build == 'true'
-        run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then
-            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-go@v7
-        if: steps.check.outputs.build == 'true'
         with:
           go-version-file: server/go.mod
           cache-dependency-path: |
             server/go.sum
             scripts/build-runtime-multiarch.sh
       - uses: docker/setup-qemu-action@v4
-        if: steps.check.outputs.build == 'true'
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@v4
-        if: steps.check.outputs.build == 'true'
       - uses: docker/login-action@v4
-        if: steps.check.outputs.build == 'true'
         with:
           registry: registry.cn-hangzhou.aliyuncs.com
           username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
           password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
       - name: Fetch verified T3 runtime archive
-        if: steps.check.outputs.build == 'true'
         run: make t3-fetch
       - name: Build and push multi-arch Runtime image
         id: push
-        if: steps.check.outputs.build == 'true'
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          RUNTIME_PUBLISH_IMAGE: ${{ env.NAMESPACE }}/runtime:${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          RUNTIME_PUBLISH_IMAGE: ${{ env.NAMESPACE }}/runtime:${{ needs.plan.outputs.version }}
           RUNTIME_BUILD_ARGS: --cache-from=type=gha,scope=runtime-image --cache-to=type=gha,mode=max,scope=runtime-image
         run: |
           ref=$(make runtime-image-multiarch VERSION="$VERSION" PUSH=1 | tail -n 1)
@@ -173,7 +318,6 @@ jobs:
           echo "Published Runtime image: $ref"
       - name: Check auto-register credentials
         id: register-gate
-        if: steps.check.outputs.build == 'true'
         env:
           OPENGENT_BASE_URL: ${{ secrets.OPENGENT_BASE_URL }}
           OPENGENT_PLATFORM_TOKEN: ${{ secrets.OPENGENT_PLATFORM_TOKEN }}
