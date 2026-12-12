@@ -199,6 +199,9 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	if err != nil {
 		return err
 	}
+	if err := validateJSONNoDuplicateKeys(raw); err != nil {
+		return fmt.Errorf("parse threads JSON: %w", err)
+	}
 	var list T3ThreadListInput
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return fmt.Errorf("parse threads JSON: %w", err)

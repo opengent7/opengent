@@ -2986,3 +2986,105 @@ func TestRound10FinalRegressions(t *testing.T) {
 		t.Fatalf("unchanged overlapped scorer pointing to different predecessor must mark corrupt")
 	}
 }
+
+func TestRound11FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		tsBefore = "2026-12-11T10:00:00Z"
+		tsMiddle = "2026-12-11T11:00:00Z"
+		tsAfter  = "2026-12-11T13:00:00Z"
+		tsEnd    = "2026-12-11T14:00:00Z"
+		v1Base   = `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
+	)
+
+	// 1. P1-02: X-Management-Key header/JSON and slog.TextHandler escaped cookie JSON are rejected.
+	marker := strings.Repeat("sampleOnly", 4)
+	for _, tc := range []struct{ name, text string }{
+		{"management-header", "X-Management-Key: " + marker},
+		{"management-json", `{"X-Management-Key":["` + marker + `"]}`},
+		{"slog-text-cookie", `time=2026-12-12T00:00:00Z level=INFO msg=sample cookie="{\"Name\":\"og_pv\",\"Value\":\"` + marker + `\"}"`},
+	} {
+		t.Run("r11-cred-"+tc.name, func(t *testing.T) {
+			if checkNoSecrets(tc.text) == nil {
+				t.Fatalf("checkNoSecrets must reject %s", tc.name)
+			}
+		})
+	}
+
+	// 2. P1-04: Unicode SimpleFold duplicate JSON keys (time\u017ftamp, \u017fupersede) are rejected.
+	foldDir := t.TempDir()
+	foldV1 := strings.Replace(v1Base, `"threadId":`, `"time\u017ftamp":"`+tsBefore+`","threadId":`, 1)
+	_ = os.WriteFile(filepath.Join(foldDir, v1ScoresName), []byte(foldV1+"\n"), 0o600)
+	if _, derr := MigrateV1Ledger(loaded, foldDir, "proj", true); derr == nil {
+		t.Fatalf("Unicode folded duplicate key time\\u017ftamp must fail dry-run migration")
+	}
+	supDir := t.TempDir()
+	rawSup := `{"projectId":"proj","rootThreadId":"th","runId":"r1","status":"completed","recordedAt":"` + tsAfter + `","judgments":{"efficiency":{"label":"mostly_inefficient","category":"cause"}},"supersede":false,"\u017fupersede":true}`
+	var supOut bytes.Buffer
+	if serr := run([]string{"score-record", "--repo", repoRootForTest(t), "--ledger-dir", supDir, "--judge-driver", "drv", "--judge-model", "mdl"}, strings.NewReader(rawSup), &supOut); serr == nil {
+		t.Fatalf("Unicode folded duplicate key \\u017fupersede must fail score-record")
+	}
+
+	// 3. P1-03: Short SHA merge -> full SHA A verification -> conflicting sibling full SHA B reopen is rejected on write & replay.
+	shortRef := "https://example.invalid/owner/repo/commit/1234567"
+	refA := shortRef + strings.Repeat("a", 33)
+	refB := shortRef + strings.Repeat("b", 33)
+	lifeDir := t.TempDir()
+	for _, th := range []string{"a1", "a2", "a3"} {
+		_, _, _ = RecordJudgeScores(loaded, lifeDir, JudgeInput{
+			ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: tsBefore,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl")
+	}
+	if _, _, err := RecordFindingTransition(loaded, lifeDir, FindingInput{
+		ProjectID: "proj", RecordedAt: tsMiddle, Event: "pr_merged",
+		Finding: LedgerFinding{Category: "cause", RefType: "commit", RefURL: shortRef},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := RecordFindingTransition(loaded, lifeDir, FindingInput{
+		ProjectID: "proj", RecordedAt: tsAfter, Event: "verification_completed",
+		Finding: LedgerFinding{Category: "cause", RefType: "commit", RefURL: refA},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := RecordFindingTransition(loaded, lifeDir, FindingInput{
+		ProjectID: "proj", RecordedAt: tsEnd, Event: "finding_reopened",
+		Finding: LedgerFinding{Category: "cause", RefType: "commit", RefURL: refB},
+	}); err == nil {
+		t.Fatalf("conflicting full SHA B must not reopen commit refined to full SHA A")
+	}
+	// Reopening with matching full SHA A succeeds, and mutating on disk to refB marks corrupt!
+	if _, _, err := RecordFindingTransition(loaded, lifeDir, FindingInput{
+		ProjectID: "proj", RecordedAt: tsEnd, Event: "finding_reopened",
+		Finding: LedgerFinding{Category: "cause", RefType: "commit", RefURL: refA},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rawLife, _ := os.ReadFile(filepath.Join(lifeDir, eventsV2Name))
+	lifeLines := strings.Split(strings.TrimSuffix(string(rawLife), "\n"), "\n")
+	var lastLife LedgerEvent
+	_ = json.Unmarshal([]byte(lifeLines[len(lifeLines)-1]), &lastLife)
+	lastLife.Finding.RefURL = refB
+	encLife, _ := marshalJSONNoEscape(lastLife)
+	lifeLines[len(lifeLines)-1] = string(encLife)
+	_ = os.WriteFile(filepath.Join(lifeDir, eventsV2Name), []byte(strings.Join(lifeLines, "\n")+"\n"), 0o600)
+	if _, corruptLife, _ := readLedgerEvents(lifeDir, loaded); corruptLife == 0 {
+		t.Fatalf("mutating finding_reopened to conflicting full SHA B must mark ledger corrupt")
+	}
+
+	// 4. P1-04: select-candidates rejects case-folded duplicate keys in candidate rows (projectId/projectID, scheduledTaskId/scheduledTaskID).
+	for _, member := range []string{
+		`"projectId":"other","projectID":"proj"`,
+		`"scheduledTaskId":"scheduled-task:b474e089-2766-4544-8cde-aa107c24ead7","scheduledTaskID":""`,
+	} {
+		rawCand := `{"projectId":"proj","threads":[{"threadId":"one","latestRunId":"run","status":"completed",` + member + `}]}`
+		var out bytes.Buffer
+		if err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir(), "--project-id", "proj"}, strings.NewReader(rawCand), &out); err == nil {
+			t.Fatalf("select-candidates must reject duplicate/case-folded keys: %s", member)
+		}
+	}
+}

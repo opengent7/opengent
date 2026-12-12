@@ -21,6 +21,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 const (
@@ -55,8 +56,8 @@ var (
 		regexp.MustCompile(`(?i)(?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s?#"<>]*@`),
 	}
 	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+(?:"([^"]+)"|'([^']+)'|([^\s"',;}{]+))`)
-	// Matches exact platform credential names AND compound *_SECRET_ACCESS_KEY / *_API_KEY / *_AUTH_TOKEN / *_SIGNATURE(-256) / *_PASSWORD / *_TOKEN keys.
-	sensitiveKeyCore        = `(?:og_ticket|og_gw|og_pv|__host-[a-z0-9_.-]+|_authtoken|authorization|proxy[_-]?authorization|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|(?:[a-z0-9_.-]*[_.-])?(?:password|passwd|passphrase|secret|secret[_-]?key|secret[_-]?access[_-]?key|access[_-]?key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|security[_-]?token|session[_-]?token|proxy[_-]?token|refresh[_-]?token|id[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|token|signature(?:[_-][a-z0-9]+)?))`
+	// Matches exact platform credential names AND compound *_SECRET_ACCESS_KEY / *_API_KEY / *_AUTH_TOKEN / *_SIGNATURE(-256) / X-*-Key / *_PASSWORD / *_TOKEN keys.
+	sensitiveKeyCore        = `(?:og_ticket|og_gw|og_pv|__host-[a-z0-9_.-]+|_authtoken|authorization|proxy[_-]?authorization|x-[a-z0-9-]+-key|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|(?:[a-z0-9_.-]*[_.-])?(?:password|passwd|passphrase|secret|secret[_-]?key|secretkey|secretid|secret[_-]?access[_-]?key|access[_-]?key|management[_-]?key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|security[_-]?token|session[_-]?token|proxy[_-]?token|refresh[_-]?token|id[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|token|signature(?:[_-][a-z0-9]+)?))`
 	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?` + sensitiveKeyCore + `["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{&]+))`)
 	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:` + sensitiveKeyCore + `|key|sig|auth)=([^&\s"<>]+)`)
 	sensitiveKeyNamePattern = regexp.MustCompile(`(?i)^` + sensitiveKeyCore + `$`)
@@ -814,6 +815,87 @@ func checkURLQuerySecrets(s string, depth int, budget *int) error {
 	return nil
 }
 
+// canonicalFoldKey maps every rune to the minimum rune in its unicode.SimpleFold equivalence class,
+// matching Go encoding/json's exact strings.EqualFold struct field matching (including \u017f <-> s).
+func canonicalFoldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		minR := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < minR {
+				minR = f
+			}
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
+}
+
+// validateJSONNoDuplicateKeys checks raw JSON for EqualFold-colliding object keys (e.g. projectId/projectID
+// or timestamp/time\u017ftamp) without rejecting secret-bearing titles that select-candidates sanitizes.
+func validateJSONNoDuplicateKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := walkJSONNoDuplicateKeys(dec, 0); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("invalid trailing JSON tokens")
+	}
+	return nil
+}
+
+func walkJSONNoDuplicateKeys(dec *json.Decoder, depth int) error {
+	if depth > maxSecretScanDepth {
+		return errors.New("JSON nesting depth exceeds limit")
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch v := tok.(type) {
+	case json.Delim:
+		switch v {
+		case '{':
+			seenFold := map[string]bool{}
+			for dec.More() {
+				keyTok, kerr := dec.Token()
+				if kerr != nil {
+					return kerr
+				}
+				key, ok := keyTok.(string)
+				if !ok {
+					return errors.New("expected JSON object key string")
+				}
+				fk := canonicalFoldKey(key)
+				if seenFold[fk] {
+					return errors.New("duplicate or case-folded JSON object member")
+				}
+				seenFold[fk] = true
+				if verr := walkJSONNoDuplicateKeys(dec, depth+1); verr != nil {
+					return verr
+				}
+			}
+			if _, err := dec.Token(); err != nil {
+				return err
+			}
+		case '[':
+			for dec.More() {
+				if verr := walkJSONNoDuplicateKeys(dec, depth+1); verr != nil {
+					return verr
+				}
+			}
+			if _, err := dec.Token(); err != nil {
+				return err
+			}
+		default:
+			return errors.New("unexpected JSON delimiter")
+		}
+	}
+	return nil
+}
+
 // scanJSONTokensNoSecrets walks every token of a JSON document in wire order without overwriting
 // duplicate object keys, enforcing fail-closed recursion depth, work budget, sensitive-key containers,
 // and serialized {Name/Key, Value/Raw} credential pairs (e.g. http.Cookie, env vars).
@@ -865,7 +947,7 @@ func scanJSONValue(dec *json.Decoder, underSensitiveKey, rejectDuplicateKeys boo
 				if !ok {
 					return nil, errors.New("expected JSON object key string")
 				}
-				foldKey := strings.ToLower(key)
+				foldKey := canonicalFoldKey(key)
 				if rejectDuplicateKeys && seenFold[foldKey] {
 					return nil, errors.New("payload rejected: duplicate JSON object member")
 				}
@@ -979,6 +1061,35 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 				if adv := int(dec.InputOffset()); adv > 1 {
 					idx += adv - 1
 				}
+			}
+		}
+	}
+	// Also unquote Go/slog.TextHandler escaped double-quoted string values (e.g. `cookie="{\"Name\":\"og_pv\",...}"`).
+	if strings.Contains(s, `\"`) {
+		for i := 0; i < len(s); i++ {
+			if s[i] != '"' {
+				continue
+			}
+			j := i + 1
+			hasEsc := false
+			for j < len(s) {
+				if s[j] == '\\' && j+1 < len(s) {
+					hasEsc = true
+					j += 2
+					continue
+				}
+				if s[j] == '"' {
+					break
+				}
+				j++
+			}
+			if j < len(s) && s[j] == '"' && hasEsc {
+				if unq, uerr := strconv.Unquote(s[i : j+1]); uerr == nil && unq != "" {
+					if serr := checkNoSecretsDepthBudget(unq, depth+1, budget); serr != nil {
+						return serr
+					}
+				}
+				i = j
 			}
 		}
 	}
@@ -1733,7 +1844,8 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 					}
 				}
 			}
-			// P1-B: Reject ambiguous short commit SHA refs on replay across ALL orderings (long-before-short AND short-before-long)!
+			// P1-B: Reject ambiguous short commit SHA refs on replay across ALL orderings AND retain refined
+			// full commit SHAs observed in verification_completed / finding_reopened (P1-03)!
 			canonRef := canonicalRefURL(ev.Finding.RefURL)
 			if canonRef != "" {
 				for _, cat := range cats {
@@ -1742,7 +1854,7 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 					if hasAmbiguousCommitPrefix(known, canonRef) {
 						return fmt.Errorf("ambiguous short commit SHA refUrl for category %q matches multiple distinct commits", cat)
 					}
-					if (ev.Event == "pr_opened" || ev.Event == "pr_merged") && !slices.Contains(known, canonRef) {
+					if !slices.Contains(known, canonRef) {
 						rs.knownRefsByCause[ck] = append(known, canonRef)
 					}
 				}
@@ -3582,9 +3694,16 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						continue
 					}
 					if canonRefURL != "" {
-						_, rr, kind := findMatchingRefKey(canonRefURL)
+						matchedKey, rr, kind := findMatchingRefKey(canonRefURL)
 						if kind != refUniqueMatch || (ct.activeRefURL != "" && !sameCanonicalRef(rr.refURL, ct.activeRefURL)) {
 							continue
+						}
+						// P1-03: Refine short commit SHA to verified full commit SHA so conflicting sibling full SHAs cannot reopen!
+						if len(canonRefURL) > len(rr.refURL) {
+							rr.refURL = canonRefURL
+							if ct.activeRefKey == matchedKey {
+								ct.activeRefURL = canonRefURL
+							}
 						}
 					}
 					ct.status = "verified"
@@ -3593,10 +3712,17 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				case "finding_reopened":
 					var rr *refRecord
 					if canonRefURL != "" {
+						var matchedKey string
 						var kind refMatchKind
-						_, rr, kind = findMatchingRefKey(canonRefURL)
+						matchedKey, rr, kind = findMatchingRefKey(canonRefURL)
 						if kind != refUniqueMatch {
 							continue
+						}
+						if len(canonRefURL) > len(rr.refURL) {
+							rr.refURL = canonRefURL
+							if ct.activeRefKey == matchedKey {
+								ct.activeRefURL = canonRefURL
+							}
 						}
 					} else if ct.activeRefKey != "" {
 						var ok bool
