@@ -1936,3 +1936,297 @@ func TestRound5FinalRegressions(t *testing.T) {
 		t.Fatalf("combined replay must return current effective passed=true without appending: err=%v totalEvents=%d scores=%+v", err, stComb.TotalEvents, replayEv.Scores)
 	}
 }
+
+func TestRound6FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		ts1   = "2026-12-11T17:00:00Z"
+		ts2   = "2026-12-11T17:00:00.500Z"
+		ts3   = "2026-12-11T18:00:00Z"
+		ts4   = "2026-12-12T00:00:00Z"
+		prURL = "https://github.com/opengent7/opengent/pull/10"
+	)
+
+	// 1. P1-D: RFC 3986 URI userinfo guard (apostrophe `'`, 1-char scheme, >20-char scheme, quoted Bearer)
+	// blocks score-record (zero echo) AND V1 dry/real migration (zero backup written), without false positives.
+	for _, tc := range []struct {
+		name, scheme, join string
+	}{
+		{"postgres-apostrophe", "postgresql", "'"},
+		{"https-apostrophe", "https", "'"},
+		{"one-char-scheme", "x", "-"},
+		{"long-scheme", "examplecustomconnection", "-"},
+	} {
+		t.Run("uri-guard-"+tc.name, func(t *testing.T) {
+			marker := "synthetic" + tc.join + "fixture"
+			uri := tc.scheme + "://review:" + marker + "@example.invalid/db"
+			dir := t.TempDir()
+			in := JudgeInput{
+				ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: uri}},
+			}
+			enc, _ := json.Marshal(in)
+			var out bytes.Buffer
+			serr := run([]string{"score-record", "--repo", repoRootForTest(t), "--ledger-dir", dir, "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(enc), &out)
+			if serr == nil || strings.Contains(serr.Error(), marker) || bytes.Contains(out.Bytes(), []byte(marker)) {
+				t.Fatalf("score-record must reject without echoing %q: err=%v out=%s", marker, serr, out.String())
+			}
+			mDir := t.TempDir()
+			reasonJSON, _ := json.Marshal(uri)
+			v1 := `{"timestamp":"2026-12-11T18:00:00Z","threadId":"first","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause","reason":` + string(reasonJSON) + `},"testQuality":{"label":"well_tested","score":1},"resolved":true}` + "\n"
+			_ = os.WriteFile(filepath.Join(mDir, v1ScoresName), []byte(v1), 0o600)
+			if _, derr := MigrateV1Ledger(loaded, mDir, "proj", true); derr == nil {
+				t.Fatalf("dry-run V1 migration must reject URI credential %s", tc.name)
+			}
+			if _, rerr := MigrateV1Ledger(loaded, mDir, "proj", false); rerr == nil {
+				t.Fatalf("real V1 migration must reject URI credential %s", tc.name)
+			}
+			backups, _ := filepath.Glob(filepath.Join(mDir, "opengent-scores.v1.backup-*.jsonl"))
+			if len(backups) != 0 {
+				t.Fatalf("rejected V1 migration must not write backup files, got %v", backups)
+			}
+		})
+	}
+	if err := checkNoSecrets(`Bearer 'quoted-token-123'`); err == nil {
+		t.Fatalf("quoted Bearer token must be rejected")
+	}
+	for _, benign := range []string{
+		`{"url":"https://example.com","email":"dev@example.com"}`,
+		`https://medium.com/@author/post`,
+		`https://github.com/opengent7/opengent/pull/534`,
+		`hypers-yum@10.1.5.190`,
+	} {
+		if err := checkNoSecrets(benign); err != nil {
+			t.Fatalf("benign string %q must not trigger false positive: %v", benign, err)
+		}
+	}
+
+	// 2. P1-B: Canonical ref identity blocks fragment, query, percent-encoded path, host case, default :443, and owner case duplicate merges.
+	for _, variant := range []struct{ name, url string }{
+		{"trailing-slash", prURL + "/"},
+		{"upper-host", "https://GitHub.com/opengent7/opengent/pull/10"},
+		{"default-443", "https://github.com:443/opengent7/opengent/pull/10"},
+		{"fqdn-dot", "https://github.com.:443/opengent7/opengent/pull/10"},
+		{"upper-owner", "https://github.com/OpenGent7/OpenGent/pull/10"},
+		{"fragment", prURL + "#issuecomment-123"},
+		{"query", prURL + "?diff=split"},
+		{"percent-encoded-num", strings.TrimSuffix(prURL, "10") + "%31%30"},
+	} {
+		t.Run("ref-identity-"+variant.name, func(t *testing.T) {
+			dir := t.TempDir()
+			_, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "prior", RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+				ProjectID: "proj", Event: "pr_merged", RecordedAt: ts3,
+				Finding: LedgerFinding{Category: "cause", RefURL: prURL},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, th := range []string{"r1", "r2", "r3"} {
+				if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+					ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: ts4,
+					Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+				}, "rev", "drv", "mdl"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+				ProjectID: "proj", Event: "pr_merged", RecordedAt: ts4,
+				Finding: LedgerFinding{Category: "cause", RefURL: variant.url},
+			}); err == nil {
+				t.Fatalf("duplicate pr_merged via variant %s (%s) must be rejected", variant.name, variant.url)
+			}
+			evs, corrupt, _ := readLedgerEvents(dir, loaded)
+			three := 3
+			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &three)
+			if st.Findings["cause"].UnresolvedCount != 3 || !st.Gate.ProposalAllowed {
+				t.Fatalf("variant %s must not swallow recurrences: finding=%+v gate=%+v", variant.name, st.Findings["cause"], st.Gate)
+			}
+		})
+	}
+
+	// 3. Live pr_merged with refType=legacy (empty or bogus URL) and dot-segment URLs must be rejected.
+	dirLiveLegacy := t.TempDir()
+	for _, th := range []string{"a", "b", "c"} {
+		_, _, err := RecordJudgeScores(loaded, dirLiveLegacy, JudgeInput{
+			ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: ts1,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []LedgerFinding{
+		{Category: "cause", RefType: "legacy", RefURL: ""},
+		{Category: "cause", RefType: "legacy", RefURL: "not-a-url"},
+		{Category: "cause", RefType: "pr", RefURL: "https://github.com/org/../pull/10"},
+		{Category: "cause", RefType: "pr", RefURL: "https://github.com/org/repo/pull/010"},
+	} {
+		if _, _, err := RecordFindingTransition(loaded, dirLiveLegacy, FindingInput{
+			ProjectID: "proj", Event: "pr_merged", RecordedAt: ts3, Finding: bad,
+		}); err == nil {
+			t.Fatalf("live pr_merged with invalid ref %+v must be rejected", bad)
+		}
+	}
+
+	// 4. P1-C: Duplicate categories in finding_reopened without refUrl must NOT close multiple open PRs!
+	dirMulti := t.TempDir()
+	v1Multi := strings.Join([]string{
+		`{"timestamp":"2026-12-11T18:00:00Z","threadId":"old-0","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/pull/100"}`,
+		`{"timestamp":"2026-12-11T18:00:00Z","threadId":"old-1","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/pull/101"}`,
+	}, "\n") + "\n"
+	_ = os.WriteFile(filepath.Join(dirMulti, v1ScoresName), []byte(v1Multi), 0o600)
+	if _, err := MigrateV1Ledger(loaded, dirMulti, "proj", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range []string{"n1", "n2", "n3"} {
+		if _, _, err := RecordJudgeScores(loaded, dirMulti, JudgeInput{
+			ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: ts4,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := RecordFindingTransition(loaded, dirMulti, FindingInput{
+		ProjectID: "proj", Event: "finding_reopened", RecordedAt: ts4,
+		Finding: LedgerFinding{Categories: []string{"cause", "cause"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	evsMulti, corruptMulti, _ := readLedgerEvents(dirMulti, loaded)
+	three := 3
+	stMulti := ComputeLedgerState(loaded, evsMulti, corruptMulti, "proj", &three)
+	if len(stMulti.Findings["cause"].OpenRefs) != 1 || stMulti.Findings["cause"].Status != "pr_open" || stMulti.Gate.ProposalAllowed {
+		t.Fatalf("duplicate categories must close at most one open ref: finding=%+v gate=%+v", stMulti.Findings["cause"], stMulti.Gate)
+	}
+
+	// 5. P1-E: Disk semantic replay catches removed finding.categories, live applicable=false,
+	// frozen passingScore/passed tampering, frozen label-polarity tampering, and omitted source + runId=legacy!
+	for _, kind := range []string{"missing-cat", "dup-cat", "live-applicable", "frozen-threshold", "frozen-polarity", "no-source-legacy"} {
+		t.Run("semantic-replay-"+kind, func(t *testing.T) {
+			dDir := t.TempDir()
+			for _, th := range []string{"t1", "t2"} {
+				_, _, err := RecordJudgeScores(loaded, dDir, JudgeInput{
+					ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: ts1,
+					Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+				}, "rev", "drv", "mdl")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch kind {
+			case "missing-cat", "dup-cat":
+				_, _, _ = RecordJudgeScores(loaded, dDir, JudgeInput{
+					ProjectID: "proj", RootThreadID: "t3", RunID: "r1", Status: "completed", RecordedAt: ts1,
+					Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+				}, "rev", "drv", "mdl")
+				_, _, err := RecordFindingTransition(loaded, dDir, FindingInput{
+					ProjectID: "proj", Event: "pr_opened", RecordedAt: ts3,
+					Finding: LedgerFinding{Categories: []string{"cause"}, RefURL: prURL},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "live-applicable", "no-source-legacy":
+				_, _, _ = RecordJudgeScores(loaded, dDir, JudgeInput{
+					ProjectID: "proj", RootThreadID: "t3", RunID: "r1", Status: "completed", RecordedAt: ts1,
+					Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+				}, "rev", "drv", "mdl")
+			case "frozen-threshold", "frozen-polarity":
+				line := `{"timestamp":"2026-12-11T18:00:00Z","threadId":"v1pass","efficiency":{"label":"mostly_efficient","score":0.8,"category":"pass"},"testQuality":{"label":"well_tested","score":1},"resolved":false}` + "\n"
+				_ = os.WriteFile(filepath.Join(dDir, v1ScoresName), []byte(line), 0o600)
+				if _, err := MigrateV1Ledger(loaded, dDir, "proj", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw, _ := os.ReadFile(filepath.Join(dDir, eventsV2Name))
+			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+			var last LedgerEvent
+			_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
+			switch kind {
+			case "missing-cat":
+				last.Finding.Categories = nil
+				last.Finding.Category = ""
+			case "dup-cat":
+				last.Finding.Categories = []string{"cause", "cause"}
+			case "live-applicable":
+				sc := last.Scores["efficiency"]
+				sc.Applicable = false
+				last.Scores["efficiency"] = sc
+			case "frozen-threshold":
+				sc := last.Scores["efficiency"]
+				sc.PassingScore = 0.9
+				sc.Passed = false
+				sc.Category = "cause"
+				last.Scores["efficiency"] = sc
+			case "frozen-polarity":
+				sc := last.Scores["efficiency"]
+				sc.Score = 0.4
+				sc.Passed = false
+				sc.Category = "cause"
+				last.Scores["efficiency"] = sc
+			case "no-source-legacy":
+				last.Source = ""
+				last.Task.RunID = "legacy"
+			}
+			enc, _ := marshalJSONNoEscape(last)
+			lines[len(lines)-1] = string(enc)
+			_ = os.WriteFile(filepath.Join(dDir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			evs, corrupt, rerr := readLedgerEvents(dDir, loaded)
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			one := 1
+			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &one)
+			if corrupt == 0 || st.Gate.ProposalAllowed {
+				t.Fatalf("semantic damage %s must mark corrupt and close gate: corrupt=%d gate=%+v", kind, corrupt, st.Gate)
+			}
+		})
+	}
+
+	// 6. P2-1: Multi-dimension idempotent replay anchors on latest appended contributing event across
+	// later-second, fractional-second (.500Z), and same-second supersede timestamps!
+	for _, sc := range []struct{ name, stamp string }{
+		{"later-second", ts3},
+		{"fractional-second", ts2},
+		{"same-second", ts1},
+	} {
+		t.Run("replay-anchor-"+sc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			full := JudgeInput{
+				ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{
+					"efficiency":   {Label: "mostly_inefficient", Category: "cause"},
+					"test-quality": {Label: "well_tested", Category: "pass"},
+				},
+			}
+			if _, _, err := RecordJudgeScores(loaded, dir, full, "rev1", "drv1", "mdl1"); err != nil {
+				t.Fatal(err)
+			}
+			latest, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: sc.stamp, Supersede: true,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+			}, "rev2", "drv2", "mdl2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			full.Judgments["efficiency"] = JudgeScoreItem{Label: "highly_efficient", Category: "pass"}
+			replay, st, err := RecordJudgeScores(loaded, dir, full, "rev3", "drv3", "mdl3")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.TotalEvents != 2 || replay.EventID != latest.EventID || replay.Factory.JudgeDriver != "drv2" || !replay.Scores["efficiency"].Passed || !replay.Scores["test-quality"].Passed {
+				t.Fatalf("replay anchor mismatch (%s): got eventId=%s driver=%s want=%s/drv2 events=%d scores=%+v",
+					sc.name, replay.EventID, replay.Factory.JudgeDriver, latest.EventID, st.TotalEvents, replay.Scores)
+			}
+		})
+	}
+}

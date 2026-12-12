@@ -199,6 +199,18 @@
     "finding": {
       "type": "object",
       "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "category"
+          ]
+        },
+        {
+          "required": [
+            "categories"
+          ]
+        }
+      ],
       "properties": {
         "category": {
           "type": "string",
@@ -206,6 +218,8 @@
         },
         "categories": {
           "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
           "items": {
             "type": "string",
             "minLength": 1

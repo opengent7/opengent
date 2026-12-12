@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -45,16 +46,17 @@ var (
 		regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})\b`),
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
 		regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
-		// Reject ANY URI scheme carrying userinfo (http/https, postgresql/postgres, redis/rediss, mysql, mongodb, amqp, etc.).
-		regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]{1,20}://[^/\s@"'<>]+@`),
+		// Reject ANY RFC 3986 URI scheme ([a-z][a-z0-9+.-]*://, any length >= 1) carrying userinfo before host
+		// (covers http/https, postgresql/postgres, redis, 1-char and >20-char schemes, and RFC 3986 userinfo chars like `'`).
+		regexp.MustCompile(`(?i)(?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s?#"<>]*@`),
 	}
-	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+([^\s"',;}{]+)`)
+	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+(?:"([^"]+)"|'([^']+)'|([^\s"',;}{]+))`)
 	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token)["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{]+))`)
-	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:access_token|api_key|apikey|token|secret|password|passwd|sig|signature|auth)=([^&\s"'<>]+)`)
+	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:access_token|api_key|apikey|token|secret|password|passwd|sig|signature|auth)=([^&\s"<>]+)`)
 	sensitiveKeyNamePattern = regexp.MustCompile(`(?i)^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token)$`)
 	safeRedactionValue      = regexp.MustCompile(`(?i)^(?:\*{3,}|x{4,}|redacted|\[redacted\]|<redacted>|\\u003credacted\\u003e|<secret>|\\u003csecret\\u003e|<token>|\\u003ctoken\\u003e|\$\{[A-Z0-9_]+\})$`)
 	threadProjectPrefixRe   = regexp.MustCompile(`^thread:project:[^:]+:(.+)$`)
-	pullPathRe              = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/pull/[0-9]+/?$`)
+	pullPathRe              = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/pull/[1-9][0-9]*/?$`)
 	commitPathRe            = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/commit/[0-9a-fA-F]{7,40}/?$`)
 )
 
@@ -300,8 +302,9 @@ func canonicalThreadID(threadID string) string {
 	return trimmed
 }
 
-// canonicalRefURL normalizes remediation URLs (scheme/host lowercase, trim trailing slash)
-// so trailing-slash variants share one identity across write and replay (P1-B).
+// canonicalRefURL normalizes remediation URLs (scheme/host lowercase, default :443 stripped,
+// percent-encoded path decoded, query/fragment/trailing-slash stripped, forge path canonicalized)
+// so URL variants share ONE canonical identity across write and replay (P1-B).
 func canonicalRefURL(raw string) string {
 	u := strings.TrimSpace(raw)
 	if u == "" {
@@ -312,9 +315,65 @@ func canonicalRefURL(raw string) string {
 		return strings.TrimRight(u, "/")
 	}
 	parsed.Scheme = strings.ToLower(parsed.Scheme)
-	parsed.Host = strings.ToLower(parsed.Host)
-	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	hostname := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+	port := parsed.Port()
+	if port != "" && (parsed.Scheme != "https" || port != "443") {
+		parsed.Host = net.JoinHostPort(hostname, port)
+	} else {
+		parsed.Host = hostname
+	}
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	parsed.Fragment = ""
+	parsed.RawFragment = ""
+	cleanPath := strings.TrimRight(parsed.Path, "/")
+	if pullPathRe.MatchString(cleanPath) || commitPathRe.MatchString(cleanPath) {
+		parts := strings.Split(cleanPath, "/")
+		if len(parts) == 5 {
+			parts[1] = strings.ToLower(parts[1])
+			parts[2] = strings.ToLower(parts[2])
+			parts[3] = strings.ToLower(parts[3])
+			parts[4] = strings.ToLower(parts[4])
+			cleanPath = strings.Join(parts, "/")
+		}
+	}
+	parsed.Path = cleanPath
 	return parsed.String()
+}
+
+func normalizeFindingCategories(f *LedgerFinding) ([]string, error) {
+	if f == nil {
+		return nil, errors.New("finding payload is required")
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(raw string) error {
+		c := strings.TrimSpace(raw)
+		if c == "" {
+			return errors.New("finding category must not be empty")
+		}
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+		return nil
+	}
+	if f.Category != "" {
+		if err := add(f.Category); err != nil {
+			return nil, err
+		}
+	}
+	for _, raw := range f.Categories {
+		if err := add(raw); err != nil {
+			return nil, err
+		}
+	}
+	slices.Sort(out)
+	if len(out) == 0 {
+		return nil, errors.New("finding must specify category or categories")
+	}
+	return out, nil
 }
 
 func taskKeyFor(projectID, rootThreadID, runID string) string {
@@ -425,9 +484,32 @@ func checkNoSecrets(s string) error {
 	return checkNoSecretsDepth(s, 0)
 }
 
+func hasURIWithUserinfo(s string) bool {
+	if !strings.Contains(s, "://") || !strings.Contains(s, "@") {
+		return false
+	}
+	trimmed := strings.TrimSpace(s)
+	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" && u.User != nil {
+		return true
+	}
+	for _, tok := range strings.Fields(s) {
+		if !strings.Contains(tok, "://") || !strings.Contains(tok, "@") {
+			continue
+		}
+		cand := strings.Trim(tok, `"'()[]{}<>,;`)
+		if u, err := url.Parse(cand); err == nil && u.Scheme != "" && u.User != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func checkNoSecretsDepth(s string, depth int) error {
 	if s == "" || depth > 4 {
 		return nil
+	}
+	if hasURIWithUserinfo(s) {
+		return errors.New("payload rejected: matched plaintext secret or credential pattern")
 	}
 	for _, re := range hardSecretPatterns {
 		if re.MatchString(s) {
@@ -435,11 +517,15 @@ func checkNoSecretsDepth(s string, depth int) error {
 		}
 	}
 	for _, m := range authSchemeSecretPattern.FindAllStringSubmatch(s, -1) {
-		if len(m) >= 2 {
-			val := strings.TrimSpace(m[1])
-			if val != "" && !safeRedactionValue.MatchString(val) {
-				return errors.New("payload rejected: matched plaintext authorization scheme token")
+		val := ""
+		for _, g := range m[1:] {
+			if g != "" {
+				val = strings.TrimSpace(g)
+				break
 			}
+		}
+		if val != "" && !safeRedactionValue.MatchString(val) {
+			return errors.New("payload rejected: matched plaintext authorization scheme token")
 		}
 	}
 	for _, m := range queryParamSecretRegexp.FindAllStringSubmatch(s, -1) {
@@ -703,17 +789,24 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			return LedgerEvent{}, errors.New("invalid task.finishedAt timestamp")
 		}
 	}
+	if ev.SupersedesEventID != "" && ev.SupersedesEventID == ev.EventID {
+		return LedgerEvent{}, errors.New("supersedesEventId must not equal eventId")
+	}
 	switch ev.Event {
 	case "task_scored":
+		if ev.Finding != nil {
+			return LedgerEvent{}, errors.New("task_scored must not include finding payload")
+		}
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
 			return LedgerEvent{}, errors.New("task_scored requires task.rootThreadId and task.runId")
 		}
-		// P1-E: task_scored MUST have evidenceComplete == true and live source MUST NOT use reserved runId "legacy".
+		// P1-E: task_scored MUST have evidenceComplete == true and non-migration events MUST NOT use reserved runId "legacy".
 		if ev.EvidenceComplete == nil || !*ev.EvidenceComplete {
 			return LedgerEvent{}, errors.New("task_scored requires evidenceComplete=true")
 		}
-		if ev.Source == "live" && strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
-			return LedgerEvent{}, errors.New(`live task_scored must not use reserved runId "legacy"`)
+		isV1 := ev.Source == "v1_migration"
+		if !isV1 && strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
+			return LedgerEvent{}, errors.New(`non-migration task_scored must not use reserved runId "legacy"`)
 		}
 		if len(ev.Scores) == 0 {
 			return LedgerEvent{}, errors.New("task_scored requires non-empty scores")
@@ -723,9 +816,53 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			if sc.Passed != expectedPassed {
 				return LedgerEvent{}, fmt.Errorf("scorer %q passed=%v inconsistent with score=%.4f passingScore=%.4f", slug, sc.Passed, sc.Score, sc.PassingScore)
 			}
-			// Verify label/score consistency when rubric digest matches the current active scorer definition.
-			if loaded != nil {
+			if strings.TrimSpace(sc.Category) == "" {
+				return LedgerEvent{}, fmt.Errorf("scorer %q requires non-empty category", slug)
+			}
+			if !sc.Passed && sc.Applicable && strings.TrimSpace(sc.Category) == "pass" {
+				return LedgerEvent{}, fmt.Errorf("scorer %q failing applicable score must not use category \"pass\"", slug)
+			}
+			if isV1 || strings.HasPrefix(sc.RubricDigest, "v1-legacy-frozen:") {
+				if !isV1 {
+					return LedgerEvent{}, fmt.Errorf("scorer %q uses frozen V1 rubricDigest on non-migration event", slug)
+				}
+				spec, ok := frozenV1Scorers[slug]
+				if !ok {
+					return LedgerEvent{}, fmt.Errorf("scorer %q is not a known frozen V1 scorer", slug)
+				}
+				if sc.RubricDigest != "v1-legacy-frozen:"+slug {
+					return LedgerEvent{}, fmt.Errorf("scorer %q has mismatched frozen V1 rubricDigest", slug)
+				}
+				if sc.Version != spec.version {
+					return LedgerEvent{}, fmt.Errorf("scorer %q version=%d inconsistent with frozen V1 version=%d", slug, sc.Version, spec.version)
+				}
+				expectedLabelScore, validLabel := spec.labels[sc.Label]
+				if !validLabel {
+					return LedgerEvent{}, fmt.Errorf("scorer %q has invalid frozen V1 label", slug)
+				}
+				if math.Abs(sc.PassingScore-spec.passingScore) > 1e-6 {
+					return LedgerEvent{}, fmt.Errorf("scorer %q passingScore=%.4f inconsistent with frozen V1 passingScore=%.4f", slug, sc.PassingScore, spec.passingScore)
+				}
+				if sc.Passed != (expectedLabelScore >= spec.passingScore) {
+					return LedgerEvent{}, fmt.Errorf("scorer %q passed=%v contradicts frozen V1 label %q", slug, sc.Passed, sc.Label)
+				}
+				expectedApplicable := !slices.Contains(spec.excludeFromApplicable, sc.Label)
+				if sc.Applicable != expectedApplicable {
+					return LedgerEvent{}, fmt.Errorf("scorer %q applicable=%v inconsistent with frozen V1 rubric", slug, sc.Applicable)
+				}
+			} else if loaded != nil {
+				// Verify version, label, score, passingScore, and applicable consistency when rubric digest matches active scorer definition.
 				if activeSc, ok := loaded.Scorers[slug]; ok && sc.RubricDigest == activeSc.RubricDigest {
+					expectedVersion := 1
+					expectedApplicable := true
+					if activeSc.XOpengent != nil {
+						if activeSc.XOpengent.Version > 0 {
+							expectedVersion = activeSc.XOpengent.Version
+						}
+						if slices.Contains(activeSc.XOpengent.ExcludeFromApplicable, sc.Label) {
+							expectedApplicable = false
+						}
+					}
 					var matched *ScorerLabel
 					for i := range activeSc.Labels {
 						if activeSc.Labels[i].Value == sc.Label {
@@ -733,36 +870,60 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 							break
 						}
 					}
-					if matched == nil || math.Abs(sc.Score-matched.Score) > 1e-6 || math.Abs(sc.PassingScore-activeSc.PassingScore) > 1e-6 {
-						return LedgerEvent{}, fmt.Errorf("scorer %q label/score inconsistent with active rubric %s", slug, activeSc.RubricDigest)
-					}
-				}
-			}
-			if strings.HasPrefix(sc.RubricDigest, "v1-legacy-frozen:") {
-				if spec, ok := frozenV1Scorers[slug]; ok {
-					if _, validLabel := spec.labels[sc.Label]; !validLabel {
-						return LedgerEvent{}, fmt.Errorf("scorer %q has invalid frozen V1 label", slug)
+					if matched == nil ||
+						sc.Version != expectedVersion ||
+						math.Abs(sc.Score-matched.Score) > 1e-6 ||
+						math.Abs(sc.PassingScore-activeSc.PassingScore) > 1e-6 ||
+						sc.Applicable != expectedApplicable {
+						return LedgerEvent{}, fmt.Errorf("scorer %q fields inconsistent with active rubric %s", slug, activeSc.RubricDigest)
 					}
 				}
 			}
 		}
 	case "evidence_pending":
+		if ev.Finding != nil || len(ev.Scores) > 0 {
+			return LedgerEvent{}, errors.New("evidence_pending must not include finding or scores")
+		}
+		if ev.EvidenceComplete != nil && *ev.EvidenceComplete {
+			return LedgerEvent{}, errors.New("evidence_pending must not set evidenceComplete=true")
+		}
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
 			return LedgerEvent{}, errors.New("evidence_pending requires task.rootThreadId and task.runId")
 		}
-		if ev.Source == "live" && strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
-			return LedgerEvent{}, errors.New(`live evidence_pending must not use reserved runId "legacy"`)
+		if ev.Source != "v1_migration" && strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
+			return LedgerEvent{}, errors.New(`non-migration evidence_pending must not use reserved runId "legacy"`)
 		}
 	case "finding_observed", "proposal_created", "pr_opened", "pr_merged", "pr_closed", "verification_completed", "finding_reopened":
+		if ev.Task != nil || len(ev.Scores) > 0 {
+			return LedgerEvent{}, fmt.Errorf("%s must not include task or scores", ev.Event)
+		}
 		if ev.Finding == nil {
 			return LedgerEvent{}, fmt.Errorf("%s requires finding payload", ev.Event)
 		}
-		// P1-E: Replay validates remediation refType/refUrl identically to write side!
+		if _, err := normalizeFindingCategories(ev.Finding); err != nil {
+			return LedgerEvent{}, fmt.Errorf("%s: %w", ev.Event, err)
+		}
+		if len(ev.Finding.Categories) > 0 {
+			seen := make(map[string]bool, len(ev.Finding.Categories))
+			for _, rawCat := range ev.Finding.Categories {
+				c := strings.TrimSpace(rawCat)
+				if c == "" || seen[c] {
+					return LedgerEvent{}, fmt.Errorf("%s finding.categories contains empty or duplicate entry", ev.Event)
+				}
+				seen[c] = true
+			}
+		}
+		for _, tk := range ev.Finding.TaskKeys {
+			if !strings.HasPrefix(tk, ev.ProjectID+"|") {
+				return LedgerEvent{}, fmt.Errorf("%s finding.taskKeys entry does not match projectId", ev.Event)
+			}
+		}
+		// P1-E: Replay validates remediation refType/refUrl identically to write side (including source-gated legacy)!
 		refType := ev.Finding.RefType
 		if refType == "" && ev.Finding.RefURL != "" {
 			refType = classifyRefURL(ev.Finding.RefURL)
 		}
-		if err := validateRefURLForFinding(ev.Event, refType, ev.Finding.RefURL); err != nil {
+		if err := validateRefURLForFinding(ev.Source, ev.Event, refType, ev.Finding.RefURL); err != nil {
 			return LedgerEvent{}, err
 		}
 	default:
@@ -1254,7 +1415,7 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 					evType = "pr_opened"
 				}
 				// P1-D & P1-B: Validate and canonicalize V1 remediation reference URLs!
-				if rerr := validateRefURLForFinding(evType, rt, u); rerr != nil {
+				if rerr := validateRefURLForFinding("v1_migration", evType, rt, u); rerr != nil {
 					parseErrs = append(parseErrs, fmt.Sprintf("line %d prUrl: %v", lineNum, rerr))
 					continue
 				}
@@ -1665,6 +1826,7 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 
 		latestByScorer := map[string]LedgerScore{}
 		latestEventByScorer := map[string]LedgerEvent{}
+		latestEventIdxByScorer := map[string]int{}
 		var latestTaskEvent *LedgerEvent
 		priorEventCount := 0
 		existingIDs := map[string]bool{}
@@ -1678,6 +1840,7 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 				for slug, sc := range ex.Scores {
 					latestByScorer[slug] = sc
 					latestEventByScorer[slug] = evCopy
+					latestEventIdxByScorer[slug] = i
 				}
 			}
 		}
@@ -1719,17 +1882,20 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		}
 
 		// P1-A & P2-Replay: Idempotent replay writes 0 new events, returns the exact stored event when one event
-		// holds all replayed scorers, or synthesizes the current effective scores anchored on the latest contributing
-		// event when scorers came from separate revisions (never returning stale passed=false!).
+		// holds all replayed scorers, or synthesizes the current effective scores anchored on the most recently
+		// appended contributing event (by append index, immune to same-second/fractional-second timestamp formats).
 		if allIdentical && !in.Supersede {
 			distinctEvents := map[string]LedgerEvent{}
 			var latestContrib LedgerEvent
+			latestIdx := -1
 			hasLatest := false
 			for _, slug := range sortedKeys(scores) {
 				pe := latestEventByScorer[slug]
+				peIdx := latestEventIdxByScorer[slug]
 				distinctEvents[pe.EventID] = pe
-				if !hasLatest || pe.RecordedAt >= latestContrib.RecordedAt {
+				if !hasLatest || peIdx > latestIdx {
 					latestContrib = pe
+					latestIdx = peIdx
 					hasLatest = true
 				}
 			}
@@ -1825,18 +1991,28 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 	return &storedEvent, &state, nil
 }
 
-func validateRefURLForFinding(event, refType, refURL string) error {
+func validateRefURLForFinding(source, event, refType, refURL string) error {
 	if err := checkNoSecrets(refURL); err != nil {
 		return fmt.Errorf("finding refUrl: %w", err)
 	}
 	u := strings.TrimSpace(refURL)
+	if refType == "legacy" && source != "v1_migration" {
+		return errors.New(`refType "legacy" is reserved for v1_migration events`)
+	}
 	validateHTTPS := func(pattern *regexp.Regexp, kind string) error {
 		parsed, err := url.Parse(u)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" || parsed.Hostname() == "" || parsed.Opaque != "" || parsed.User != nil {
 			return fmt.Errorf("%s requires valid credential-free https %s URL", event, kind)
 		}
-		if !pattern.MatchString(parsed.Path) {
-			return fmt.Errorf("%s requires valid %s URL path", event, kind)
+		if pattern != nil {
+			if !pattern.MatchString(parsed.Path) {
+				return fmt.Errorf("%s requires valid %s URL path", event, kind)
+			}
+			for _, seg := range strings.Split(strings.Trim(parsed.Path, "/"), "/") {
+				if seg == "" || seg == "." || seg == ".." {
+					return fmt.Errorf("%s requires canonical %s URL path", event, kind)
+				}
+			}
 		}
 		return nil
 	}
@@ -1854,9 +2030,12 @@ func validateRefURLForFinding(event, refType, refURL string) error {
 		case "commit":
 			return validateHTTPS(commitPathRe, "commit")
 		case "legacy":
+			if u != "" {
+				return errors.New(`v1_migration legacy pr_merged must not carry a refUrl`)
+			}
 			return nil
 		default:
-			return errors.New("pr_merged requires refType in pr|commit|legacy")
+			return errors.New("pr_merged requires refType in pr|commit")
 		}
 	case "finding_reopened", "verification_completed":
 		if u != "" {
@@ -1864,6 +2043,17 @@ func validateRefURLForFinding(event, refType, refURL string) error {
 				return validateHTTPS(commitPathRe, "commit")
 			}
 			return validateHTTPS(pullPathRe, "PR")
+		}
+	case "finding_observed", "proposal_created":
+		if u != "" {
+			switch refType {
+			case "pr":
+				return validateHTTPS(pullPathRe, "PR")
+			case "commit":
+				return validateHTTPS(commitPathRe, "commit")
+			default:
+				return validateHTTPS(nil, "remediation")
+			}
 		}
 	}
 	return nil
@@ -1892,20 +2082,17 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 	if _, err := parseTimestamp(ts); err != nil {
 		return nil, nil, errors.New("invalid recordedAt timestamp (expected RFC3339)")
 	}
-	cats := append([]string{}, in.Finding.Categories...)
-	if in.Finding.Category != "" && !slices.Contains(cats, in.Finding.Category) {
-		cats = append(cats, in.Finding.Category)
-	}
-	slices.Sort(cats)
-	if len(cats) == 0 {
-		return nil, nil, errors.New("finding must specify category or categories")
+	cats, cerr := normalizeFindingCategories(&in.Finding)
+	if cerr != nil {
+		return nil, nil, cerr
 	}
 	findingCopy := in.Finding
+	findingCopy.Category = strings.TrimSpace(in.Finding.Category)
 	findingCopy.Categories = cats
 	if findingCopy.RefType == "" && findingCopy.RefURL != "" {
 		findingCopy.RefType = classifyRefURL(findingCopy.RefURL)
 	}
-	if err := validateRefURLForFinding(in.Event, findingCopy.RefType, findingCopy.RefURL); err != nil {
+	if err := validateRefURLForFinding("live", in.Event, findingCopy.RefType, findingCopy.RefURL); err != nil {
 		return nil, nil, err
 	}
 	findingCopy.RefURL = canonicalRefURL(findingCopy.RefURL)
@@ -1968,7 +2155,7 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 				if slices.Contains(fs.EverMergedRefs, findingCopy.RefURL) {
 					return errors.New("cannot open PR ref that was already merged for this category")
 				}
-				if len(fs.OpenRefs) > 0 && !slices.Contains(fs.OpenRefs, findingCopy.RefURL) {
+				if len(fs.OpenRefs) > 0 {
 					return errors.New("category already has an active open PR; close or merge it before opening another")
 				}
 			case "pr_merged":
@@ -2265,9 +2452,9 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			if ev.Finding == nil {
 				continue
 			}
-			cats := append([]string{}, ev.Finding.Categories...)
-			if ev.Finding.Category != "" && !slices.Contains(cats, ev.Finding.Category) {
-				cats = append(cats, ev.Finding.Category)
+			cats, cerr := normalizeFindingCategories(ev.Finding)
+			if cerr != nil {
+				continue
 			}
 			canonRefURL := canonicalRefURL(ev.Finding.RefURL)
 			if canonRefURL != "" && (ev.Event == "pr_opened" || ev.Event == "pr_merged") {
@@ -2313,7 +2500,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					if canonRefURL == "" {
 						continue
 					}
-					if existingRef, ok := ct.refs[canonRefURL]; ok && existingRef.everMerged {
+					if existingRef, ok := ct.refs[canonRefURL]; ok && (existingRef.everMerged || existingRef.status == "pr_open") {
 						continue
 					}
 					rr := ensureRef(ct, canonRefURL, ev.Finding.RefType, canonRefURL)
@@ -3022,6 +3209,15 @@ func buildValidatedScore(sc *ScorerDef, item JudgeScoreItem) (LedgerScore, error
 }
 
 func classifyRefURL(u string) string {
+	if parsed, err := url.Parse(strings.TrimSpace(u)); err == nil && parsed.Path != "" {
+		if pullPathRe.MatchString(parsed.Path) || strings.Contains(parsed.Path, "/pull/") {
+			return "pr"
+		}
+		if commitPathRe.MatchString(parsed.Path) || strings.Contains(parsed.Path, "/commit/") {
+			return "commit"
+		}
+		return "issue"
+	}
 	if strings.Contains(u, "/pull/") {
 		return "pr"
 	}
