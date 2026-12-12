@@ -136,7 +136,9 @@ func (h *HostEgress) Start(instanceID, ns string, key netip.Addr) error {
 	go h.serveStreams(ctx, tConnect, func(conn net.Conn) {
 		if c, pol, ok := lookup(); ok {
 			h.Proxy.ConnectAs(ctx, conn, c, pol)
+			return
 		}
+		h.Proxy.RejectUnknownConnect(conn)
 	})
 	return nil
 }

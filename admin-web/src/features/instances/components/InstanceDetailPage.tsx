@@ -477,6 +477,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         isOwner={me.user.id === inst.owner_id}
       />
       <InstanceSecretBindingsCard
+        key={`secrets:${inst.id}`}
         tenant={tenant}
         instance={inst}
         isOwner={me.user.id === inst.owner_id}

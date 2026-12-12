@@ -111,13 +111,6 @@ it("lists bindable secrets excluding api_key, shows metadata and unusable badge,
         usable: true,
       },
       {
-        secret_id: "sec_stale",
-        name: "revoked-tenant-secret",
-        scope: "tenant" as const,
-        type: "env" as const,
-        usable: false,
-      },
-      {
         secret_id: "sec_file",
         name: "npmrc",
         scope: "user" as const,
@@ -128,13 +121,6 @@ it("lists bindable secrets excluding api_key, shows metadata and unusable badge,
   };
   const afterRemove = {
     items: [
-      {
-        secret_id: "sec_stale",
-        name: "revoked-tenant-secret",
-        scope: "tenant" as const,
-        type: "env" as const,
-        usable: false,
-      },
       {
         secret_id: "sec_file",
         name: "npmrc",
@@ -200,7 +186,7 @@ it("lists bindable secrets excluding api_key, shows metadata and unusable badge,
     expect(setBindings).toHaveBeenCalledWith({
       path: { instance: "ins_1" },
       headers: { "X-OpenGent-Tenant": "acme" },
-      body: { secret_ids: ["sec_env", "sec_stale", "sec_file"] },
+      body: { secret_ids: ["sec_env", "sec_file"] },
     }),
   );
   await waitFor(() => expect(listBindings).toHaveBeenCalledTimes(2));
@@ -211,7 +197,7 @@ it("lists bindable secrets excluding api_key, shows metadata and unusable badge,
     expect(setBindings).toHaveBeenLastCalledWith({
       path: { instance: "ins_1" },
       headers: { "X-OpenGent-Tenant": "acme" },
-      body: { secret_ids: ["sec_stale", "sec_file"] },
+      body: { secret_ids: ["sec_file"] },
     }),
   );
   await waitFor(() => expect(listBindings).toHaveBeenCalledTimes(3));

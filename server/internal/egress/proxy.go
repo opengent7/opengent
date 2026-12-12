@@ -161,14 +161,14 @@ func (p *Proxy) transparentWithMatcher(ctx context.Context, conn net.Conn, port 
 func (p *Proxy) handleConnect(ctx context.Context, conn net.Conn) {
 	c, m, ok := p.clientMatcher(conn)
 	if !ok {
-		p.rejectUnknownConnect(conn)
+		p.RejectUnknownConnect(conn)
 		return
 	}
 	p.connectWithMatcher(ctx, conn, c, m)
 }
 
-// 未知客户端走显式 CONNECT 时须先读尽请求头再回 403，避免未读内核缓冲触发 TCP RST 绕过客户端退避重试。
-func (p *Proxy) rejectUnknownConnect(conn net.Conn) {
+// RejectUnknownConnect 在未知客户端走显式 CONNECT 时先读尽请求头再回 403，避免未读内核缓冲触发 TCP RST 绕过客户端退避重试。
+func (p *Proxy) RejectUnknownConnect(conn net.Conn) {
 	if p.SniffTimeout > 0 {
 		_ = conn.SetReadDeadline(time.Now().Add(p.SniffTimeout))
 	}

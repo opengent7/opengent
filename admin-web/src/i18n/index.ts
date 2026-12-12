@@ -83,8 +83,12 @@ export function detectLocale(opts: { user?: string; tenant?: string } = {}): Loc
   );
 }
 
+let localeReqSeq = 0;
+
 export async function setLocale(locale: Locale, remember = true): Promise<void> {
+  const seq = ++localeReqSeq;
   await loadLocale(locale);
+  if (seq !== localeReqSeq) return;
   if (remember) {
     try {
       localStorage.setItem(LOCALE_STORAGE_KEY, locale);

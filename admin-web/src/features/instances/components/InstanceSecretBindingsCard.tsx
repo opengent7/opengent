@@ -75,7 +75,8 @@ export function InstanceSecretBindingsCard({
 
   const bindingItems = bindings.data?.items ?? [];
   const bindingsById = new Map(bindingItems.map((b) => [b.secret_id, b]));
-  const boundIds = new Set(bindingItems.map((b) => b.secret_id));
+  // 服务端 PUT /secret-bindings 会以 400 拒绝任何 usable=false 的密钥；保存变更时自动剔除已不可用的旧绑定，避免所有者被死锁。
+  const usableBoundIds = new Set(bindingItems.filter((b) => b.usable).map((b) => b.secret_id));
 
   const rows: SecretRow[] = [];
   const seen = new Set<string>();
@@ -112,7 +113,7 @@ export function InstanceSecretBindingsCard({
   }
 
   const toggle = (secretId: string, checked: boolean) => {
-    const next = new Set(boundIds);
+    const next = new Set(usableBoundIds);
     if (checked) next.add(secretId);
     else next.delete(secretId);
     update.mutate([...next]);

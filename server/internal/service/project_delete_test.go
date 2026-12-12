@@ -179,6 +179,7 @@ func TestProjectDeleteSnapshotAndPackGC(t *testing.T) {
 
 	t.Run("cleans residual snapshots and orphan packs then re-verifies count before delete", func(t *testing.T) {
 		cleaner := &fakeProjectSnapshotCleaner{}
+		lockCalls := 0
 		countCalls := 0
 		deletedProject := false
 		auditedDelete := false
@@ -211,6 +212,9 @@ func TestProjectDeleteSnapshotAndPackGC(t *testing.T) {
 			},
 			exec: func(query string, args ...any) (pgconn.CommandTag, error) {
 				switch {
+				case strings.Contains(query, "-- name: LockProject "):
+					lockCalls++
+					return pgconn.NewCommandTag("SELECT 1"), nil
 				case strings.Contains(query, "-- name: DeleteProject "):
 					deletedProject = true
 					return pgconn.NewCommandTag("DELETE 1"), nil
@@ -232,8 +236,8 @@ func TestProjectDeleteSnapshotAndPackGC(t *testing.T) {
 		if err := svc.Delete(ctx, "prj_1"); err != nil {
 			t.Fatalf("Delete() err = %v", err)
 		}
-		if countCalls != 2 {
-			t.Fatalf("CountProjectInstances called %d times, want 2 (pre-check + TOCTOU re-check)", countCalls)
+		if lockCalls != 2 || countCalls != 2 {
+			t.Fatalf("LockProject=%d CountProjectInstances=%d, want 2 each (pre-check + TOCTOU re-check)", lockCalls, countCalls)
 		}
 		if len(cleaner.removedSnapshots) != 2 || cleaner.removedSnapshots[0] != "snp_1" || cleaner.removedSnapshots[1] != "snp_2" {
 			t.Fatalf("removedSnapshots = %v, want [snp_1 snp_2]", cleaner.removedSnapshots)

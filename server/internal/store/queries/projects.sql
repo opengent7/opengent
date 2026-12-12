@@ -69,6 +69,10 @@ SELECT
 -- name: UpdateProjectStatus :one
 UPDATE projects SET status = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING *;
 
+-- name: LockProject :exec
+-- 删除项目前独占锁定项目行，阻塞并发创建实例（agent_instances 外键 FOR KEY SHARE），消除删项目与建实例的事务内竞态。
+SELECT 1 FROM projects WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
+
 -- name: DeleteProject :execrows
 DELETE FROM projects WHERE tenant_id = $1 AND id = $2;
 

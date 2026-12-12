@@ -391,6 +391,9 @@ func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 			deleted  bool
 		)
 		if err := s.withProject(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, p sqlc.Project) error {
+			if err := q.LockProject(ctx, sqlc.LockProjectParams{TenantID: p.TenantID, ID: p.ID}); err != nil {
+				return err
+			}
 			n, err := q.CountProjectInstances(ctx, sqlc.CountProjectInstancesParams{TenantID: p.TenantID, ProjectID: p.ID})
 			if err != nil {
 				return err
@@ -431,6 +434,9 @@ func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 		}
 	}
 	return s.withProject(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, p sqlc.Project) error {
+		if err := q.LockProject(ctx, sqlc.LockProjectParams{TenantID: p.TenantID, ID: p.ID}); err != nil {
+			return err
+		}
 		n, err := q.CountProjectInstances(ctx, sqlc.CountProjectInstancesParams{TenantID: p.TenantID, ProjectID: p.ID})
 		if err != nil {
 			return err
