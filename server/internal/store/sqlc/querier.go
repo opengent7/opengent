@@ -757,6 +757,8 @@ type Querier interface {
 	ListProjectNamesByIDs(ctx context.Context, arg ListProjectNamesByIDsParams) ([]ListProjectNamesByIDsRow, error)
 	ListProjectPendingEgressRequests(ctx context.Context, arg ListProjectPendingEgressRequestsParams) ([]ListProjectPendingEgressRequestsRow, error)
 	ListProjectRolesOfUser(ctx context.Context, arg ListProjectRolesOfUserParams) ([]ListProjectRolesOfUserRow, error)
+	ListProjectSnapshotIDs(ctx context.Context, arg ListProjectSnapshotIDsParams) ([]string, error)
+	ListProjectSnapshotPackInstanceIDs(ctx context.Context, arg ListProjectSnapshotPackInstanceIDsParams) ([]string, error)
 	ListProjects(ctx context.Context, tenantID string) ([]Project, error)
 	ListProjectsForMemberPage(ctx context.Context, arg ListProjectsForMemberPageParams) ([]ListProjectsForMemberPageRow, error)
 	ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]ListProjectsPageRow, error)

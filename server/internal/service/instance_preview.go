@@ -25,7 +25,8 @@ type InstancePreview struct {
 // 仅实例所有者可用，受控访问与只读分享禁止访问任意端口。
 func (s *InstanceService) OpenPreview(ctx context.Context, instanceID string, port int) (*InstancePreview, error) {
 	if s.conn.PreviewDomain == "" {
-		return nil, errs.New(errs.CodeUnavailable, "port previews are not enabled on this platform")
+		return nil, errs.New(errs.CodeUnavailable, "port previews are not enabled on this platform").
+			WithDetails(map[string]any{"reason": "previews_disabled"})
 	}
 	if port < runtimeagent.MinPreviewPort || port > runtimeagent.MaxPreviewPort {
 		return nil, invalidArgument("port", errors.New("port must be between 1024 and 65535"))

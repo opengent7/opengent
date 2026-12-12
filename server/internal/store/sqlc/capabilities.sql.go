@@ -313,7 +313,7 @@ func (q *Queries) CreateAgentPluginVersion(ctx context.Context, arg CreateAgentP
 const createMcpServer = `-- name: CreateMcpServer :one
 INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, scan_status, scan_report, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report
+RETURNING id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report, project_ref_id
 `
 
 type CreateMcpServerParams struct {
@@ -367,6 +367,7 @@ func (q *Queries) CreateMcpServer(ctx context.Context, arg CreateMcpServerParams
 		&i.UpdatedAt,
 		&i.ScanStatus,
 		&i.ScanReport,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
@@ -374,7 +375,7 @@ func (q *Queries) CreateMcpServer(ctx context.Context, arg CreateMcpServerParams
 const createSkill = `-- name: CreateSkill :one
 INSERT INTO skills (id, tenant_id, scope, project_id, name, description, applicable_agents, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at
+RETURNING id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at, project_ref_id
 `
 
 type CreateSkillParams struct {
@@ -413,6 +414,7 @@ func (q *Queries) CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
@@ -942,7 +944,7 @@ func (q *Queries) GetCapabilityProbeBucketForUpdate(ctx context.Context, arg Get
 }
 
 const getMcpServer = `-- name: GetMcpServer :one
-SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report FROM mcp_servers WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report, project_ref_id FROM mcp_servers WHERE tenant_id = $1 AND id = $2
 `
 
 type GetMcpServerParams struct {
@@ -971,12 +973,13 @@ func (q *Queries) GetMcpServer(ctx context.Context, arg GetMcpServerParams) (Mcp
 		&i.UpdatedAt,
 		&i.ScanStatus,
 		&i.ScanReport,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
 
 const getMcpServerForUpdate = `-- name: GetMcpServerForUpdate :one
-SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report FROM mcp_servers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report, project_ref_id FROM mcp_servers WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetMcpServerForUpdateParams struct {
@@ -1005,12 +1008,13 @@ func (q *Queries) GetMcpServerForUpdate(ctx context.Context, arg GetMcpServerFor
 		&i.UpdatedAt,
 		&i.ScanStatus,
 		&i.ScanReport,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
 
 const getSkill = `-- name: GetSkill :one
-SELECT id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at FROM skills WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at, project_ref_id FROM skills WHERE tenant_id = $1 AND id = $2
 `
 
 type GetSkillParams struct {
@@ -1034,12 +1038,13 @@ func (q *Queries) GetSkill(ctx context.Context, arg GetSkillParams) (Skill, erro
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
 
 const getSkillForUpdate = `-- name: GetSkillForUpdate :one
-SELECT id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at FROM skills WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at, project_ref_id FROM skills WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetSkillForUpdateParams struct {
@@ -1063,6 +1068,7 @@ func (q *Queries) GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdatePa
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
@@ -1378,7 +1384,7 @@ func (q *Queries) ListAllCapabilityDrainHoldersScope(ctx context.Context) ([]Lis
 }
 
 const listCapabilityAssignments = `-- name: ListCapabilityAssignments :many
-SELECT tenant_id, project_id, capability_type, capability_id, mode, created_at, updated_at FROM capability_assignments WHERE tenant_id = $1 AND (project_id = '' OR project_id = $2)
+SELECT tenant_id, project_id, capability_type, capability_id, mode, created_at, updated_at, project_ref_id FROM capability_assignments WHERE tenant_id = $1 AND (project_id = '' OR project_id = $2)
 `
 
 type ListCapabilityAssignmentsParams struct {
@@ -1403,6 +1409,7 @@ func (q *Queries) ListCapabilityAssignments(ctx context.Context, arg ListCapabil
 			&i.Mode,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProjectRefID,
 		); err != nil {
 			return nil, err
 		}
@@ -1415,7 +1422,7 @@ func (q *Queries) ListCapabilityAssignments(ctx context.Context, arg ListCapabil
 }
 
 const listCapabilityAssignmentsForProjects = `-- name: ListCapabilityAssignmentsForProjects :many
-SELECT tenant_id, project_id, capability_type, capability_id, mode, created_at, updated_at FROM capability_assignments
+SELECT tenant_id, project_id, capability_type, capability_id, mode, created_at, updated_at, project_ref_id FROM capability_assignments
 WHERE tenant_id = $1
   AND (project_id = '' OR project_id = ANY($2::text[]))
 `
@@ -1442,6 +1449,7 @@ func (q *Queries) ListCapabilityAssignmentsForProjects(ctx context.Context, arg 
 			&i.Mode,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProjectRefID,
 		); err != nil {
 			return nil, err
 		}
@@ -1593,7 +1601,7 @@ func (q *Queries) ListMcpProxyRequests(ctx context.Context, arg ListMcpProxyRequ
 }
 
 const listMcpServers = `-- name: ListMcpServers :many
-SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report FROM mcp_servers WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name
+SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report, project_ref_id FROM mcp_servers WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name
 `
 
 func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpServer, error) {
@@ -1623,6 +1631,7 @@ func (q *Queries) ListMcpServers(ctx context.Context, tenantID string) ([]McpSer
 			&i.UpdatedAt,
 			&i.ScanStatus,
 			&i.ScanReport,
+			&i.ProjectRefID,
 		); err != nil {
 			return nil, err
 		}
@@ -1950,7 +1959,7 @@ func (q *Queries) ListSkillVersions(ctx context.Context, arg ListSkillVersionsPa
 }
 
 const listSkills = `-- name: ListSkills :many
-SELECT id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at FROM skills WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name
+SELECT id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at, project_ref_id FROM skills WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name
 `
 
 func (q *Queries) ListSkills(ctx context.Context, tenantID string) ([]Skill, error) {
@@ -1975,6 +1984,7 @@ func (q *Queries) ListSkills(ctx context.Context, tenantID string) ([]Skill, err
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ProjectRefID,
 		); err != nil {
 			return nil, err
 		}
@@ -2353,7 +2363,7 @@ SET description = coalesce($1, description),
     config_version = config_version + CASE WHEN $4::jsonb IS NULL THEN 0 ELSE 1 END,
     updated_at = now()
 WHERE tenant_id = $8 AND id = $9
-RETURNING id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report
+RETURNING id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report, project_ref_id
 `
 
 type UpdateMcpServerParams struct {
@@ -2399,6 +2409,7 @@ func (q *Queries) UpdateMcpServer(ctx context.Context, arg UpdateMcpServerParams
 		&i.UpdatedAt,
 		&i.ScanStatus,
 		&i.ScanReport,
+		&i.ProjectRefID,
 	)
 	return i, err
 }
@@ -2411,7 +2422,7 @@ SET description = coalesce($1, description),
     current_version_id = coalesce($4, current_version_id),
     updated_at = now()
 WHERE tenant_id = $5 AND id = $6
-RETURNING id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at
+RETURNING id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at, project_ref_id
 `
 
 type UpdateSkillParams struct {
@@ -2446,6 +2457,7 @@ func (q *Queries) UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ProjectRefID,
 	)
 	return i, err
 }

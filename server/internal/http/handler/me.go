@@ -40,13 +40,15 @@ func (a *API) UpdateMe(ctx context.Context, req gen.UpdateMeRequestObject) (gen.
 
 func meDTO(me *service.Me) gen.Me {
 	u := me.User
+	portPreviewsEnabled := me.PortPreviewsEnabled
 	resp := gen.Me{
 		User: gen.User{
 			Id: u.ID, Email: u.Email, Name: u.Name,
 			IsSuperAdmin: u.IsSuperAdmin, MustChangePassword: u.MustChangePassword,
 			Locale: optStr(u.Locale), Timezone: optStr(u.Timezone), PreferencesUpdatedAt: u.PreferencesUpdatedAt,
 		},
-		LastTenantId: optStr(u.LastTenantID),
+		LastTenantId:        optStr(u.LastTenantID),
+		PortPreviewsEnabled: &portPreviewsEnabled,
 		Tenants: mapSlice(me.Tenants, func(t service.TenantMembership) gen.TenantMembership {
 			return gen.TenantMembership{
 				Id: t.TenantID, Slug: t.TenantSlug, Name: t.TenantName,

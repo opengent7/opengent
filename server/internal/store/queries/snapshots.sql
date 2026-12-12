@@ -154,3 +154,9 @@ DELETE FROM snapshot_pack_refs WHERE tenant_id = $1 AND snapshot_id = $2;
 -- name: LockSnapshotPacksForGC :many
 -- 等待旧版本已经开始的引用写入；下一条 Claim 查询才能看到这些事务提交的引用。
 SELECT id FROM snapshot_packs WHERE tenant_id = $1 AND instance_id = $2 ORDER BY id FOR UPDATE;
+
+-- name: ListProjectSnapshotIDs :many
+SELECT id FROM snapshots WHERE tenant_id = $1 AND project_id = $2 ORDER BY id;
+
+-- name: ListProjectSnapshotPackInstanceIDs :many
+SELECT DISTINCT instance_id FROM snapshot_packs WHERE tenant_id = $1 AND project_id = $2 ORDER BY instance_id;

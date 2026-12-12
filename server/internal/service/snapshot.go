@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/snapshot"
@@ -115,7 +116,7 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 			return errs.New(errs.CodeInvalidState, "the snapshot is still being created").
 				WithDetails(map[string]any{"status": snap.Status})
 		}
-		if err := requireSnapshotDeletionIdle(ctx, q, snap); err != nil {
+		if err := requireSnapshotDeletionIdle(ctx, q, inst, snap); err != nil {
 			return err
 		}
 		if snap.Status == SnapshotDeleting {
@@ -143,14 +144,15 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 			return err
 		}
 		// 与 Restore/Rebuild 的入口共用实例锁；不能在只持快照锁时反向锁实例。
-		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: tenantID, ID: snap.InstanceID}); err != nil {
+		inst, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: tenantID, ID: snap.InstanceID})
+		if err != nil {
 			return err
 		}
 		snap, err = q.LockSnapshot(ctx, sqlc.LockSnapshotParams{TenantID: tenantID, InstanceID: snap.InstanceID, ID: snapshotID})
 		if err != nil {
 			return err
 		}
-		if err := requireSnapshotDeletionIdle(ctx, q, snap); err != nil {
+		if err := requireSnapshotDeletionIdle(ctx, q, inst, snap); err != nil {
 			return err
 		}
 		if snap.Status == SnapshotDeleting {
@@ -252,8 +254,12 @@ func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os object
 	return nil
 }
 
-// 须在实例锁内调用：增量上传未登记引用前禁止删除基线快照。
-func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, snap sqlc.Snapshot) error {
+// 须在实例锁内调用：增量上传未登记引用前禁止删除基线快照；已归档实例的恢复快照仅在转为 purged 后允许删除。
+func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snap sqlc.Snapshot) error {
+	if inst.State == string(domain.StateArchived) && inst.ArchiveSnapshotID.Valid && inst.ArchiveSnapshotID.String == snap.ID {
+		return errs.New(errs.CodeInvalidState, "the snapshot is required to restore the archived instance").
+			WithDetails(map[string]any{"snapshot_id": snap.ID})
+	}
 	pinned, err := q.SnapshotRecoveryReferenced(ctx, sqlc.SnapshotRecoveryReferencedParams{
 		TenantID: snap.TenantID, InstanceID: snap.InstanceID, SnapshotID: text(snap.ID),
 	})
@@ -271,6 +277,22 @@ func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, snap sqlc
 	if busy {
 		return errs.New(errs.CodeInvalidState, "snapshots cannot be deleted while a snapshot or restore operation is in progress").
 			WithDetails(map[string]any{"snapshot_id": snap.ID})
+	}
+	return nil
+}
+
+// CollectInstancePacks 清理指定实例残留的孤立或 deleting 状态 pack（如项目删除前的收尾 GC）。
+func (s *SnapshotService) CollectInstancePacks(ctx context.Context, tenantID, instanceID string) error {
+	err := s.collectPacks(ctx, store.Scope{TenantID: tenantID}, instanceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		var e *errs.Error
+		if errors.As(err, &e) {
+			return err
+		}
+		return errs.Wrap(errs.CodeUnavailable, "could not collect snapshot packs; try again", err)
 	}
 	return nil
 }

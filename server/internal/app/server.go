@@ -654,8 +654,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	providerPlugins := service.NewModelGatewayProviderPluginService(db, rec, box, modelGateway, providerPluginRuntime, cfg.ModelGateway.PluginCatalogURL)
 	api := &handler.API{
-		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec), Clock: clk,
-		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue),
+		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec).SetPortPreviewsEnabled(cfg.HTTP.PreviewDomain != ""), Clock: clk,
+		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue, snapshots),
 		Members: service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue,
 			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), logger.With("component", "members")),
 		ServiceAccounts: service.NewSAService(db, rec, clk),

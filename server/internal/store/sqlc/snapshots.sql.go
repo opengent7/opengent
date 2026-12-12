@@ -647,6 +647,64 @@ func (q *Queries) ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSna
 	return items, nil
 }
 
+const listProjectSnapshotIDs = `-- name: ListProjectSnapshotIDs :many
+SELECT id FROM snapshots WHERE tenant_id = $1 AND project_id = $2 ORDER BY id
+`
+
+type ListProjectSnapshotIDsParams struct {
+	TenantID  string
+	ProjectID string
+}
+
+func (q *Queries) ListProjectSnapshotIDs(ctx context.Context, arg ListProjectSnapshotIDsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listProjectSnapshotIDs, arg.TenantID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectSnapshotPackInstanceIDs = `-- name: ListProjectSnapshotPackInstanceIDs :many
+SELECT DISTINCT instance_id FROM snapshot_packs WHERE tenant_id = $1 AND project_id = $2 ORDER BY instance_id
+`
+
+type ListProjectSnapshotPackInstanceIDsParams struct {
+	TenantID  string
+	ProjectID string
+}
+
+func (q *Queries) ListProjectSnapshotPackInstanceIDs(ctx context.Context, arg ListProjectSnapshotPackInstanceIDsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listProjectSnapshotPackInstanceIDs, arg.TenantID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var instance_id string
+		if err := rows.Scan(&instance_id); err != nil {
+			return nil, err
+		}
+		items = append(items, instance_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSnapshotPacks = `-- name: ListSnapshotPacks :many
 SELECT p.id, p.tenant_id, p.project_id, p.instance_id, p.owner_id, p.object_key, p.size_bytes, p.created_at, p.updated_at, p.deleting FROM snapshot_packs p
 JOIN snapshot_pack_refs r ON r.tenant_id = p.tenant_id AND r.pack_id = p.id

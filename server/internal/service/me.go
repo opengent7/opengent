@@ -12,11 +12,17 @@ import (
 )
 
 type MeService struct {
-	store Store
-	audit *audit.Recorder
+	store               Store
+	audit               *audit.Recorder
+	portPreviewsEnabled bool
 }
 
 func NewMeService(s Store, rec *audit.Recorder) *MeService { return &MeService{store: s, audit: rec} }
+
+func (s *MeService) SetPortPreviewsEnabled(enabled bool) *MeService {
+	s.portPreviewsEnabled = enabled
+	return s
+}
 
 type TenantMembership struct {
 	TenantID        string
@@ -28,12 +34,13 @@ type TenantMembership struct {
 }
 
 type Me struct {
-	User    MeUser
-	Tenants []TenantMembership
+	User                MeUser
+	Tenants             []TenantMembership
+	PortPreviewsEnabled bool
 }
 
 func (s *MeService) Get(ctx context.Context, id auth.Identity) (*Me, error) {
-	var me Me
+	me := Me{PortPreviewsEnabled: s.portPreviewsEnabled}
 	err := s.store.WithScope(ctx, store.Scope{UserID: id.UserID}, func(q *sqlc.Queries) error {
 		u, err := q.GetUser(ctx, id.UserID)
 		if err != nil {

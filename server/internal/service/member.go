@@ -322,7 +322,7 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 			if keys, err = RevokeModelVirtualKeysFor(ctx, q, sc.TenantID, "", userID, domain.VirtualKeyRevokedMemberDisabled, p.UserID); err != nil {
 				return err
 			}
-			if _, err = revokeBreakGlassGrantsFor(ctx, q, sc.TenantID, "", userID, "", nil, s.clock.Now(), p.UserID); err != nil {
+			if _, err = revokeBreakGlassGrantsFor(ctx, q, sc.TenantID, "", userID, "", nil, true, s.clock.Now(), p.UserID); err != nil {
 				return err
 			}
 		} else if m.Role == authz.TenantAdmin && role != authz.TenantAdmin {
@@ -336,7 +336,7 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 					keepAdmins[pr.ProjectID] = true
 				}
 			}
-			if _, err = revokeBreakGlassGrantsFor(ctx, q, sc.TenantID, "", userID, domain.GrantKindBreakGlass, keepAdmins, s.clock.Now(), p.UserID); err != nil {
+			if _, err = revokeBreakGlassGrantsFor(ctx, q, sc.TenantID, "", userID, domain.GrantKindBreakGlass, keepAdmins, false, s.clock.Now(), p.UserID); err != nil {
 				return err
 			}
 		}

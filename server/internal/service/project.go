@@ -20,14 +20,24 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-type ProjectService struct {
-	store Store
-	audit *audit.Recorder
-	stops InstanceStopper
+type ProjectSnapshotCleaner interface {
+	RemoveSystem(ctx context.Context, tenantID, snapshotID, reason string) error
+	CollectInstancePacks(ctx context.Context, tenantID, instanceID string) error
 }
 
-func NewProjectService(s Store, rec *audit.Recorder, stops InstanceStopper) *ProjectService {
-	return &ProjectService{store: s, audit: rec, stops: stops}
+type ProjectService struct {
+	store     Store
+	audit     *audit.Recorder
+	stops     InstanceStopper
+	snapshots ProjectSnapshotCleaner
+}
+
+func NewProjectService(s Store, rec *audit.Recorder, stops InstanceStopper, snapshots *SnapshotService) *ProjectService {
+	p := &ProjectService{store: s, audit: rec, stops: stops}
+	if snapshots != nil {
+		p.snapshots = snapshots
+	}
+	return p
 }
 
 type ProjectPage struct {
@@ -373,6 +383,53 @@ func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string)
 }
 
 func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
+	if s.snapshots != nil {
+		var (
+			tenantID string
+			snapIDs  []string
+			packInst []string
+			deleted  bool
+		)
+		if err := s.withProject(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, p sqlc.Project) error {
+			n, err := q.CountProjectInstances(ctx, sqlc.CountProjectInstancesParams{TenantID: p.TenantID, ProjectID: p.ID})
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				return errs.New(errs.CodeInvalidState, "delete all instances in the project first").WithDetails(map[string]any{"instances": n})
+			}
+			tenantID = p.TenantID
+			if snapIDs, err = q.ListProjectSnapshotIDs(ctx, sqlc.ListProjectSnapshotIDsParams{TenantID: p.TenantID, ProjectID: p.ID}); err != nil {
+				return err
+			}
+			if packInst, err = q.ListProjectSnapshotPackInstanceIDs(ctx, sqlc.ListProjectSnapshotPackInstanceIDsParams{TenantID: p.TenantID, ProjectID: p.ID}); err != nil {
+				return err
+			}
+			if len(snapIDs) > 0 || len(packInst) > 0 {
+				return nil
+			}
+			if err := s.deleteProjectRow(ctx, q, p); err != nil {
+				return err
+			}
+			deleted = true
+			return nil
+		}); err != nil {
+			return err
+		}
+		if deleted {
+			return nil
+		}
+		for _, snapID := range snapIDs {
+			if err := s.snapshots.RemoveSystem(ctx, tenantID, snapID, "project_deleted"); err != nil {
+				return fmt.Errorf("project %s: %w", projectID, err)
+			}
+		}
+		for _, instID := range packInst {
+			if err := s.snapshots.CollectInstancePacks(ctx, tenantID, instID); err != nil {
+				return fmt.Errorf("project %s: %w", projectID, err)
+			}
+		}
+	}
 	return s.withProject(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, p sqlc.Project) error {
 		n, err := q.CountProjectInstances(ctx, sqlc.CountProjectInstancesParams{TenantID: p.TenantID, ProjectID: p.ID})
 		if err != nil {
@@ -381,12 +438,16 @@ func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 		if n > 0 {
 			return errs.New(errs.CodeInvalidState, "delete all instances in the project first").WithDetails(map[string]any{"instances": n})
 		}
-		if _, err := q.DeleteProject(ctx, sqlc.DeleteProjectParams{TenantID: p.TenantID, ID: p.ID}); err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "deleteProject", ResourceType: "project", ResourceID: p.ID, Params: map[string]any{"slug": p.Slug},
-		})
+		return s.deleteProjectRow(ctx, q, p)
+	})
+}
+
+func (s *ProjectService) deleteProjectRow(ctx context.Context, q *sqlc.Queries, p sqlc.Project) error {
+	if _, err := q.DeleteProject(ctx, sqlc.DeleteProjectParams{TenantID: p.TenantID, ID: p.ID}); err != nil {
+		return err
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		Action: "deleteProject", ResourceType: "project", ResourceID: p.ID, Params: map[string]any{"slug": p.Slug},
 	})
 }
 
@@ -480,7 +541,7 @@ func (s *ProjectService) UpdateMemberRole(ctx context.Context, projectID, userID
 				return err
 			}
 			if errors.Is(err, pgx.ErrNoRows) || m.Role != authz.TenantAdmin || m.Status != "active" {
-				if revoked, err = revokeBreakGlassGrantsFor(ctx, q, p.TenantID, p.ID, userID, domain.GrantKindBreakGlass, nil, time.Now(), currentUserID(ctx)); err != nil {
+				if revoked, err = revokeBreakGlassGrantsFor(ctx, q, p.TenantID, p.ID, userID, domain.GrantKindBreakGlass, nil, false, time.Now(), currentUserID(ctx)); err != nil {
 					return err
 				}
 			}
@@ -513,14 +574,14 @@ func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID str
 		if err != nil {
 			return err
 		}
-		// 移除项目成员时吊销其在该项目的活跃/待审批受控访问授权（活跃租户管理员的 break_glass 除外，share 一律吊销）。
+		// 移除项目成员时吊销其在该项目的活跃/待审批受控访问授权与对外分享（活跃租户管理员的 break_glass 以及管理员对其名下实例的 break_glass 除外）。
 		kindOnly := ""
 		if m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: p.TenantID, UserID: userID}); err == nil && m.Role == authz.TenantAdmin && m.Status == "active" {
 			kindOnly = domain.GrantKindShare
 		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		revoked, err := revokeBreakGlassGrantsFor(ctx, q, p.TenantID, p.ID, userID, kindOnly, nil, time.Now(), currentUserID(ctx))
+		revoked, err := revokeBreakGlassGrantsFor(ctx, q, p.TenantID, p.ID, userID, kindOnly, nil, true, time.Now(), currentUserID(ctx))
 		if err != nil {
 			return err
 		}
