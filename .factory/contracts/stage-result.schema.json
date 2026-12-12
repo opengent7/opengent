@@ -385,18 +385,21 @@
         },
         "if": {
           "required": [
-            "newTasksScored"
+            "proposalAllowed"
           ],
           "properties": {
-            "newTasksScored": {
-              "const": 0
+            "proposalAllowed": {
+              "const": true
             }
           }
         },
         "then": {
           "properties": {
-            "proposalAllowed": {
-              "const": false
+            "gateTriggered": {
+              "const": true
+            },
+            "newTasksScored": {
+              "minimum": 1
             }
           }
         }

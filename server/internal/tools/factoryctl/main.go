@@ -162,6 +162,9 @@ func runMigrateV1(args []string, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := checkNoSecrets(*projectID); err != nil {
+		return errors.New("project-id rejected: matched secret pattern")
+	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
 		return err
@@ -182,6 +185,7 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
 	threadsPath := fs.String("threads", "-", "JSON file from t3_thread_list or '-' for stdin")
+	schedulesPath := fs.String("schedules", "", "optional JSON file from list_scheduled_tasks to exclude bound self-improvement threadIds")
 	projectID := fs.String("project-id", "", "project ID filter")
 	excludeThread := fs.String("exclude-thread", "", "current thread ID to exclude")
 	if err := fs.Parse(args); err != nil {
@@ -205,6 +209,23 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	var list T3ThreadListInput
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return fmt.Errorf("parse threads JSON: %w", err)
+	}
+	if *schedulesPath != "" {
+		sraw, serr := os.ReadFile(filepath.Clean(*schedulesPath)) //nolint:gosec // explicit CLI flag file path
+		if serr != nil {
+			return fmt.Errorf("read schedules file: %w", serr)
+		}
+		if derr := validateJSONNoDuplicateKeys(sraw); derr != nil {
+			return fmt.Errorf("parse schedules JSON: %w", derr)
+		}
+		var slist T3ScheduledTaskList
+		if uerr := json.Unmarshal(sraw, &slist); uerr != nil {
+			return fmt.Errorf("parse schedules JSON: %w", uerr)
+		}
+		if slist.Tasks == nil {
+			return errors.New("invalid schedules JSON: missing required 'tasks' array")
+		}
+		list.ScheduledTasks = append(list.ScheduledTasks, *slist.Tasks...)
 	}
 	events, corrupt, err := readLedgerEvents(dir, loaded)
 	if err != nil {
@@ -355,6 +376,9 @@ func runReport(args []string, stdout io.Writer) error {
 	if newTasksProvided && *newTasks < 0 {
 		return fmt.Errorf("--new-tasks must be >= 0 (got %d)", *newTasks)
 	}
+	if err := checkNoSecrets(*projectID); err != nil {
+		return errors.New("project-id rejected: matched secret pattern")
+	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
 		return err
@@ -385,10 +409,13 @@ func runReport(args []string, stdout io.Writer) error {
 func runSchedulePlan(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("schedule-plan", flag.ContinueOnError)
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
-	currentPath := fs.String("current", "", "optional JSON file exported from T3 list_scheduled_tasks")
+	currentPath := fs.String("current", "", "optional JSON file exported from T3 scheduled tasks (enrich prompt via get_scheduled_task because list_scheduled_tasks omits prompt)")
 	projectID := fs.String("project-id", "", "optional expected T3 projectId")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if err := checkNoSecrets(*projectID); err != nil {
+		return errors.New("project-id rejected: matched secret pattern")
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
@@ -412,6 +439,15 @@ func runSchedulePlan(args []string, stdout io.Writer) error {
 	plan, err := BuildSchedulePlan(loaded, current, *projectID)
 	if err != nil {
 		return err
+	}
+	for _, item := range plan.Diffs {
+		itemRaw, merr := marshalJSONNoEscape(item)
+		if merr != nil {
+			return merr
+		}
+		if err := checkNoSecrets(string(itemRaw)); err != nil {
+			return errors.New("schedule-plan output blocked: potential credential detected")
+		}
 	}
 	return writeJSON(stdout, plan)
 }

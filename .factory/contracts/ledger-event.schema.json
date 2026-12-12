@@ -245,6 +245,10 @@
           "type": "string",
           "minLength": 1
         },
+        "mergedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
         "note": {
           "type": "string",
           "maxLength": 400

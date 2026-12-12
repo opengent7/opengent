@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -26,7 +28,7 @@ type ExpectedScheduleEntry struct {
 type ScheduleDiffItem struct {
 	Automation      string   `json:"automation"`
 	ScheduledTaskID string   `json:"scheduledTaskId,omitempty"`
-	Status          string   `json:"status"` // in_sync | drift | missing
+	Status          string   `json:"status"` // in_sync | drift | missing | incomplete
 	Differences     []string `json:"differences,omitempty"`
 }
 
@@ -43,6 +45,7 @@ type T3ScheduledTaskList struct {
 type T3ScheduledTask struct {
 	ScheduledTaskID string `json:"scheduledTaskId"`
 	ProjectID       string `json:"projectId,omitempty"`
+	BoundThreadID   string `json:"boundThreadId,omitempty"`
 	Title           string `json:"title"`
 	Prompt          string `json:"prompt"`
 	Enabled         bool   `json:"enabled"`
@@ -51,9 +54,37 @@ type T3ScheduledTask struct {
 		TimeOfDay string `json:"timeOfDay"`
 		Weekdays  []int  `json:"weekdays"`
 	} `json:"schedule"`
+	promptOmitted bool
+}
+
+func (t *T3ScheduledTask) UnmarshalJSON(data []byte) error {
+	type alias T3ScheduledTask
+	var aux alias
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(data, &rawMap); err != nil {
+		return err
+	}
+	hasPrompt := false
+	for k, v := range rawMap {
+		if strings.EqualFold(k, "prompt") {
+			trimmed := bytes.TrimSpace(v)
+			if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+				hasPrompt = true
+			}
+		}
+	}
+	*t = T3ScheduledTask(aux)
+	t.promptOmitted = !hasPrompt
+	return nil
 }
 
 func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, projectIDFilter string) (*SchedulePlanOutput, error) {
+	if err := checkNoSecrets(projectIDFilter); err != nil {
+		return nil, errors.New("projectId rejected: matched secret pattern")
+	}
 	if current != nil && current.Tasks == nil {
 		return nil, errors.New("invalid current schedules JSON: missing required 'tasks' array")
 	}
@@ -126,6 +157,11 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 		byID := map[string]T3ScheduledTask{}
 		byTitle := map[string][]T3ScheduledTask{}
 		for _, t := range tasks {
+			for _, field := range []string{t.ScheduledTaskID, t.ProjectID, t.BoundThreadID, t.Schedule.Type, t.Schedule.TimeOfDay} {
+				if err := checkNoSecrets(field); err != nil {
+					return nil, errors.New("current schedules JSON rejected: matched secret pattern")
+				}
+			}
 			if t.ScheduledTaskID != "" {
 				if _, dup := byID[t.ScheduledTaskID]; dup {
 					return nil, fmt.Errorf("current schedules JSON contains duplicate scheduledTaskId %q", t.ScheduledTaskID)
@@ -167,7 +203,11 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 				diffs = append(diffs, fmt.Sprintf("projectId: actual=%q expected=%q", actual.ProjectID, projectIDFilter))
 			}
 			if strings.TrimSpace(actual.Title) != strings.TrimSpace(exp.DisplayName) {
-				diffs = append(diffs, fmt.Sprintf("title: actual=%q expected=%q", actual.Title, exp.DisplayName))
+				safeActualTitle := actual.Title
+				if checkNoSecrets(safeActualTitle) != nil {
+					safeActualTitle = "[REDACTED: contained potential credential]"
+				}
+				diffs = append(diffs, fmt.Sprintf("title: actual=%q expected=%q", safeActualTitle, exp.DisplayName))
 			}
 			if actual.Enabled != exp.Enabled {
 				diffs = append(diffs, fmt.Sprintf("enabled: actual=%v expected=%v", actual.Enabled, exp.Enabled))
@@ -184,12 +224,17 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 			} else if !slices.Equal(actualDays, exp.LocalWeekdays) {
 				diffs = append(diffs, fmt.Sprintf("schedule.weekdays: actual=%v expected=%v", actualDays, exp.LocalWeekdays))
 			}
-			if strings.TrimSpace(actual.Prompt) != strings.TrimSpace(exp.ThinPrompt) {
-				diffs = append(diffs, "prompt: inline prompt differs from canonical thin trigger")
-			}
 			status := "in_sync"
-			if len(diffs) > 0 {
-				status = "drift"
+			if actual.promptOmitted {
+				diffs = append(diffs, "prompt: omitted from schedule summary; fetch full task via get_scheduled_task(scheduledTaskId) before determining sync/drift")
+				status = "incomplete"
+			} else {
+				if strings.TrimSpace(actual.Prompt) != strings.TrimSpace(exp.ThinPrompt) {
+					diffs = append(diffs, "prompt: inline prompt differs from canonical thin trigger")
+				}
+				if len(diffs) > 0 {
+					status = "drift"
+				}
 			}
 			out.Diffs = append(out.Diffs, ScheduleDiffItem{
 				Automation:      exp.Automation,

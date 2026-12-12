@@ -56,8 +56,8 @@ var (
 		regexp.MustCompile(`(?i)(?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s?#"<>]*@`),
 	}
 	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+(?:"([^"]+)"|'([^']+)'|([^\s"',;}{]+))`)
-	// Matches exact platform credential names AND compound *_SECRET_ACCESS_KEY / *_API_KEY / *_AUTH_TOKEN / *_SIGNATURE(-256) / X-*-Key / *_CREDENTIAL / *_PASSWORD / *_TOKEN keys.
-	sensitiveKeyCore        = `(?:og_ticket|og_gw|og_pv|__host-[a-z0-9_.-]+|_authtoken|authorization|proxy[_-]?authorization|x-[a-z0-9-]+-key|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|(?:[a-z0-9_.-]*[_.-])?(?:password|passwd|passphrase|secret|secret[_-]?key|secretkey|secretid|secret[_-]?access[_-]?key|access[_-]?key|management[_-]?key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|security[_-]?token|session[_-]?token|proxy[_-]?token|refresh[_-]?token|id[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|pairing[_-]?credential|pairing[_-]?code|credential|token|signature(?:[_-][a-z0-9]+)?))`
+	// Matches exact platform credential names AND compound *_SECRET_ACCESS_KEY / *_API_KEY / *_SIGNING_KEY / *_MASTER_KEY / *_AUTH_TOKEN / *_SIGNATURE(-256) / X-*-Key / *_CREDENTIAL / code_verifier / *_PASSWORD / *_TOKEN keys.
+	sensitiveKeyCore        = `(?:og_ticket|og_gw|og_pv|__host-[a-z0-9_.-]+|_authtoken|authorization|proxy[_-]?authorization|x-[a-z0-9-]+-key|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|(?:[a-z0-9_.-]*[_.-])?(?:password|passwd|passphrase|secret|secret[_-]?key|secretkey|secretid|secret[_-]?access[_-]?key|access[_-]?key|management[_-]?key|signing[_-]?key|master[_-]?key|encryption[_-]?key|data[_-]?key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|security[_-]?token|session[_-]?token|proxy[_-]?token|refresh[_-]?token|id[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|pairing[_-]?credential|pairing[_-]?code|code[_-]?verifier|credential|token|signature(?:[_-][a-z0-9]+)?))`
 	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?` + sensitiveKeyCore + `["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{&]+))`)
 	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:` + sensitiveKeyCore + `|key|sig|auth)=([^&\s"<>]+)`)
 	sensitiveKeyNamePattern = regexp.MustCompile(`(?i)^` + sensitiveKeyCore + `$`)
@@ -160,6 +160,7 @@ type LedgerFinding struct {
 	TaskKeys   []string `json:"taskKeys,omitempty"`
 	RefType    string   `json:"refType,omitempty"`
 	RefURL     string   `json:"refUrl,omitempty"`
+	MergedAt   string   `json:"mergedAt,omitempty"`
 	Note       string   `json:"note,omitempty"`
 }
 
@@ -187,6 +188,7 @@ type JudgeScoreItem struct {
 type FindingInput struct {
 	ProjectID  string        `json:"projectId"`
 	RecordedAt string        `json:"recordedAt,omitempty"`
+	MergedAt   string        `json:"mergedAt,omitempty"`
 	Event      string        `json:"event"`
 	Finding    LedgerFinding `json:"finding"`
 }
@@ -1246,7 +1248,7 @@ func checkJudgeInputNoSecrets(in JudgeInput) error {
 }
 
 func checkFindingInputNoSecrets(in FindingInput) error {
-	for _, s := range []string{in.ProjectID, in.RecordedAt, in.Event, in.Finding.Category, in.Finding.RefType, in.Finding.RefURL, in.Finding.Note} {
+	for _, s := range []string{in.ProjectID, in.RecordedAt, in.MergedAt, in.Event, in.Finding.Category, in.Finding.RefType, in.Finding.RefURL, in.Finding.MergedAt, in.Finding.Note} {
 		if err := checkNoSecrets(s); err != nil {
 			return err
 		}
@@ -1336,6 +1338,9 @@ func checkEventNoSecretsAndBounds(ev LedgerEvent) error {
 			return err
 		}
 		if err := checkLen("finding.refUrl", ev.Finding.RefURL, maxURLLen); err != nil {
+			return err
+		}
+		if err := checkLen("finding.mergedAt", ev.Finding.MergedAt, maxIDLen); err != nil {
 			return err
 		}
 		if err := checkLen("finding.note", ev.Finding.Note, maxFindingNoteLen); err != nil {
@@ -1437,6 +1442,9 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		}
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
 			return LedgerEvent{}, errors.New("task_scored requires task.rootThreadId and task.runId")
+		}
+		if embProj := embeddedThreadProject(ev.Task.RootThreadID); embProj != "" && embProj != strings.TrimSpace(ev.ProjectID) {
+			return LedgerEvent{}, errors.New("task_scored task.rootThreadId project prefix does not match event projectId")
 		}
 		// P1-E: task_scored MUST have evidenceComplete == true and non-migration events MUST NOT use reserved runId "legacy".
 		if ev.EvidenceComplete == nil || !*ev.EvidenceComplete {
@@ -1548,6 +1556,9 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
 			return LedgerEvent{}, errors.New("evidence_pending requires task.rootThreadId and task.runId")
 		}
+		if embProj := embeddedThreadProject(ev.Task.RootThreadID); embProj != "" && embProj != strings.TrimSpace(ev.ProjectID) {
+			return LedgerEvent{}, errors.New("evidence_pending task.rootThreadId project prefix does not match event projectId")
+		}
 		if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
 			return LedgerEvent{}, errors.New(`non-migration evidence_pending must not use reserved runId "legacy"`)
 		}
@@ -1585,12 +1596,25 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			if !strings.HasPrefix(tk, ev.ProjectID+"|") {
 				return LedgerEvent{}, fmt.Errorf("%s finding.taskKeys entry does not match projectId", ev.Event)
 			}
+			if parts := strings.Split(tk, "|"); len(parts) == 3 {
+				if embProj := embeddedThreadProject(parts[1]); embProj != "" && embProj != strings.TrimSpace(ev.ProjectID) {
+					return LedgerEvent{}, fmt.Errorf("%s finding.taskKeys entry embeds foreign project prefix", ev.Event)
+				}
+			}
 			if seenTK[tk] {
 				return LedgerEvent{}, fmt.Errorf("%s finding.taskKeys contains duplicate entry", ev.Event)
 			}
 			seenTK[tk] = true
 			if isV1Source && !strings.HasSuffix(tk, "|legacy") {
 				return LedgerEvent{}, fmt.Errorf("v1_migration %s finding.taskKeys must reference legacy tasks", ev.Event)
+			}
+		}
+		if strings.TrimSpace(ev.Finding.MergedAt) != "" {
+			if ev.Event != "pr_merged" {
+				return LedgerEvent{}, fmt.Errorf("%s must not set finding.mergedAt", ev.Event)
+			}
+			if _, merr := parseTimestamp(ev.Finding.MergedAt); merr != nil {
+				return LedgerEvent{}, errors.New("invalid finding.mergedAt timestamp")
 			}
 		}
 		// P1-E: Replay validates remediation refType/refUrl identically to write side (including explicit refType)!
@@ -2259,6 +2283,10 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		}
 		evComplete := true
 		runID := "legacy"
+		if embProj := embeddedThreadProject(rec.ThreadID); embProj != "" && embProj != projectID {
+			parseErrs = append(parseErrs, fmt.Sprintf("line %d: threadId project prefix does not match projectId", lineNum))
+			continue
+		}
 		canonThread := canonicalThreadID(rec.ThreadID)
 		tKey := taskKeyFor(projectID, canonThread, runID)
 
@@ -2507,6 +2535,10 @@ func verifyExistingV1Backup(root *os.Root, backupName string, wantSum [32]byte, 
 }
 
 func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun bool) (*MigrationResult, error) {
+	projectID = strings.TrimSpace(projectID)
+	if err := checkNoSecrets(projectID); err != nil {
+		return nil, errors.New("projectId rejected: matched secret pattern")
+	}
 	var rawV1 []byte
 	var v1StateRaw []byte
 	v1Found := false
@@ -2588,6 +2620,9 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 	}
 	if projectID == "" {
 		return nil, errors.New("cannot infer projectId (v1 state.json missing or lacks projectId); pass --project-id explicitly")
+	}
+	if err := checkNoSecrets(projectID); err != nil {
+		return nil, errors.New("projectId rejected: matched secret pattern")
 	}
 
 	events, sourceCount, warnings, err := prepareV1MigrationEvents(loaded, rawV1, projectID)
@@ -3146,7 +3181,33 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 	if strings.TrimSpace(in.ProjectID) == "" {
 		return nil, nil, errors.New("projectId is required")
 	}
-	ts := strings.TrimSpace(in.RecordedAt)
+	mergedAtStr := strings.TrimSpace(in.Finding.MergedAt)
+	topMergedAt := strings.TrimSpace(in.MergedAt)
+	if mergedAtStr != "" && topMergedAt != "" {
+		t1, e1 := parseTimestamp(mergedAtStr)
+		t2, e2 := parseTimestamp(topMergedAt)
+		if e1 != nil || e2 != nil {
+			return nil, nil, errors.New("invalid mergedAt timestamp (expected RFC3339)")
+		}
+		if !t1.Equal(t2) {
+			return nil, nil, errors.New("conflicting mergedAt and finding.mergedAt timestamps")
+		}
+	} else if mergedAtStr == "" {
+		mergedAtStr = topMergedAt
+	}
+	if mergedAtStr != "" {
+		if in.Event != "pr_merged" {
+			return nil, nil, errors.New("mergedAt is only valid for pr_merged events")
+		}
+		if _, err := parseTimestamp(mergedAtStr); err != nil {
+			return nil, nil, errors.New("invalid mergedAt timestamp (expected RFC3339)")
+		}
+	}
+	explicitRecordedAt := strings.TrimSpace(in.RecordedAt)
+	if in.Event == "pr_merged" && mergedAtStr == "" && explicitRecordedAt == "" {
+		return nil, nil, errors.New("pr_merged requires an explicit authentic merge timestamp via finding.mergedAt or recordedAt (refusing to default to inspection time)")
+	}
+	ts := explicitRecordedAt
 	if ts == "" {
 		ts = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -3160,6 +3221,7 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 	findingCopy := in.Finding
 	findingCopy.Category = strings.TrimSpace(in.Finding.Category)
 	findingCopy.Categories = cats
+	findingCopy.MergedAt = mergedAtStr
 	if findingCopy.RefType == "" && findingCopy.RefURL != "" {
 		findingCopy.RefType = classifyRefURL(findingCopy.RefURL)
 	}
@@ -3671,7 +3733,13 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					wasOpen := rr.status == "pr_open"
 					rr.status = "merged"
 					rr.everMerged = true
-					rr.mergedAt = evTime
+					mergedAt := evTime
+					if strings.TrimSpace(ev.Finding.MergedAt) != "" {
+						if mt, merr := parseTimestamp(ev.Finding.MergedAt); merr == nil {
+							mergedAt = mt
+						}
+					}
+					rr.mergedAt = mergedAt
 					if len(ev.Finding.TaskKeys) > 0 {
 						rr.covered = map[string]bool{}
 						for _, tk := range ev.Finding.TaskKeys {
@@ -3680,8 +3748,10 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 							}
 						}
 					} else if !wasOpen {
-						for tk := range ct.activeFailed {
-							rr.covered[tk] = true
+						for tk, failTm := range ct.activeFailed {
+							if !failTm.After(mergedAt) {
+								rr.covered[tk] = true
+							}
 						}
 					}
 					ct.activeRefKey = rr.refKey
@@ -4093,9 +4163,11 @@ type T3ThreadSummary struct {
 }
 
 type T3ThreadListInput struct {
-	ProjectID       string             `json:"projectId,omitempty"`
-	CurrentThreadID string             `json:"currentThreadId,omitempty"`
-	Threads         *[]T3ThreadSummary `json:"threads"`
+	ProjectID        string             `json:"projectId,omitempty"`
+	CurrentThreadID  string             `json:"currentThreadId,omitempty"`
+	ExcludeThreadIDs []string           `json:"excludeThreadIds,omitempty"`
+	ScheduledTasks   []T3ScheduledTask  `json:"scheduledTasks,omitempty"`
+	Threads          *[]T3ThreadSummary `json:"threads"`
 }
 
 type CandidateDecision struct {
@@ -4176,6 +4248,53 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 
 	excludeCanon := canonicalThreadID(excludeThreadID)
 	excludeProj := embeddedThreadProject(excludeThreadID)
+	type scopedThreadExclusion struct {
+		canonID string
+		project string
+		reason  string
+	}
+	var extraExclusions []scopedThreadExclusion
+	for _, rawEx := range list.ExcludeThreadIDs {
+		trimmed := strings.TrimSpace(rawEx)
+		if trimmed == "" {
+			continue
+		}
+		if err := checkNoSecrets(trimmed); err != nil {
+			return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
+		}
+		extraExclusions = append(extraExclusions, scopedThreadExclusion{
+			canonID: canonicalThreadID(trimmed),
+			project: embeddedThreadProject(trimmed),
+			reason:  "excluded_thread",
+		})
+	}
+	for _, st := range list.ScheduledTasks {
+		for _, field := range []string{st.ScheduledTaskID, st.ProjectID, st.BoundThreadID} {
+			if err := checkNoSecrets(field); err != nil {
+				return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
+			}
+		}
+		if selfTaskID == "" || strings.TrimSpace(st.ScheduledTaskID) != selfTaskID {
+			continue
+		}
+		bound := strings.TrimSpace(st.BoundThreadID)
+		if bound == "" {
+			continue
+		}
+		boundProj := strings.TrimSpace(st.ProjectID)
+		boundEmbProj := embeddedThreadProject(bound)
+		if boundProj != "" && boundEmbProj != "" && boundProj != boundEmbProj {
+			continue
+		}
+		if boundProj == "" {
+			boundProj = boundEmbProj
+		}
+		extraExclusions = append(extraExclusions, scopedThreadExclusion{
+			canonID: canonicalThreadID(bound),
+			project: boundProj,
+			reason:  "self_improvement_bound_thread",
+		})
+	}
 	res := CandidateSelectionResult{
 		ProjectID:       effectiveFilter,
 		BatchSize:       batchSize,
@@ -4237,13 +4356,14 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 
 		base := CandidateDecision{
-			RootThreadID: canonID,
-			RawThreadID:  rawID,
-			RunID:        runID,
-			Status:       th.Status,
-			FinishedAt:   finishedAt,
-			Title:        safeTitle,
-			Link:         safeLink,
+			RootThreadID:           canonID,
+			RawThreadID:            rawID,
+			RunID:                  runID,
+			Status:                 th.Status,
+			FinishedAt:             finishedAt,
+			NeedsRunTimestampCheck: usedUpdatedAtFallback,
+			Title:                  safeTitle,
+			Link:                   safeLink,
 		}
 
 		skip := func(reason string) {
@@ -4265,6 +4385,17 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 		if excludeCanon != "" && canonID == excludeCanon && (excludeProj == "" || proj == "" || excludeProj == proj) {
 			skip("current_thread")
+			continue
+		}
+		excludedByExtra := ""
+		for _, ex := range extraExclusions {
+			if canonID == ex.canonID && (ex.project == "" || proj == "" || ex.project == proj) {
+				excludedByExtra = ex.reason
+				break
+			}
+		}
+		if excludedByExtra != "" {
+			skip(excludedByExtra)
 			continue
 		}
 		if selfTaskID != "" && th.ScheduledTaskID == selfTaskID {

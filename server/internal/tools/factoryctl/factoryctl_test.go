@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -3244,6 +3245,280 @@ func TestRound12FinalRegressions(t *testing.T) {
 		var out bytes.Buffer
 		if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, strings.NewReader(payload), &out); err == nil {
 			t.Fatalf("validate-result must reject duplicate JSON keys: %s", payload)
+		}
+	}
+}
+
+func TestRound13FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. P1-1: Platform signing_key, master_key, and OAuth PKCE code_verifier rejected across score-record/select-candidates/V1 migration,
+	// while [REDACTED] controls stay accepted!
+	seed := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x51}, 32))
+	for _, tc := range []struct {
+		name, key, val     string
+		jsonForm, redacted bool
+	}{
+		{"redacted_signing", "OPENGENT_AUTH__SIGNING_KEY", "[REDACTED]", false, true},
+		{"redacted_pkce", "code_verifier", "[REDACTED]", true, true},
+		{"signing_env", "OPENGENT_AUTH__SIGNING_KEY", seed, false, false},
+		{"master_env", "OPENGENT_SECRETS__MASTER_KEY", seed, false, false},
+		{"signing_json", "signing_key", seed, true, false},
+		{"master_json", "master_key", seed, true, false},
+		{"oauth_pkce", "code_verifier", strings.Repeat("pK7", 15), true, false},
+	} {
+		text := tc.key + "=" + tc.val
+		if tc.jsonForm {
+			b, _ := json.Marshal(map[string]string{tc.key: tc.val})
+			text = string(b)
+		}
+		if (checkNoSecrets(text) == nil) != tc.redacted {
+			t.Fatalf("%s: checkNoSecrets mismatch (wantRedacted=%v)", tc.name, tc.redacted)
+		}
+		if !tc.redacted {
+			if _, _, err := RecordJudgeScores(loaded, t.TempDir(), JudgeInput{
+				ProjectID: "proj", RootThreadID: "t1", RunID: "r1", Status: "completed", RecordedAt: "2026-12-12T00:00:00Z",
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause", Summary: text}},
+			}, "rev", "drv", "mdl"); err == nil {
+				t.Fatalf("%s: score-record must reject unredacted key", tc.name)
+			}
+			var candOut bytes.Buffer
+			rawCand, _ := json.Marshal(T3ThreadListInput{
+				ProjectID: "proj",
+				Threads:   &[]T3ThreadSummary{{ThreadID: "t1", Title: text, LatestRunID: "r1", Status: "completed"}},
+			})
+			if err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir(), "--project-id", "proj"}, bytes.NewReader(rawCand), &candOut); err != nil {
+				t.Fatalf("%s: select-candidates failed: %v", tc.name, err)
+			}
+			if bytes.Contains(candOut.Bytes(), []byte(tc.val)) {
+				t.Fatalf("%s: select-candidates leaked value", tc.name)
+			}
+		}
+	}
+
+	// 2. P1-2: schedule-plan sanitizes credentials in drifted titles and report/migrate-v1/schedule-plan reject credential projectId without echo!
+	planBase, err := BuildSchedulePlan(loaded, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := strings.Repeat("Q7R", 4)
+	exp0 := planBase.Expected[0]
+	for _, title := range []string{"pairing_credential=" + marker, "pairing_credential=[REDACTED]", "ordinary title"} {
+		task := T3ScheduledTask{ScheduledTaskID: exp0.ScheduledTaskID, Title: title, Prompt: exp0.ThinPrompt, Enabled: exp0.Enabled}
+		task.Schedule.Type = "fixed_time"
+		task.Schedule.TimeOfDay = exp0.LocalTimeOfDay
+		curFile := filepath.Join(t.TempDir(), "sched.json")
+		rawSched, _ := json.Marshal(map[string]any{"tasks": []T3ScheduledTask{task}})
+		_ = os.WriteFile(curFile, rawSched, 0o600)
+		var out bytes.Buffer
+		err := run([]string{"schedule-plan", "--repo", repoRootForTest(t), "--current", curFile}, nil, &out)
+		if bytes.Contains(out.Bytes(), []byte(marker)) || (err != nil && strings.Contains(err.Error(), marker)) {
+			t.Fatalf("schedule-plan leaked marker for title %q", title)
+		}
+		if !strings.Contains(title, marker) && (err != nil || !bytes.Contains(out.Bytes(), []byte(`"drift"`))) {
+			t.Fatalf("safe drift control failed for %q: err=%v out=%s", title, err, out.String())
+		}
+	}
+	for _, cmd := range []string{"report", "migrate-v1", "schedule-plan"} {
+		var out bytes.Buffer
+		args := []string{cmd, "--repo", repoRootForTest(t), "--project-id", "pairing_credential=" + marker}
+		switch cmd {
+		case "report":
+			args = append(args, "--ledger-dir", t.TempDir(), "--format", "json")
+		case "migrate-v1":
+			args = append(args, "--ledger-dir", t.TempDir(), "--dry-run")
+		}
+		err := run(args, nil, &out)
+		if err == nil || bytes.Contains(out.Bytes(), []byte(marker)) || strings.Contains(err.Error(), marker) {
+			t.Fatalf("%s must reject credential projectId without echo: err=%v out=%s", cmd, err, out.String())
+		}
+	}
+
+	// 3. P1-3: Live pr_merged requires explicit authentic merge timestamp (finding.mergedAt or recordedAt),
+	// and uses finding.mergedAt (not delayed inspection recordedAt) for recurrence & verification gating!
+	clockDir := t.TempDir()
+	_, _, err = RecordJudgeScores(loaded, clockDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "t0", RunID: "r1", Status: "completed",
+		RecordedAt: "2026-12-12T01:00:00Z", TaskFinishedAt: "2026-12-12T01:00:00Z",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "mostly_inefficient", Category: "cause"},
+			"test-quality": {Label: "well_tested", Category: "pass"},
+		},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/534"}
+	if _, _, err := RecordFindingTransition(loaded, clockDir, FindingInput{
+		ProjectID: "proj", Event: "pr_opened", RecordedAt: "2026-12-12T01:30:00Z", Finding: prRef,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Missing BOTH mergedAt and recordedAt on live pr_merged must be rejected (keeps pr_open)!
+	if _, _, err := RecordFindingTransition(loaded, clockDir, FindingInput{
+		ProjectID: "proj", Event: "pr_merged", Finding: prRef,
+	}); err == nil {
+		t.Fatalf("live pr_merged without mergedAt or recordedAt must be rejected")
+	}
+	// Explicit finding.mergedAt = 02:12:28Z recorded much later at 20:11:37Z MUST still classify 03:12:28Z failure as post-merge recurrence!
+	prMergedRef := prRef
+	prMergedRef.MergedAt = "2026-12-12T02:12:28Z"
+	if _, _, err := RecordFindingTransition(loaded, clockDir, FindingInput{
+		ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-12T20:11:37Z", Finding: prMergedRef,
+	}); err != nil {
+		t.Fatalf("pr_merged with authentic finding.mergedAt failed: %v", err)
+	}
+	_, stClock, err := RecordJudgeScores(loaded, clockDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "t1", RunID: "r1", Status: "completed",
+		RecordedAt: "2026-12-12T20:12:00Z", TaskFinishedAt: "2026-12-12T03:12:28Z",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "mostly_inefficient", Category: "cause"},
+			"test-quality": {Label: "well_tested", Category: "pass"},
+		},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stClock.Findings["cause"].Status != "reopened" {
+		t.Fatalf("failure at 03:12:28Z after mergedAt=02:12:28Z must reopen even when reconciled at 20:11:37Z, got %+v", stClock.Findings["cause"])
+	}
+	if _, _, err := RecordFindingTransition(loaded, clockDir, FindingInput{
+		ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-12T20:15:00Z", Finding: prRef,
+	}); err == nil {
+		t.Fatalf("verification_completed must be rejected on reopened finding")
+	}
+
+	// 4. P2-1: Foreign thread:project:<other>: prefix rejected in BOTH V1 migration (before backup) and V2 replay!
+	migForeignDir := t.TempDir()
+	v1Foreign := `{"timestamp":"2026-12-11T10:00:00Z","threadId":"thread:project:outside:item0","efficiency":{"score":0.4,"category":"cause","reason":"slow"},"testQuality":{"score":1.0,"category":"pass"}}` + "\n"
+	_ = os.WriteFile(filepath.Join(migForeignDir, v1ScoresName), []byte(v1Foreign), 0o600)
+	_ = os.WriteFile(filepath.Join(migForeignDir, v1StateName), []byte(`{"projectId":"proj"}`), 0o600)
+	if _, err := MigrateV1Ledger(loaded, migForeignDir, "", true); err == nil {
+		t.Fatalf("dry-run V1 migration must reject foreign thread:project:outside: prefix")
+	}
+	if _, err := MigrateV1Ledger(loaded, migForeignDir, "", false); err == nil {
+		t.Fatalf("real V1 migration must reject foreign thread:project:outside: prefix")
+	}
+	replayForeignDir := t.TempDir()
+	for i := range 3 {
+		_, _, err := RecordJudgeScores(loaded, replayForeignDir, JudgeInput{
+			ProjectID: "proj", RootThreadID: fmt.Sprintf("old%d", i), RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z",
+			Judgments:  map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rawEvs, _ := os.ReadFile(filepath.Join(replayForeignDir, eventsV2Name))
+	tampered := strings.ReplaceAll(string(rawEvs), `"rootThreadId":"old`, `"rootThreadId":"thread:project:outside:old`)
+	_ = os.WriteFile(filepath.Join(replayForeignDir, eventsV2Name), []byte(tampered), 0o600)
+	evsF, corruptF, _ := readLedgerEvents(replayForeignDir, loaded)
+	nt1 := 1
+	stF := ComputeLedgerState(loaded, evsF, corruptF, "proj", &nt1)
+	if corruptF != 3 || stF.Gate.ProposalAllowed {
+		t.Fatalf("tampered foreign project prefix in V2 replay must mark 3 corrupt lines and block proposals, got corrupt=%d allowed=%v", corruptF, stF.Gate.ProposalAllowed)
+	}
+
+	// 5. P2-2 & P2-3: Ordinary non-V1 threads falling back to updatedAt MUST set NeedsRunTimestampCheck=true,
+	// and bound self-improvement threadIds passed via ScheduledTasks/--schedules/ExcludeThreadIDs are excluded even when renamed!
+	selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
+	ordinaryRows := []T3ThreadSummary{
+		{ThreadID: "ord-updated-only", ProjectID: "proj", LatestRunID: "r1", Title: "normal", Status: "completed", UpdatedAt: "2026-12-12T13:00:00Z"},
+		{ThreadID: "ord-explicit-comp", ProjectID: "proj", LatestRunID: "r1", Title: "normal", Status: "completed", CompletedAt: "2026-12-12T11:00:00Z", UpdatedAt: "2026-12-12T13:00:00Z"},
+		{ThreadID: "bound-self-renamed", ProjectID: "proj", LatestRunID: "r1", Title: "renamed-no-marker", Status: "completed", UpdatedAt: "2026-12-12T13:00:00Z"},
+	}
+	selRes, err := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{
+		ProjectID:       "proj",
+		CurrentThreadID: "independent-measure",
+		ScheduledTasks:  []T3ScheduledTask{{ScheduledTaskID: selfTaskID, ProjectID: "proj", BoundThreadID: "bound-self-renamed"}},
+		Threads:         &ordinaryRows,
+	}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selRes.SelectedCount != 2 || !selRes.Selected[0].NeedsRunTimestampCheck || selRes.Selected[1].NeedsRunTimestampCheck {
+		t.Fatalf("ordinary updatedAt fallback must set NeedsRunTimestampCheck=true while explicit CompletedAt sets false: %+v", selRes.Selected)
+	}
+	if selRes.SkippedCount != 1 || selRes.Skipped[0].Reason != "self_improvement_bound_thread" {
+		t.Fatalf("renamed bound self-improvement thread must be skipped via boundThreadId: %+v", selRes.Skipped)
+	}
+
+	// 6. P2-4: schedule-plan distinguishes omitted prompt (status="incomplete") from matching ("in_sync") and changed ("drift").
+	for _, mode := range []string{"summary", "full", "changed"} {
+		tasks := make([]map[string]any, 0, len(planBase.Expected))
+		for _, e := range planBase.Expected {
+			row := map[string]any{
+				"scheduledTaskId": e.ScheduledTaskID,
+				"projectId":       "proj",
+				"title":           e.DisplayName,
+				"enabled":         e.Enabled,
+				"schedule":        map[string]any{"type": "fixed_time", "timeOfDay": e.LocalTimeOfDay, "weekdays": e.LocalWeekdays},
+			}
+			switch mode {
+			case "full":
+				row["prompt"] = e.ThinPrompt
+			case "changed":
+				row["prompt"] = "changed"
+			}
+			tasks = append(tasks, row)
+		}
+		curPath := filepath.Join(t.TempDir(), "s.json")
+		rawS, _ := json.Marshal(map[string]any{"tasks": tasks})
+		_ = os.WriteFile(curPath, rawS, 0o600)
+		var out bytes.Buffer
+		if err := run([]string{"schedule-plan", "--repo", repoRootForTest(t), "--current", curPath}, nil, &out); err != nil {
+			t.Fatalf("schedule-plan %s failed: %v", mode, err)
+		}
+		var parsed SchedulePlanOutput
+		if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range parsed.Diffs {
+			switch mode {
+			case "summary":
+				if d.Status != "incomplete" {
+					t.Fatalf("omitted prompt must yield status=incomplete, got %s (%+v)", d.Status, d.Differences)
+				}
+			case "full":
+				if d.Status != "in_sync" {
+					t.Fatalf("matching full schedule must yield in_sync, got %s (%+v)", d.Status, d.Differences)
+				}
+			case "changed":
+				if d.Status != "drift" {
+					t.Fatalf("changed prompt must yield drift, got %s (%+v)", d.Status, d.Differences)
+				}
+			}
+		}
+	}
+
+	// 7. P2-5: validate-result rejects gateTriggered=false with proposalAllowed=true while accepting consistent envelopes!
+	for _, tc := range []struct {
+		gate, prop bool
+		newTasks   int
+		wantOK     bool
+	}{
+		{false, false, 0, true},
+		{false, false, 1, true},
+		{true, false, 0, true},
+		{true, true, 1, true},
+		{false, true, 1, false},
+		{true, true, 0, false},
+	} {
+		rawEnv, _ := json.Marshal(map[string]any{
+			"stage":           "measure",
+			"factoryDigest":   loaded.Digest,
+			"newTasksScored":  tc.newTasks,
+			"gateTriggered":   tc.gate,
+			"proposalAllowed": tc.prop,
+		})
+		var out bytes.Buffer
+		err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, bytes.NewReader(rawEnv), &out)
+		if (err == nil) != tc.wantOK {
+			t.Fatalf("measure envelope gate=%v prop=%v new=%d: wantOK=%v got err=%v", tc.gate, tc.prop, tc.newTasks, tc.wantOK, err)
 		}
 	}
 }
