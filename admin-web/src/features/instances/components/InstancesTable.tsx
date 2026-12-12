@@ -2,14 +2,23 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
-import { ChevronDownIcon, LayersIcon, PinIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  LayersIcon,
+  PinIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -33,7 +42,7 @@ import {
   useImageNames,
 } from "~/features/custom-images/components/InstanceImage";
 import { canRun } from "~/features/instances/actions";
-import { type InstanceFilters, instancesQuery } from "~/features/instances/api";
+import { type InstanceFilters, instanceKeys, instancesQuery } from "~/features/instances/api";
 import { InstanceActionsMenu } from "~/features/instances/components/InstanceActionsMenu";
 import { formatResources } from "~/features/instances/format";
 import { useBulkInstanceAction } from "~/features/instances/useInstanceAction";
@@ -276,6 +285,15 @@ export function InstancesTable({
   ];
 
   const selected = (query.data?.items ?? []).filter((i) => selection[i.id]);
+  const deletePreviewIds =
+    bulkPending?.action === "delete" ? bulkPending.eligible.map((i) => i.id) : [];
+  const deletePreview = useQuery({
+    queryKey: [...instanceKeys.all(tenant), "delete-preview", deletePreviewIds],
+    queryFn: () =>
+      api.instances.previewDelete({ body: { instance_ids: deletePreviewIds, force: false } }),
+    enabled: deletePreviewIds.length > 0,
+    retry: false,
+  });
   const requestBulk = (action: BulkAction) => {
     const eligible = selected.filter((i) => canRun(i.state, action));
     if (eligible.length === 0) return;
@@ -475,7 +493,53 @@ export function InstancesTable({
             setSelection({});
             void runBulkAction(action, eligible);
           }}
-        />
+        >
+          {bulkPending.action === "delete" && deletePreview.data ? (
+            <Alert data-testid="bulk-delete-preview">
+              <TriangleAlertIcon />
+              <AlertTitle>{t("instances:bulk.deletePreview.title")}</AlertTitle>
+              <AlertDescription>
+                <ul className="mt-1 flex flex-col gap-1 text-xs">
+                  {deletePreview.data.immediate_purge_count > 0 ? (
+                    <li className="font-medium text-destructive">
+                      {t("instances:bulk.deletePreview.immediatePurge", {
+                        count: deletePreview.data.immediate_purge_count,
+                      })}
+                    </li>
+                  ) : null}
+                  {deletePreview.data.grace_period_count > 0 ? (
+                    <li>
+                      {t("instances:bulk.deletePreview.gracePeriod", {
+                        count: deletePreview.data.grace_period_count,
+                      })}
+                    </li>
+                  ) : null}
+                  {deletePreview.data.recovery_protected_count > 0 ? (
+                    <li>
+                      {t("instances:bulk.deletePreview.recoveryProtected", {
+                        count: deletePreview.data.recovery_protected_count,
+                      })}
+                    </li>
+                  ) : null}
+                  {deletePreview.data.recovery_blocked_count > 0 ? (
+                    <li className="font-medium text-destructive">
+                      {t("instances:bulk.deletePreview.recoveryBlocked", {
+                        count: deletePreview.data.recovery_blocked_count,
+                      })}
+                    </li>
+                  ) : null}
+                  {deletePreview.data.ineligible_count > 0 ? (
+                    <li className="text-muted-foreground">
+                      {t("instances:bulk.deletePreview.ineligible", {
+                        count: deletePreview.data.ineligible_count,
+                      })}
+                    </li>
+                  ) : null}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </ConfirmDialog>
       ) : null}
     </>
   );

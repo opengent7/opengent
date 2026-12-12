@@ -1,8 +1,8 @@
 # Runtime 自动登记与统一 T3 Provider 策略重构规划（D-131）
 
-> 状态：已完成（Phase 1–4 全部落地；Phase 0 全量镜像层与真机回合实测待在构建机补录）
-> 最后核对：2026-12-08（Phase 1–4 全部代码、迁移、SDK、Admin Web 与 T3Code 落地并验收通过）
-> 关联代码：runtime/Dockerfile、runtime/bin/、Makefile、scripts/build-runtime-multiarch.sh、server/cmd/runtime-agent/main.go、server/internal/domain/catalog.go、server/internal/domain/catalog_acp.go、server/internal/domain/agent_package.go、server/internal/domain/runtime_manifest.go、server/internal/domain/settings.go、server/internal/service/catalog.go、server/internal/service/catalog_tenant.go、server/internal/service/acp_delivery.go、server/internal/service/agent_package_delivery.go、server/internal/service/model_gateway_instance.go、server/internal/service/egress_request.go、server/internal/registry/client.go、server/internal/oginit/acpinstall.go、server/internal/oginit/subscriptions.go、server/internal/runtimeagent/agent.go、server/internal/runtimeagent/manifest.go、server/internal/runtimeagent/config.go、server/internal/runtimeagent/model.go、server/internal/runtimeagent/adapter/、admin-web/src/features/platform/、admin-web/src/features/agents/、t3code/packages/contracts/src/managedPolicy.ts、t3code/packages/shared/src/managedPolicyFile.ts、t3code/apps/server/src/policy/ManagedPolicy.ts、t3code/apps/server/src/policy/managedProviders.ts、t3code/apps/server/src/opengent/providerPolicy.ts、t3code/apps/server/src/opengent/providerSettings.ts、t3code/apps/web/src/opengent/localPlatformModels.ts
+> 状态：进行中（Phase 1–4 代码已落地并沉淀至 `runtime/arch-capabilities.md`；仅余 Phase 0 构建机镜像层体积与沙箱真机实测待补录）
+> 最后核对：2026-12-12（基线提交 978e594c；状态更正为进行中，Phase 1–4 最终语义已沉淀至 `docs/runtime/`，待 Phase 0 实测闭环后归档）
+> 关联代码：runtime/Dockerfile、Makefile、scripts/build-runtime-multiarch.sh、server/internal/domain/、server/internal/service/、server/internal/registry/、server/internal/oginit/、server/internal/runtimeagent/、admin-web/src/features/platform/、admin-web/src/features/agents/、t3code/apps/server/src/policy/、t3code/apps/web/src/opengent/
 
 本文承载 OpenGent 对 **Runtime 版本运维流程** 与 **Agent 目录 / T3 Provider 配置改写机制** 的重构实施方案，对应正式技术决策 **[D-131](decisions.md)**（含对 D-074 的部分修订、D-129 个人订阅开关落地，以及 PRD v1.51 §9 / §18.2 第 10 项更新）。
 
@@ -322,7 +322,7 @@ flowchart TB
 - **PR 3.3（通道 C 泛化与通道 B 标弃用，已完成）**：
   - 扩展 `oginit/acpinstall.go` 增加 `CLIRoot = ".opengent/cli"`、`OpInstallCLI` 与 `SyncAll`（已撤回/拉黑条目自动清理并回退镜像 CLI；升级下载瞬时失败保留当前可用覆盖），并在 `runtime-agent` 中置于 `Expand` 与 drain 锁之后执行（默认每次配置同步均清理旧覆盖以防 N-1 控制面回滚残留，仅控制面查库异常时置 `PreserveCLIOverrides` 降级保活）；更新 `runtime/bin/{claude,codex,opencode,pi,agy}` 全部 5 个包装脚本优先解析 `~/.opengent/cli/<key>/current/opengent-entry`（R8 拦截始终前置生效）；
   - 新增平台目录表 `runtime_cli_overrides`、`domain.NormalizeCLIOverride`（复用 SSRF + `npm sha512` / `binary sha256` 校验）、`/platform/cli-overrides` CRUD + `:block` API（写审计、`ogctl` 分类与 `make api-compat` 兼容）、全目标 `CLIOverrideDelivery` 下发（按驱动取最新记录，最新记录拉黑即回退镜像 CLI 不静默复活旧覆盖）以及将活跃覆盖下载域名自动并入 `agent_packages` 出站预设（保障 K8s 与沙箱默认拒绝出站下可用）；
-  - 在 OpenAPI（8 个旧版 `agent-packages` 端点标 `deprecated: true`、保留全部 `operationId`）、[plan-execution-runtime.md](plan-execution-runtime.md) §6.1 与 Admin Web 正式将通道 B 标为废弃。
+  - 在 OpenAPI（8 个旧版 `agent-packages` 端点标 `deprecated: true`、保留全部 `operationId`）、[arch-platform.md](../runtime/arch-platform.md)（原 [archive/plan-execution-runtime.md](../archive/plan-execution-runtime.md) §6.1）与 Admin Web 正式将通道 B 标为废弃。
 - **验收**：实例内 `agent` 用户无法修改 `/etc/t3code/policy.json`，直接编辑 `.t3/userdata/settings.json` 注入 `launchArgs`/`homePath`/`shadowHomePath` 或模型环境变量也会在加载期被剥离；K8s 与沙箱目标均可通过通道 C 经出站预设验证应急版本覆盖；旧版 Runtime（无 `managed_policy` feature）无缝回退旧路径。
 
 ### Phase 4：自助治理——D-129 开关落地与 Provider 审批申请流（2–3 周，3 个 PR，已完成）
@@ -346,7 +346,7 @@ flowchart TB
 
 ### 5.1 与既有设计文档的关系
 - **[plan-client-instance-environment.md](plan-client-instance-environment.md)**：两篇方案高度互补。该文负责成员端“实例→云端环境、选 Agent 即开始、被动不唤醒”；本文负责平台/Admin Web/Runtime/本地 D-098 的“Agent 目录→T3 Provider 统一策略与 Runtime 自动化”，同时直接解决其 Q6（凭据热更新前置）与 Q8（创建前获取统一可用 Provider 与模型）。
-- **[plan-execution-runtime.md](plan-execution-runtime.md)**：第 6 节的 Agent Package 分发机制将在 Phase 3 落地后更新状态，明确由通道 A + 通道 C 取代。
+- **[arch-platform.md](../runtime/arch-platform.md)**（原 [archive/plan-execution-runtime.md](../archive/plan-execution-runtime.md) 第 6 节）：Agent Package 分发机制将在 Phase 3 落地后更新状态，明确由通道 A + 通道 C 取代。
 
 ### 5.2 已确认事项记录（2026-12-08）
 1. **Phase 2 首批扩展预装**：已确认除 `claude-code`、`codex` 外，新增预装 **`opencode`、`pi`、`antigravity`**（`qwen-code` 继续走通道 C；`gemini-cli` 待模型网关补齐 `gemini` 协议后再评估）。

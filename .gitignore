@@ -257,6 +257,10 @@ go.work.sum
 # make image-binaries 的产物（平台镜像以 GO_BINARIES=go-prebuilt 打包）
 /.build/
 
+# 操作系统临时元数据
+.DS_Store
+Thumbs.db
+
 # 个人编辑器 / AI 助手设置与本地笔记（不入库）
 /.claude/settings.json
 /.claude/settings.local.json

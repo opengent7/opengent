@@ -1,8 +1,8 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-12-12（同步 `images` 工作流按 `scripts/detect-publish-targets.sh` 增量构建发布受影响组件、未改动组件零上传别称复用前序标签）。此前 2026-12-10（补齐 `runtime.bootstrapImageRef` / `bootstrapManifestFile` / `privateRegistries` / `insecureRegistries` 模板透传与校验，控制面启动按固定摘要自动幂等登记并支持瞬时网络故障退避重试，D-131）。此前 2026-12-03（基线提交 13de2009；自带 PostgreSQL 默认升级为 `postgres:18-alpine` 与 `/var/lib/postgresql` 挂载布局，D-119；修正发布检查中 `modelGateway.enabled` 默认值，补充 `imageBuild.allowTenantBuilders` / `requireSandboxedBuilders`、`database.app_role` 与 `rollout environment-id` 前置条件）。此前 2026-11-27（Operator Chart `scheduleTimeout`：实例 Pod 无法调度时的等待时间，D-115）。此前 2026-11-17（链接到生成的配置参考 `server/internal/config/REFERENCE.md`）。此前 2026-11-06（`images` 工作流：runner 上交叉编译、`latest` 只跟随 main 最新提交，D-097）。此前 2026-11-05（`modelGateway.enabled` 默认改为 `true`，D-095；实例地址只在默认端口提供；模型网关的 Helm 升级与多副本实测）。此前 2026-10-25（`modelGateway.backendCostSyncInterval`（第 202 项，默认 `0s` 不做周期同步，`OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL`，只有控制面使用，`1h`–`24h`）；同日`modelGateway.managementLockoutRecovery`（第 172 项，`restart` 默认 / `cooldown`，只下发给 Gateway：`OPENGENT_MODEL_GATEWAY__MANAGEMENT_LOCKOUT_RECOVERY`）；同日发布检查“外部 connector 兼容性”：已知情况与部署条件以兼容性记录为准，Admin Web 读插件目录显示；同日 `modelGateway.continuationTTL`：有状态 continuation 绑定的有效期（`OPENGENT_MODEL_GATEWAY__CONTINUATION_TTL`，默认 `168h`）；同日 `sub2api.enabled` 时设置 `OPENGENT_MODEL_GATEWAY__BUNDLED_SUB2API_URLS`（平台自带的 Sub2API 不能用于租户连接的专属后端级别））。此前 2026-10-24（`modelGateway.pluginDigestMismatch`（D-084 第 92 项）；同日 `modelGateway.metricsPort`：模型网关 `/metrics`；同日 Operator Chart 按 `builds.enabled` 设置 `OPENGENT_OPERATOR_BUILDS_ENABLED`，默认安装不再因 ImageBuild CRD 存在而监视构建、Operator 不再退出；同日滚动升级跨越 `20261023150000_custom_images` 不再需要先停旧 server：套餐的镜像配额移到 `plans.image_quotas`（迁移 `20261024020000_plan_image_quotas`），读取已保存的配额忽略未知键，升级实测增加 preimg 版本与 `TestPlanQuotasRollingUpgrade`；同日模型网关发布检查：升级 / 回滚实测 `scripts/verify-model-gateway-upgrade.sh`，迁移范围、滚动升级窗口与 `down-to` 的影响按实测更正；同日 `og-registry` 权限告警显示在机器详情，只在开启构建服务时通知）。此前 2026-10-23（K8s 拉取凭据 `og-registry` 的写入权限：模式 B RBAC 清单与凭据检查告警，Operator Chart 无需改动；Operator Chart `builds.*`，自定义镜像 CI7a；平台内置镜像仓库 `registry.*` 与 `imageBuild.enabled`，自定义镜像 CI2；同日公网中继：`gateway.relay.*` 与控制面 `tunnel.relayEntry.*`，D-080）。此前 2026-10-22（可选的 Sub2API：`sub2api.enabled`；外部 connector 放行；M6 L：模型网关配置项与发布检查）
-> 关联代码：deploy/helm/opengent/、deploy/helm/opengent/templates/registry.yaml、server/internal/registry/、deploy/helm/opengent/templates/sub2api.yaml、deploy/helm/opengent/files/sub2api-init-db.sh、scripts/package-charts.sh、scripts/detect-publish-targets.sh、scripts/publish-changed.sh、.github/workflows/charts.yml、server/internal/tunnel/router.go、server/internal/cache/、deploy/helm/opengent-operator/、.github/workflows/images.yml、server/internal/gateway/gateway.go、deploy/docker/Dockerfile、server/internal/store/store.go、server/internal/pki/pki.go、server/internal/config/config.go、server/internal/store/migrations/、server/internal/modelgateway/UPSTREAM.md、server/internal/app/gatewayapp/relay_connector.go、server/internal/config/relay.go、scripts/verify-model-gateway-upgrade.sh、server/test/mgupgrade/
+> 最后核对：2026-12-12（基线提交 978e594c；补齐引导故障恢复、私网阻断与 `gateway-plugins`、PDB/灾备与正式 `v*` 全量平台构建语义）
+> 关联代码：`deploy/helm/opengent/`、`deploy/helm/opengent-operator/`、`scripts/package-charts.sh`、`.github/workflows/images.yml`、`scripts/verify-model-gateway-upgrade.sh`
 
 全部配置项、对应的环境变量与默认值见 [`server/internal/config/REFERENCE.md`](../../server/internal/config/REFERENCE.md)（由代码生成）；本文只说明部署相关的取值。
 
@@ -23,8 +23,22 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 - **节点接入**：注册（8443，`<release>-enroll`，指向 server）与隧道（8444，`<release>-hub`，指向 Gateway）是 TCP，默认 `service.tunnel.type=LoadBalancer`；节点访问到的地址写入 `tunnel.enrollPublicAddr` / `tunnel.hubPublicAddr`，`tunnel.serverName` 为节点校验的证书名。
 - **数据库**：默认带一个单实例 PostgreSQL（`postgresql.enabled`，默认 `postgres:18-alpine`，PVC 挂载 `/var/lib/postgresql` 并使用镜像内置的版本化 `PGDATA=/var/lib/postgresql/18/docker`；已有自带 PostgreSQL 16 PVC 升级大版本前需先 `pg_dump` 导出并在新卷恢复，或迁往外部库）；生产建议外部高可用 PostgreSQL ≥ 15，设置 `database.url`（或放进 `secrets.existingSecret` 的 `database-url`）。server 启动时迁移，迁移由 PostgreSQL advisory lock 串行化，`server.replicas` 可以大于 1；server 与 Gateway 的 initContainer 分别等待数据库可连接、迁移创建应用角色，避免启动顺序导致的重启。生产模式下 server 与 Gateway 都要求 `database.app_role` 非空（默认 `opengent_app`，连接池切换为无登录权限角色以受 PostgreSQL RLS 约束），设为空会拒绝启动。
 - **对象存储**：`objectstore.endpoint` 指向任意 S3 兼容服务（D-047），或 `objectstore.silo.enabled` 启用自带的 PGSTY Silo（AGPL-3.0，独立服务，D-049）。控制面（快照）与 Gateway（桌面端更新源）使用同一组配置。
-- **Runtime 自动启动引导**（D-131）：`runtime.bootstrapImageRef` 随 Chart 发布携带对应版本的多架构 Runtime 镜像固定摘要（`repo@sha256:<64 位十六进制>`，仅填标签会直接拒绝渲染），经 `OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF` 注入控制面。控制面启动时从镜像 OCI Labels 读取版本号、T3 版本、能力声明与预装 CLI 清单并幂等登记（已存在同摘要则跳过；若启动瞬间遇到外部仓库瞬时网络故障，控制面不阻塞启动并在后台按退避策略自动重试）。默认晋升策略为 `manual`（登记并触发验证，待管理员确认发布或灰度）；私有化单租户可在「平台管理 → Runtime 版本 → 注册与校验策略」开启 `on_verified` 并配置验证项目，实现验证通过后自动发布并设为默认。离线环境可将 `runtime.bootstrapImageRef` 置空，或配合 `runtime.bootstrapManifestFile`（镜像内 `/opt/opengent/runtime.json` 副本）、`runtime.privateRegistries` / `runtime.insecureRegistries` 使用。
-- **模型网关**（M6 L，[arch-model-gateway.md](arch-model-gateway.md)）：`modelGateway.enabled`（默认 `true`，D-095；`false` 时 `/m/` 一律 404）同时下发给控制面与 Gateway（`OPENGENT_MODEL_GATEWAY__ENABLED`），`attemptUnknownAfter` 下发给控制面（`OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER`，默认 `1h`，最短 `5m`）；`backendCostSyncInterval`（`OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL`，默认 `0s`：外部后端实际费用不做周期同步；`1h`–`24h` 时对开启了“记录后端实际费用”的租户周期同步，第 202 项）；打开时 Gateway 另得到 `maxRequestBytes`、`requestReadTimeout`、`maxAttempts`、`accountMaxConcurrency`、`accountMaxRPM`、`affinityTTL`、`continuationTTL`、`managementLockoutRecovery`（`restart` 默认 / `cooldown`，其他取值渲染失败；外部后端管理请求连续被拒后的暂停是否 30 分钟后自动解除）（对应 `model_gateway.*`，默认值与校验范围见该文档“运维”）；`metricsPort` 大于 0（默认 `0`）时 Gateway 在该端口提供模型网关的 `/metrics`（`OPENGENT_MODEL_GATEWAY__METRICS_LISTEN_ADDR`，容器端口 `mg-metrics`，只在 Pod 网络内，例如允许列表之外被拒的端点计数）。`pluginDigestMismatch`（`fail` 默认 / `disable_plugin`，其他取值渲染失败）同时下发给控制面与 Gateway（`OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH`），决定插件 manifest 摘要不一致时拒绝启动还是只停用该插件（`arch-model-gateway.md`“插件目录”）。模型网关挂在代换端点 8446 上，Chart 只在 `tunnel.credentialPublicAddr` 非空时监听 8446，因此打开但该地址为空时 Chart 直接失败。
+### Runtime 自动启动引导（D-131）
+
+`runtime.bootstrapImageRef` 随 Chart 发布携带对应版本的多架构 Runtime 镜像固定摘要（`repo@sha256:<64 位十六进制>`，仅填标签会直接拒绝渲染），经 `OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF` 注入控制面。控制面启动时从镜像 OCI Labels 读取版本号、T3 版本、能力声明与预装 CLI 清单并幂等登记（已存在同摘要则跳过；瞬时故障后台按退避策略自动重试）。默认晋升策略为 `manual`（登记并触发验证，待管理员确认发布或灰度）；私有化单租户可在「平台管理 → Runtime 版本 → 注册与校验策略」开启 `on_verified`。离线环境可将 `runtime.bootstrapImageRef` 置空，或配合 `runtime.bootstrapManifestFile`（镜像内 `/opt/opengent/runtime.json` 副本）、`runtime.privateRegistries` / `runtime.insecureRegistries` 使用。
+
+常见引导故障与恢复：
+
+| 故障现象 | 原因 | 处置方式 |
+| --- | --- | --- |
+| `helm template` / `install` 渲染失败 | `runtime.bootstrapImageRef` 未使用 `@sha256:<64 hex>` 固定摘要 | 填写完整多架构 index digest，或离线场景显式设为 `""` |
+| 日志报仓库 `401 Unauthorized` | 私有镜像仓库未配置拉取凭据 | 配置 `runtime.privateRegistries` 凭据，或改用 `runtime.bootstrapManifestFile` |
+| 日志报 `http: server gave HTTP response to HTTPS client` | 自建明文 HTTP 仓库未放行 | 将仓库主机加入 `runtime.insecureRegistries` |
+| 日志报网络超时但 Pod 保持 Ready | 启动阶段外部仓库瞬时不可达 | 控制面不阻塞启动并后台指数退避重试；检查集群出口/代理后观察自动登记完成 |
+| 日志报 `manifest missing io.opengent.runtime.* labels` | 镜像为旧版或非标准构建 | 使用标准 `make runtime-image-multiarch` 构建的镜像，或改用手工登记 |
+| 已登记但新实例未切换版本 | 默认 `auto_promote=manual` | 在 Admin Web 确认验证通过后点击发布并设为默认（或按需切为 `on_verified`） |
+
+- **模型网关**（[arch-model-gateway.md](arch-model-gateway.md)）：`modelGateway.enabled`（默认 `true`，D-095；`false` 时 `/m/` 一律 404）同时下发给控制面与 Gateway（`OPENGENT_MODEL_GATEWAY__ENABLED`），`attemptUnknownAfter`（默认 `1h`，最短 `5m`）与 `backendCostSyncInterval`（默认 `0s`）下发给控制面；打开时 Gateway 另得到 `maxRequestBytes`、`requestReadTimeout`、`maxAttempts`、`accountMaxConcurrency`、`accountMaxRPM`、`affinityTTL`、`continuationTTL`、`managementLockoutRecovery`、`metricsPort`、`pluginDigestMismatch`、`blockPrivateUpstreams`（多租户 SaaS 建议 `true`，阻断私网 SSRF）与 `allowedPrivateUpstreams`。如需启用 D-134 第三方 Magpie 供应商插件，须使用 `gateway-plugins` 变体镜像并配置 `pluginSandboxMode=bwrap`（多副本场景注意 OAuth 会话粘滞路由，见 [arch-model-gateway.md](arch-model-gateway.md)）。模型网关挂在代换端点 8446 上，打开但 `tunnel.credentialPublicAddr` 为空时 Chart 渲染失败。
 
 ## 执行目标集群：Operator
 
@@ -95,7 +109,9 @@ gateway:
 
 ## 发布
 
-CI 工作流 `images` 在 main 与 `v*` 标签上按 `scripts/detect-publish-targets.sh` 推导的改动范围，将多架构镜像 `{server,gateway,node,egress,operator,relay}:{版本}` 增量推送到 `registry.cn-hangzhou.aliyuncs.com/opengent`（D-047）：只重新交叉编译并构建推送受影响组件，未改动组件通过 `docker buildx imagetools create` 服务端零上传复用前序版本标签（缺失时自动回退构建），无组件改动时直接跳过构建。镜像标签即二进制版本：标签构建为 `v0.2.0`，main 上的构建为短提交号；该提交仍是 main 最新提交时仅移动本次改动组件的 `latest`（每个提交单独成组、可能并行完成，旧提交不覆盖新提交）。Go 可执行文件在 runner 上按目标子集交叉编译（`scripts/build-image-binaries.sh --targets …`，Go 构建缓存持久），镜像以 `GO_BINARIES=go-prebuilt` 打包，仅在改动 `node` 时启用 QEMU（D-097）。
+CI 工作流 `images` 向 `registry.cn-hangzhou.aliyuncs.com/opengent` 推送多架构平台镜像 `{server,gateway,node,egress,operator,relay}:{版本}`（D-047 / D-142）：
+- **日常 `main` 推送**：按 `scripts/detect-publish-targets.sh` 推导增量改动范围，只重新交叉编译并构建推送受影响组件，未改动组件通过 `docker buildx imagetools create` 服务端零上传别称复用前序提交标签；该提交仍是 `main` 最新提交时仅移动本次改动组件的 `latest`（D-097）。
+- **正式 `v*` 发版标签（D-142）**：全量重新编译并推送全部 6 个平台组件（不复用旧标签别称），确保镜像标签与所有组件二进制 `--version` / `/healthz` 严格一致；`runtime` 镜像仍按改动增量构建，未改动时复用前序 `v*` 标签并回填对应摘要。Go 可执行文件在 runner 上交叉编译（`scripts/build-image-binaries.sh`），镜像以 `GO_BINARIES=go-prebuilt` 打包。
 
 - **Operator Chart** 在构建 Gateway 镜像时打包进 `/opt/opengent/install/opengent-operator.tgz`（由 `/install/opengent-operator.tgz` 提供）：Chart 版本 `v0.2.0` → `0.2.0`、提交号 → `0.0.0-g{提交号}`，appVersion 为镜像标签，因此 Operator 总是使用与平台同版本的镜像（D-052）。
 - **平台 Chart 与 Operator Chart** 在打 `v*` 标签时由 CI 工作流 `charts` 打包（`scripts/package-charts.sh`：Chart 版本 = 标签去掉 `v`，appVersion = 标签），上传为 GitHub Release 附件，同时附 SHA-256 校验文件（D-054）。默认发布到本仓库的同名 Release；仓库变量 `CHART_RELEASE_REPO` 可改为公开的发布仓库（需要 Secret `CHART_RELEASE_TOKEN`）。本仓库是私有的，附件需要 GitHub 凭据才能下载：私有化交付前应启用公开的发布仓库，或把 Chart 随交付物一起提供。
@@ -168,11 +184,17 @@ helm upgrade --install opengent deploy/helm/opengent -n opengent --reuse-values 
 
 初始管理员密码：`kubectl -n <ns> get secret <release>-secrets -o jsonpath='{.data.admin-password}' | base64 -d`。
 
-## 安全设置
+## 安全设置、可观测性与灾备清单
 
-server 与 Gateway 以 distroless nonroot 镜像运行：`runAsNonRoot`、只读根文件系统、`drop: [ALL]`、禁止提权、seccomp RuntimeDefault、不挂载 ServiceAccount 令牌。
+- **Pod 安全与 PDB**：server、Gateway 与 Operator 以 distroless nonroot 镜像运行：`runAsNonRoot`、只读根文件系统（`readOnlyRootFilesystem: true`）、`drop: [ALL]`、禁止提权、`seccompProfile: RuntimeDefault`、不挂载不必要 ServiceAccount 令牌。当 `replicas > 1` 时配置 `PodDisruptionBudget`（`minAvailable: 1`）防止节点维护排空导致服务中断（节点排空卡住时先排查 PDB 状态与健康副本数）。
+- **可观测性**：启用 `modelGateway.metricsPort`（与中继 `gateway.relay.metricsPort`）采集 Prometheus 指标（含 `opengent_model_gateway_endpoint_blocked_total` 与 `opengent_model_gateway_policy_evaluations_total`）；租户 OTLP Trace/Metric 导出在 Admin Web 按租户配置，正文导出受四重门控（[spec-opt-in-switches.md](spec-opt-in-switches.md)）。
+- **灾备必备份四要素**：
+  1. **PostgreSQL 18 数据库**（逻辑 `pg_dump` / 物理 WAL 归档）；
+  2. **加密主密钥与签名密钥**（`<release>-secrets` 中的 `master-key`、`signing-key`；丢失 `master-key` 将永久无法解密已保存凭据与快照密钥）；
+  3. **平台内部根 CA**（`<release>-ca` 中的 `ca.pem` / `ca-key.pem`；丢失会导致已注册节点与实例证书全部失效）；
+  4. **对象存储桶**（实例快照密文、自定义镜像仓库层与桌面安装包）。
 
 ## 限制（当前）
 
-- 桌面端更新源：配置对象存储后 Gateway 从桶中的 `platform/downloads/desktop/` 提供（M2 S5，发布方法见 `ops-desktop-release.md`）；Gateway 的本地下载目录仍是 emptyDir，只作为回退。
+- 桌面端更新源：配置对象存储后 Gateway 从桶中的 `platform/downloads/desktop/` 提供（M2 S5，发布方法见 [dev-desktop-release.md](dev-desktop-release.md)）；Gateway 的本地下载目录仍是 emptyDir，只作为回退。
 - 本地 / 测试验证：OrbStack Kubernetes 1.36 上 server 2 副本 + 自带 PostgreSQL + Silo 安装 0 重启，健康检查与登录通过，`helm upgrade` 后 CA 与密钥不变、原令牌仍有效。

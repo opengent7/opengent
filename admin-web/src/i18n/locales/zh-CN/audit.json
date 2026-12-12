@@ -62,6 +62,7 @@
     "archiveInstance": "归档实例",
     "restoreInstance": "恢复归档实例",
     "purgeInstance": "清除实例",
+    "previewDeleteInstances": "预览批量删除实例影响",
     "transferInstance": "转移实例所有者",
     "upgradeInstance": "升级实例",
     "connectInstance": "连接实例",

@@ -92,6 +92,10 @@ type ClientInterfaceExtended interface {
 	ListTenantOtlpExporters(ctx context.Context, params *ListTenantOtlpExportersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListTenantProviders(ctx context.Context, params *ListTenantProvidersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	LookupModelGatewayCatalogMetadata(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PreviewDeleteInstances(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PreviewDeleteInstancesWithBody(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PreviewDeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PreviewDeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *PreviewDeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ProbeSkillSource(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ProbeSkillSourceWithBody(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ReconcileModelRouteAutoGroups(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -223,6 +227,10 @@ type ClientWithResponsesInterfaceExtended interface {
 	ListTenantOtlpExportersWithResponse(ctx context.Context, params *ListTenantOtlpExportersParams, reqEditors ...RequestEditorFn) (*ListTenantOtlpExportersResp, error)
 	ListTenantProvidersWithResponse(ctx context.Context, params *ListTenantProvidersParams, reqEditors ...RequestEditorFn) (*ListTenantProvidersResp, error)
 	LookupModelGatewayCatalogMetadataWithResponse(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*LookupModelGatewayCatalogMetadataResp, error)
+	PreviewDeleteInstancesWithBodyWithResponse(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewDeleteInstancesResp, error)
+	PreviewDeleteInstancesWithResponse(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewDeleteInstancesResp, error)
+	PreviewDeleteModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*PreviewDeleteModelGatewayProviderResp, error)
+	PreviewDeleteModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *PreviewDeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*PreviewDeleteModelRouteGroupResp, error)
 	ProbeSkillSourceWithBodyWithResponse(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
 	ProbeSkillSourceWithResponse(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
 	ReconcileModelRouteAutoGroupsWithResponse(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*ReconcileModelRouteAutoGroupsResp, error)
@@ -980,6 +988,42 @@ func (c *ClientWithResponses) LookupModelGatewayCatalogMetadata(ctx context.Cont
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.LookupModelGatewayCatalogMetadata(ctx, params, reqEditors...)
+}
+
+// PreviewDeleteInstances delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) PreviewDeleteInstances(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.PreviewDeleteInstances(ctx, params, body, reqEditors...)
+}
+
+// PreviewDeleteInstancesWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) PreviewDeleteInstancesWithBody(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.PreviewDeleteInstancesWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
+// PreviewDeleteModelGatewayProvider delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) PreviewDeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.PreviewDeleteModelGatewayProvider(ctx, provider, params, reqEditors...)
+}
+
+// PreviewDeleteModelRouteGroup delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) PreviewDeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *PreviewDeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.PreviewDeleteModelRouteGroup(ctx, routeGroup, params, reqEditors...)
 }
 
 // ProbeSkillSource delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.

@@ -6,7 +6,7 @@
 
 <!-- 没有就写"无"。有接口变更时列出 operationId；破坏性变更单独标注。 -->
 
-## 检查清单（AGENTS.md §9）
+## 检查清单（详见 `AGENTS.md`）
 
 - [ ] `make gen` 后工作区无 diff；`make lint`、`make test` 通过（只改文档时可跳过）
 - [ ] 租户表查询带 `tenant_id`，新租户表有 RLS 策略；项目资源做了项目授权；跨租户返回 `404`

@@ -3,8 +3,8 @@
 #   plan 任务调用 scripts/detect-publish-targets.sh（与本地 make publish-changed 共享同一依赖图），只构建并推送真正受影响的组件：
 #     - main 提交：仅构建受影响的平台组件（短提交号），仍是 main 最新提交时仅移动这些组件的 latest；未改动组件通过 imagetools create 零上传别称到短提交号，
 #       若 0 个平台组件受影响（如仅改文档/单测/Helm values/SDK），直接跳过 publish 任务；
-#     - 标签 v*：默认对比上一个 v* 标签，仅重新构建改动组件，未改动平台组件通过 imagetools create 零上传复用上一标签（缺失时自动回退构建）；
-#       runtime 仅在相对上一标签改动了 runtime/t3code/og-init/runtime-agent（或首个标签、或手动指定 all/runtime）时构建推送；
+#     - 标签 v*：全部 6 个平台组件全量重编并推送，保证每个发行组件二进制内嵌的 version.Version 与发布标签严格一致（D-101）；
+#       runtime 仍相对上一个 v* 标签按改动范围判断是否重建（首个标签或手动指定 all/runtime 时构建推送）；
 #     - 手动触发（workflow_dispatch）：支持 targets=auto|all|逗号分隔子集（如 gateway 或 server,gateway,runtime）。
 #   配置 OPENGENT_BASE_URL 与 OPENGENT_PLATFORM_TOKEN Secrets 时自动调用 ogctl 幂等登记 Runtime（D-131）。
 # 版本号同时注入二进制（version.Version），Node Agent 默认拉取同版本的出站代理镜像 egress:{版本}（detect-publish-targets.sh 自动处理版本耦合）。
@@ -101,13 +101,15 @@ jobs:
             [ "${INPUT_TAG_LATEST:-false}" = "true" ] && tag_latest="true"
           elif [ "${GITHUB_REF_TYPE}" = tag ]; then
             prev_tag=$(git tag --merged HEAD --list 'v*' --sort=-v:refname | grep -vxF "$GITHUB_REF_NAME" | head -n 1 || true)
+            # 正式 v* 标签全量重编 6 个平台组件，保证每个发布组件二进制内嵌的 version.Version 严格等于发布标签（D-101）；
+            # runtime 仍相对上一个 v* 标签按改动范围判断是否需要重建（无历史标签时全量构建）。
             if [ -n "$prev_tag" ]; then
               base_ref="$prev_tag"
-              alias_from="$prev_tag"
               targets="auto"
             else
               targets="all"
             fi
+            alias_from=""
           else
             base_ref="$BEFORE_SHA"
             alias_from="latest"
@@ -119,10 +121,14 @@ jobs:
           [ "$targets" != "auto" ] && detect_args+=(--targets "$targets")
 
           scripts/detect-publish-targets.sh "${detect_args[@]}" --format text
-          scripts/detect-publish-targets.sh "${detect_args[@]}" --format github-output >> "$GITHUB_OUTPUT"
-
           plan_env=$(scripts/detect-publish-targets.sh "${detect_args[@]}" --format env)
           eval "$plan_env"
+
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            PLATFORM_TARGETS="server gateway node egress operator relay"
+            ALIAS_TARGETS=""
+            NEED_PLATFORM=1
+          fi
 
           run_publish="false"
           if [ -n "${PLATFORM_TARGETS:-}" ]; then
@@ -132,6 +138,10 @@ jobs:
           fi
 
           {
+            echo "platform_targets=${PLATFORM_TARGETS:-}"
+            echo "alias_targets=${ALIAS_TARGETS:-}"
+            echo "need_platform=$([ "${NEED_PLATFORM:-0}" = "1" ] && echo true || echo false)"
+            echo "need_runtime=$([ "${NEED_RUNTIME:-0}" = "1" ] && echo true || echo false)"
             echo "version=$ver"
             echo "alias_from=$alias_from"
             echo "run_publish=$run_publish"

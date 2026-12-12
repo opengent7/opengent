@@ -1,4 +1,4 @@
-// 节点隧道协议（需求文档 §7.5；设计见 docs/design/plan-api-and-data-model.md 第 3 节）。
+// 节点隧道协议（需求文档 §7.5；架构见 docs/runtime/arch-platform.md，早期设计见 docs/archive/plan-api-and-data-model.md）。
 //
 // 连接方向始终是 Node Agent / Operator → Tunnel Hub（节点只需出站访问平台）：
 //   1. 首次接入：EnrollmentService.Register 用一次性注册令牌换取 mTLS 客户端证书（服务端 TLS，无客户端证书）。

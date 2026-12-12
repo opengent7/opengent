@@ -183,6 +183,30 @@ func TestMagpiePluginSpecAllowlist(t *testing.T) {
 	if !MagpiePluginSpecAllowed("anything-valid", []string{"*"}) {
 		t.Fatal("explicit wildcard * must match valid specs")
 	}
+	// Unapproved subscription auth plugins must NEVER be matched by wildcards (* or @scope/*);
+	// only an explicit allowlist entry for the specific package/version permits them (D-142).
+	for _, spec := range []string{
+		"@magpie-community/opencode-copilot-auth",
+		"@magpie-community/opencode-copilot-auth@1.2.0",
+		"@magpie-community/opencode-cursor-auth",
+		"@magpie-community/opencode-kiro-auth",
+		"@magpie-community/opencode-qoder-auth",
+		"@magpie-community/opencode-trae-auth",
+		"@magpie-community/opencode-factory-auth",
+	} {
+		if !IsUnapprovedSubscriptionPluginSpec(spec) {
+			t.Fatalf("expected %q to be flagged as unapproved subscription plugin", spec)
+		}
+		if MagpiePluginSpecAllowed(spec, []string{"*"}) {
+			t.Fatalf("wildcard * must not allow unapproved subscription plugin %q", spec)
+		}
+		if MagpiePluginSpecAllowed(spec, []string{"@magpie-community/*"}) {
+			t.Fatalf("scope wildcard must not allow unapproved subscription plugin %q", spec)
+		}
+	}
+	if !MagpiePluginSpecAllowed("@magpie-community/opencode-copilot-auth@1.2.0", []string{"@magpie-community/opencode-copilot-auth"}) {
+		t.Fatal("explicit package entry must still allow the specifically approved plugin")
+	}
 	if _, err := NormalizeProviderPluginAllowedSpecs([]string{"bad;cmd"}); err == nil {
 		t.Fatal("invalid allowlist entry must be rejected")
 	}

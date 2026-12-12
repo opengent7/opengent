@@ -3,7 +3,7 @@ info:
   title: OpenGent Platform API
   version: 0.1.0
   description: |
-    平台对外 REST 契约（单一事实来源）。约定见 AGENTS.md §3.3 与需求文档 §15.1。
+    平台对外 REST 契约（单一事实来源）。约定见根目录 AGENTS.md「Workflow & Hygiene」与需求文档 §15.1。
 
     认证（需求文档 §6.2）：除标注为公开的接口外，请求头携带 `Authorization: Bearer {access_token}`。
     Access Token 为 15 分钟有效的 JWT；Refresh Token 为不透明令牌（30 天），每次刷新轮换。
@@ -3990,7 +3990,7 @@ paths:
       tags: [agents]
       summary: 拉取制品
       description: |
-        超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+        超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
         平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
         不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
         其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -4570,7 +4570,7 @@ paths:
       summary: 启用 / 停用 ACP Agent 或固定版本
       description: |
         租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-        平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+        平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
         ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
         变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
         Agent、ACP Agent 选择通道、版本未发布）。
@@ -4622,7 +4622,7 @@ paths:
       tags: [agents]
       summary: 租户的 Agent 制品策略
       description: |
-        租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+        租户管理员（需求文档 §9.5、§9.7，docs/runtime/arch-platform.md）。`cli_source`：`inherit`（默认）
         跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
         `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
         解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
@@ -7873,6 +7873,56 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /instances:delete-preview:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: previewDeleteInstances
+      tags: [instances]
+      summary: 预览批量删除实例的影响结果
+      description: |
+        只读预览最多 100 台实例在当前生效生命周期策略与未完成恢复保护下的实际删除行为（不修改任何状态，不写入任务队列）：
+        按实例逐台判定是立即彻底清除（`immediate_purge`）、进入删除宽限期（`grace_period`）、因未完成恢复保护转为 ≥24h 软删（`recovery_protected`）、因未完成恢复阻止清除（`recovery_blocked`）或当前状态/权限不可删除（`ineligible`）。
+        调用方无权查看的实例 ID 会被静默跳过，不泄露跨租户或跨项目实例是否存在。
+        错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`NOT_FOUND`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreviewDeleteInstancesRequest"
+            example:
+              instance_ids: [ins_01j9z3k6x8q2w5e7r9t1y3u5i7]
+              force: false
+      responses:
+        "200":
+          description: 批量删除影响预览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceDeletePreviewResponse"
+              example:
+                immediate_purge_count: 1
+                grace_period_count: 0
+                recovery_protected_count: 0
+                recovery_blocked_count: 0
+                ineligible_count: 0
+                items:
+                  - instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i7
+                    name: my-backend-dev
+                    state: running
+                    outcome: immediate_purge
+                    deletion_grace_hours: 0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /instances/{instance}:start:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -9508,7 +9558,7 @@ paths:
       summary: 内置模型供应商与中转站预设模板列表
       description: |
         租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
-        HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+        HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125a）。新建自有供应商时可一键带入，
         管理员仍可自由修改任意端点或手动添加模型。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
       responses:
@@ -9970,6 +10020,49 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/providers/{provider}/delete-preview:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelGatewayProviderPath"
+    get:
+      operationId: previewDeleteModelGatewayProvider
+      tags: [model-gateway]
+      summary: 预览删除模型网关供应商的级联影响
+      description: |
+        租户管理员。只读计算删除该模型网关供应商配置或外部连接时的 D-137 级联影响，包括受影响的路由组（解绑后是否因无可用成员或移除手动指定成员而被自动停用、剩余可用成员数、是否清空内容路由决策模型）以及引用该供应商的策略规则（是否因动作清空而被自动停用）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+      responses:
+        "200":
+          description: 供应商删除级联影响预览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelGatewayProviderDeletePreview"
+              example:
+                provider_id: mgw_01j9z3k6x8q2w5e7r9t1y3u5i8
+                affected_route_groups:
+                  - id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i9
+                    name: Claude Default
+                    model_slug: claude-sonnet
+                    status: published
+                    published: true
+                    will_disable: true
+                    remaining_member_count: 0
+                    decision_model_cleared: false
+                affected_policies:
+                  - id: mgpol_01j9z3k6x8q2w5e7r9t1y3u5ia
+                    name: Prefer Primary
+                    enabled: true
+                    will_disable: true
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
@@ -12781,6 +12874,44 @@ paths:
         "503":
           $ref: "#/components/responses/Error"
 
+  /model-route-groups/{route_group}/delete-preview:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/ModelRouteGroupPath"
+    get:
+      operationId: previewDeleteModelRouteGroup
+      tags: [model-route-groups]
+      summary: 预览删除路由组的级联影响
+      description: |
+        租户管理员。只读计算删除该路由组时的 D-137 级联影响，包括引用该路由组的策略规则（仅剩该路由组条件时将被自动停用）以及绑定该路由组的活跃模型 API Key（同时绑定其他路由组的 Key 将移除该引用；仅绑定该路由组的 Key 将保持 fail-closed 拒绝状态）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+      responses:
+        "200":
+          description: 路由组删除级联影响预览
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelRouteGroupDeletePreview"
+              example:
+                route_group_id: mrg_01j9z3k6x8q2w5e7r9t1y3u5i9
+                status: published
+                published: true
+                affected_policies:
+                  - id: mgpol_01j9z3k6x8q2w5e7r9t1y3u5ia
+                    name: Route Guard
+                    enabled: true
+                    will_disable: true
+                affected_virtual_keys_count: 1
+                fail_closed_virtual_keys_count: 1
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+
   /model-route-groups/{route_group}:publish:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -12981,7 +13112,7 @@ paths:
       summary: 路由组成员与账户实时健康状态
       description: |
         租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
-        Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+        Gateway 实例的租户隔离内存状态，D-125a）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
         近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
         会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
         错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
@@ -13056,7 +13187,7 @@ paths:
       summary: 重置路由组成员或账户的运行态冷却
       description: |
         租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-        可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+        可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
         筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
         可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
         写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -17799,7 +17930,7 @@ paths:
       tags: [platform]
       summary: Agent 制品设置
       description: |
-        超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+        超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
         `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
         实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
         `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
@@ -20987,7 +21118,7 @@ components:
       name: X-OpenGent-Tenant
       in: header
       required: true
-      description: 当前租户的 ID 或 slug（AGENTS.md §3.3）
+      description: 当前租户的 ID 或 slug（需求文档 §15.1）
       schema:
         type: string
         example: acme
@@ -21070,7 +21201,7 @@ components:
       name: Idempotency-Key
       in: header
       required: false
-      description: 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+      description: 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
       schema:
         type: string
         maxLength: 128
@@ -21253,7 +21384,7 @@ components:
     ErrorCode:
       type: string
       description: |
-        错误码（大写下划线常量，永不翻译，AGENTS.md §3.3）。前端与 SDK 以此判断错误类型；含义见 docs/runtime/spec-api-errors.md。
+        错误码（大写下划线常量，永不翻译）。前端与 SDK 以此判断错误类型；含义见 docs/runtime/spec-api-errors.md。
         `ErrorBody.error.code` 不限定为该枚举，以便旧客户端兼容新增的错误码。
       enum:
         - INVALID_ARGUMENT
@@ -24098,7 +24229,7 @@ components:
         （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
         code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
         包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-        挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+        挂载制品（需求文档 §9.7，docs/runtime/arch-platform.md；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
         只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
 
     Notification:
@@ -27970,30 +28101,30 @@ components:
         base_api:
           type: string
           enum: ["", chat, responses, anthropic, gemini]
-          description: 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
+          description: 自有类型编辑器当前主协议页签（D-124a）；空表示按 `upstream_provider` 推断
         chat_base_url:
           type: string
-          description: 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124）
+          description: 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124a）
         responses_base_url:
           type: string
-          description: 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124）
+          description: 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124a）
         anthropic_base_url:
           type: string
-          description: 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124）
+          description: 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124a）
         gemini_base_url:
           type: string
           description: 自有类型的 Google Gemini 独立基址（版本化路径，如 `https://generativelanguage.googleapis.com/v1beta`）
         models_url:
           type: string
-          description: 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124）
+          description: 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124a）
         auth_header:
           type: string
           enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
-          description: 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+          description: 自有类型的认证头选择（D-124a）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
         fetch_models:
           type: boolean
           default: true
-          description: 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步）
+          description: 是否允许拉取与定期同步上游模型列表（D-124a；为 false 时跳过手动/定时模型同步）
         backend_version:
           type: string
           description: 外部后端版本
@@ -30180,19 +30311,19 @@ components:
         base_api:
           type: string
           enum: ["", chat, responses, anthropic, gemini]
-          description: 自有类型主协议页签（D-124）
+          description: 自有类型主协议页签（D-124a）
         chat_base_url:
           type: string
           maxLength: 512
-          description: 自有类型的 OpenAI Chat 独立基址（D-124）
+          description: 自有类型的 OpenAI Chat 独立基址（D-124a）
         responses_base_url:
           type: string
           maxLength: 512
-          description: 自有类型的 OpenAI Responses 独立基址（D-124）
+          description: 自有类型的 OpenAI Responses 独立基址（D-124a）
         anthropic_base_url:
           type: string
           maxLength: 512
-          description: 自有类型的 Anthropic Messages 独立基址（D-124）
+          description: 自有类型的 Anthropic Messages 独立基址（D-124a）
         gemini_base_url:
           type: string
           maxLength: 512
@@ -30200,24 +30331,24 @@ components:
         models_url:
           type: string
           maxLength: 512
-          description: 可选的自定义上游模型列表地址（D-124）
+          description: 可选的自定义上游模型列表地址（D-124a）
         auth_header:
           type: string
           enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
-          description: 自有类型的认证头模式（D-124）
+          description: 自有类型的认证头模式（D-124a）
         fetch_models:
           type: boolean
-          description: 是否允许拉取上游模型列表（默认 true，D-124）
+          description: 是否允许拉取上游模型列表（默认 true，D-124a）
         accounts:
           type: array
           maxItems: 20
-          description: 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124）
+          description: 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124a）
           items:
             $ref: "#/components/schemas/CreateModelGatewayAccountRequest"
         models:
           type: array
           maxItems: 500
-          description: 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500 个，仅用于自有类型，D-124）
+          description: 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500 个，仅用于自有类型，D-124a）
           items:
             $ref: "#/components/schemas/CreateModelCatalogEntryRequest"
         backend_version:
@@ -30334,19 +30465,19 @@ components:
         base_api:
           type: string
           enum: ["", chat, responses, anthropic, gemini]
-          description: 自有类型主协议页签（D-124）
+          description: 自有类型主协议页签（D-124a）
         chat_base_url:
           type: string
           maxLength: 512
-          description: 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124）
+          description: 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124a）
         responses_base_url:
           type: string
           maxLength: 512
-          description: 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124）
+          description: 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124a）
         anthropic_base_url:
           type: string
           maxLength: 512
-          description: 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124）
+          description: 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124a）
         gemini_base_url:
           type: string
           maxLength: 512
@@ -30354,14 +30485,14 @@ components:
         models_url:
           type: string
           maxLength: 512
-          description: 自定义上游模型列表地址（设为空串清除，D-124）
+          description: 自定义上游模型列表地址（设为空串清除，D-124a）
         auth_header:
           type: string
           enum: ["", x-api-key, bearer, api-key, both, x-goog-api-key]
-          description: 自有类型的认证头模式（D-124）
+          description: 自有类型的认证头模式（D-124a）
         fetch_models:
           type: boolean
-          description: 是否允许拉取与同步上游模型列表（D-124）
+          description: 是否允许拉取与同步上游模型列表（D-124a）
         backend_version:
           type: string
           maxLength: 64
@@ -30450,7 +30581,7 @@ components:
             （否则 `INVALID_ARGUMENT`，`details.field=single_upstream_account`）。写入审计参数。
     ModelGatewayPresetRegion:
       type: object
-      description: 预设模板的地区或套餐端点选项（如 Coding Plan / Pay as you go、中国区 / 国际区，D-125）。
+      description: 预设模板的地区或套餐端点选项（如 Coding Plan / Pay as you go、中国区 / 国际区，D-125a）。
       required: [id, name, fetch_models]
       properties:
         id:
@@ -30482,7 +30613,7 @@ components:
             type: string
     ModelGatewayPreset:
       type: object
-      description: 内置自有供应商或聚合中转站预设模板（D-125）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。
+      description: 内置自有供应商或聚合中转站预设模板（D-125a）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。
       required: [id, name, category, upstream_provider, base_api, fetch_models]
       properties:
         id:
@@ -30536,7 +30667,7 @@ components:
             type: string
     ModelGatewayPresetList:
       type: object
-      description: 内置模型供应商与聚合中转站预设模板列表（D-125）。
+      description: 内置模型供应商与聚合中转站预设模板列表（D-125a）。
       required: [items]
       properties:
         items:
@@ -30545,7 +30676,7 @@ components:
             $ref: "#/components/schemas/ModelGatewayPreset"
     DetectModelGatewayProtocolsRequest:
       type: object
-      description: 探测上游支持的协议（可选对已选模型逐个探测，D-124）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。
+      description: 探测上游支持的协议（可选对已选模型逐个探测，D-124a）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。
       properties:
         provider_id:
           type: string
@@ -30601,7 +30732,7 @@ components:
           description: 为 true 时按 `models` 逐模型输出各协议的兼容性矩阵
         fetch_models:
           type: boolean
-          description: 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125）
+          description: 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125a）
     ProtocolProbeResult:
       type: object
       required: [protocol, base_url, ok]
@@ -30656,7 +30787,7 @@ components:
           format: date-time
     FetchModelGatewayUpstreamModelsRequest:
       type: object
-      description: 保存前或按当前表单拉取上游模型目录的请求（D-124）。
+      description: 保存前或按当前表单拉取上游模型目录的请求（D-124a）。
       properties:
         provider_id:
           type: string
@@ -30965,7 +31096,7 @@ components:
       properties:
         id:
           type: string
-          description: 草稿成员行的稳定标识（`mrm_...`），供手动指定成员与内容路由规则稳定引用（D-124）
+          description: 草稿成员行的稳定标识（`mrm_...`），供手动指定成员与内容路由规则稳定引用（D-124a）
         provider_id:
           type: string
         plugin_key:
@@ -30989,11 +31120,11 @@ components:
         enabled:
           type: boolean
           default: true
-          description: 该成员是否启用；停用后留在草稿中但发布时不参与路由（D-124）
+          description: 该成员是否启用；停用后留在草稿中但发布时不参与路由（D-124a）
         reasoning_effort:
           type: string
           enum: ["", low, medium, high, xhigh, max]
-          description: 可选的成员级默认推理强度覆盖（D-124）
+          description: 可选的成员级默认推理强度覆盖（D-124a）
     ModelRouteMemberInput:
       type: object
       required: [provider_id, backend_model, protocol]
@@ -31029,7 +31160,7 @@ components:
           description: 可选的成员级默认推理强度覆盖
     ModelRouteContentRule:
       type: object
-      description: 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
+      description: 规则意图路由条目（D-122 / D-124a）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
       required: [name, target_member_index]
       properties:
         id:
@@ -31063,7 +31194,7 @@ components:
         target_member_ref:
           type: string
           maxLength: 64
-          description: 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124）
+          description: 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124a）
         reasoning_effort:
           type: string
           enum: ["", none, low, medium, high, xhigh, max]
@@ -31108,7 +31239,7 @@ components:
       type: string
       enum: [order, weighted, rotate, least_used, fastest, cheapest, free_first, free_cheapest, small_context_first, drain, manual]
       description: |
-        路由模式（D-124，与 Magpie 对齐）：
+        路由模式（D-124a，与 Magpie 对齐）：
         - `order`：按顺序依次尝试
         - `weighted`：按成员权重平滑加权轮转
         - `rotate`：轮询，每个新回合轮换到下一候选
@@ -31123,11 +31254,11 @@ components:
     ModelRouteAffinityMode:
       type: string
       enum: [auto, session, turn, off, strict]
-      description: 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+      description: 会话粘连模式（D-124a）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
     ModelRouteSinkMode:
       type: string
       enum: [sink, keep]
-      description: 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+      description: 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
     ModelRouteGroup:
       type: object
       required: [id, name, model_slug, description, strategy, status, draft_version, members, allowed_project_ids, created_at, updated_at]
@@ -31152,13 +31283,13 @@ components:
           format: int32
           minimum: 0
           maximum: 600
-          description: 流式请求非末尾候选等待首内容事件的超时秒数（0 表示始终等待，D-124）
+          description: 流式请求非末尾候选等待首内容事件的超时秒数（0 表示始终等待，D-124a）
         patience_sec:
           type: integer
           format: int32
           minimum: 0
           maximum: 240
-          description: 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124）
+          description: 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124a）
         manual_member_ref:
           type: string
           description: "`manual` 模式下选中的成员 ID（`mrm_...`）"
@@ -31182,7 +31313,7 @@ components:
           description: 最近一次发布对应的草稿版本；未发布时省略
         has_unpublished_changes:
           type: boolean
-          description: 草稿是否包含尚未发布到线上版本的改动（D-124）
+          description: 草稿是否包含尚未发布到线上版本的改动（D-124a）
         members:
           type: array
           description: 草稿成员（按优先级排序）；请求路由只读取发布版本
@@ -31271,7 +31402,7 @@ components:
           enum: [inherit, force_on, bypass]
         publish:
           type: boolean
-          description: 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124）
+          description: 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124a）
     UpdateModelRouteGroupRequest:
       type: object
       properties:
@@ -31332,7 +31463,7 @@ components:
           description: 可选切换维护模式（例如将已脱离的自动组重新恢复为 `auto`，需具备 `auto_model_key`）
         publish:
           type: boolean
-          description: 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124）
+          description: 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124a）
     ModelGatewayDefaultModels:
       type: object
       description: 按 Agent 协议指定的默认模型名（model_slug），实例模型列表会将命中的模型置顶为默认模型；空串表示清除覆盖
@@ -31438,7 +31569,7 @@ components:
           type: string
     ModelRouteCooldown:
       type: object
-      description: 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125）。
+      description: 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125a）。
       required: [scope, reason, by, until, remaining_seconds, failures]
       properties:
         scope:
@@ -31470,7 +31601,7 @@ components:
           minimum: 0
     ModelRouteAccountHealth:
       type: object
-      description: 路由成员下单个账户（或外部连接级推理凭据）的实时运行态与静态状态（D-125）。
+      description: 路由成员下单个账户（或外部连接级推理凭据）的实时运行态与静态状态（D-125a）。
       required:
         - account_id
         - account_label
@@ -31548,7 +31679,7 @@ components:
           $ref: "#/components/schemas/ModelRouteCooldown"
     ModelRouteMemberHealth:
       type: object
-      description: 已发布路由组单个成员的汇总健康状态与账户明细（D-125）。
+      description: 已发布路由组单个成员的汇总健康状态与账户明细（D-125a）。
       required:
         - member_index
         - provider_id
@@ -31624,7 +31755,7 @@ components:
             $ref: "#/components/schemas/ModelRouteAccountHealth"
     ModelRouteGroupHealth:
       type: object
-      description: 路由组实时健康快照（D-125）。
+      description: 路由组实时健康快照（D-125a）。
       required:
         - route_group_id
         - published
@@ -31741,7 +31872,7 @@ components:
           description: 为 true 时仅重置该发布版本的 `drain` 游标，不清除任何冷却、沉底或慢启动状态；不得与成员/账户筛选条件同时传入
     ResetModelRouteGroupCooldownResponse:
       type: object
-      description: 重置路由组冷却或 Drain 游标的结果统计（D-125）。
+      description: 重置路由组冷却或 Drain 游标的结果统计（D-125a）。
       required:
         - route_group_id
         - revision_id
@@ -36061,3 +36192,140 @@ components:
         latency_ms:
           type: integer
           format: int64
+    PreviewDeleteInstancesRequest:
+      type: object
+      required: [instance_ids]
+      properties:
+        instance_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+        force:
+          type: boolean
+          default: false
+    InstanceDeletePreviewOutcome:
+      type: string
+      enum:
+        - immediate_purge
+        - grace_period
+        - recovery_protected
+        - recovery_blocked
+        - ineligible
+    InstanceDeletePreviewItem:
+      type: object
+      required: [instance_id, name, state, outcome, deletion_grace_hours]
+      properties:
+        instance_id:
+          type: string
+        name:
+          type: string
+        state:
+          type: string
+        outcome:
+          $ref: "#/components/schemas/InstanceDeletePreviewOutcome"
+        deletion_grace_hours:
+          type: integer
+    InstanceDeletePreviewResponse:
+      type: object
+      required:
+        - immediate_purge_count
+        - grace_period_count
+        - recovery_protected_count
+        - recovery_blocked_count
+        - ineligible_count
+        - items
+      properties:
+        immediate_purge_count:
+          type: integer
+        grace_period_count:
+          type: integer
+        recovery_protected_count:
+          type: integer
+        recovery_blocked_count:
+          type: integer
+        ineligible_count:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InstanceDeletePreviewItem"
+    DeletePreviewRouteGroupImpact:
+      type: object
+      required:
+        - id
+        - name
+        - model_slug
+        - status
+        - published
+        - will_disable
+        - remaining_member_count
+        - decision_model_cleared
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        model_slug:
+          type: string
+        status:
+          type: string
+        published:
+          type: boolean
+        will_disable:
+          type: boolean
+        remaining_member_count:
+          type: integer
+        decision_model_cleared:
+          type: boolean
+    DeletePreviewPolicyImpact:
+      type: object
+      required: [id, name, enabled, will_disable]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        enabled:
+          type: boolean
+        will_disable:
+          type: boolean
+    ModelGatewayProviderDeletePreview:
+      type: object
+      required: [provider_id, affected_route_groups, affected_policies]
+      properties:
+        provider_id:
+          type: string
+        affected_route_groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeletePreviewRouteGroupImpact"
+        affected_policies:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeletePreviewPolicyImpact"
+    ModelRouteGroupDeletePreview:
+      type: object
+      required:
+        - route_group_id
+        - status
+        - published
+        - affected_policies
+        - affected_virtual_keys_count
+        - fail_closed_virtual_keys_count
+      properties:
+        route_group_id:
+          type: string
+        status:
+          type: string
+        published:
+          type: boolean
+        affected_policies:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeletePreviewPolicyImpact"
+        affected_virtual_keys_count:
+          type: integer
+        fail_closed_virtual_keys_count:
+          type: integer

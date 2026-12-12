@@ -293,7 +293,7 @@ services:
       dockerfile: deploy/docker/Dockerfile
       target: gateway
       args: *build-args
-    image: opengent/gateway:${OPENGENT_IMAGE_TAG:-local}
+    image: opengent/${OPENGENT_GATEWAY_IMAGE_NAME:-gateway}:${OPENGENT_IMAGE_TAG:-local}
     depends_on:
       - server
     environment:
@@ -317,6 +317,8 @@ services:
       OPENGENT_RELAY__CONNECTIONS_PER_PEER: ${OPENGENT_RELAY__CONNECTIONS_PER_PEER:-2}
       OPENGENT_RELAY__MAX_STREAMS: ${OPENGENT_RELAY__MAX_STREAMS:-2048}
       OPENGENT_HTTP__REGISTRY_URL: http://image-registry:5000
+      # Magpie 第三方供应商插件 OS 级沙箱模式（auto 默认 / bwrap / off）；启用第三方插件时需改用 gateway-plugins 镜像（D-134）。
+      OPENGENT_MODEL_GATEWAY__PLUGIN_SANDBOX_MODE: ${OPENGENT_MODEL_GATEWAY__PLUGIN_SANDBOX_MODE:-auto}
     ports:
       - "${OPENGENT_HTTP_BIND:-127.0.0.1}:${OPENGENT_HTTP_PORT:-8080}:8080"
       - "${OPENGENT_TUNNEL_BIND:-127.0.0.1}:${OPENGENT_HUB_PORT:-8444}:8444"

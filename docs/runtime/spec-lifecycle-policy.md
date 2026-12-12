@@ -1,26 +1,28 @@
 # 生命周期策略与空闲休眠
 
 > 状态：有效
-> 最后核对：2026-12-11（`deletion_grace_hours` 平台默认值调整为 `0`，默认一步彻底删除并释放配额；租户显式配置 `> 0` 时保留 `delete_pending` 软删除宽限期）。此前 2026-10-26（`:effective` 的 `target_id` 必须对项目可见，第 334 项）。此前 2026-10-25（回收参数的取值范围写明，与服务端校验一致）。此前 2026-10-25（基线提交 03bd57ec；M4 计划收尾：回收提醒的内容、实例响应的 `reclaim_at`、Admin Web 中的回收参数）。此前 2026-10-22（M6 C17：浏览器 IDE 有连接时不休眠）。此前 2026-10-20（M6 J：定时任务唤醒）
-> 关联代码：server/internal/domain/lifecycle_policy.go、server/internal/service/lifecycle_policy.go、server/internal/service/idle.go、server/internal/service/reclaim.go、server/internal/service/snapshot_schedule.go、server/internal/domain/snapshot_schedule.go、server/internal/domain/reclaim.go、server/internal/gateway/、server/internal/runtimeagent/activity.go、server/internal/oginit/scheduled.go、server/internal/service/instance_wake.go
+> 最后核对：2026-12-12（基线提交 978e594c；`hibernate_grace_seconds` 已生效、移除旧 M2 占位并对齐 D-100/D-141）
+> 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/lifecycle/`、`server/internal/gateway/`、`server/internal/runtimeagent/`、`server/internal/oginit/`
 
 需求见 PRD §5.3（空闲判定、休眠、唤醒、保持唤醒、钉住、删除宽限）与 §5.3.6（策略层级）；决策见 D-025、D-029、D-030。接口以 `openapi.yaml` 的 `lifecycle-policies` 为准，实例状态与操作矩阵见 `spec-instance-state-machine.md`。
 
 ## 层级与合并
 
-策略按 **平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例** 合并。平台默认在代码中，其余五层各至多一份，存于 `lifecycle_policies`（RLS）。合并**按字段**进行：下层设置的字段覆盖上层，未设置的继承；每个生效值记录来源层级，`GET /lifecycle-policies:effective` 返回值与来源，Admin Web 的"生效策略预览"据此展示。按 `project_id` 预览并带 `target_id` 时，机器必须对该项目可见（`ListVisibleTargets`，与调度器相同），否则 `404`（第 334 项）。
+策略按 **平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例** 合并。平台默认在代码中，其余五层各至多一份，存于 `lifecycle_policies`（RLS）。合并**按字段**进行：下层设置的字段覆盖上层，未设置的继承；每个生效值记录来源层级，`GET /lifecycle-policies:effective` 返回值与来源，Admin Web 的"生效策略预览"据此展示。按 `project_id` 预览并带 `target_id` 时，机器必须对该项目可见（`ListVisibleTargets`，与调度器相同），否则 `404`。
 
+<!-- doccontract:lifecycle:start -->
 | 字段 | 平台默认 | 取值范围 | 当前是否生效 |
 | --- | --- | --- | --- |
-| `idle_timeout_minutes` 存活时间 | 120 | 0（不自动休眠）或 10 – 43200（30 天） | 生效（空闲休眠） |
-| `member_adjustable` 成员可调整存活时间 | 是 | — | 生效 |
-| `keep_awake_max_hours` 保持唤醒上限 | 49 | 1 – 49 | 生效 |
-| `member_pin_allowed` 成员可钉住 | 否 | — | 生效 |
-| `deletion_grace_hours` 删除宽限 | 0（立即清除） | 0 – 720 | 生效 |
-| `pending_approval_hold_minutes` 待处理确认阻止休眠 | 0（不阻止） | 0 – 10080 | 生效（见下文"空闲判定"） |
-| `hibernate_grace_seconds` 休眠优雅停止时间 | 60 | 10 – 600 | 保存与展示 |
-| `reclaim_after_days`、`reclaim_notice_days`、`snapshot_on_reclaim`、`archive_retention_days` | 30、[7, 1]、是、30 | 1 – 3650、至多 5 个且每个 1 – 90、—、1 – 3650 | 生效（见下文"长期未用回收"） |
-| `snapshot_interval_hours` 定时快照间隔、`snapshot_retain` 保留份数 | 0（关闭）、7 | 0 或 6 – 720、1 – 30 | 生效（见下文"定时快照"） |
+| `idle_timeout_minutes` 存活时间 | `120` | 0（不自动休眠）或 10 – 43200（30 天） | 生效（空闲休眠） |
+| `member_adjustable` 成员可调整存活时间 | `true` | — | 生效 |
+| `keep_awake_max_hours` 保持唤醒上限 | `49` | 1 – 49 | 生效 |
+| `member_pin_allowed` 成员可钉住 | `false` | — | 生效 |
+| `deletion_grace_hours` 删除宽限 | `0`（立即清除） | 0 – 720 | 生效（D-100） |
+| `pending_approval_hold_minutes` 待处理确认阻止休眠 | `0`（不阻止） | 0 – 10080 | 生效（见下文"空闲判定"） |
+| `hibernate_grace_seconds` 休眠优雅停止时间 | `60` | 10 – 600 | 生效（`LifecyclePolicyService.HibernateGrace` 下发至休眠停止流程） |
+| `reclaim_after_days`、`reclaim_notice_days`、`snapshot_on_reclaim`、`archive_retention_days` | `30`、`[7, 1]`、`true`、`30` | 1 – 3650、至多 5 个且每个 1 – 90、—、1 – 3650 | 生效（见下文"长期未用回收"） |
+| `snapshot_interval_hours` 定时快照间隔、`snapshot_retain` 保留份数 | `0`（关闭）、`7` | 0 或 6 – 720、1 – 30 | 生效（见下文"定时快照"） |
+<!-- doccontract:lifecycle:end -->
 
 项目、机器、规格或实例记录物理删除时，其策略由数据库在同一事务中级联删除；项目删除时被级联删除的实例策略也随之清理。迁移会清理旧版本留下的孤儿策略，仍有效的策略保持不变。复合外键同时约束资源与策略属于同一租户，并防止并发写入重新留下孤儿。
 
@@ -56,12 +58,12 @@ River 周期任务（选主节点，`lifecycle.idle_check_interval`，默认 1 �
 - 已停止的实例不会被唤醒。
 4. 否则在行锁内再次确认状态与空闲起点未变，以系统身份发起 `hibernate` 操作，写审计 `hibernateInstance`（`reason=idle`）。
 
-PRD §5.3.1 的条件 5（浏览器标签页可见）与 7（CPU 阈值）目前不参与判定，计划在 M2 细化。
+> 说明：PRD §5.3.1 中「浏览器标签页可见性」与「容器 CPU 阈值」不作为空闲休眠前置判定条件，空闲判定以前述 6 项确定性信号为准（详见 PRD §5.3.1）。
 
 ## 唤醒
 
 - 显式：`:wake`（受运行配额限制）；`:keep-awake` 仅在 `hours>0` 时同时唤醒休眠实例；`hours=0` 只取消保持唤醒，不改变休眠状态。
-- 访问唤醒：通过平台层鉴权的**所有者**访问端口预览、外部 MCP API Token 入口或调用 `:connect`（默认 `wake=true`）遇到休眠实例时，在行锁内发起 `wake`，返回 `503 INSTANCE_WAKING`（`Retry-After: 3`）；并发请求只唤醒一次。普通实例 Gateway 被动入口与 `:connect?wake=false` 不触发唤醒，返回 `409 INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。匿名与非所有者的访问不会唤醒（401 / 404）。唤醒被拒绝或失败返回 `409 INSTANCE_WAKE_FAILED` 与 `details.reason`（错误码见 `spec-api-errors.md`，Gateway 行为见 `arch-gateway-auth.md`）。
+- 访问唤醒（D-141）：通过平台层鉴权的**所有者**访问端口预览、外部 MCP API Token 入口或调用 `:connect`（默认 `wake=true`）遇到休眠实例时，在行锁内发起 `wake`，返回 `503 INSTANCE_WAKING`（`Retry-After: 3`）；并发请求只唤醒一次。普通实例 Gateway 被动入口与 `:connect?wake=false` **不触发唤醒**，返回 `409 INSTANCE_UNAVAILABLE`（`details.state=hibernated`）。匿名与非所有者的访问不会唤醒（401 / 404）。唤醒被拒绝或失败返回 `409 INSTANCE_WAKE_FAILED` 与 `details.reason`（错误码见 `spec-api-errors.md`，Gateway 行为见 `arch-gateway-auth.md`）。
 - 性能（测试主机 4 核 6G、真实 Runtime 镜像，各 20 次；2026-10-14 M1b 验收）：休眠 P95 2.2 秒，访问唤醒 P95 5.3 秒，`:wake` P95 6.3 秒，其中排队 ≤ 0.1 秒、容器启动到就绪约 4–6 秒、Runtime 首个响应 0.2 秒。复测方法见 `ops-deploy-compose.md` 的"端到端检查"。
 
 ## 长期未用回收（M4，D-064）

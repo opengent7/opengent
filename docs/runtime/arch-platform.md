@@ -1,24 +1,25 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-12-02（基线提交 13de2009；补充实例环境 ID 描述符探测与 `rollout environment-id` 闸门、节点外部占用与集群成员请求量上报）。此前 2026-11-17（新增"新增 Agent 适配"清单）。此前 2026-11-07（M6 方案归档后改为指向 D-100）。此前 2026-11-05（M3 计划归档后更新引用）。此前 2026-11-05（Runtime Agent 就绪判断不把 T3 启动期间的 503 当作就绪，D-094）。此前 2026-10-29（ACP 安装失败的原因带 npm 错误码；Qwen Code 的 `customModels` 改为 Qwen Code 的 ACP 模型 ID，`/etc/qwen-code` 目录权限，A4 真实回合验收）。此前 2026-10-26（控制通道增加连接期间的 NodeInfo 能力更新）。此前同日（基线 6512cc6e；节点证书与私钥单文件原子替换，兼容旧双文件）。此前同日（成员选择 Agent 版本的界面数据 `getInstanceAgentVersions`，确认事项 321–326）。此前 2026-10-25（Agent 制品的管理员开关，确认事项 243、248–252、262–264、266：租户覆盖 CLI 来源、启动等待方式、成员选版本、兼容回退、对象回收、只拉取已验证版本、镜像结构不合规时启动失败、制品地址有效期、tarball 主机白名单、节点缓存复用时重新校验）。此前同日（Agent 制品在 arm64 的 Docker 与 SSH 节点上的真实验收通过）。此前同日（Agent 制品验收后续（确认事项 271、272、275、276）：没有发布版本的 Agent 静默使用镜像 CLI，节点下载的连接 / 响应头超时，IDE 终端带上制品目录，没有对象存储时不能改为 package 并标明不生效）。此前同日（Agent 制品的真实测试机验收：amd64 的 Docker 与 SSH 节点通过，拉取使用的受检 HTTP 客户端保留 HTTP/2（#311），对象存储丢包时节点下载受 TCP 连接超时约束；同日 Agent 制品的链接逐段解析与 SSH 挂载点经 os.Root 创建；同日 Agent 制品的拉取、上传与按版本挂载（平台开关默认 image）；同日 og-init 的系统日志缓冲与 `GET /instances/{id}/logs`；同日运行中实例的模型列表热更新：og-init `sync_models`、Runtime Agent `PUT /v1/models`、经 `capability_sync` 推送；网关专用模式下没有网关条目时 `T3CODE_OPENGENT_MODEL_GATEWAY=pending`）。此前同日（执行目标补充 Daytona、Vercel 驱动；同日 Idempotency-Key 请求指纹改为主密钥派生密钥的 HMAC-SHA256（确认事项 200）；同日基线提交 03bd57ec；M4 / M5 计划收尾："当前范围与限制"中的生命周期、用量、审计、SDK 与执行目标按已实现的能力更新）。此前 2026-10-24（实例条目列表 `GET /instances/{id}/capabilities` 返回 `managed_only`，与同步计划同一规则；同日 已确认默认做法的管理员开关：只走模型网关时 `model_gateway_unrouted_keys=block_all`；平台放行的 `T3CODE_` 密钥变量名）。此前 2026-10-23（CI6c：平台跨租户构建队列 `GET /platform/image-builds`；同日 D-080：通信路径补充沙箱经公网中继接入；同日 Codex：只拦截平台下发的 `ACCESS_TOKEN` / `T3CODE_CODEX_LAUNCH_ARGS`，成员 / 项目的同名 env 密钥照常注入）。此前 2026-10-22（M6 L：租户策略开启时只走模型网关，无路由组的协议不下发模型、ACP Agent 按网关协议判断；同日有网关条目时注入 `T3CODE_OPENGENT_MODEL_GATEWAY=1`、缺省标题生成选择按下发模型归一化；同日模型网关的启用条件与下发规则移到 arch-model-gateway.md；同日 M6 L 阶段 4：Codex `setupMode=existing` 与 managed 状态迁移、路由与策略变更的生效时机；同日 M6 L：实例经模型网关使用路由组、按 Provider 实例展开、模型变量保护与默认 / 辅助模型选择归一化；M6 A2：经审核的 ACP Agent 下发）
-> 关联代码：server/internal/service/auth_native.go、admin-web/src/routes/native-login.tsx、server/cmd/、server/internal/app/、server/internal/pkg/envid/、server/internal/service/environment_id_rollout.go、server/internal/service/tenant_settings.go、server/internal/service/capability_delivery.go、server/internal/tunnel/、server/internal/cache/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/provider/、server/internal/oginit/、server/internal/snapshot/、server/internal/runtimeagent/、server/internal/service/acp_delivery.go、server/internal/service/model_provider.go、server/internal/service/model_gateway_instance.go、server/internal/service/secret.go、server/internal/domain/secret.go、server/internal/secret/secret.go、server/internal/http/idempotency.go、runtime/bin/、server/proto/tunnel/v1/、server/internal/operator/、server/internal/provider/k8s/、deploy/helm/opengent-operator/、t3code/apps/server/src/opengent/providerConfigReload.ts
+> 最后核对：2026-12-12（基线提交 978e594c；移除旧 M2 标语、补齐 `relay` 与 `internal/app/*` 分包、5 个预装 CLI、7-Agent 与归档计划沉淀）
+> 关联代码：`server/cmd/`、`server/internal/app/`、`server/internal/tunnel/`、`server/internal/lifecycle/`、`server/internal/oginit/`、`server/internal/runtimeagent/`、`server/internal/service/`
 
-本文描述已实现的平台结构（截至 M2，2026-10-18）。执行目标的统一接口见 `arch-provider.md`，K8s / K3s 见 `arch-k8s.md`。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`（M1a 为 D-014 至 D-023，M1b 起见各节引用）。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
+本文描述当前已实现的平台组件架构、通信链路与运行边界。执行目标的统一接口见 [arch-provider.md](arch-provider.md)，K8s / K3s 见 [arch-k8s.md](arch-k8s.md)，能力中心与 10 驱动 Provider 目录见 [arch-capabilities.md](arch-capabilities.md)，可配置开关边界见 [spec-opt-in-switches.md](spec-opt-in-switches.md)。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
 
 ## 组件
 
 | 组件 | 命令 | 职责 |
 | --- | --- | --- |
-| 控制面 | `server/cmd/server` | 平台 API（`/api/v1`）、认证与授权、租户 / 项目 / 成员、机器与节点、Agent 目录与 Runtime 版本、模型供应商、实例生命周期控制器（River 任务队列）、节点注册服务，以及运维子命令 `opengent-server rollout environment-id pending\|complete`（D-118） |
-| Gateway | `server/cmd/gateway` | 统一入口：`/api/v1` 反向代理、Admin Web（`/admin/`，`http.admin_root`；M3 前 `/` 跳转到 `/admin/`）、节点安装文件下载、实例域名代理与平台层鉴权；承载 Tunnel Hub 与 NodeControlService（D-019、D-021） |
-| Node Agent | `server/cmd/node` | `opengent-node register / run`：经隧道接收指令，用 Docker Provider 管理实例容器、卷与网络，上报心跳、实例状态与对账结果 |
+| 控制面 | `server/cmd/server` | 平台 API（`/api/v1`）、认证与授权、租户 / 项目 / 成员、机器与节点、Agent 目录与 Runtime 版本、模型供应商与模型网关管理、能力中心、实例生命周期控制器（River 任务队列）、节点注册服务，以及 `rollout environment-id` 运维子命令（D-118）；应用装配位于 `server/internal/app/` |
+| Gateway | `server/cmd/gateway` | 统一入口：`/api/v1` 反向代理、Admin Web（`/admin/`）、用户 Web（`/`）、节点安装文件下载、实例域名与端口预览代理、模型凭据代换 `/p/`、模型网关 `/m/`、远程 MCP 代理 `/mcp/`、Tunnel Hub 与 NodeControlService；应用装配位于 `server/internal/app/gatewayapp/` |
+| 公网中继 | `server/cmd/relay` | 无状态 TCP/TLS 透传中继（D-080）：当控制面与 Gateway 部署在内网时，供外部沙箱实例（`platform_entry=relay`）经 `:8443/:8444/:8446` 接入，端到端 TLS 仍在实例与平台之间；应用装配位于 `server/internal/app/relayapp/` |
+| Node Agent | `server/cmd/node` | `opengent-node register / run`：经隧道接收指令，管理 Docker 容器或 SSH systemd 单元、卷、网络与本地防火墙，上报心跳、实例状态与对账结果；应用装配位于 `server/internal/app/nodeapp/` |
 | Operator | `server/cmd/operator` | K8s / K3s 目标（模式 A）：在目标集群中以 Deployment 运行（`opengent-system`，Lease 选主），以整个集群为一个节点接入 Tunnel Hub，把指令写成 `AgentInstance` 并调和为集群资源（`arch-k8s.md`） |
-| og-init | `server/cmd/og-init` | 实例容器的 PID 1 之后的极小 root 进程：以对应用户启动 Runtime Agent 与 T3，代签配对凭据（D-010、D-020） |
-| Runtime Agent | `server/cmd/runtime-agent` | 实例内伴随进程：转发端口与控制 API，把平台配置交给 og-init 启动 T3 |
-| 出站代理 | `server/cmd/egress` | 每个 Docker 节点一个 `opengent-egress`：DNS 引流与 SNI / Host 判定的白名单代理（`arch-egress.md`） |
+| og-init | `server/cmd/og-init` | 实例容器的 PID 1 之后的极小 root 进程：以独立 UID 启动 Runtime Agent 与 T3、管理 `/run/opengent/secrets` tmpfs、快照打包解包与个人订阅凭据清理（D-010、D-020） |
+| Runtime Agent | `server/cmd/runtime-agent` | 实例内伴随进程（uid 10002）：转发端口与控制 API（7443 / 7444）、回环模型端点（7447）、7-Agent 能力同步、受管策略渲染与 T3 活跃度/排空代理 |
+| 出站代理 | `server/cmd/egress` | 每个 Docker 节点或 K8s 节点运行 `opengent-egress`：DNS 引流、SNI / Host 透明代理与 CONNECT 白名单代理（`arch-egress.md`）；应用装配位于 `server/internal/app/egressapp/` |
 | Admin Web | `admin-web/` | 租户管理员与超级管理员的管理界面，构建产物打包进 Gateway 镜像（`guide-admin-tenant.md`、`guide-admin-platform.md`） |
-| ogctl | `server/cmd/ogctl` | 命令行工具：登录、调用 API、端到端检查（`make e2e-m1a` / `make e2e-m1b`）与唤醒耗时测量 |
+| ogctl | `server/cmd/ogctl` | 平台与租户运维 CLI（覆盖 `platform` / `tenant` 全领域操作，参见 `.agents/skills/opengent-ops/SKILL.md`）与端到端检查工具 |
 
 所有组件共用一个 Go module；PostgreSQL 是唯一必需的有状态依赖（River 也在 PostgreSQL 中）。
 
@@ -81,8 +82,11 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 - 出站代理模式（默认）下每个实例一个网络 `og-{instance}-net`（/28），网络中只有实例与本节点的出站代理。启用宿主机 nftables 时保留默认路由，由先行安装、覆盖当前地址池与既有托管路由子网的默认拒绝规则拦截并记录直接 IP 请求；显式关闭 nftables 时使用 Docker 内部网络，且拒绝复用已有路由网络（D-041、arch-egress.md）。开放模式（仅开发）下每个租户一个网络 `og-{tenant}`，`icc=false`，分配 /24。地址都来自 Node Agent `--subnet-pool` 指定的固定地址池。
 - 两个持久卷：`og-{实例}-home`（`/home/agent`）与 `og-{实例}-workspace`（`/workspace`）。
 - 加固：cap-drop ALL 只加 SETUID / SETGID、no-new-privileges、只读根文件系统 + tmpfs、pids / CPU / 内存限制、可选沙箱运行时（runsc）；不发布端口，不使用 `docker cp`；规格摘要变化时重建容器、保留卷。路由实例禁用 Docker 自动重启，由上述对账流程恢复；内部网络与开发开放模式保留 `unless-stopped`。旧内部网络只能在实例停止后迁移，保留 home / workspace 卷。
-- 进程身份：og-init（root，只有 SETUID / SETGID）→ Runtime Agent（og-runtime，uid 10002）与 T3（agent，uid 10001）。init.sock 按对端 uid 只对 og-runtime 开放；家目录写入与发信号都以目标用户身份执行。密钥只经套接字进入 og-init 内存、T3 进程环境与 `/run/opengent/secrets`（归 agent 所有的 tmpfs，0700、noexec），不进入进程参数、持久卷与日志。
-- Runtime 镜像（`runtime/Dockerfile`）：T3 nightly、Codex、Claude Code 预装；入口 tini → og-init。基础镜像 `node:24-trixie-slim` 按多架构 index digest 固定，升级时用 `docker buildx imagetools inspect` 取新 digest，标签与 digest 一起改，再跑 Runtime 冒烟检查（`ops-t3code-sync.md` 第 3 步）。Runtime 版本必须以固定 digest 登记，新实例使用唯一的默认版本。
+- 进程身份与三进程 UID 隔离布局（自 `plan-execution-runtime.md` 沉淀）：
+  - `og-init`（`uid 0`，仅保留 `SETUID` / `SETGID` 能力）：由 `tini` 拉起，管理 Unix Domain Socket `/run/opengent/init.sock`（`SO_PEERCRED` 仅放行 `og-runtime`），负责启动/停止子进程、落盘 `/run/opengent/secrets`（归 `agent` 所有的 `0700,noexec` tmpfs）及 `/etc/t3code/policy.json`（只读受管策略）。
+  - `runtime-agent`（`og-runtime`，`uid 10002`）：持有平台 CA 与实例客户端证书（`/var/lib/opengent-runtime/identity` tmpfs，对 `agent` 不可读），对外提供 7443/7444 mTLS 与本地 7447 回环模型代理；成员在沙箱中执行的任何代码均无法读取实例证书或伪造 `init.sock` 请求。
+  - `t3` / Agent CLI / 终端 / `code-server`（`agent`，`uid 10001`）：运行于 `/home/agent` 与 `/workspace`，仅持有占位凭据与经授权的 `env`/`file` 密钥。
+- Runtime 镜像（`runtime/Dockerfile`）：预装 T3 Runtime、code-server 及 **5 个核心 CLI**（`claude-code`、`codex`、`opencode`、`pi`、`antigravity`，D-131，见 [arch-capabilities.md](arch-capabilities.md)）；入口 `tini → og-init`。基础镜像 `node:24-trixie-slim` 按多架构 index digest 固定，升级时用 `docker buildx imagetools inspect` 取新 digest，标签与 digest 一起改，再跑 Runtime 冒烟检查（[dev-t3code-sync.md](dev-t3code-sync.md)）。Runtime 版本必须以固定 digest 登记，新实例使用唯一的默认版本。
 
 ## 密钥与模型供应商（D-022、D-032）
 
@@ -97,8 +101,8 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 - Runtime Agent 的 `Expand` 按 T3 Provider 实例展开（`resolveModelSources`）：策略开启时只接受网关条目，每个实例取所用协议的来源；没有条目的协议没有模型列表；同类型的供应商或同协议的网关条目重复时拒绝配置。
 - Runtime Agent 写入 T3 设置时，若默认模型或标题生成、源码写入、评审指南等辅助模型选择不在该 Provider 实例下发的模型列表中，就改为列表中的第一个模型；仍在列表内的成员选择保持不变，空列表不改动。设置中没有标题生成选择时，T3 按内置默认（`codex` 的 `gpt-6-luna`）解码；该默认不在下发的 Codex 模型列表中时，og-init 显式写入列表中的第一个模型（保留默认的 `reasoningEffort=low`），新实例的标题生成不会向 `/m/` 请求未下发的模型。该规则同时适用于 `/p/` 代换与 `/m/` 模型网关。
 - 模型变量保护：平台托管实例的模型时（凭据代换，或模型网关），`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_API_KEY`、`ANTHROPIC_MODEL`、`OPENAI_BASE_URL`、`OPENAI_API_KEY` 中对应类型（`domain.ModelEnvType`）的 `env` 密钥不能绑定到实例（`domain.ValidBindingEnvName`，`INVALID_ARGUMENT`、`details.reason=managed_model_env`）。绑定时按项目可用的供应商（按能代换、能隔离估计下发方式；直接注入方式但租户不允许或实例在资源池上时也算托管）与路由组判断；直接注入或项目没有该类型的平台模型时允许（成员自带 Key）。迁移前已有的冲突绑定照常下发为密钥文件，启动时 `Expand` 不把它注入托管的变量。
-- 没有路由组的协议（产品负责人 2026-10-24，待确认第 31 项）：租户安全策略 `model_gateway_unrouted_keys` 默认 `allow_member_keys`，只走模型网关时没有可用路由组的协议不算托管，成员可以绑定自带 Key；`block_all` 时（只在 `instance_model_gateway` 开启时生效）全部模型变量都视为托管：`managedModelTypes` 返回 anthropic 与 openai，绑定时拒绝（`managed_model_env`）；已有的绑定在生成实例配置时由控制面去掉变量名（`withholdModelEnv`，密钥文件照常写入，`useInstanceSecrets` 审计带 `withheld_env_names`），旧版 Runtime Agent 同样生效。成员在实例内仍能修改 Agent 的配置文件，真正限制模型访问要靠出站规则。
-- `T3CODE_` 密钥变量名（产品负责人 2026-10-24，待确认第 46 项）：`T3CODE_` 前缀默认保留。超级管理员可以在平台设置 `platform_settings.secret_env`（`GET/PUT /platform/secret-env-settings`，写审计 `updateSecretEnvSettings`）中放行，但只能从 `domain.BindableT3EnvCandidates` 中选（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`；T3 的鉴权、监听地址、遥测、平台模式与平台托管的 `T3CODE_` 变量不能放行），租户不能再放宽。放行后成员、项目与租户可以新建该变量名的 env 密钥并绑定；撤销后不能再新建与绑定（`reserved_env_name`），已绑定的在生成实例配置时跳过（`skipped_secret_ids`），变量名不变时仍可修改名称与描述。Runtime Agent 注入 `T3CODE_CODEX_LAUNCH_ARGS` 前丢弃启用 ChatGPT Token Sharing / 个人订阅的参数（`codex.TokenSharingLaunchArgs`，R8）。T3 平台模式目前仍会移除该变量，需要 t3code 配合改动后才生效。
+- 没有路由组的协议：租户安全策略 `model_gateway_unrouted_keys` 默认 `allow_member_keys`，只走模型网关时没有可用路由组的协议不算托管，成员可以绑定自带 Key；`block_all` 时（只在 `instance_model_gateway` 开启时生效）全部模型变量都视为托管：`managedModelTypes` 返回 anthropic 与 openai，绑定时拒绝（`managed_model_env`）；已有的绑定在生成实例配置时由控制面去掉变量名（`withholdModelEnv`，密钥文件照常写入，`useInstanceSecrets` 审计带 `withheld_env_names`），旧版 Runtime Agent 同样生效。成员在实例内仍能修改 Agent 的配置文件，真正限制模型访问要靠出站规则。
+- `T3CODE_` 密钥变量名：`T3CODE_` 前缀默认保留。超级管理员可以在平台设置 `platform_settings.secret_env`（`GET/PUT /platform/secret-env-settings`，写审计 `updateSecretEnvSettings`）中放行，但只能从 `domain.BindableT3EnvCandidates` 中选（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`；T3 的鉴权、监听地址、遥测、平台模式与平台托管的 `T3CODE_` 变量不能放行），租户不能再放宽。放行后成员、项目与租户可以新建该变量名的 env 密钥并绑定；撤销后不能再新建与绑定（`reserved_env_name`），已绑定的在生成实例配置时跳过（`skipped_secret_ids`），变量名不变时仍可修改名称与描述。Runtime Agent 注入 `T3CODE_CODEX_LAUNCH_ARGS` 前丢弃启用 ChatGPT Token Sharing / 个人订阅的参数（`codex.TokenSharingLaunchArgs`，R8）。
 
 - Codex 平台绑定（M6 L 阶段 4，plan-model-gateway-plugins §7.1）：平台写入的 `providerInstances.codex.config` 固定 `setupMode=existing`（代换、模型网关与直接注入都一样），T3 的 `CodexDriver` 走非 managed 分支，使用 `config.toml` 中的托管供应商（`model_provider` 与 `model_providers.<平台键>`，base_url 指向回环模型端点）与占位凭据；T3 平台策略也会把残留的 `managed` 改写为 `existing`。`providerInstances` 每次启动整体替换，旧 managed 实例的设置不会保留。T3 managed 分支使用的 `ACCESS_TOKEN`（Token Sharing 供应商的 `env_key`）与 `T3CODE_CODEX_LAUNCH_ARGS` 在平台配置 Codex 时只拦截平台下发的值：控制面下发的同名变量被移除（Runtime Agent 日志给出不含值的警告）；成员 / 项目绑定的同名 `env` 密钥照常注入，保留兼容（产品负责人 2026-10-23 决定；`T3CODE_` 仍是 env 密钥的保留前缀，因此实际可绑定的只有 `ACCESS_TOKEN`）。托管模型变量（`ANTHROPIC_*` / `OPENAI_*`）的保护不变。t3code#42 平台模式的纵深防御（删除这两个变量）需在 t3code 仓库相应调整为只移除平台写入的值。
 - managed 状态迁移：og-init 处理 `start_runtime` 时，写入配置之前先以 agent 身份检查残留的个人订阅凭据（`scrub-subscriptions --dry-run`）：`~/.claude/.credentials.json`、含 ChatGPT tokens 的 `~/.codex/auth.json`、`~/.qwen/oauth_creds.json`，以及 T3 自有的 Codex ChatGPT 凭据（`~/.t3/userdata/secrets/provider-auth-<sha256("13:codex-chatgpt"+实例 ID)>.bin`，实例为 `codex` 与设置中仍在的其他 codex 驱动实例）和 shadow home 中含 ChatGPT tokens 的 `auth.json`（`~/.t3/userdata/providers/codex/*/shadow/auth.json`）。有残留时先停止 T3（运行中的 managed 会话不能在删除后写回凭据），删除这些文件后再写配置、启动 T3；删除失败时 `start_runtime` 失败、T3 保持停止，控制面按启动失败重试，平台 Provider 不会以旧的 managed 状态启动。没有残留时不停止 T3，重复应用、重启与唤醒都是空操作。只删除凭据文件：`CODEX_HOME` 中的会话、SQLite、worktree、Skill、插件与 `config.toml` 的非托管键，T3 的线程数据库与其他密钥都保留。og-init 每分钟的周期清理使用同一份列表。
@@ -135,9 +139,9 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 启动时，能力计划已解析但适配器应用失败（例如插件命令不存在、安装失败或超时）会记录告警；只要 T3 成功启动且响应就绪探测，实例即可进入运行状态。适配器同步总预算为 5 分钟，短于配置请求的 8 分钟，为报告失败和启动 T3 留出时间。启动所需的基础配置或密钥文件写入失败、同步子进程执行或报告解码失败、T3 启动失败仍阻止就绪。后续能力热同步保留失败响应，由事件任务重试及周期补偿恢复，不反复重启 T3。
 
-## Agent 制品（Agent Package，PRD §9.3、§9.7）
+## Agent 制品（Agent Package，兼容通道；D-131 已收敛为预装 + `og-init` 扩展）
 
-设计与待确认事项见 `design/plan-execution-runtime.md` 6.1（第 243–252 项；第 243–266 项的管理员开关见那里的表，默认值保持已确认的行为）。只针对内置 Agent；ACP Agent 见下一节。
+历史方案见 [plan-execution-runtime.md](../archive/plan-execution-runtime.md)；按 D-131 新 Agent 交付已收敛为「5 核心 CLI 镜像预装 + `og-init` 摘要校验扩展」（详见 [arch-capabilities.md](arch-capabilities.md)），此处保留存量 Docker/SSH 节点 `agent-packages` 通道实现说明。
 
 - **制品：** 每个 Agent 版本 × 平台（`linux-x64`、`linux-arm64`）一个 tar.gz，记录在 `agent_artifacts`（平台级，无租户列，不启用 RLS），对象按 SHA-256 内容寻址存放在 `platform/agent-artifacts/sha256/<hex>.tar.gz`。格式（`internal/agentartifact`）：`node_modules/<包名>/…`、清单 `opengent-package.json`（`format`=1、`agent`、`version`、`platform`、`entry`、来源包）与指向入口的相对链接 `opengent-entry`；只允许目录、普通文件与相对链接：链接按内核的方式逐段解析（经过的目录本身也可能是链接），越出制品目录或成环时拒绝；文件与链接不能位于链接之下（否则实际写到别处）。拉取组装与上传、节点解压使用同一套检查。
 - **拉取与上传：** `POST /agents/{agent}/versions/{version}:fetch` 把平台置为 `pending` 并放入 River 任务 `agent_artifact_sweep`（另有每分钟的周期任务；领取时加 30 分钟租约，`FOR UPDATE SKIP LOCKED`；失败按 1、2 分钟退避，3 次后 `failed`）。拉取在控制面进程内从 `agents.npm_registry` 组装：主包、按 os / cpu / glibc 匹配的可选依赖与扁平的普通依赖，逐个校验 `dist.integrity`（sha512），不执行安装脚本；入口取 Agent 定义 `source.entry` 模板（Claude Code、OpenCode 指向平台包中的原生二进制），否则取主包 `bin`。手动上传 `PUT …/artifacts/{platform}`（`application/gzip`，≤ 1 GiB）先校验格式与清单再保存。拉黑的版本、ACP Agent 不能有制品；平台开关 `fetch_verified_only`（默认关，确认事项 252）打开时拉取与上传只允许 `verified` / `published` / `deprecated` 的版本（`409 INVALID_STATE`，`details.reason=version_not_verified`）；没有对象存储时返回 `UNAVAILABLE`。部署配置 `agents.npm_tarball_hosts`（`OPENGENT_AGENTS__NPM_TARBALL_HOSTS`，逗号分隔，默认空：不限制，确认事项 264）非空时，`dist.tarball` 与它的重定向目标只能是这些主机（可带端口）或 npm 源的主机。审计：`fetchAgentArtifacts`、`uploadAgentArtifact`，任务结束的系统审计 `agentArtifactReady` / `agentArtifactFailed`。
@@ -149,7 +153,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 - **SSH 节点：** 同一个缓存，默认放在 `<data-dir>/runtimes/.agent-packages`（与展平的 rootfs 同在 SELinux `bin_t` 目录下，实例能执行其中的 CLI；rootfs 回收跳过以 `.` 开头的目录）。systemd 单元以 `BindReadOnlyPaths=<缓存>/<sha256>:/opt/opengent/agents/{agent}/{version}` 挂入，挂载点经 `os.Root` 预先在共享的 rootfs 中创建（镜像中指向 rootfs 之外的链接不会让 Node Agent 在宿主机上建目录，这种情况下该制品不挂载、使用镜像 CLI；平台开关 `fail_on_noncompliant_image` 打开时改为启动失败，错误为"image structure is not compliant"，确认事项 262。Docker 节点由 Docker 在容器 rootfs 内解析挂载点，不受该开关影响）；运行中的单元在下次启动时才使用新的挂载。实例记录保存使用的摘要，缓存回收时跳过。
 - **快照与出站：** 制品只读挂载，不在持久卷中，快照不包含；下载在宿主机侧完成，不经实例出站代理。
 - **对象存储中的旧制品**（确认事项 251）：默认不回收。平台开关 `gc_unreferenced_objects` 打开时，River 任务 `agent_artifact_gc`（每 6 小时，`service.AgentArtifactGC`）列出 `platform/agent-artifacts/sha256/` 下的对象，删除不再被任何 `agent_artifacts` 记录（任何状态）引用的对象，但跳过：写入后不满 24 小时的对象；登记了写入保留期的对象（上传与拉取在写对象存储之前在 `agent_artifact_holds` 登记 2 小时，覆盖到登记制品记录为止）；第一次发现不再被引用后不满 24 小时的对象（节点可能还在用已签发的下载地址，有效期至多 12 小时）。判断与删除在该摘要的事务级咨询锁下进行，与写入前的登记互斥。每轮有删除时写系统审计 `collectAgentArtifactObjects`（数量、字节数、前 100 个摘要）。
-- **真实验收（2026-10-25）：** 家用测试机上 amd64 的 Docker 节点与 SSH 节点（Rocky 9，SELinux enforcing）通过：拉取、按版本挂载、唤醒与重启、改通道 / 固定版本、制品未拉取与对象存储不可达时回退镜像 CLI 并告警、T3 中两个 Agent 的真实回合。同日 arm64 的 Docker 节点与 SSH 节点（Apple 芯片上 OrbStack 的 Debian 12 arm64 机器，平台仍在家用测试机上，节点经局域网接入）同样通过，挂载的是 `linux-arm64` 制品（Codex 为 `aarch64-unknown-linux-musl` 的二进制）。结果表见 `design/plan-execution-runtime.md` 6.1。验收中对象存储丢包（而不是拒绝连接）时，节点的下载要等 TCP 连接超时（Linux 默认约 2 分钟）才失败；之后加了上面的连接与响应头超时（确认事项 272）。拉取与其他出站请求共用受检的 HTTP 客户端（`egress.GuardTransport`），它对 npm 源等支持 HTTP/2 的服务器保留 HTTP/2。
+- **真实验收（2026-10-25）：** amd64 与 arm64 的 Docker 节点与 SSH 节点均已通过拉取、按版本挂载、唤醒重启、通道/固定版本切换、制品回退镜像 CLI 及真实回合验收（历史结果表见 [plan-execution-runtime.md](../archive/plan-execution-runtime.md)）。拉取与其他出站请求共用受检 HTTP 客户端（`egress.GuardTransport`），保留 HTTP/2 并受连接与响应头超时约束。
 
 ## 经审核的 ACP Agent（D-074）
 
@@ -172,7 +176,7 @@ Runtime Agent 的服务端证书为启动时自签，客户端不校验；安全
 
 ## 新增 Agent 适配
 
-Agent 之间的差异只在 Runtime Agent 的适配层与 Runtime 镜像中处理（AGENTS.md §3.2）；控制面只认目录中的 `key` 与与 Agent 无关的条目。新增分两种情况。
+Agent 之间的差异只在 Runtime Agent 的适配层与 Runtime 镜像中处理（详见 [arch-capabilities.md](arch-capabilities.md)）；控制面只认目录中的 `key` 与与 Agent 无关的条目。新增分两种情况。
 
 **经审核的 ACP Agent**（经 T3 的 `acpRegistry` 启动，如 Qwen Code）：
 
@@ -188,7 +192,7 @@ Agent 之间的差异只在 Runtime Agent 的适配层与 Runtime 镜像中处�
 
 登记 Runtime 版本时声明 `acp:<key>` 后控制面才会下发。上架后按真实模型回合验收（参考上文 Qwen Code 的模型 ID 核对）。
 
-**Skill、MCP 与插件的新 Agent**（Skill 已适配 Claude Code、Codex、OpenCode、Pi、Antigravity、Qwen Code、Cursor；MCP 与插件已适配 Claude Code、Codex）：
+**Skill、MCP、Instructions、Subagents 与插件的新 Agent**（7 个适配器的完整矩阵见 [arch-capabilities.md](arch-capabilities.md)）：
 
 | 位置 | 内容 |
 | --- | --- |
@@ -220,21 +224,19 @@ Agent 之间的差异只在 Runtime Agent 的适配层与 Runtime 镜像中处�
 
 ## 当前范围与限制
 
-以下能力目前以简化方式提供，或在后续阶段实现；替换时同步修改本节：
+以下能力目前存在明确边界或后续规划；变更时同步更新本节：
 
-| 能力 | 当前实现 | 计划 |
+| 能力 | 当前实现 | 后续演进 / 已知限制 |
 | --- | --- | --- |
-| 管理界面 | Admin Web（`/admin/`）覆盖 PRD §10.2 的 P0 页面，含 K8s / K3s 接入向导（模式 A 与模式 B）与集群明细、沙箱平台接入与凭据校验、实例快照列表与从快照重建；对象存储与镜像仓库设置未提供 | 随 M2 能力补充 |
-| 成员客户端 | M3 改造版用户 Web（Gateway 提供）与桌面端，经 OpenGent 线路访问实例（请求头 + 票据）；只有 Cookie 时只允许读取（D-038）；全界面 `zh-CN` / `en-US` 多语言已随 D-113 交付 | 移动端见 `design/decisions.md` D-100 |
-| 模型 Key | 租户级模型供应商（每种类型一条，可限定项目）引用租户级密钥；开启 `instance_model_gateway` 后有可用路由组的 Agent 改走模型网关（`arch-model-gateway.md`）；平台托管时成员不能用 `env` 密钥覆盖模型变量，直接注入时可以 | 虚拟 Key 给实例外的调用方（P1） |
-| Agent CLI | 默认预装在 Runtime 镜像中；平台开关改为"制品"后（平台允许时租户可以覆盖），Docker 与 SSH 机器上的实例按成员选择（租户允许时）、租户的固定版本或通道只读挂载制品（上文"Agent 制品"），失败时退回镜像 CLI | K8s、沙箱目标的制品；真实测试机验收后再改开关默认值 |
-| 实例出站 | Docker：每实例内部网络 + 节点出站代理 + 宿主机 nftables（`arch-egress.md`）；开放模式只用于本地开发。K8s：集群内的代理 DaemonSet + 实例 NetworkPolicy 只放行代理（`arch-egress.md`"K8s / K3s 集群上的接入"）。沙箱平台：经实例主动隧道交给 Gateway（D-061） | — |
-| 生命周期 | 创建、启动、停止、休眠、唤醒（显式与访问唤醒）、重启、保持唤醒、钉住、删除（宽限与撤销）、重试、快照与重建、定时快照（`spec-snapshots.md`）；Runtime 升级与发布计划；长期未用回收、归档恢复与转移所有权（`spec-instance-state-machine.md`）；空闲自动休眠（`spec-lifecycle-policy.md`） | 空闲条件 5（标签页可见）与 7（CPU 阈值）细化 |
-| 实例规格 | 租户自定义规格（`/instance-classes`，可按项目限定；新租户写入 `small-1c2g`、`standard-2c4g`（默认）、`large-4c8g`）；允许 Docker 的规格可以是 `standard` 或 `gvisor`（节点需安装 runsc），允许 SSH 的只能是 `standard` | Docker 上的 Kata |
-| Skill、MCP 与插件 | 包存于 PostgreSQL（单个 ≤ 10 MB）；Skill 适配 Claude Code、Codex、OpenCode、Pi、Antigravity、Qwen Code 与 Cursor，MCP 与插件适配 Claude Code 与 Codex | 对象存储（M2）；其余 Agent 的 MCP 适配 |
-| 用量 | 采集并按小时汇总，按项目、成员、实例、机器等维度分组的报表与 CSV 导出（`spec-usage-metering.md`）；概览页显示近 7 天运行时长 | — |
-| 密钥 | 实例启动或重启时注入（`/run/opengent/secrets` 与环境变量） | 不重启的热加载（P1） |
-| 审计 | 查询、筛选与跨租户审计；随租户数据导出 ZIP 导出审计日志（`exportTenantData`） | 单独的审计导出 |
-| SDK | Go、Python、TypeScript SDK（`sdk/{go,python,typescript}`，生成层 + 封装层，用法见各自的 README；Admin Web 使用 TypeScript SDK），`make sdk-contract` 对真实环境运行共用契约用例 | Python SDK 未收录二进制上传接口 |
-| 执行目标 | Docker、SSH 主机（`ops-ssh-target.md`）、K8s / K3s（模式 A / B，`arch-k8s.md`）、沙箱平台（OpenSandbox、E2B 协议、Daytona、Vercel Sandbox，`arch-provider.md`、`ops-sandbox-target.md`） | Daytona、Vercel 只在替身上通过一致性测试，真实平台验收待账号；其他沙箱平台未接入 |
-| 部署 | 单机 Compose；Helm（server 与 Gateway 可多副本，Gateway 多副本需要 Redis） | 高可用 PostgreSQL 与 Redis 的部署指引 |
+| 管理界面 | Admin Web（`/admin/`）覆盖平台区与租户区全模块（含模型网关、能力中心、Provider 策略与审批、自定义镜像、用量/告警/OTLP、K8s/沙箱接入） | 平台对象存储与外部仓库 UI 化配置 |
+| 成员客户端 | 改造版用户 Web（Gateway 提供）与桌面端（平台 + 本地双模式），全界面 `zh-CN` / `en-US`（D-113），仅 Cookie 时只读（D-038） | 移动端独立评估（D-100） |
+| 模型与虚拟 Key | 模型网关 `/m/`（4 协议 + 8 原生/云上游 + 4 外部连接器 + 策略引擎 + 虚拟 Key + 沙箱 Magpie 插件），`instance_model_gateway` 默认开启（D-123）；保留单连接 `/p/` 代换兼容 | — |
+| Agent CLI 与 ACP | Runtime 镜像预装 5 核心 CLI（`claude-code`、`codex`、`opencode`、`pi`、`antigravity`）+ `og-init` 摘要校验扩展（`qwen-code` 等），统一 10 驱动目录与 `ManagedPolicy`（D-131） | Gemini CLI ACP 尚未验收上架 |
+| 能力中心 | 5 类托管能力（Skill / MCP / Plugin / Instructions / Subagents）与 7-Agent 适配器均已交付，支持远程 MCP Gateway 代理、工具发现、`disabled_tools` 与静态安全扫描（[arch-capabilities.md](arch-capabilities.md)） | `direct` / `stdio` 模式 `disabled_tools` 属客户端尽力生效；大包对象存储迁移 |
+| 实例出站 | Docker（隔离网络 + `opengent-egress` + nftables）、K8s（代理 DaemonSet + NetworkPolicy）、沙箱平台（实例隧道或 `egress=platform` 原生策略） | — |
+| 生命周期 | 完整状态机、默认 `0h` 删除宽限（D-100）、被动不唤醒 `409`（D-141）、快照 v2 FastCDC、归档回收与 Runtime 发布计划 | v2 快照部分引用 pack 紧缩（repack） |
+| 实例规格 | 租户自定义规格；Docker 支持 `standard` / `gvisor`（runsc），SSH 支持 `standard`，K8s 支持 RuntimeClass 映射 | Docker 上的 Kata 运行时；SSH 仅支持 `standard` |
+| 密钥 | 实例启动/重启注入 tmpfs 与进程环境；模型列表与能力支持热同步 | 通用 `env`/`file` 密钥免重启热加载 |
+| SDK | Go、Python、TypeScript SDK（生成层 + 封装层），`make sdk-contract` 契约验收 | Python SDK 暂未收录二进制流上传封装 |
+| 执行目标 | Docker、SSH、K8s / K3s（模式 A/B）、6 个沙箱驱动（`opensandbox`、`e2b`、`cubesandbox`、`space`、`daytona`、`vercel`）；其中 OpenSandbox、E2B、Daytona Cloud 已完成真机验证 | Vercel Sandbox 真机账号验收待补；OpenSandbox 缺独立卷删除 API（`DATA_CLEANUP_REQUIRED`） |
+| 部署 | 单机 Compose（含离线包全依赖闭环）与 Helm Chart（server / Gateway 多副本 + PDB + 安全上下文） | 外部高可用 PostgreSQL / Redis 托管拓扑模板 |

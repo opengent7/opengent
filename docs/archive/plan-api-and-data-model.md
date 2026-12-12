@@ -1,10 +1,10 @@
 # OpenGent 实施设计：接口与数据模型
 
-> 状态：进行中
-> 最后核对：2026-10-25（`:fetch` 已随 Agent Package 分发实现；同日第 1 节未出现接口的取舍：已实现、已由其他接口覆盖与暂不实现；同日基线提交 a9a48d58；第 1 节与 `openapi.yaml` 对照，记录改名与未出现的接口；第 3 节 Runtime Agent 接口按代码补齐）。此前 2026-10-17（基线提交 356d02c；execution_targets 增加沙箱平台字段）
-> 关联代码：server/api/、server/proto/、server/internal/store/migrations/
+> 状态：已完成
+> 最后核对：2026-12-12（基线提交 978e594c；初版设计已随 M1–M7 落地，现行契约请直接以 `server/api/openapi.yaml`、`server/proto/`、`server/internal/store/migrations/` 为准，本文归档留存历史取舍）
+> 关联代码：server/api/openapi.yaml、server/proto/、server/internal/store/migrations/
 
-本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载平台 API、内部协议与数据模型的初版设计。需求与验收口径以 PRD 为准；文中出现的章节号均指 PRD 章节。表中的 API 路径是相对 `/api/v1` 的简写，最终以 `server/api/openapi.yaml`、`server/proto/` 和迁移 SQL 为准，本文只保留它们表达不了的设计说明。
+> **归档说明**：本文为早期从 [prd-opengent.md](../design/prd-opengent.md) 拆出的初版 API、协议与表结构草图，不再更新。最新接口以 [`server/api/openapi.yaml`](../../server/api/openapi.yaml) 为准，协议以 [`server/proto/`](../../server/proto/) 为准，数据模型以 [`server/internal/store/migrations/`](../../server/internal/store/migrations/) 为准。
 
 ## 1. 平台 API（原 PRD §15.2）
 

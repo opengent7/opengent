@@ -15,6 +15,7 @@ import { DeleteProviderDialog } from "~/features/model-gateway/components/Delete
 
 beforeEach(() => {
   vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.modelGateway, "previewDeleteProvider").mockRejectedValue(new Error("fallback"));
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -237,4 +238,39 @@ it("previews affected route groups and reports auto-detach count on delete", asy
       }),
     ),
   );
+});
+
+it("renders server-computed cascade preview for affected route groups and policies", async () => {
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(false) as never);
+  vi.spyOn(api.modelGateway, "previewDeleteProvider").mockResolvedValue({
+    provider_id: PROVIDER.id,
+    affected_route_groups: [
+      {
+        id: "mrg_1",
+        name: "Claude Opus",
+        model_slug: "claude-opus",
+        status: "published",
+        published: true,
+        will_disable: true,
+        remaining_member_count: 0,
+        decision_model_cleared: false,
+      },
+    ],
+    affected_policies: [
+      { id: "mgpol_1", name: "Prefer Primary", enabled: true, will_disable: true },
+      { id: "mgpol_2", name: "Prefer Backup", enabled: true, will_disable: false },
+    ],
+  } as never);
+
+  renderDialog();
+  const rgAlert = await screen.findByTestId("affected-route-groups");
+  expect(rgAlert).toHaveTextContent("Claude Opus");
+  expect(rgAlert).toHaveTextContent("自动停用");
+
+  const polAlert = await screen.findByTestId("affected-policies");
+  expect(polAlert).toHaveTextContent("将同步清理 2 条关联策略规则");
+  expect(polAlert).toHaveTextContent("Prefer Primary");
+  expect(polAlert).toHaveTextContent("动作/条件清空，自动停用");
+  expect(polAlert).toHaveTextContent("Prefer Backup");
+  expect(polAlert).toHaveTextContent("移除引用并保持启用");
 });

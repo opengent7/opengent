@@ -659,7 +659,7 @@ else:
     if need_api_compat:
         notes.append("OpenAPI compatibility check (make api-compat)")
     if need_desktop:
-        notes.append("desktop installers changed (build separately per docs/runtime/ops-desktop-release.md)")
+        notes.append("desktop installers changed (build separately per docs/runtime/dev-desktop-release.md)")
     if notes:
         print("    notes    :")
         for n in notes:

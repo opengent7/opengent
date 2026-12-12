@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { PencilIcon, RouteIcon } from "lucide-react";
+import { PencilIcon, RouteIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,6 +10,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -189,6 +190,18 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
     onSuccess: () =>
       navigate({ to: "/t/$tenantSlug/config/route-groups", params: { tenantSlug: tenant } }),
   });
+  const deletePreview = useQuery({
+    queryKey: [...modelGatewayKeys.routeGroup(tenant, g.id), "delete-preview"],
+    queryFn: () => api.modelRouteGroups.previewDelete({ path: { route_group: g.id } }),
+    enabled: deleting,
+    retry: false,
+  });
+  const hasDeleteImpact = Boolean(
+    deletePreview.data &&
+    (deletePreview.data.affected_policies.length > 0 ||
+      deletePreview.data.affected_virtual_keys_count > 0 ||
+      deletePreview.data.fail_closed_virtual_keys_count > 0),
+  );
   const reload = () =>
     queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroup(tenant, g.id) });
 
@@ -306,7 +319,45 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
             throw err;
           }
         }}
-      />
+      >
+        {hasDeleteImpact && deletePreview.data ? (
+          <Alert data-testid="route-group-delete-preview">
+            <TriangleAlertIcon />
+            <AlertTitle>{t("modelGateway:cascadePreview.routeGroupTitle")}</AlertTitle>
+            <AlertDescription>
+              <ul className="mt-1.5 flex max-h-40 flex-col gap-1 overflow-y-auto text-xs">
+                {deletePreview.data.affected_policies.map((p) => (
+                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="truncate font-medium text-foreground">{p.name}</span>
+                    <Badge
+                      variant={p.will_disable ? "destructive" : "secondary"}
+                      className="shrink-0 text-[11px]"
+                    >
+                      {p.will_disable
+                        ? t("modelGateway:cascadePreview.policyWillDisable")
+                        : t("modelGateway:cascadePreview.policyWillClean")}
+                    </Badge>
+                  </li>
+                ))}
+                {deletePreview.data.affected_virtual_keys_count > 0 ? (
+                  <li>
+                    {t("modelGateway:cascadePreview.virtualKeysUpdated", {
+                      count: deletePreview.data.affected_virtual_keys_count,
+                    })}
+                  </li>
+                ) : null}
+                {deletePreview.data.fail_closed_virtual_keys_count > 0 ? (
+                  <li className="font-medium text-destructive">
+                    {t("modelGateway:cascadePreview.virtualKeysFailClosed", {
+                      count: deletePreview.data.fail_closed_virtual_keys_count,
+                    })}
+                  </li>
+                ) : null}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+      </ConfirmDialog>
     </div>
   );
 }

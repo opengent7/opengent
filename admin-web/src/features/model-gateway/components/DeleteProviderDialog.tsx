@@ -1,13 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
+import { TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
-import { computeAffectedRouteGroups } from "~/features/model-gateway/affectedRouteGroups";
+import {
+  type AffectedRouteGroup,
+  computeAffectedRouteGroups,
+} from "~/features/model-gateway/affectedRouteGroups";
 import {
   allRouteGroupsQuery,
   type GatewayProvider,
@@ -44,13 +50,28 @@ export function DeleteProviderDialog({
     ...allRouteGroupsQuery(tenant),
     enabled: provider !== null,
   });
-  const affected = provider
-    ? computeAffectedRouteGroups(
-        routeGroups.data,
-        (m) => m.provider_id === provider.id,
-        (dm) => dm.provider_id === provider.id,
-      )
-    : [];
+  const serverPreview = useQuery({
+    queryKey: [...modelGatewayKeys.providers(tenant), provider?.id ?? "", "delete-preview"],
+    queryFn: () =>
+      api.modelGateway.previewDeleteProvider({ path: { provider: provider?.id ?? "" } }),
+    enabled: provider !== null,
+    retry: false,
+  });
+  const affected: AffectedRouteGroup[] = serverPreview.data
+    ? serverPreview.data.affected_route_groups.map((g) => ({
+        id: g.id,
+        name: g.name,
+        modelSlug: g.model_slug,
+        impact: !g.published ? "draft" : g.will_disable ? "disable" : "republish",
+      }))
+    : provider
+      ? computeAffectedRouteGroups(
+          routeGroups.data,
+          (m) => m.provider_id === provider.id,
+          (dm) => dm.provider_id === provider.id,
+        )
+      : [];
+  const affectedPolicies = serverPreview.data?.affected_policies ?? [];
   const capability = caps.data?.items.find((c) => c.capability === "tokens.issue");
   const canDeleteKeys = capability?.status === "supported";
   const managedKeysReason = (code?: string) => {
@@ -127,6 +148,34 @@ export function DeleteProviderDialog({
       }}
     >
       <AffectedRouteGroupsAlert items={affected} />
+      {affectedPolicies.length > 0 ? (
+        <Alert data-testid="affected-policies">
+          <TriangleAlertIcon />
+          <AlertTitle>
+            {t("modelGateway:cascadePreview.policiesTitle", { count: affectedPolicies.length })}
+          </AlertTitle>
+          <AlertDescription>
+            <ul className="mt-1.5 flex max-h-36 flex-col gap-1 overflow-y-auto">
+              {affectedPolicies.map((p) => (
+                <li
+                  key={p.id}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <span className="truncate font-medium text-foreground">{p.name}</span>
+                  <Badge
+                    variant={p.will_disable ? "destructive" : "secondary"}
+                    className="shrink-0 text-[11px]"
+                  >
+                    {p.will_disable
+                      ? t("modelGateway:cascadePreview.policyWillDisable")
+                      : t("modelGateway:cascadePreview.policyWillClean")}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {external ? (
         <Field orientation="horizontal" className="items-start" data-testid="delete-managed-keys">
           <Checkbox

@@ -1,10 +1,10 @@
 # OpenGent 实施设计：执行层与 Runtime
 
-> 状态：进行中
-> 最后核对：2026-10-25（基线提交 a9a48d58；按代码核对：第 1、3、4 节已实现，现状见 `docs/runtime/arch-provider.md`、`arch-k8s.md`、`arch-platform.md`；第 5 节已被 M4 的实现取代（D-065，`docs/runtime/ops-ssh-target.md`）；第 6 节的 Agent Package 分发按 6.1 已实施，平台开关默认仍使用 Runtime 镜像预装的 CLI；同日家用测试机上 amd64 的 Docker 与 SSH 节点真实验收通过，修复 #311；随后 arm64 的 Docker 与 SSH 节点也通过）。此前 2026-10-17（基线提交 a606755；第 3 节补充 K1 的渲染实现与加固）
+> 状态：已完成
+> 最后核对：2026-12-12（基线提交 978e594c；有效内容已沉淀至 `docs/runtime/arch-platform.md`、`arch-provider.md`、`arch-k8s.md`、`arch-capabilities.md`、`ops-ssh-target.md` 与 `spec-instance-state-machine.md`，本文归档只读）
 > 关联代码：server/proto/、server/cmd/、server/internal/tunnel/、server/internal/lifecycle/
 
-本文从需求设计文档 [prd-opengent.md](prd-opengent.md) 的早期版本拆出，已按当前 v1.18（含 M0 结论）核对，承载执行目标与实例 Runtime 的实现设计。需求与验收口径以 PRD 为准；文中出现的章节号（如 5.3.7、8.6）均指 PRD 章节。本文随实现推进修订，代码落地后，仍然有效的内容沉淀到 `docs/runtime/`。
+> **归档说明**：本文承载的早期执行层与 Runtime 设计已全部落地或由后续决策演进（§1/3/4 见 `runtime/arch-provider.md` / `arch-k8s.md` / `arch-platform.md`，§2 实例内部布局与更新后的时序见 `runtime/arch-platform.md`，§5 见 D-065 与 `ops-ssh-target.md`，§6.1 通道 B 已按 D-131 两步废弃，§7.2 被动唤醒已按 D-141 改为 `409`）。本文不再维护，仅作历史追溯。
 
 ## 1. Provider 接口（原 PRD §8.1）
 

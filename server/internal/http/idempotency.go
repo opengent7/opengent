@@ -86,6 +86,7 @@ var transientProbeOperations = map[string]bool{
 	"VerifyTargetSandboxCredential":        true,
 	"CheckK8sCredential":                   true,
 	"VerifyTargetK8sCredential":            true,
+	"PreviewDeleteInstances":               true,
 }
 
 func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *slog.Logger, ops map[string]operation,

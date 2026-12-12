@@ -1,8 +1,8 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-11-27（D-115：Pod 无法调度时等待 `scheduleTimeout`（默认 10 分钟）再失败并撤回 Pod；Operator 上报每个节点已请求的资源与非实例 Pod 的占用）。此前 2026-10-26（Operator 在连接期间每分钟重新读取集群信息，RuntimeClass 增删后 1 分钟内上报；早于该日期的 Operator 只在连接时上报，要重启 Operator）。此前同日（Kata 集群兼作自定义镜像构建机时的两项 Kata 配置，见 ops-image-build.md）。此前 2026-10-24（凭据告警显示在机器详情的凭据卡片中，只在开启构建服务时通知）。此前 2026-10-23（模式 B 隧道组件写入 `og-registry` 拉取 Secret 的权限与凭据检查告警）。此前 2026-10-20（Kata：kata-deploy 安装的 handler 映射与真实验证）
-> 关联代码：server/internal/provider/k8s/、server/internal/operator/、server/internal/service/k8s_api.go、server/internal/domain/instance.go、server/internal/operator/clusterinfo.go、deploy/helm/opengent-operator/
+> 最后核对：2026-12-12（基线提交 978e594c；补充多副本 PDB 升级排障与非 root/seccomp 安全上下文检查）
+> 关联代码：`server/internal/provider/k8s/`、`server/internal/operator/`、`server/internal/service/`、`deploy/helm/opengent-operator/`
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
 
@@ -42,6 +42,8 @@ kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
 | 使用自定义镜像的实例失败，原因 `REGISTRY_SECRET_FORBIDDEN`（模式 B） | RBAC 清单早于 2026-10-23，隧道组件不能写入 `og-registry`：重新获取并执行清单后重新启动实例；标准镜像的实例不受影响 |
 | 隧道组件缩容为 0 后又恢复（模式 B） | 凭据健康且平台仍在调和时，后续约 30 秒的调和周期会重新部署组件；这是已认可的自愈行为（D-069）。缩容不能维持断开，不能用该现象作为持续网络中断恢复的实测证据 |
 | 实例能直接访问外网 | CNI 没有执行 NetworkPolicy（见"集群要求"） |
+| 节点 `kubectl drain` 长期阻塞 | Operator 多副本启用了 `PodDisruptionBudget`（`minAvailable: 1`）：确认至少存在 2 个 Ready 副本或先检查备副本事件后再驱逐 |
+| Operator 或 `opengent-egress` Pod 因安全策略启动被拒 | 两者均要求非 root、只读根文件系统、`seccompProfile: RuntimeDefault`、`drop: [ALL]`；检查集群 Admission / OPA / Kyverno 策略是否拦截 |
 
 ## gVisor（沙箱等级 L2）
 

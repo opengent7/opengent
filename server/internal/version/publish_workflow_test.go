@@ -83,7 +83,7 @@ func TestDetectPublishTargetsScenarioMatrix(t *testing.T) {
 	}{
 		{
 			name:         "docs-only",
-			files:        []string{"docs/runtime/ops-release.md", "README.md", "AGENTS.md"},
+			files:        []string{"docs/runtime/dev-release.md", "README.md", "AGENTS.md"},
 			wantPlatform: []string{},
 			wantAnyImage: false,
 		},

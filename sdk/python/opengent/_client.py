@@ -4,21 +4,30 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import json as _json
 import os
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Generator, Iterator
 from enum import Enum
+from pathlib import Path
 from typing import Any, TypeVar, overload
+from urllib.parse import quote as _quote
 
 import httpx
 
 from ._errors import APIError, OperationError
 from ._models import (
+    AgentArtifact,
+    AgentPluginVersion,
+    ImportSkillsResponse,
+    ImportSkillsZipMeta,
     Instance,
     InstanceEnvironmentIdStatus,
     LoginRequest,
     LoginRequestRefreshTokenDelivery,
     Operation,
+    ProbeSkillSourceResponse,
+    SkillVersion,
 )
 from ._resources import _AsyncResources, _Resources
 from ._sse import Event, SSEParser
@@ -137,6 +146,26 @@ def _request_kwargs(
     return kw
 
 
+def _read_binary_payload(data: bytes | bytearray | os.PathLike[str]) -> bytes:
+    if isinstance(data, os.PathLike):
+        return Path(data).read_bytes()
+    return bytes(data)
+
+
+def _upload_headers(content_type: str | None, idempotency_key: str | None) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    if content_type:
+        headers["Content-Type"] = content_type
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    return headers
+
+
+def _encode_zip_meta(meta: ImportSkillsZipMeta | dict[str, Any]) -> str:
+    payload = meta.to_dict() if isinstance(meta, _Model) else _encode(meta)
+    return _json.dumps(payload, separators=(",", ":"))
+
+
 class Client(_Resources):
     """同步客户端，可在多线程中共用。未提供的参数读取 OPENGENT_BASE_URL、OPENGENT_API_KEY、OPENGENT_TENANT。
 
@@ -235,6 +264,105 @@ class Client(_Resources):
         response = self._http.request(method, path, params=params, json=json)
         _raise_for(response)
         return response.json() if response.content else None
+
+    def upload_skill_version(
+        self,
+        skill: str,
+        data: bytes | bytearray | os.PathLike[str],
+        *,
+        idempotency_key: str | None = None,
+    ) -> SkillVersion:
+        """上传 Skill zip 包创建新版本（POST /skills/{skill}/versions，application/zip）。"""
+        response = self._http.request(
+            "POST",
+            f"/skills/{_quote(skill, safe='')}/versions",
+            content=_read_binary_payload(data),
+            headers=_upload_headers("application/zip", idempotency_key),
+        )
+        _raise_for(response)
+        return SkillVersion.from_dict(response.json())
+
+    def upload_agent_plugin_version(
+        self,
+        plugin: str,
+        data: bytes | bytearray | os.PathLike[str],
+        *,
+        idempotency_key: str | None = None,
+    ) -> AgentPluginVersion:
+        """上传 Agent 插件 zip 包创建新版本（POST /agent-plugins/{plugin}/versions，application/zip）。"""
+        response = self._http.request(
+            "POST",
+            f"/agent-plugins/{_quote(plugin, safe='')}/versions",
+            content=_read_binary_payload(data),
+            headers=_upload_headers("application/zip", idempotency_key),
+        )
+        _raise_for(response)
+        return AgentPluginVersion.from_dict(response.json())
+
+    def upload_agent_artifact(
+        self,
+        agent: str,
+        version: str,
+        platform: str,
+        data: bytes | bytearray | os.PathLike[str],
+        *,
+        idempotency_key: str | None = None,
+    ) -> AgentArtifact:
+        """上传离线 Agent 制品 tar.gz 包（PUT /agents/{agent}/versions/{version}/artifacts/{platform}）。"""
+        path = (
+            f"/agents/{_quote(agent, safe='')}/versions/{_quote(version, safe='')}"
+            f"/artifacts/{_quote(platform, safe='')}"
+        )
+        response = self._http.request(
+            "PUT",
+            path,
+            content=_read_binary_payload(data),
+            headers=_upload_headers("application/gzip", idempotency_key),
+        )
+        _raise_for(response)
+        return AgentArtifact.from_dict(response.json())
+
+    def probe_skill_zip(
+        self,
+        data: bytes | bytearray | os.PathLike[str],
+        *,
+        scope: str | None = None,
+        project_id: str | None = None,
+    ) -> ProbeSkillSourceResponse:
+        """上传 Skill zip 包探测候选清单（POST /skills:probe，application/zip）。"""
+        params: dict[str, str] = {}
+        if scope is not None:
+            params["scope"] = scope
+        if project_id is not None:
+            params["project_id"] = project_id
+        response = self._http.request(
+            "POST",
+            "/skills:probe",
+            params=params or None,
+            content=_read_binary_payload(data),
+            headers=_upload_headers("application/zip", None),
+        )
+        _raise_for(response)
+        return ProbeSkillSourceResponse.from_dict(response.json())
+
+    def batch_import_skills_zip(
+        self,
+        data: bytes | bytearray | os.PathLike[str],
+        meta: ImportSkillsZipMeta | dict[str, Any],
+        *,
+        filename: str = "skills.zip",
+        idempotency_key: str | None = None,
+    ) -> ImportSkillsResponse:
+        """通过 multipart/form-data 批量导入 Skill zip 包（POST /skills:import）。"""
+        response = self._http.request(
+            "POST",
+            "/skills:import",
+            files={"file": (filename, _read_binary_payload(data), "application/zip")},
+            data={"meta": _encode_zip_meta(meta)},
+            headers=_upload_headers(None, idempotency_key) or None,
+        )
+        _raise_for(response)
+        return ImportSkillsResponse.from_dict(response.json())
 
     def paginate(self, fetch: Callable[[Any], Any]) -> Iterator[Any]:
         """逐项遍历游标分页的列表：``for i in client.paginate(lambda t: client.instances.list(page_token=t)): ...``。
@@ -404,6 +532,110 @@ class AsyncClient(_AsyncResources):
         if not 200 <= response.status_code < 300:
             raise APIError.from_response(response.status_code, response.headers, response.content)
         return response.json() if response.content else None
+
+    async def upload_skill_version(
+        self,
+        skill: str,
+        data: bytes | bytearray | os.PathLike[str],
+        *,
+        idempotency_key: str | None = None,
+    ) -> SkillVersion:
+        """上传 Skill zip 包创建新版本（POST /skills/{skill}/versions，application/zip）。"""
+        response = await self._http.request(
+            "POST",
+            f"/skills/{_quote(skill, safe='')}/versions",
+            content=_read_binary_payload(data),
+            headers=_upload_headers("application/zip", idempotency_key),
+        )
+        if not 200 <= response.status_code < 300:
+            raise APIError.from_response(response.status_code, response.headers, response.content)
+        return SkillVersion.from_dict(response.json())
+
+    async def upload_agent_plugin_version(
+        self,
+        plugin: str,
+        data: bytes | bytearray | os.PathLike[str],
+        *,
+        idempotency_key: str | None = None,
+    ) -> AgentPluginVersion:
+        """上传 Agent 插件 zip 包创建新版本（POST /agent-plugins/{plugin}/versions，application/zip）。"""
+        response = await self._http.request(
+            "POST",
+            f"/agent-plugins/{_quote(plugin, safe='')}/versions",
+            content=_read_binary_payload(data),
+            headers=_upload_headers("application/zip", idempotency_key),
+        )
+        if not 200 <= response.status_code < 300:
+            raise APIError.from_response(response.status_code, response.headers, response.content)
+        return AgentPluginVersion.from_dict(response.json())
+
+    async def upload_agent_artifact(
+        self,
+        agent: str,
+        version: str,
+        platform: str,
+        data: bytes | bytearray | os.PathLike[str],
+        *,
+        idempotency_key: str | None = None,
+    ) -> AgentArtifact:
+        """上传离线 Agent 制品 tar.gz 包（PUT /agents/{agent}/versions/{version}/artifacts/{platform}）。"""
+        path = (
+            f"/agents/{_quote(agent, safe='')}/versions/{_quote(version, safe='')}"
+            f"/artifacts/{_quote(platform, safe='')}"
+        )
+        response = await self._http.request(
+            "PUT",
+            path,
+            content=_read_binary_payload(data),
+            headers=_upload_headers("application/gzip", idempotency_key),
+        )
+        if not 200 <= response.status_code < 300:
+            raise APIError.from_response(response.status_code, response.headers, response.content)
+        return AgentArtifact.from_dict(response.json())
+
+    async def probe_skill_zip(
+        self,
+        data: bytes | bytearray | os.PathLike[str],
+        *,
+        scope: str | None = None,
+        project_id: str | None = None,
+    ) -> ProbeSkillSourceResponse:
+        """上传 Skill zip 包探测候选清单（POST /skills:probe，application/zip）。"""
+        params: dict[str, str] = {}
+        if scope is not None:
+            params["scope"] = scope
+        if project_id is not None:
+            params["project_id"] = project_id
+        response = await self._http.request(
+            "POST",
+            "/skills:probe",
+            params=params or None,
+            content=_read_binary_payload(data),
+            headers=_upload_headers("application/zip", None),
+        )
+        if not 200 <= response.status_code < 300:
+            raise APIError.from_response(response.status_code, response.headers, response.content)
+        return ProbeSkillSourceResponse.from_dict(response.json())
+
+    async def batch_import_skills_zip(
+        self,
+        data: bytes | bytearray | os.PathLike[str],
+        meta: ImportSkillsZipMeta | dict[str, Any],
+        *,
+        filename: str = "skills.zip",
+        idempotency_key: str | None = None,
+    ) -> ImportSkillsResponse:
+        """通过 multipart/form-data 批量导入 Skill zip 包（POST /skills:import）。"""
+        response = await self._http.request(
+            "POST",
+            "/skills:import",
+            files={"file": (filename, _read_binary_payload(data), "application/zip")},
+            data={"meta": _encode_zip_meta(meta)},
+            headers=_upload_headers(None, idempotency_key) or None,
+        )
+        if not 200 <= response.status_code < 300:
+            raise APIError.from_response(response.status_code, response.headers, response.content)
+        return ImportSkillsResponse.from_dict(response.json())
 
     async def paginate(self, fetch: Callable[[Any], Awaitable[Any]]) -> AsyncIterator[Any]:
         token: str | None = None

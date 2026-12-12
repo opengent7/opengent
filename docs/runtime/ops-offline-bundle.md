@@ -1,8 +1,8 @@
 # 离线部署包
 
 > 状态：有效
-> 最后核对：2026-10-20（M5 D2：无外网主机上的安装验收通过）
-> 关联代码：scripts/build-offline-bundle.sh、deploy/offline/install.sh、deploy/compose/、deploy/helm/、deploy/docker/Dockerfile
+> 最后核对：2026-12-12（基线提交 978e594c；离线包动态闭环含 Mailpit 与 `relay`，`install.sh push` 自动生成全镜像离线 Helm values）
+> 关联代码：`scripts/build-offline-bundle.sh`、`deploy/offline/install.sh`、`scripts/offline-and-publish.test.mjs`、`deploy/compose/`、`deploy/helm/`
 
 用于没有外网的内网环境（PRD §12.4）。在能联网的机器上构建部署包，拷贝到内网主机后执行包内的 `install.sh`，安装过程不访问外网。
 
@@ -17,7 +17,7 @@ make offline-bundle VERSION=v0.2.0 RUNTIME_IMAGE=registry.example.com/opengent/r
 
 | 目录 | 内容 |
 | --- | --- |
-| `images/` | `platform.tar.gz`：server、gateway、node、egress、operator；`third-party.tar.gz`：Compose 使用的 PostgreSQL、Mailpit、对象存储与镜像仓库；`runtime.tar.gz`：Runtime 镜像（`opengent/runtime:<版本>`） |
+| `images/` | `platform.tar.gz`：server、gateway、node、egress、operator、relay；`third-party.tar.gz`：从 `deploy/compose/docker-compose.yml` 动态解析全部默认非 profile 服务镜像（PostgreSQL、Mailpit、本地镜像仓库；传入 `--include-optional` 时额外包含 Silo、Sub2API、Valkey 等可选 profile 镜像，可用 `--list-third-party` 预检）；`runtime.tar.gz`：Runtime 镜像（`opengent/runtime:<版本>`） |
 | `charts/` | 平台 Chart 与 Operator Chart |
 | `compose/` | `docker-compose.yml` 与 `.env.example` |
 | `bin/`、`scripts/` | 两种架构的 Node Agent 二进制（含 `.sha256`，取自 Gateway 镜像）、安装与卸载脚本 |
@@ -41,7 +41,7 @@ make offline-bundle VERSION=v0.2.0 RUNTIME_IMAGE=registry.example.com/opengent/r
   2. 生成 `.env`：随机签名密钥、主密钥与数据库密码，镜像标签为包的版本。`.env` 已存在时保留，只更新镜像标签；
   3. 以 `--pull never` 启动平台；
   4. 把 Runtime 与出站代理镜像推送到平台自带的镜像仓库，打印 Runtime 的 digest 引用与后续步骤：取初始密码、登记 Runtime 版本、离线安装 Node Agent。
-- `./install.sh push --registry <内网仓库/命名空间>`：把全部镜像推送到内网仓库，之后用包内的 Chart 以 Helm 安装（`image.registry` 指向该仓库，见 `ops-deploy-helm.md`）。
+- `./install.sh push --registry <内网仓库/命名空间> [--values-out values-offline.yaml]`：把全部平台、第三方与 Runtime 镜像推送到内网仓库，并自动生成 `values-offline.yaml`（将 `image.registry`、`image.tag`、`postgresql.image`、`registry.image`、`runtime.bootstrapImageRef` 及可选 `objectstore.silo.image` / `sub2api.*` / `redis.bundled.image` 全部改写为内网镜像引用，确保断网集群 `helm install -f values-offline.yaml` 零外网拉取；也可单独运行 `./install.sh render-values --registry <内网仓库/命名空间>` 预览/生成，并可用 `helm template` 核验所有输出镜像均指向内网仓库）。
 
 ## 内网中的其他依赖
 

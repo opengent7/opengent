@@ -1,10 +1,52 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-12-12（D-139：T3 Code 基线更新到上游 main `726c83dd12`）。此前 2026-12-11（D-138：T3 Code 基线更新到上游 main `5693969761`）。此前 2026-12-10（D-137：「模型」模块全量可编辑与修改/删除自动联动生效——开放供应商 `upstream_provider` / 外部连接器 `plugin_key`、模型目录 `backend_model` / `backend_route_ref`、兼容单连接供应商 `type` / `base_url` 与已发布路由组直接删除，并在同一事务内自动联动更新与重发布路由组、清理或安全停用策略与虚拟 Key 引用、卸载 Magpie 供应商插件级联解绑，以及账户与兼容供应商变更自动触发对账与实例同步；同日 D-136：模型网关供应商 Base URL 编辑与保存前探测完全对齐 Magpie——允许被路由组引用时直接修改地址与隔离范围，保留已有账户与凭据，允许复用已存凭据探测修改后的新地址，同时清理旧 continuation 绑定并记审计；部分修订 D-124a；同日 D-135：T3 Code 基线更新到上游 main `03aa57aa65`）。此前 2026-12-09（D-134：确立 Magpie 第三方供应商插件 OS 级 `bwrap` 沙箱与平台 spec 白名单准入、OTLP 正文外发独立平台总闸门 `allow_otlp_body_export`，以及 Skill 管理内嵌高危扫描处置策略 `skill_scan_high_action`；同日 D-133：确认与 Magpie 功能对齐的 6 项边界决策与分期实施路线——放开 MCP 测试 `tools/list` 元数据解析、落地 D-129 观测/策略双层开关、扩展 D-076 账本元数据白名单、修订 D-105 启动元数据级 OTLP 导出、将 Instructions 与 Subagents 纳入 Capabilities 一等公民，并确立 Wave 1 快速对齐 + P0 分期路线；同日 D-132：T3 Code 基线更新到上游 main `378973a2e0`）。此前 2026-12-08（D-131：Runtime 镜像自描述自动登记、核心 CLI 分层预装（新增 `opencode` / `pi` / `antigravity`）、通道收敛（两步废弃 `agent-packages`，泛化 `og-init` 应急/长尾安装）、统一声明式 T3 Provider 策略与远端原生 `ManagedPolicy` + 本地 D-098 双轨改写，以及 D-129 个人订阅开关与 Provider 审批申请流；部分修订 D-074；同日 D-130：T3 Code 基线更新到上游 main `d6af543d8f`（v0.1.15），上游改用 Node 26.14.0 与 pnpm 12.26.0，平台发布 v0.1.15）。此前 2026-12-07（D-129：将模型网关正文/能力/扩展（D-076 / D-078 / D-082 / D-122 / D-127）与平台模式个人订阅登录（R8 / D-074）的硬性禁令改为默认保守的平台/租户可配置开关；同日 D-128：将 CubeSandbox 与 Perplexity SPACE 从 `e2b` 驱动拆为独立驱动 `cubesandbox` / `space`，公共底层抽入 `e2bwire`，废止 D-062 的运行时方言猜测；同日 D-127：模型网关受控扩展能力——构建期摘要校验的 LiteLLM Proxy 外部连接器与租户级纯内存声明式策略规则引擎及干跑模拟器；同日 D-125：T3 Code 基线更新到上游 main `5f8c017426`）。此前 2026-12-06（D-126：远程 MCP Gateway 代理层——零密钥入沙箱、按次鉴权、SSE 同源改写、连通性测试与元数据审计；同日 D-124：T3 Code 基线更新到上游 main `67bcb9f534`（v0.1.14））。此前 2026-12-05（D-125a：模型网关内置供应商预设模板库与路由组成员实时健康/冷却面板；同日 D-124a：内置模型网关供应商多协议端点、保存前探测、路由模式与会话粘连扩展与 yetone/magpie 对齐）。此前 2026-12-04（D-123：租户实例模型来源默认统一到内置 Magpie 模型网关，单连接模型供应商退居兼容选项；同日 D-122：模型网关迭代边界、D-078 修订与 D-076 白名单追加）。此前 2026-12-04（D-121：T3 Code 基线更新到上游 main `cc050e021a`）。此前 2026-12-03（D-120：T3 Code 基线更新到上游 main `e0661db2c8`）。此前 2026-12-03（基线提交 13de2009；D-119：默认自带与测试用 PostgreSQL 升级为 18；D-118：实例环境 ID 平台分配、描述符证据确认与两阶段发布闸门）。此前 2026-12-01（D-117：T3 Code 基线更新到上游 main `2bc37d9718`）。此前 2026-11-30（D-116：T3 Code 基线更新到上游 main `571203911c`（v0.1.13））。此前 2026-11-27（D-115：容量等待、取消与更细的容量估算；同日 D-114：项目托管云主机的规划边界与休眠历史的数据归属）。此前 2026-11-26（D-113：T3 Code 基线更新到上游 main `b972842270`（v0.1.12），补回 t3code#90 丢失的上游修复，遥测改为设置开关、默认关闭；平台发布 v0.1.12）。此前 2026-11-21（D-109：T3 Code 基线更新到上游 main `e7b1b88bef`；同日 D-108：桌面本地模式临时开放 T3 Connect）。此前 2026-11-20（D-107：T3 Code 基线更新到上游 main `c7157d376d`，补记 t3code#79 的合并祖先）。此前 2026-11-19（D-106：Admin Web 首屏体积、语言分包与 axe 检查；同日 D-105：OpenTelemetry 标为未实现；CI 增加竞态检测与 govulncheck，不可信输入的解析加模糊测试；同日 D-104：T3 Code 基线更新到上游 main `6fd14f46d6`；同时带入 macOS 启动器 UUID 与完整签名修复）。此前 2026-11-17（D-103：T3 Code 基线更新到上游正式标签 `v0.1.10`）。此前 2026-11-13（D-102：T3 Code 基线更新到上游 main `afff0d3efe`；同日 D-101 落地：v0.1.7 已发布，发布后 SSH 节点地址复核完成）。此前 2026-11-07（D-101：版本号跟随 T3 Code 基线，首个发布 v0.1.7；同日 D-100：M6 收尾）。此前 2026-11-06（D-099：ChatGPT 订阅账户暂缓；同日 D-098：取消成员自助 SSH 机器，本地模式经模型 API Key 使用平台模型；同日 D-097：CI 提速；同日 D-096：模型网关的第一个订阅供应商是 ChatGPT）。此前 2026-11-05（D-095：模型网关首版只支持 API Key 供应商，验收后默认开启）。此前 2026-11-05（D-094：T3 Code 基线更新到上游 main `bb4afa5425`）。此前 2026-11-04（D-093：平台不为成员代为连接 SSH 主机；同日 D-092：成员 SSH 机器的连接信息只在客户端本地、停用冻结与删除即清理、规格开关）。此前 2026-11-02（D-091：成员自助 SSH 机器的所有权与冻结语义）。此前 2026-10-30（D-090：Perplexity SPACE 的 Runtime 镜像发布到 Docker Hub 公开仓库）。此前 2026-10-29（D-089：Vercel 不作为 M7 验收项）。此前 2026-10-28（D-088：E2B 云不启用 egress=platform）。此前 2026-10-26（基线提交 3fe1e41f；D-087：桌面自签名方案完成；其余决策保留原核对记录）。此前 2026-10-26（D-086：隔离 domain 的 HTTP 传递依赖）。此前 2026-10-25（D-085：有状态 continuation 的绑定与 D-076 白名单的扩展）。此前 2026-10-24（D-084：第 90–155 项按 D-083 实施；同日 D-083：有替代做法的行为做成管理员开关；同日 D-082：模型网关插件目录）。此前 2026-10-23（D-081：自定义镜像的构建方案、仓库与规范形式）
+> 最后核对：2026-12-12（基线提交 978e594c；新增 D-140–D-142，补齐 D-009/D-022/D-029/D-095/D-100/D-105/D-124/D-125 修订与消歧标记，清理未入库笔记引用）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
+
+### 核心有效决策速查
+
+| 领域 | 核心决策 |
+| --- | --- |
+| 文档与同步治理 | D-140（常规 T3 同步退出 ADR/PRD）、D-101 / D-142（统一版本号与正式标签重编） |
+| 生命周期与访问 | D-141（被动访问不唤醒返回 409）、D-029 / PRD v1.55（默认零宽限删除）、D-118（实例环境 ID） |
+| 模型网关与隐私 | D-057（凭据代换）、D-076 / D-078 / D-085 / D-122 / D-123 / D-124a / D-125a / D-127 / D-129 / D-133 / D-134 / D-136 / D-137 / D-142 |
+| Runtime 与能力中心 | D-126（远程 MCP Gateway 代理）、D-131（镜像自描述、CLI 预装与统一 `ManagedPolicy`）、D-133（Instructions/Subagents）、D-134（`skill_scan_high_action`） |
+| 执行目标与部署 | D-046 / D-128（统一 Provider 与 6 沙箱驱动）、D-081（自定义镜像）、D-087（桌面自签名）、D-114（Compute Fleet 边界）、D-119（PG 18） |
+
+## D-142 Magpie 订阅插件准入冻结、D-129 开关关闭同步清库与正式标签版本一致契约（2026-12-12，有效；部分修订 D-095 / D-100 / D-129 / D-134）
+
+- 背景：全仓文档与代码交叉审计暴露三项安全、合规与发布一致性缺口：
+  1. `server/internal/modelgateway/magpieplugin/catalog.go` 的离线回退目录硬编码了 6 个社区订阅认证插件（`opencode-copilot-auth`、`opencode-cursor-auth`、`opencode-kiro-auth`、`opencode-qoder-auth`、`opencode-trae-auth`、`opencode-factory-auth`），与 D-095（订阅供应商逐个开放）、D-099（组织共享订阅暂缓）及 D-100 存在产品授权缺口；
+  2. D-129 开关关闭后 `GetRequestPayload` 虽在读侧即时返回 404，但 `llm_request_payloads` 表中已存正文预览仍驻留至 TTL（默认 7 天）到期，期间若重新开启开关会导致关闭前的历史明文“复活”；
+  3. 增量发布流程在 `v*` 正式标签上对未改动组件复用前序镜像 alias，会导致该组件二进制 `--version` 与正式发布标签不一致（与 D-101 冲突）。
+- 决策：
+  1. **未经逐供应商授权的社区订阅认证插件默认隐藏且不受通配符放行**：清空 `curatedFallbackCatalog()` 离线推荐清单（不再在源码中硬编码推荐第三方订阅 OAuth 插件）；`ListCatalog` 对该 6 个未授权订阅插件默认隐藏（仅当平台白名单显式放行或租户已安装时可见，保留存量管理与卸载能力）；`MagpiePluginSpecAllowed` 对该 6 个包拒绝 `*` / `@scope/*` / `github:owner/*` 通配符匹配，仅接受平台管理员经法务/条款评估后显式逐项写入的精确包名或固定版本。在 PRD §18.2 新增第 31 项挂账，待逐供应商合规拍板后再决定是否正式上架。
+  2. **关闭 D-129 留存开关同步物理清除历史留存字段**：租户或平台关闭 `body_capture` / `pii_audit_records` / `upstream_error_echo` 时，在同一数据库事务内同步清空 `llm_request_payloads` 对应字段并删除全空行，记录清除与删除行数至审计日志，杜绝 TTL 内重开开关复活历史明文。已通过 OTLP 四重合取外发至租户外部接收器的数据不可由平台单方召回，由接收方承担留存与销毁治理责任（详写于 `docs/runtime/spec-opt-in-switches.md`）。
+  3. **正式 `v*` 标签全量重编平台组件**：日常 `main` 推送继续采用增量构建与 alias 复用；正式 `v*` 标签在 CI 中全量重编 6 个平台组件（`server`、`gateway`、`node`、`egress`、`operator`、`relay`），保证发布包内每个组件的 `--version` 严格等于发布标签（Runtime 镜像仍按改动范围相对上一 `v*` 标签增量判断）。
+  4. **同步结项 D-100 已完成项**：确认 T3 客户端原有界面全量翻译（`zh-CN` / `en-US`）已随上游统一 i18n 落地，向上游提交 i18n 提案不再适用，从待办中结项关闭。
+- 影响：修改 `server/internal/domain/magpie_provider_plugin.go`、`server/internal/modelgateway/magpieplugin/catalog.go`、`server/internal/service/{model_gateway_provider_plugin,model_gateway_settings,tenant_settings}.go`、`server/internal/store/queries/llm_usage.sql`、`.github/workflows/images.yml`、`scripts/publish-changed.sh` 与 `docs/runtime/spec-opt-in-switches.md`。
+
+## D-141 休眠实例被动访问不自动唤醒，返回 `409 INSTANCE_UNAVAILABLE`（2026-12-12，有效；追认 `f8d1e0b7` 并修订 PRD §5.3.3 / §7.4 / §17.2）
+
+- 背景：早期 PRD §5.3.3 与 §7.4 定义 Gateway 收到任意实例请求即自动唤醒休眠实例并返回 `503 INSTANCE_WAKING`。在客户端多设备常驻与自动重连场景下，后台重连或刷新标签页会产生大量“幽灵唤醒”，导致成员手动休眠后实例立即被拉起并消耗算力成本。提交 `f8d1e0b7` 已落地普通被动入口不唤醒策略。
+- 决策（正式追认现行实现）：
+  1. **被动入口严格不触发唤醒**：普通 Gateway 实例子域名代理请求（后台重连、静态/WS 探测）以及 `POST /instances/{id}:connect?wake=false` 命中休眠实例时，统一返回 `409 INSTANCE_UNAVAILABLE`（`details.state = "hibernated"`），绝不隐式唤醒。
+  2. **显式授权入口维持唤醒语义**：仅成员显式进入（默认 `:connect` 且 `wake != false`）、显式调用 `:wake`、端口预览入口以及经授权的个人 `write` API Token 访问外部 `/mcp` 入口允许触发唤醒。`stopped` 状态实例维持显式 `:start` 语义。
+  3. **客户端与管理端文案一致**：成员客户端收到 `409`（`state=hibernated`）时停止自动重连重试并展示休眠态/本机只读缓存；Admin Web 批量休眠提示不再承诺“下次访问自动唤醒”。
+- 影响：同步修订 PRD §5.3.3、§7.4、§17.2 第 5 条与 `docs/runtime/{spec-instance-state-machine,spec-access-control,spec-api-errors,arch-gateway-auth,guide-member-client}.md`、`admin-web` 批量休眠文案。
+
+## D-140 常规 T3 Code 上游同步退出 `decisions.md` 与 PRD 版本号（2026-12-12，有效）
+
+- 背景：D-094 至 D-139 之间有 24 条决策为纯 T3 Code 上游基线同步记录，占全文字符逾 20%，且 PRD v1.32–v1.56 中近七成版本仅改 §11.6 提交号；日常同步与架构 PR 并行抢占 `D-xxx` 编号已引发 D-124/D-125 与 D-124a/D-125a 撞号事故，稀释了 ADR 与 PRD 版本号信噪比。
+- 决策：
+  1. **不回改历史编号**：完整保留 D-001 至 D-139 及既有 `D-124a` / `D-125a` 编号，不删除或重排历史条目。
+  2. **自 D-140 起日常同步退出 ADR 与 PRD 版本**：常规不改变架构边界、构建工具链版本、对外版本号或产品行为的 T3 Code 上游同步，不再申请 `D-xxx` 编号，也不再递增 PRD 版本号；同步基线与 `3a–3d` 跨仓审查结果改由 `docs/runtime/dev-t3code-sync.md` 同步台账与主仓库更新 `t3code` gitlink 的结构化 Commit 描述承载（逐包测试流水留在 PR 描述）。
+  3. **例外立项门槛**：仅当上游同步触发对外版本/工具链升级（如 Node/pnpm 切换）、修改跨仓边界契约（CORS/Origin、`OPENGENT_REMOTE` 门控、`ManagedPolicy`、配对协议）或引起产品行为偏离时，才新增 `D-xxx` 并按需更新 PRD。
+  4. **状态抬头与命名同步治理**：`docs/README.md` §三新增 `dev-` 前缀分流 4 篇研发/发版手册；§四明确 `> 最后核对：` 仅保留最新一次核对（单行 ≤200 字符，严禁堆叠“此前……”历史链），`> 关联代码：` 收敛至模块目录级（≤12 项）。
+- 影响：同步更新 `docs/README.md`、`docs/design/prd-opengent.md` §11.6、`docs/runtime/dev-t3code-sync.md` 与 `scripts/check-doc-links.mjs`。
 
 ## D-139 T3 Code 基线更新到上游 main `726c83dd12`（2026-12-12，有效）
 
@@ -156,7 +198,7 @@
 
 ## D-127 模型网关受控扩展：摘要校验 LiteLLM 连接器与租户级声明式策略引擎（2026-12-07，默认基线有效；扩展/正则/权限硬禁令已由 D-129 修订为可配置开关）
 
-- 背景：在完成内建 Magpie 对齐（D-124 / D-125）与远程 MCP 代理（D-126）后，租户需要两类受控扩展能力：① 接入业界广泛使用的 LiteLLM Proxy 作为外部模型网关后端，沿用平台构建期 SHA-256 摘要校验与最小权限管理通道，绝不引入任意外部代码加载；② 在多租户边界内为模型网关请求配置细粒度护栏与路由偏好（例如夜间/指定模型输出 Token 封顶、派发前拦截、优先路由连接、按流量强制开启纯内存 PII 脱敏），同时严格遵守 D-076 / D-122 不执行任意用户脚本、不发起外部网络调用、不落盘提示词正文的红线。
+- 背景：在完成内建 Magpie 对齐（D-124a / D-125a）与远程 MCP 代理（D-126）后，租户需要两类受控扩展能力：① 接入业界广泛使用的 LiteLLM Proxy 作为外部模型网关后端，沿用平台构建期 SHA-256 摘要校验与最小权限管理通道，绝不引入任意外部代码加载；② 在多租户边界内为模型网关请求配置细粒度护栏与路由偏好（例如夜间/指定模型输出 Token 封顶、派发前拦截、优先路由连接、按流量强制开启纯内存 PII 脱敏），同时严格遵守 D-076 / D-122 不执行任意用户脚本、不发起外部网络调用、不落盘提示词正文的红线。
 - 决策：
   1. **构建期摘要校验的 LiteLLM Proxy 外部连接器（`plugin_key = "litellm"`，`mgp_00000000000000000000000005`）**：新增 `server/internal/modelgateway/connector/litellm` 及兼容性清单 `catalog/compatibility/litellm.json`（锁定上游 MIT 版本 `v1.72.2`，经 `make gen` / `mgdigest` 写入 `digests_gen.go` 启动 fail-closed 校验），支持 `chat`、`responses`、`anthropic` 三种协议与 `GET /v1/models`，使用 `Authorization: Bearer` 鉴权并采集 `X-LiteLLM-Call-Id` 追踪 ID；管理能力仅开放只读 `inference` 级别（白名单仅含 `GET /key/info` 预算查询与 `GET /model/info` 模型单价查询，严格丢弃 `key`/`litellm_params`/`metadata`，不持有 LiteLLM master key，永远拒绝写操作与日志端点）；数据库迁移扩展 `model_gateway_providers` 与 `model_gateway_plugins` 的 `plugin_key` 约束并登记默认停用的 `litellm` 插件，`goose Down` 对现存 `litellm` 连接加表级 `SHARE` 锁 fail-closed 保护。
   2. **租户级纯内存声明式策略规则引擎（`model_gateway_policies`，`mgpol_` ULID）**：
@@ -176,27 +218,27 @@
   4. **元数据审计账本与连通性测试（遵守 D-076）**：新增带 `FORCE ROW LEVEL SECURITY` 的 `mcp_proxy_requests` 表（`mrq_` ULID，保留 30 天）记录归属、传输方式、HTTP 方法、结果分类、状态码、耗时与字节数，绝不保存请求/响应正文、工具参数、提示词、URL 或请求头明文。提供 `POST /api/v1/mcp-servers/{mcp_server}:test`（写审计 `testMcpServer`）、`GET /api/v1/mcp-servers/{mcp_server}/requests` 与 `GET /api/v1/mcp-proxy/requests`（游标分页，跨租户 404，租户管理员/审计员查租户级，项目管理员可查本项目自用 MCP 且强制按所属 `project_id` 过滤防止泄露其他项目拒绝记录；超级管理员跨租户读取均写入对应租户的 `audit_logs`，且仅在 `mcp_server_id` / `project_id` 筛选值通过类型化 ULID 校验时写入原 ID（非法自由文本仅记布尔标记，绝不原文持久化到只追加审计日志）。Admin Web 在远程 MCP 编辑弹窗中提供连接方式切换，在列表中展示连接方式徽章并集成连通性测试与代理审计抽屉，同时在「审计日志 → MCP 代理审计」页签（筛选与游标全量同步至 URL 查询参数）为纯租户审计员与管理员提供租户级只读审计入口。
 - 理由：复用既有实例 mTLS 凭据代换通道与 `internal/capability` 权限模型，在不破坏本地 `stdio` MCP 与既有直连配置、不违反 D-076 / D-122 不落盘正文与不代执行工具红线的前提下，将远程 MCP 的凭据控制与调用审计集中到 Gateway。
 
-## D-125 T3 Code 基线更新到上游 main `5f8c017426`（2026-12-07，有效）
+## D-125 T3 Code 基线更新到上游 main `5f8c017426`（2026-12-07，有效；按编号倒序排列，注意与模型网关预设/健康面板 D-125a 区分）
 
 - 背景：上游 main 已到 `5f8c017426`（`v0.1.15-nightly.20261206.5838` 之后），比 D-124 基线多 237 个提交；`apps/server/package.json` 版本仍为 `0.1.14`，`engines.node` 仍为 `26.13.1`。
 - 决策：t3code#107（merge commit `84ade993dc`）合并上游，主仓库锁定该提交。冲突 35 处：12 处生产与配置/测试文件保留双方改动（其中 `CloudLink.ts` 保留 `isT3ConnectDisabled()` 门控并适配上游可选 `token`，`CodexDriver.ts` 组合 `sanitizePlatformCodexEnvironment` 与上游 `withVendorCliInstallPath`，`providerInstallation.ts` 保留 `rejectPlatformInstall` 并迁到 `requireRoute`，`ProviderStatusBanner.tsx` 用 `providerSetupAvailable && canManageProviders` 门控新增的 Welcome 安装横幅，`WelcomePage.tsx` 随上游迁到无品牌标题 `<WelcomeHeadline>` 并保留 `TelemetryNotice` 屏蔽，`ProviderSettingsPanel.tsx`、`SavedEnvironmentRows.tsx`、`ChatComposer.tsx`、`threads.ts`、`usage.ts` 均保留双方改动，`apps/server/package.json` 保留 `node-pty` 精确固定 `1.2.0-beta.15` 并合入新依赖）；22 个 Web/Mobile 翻译目录经 `gt generate` 与 `vp fmt` 重建并补回 OpenGent 译文（`WelcomePage` 旧标题键随上游移除），`i18n-check` 通过；`pnpm-lock.yaml` 按 `pnpm@12.14.0` 重新生成。另完成 5 处适配（`ServerEnvironment.test.ts` 补充 `ServerSettings.layerTest()`、`providerInstallation.test.ts` 清理 2 个被上游 vendor CLI 路由取代的旧用例、`SavedEnvironmentAlias.browser.test.tsx` 补 `onSetPinned`、`remoteProviderSetup.logic.ts` 迁至 `vendorCliInstallCommand`、`remoteProviderSetup.test.ts` 补 `pinned: false`）；`make t3code-sdk CHECK=1` 通过（SDK 副本无变更）。`grep -ci opengent` 仅 `WelcomePage.tsx`（5→3）及 11 个 Web 翻译文件（1→0）因上游移除旧标题减少，上游增量无丢失；`typecheck`（48/48）、`lint`、`knip:check` 与默认 / `OPENGENT_REMOTE=1` Web 构建全部通过；逐包测试中 `packages/*`（33 个）、`scripts`、`apps/{marketing,desktop,mobile,web}` 全部通过，`apps/server` 的 14 处失败与 `AntigravityDriver.test.ts` 挂起均在纯上游 `5f8c017426` 工作树上一致复现，无合并回归。
 - 版本：版本号未变，`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.14`。
 
-## D-124 T3 Code 基线更新到上游 main `67bcb9f534`（v0.1.14）（2026-12-06，有效）
+## D-124 T3 Code 基线更新到上游 main `67bcb9f534`（v0.1.14）（2026-12-06，有效；注意与模型网关多协议/路由扩展 D-124a 区分）
 
 - 背景：上游 main 已到 `67bcb9f534`（正式标签 `v0.1.14` 与 `v0.1.15-nightly.20261205.5786` 之后），比 D-121 基线多 569 个提交，`apps/server/package.json` 版本升至 `0.1.14`，且 npm 已发布 `t3@0.1.14`。
 - 决策：t3code#106（merge commit `f67a8e740e`）以 `99dc449ac4`（保留主仓已引用的 t3code#104 macOS 自签名修复）为基点合并上游，主仓库锁定该提交。冲突 46 处：7 处生产文件保留双方改动（其中 `server.ts` 在挂载上游 `McpGatewayHttp.layer` 时保持对 `McpHttpServer.layer` 的 `mcpEndpointEnabled` 门控，`composerThreadItems.ts` 保留 `displayLabel` 匹配并补齐 `.normalize("NFC")`）；`apps/server/package.json` 与 `pnpm-workspace.yaml` 保留 `jose`、`intl-messageformat`、`node-pty` 精确固定及安全 overrides/补丁并重新生成锁文件；21 处上游 `#49319` 裁减的测试文件保留 OpenGent 用例及所需导入，并保留 3 个 OpenGent 修改过的 modify/delete 测试文件；22 个 Web/Mobile 翻译目录合并 OpenGent 键后经 `gt generate` 与 `i18n-check` 通过；同步 `packages/opengent-sdk/lib`（`make t3code-sdk CHECK=1` 通过）并在 `packages/opengent-i18n` 补齐新 SDK 枚举 `usage.requests.errorClasses.loop_detected` 的中英文文案；修复 `environmentsMap.logic.ts` 中 `FleetLinkOffer.target.expected.label` 使用原始链接标签而非显示别名。`grep -ci opengent` 无文件减少，上游增量无丢失；`typecheck`、`lint`、`knip:check` 与默认 / `OPENGENT_REMOTE=1` Web 构建全部通过；逐包测试中 `packages/*`、`scripts`、`apps/{marketing,desktop,mobile,web}` 全部通过，`apps/server` 的 14 处失败与 `AntigravityDriver.test.ts` 挂起均在纯上游 `67bcb9f534` 工作树上一致复现，无合并回归。
 - 版本：`runtime/Dockerfile` 的 npm 回退版本更新为 `t3@0.1.14`；平台是否发布 `v0.1.14` 由产品负责人确认（D-101）。
 
-## D-125a 内置模型网关预设模板库与路由组成员实时健康/冷却面板（2026-12-05，有效；PR #508 及代码注释中写作 D-125）
+## D-125a 内置模型网关预设模板库与路由组成员实时健康/冷却面板（2026-12-05，有效；原 PR #508 曾写作 D-125，现代码与契约注释已统一修订为 D-125a）
 
-- 背景：D-124 落地了多协议端点、保存前探测与完整路由模式，但管理员新增自有供应商时仍需手填各厂商与套餐（Coding Plan / Token Plan / 国际与中国区）的不同协议基址，且在生产排障时看不到 Gateway 内存中各路由成员与账户的实时冷却倒计时、TTFT/TPS、并发与 RPM 负载，也无法手动提前解除单成员或整组冷却。
+- 背景：D-124a 落地了多协议端点、保存前探测与完整路由模式，但管理员新增自有供应商时仍需手填各厂商与套餐（Coding Plan / Token Plan / 国际与中国区）的不同协议基址，且在生产排障时看不到 Gateway 内存中各路由成员与账户的实时冷却倒计时、TTFT/TPS、并发与 RPM 负载，也无法手动提前解除单成员或整组冷却。
 - 决策：
   1. **服务端单一事实来源的预设模板库（`GET /api/v1/model-gateway/presets`）**：由 `server/internal/domain/model_gateway_presets.go` 统一提供官方厂商与常用聚合中转站预设（含多地区/套餐切换与不提供 `/models` 列表套餐的按套餐区分推荐模型芯片），同时供 Admin Web 与 Go/TypeScript/Python SDK 复用。严格排除本地回环服务（Ollama / LM Studio 等）、个人订阅登录与任何推广追踪参数；单元测试对全部预设及全部地区/套餐端点执行 HTTPS 与非回环红线校验。前端切换预设或套餐/目标地址时清空先前填写的草稿 API Key 并丢弃在途旧探测/模型拉取响应；`fetch_models=false` 的预设禁用拉取模型列表并在保存前协议探测中禁止自动请求 `/models`。
   2. **路由组成员实时健康面板与受限冷却重置（`GET /api/v1/model-route-groups/{route_group}/health`、`POST /api/v1/model-route-groups/{route_group}:reset-cooldown`）**：控制面先校验租户管理员权限（`model_route_group.manage`，跨租户返回 404）并从 PG 解析已发布版本的成员与账户，再经现有 Gateway mTLS 通道调用 `POST /internal/model-gateway/route-health` 与带版本与副本双护栏的 `POST /internal/model-gateway/v3/route-cooldown/reset`（只接受控制面平台证书，实例证书及未实现 v3 的旧版副本均返回 403；按候选数与编码后 JSON 字节数双重分片并受 2 MiB 上限保护，健康接口返回采样的 `gateway_instance_id` 供重置接口以 `expected_gateway_instance_id` 校验命中同一副本，多批次读取强制每批返回非空且一致的 `gateway_instance_id` 防止跨副本或新旧混拼，草稿与零账户路径同样探测 Gateway 可达性）。Gateway 使用只读 `Registry.PeekTenant` 访问租户隔离内存状态（空闲租户不分配新条目）、按固定锁序 `rests.mu → sunk.mu / slowRuns.mu` 原子执行慢启动升级与冷却/沉底/慢启动清理、`lanes` 始终计量真实在途并发、`recent_rpm` 使用精确 60 秒窗口（不限速时省略），并以不可变发布快照序号（`SnapshotIndex`）对齐 `drain` 游标（排除已停用路由组与无重叠项目的供应商），严格遵守 D-076 仅返回固定枚举与数值元数据（不含上游错误正文、URL 或凭据）。外部连接 `conversion=backend` 单协议 403 表现为 `degraded`（而非全成员 `cooling`），停用账户保留其仍生效的内存冷却视图，`manual` 策略展示 `EffectiveStrategy()`。冷却重置对 JSON 请求体执行严格对象校验（拒绝未知字段、重复键、显式 `null`、纯空白正文及超长筛选）、支持 `expected_revision_id` 与 `expected_gateway_instance_id` 乐观前置校验（版本或副本不匹配返回 `409 CONFLICT`）、按 `member_id` / `protocol` / `provider_id` / `account_id` / `backend_model` 精确限定范围以及 `drain_only` 仅重置游标；控制面通过单连接会话级 advisory lock 与保留并恢复会话原 `lock_timeout` 的 `Publish`/`Update`/`Delete` 串行化（无嵌套连接池借用，兼容 `max_conns=1`），并在 Gateway 施加内存清理瞬间加 `FOR SHARE` 行锁校验当前已发布版本（防御控制面丢锁与滚动升级混部）；调用 Gateway 前先提交预派发审计（`resetModelRouteGroupCooldownDispatch`，失败即阻断副作用），随后以脱离客户端断连的有界上下文完成派发与结果采集（Gateway 日志记录操作者与关联 ID），并以固定 ULID 的幂等语句 `InsertAuditLogIdempotent` 追加终态审计 `resetModelRouteGroupCooldown`（传输异常或副本切换时显式标记 `outcome_unknown` 以便按关联 ID 对账）。运行态数据反映当前 Gateway 实例内存状态，不落盘持久化；Gateway 不可达时健康读接口降级返回 `gateway_reachable: false` 及静态配置诊断，冷却重置返回 `503 UNAVAILABLE`。
 - 理由：将厂商与套餐端点集中维护在服务端可避免前端与多语言 SDK 漂移并通过单测守住地址红线；经现有控制面→Gateway mTLS 通道只读透出与受限清理内存路由状态，在不引入新持久化存储与不放宽 D-076 隐私红线的前提下补齐 Magpie 的排障与运维体验。
 
-## D-124a 内置模型网关与 Magpie 对齐：多协议端点、保存前探测、完整路由模式与 D-078 粘连扩展（2026-12-05，有效；改址与已存凭据探测规则已由 D-136 修订；PR #507 及代码注释中写作 D-124）
+## D-124a 内置模型网关与 Magpie 对齐：多协议端点、保存前探测、完整路由模式与 D-078 粘连扩展（2026-12-05，有效；改址与已存凭据探测规则已由 D-136 修订；原 PR #507 曾写作 D-124，现代码与契约注释已统一修订为 D-124a）
 
 - 背景：OpenGent 内置模型网关此前在自有供应商配置上只支持单一 `upstream_provider` + `upstream_base_url` 且必须分步跳转编辑账户与模型目录，路由组只支持 `order` / `weighted` 两种策略，与上游 `yetone/magpie` 的一体化配置与调度体验差距过大。
 - 决策：
@@ -350,7 +392,7 @@
 - 唯一的排除项：用户菜单按钮上的姓名缩写是头像图案，不要求出现在按钮的可访问名称里（`label-content-name-mismatch`）。
 - 影响与限制：axe 只检查页面打开后的初始状态，不含对话框、菜单与表单校验错误；自动检查只能发现一部分无障碍问题，键盘可达与焦点顺序仍靠各流程的用例与人工走查。新页面要加进 `a11y.spec.ts` 的 `PAGES`（`admin-web/README.md`）。
 
-## D-105 OpenTelemetry 标为未实现；CI 增加竞态检测与 govulncheck，不可信输入的解析加模糊测试（2026-11-19，有效）
+## D-105 OpenTelemetry 标为未实现；CI 增加竞态检测与 govulncheck，不可信输入的解析加模糊测试（2026-11-19，部分修订，见 D-133 / D-134）
 
 - 背景：准备开源前核对约定与代码。AGENTS.md §3.1 把 OpenTelemetry（`otelgin`、`otelpgx`）列为已定选型，但代码中没有任何链路追踪（`go.mod` 里的 `go.opentelemetry.io/*` 都是间接依赖）；Prometheus 也只有模型网关、中继及其连接器、Operator 提供 `/metrics`。CI 的 Go 测试不带 `-race`；`govulncheck` 只是发版前的手工检查；全仓库只有一个 Fuzz 测试（`FuzzRedactSecrets`）。
 - 决策：
@@ -362,11 +404,11 @@
 - 发现并修复（两处，都由模糊测试找到）：
   - `ForbiddenHost` 先去掉首尾空白与结尾的点，再解析 IP 字面量；zone 以点或空白结尾的 IPv6 字面量（`fe80::1%.`、`"::% "`）因此变成无法解析的字符串，被当作普通域名放行，`CheckRawURL("http://[fe80::1%25.]/")` 通过。连接时的 `GuardedDialer` 仍会拦截这些地址，所以只是保存时的静态检查漏判。现在先去掉 zone 再判断，两个失败输入保留在 `internal/egress/policy/testdata/fuzz/`。
   - `PlatformAddressAllowed`（带 `platform` 标记的平台端点可以解析到内网地址）按"私有地址段减去若干例外"判断，漏掉了 `0.0.0.0/8` 中除 `0.0.0.0` 以外的地址：平台端点的域名解析到 `0.0.188.7` 时代理会去连接。现在统一用 `ForbiddenAddr` 排除红线地址。`240.0.0.0/4` 不在红线内，仍按内网地址放行，没有改动。触发条件是平台端点的域名被解析到这类地址，可能性很低，属于与注释不一致的漏判。
-- 影响：漏洞库随时间更新，与改动无关的拉取请求也可能因为新公布的漏洞在 `go-vuln` 失败，这时升级受影响的依赖或 Go 版本。发版前检查的 `govulncheck` 改为 `make vuln`（`runtime/ops-release.md`）。
+- 影响：漏洞库随时间更新，与改动无关的拉取请求也可能因为新公布的漏洞在 `go-vuln` 失败，这时升级受影响的依赖或 Go 版本。发版前检查的 `govulncheck` 改为 `make vuln`（`runtime/dev-release.md`）。
 ## D-104 T3 Code 基线更新到上游 main `6fd14f46d6`（v0.1.10 之后 366 个提交，2026-11-19，有效）
 
 - 背景：上游 main 已到 `6fd14f46d667ff4db712478e8c877a1de80a80fe`（2026-11-18，`apps/server` 版本 0.1.10，正式标签 `v0.1.10` 之后 366 个提交，尚无更新的正式标签）。镜像 `main` 此前停在 D-103 基线之后的 `f59d589119`。上游 `engines.node` 仍为 26.13.1，`packageManager` 仍为 pnpm 12.14.0。
-- 决策：没有更新的正式标签，按同步手册以上游 main 的固定提交为基线，在镜像 `main` 上做真实合并（t3code#79，`fb8ce2923f`），逐文件比较 `grep -ci opengent` 计数，确认 OpenGent 改动均保留。同时带入 macOS 启动器修复（t3code#80，`22ffebfdcb`）：afterPack 重写主程序与各 Electron Helper 的 Mach-O `LC_UUID`，再以 `OPENGENT_MAC_SIGN_IDENTITY` 完整签名，并校验应用标识，避免局域网权限按原版 Electron / T3 Code 的 UUID 归属（见 `docs/runtime/ops-desktop-release.md`）。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.10`，构建 Dockerfile 的 Node 版本不变。
+- 决策：没有更新的正式标签，按同步手册以上游 main 的固定提交为基线，在镜像 `main` 上做真实合并（t3code#79，`fb8ce2923f`），逐文件比较 `grep -ci opengent` 计数，确认 OpenGent 改动均保留。同时带入 macOS 启动器修复（t3code#80，`22ffebfdcb`）：afterPack 重写主程序与各 Electron Helper 的 Mach-O `LC_UUID`，再以 `OPENGENT_MAC_SIGN_IDENTITY` 完整签名，并校验应用标识，避免局域网权限按原版 Electron / T3 Code 的 UUID 归属（见 `docs/runtime/dev-desktop-release.md`）。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.10`，构建 Dockerfile 的 Node 版本不变。
 - 合并要点：27 个冲突文件均以上游新结构为准，并补回 OpenGent 改动。
   - 上游 gt-i18n 包装保留在 OpenGent 平台分支外层；两条 OpenGent 新文案补齐了全部 Web / 移动端语言。
   - 供应商状态文案改为上游的 `getProviderStatusMessage(status, resolve, providerSetupAvailable)` 签名。
@@ -400,12 +442,12 @@
 ## D-101 版本号跟随 T3 Code 基线版本，首个发布为 v0.1.7（2026-11-07，有效）
 
 - 背景：仓库此前没有任何发布标签，版本来自 `git describe`；SDK 按 AGENTS.md §7 的旧规则写成 `1.0.0-alpha.0`（主版本对应 `/api/v1`）。M0–M7 完成后准备首个发布。
-- 决策（产品负责人 2026-11-07）：平台、Helm Chart、桌面端与三种 SDK 使用同一个版本号，跟随 t3code 子模块的基线版本（`apps/server/package.json`）；首个发布为 v0.1.7。SDK 不再以主版本对应 API 版本：1.0 之前接口路径仍为 `/api/v1`，次版本可能有不兼容变更，在发布说明中标注。桌面端沿用自签名（D-087）。发布步骤见 `runtime/ops-release.md`。
+- 决策（产品负责人 2026-11-07）：平台、Helm Chart、桌面端与三种 SDK 使用同一个版本号，跟随 t3code 子模块的基线版本（`apps/server/package.json`）；首个发布为 v0.1.7。SDK 不再以主版本对应 API 版本：1.0 之前接口路径仍为 `/api/v1`，次版本可能有不兼容变更，在发布说明中标注。桌面端沿用自签名（D-087）。发布步骤见 `runtime/dev-release.md`。
 - 理由：用户看到的客户端版本与 T3 Code 一致，排查上游问题时不需要换算；一个版本号贯穿所有组件，部署与升级只需要对齐一个值。
-- 影响：AGENTS.md §7 的版本规则改为跟随基线；`sdk/*` 的版本改为 0.1.7。两次上游同步之间如果需要发 OpenGent 自己的修复版，版本号的取法届时再定（记在 `用户待确认下.md`）。
+- 影响：版本规则统一改为跟随基线（另见 D-142 正式 `v*` 标签全量重编要求）；`sdk/*` 的版本改为 0.1.7。两次上游同步之间如果需要发 OpenGent 自己的修复版，版本号的取法届时再定。
 - 落地记录（2026-11-12/13）：v0.1.7 与 `sdk/go/v0.1.7` 已打标签并发布；平台镜像、Chart、Runtime 与桌面端资产已交付，桌面端版本已在 stable 登记。完整发布记录见 `docs/archive/release-v0.1.7.md`。Claude provider、GitHub Actions、PyPI / npm 按发布范围保留为延期项。`v0.1.7` 标签记录的 t3code 提交 `a8a43b64d6` 未推送，源码已由 t3code#74 补回为 `c3bab1c79e`，main 经 #381 改指该提交，标签不移动。
 
-## D-100 M6 收尾：未单独实施的项与保留的待办（2026-11-07，有效）
+## D-100 M6 收尾：未单独实施的项与保留的待办（2026-11-07，部分项已结项，见 D-142）
 
 - 背景：M6（P2 功能，`archive/plan-m6-p2.md`）的只读分享、MCP 端点、端口预览、定时任务唤醒、平台资源池、Kata、LLM 代理（模型网关）、更多 Agent（Qwen Code）、企业微信邮箱、IDE 联动与自定义镜像都已完成，运行时说明在 `runtime/` 各文档。方案移入 archive 前，把其中仍然有效、但不属于任何运行时文档的结论记在这里。
 - 决策：
@@ -443,7 +485,7 @@
 - 理由：设备码不需要回调地址，平台在内网也能登录；Codex 后端与 Codex CLI 的 ChatGPT 登录方式一致，Magpie 有可迁入的实现；成员个人订阅登录仍禁止（PRD §6.5、R8），账户只能由租户管理员登记。
 - 影响：订阅条款是否允许共享使用由租户负责，添加账户时要求租户管理员确认；计划类型与成员数是否限制、真实验收用的账户见方案第九节待确认。
 
-## D-095 模型网关首版只支持 API Key 供应商，验收完成后改为默认开启（2026-11-05，有效）
+## D-095 模型网关首版只支持 API Key 供应商，验收完成后改为默认开启（2026-11-05，部分修订，见 D-129 / D-134 / D-142）
 
 - 背景：模型网关（M6 L，`plan-model-gateway-plugins.md`）的发布门要求订阅 Provider（OAuth / 设备码账户）、管理能力与插件安全全部通过，因此一直是默认关闭的可选插件。订阅账户需要按供应商核对条款与授权地区，方案 §11 第 4 项的推荐默认值是首批只做 API Key 供应商；插件签名已按 D-082 暂缓，价格对账需要供应商账单。
 - 决策（产品负责人 2026-11-05）：发布门改为"首版只支持 API Key 供应商"——自有连接的 API Key 账户与三个外部后端（CLIProxyAPI、New API、Sub2API）的推理 Key；订阅 / OAuth 账户以后按供应商逐个开放，每开放一个单独验收。插件签名继续按 D-082 暂缓；费用继续以"内部估算"显示，有账单后再做价格对账。剩余可直接实测的格子（Helm 升级与多副本、真实 Runtime 的配置下发、外部 connector，New API 的 dedicated 级别）通过后，Compose 与 Helm 的部署开关（`OPENGENT_MODEL_GATEWAY__ENABLED` / `modelGateway.enabled`）默认值改为开启；二进制的配置默认值仍为关闭（没有代换监听地址时开启会启动失败），由部署清单决定；租户策略 `instance_model_gateway` 仍默认关闭，由租户管理员逐个开启。
@@ -565,11 +607,11 @@
   - **生效位置。** 插件可用性在 service 层每次请求查库（`ResolveModelRoute` 跳过成员并返回 `Skipped` 与原因，`ModelConnectionProbe` 视为停用，新建 / 修改连接时校验）；Gateway 只在没有其他候选时把请求记为 `denied` / `plugin_disabled`（新错误分类，迁移放宽 `llm_usage_events` 的 CHECK）。service 依赖 `modelgateway/catalog` 读取已校验的目录（目录是纯数据，不启动插件）。
 - 理由：插件与平台同版本发布，目录放代码里不会与数据库漂移，摘要的作用是保证"发布评审过的 manifest 与兼容性记录"就是运行中的那份；启动即失败比运行时降级更容易被发布检查发现，而摘要不一致只可能是构建缺陷。外部服务需要运维方部署、涉及第三方许可与日志行为，默认不启用让租户管理员显式确认。
 - 放弃：数据库保存 manifest（会与代码漂移，且需要同步任务）；单个插件摘要不一致时只停用该插件（掩盖构建缺陷，路由行为难以预期）；把插件停用实现为批量停用连接（会丢失管理员自己设置的连接状态，重新启用无法恢复）；为被跳过的成员写尝试记录（尝试只表示真正发往上游的调用）。
-- 影响：`make gen` 多一步；改 manifest 或兼容性记录必须重新生成摘要。外部 connector 的新租户要先启用插件（`用户待确认下.md` 记录了默认值待产品负责人确认）。Admin Web 外部连接对话框的静态兼容表 `connectorCompat.ts` 暂时保留，后续可改为读取目录接口。
+- 影响：`make gen` 多一步；改 manifest 或兼容性记录必须重新生成摘要。外部 connector 的新租户默认停用（后由 D-084 确认默认值并可配置）。Admin Web 外部连接对话框的静态兼容表 `connectorCompat.ts` 暂时保留，后续可改为读取目录接口。
 
 ## D-081 自定义镜像：结构化规范由平台渲染 Dockerfile、专用构建机上的一次性构建、内置仓库按租户鉴权（2026-10-23，有效）
 
-- 背景：产品负责人 2026-10-23 决定提前实施 PRD §9.6 的自定义镜像，并同意按 `用户待确认下.md` 第 37–45 项的推荐默认值推进。镜像作者能让成员实例以 root 运行自己的代码（apt 维护脚本、构建命令），构建会执行租户的任意命令，租户镜像需要按租户隔离拉取。方案见 `plan-custom-images.md`。
+- 背景：产品负责人 2026-10-23 决定提前实施 PRD §9.6 的自定义镜像，并同意按 2026-10-23 评审确认的推荐默认值推进。镜像作者能让成员实例以 root 运行自己的代码（apt 维护脚本、构建命令），构建会执行租户的任意命令，租户镜像需要按租户隔离拉取。方案见 `plan-custom-images.md`。
 - 决策：
   - **规范形式**：不采用 PRD §9.6 的"附加 Dockerfile 片段"，改为结构化规范 v1（`apt`、`npm`、`pip`、`env`、`path_prepend`、`files`、`run`）。平台逐项校验（包名格式、保留环境变量、受保护路径与挂载点、setuid 模式、疑似密钥、数量与大小上限），确定性渲染 Dockerfile（`domain.RenderCustomImage`：files → 环境变量脚本 → apt → npm → pip → run → 平台封口 `USER root` + `ENTRYPOINT`）；`run` 以 exec 形式交给 `bash -eo pipefail -c`，不经 Dockerfile 指令与变量解释；`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（og-init 不把镜像 ENV 传给 Agent），平台包装脚本目录始终在 PATH 最前。修订不可变，以规范化 JSON 的 SHA-256 标识。
   - **权限**：租户管理员管理租户公用镜像；项目管理员可以创建项目自用镜像，修订默认需要租户管理员审批后才能发布（租户策略 `image_policy.require_project_approval`，租户管理员本人创建的修订直接为已批准）。
@@ -1015,7 +1057,7 @@
 ## D-035 T3 Code 基线升级到带 npm 制品的 nightly 3042，源码与 Runtime 同版本（2026-10-13，有效）
 
 - 背景：D-009 选定的 M0 基线为 `bd2346eda`；上游正式版仍为 v0.0.45，不包含当前所需能力。
-- 决策：选择 `v0.0.46-nightly.20261013.3042`（`5d6e4192bfcf9eca09741605e12c72b5970025e4`）为本地升级目标，子模块与 `runtime/Dockerfile` 的 `t3@0.0.46-nightly.20261013.3042` 同步更新。延续 D-009 的固定版本策略；目标选择不等于镜像 `main` 已更新或升级验收完成，合入步骤见 `docs/runtime/ops-t3code-sync.md`。
+- 决策：选择 `v0.0.46-nightly.20261013.3042`（`5d6e4192bfcf9eca09741605e12c72b5970025e4`）为本地升级目标，子模块与 `runtime/Dockerfile` 的 `t3@0.0.46-nightly.20261013.3042` 同步更新。延续 D-009 的固定版本策略；目标选择不等于镜像 `main` 已更新或升级验收完成，合入步骤见 `docs/runtime/dev-t3code-sync.md`。
 - 理由：该标签是旧基线的后继，且 npm 已发布对应制品；核对时上游 main 另有 12 个提交，不作为本次 Runtime 安装目标。
 - 影响：启动、配对 / 会话 CLI、编排协议 v2 和平台 Provider 配置的静态契约保持兼容；每次升级仍须执行 Runtime 冒烟与 PRD §11.6 的客户端回归。M0 实测记录不改写，版本更新不代表这些历史验证已在新基线上重跑，也不改变已部署实例。
 
@@ -1079,7 +1121,7 @@
 - 放弃：Runtime Agent 订阅 T3 的 WebSocket 编排事件（需要实现 T3 的 RPC 协议，变化面更大）；Gateway 集中统计连接数（多副本时需要共享状态）。
 - 影响：T3 的 shell 快照字段或协议版本变化时，适配集中在 `internal/runtimeagent/activity.go`，并纳入版本验证门禁。
 
-## D-029 生命周期策略：五层保存、按字段合并，按写入者限定可写字段与上限（2026-10-12，有效）
+## D-029 生命周期策略：五层保存、按字段合并，按写入者限定可写字段与上限（2026-10-12，部分修订，删除宽限默认改为 0h 见 PRD v1.55）
 
 - 背景：G2 实现 PRD §5.3.6 的六级合并（平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例）与成员可调范围（PRD v1.21、plan-m1b 第六节第 4 项）。PRD 同时说"项目管理员可以在租户允许的范围内为本项目设置不同的存活时间（例如压测项目设得更长）"，范围的含义需要落到规则上。
 - 决策：
@@ -1157,7 +1199,7 @@
 - 放弃：严格规则 + 脚本客户端验收（M1a 无法用 T3 Web 对话）；票据也由 Gateway 自行签名（无法保证"只能使用一次"）。
 - 影响：plan-m1a 的完成标准"通过 T3 Web 对话"按本条在 M1a 可行；M3 的客户端改造需要同时收紧该例外。
 
-## D-022 模型供应商：租户级每种类型一条，控制面下发与 Agent 无关的条目，Runtime Agent 适配层生成各 Agent 的配置（2026-10-11，有效）
+## D-022 模型供应商：租户级每种类型一条，控制面下发与 Agent 无关的条目，Runtime Agent 适配层生成各 Agent 的配置（2026-10-11，部分修订，默认改由内置模型网关提供见 D-123 / D-137）
 
 - 背景：B6 要让实例中的 Claude Code 与 Codex 使用租户配置的模型供应商，并让 T3 的模型选择器只列出供应商提供的模型（PRD §6.5、R7）。各 Agent 的配置方式不同：Claude Code 读 `ANTHROPIC_*` 环境变量，Codex 读 `~/.codex/config.toml` 中的 provider 定义与 `env_key`，T3 读 `settings.json` 的 `providerInstances.<driver>.config.customModels`。
 - 决策：
@@ -1256,7 +1298,7 @@
 
 - 理由：T3 home 归 `agent` 所有，成员本人即可签发管理会话，T3 权限范围对成员不构成边界；安全边界在 Gateway。`og-runtime` 不执行 `agent` 可控文件，防止成员提权拿到平台凭据。
 
-## D-009 T3 Code 私有镜像基线锁定 main 固定提交（2026-10-10，有效，基线版本更新见 D-035）
+## D-009 T3 Code 私有镜像基线锁定 main 固定提交（2026-10-10，有效；后续基线同步规则见 D-140）
 
 - 决策：使用带 npm 制品的 nightly 标签（当前 `v0.0.46-nightly.20261010.2922`），正式标签发布后切换。
 - 理由：v0.0.45 缺少浏览器标签页、细分权限范围与 `pairing create --scopes`。

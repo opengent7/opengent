@@ -357,6 +357,58 @@ func (q *Queries) InsertModelVirtualKeyEvent(ctx context.Context, arg InsertMode
 	return err
 }
 
+const listActiveModelVirtualKeysWithBindings = `-- name: ListActiveModelVirtualKeysWithBindings :many
+SELECT id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at, budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency FROM model_virtual_keys
+WHERE tenant_id = $1
+  AND revoked_at IS NULL
+  AND (cardinality(route_group_ids) > 0 OR cardinality(model_patterns) > 0)
+ORDER BY id ASC
+`
+
+func (q *Queries) ListActiveModelVirtualKeysWithBindings(ctx context.Context, tenantID string) ([]ModelVirtualKey, error) {
+	rows, err := q.db.Query(ctx, listActiveModelVirtualKeysWithBindings, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelVirtualKey{}
+	for rows.Next() {
+		var i ModelVirtualKey
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.UserID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.Name,
+			&i.RouteGroupIds,
+			&i.ModelPatterns,
+			&i.SecretHash,
+			&i.Last4,
+			&i.ExpiresAt,
+			&i.RevokedAt,
+			&i.RevokedReason,
+			&i.RevokedBy,
+			&i.RotatedAt,
+			&i.LastUsedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.BudgetUsdDaily,
+			&i.BudgetUsdMonthly,
+			&i.BudgetTokensDaily,
+			&i.MaxConcurrency,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveModelVirtualKeysWithBindingsForUpdate = `-- name: ListActiveModelVirtualKeysWithBindingsForUpdate :many
 SELECT id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at, budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency FROM model_virtual_keys
 WHERE tenant_id = $1

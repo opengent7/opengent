@@ -1,35 +1,44 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-12-03（基线提交 89901416；Go 默认工具链升级为 go1.27.4，修复 GO-2026-6859 / GO-2026-6809）。此前 2026-11-19（本地 Node.js 改为 26；`make test-race`、`make fuzz`、`make vuln`，D-105；Admin Web 的 axe 检查与 README 截图，D-106）。此前 2026-10-25（`make runtime-image-multiarch`）。此前 2026-10-16（桌面端开发模式的来源）
-> 关联代码：Makefile、scripts/go-fuzz.sh、server/go.mod、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
+> 最后核对：2026-12-12（基线 main@978e594c；统一工具链说明、补全 make gen/lint/pr-prep/ogctl、清理已删除的 shadcn skill 引用并关联 server/README.md）
+> 关联代码：Makefile、scripts/go-fuzz.sh、server/go.mod、server/README.md、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
 
-- Go：版本以 `server/go.mod` 的 `toolchain` 为准（当前 go1.27.4，`GOTOOLCHAIN=auto` 自动下载）。sqlc、goose、oapi-codegen、golangci-lint、buf 都以 Go `tool` 指令固定版本，不需要单独安装。
-- Docker ≥ 28（Engine API ≥ 1.48，含 Compose v2）：默认路由出站模式需要固定代理的默认网关；集成测试（testcontainers）、Compose 部署与端到端检查都需要 Docker。
-- Node.js 26（可以使用 `nvm use v26.13.1`；`package.json` 的 `engines` 与 CI 一致）+ pnpm 11（`corepack enable`；`package.json` 的 `packageManager` 固定版本）：Admin Web 与 TypeScript SDK。仓库根目录 `pnpm install` 安装两者。
+| 组件 / 作用域 | 运行时 / 工具链要求 | 说明 |
+| --- | --- | --- |
+| 服务端与 Go SDK（`server/`、`sdk/go/`） | Go 1.27.4（以 `server/go.mod` 的 `toolchain` 为准，`GOTOOLCHAIN=auto` 自动下载） | `sqlc`、`goose`、`oapi-codegen`、`golangci-lint`、`buf`、`controller-gen` 均通过 `go tool` 固定版本，无需单独安装；目录导览见 [server/README.md](../../server/README.md) |
+| 数据库与容器运行环境 | PostgreSQL 18、Docker ≥ 28（Engine API ≥ 1.48，含 Compose v2） | 默认路由出站模式需要固定代理默认网关；集成测试（testcontainers）、Compose 部署与端到端检查均依赖 Docker |
+| 主仓前端与 TypeScript SDK（`admin-web/`、`sdk/typescript/`） | Node.js 26（`nvm use v26.13.1`，与 `package.json` `engines` 一致）+ pnpm 11（`corepack enable`） | 仓库根目录 `pnpm install` 统一安装；详细说明见 [admin-web/README.md](../../admin-web/README.md) |
+| 客户端子模块（`t3code/`） | Node.js 26.14.0 + pnpm 12.26.0（跟随 `t3code/package.json`） | pnpm 11 会按子模块 `packageManager` 自动切换；遵循 `t3code/AGENTS.md` |
+| Python SDK（`sdk/python/`） | Python 3.10+ + `uv` | `make gen` / `make test` 在装有 `uv` 时自动执行生成与测试 |
+
 - 国内网络：`go env -w GOPROXY=https://goproxy.cn,direct`；构建镜像时在 `deploy/compose/.env` 中设置同名变量。
 
 ## 常用命令
 
 | 命令 | 作用 |
 | --- | --- |
-| `make gen` | oapi-codegen + sqlc + buf 生成代码（CI 检查生成后工作区无 diff） |
-| `make lint` | golangci-lint；有 pnpm 时加上 admin-web 类型检查、`vp lint`、格式检查与 i18n 键一致性 |
-| `make test` | 单元测试（Go + admin-web Vitest） |
+| `make gen` | `oapi-codegen` + `sqlc` + `buf` + `controller-gen`（K8s CRD）+ 模型网关插件摘要 + `server/internal/config/REFERENCE.md` + TypeScript / Python SDK 生成（CI 检查生成后无 diff） |
+| `make lint` | `golangci-lint` + `admin-web` 类型检查 / `vp lint` / 格式检查 / i18n 键一致性 + 文档链接与抬头检查（`scripts/check-doc-links.mjs`）+ `actionlint` |
+| `make test` | 单元测试（`server` + `sdk/go` + `sdk/python` + `admin-web` Vitest + `dependency-security`） |
 | `make test-race` | Go 单元测试加竞态检测（`go test -race`，server 与 sdk/go；CI 的 `go-race` 任务） |
 | `make fuzz` | 逐个运行 server 的 Fuzz 目标，每个 `FUZZTIME`（默认 20s）；失败输入写入该包的 `testdata/fuzz/`，随修复一起提交 |
 | `make vuln` | `govulncheck` 检查 server 与 sdk/go 中代码实际调用到的已知漏洞（CI 的 `go-vuln` 任务） |
 | `make fmt` | gofumpt / goimports + admin-web `vp fmt` |
+| `make ogctl` | 单独构建运维命令行工具 `bin/ogctl`（操作参考见 `.agents/skills/opengent-ops/SKILL.md`） |
+| `make pr-prep` | 提交 PR 前按改动范围快速准备（仅在 `t3code` 变更且远端缺失制品时按需构建推送 `t3code:<rev>`） |
+| `make publish-plan` / `make publish-changed` | 预览或按改动范围增量构建/发布受影响组件，详见 [dev-release.md](dev-release.md) |
+| `make check-t3-sync` | 校验 `t3code` 子模块干净、已推送、SDK 副本一致、主仓 gitlink 对齐且远端存在对应 `t3code:<rev>` 制品镜像 |
 | `make e2e` | admin-web Playwright 用例（构建后用 `vp preview` 运行） |
 | `make test-int` | 集成测试（`-tags=integration`，testcontainers 启动 PostgreSQL、Mailpit、Dex、本地镜像仓库，部分用例使用本机 Docker） |
-| `make dev` / `make down` | 单机 Compose 部署，见 `ops-deploy-compose.md` |
-| `make deps` | 只启动 PostgreSQL 与 Mailpit，供 `go run` 控制面使用 |
+| `make dev` / `make down` | 单机 Compose 部署，见 [ops-deploy-compose.md](ops-deploy-compose.md) |
+| `make deps` | 只启动 PostgreSQL 与 Mailpit，供 `go run` 控制面使用（需先复制 `deploy/compose/.env.example` 为 `deploy/compose/.env`） |
 | `make e2e-m1a` | M1a 端到端流程 |
 | `make e2e-m1b` | M1b 端到端流程（含 M1a 流程与对真实环境的 Admin Web 走查），CI 运行这一项 |
-| `make runtime-image` | 构建真实 Runtime 镜像（T3、Codex、Claude Code、og-init、runtime-agent） |
-| `make runtime-image-multiarch` | buildx 构建 amd64 + arm64 Runtime 镜像，`PUSH=1` 推送多架构 index（`ops-deploy-compose.md`） |
+| `make runtime-image` | 构建单架构真实 Runtime 镜像（T3、预装智能体 CLI、code-server、og-init、runtime-agent，详见 [arch-capabilities.md](arch-capabilities.md)） |
+| `make runtime-image-multiarch` | buildx 构建 amd64 + arm64 Runtime 镜像，`PUSH=1` 推送多架构 index（见 [ops-deploy-compose.md](ops-deploy-compose.md)） |
 
 ## Admin Web
 
@@ -40,7 +49,7 @@ pnpm -C admin-web exec playwright install chromium   # 首次运行 e2e 前
 make e2e
 ```
 
-- 加组件用 shadcn CLI（`pnpm dlx shadcn@latest add <组件>`，在 `admin-web/` 下执行；devDependencies 中的 `shadcn` 只用于引入 `shadcn/tailwind.css` 提供的 Base UI 状态变体，本地执行它的 CLI 会报 `ERR_PACKAGE_PATH_NOT_EXPORTED`），生成到 `src/components/ui/`；参考 `.agents/skills/shadcn`。注册表的依赖声明里有一个错误的 `cn` 包，加完组件后把 `from "cn"` 改回 `from "~/lib/utils"` 并从 `package.json` 删除 `cn`。
+- 加组件用 shadcn CLI（`pnpm dlx shadcn@latest add <组件>`，在 `admin-web/` 下执行；devDependencies 中的 `shadcn` 只用于引入 `shadcn/tailwind.css` 提供的 Base UI 状态变体，本地执行它的 CLI 会报 `ERR_PACKAGE_PATH_NOT_EXPORTED`），生成到 `src/components/ui/`，并遵循 `admin-web/README.md` 的 Base UI 组件约定。注册表的依赖声明里有一个错误的 `cn` 包，加完组件后把 `from "cn"` 改回 `from "~/lib/utils"` 并从 `package.json` 删除 `cn`。
 - 路由树 `src/routeTree.gen.ts` 由构建（或 dev）生成并入库，CI 检查构建后无 diff。
 - `e2e/a11y.spec.ts` 用 axe（`@axe-core/playwright`）按 WCAG 2.1 AA 检查主要页面渲染后的结果，浅色与深色各一次，随 `make e2e` 运行；新页面加进它的 `PAGES`。根目录 README 的界面截图由 `e2e/readme-screenshots.spec.ts` 生成（默认跳过，做法见 `admin-web/README.md`）。
 - Playwright 用例用 `e2e/mockApi.ts` 模拟平台 API，不需要后端；对真实控制面调试时 `OPENGENT_API_URL=http://127.0.0.1:8081 pnpm -C admin-web dev`（开发模式控制面的初始超级管理员密码输出在日志中，首次登录强制修改）。
@@ -52,6 +61,7 @@ make e2e
 ## 用 go run 调试控制面与 Gateway
 
 ```bash
+cp -n deploy/compose/.env.example deploy/compose/.env   # 首次运行需先准备 .env
 make deps
 mkdir -p data
 export OPENGENT_MODE=development                       # 允许临时签名密钥、生成 CA，初始密码输出到日志

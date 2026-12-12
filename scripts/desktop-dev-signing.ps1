@@ -1,4 +1,4 @@
-# Self-signed Authenticode signing for desktop delivery (D-087); see docs/runtime/ops-desktop-release.md.
+# Self-signed Authenticode signing for desktop delivery (D-087); see docs/runtime/dev-desktop-release.md.
 # Build creates a self-signed certificate if no transferred PFX/P12 exists.
 # powershell -NoProfile -ExecutionPolicy Bypass -File scripts/desktop-dev-signing.ps1 Build -Arch x64
 # powershell -NoProfile -ExecutionPolicy Bypass -File scripts/desktop-dev-signing.ps1 Build -Arch arm64

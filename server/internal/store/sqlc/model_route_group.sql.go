@@ -276,7 +276,7 @@ const getLocalLockTimeout = `-- name: GetLocalLockTimeout :one
 SELECT current_setting('lock_timeout')::text AS raw_setting
 `
 
-// 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125）。
+// 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125a）。
 func (q *Queries) GetLocalLockTimeout(ctx context.Context) (string, error) {
 	row := q.db.QueryRow(ctx, getLocalLockTimeout)
 	var raw_setting string
@@ -494,7 +494,7 @@ type GetModelRouteGroupPublishedRevisionForShareParams struct {
 	ID       string
 }
 
-// Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
+// Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125a）。
 func (q *Queries) GetModelRouteGroupPublishedRevisionForShare(ctx context.Context, arg GetModelRouteGroupPublishedRevisionForShareParams) (pgtype.Text, error) {
 	row := q.db.QueryRow(ctx, getModelRouteGroupPublishedRevisionForShare, arg.TenantID, arg.ID)
 	var published_revision_id pgtype.Text

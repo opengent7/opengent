@@ -113,9 +113,30 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 		if out, err = domain.ParseModelGatewaySettings(raw); err != nil {
 			return err
 		}
+		auditParams := map[string]any{"settings": next, "previous": cur}
+		// 平台关闭 D-129 留存总闸门时同步跨租户物理清除对应历史字段，防止 TTL 内重开开关复活历史明文（D-142）。
+		clearBody := cur.AllowBodyCapture && !next.AllowBodyCapture
+		clearPII := cur.AllowPIIAuditRecords && !next.AllowPIIAuditRecords
+		clearErr := cur.AllowUpstreamErrorEcho && !next.AllowUpstreamErrorEcho
+		if clearBody || clearPII || clearErr {
+			cleared, err := q.ClearAllLLMRequestPayloadFields(ctx, sqlc.ClearAllLLMRequestPayloadFieldsParams{
+				ClearBody:  clearBody,
+				ClearPii:   clearPII,
+				ClearError: clearErr,
+			})
+			if err != nil {
+				return err
+			}
+			purged, err := q.DeleteAllEmptyLLMRequestPayloads(ctx)
+			if err != nil {
+				return err
+			}
+			auditParams["cleared_payload_rows"] = cleared
+			auditParams["purged_payload_rows"] = purged
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewaySettings", ResourceType: "platform_settings", ResourceID: "model_gateway",
-			Params: map[string]any{"settings": next, "previous": cur},
+			Params: auditParams,
 		})
 	})
 	if err != nil {

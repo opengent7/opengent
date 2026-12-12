@@ -1,8 +1,8 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-12-07（D-127：补充模型网关声明式策略规则拦截错误码 `POLICY_DENIED`）。此前 2026-12-02（基线提交 13de2009；补充端口预览跨源请求与升级的 `PERMISSION_DENIED`、邀请接受与改密限流的 `RATE_LIMITED` 适用范围）。此前 2026-11-27（D-115：`NO_CAPACITY` 在等待 `lifecycle.schedule_timeout` 后才出现；新增失败原因 `CANCELLED`）。此前 2026-11-17（补上 `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED`、`MODEL_GATEWAY_BACKEND_SHARED`、`MODEL_GATEWAY_CAPABILITY_UNAVAILABLE`；错误码与 openapi.yaml 枚举一致由 `errs.TestCodesMatchContract` 检查）。此前 2026-10-25（Agent 制品开关的错误原因：`member_version_choice_disabled`、`version_not_verified`、`tenant_override_not_allowed`，确认事项 243、249、252）。此前同日（`CONTINUATION_UNSUPPORTED`：外部连接撤销“后端只有一个上游账户”确认后，已登记的绑定继续时返回（第 195 项）。此前同日（`OBJECT_STORAGE_NOT_CONFIGURED`：没有对象存储时不能把 Agent CLI 来源改为制品，确认事项 276）。此前同日（`ADDRESS_NOT_ALLOWED`：管理员配置的出站地址指向云元数据 / 链路本地地址）。此前同日（外部连接不提供有状态 continuation：经外部连接的回复不登记绑定（`CONTINUATION_EXPIRED`），此前登记的外部绑定 `CONTINUATION_UNSUPPORTED`）。此前同日（模型网关有状态 continuation：`CONTINUATION_EXPIRED`、`CONTINUATION_REVOKED`、`CONTINUATION_UNSUPPORTED`，只出现在 `/m/responses/` 的协议错误中）。此前 2026-10-24（模型网关开关：模型 API Key 的 `PERMISSION_DENIED` 原因 `personal_token` / `project_admins_only` / `tenant_admin_required`，插件 `digest_mismatch` 时为 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`；同日自定义镜像管理开关：IMAGE_APPROVAL_REQUIRED 的 `reason`；同日`SNAPSHOT_FALLBACK_NOT_CONFIRMED`；同日模型网关插件目录：MODEL_GATEWAY_PLUGIN_DISABLED、MODEL_GATEWAY_PLUGIN_NOT_ALLOWED）。此前 2026-10-23（D-081：自定义镜像的 IMAGE_SPEC_INVALID、IMAGE_IN_USE、BUILD_SERVICE_UNAVAILABLE；CI4：IMAGE_NOT_READY、IMAGE_SCAN_BLOCKED、IMAGE_APPROVAL_REQUIRED）
-> 关联代码：server/internal/pkg/errs/errs.go、server/internal/i18n/locales/、server/internal/http/router.go、server/internal/gateway/instance.go、server/internal/gateway/preview.go
+> 最后核对：2026-12-12（基线提交 978e594c；补齐 `EGRESS_APPROVAL_REQUIRED` 细节、被动不唤醒 `409` 及消除旧 `AGENTS.md §` 与待确认编号）
+> 关联代码：`server/internal/pkg/errs/`、`server/internal/i18n/locales/`、`server/internal/http/`、`server/internal/gateway/`、`server/internal/service/`
 
 ## 响应格式
 
@@ -25,10 +25,10 @@
 | --- | --- | --- | --- |
 | `INVALID_ARGUMENT` | 400 | 参数不合法（含 `page_token`、请求体字段） | `field` |
 | `UNAUTHENTICATED` | 401 | 未登录、Access Token 无效或会话已吊销；Gateway 上缺少平台层凭据、票据无效或已使用 | — |
-| `PERMISSION_DENIED` | 403 | 能看到资源但无权执行；管理员连接他人实例；只有 Cookie 的跨源写请求（含端口预览 `og_pv` Cookie 的跨源状态变更请求与跨源 WebSocket 握手） | `action`；模型 API Key 另带 `reason`：`model_virtual_keys_disabled`、`personal_token`（个人 API Token）、`project_admins_only`（签发人范围）、`tenant_admin_required`（放开项目的签发人范围）；为实例选择 Agent 版本而租户不允许时 `reason=member_version_choice_disabled`（确认事项 249） |
+| `PERMISSION_DENIED` | 403 | 能看到资源但无权执行；管理员连接他人实例；只有 Cookie 的跨源写请求（含端口预览 `og_pv` Cookie 的跨源状态变更请求与跨源 WebSocket 握手） | `action`；模型 API Key 另带 `reason`：`model_virtual_keys_disabled`、`personal_token`（个人 API Token）、`project_admins_only`（签发人范围）、`tenant_admin_required`（放开项目的签发人范围）；为实例选择 Agent 版本而租户不允许时 `reason=member_version_choice_disabled` |
 | `NOT_FOUND` | 404 | 资源不存在，或调用者看不到（跨租户、不是项目成员、不是实例所有者经 Gateway 访问） | `resource` |
 | `CONFLICT` | 409 | 唯一性冲突（同名、同类型的模型供应商等） | `field` |
-| `INVALID_STATE` | 409 | 当前状态不允许该操作（实例状态矩阵、项目已归档、实例所在节点正在排空时启动 / 唤醒 / 重试、未设置默认 Runtime 版本、项目内仍有实例） | `state`、`project_status`、`node_id` 与 `node_status`（`draining`）、`instances`、`instance_classes`（提高租户最低沙箱等级时低于该等级的规格）；Agent 制品另带 `reason`：`version_not_verified`（平台开关 `fetch_verified_only` 时为未验证的版本拉取或上传，确认事项 252）、`tenant_override_not_allowed`（平台不允许时租户改 Agent CLI 来源，确认事项 243） |
+| `INVALID_STATE` | 409 | 当前状态不允许该操作（实例状态矩阵、项目已归档、实例所在节点正在排空时启动 / 唤醒 / 重试、未设置默认 Runtime 版本、项目内仍有实例） | `state`、`project_status`、`node_id` 与 `node_status`（`draining`）、`instances`、`instance_classes`（提高租户最低沙箱等级时低于该等级的规格）；Agent 制品另带 `reason`：`version_not_verified`（平台开关 `fetch_verified_only` 时为未验证的版本拉取或上传）、`tenant_override_not_allowed`（平台不允许时租户改 Agent CLI 来源） |
 | `OPERATION_IN_PROGRESS` | 409 | 实例已有进行中的变更类操作 | `state` |
 | `QUOTA_EXCEEDED` | 422 | 超出配额：租户、项目或成员级 | `scope`（`tenant` / `project` / `member`）、`quota`（`instances`、`running_instances`、`cpu_cores`、`memory_gib`、`storage_gib`）、`limit`（该配额自身的单位） |
 | `RATE_LIMITED` | 429 | 请求过于频繁（登录限流、接受邀请 IP 限流、无效 Refresh Token 限流、原生令牌兑换限流、按用户修改密码限流、服务账号限流、每实例 WebSocket 上限） | `retry_after_seconds`（认证与邀请）、`limit`（WebSocket） |
@@ -46,7 +46,7 @@
 | `INVITATION_INVALID` | 410 | 邀请无效、过期、已使用或已吊销 | — |
 | `INSTANCE_WAKING` | 503 | 实例正在启动或唤醒，带 `Retry-After: 3`，客户端稍后重试 | `instance_id`、`state` |
 | `INSTANCE_STOPPED` | 409 | 实例已停止，需要手动启动（不会自动唤醒） | `instance_id`、`state` |
-| `EGRESS_APPROVAL_REQUIRED` | 403 | 项目管理员添加的放行规则超出租户白名单，需要提交申请（`POST /egress-rule-requests`）由租户管理员审批 | `private`（是否为私有地址段） |
+| `EGRESS_APPROVAL_REQUIRED` | 403 | 项目管理员添加的出站放行规则超出租户白名单，或保存 Gateway 代理模式远程 MCP 时目标地址未获租户已批准放行规则覆盖，需租户管理员审批 | 规则创建带 `private`（是否为私有地址段）；Gateway 代理 MCP 校验带 `domain`、`port` |
 | `MODEL_GATEWAY_PLUGIN_DISABLED` | 409 | 模型网关插件没有对本租户启用：不能新建或修改它的连接（连接保留，可以删除）。模型网关路径 `/m/` 上路由组的成员都因插件不可用被跳过时，按客户端协议返回 `403` 与同一错误码 | `plugin_key` |
 | `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED` | 409 | 平台禁止了该模型网关插件（或部署以 `plugin_digest_mismatch=disable_plugin` 运行且该插件摘要校验失败）：租户不能启用，也不能新建或修改它的连接 | `plugin_key` |
 | `MODEL_GATEWAY_DEDICATED_NOT_ALLOWED` | 409 | 连接不能启用专属后端级别的管理：平台没有允许该插件这样做，或连接指向平台自带的后端（例如自带的 Sub2API） | `reason`：`platform_disallowed`、`bundled_backend` |
@@ -57,15 +57,15 @@
 | `CONTINUATION_UNSUPPORTED` | 400 | 只出现在 `/m/responses/`：请求带有 `conversation`（上游会话对象），模型网关不支持；或 `previous_response_id` 绑定在不提供有状态 continuation 的连接上（外部连接 2026-10-25 之前登记的绑定，或租户管理员已撤销 `single_upstream_account` 确认的 New API / Sub2API 连接上的绑定），不发往后端。改用 `previous_response_id`（自有连接）或发送完整输入 | — |
 | `POLICY_DENIED` | 403 | 请求在模型网关 `/m/` 派发上游之前命中租户级声明式策略规则的 `deny` 动作（D-127）；响应仅返回固定错误码与静态提示，不回显提示词或请求正文 | — |
 | `INSTANCE_WAKE_FAILED` | 409 | 访问触发的唤醒没有成功：被拒绝（配额不足、项目已归档、节点正在排空），或唤醒操作在节点上失败 | `instance_id`、`state`、`reason`（`QUOTA_EXCEEDED`、`INVALID_STATE` 或失败原因码）、`message` |
-| `INSTANCE_UNAVAILABLE` | 409 | 实例处于其他不可访问的状态（失败、删除中），或未能响应 | `instance_id`、`state` |
+| `INSTANCE_UNAVAILABLE` | 409 | 实例处于不可访问状态（含休眠实例被动访问与 `:connect?wake=false`，D-141；以及失败、删除中），或未能响应 | `instance_id`、`state`（被动访问休眠实例时为 `hibernated`） |
 | `IMAGE_SPEC_INVALID` | 400 | 自定义镜像的结构化规范没有通过校验（D-081） | `violations`（`[{field, message}]`，`field` 如 `apt[2]`、`env.FOO`、`files[0].path`） |
 | `IMAGE_IN_USE` | 409 | 自定义镜像仍被实例使用或待切换，不能删除 | `instances`（实例数） |
 | `BUILD_SERVICE_UNAVAILABLE` | 503 | 部署没有开启镜像构建服务（`image_build.enabled`） | — |
 | `IMAGE_NOT_READY` | 409 | 发布修订时，修订在已发布的 Runtime 版本上还没有成功的构建（扫描、验证尚未通过或构建失败） | `revision`、`build_status`（最近一次构建的状态，没有构建时为空）、`build_id` |
 | `IMAGE_SCAN_BLOCKED` | 409 | 发布修订时，最近一次构建被漏洞扫描策略阻断（可由租户管理员豁免，或重新扫描） | `revision`、`build_id` |
 | `IMAGE_APPROVAL_REQUIRED` | 409 | 项目自用镜像的修订还没有被租户管理员批准，不能发布；租户镜像策略关闭"审批前可构建"时也不能构建或重新扫描 | `revision`、`approval_status`、`reason`（`build_before_approval_disabled`） |
-| `ADDRESS_NOT_ALLOWED` | 400 | 管理员配置的出站地址指向任何规则都不能放行的目标（AGENTS.md §3.6）：云元数据地址与主机名（`169.254.169.254`、`metadata.google.internal`、`fd00:ec2::254`、阿里云 `100.100.100.200` 等）、链路本地、未指定或组播地址，含十进制 / 八进制 / 十六进制等数字写法与 IPv4 映射的 IPv6。适用于模型供应商 `base_url`、模型网关连接地址、沙箱平台地址、K8s API Server、SSH 安装主机与 OIDC issuer；回环与内网地址按各接口原有规则处理 | `field` |
-| `OBJECT_STORAGE_NOT_CONFIGURED` | 409 | 操作需要对象存储而部署没有配置：把平台的"Agent CLI 来源"从 `image` 改为 `package`（确认事项 276；配置好对象存储后重试） | `field`（`cli_source`） |
+| `ADDRESS_NOT_ALLOWED` | 400 | 管理员配置的出站地址指向任何规则都不能放行的目标（详见根目录 `AGENTS.md`「Non-Enforceable Security & Isolation Red Lines」）：云元数据地址与主机名（`169.254.169.254`、`metadata.google.internal`、`fd00:ec2::254`、阿里云 `100.100.100.200` 等）、链路本地、未指定或组播地址，含十进制 / 八进制 / 十六进制等数字写法与 IPv4 映射的 IPv6。适用于模型供应商 `base_url`、模型网关连接地址、沙箱平台地址、K8s API Server、SSH 安装主机与 OIDC issuer；回环与内网地址按各接口原有规则处理 | `field` |
+| `OBJECT_STORAGE_NOT_CONFIGURED` | 409 | 操作需要对象存储而部署没有配置：把平台的"Agent CLI 来源"从 `image` 改为 `package`（配置好对象存储后重试） | `field`（`cli_source`） |
 | `SKILL_SCAN_BLOCKED` | 409 | Skill 静态安全扫描检出高危风险且租户高危 Skill 处置策略为「阻断发布与下发」（D-134），禁止发布或上传该版本 | `field`（`package`）、`scan_status`（`high`）、`score`、`findings_count` |
 | `MCP_SCAN_BLOCKED` | 409 | `stdio` MCP Server 静态安全扫描检出高危风险且租户高危 `stdio` MCP 处置策略为「阻断保存与下发」（D-134），禁止创建或更新该配置 | `field`（`stdio`）、`scan_status`（`high`）、`score`、`findings_count` |
 | `PROVIDER_PLUGIN_NOT_ALLOWED` | 403 | 尝试安装的 Magpie / OpenCode 供应商插件未在平台审批通过的白名单（`provider_plugin_allowed_specs`，D-134）中，或平台/租户未开启 D-129 插件总闸门 | `field`（`spec`）、`reason`（`allowlist` / `platform_disabled` / `tenant_disabled`） |

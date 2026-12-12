@@ -1,8 +1,10 @@
 # 成员自助接入 SSH 机器：实施方案
 
 > 状态：已废弃
-> 最后核对：2026-11-06（D-098：产品负责人取消成员自助 SSH 机器，代码已删除，成员自己的机器改用本地模式，经模型 API Key 使用平台模型；本文只供追溯）。此前 2026-11-05（P1–P6 全部完成：成员机器接入新节点时通知租户管理员；成员客户端"我的机器"（t3code#68）；真实 Runtime 验收通过，见第十节。有效内容已在 `runtime/`：`ops-ssh-target.md`、`guide-member-client.md`、`guide-admin-tenant.md`、`spec-instance-state-machine.md`）。此前 2026-11-04（D-093：平台不为成员代为连接 SSH 主机，P5 改为桌面端经成员本机 SSH 安装；同日第 380–382 项确认并实施（D-092）：连接信息只在成员客户端本地、停用冻结与删除即清理、规格开关 `allow_member_ssh_targets`；此前同日所有者分支改用独立参数 `owner_id`。SSH 安装通知、P5 成员客户端向导与真实 Runtime 验收仍未完成）
-> 关联代码：server/api/openapi.yaml、server/internal/domain/settings.go、server/internal/domain/visibility_switches.go、server/internal/authz/authz.go、server/internal/service/target.go、server/internal/service/target_ssh_install.go、server/internal/service/instance.go、server/internal/lifecycle/controller.go、server/internal/store/queries/targets.sql、server/internal/store/queries/instances.sql、server/internal/store/migrations/、admin-web/src/features/settings/、admin-web/src/features/machines/、t3code/（成员客户端）
+> 最后核对：2026-11-06（D-098 取消，代码已删除；替代路径见 [decisions.md](../design/decisions.md) D-098 与 [guide-member-client.md](../runtime/guide-member-client.md)）
+> 关联代码：无（代码已按 D-098 移除）
+
+> **已废弃**：本方案已由 [decisions.md](../design/decisions.md) **D-098** 取消，替代方式为桌面端本地模式经模型 API Key 使用平台模型（见 [guide-member-client.md](../runtime/guide-member-client.md)）。以下为历史原文，仅作追溯。
 
 租户管理员增加一个开关：开启时本租户成员可以自己接入**只限 SSH** 的远程机器（`type=ssh` 的执行目标），在桌面端经自己本机的 SSH 安装 Node Agent（或在主机上自行执行安装命令），之后在自己的项目里把实例放到这台机器上。本文说明为什么现在不能直接放开、需要补哪些模型与判定、开关的冻结语义、残余风险，以及 PR 拆分与验收。需求口径以 PRD 为准（§3.2 角色、§6.8.7 机器的共享与分配、§8.5 SSH Host 目标），工程约定以 `AGENTS.md` 为准。
 

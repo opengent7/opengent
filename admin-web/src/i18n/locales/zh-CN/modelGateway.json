@@ -400,6 +400,14 @@
       "draft": "从草稿移除成员"
     }
   },
+  "cascadePreview": {
+    "policiesTitle": "将同步清理 {count} 条关联策略规则",
+    "policyWillDisable": "动作/条件清空，自动停用",
+    "policyWillClean": "移除引用并保持启用",
+    "routeGroupTitle": "删除该路由组将级联影响以下资源",
+    "virtualKeysUpdated": "将从 {count} 个活跃模型 API Key 中移除此路由组绑定",
+    "virtualKeysFailClosed": "{count} 个活跃模型 API Key 仅绑定此路由组，删除后将保持拒绝状态（不放宽权限）"
+  },
   "connectionTest": {
     "button": "测试连接",
     "ok": "{name}：连接正常",
@@ -1730,7 +1738,7 @@
   "magpiePlugins": {
     "button": "Magpie 插件供应商",
     "title": "Magpie 供应商插件",
-    "description": "安装 OpenCode v1 / Magpie 社区供应商插件，直接通过 OpenGent 模型网关接入更多订阅与第三方供应商。",
+    "description": "安装经平台白名单审批的 OpenCode v1 / Magpie 第三方供应商插件，经 Gateway 沙箱隔离接入扩展模型供应商（租户须自行确保符合上游服务条款）。",
     "websiteLink": "打开 {name} 官网",
     "tabs": {
       "installed": "已安装（{count}）",
@@ -1742,7 +1750,7 @@
       "openSettings": "打开网关设置"
     },
     "install": {
-      "placeholder": "@magpie-community/opencode-copilot-auth 或 github:owner/repo",
+      "placeholder": "@scope/provider-plugin 或 github:owner/repo",
       "action": "安装",
       "installing": "安装中…",
       "success": "已安装插件 {name}",
@@ -1750,7 +1758,7 @@
     },
     "catalog": {
       "searchPlaceholder": "搜索 Magpie 社区供应商插件…",
-      "offlineNotice": "当前展示内置精选清单（远端 Magpie 插件目录暂不可达）。",
+      "offlineNotice": "远端 Magpie 插件目录暂不可达，请直接输入经平台白名单审批的插件包名安装。",
       "installed": "已安装",
       "notAllowed": "白名单未放行",
       "notAllowedHint": "平台白名单尚未放行该插件包，请超级管理员在「平台设置 → 模型网关」中添加后安装。",

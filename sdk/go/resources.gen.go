@@ -758,6 +758,11 @@ func (r *InstancesResource) Pin(ctx context.Context, instance gen.InstancePath, 
 	return doJSON[gen.Instance](r.c.raw.PinInstance(ctx, instance, nil, reqEditors...))
 }
 
+// PreviewDelete 调用 previewDeleteInstances（POST /instances:delete-preview）。
+func (r *InstancesResource) PreviewDelete(ctx context.Context, body gen.PreviewDeleteInstancesJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceDeletePreviewResponse, error) {
+	return doJSON[gen.InstanceDeletePreviewResponse](r.c.raw.PreviewDeleteInstances(ctx, nil, body, reqEditors...))
+}
+
 // Rebuild 调用 rebuildInstance（POST /instances/{instance}:rebuild）。
 func (r *InstancesResource) Rebuild(ctx context.Context, instance gen.InstancePath, body gen.RebuildInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.InstanceOperation, error) {
 	return doJSON[gen.InstanceOperation](r.c.raw.RebuildInstance(ctx, instance, nil, body, reqEditors...))
@@ -1281,6 +1286,11 @@ func (r *ModelGatewayResource) LookupCatalogMetadata(ctx context.Context, params
 	return doJSON[gen.ModelGatewayCatalogMetadataResponse](r.c.raw.LookupModelGatewayCatalogMetadata(ctx, params, reqEditors...))
 }
 
+// PreviewDeleteProvider 调用 previewDeleteModelGatewayProvider（GET /model-gateway/providers/{provider}/delete-preview）。
+func (r *ModelGatewayResource) PreviewDeleteProvider(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProviderDeletePreview, error) {
+	return doJSON[gen.ModelGatewayProviderDeletePreview](r.c.raw.PreviewDeleteModelGatewayProvider(ctx, provider, nil, reqEditors...))
+}
+
 // RotateProviderInferenceKey 调用 rotateModelGatewayProviderInferenceKey（POST /model-gateway/providers/{provider}:rotate-inference-key）。
 func (r *ModelGatewayResource) RotateProviderInferenceKey(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperation, error) {
 	return doJSON[gen.ModelGatewayOperation](r.c.raw.RotateModelGatewayProviderInferenceKey(ctx, provider, nil, reqEditors...))
@@ -1541,6 +1551,11 @@ func (r *ModelRouteGroupsResource) ListHealth(ctx context.Context, reqEditors ..
 // ListRevisions 调用 listModelRouteGroupRevisions（GET /model-route-groups/{route_group}/revisions）。
 func (r *ModelRouteGroupsResource) ListRevisions(ctx context.Context, routeGroup gen.ModelRouteGroupPath, params *gen.ListModelRouteGroupRevisionsParams, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteRevisionList, error) {
 	return doJSON[gen.ModelRouteRevisionList](r.c.raw.ListModelRouteGroupRevisions(ctx, routeGroup, params, reqEditors...))
+}
+
+// PreviewDelete 调用 previewDeleteModelRouteGroup（GET /model-route-groups/{route_group}/delete-preview）。
+func (r *ModelRouteGroupsResource) PreviewDelete(ctx context.Context, routeGroup gen.ModelRouteGroupPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelRouteGroupDeletePreview, error) {
+	return doJSON[gen.ModelRouteGroupDeletePreview](r.c.raw.PreviewDeleteModelRouteGroup(ctx, routeGroup, nil, reqEditors...))
 }
 
 // Publish 调用 publishModelRouteGroup（POST /model-route-groups/{route_group}:publish）。
@@ -2951,6 +2966,9 @@ var operationTable = map[string]struct {
 	"openInstancePreview":                      {"POST", "/instances/{instance}/previews", false},
 	"pauseRuntimeRollout":                      {"POST", "/runtime-rollouts/{rollout}:pause", true},
 	"pinInstance":                              {"POST", "/instances/{instance}:pin", true},
+	"previewDeleteInstances":                   {"POST", "/instances:delete-preview", true},
+	"previewDeleteModelGatewayProvider":        {"GET", "/model-gateway/providers/{provider}/delete-preview", false},
+	"previewDeleteModelRouteGroup":             {"GET", "/model-route-groups/{route_group}/delete-preview", false},
 	"previewInvitation":                        {"POST", "/invitations:preview", false},
 	"probeSkillSource":                         {"POST", "/skills:probe", true},
 	"promoteRuntimeRollout":                    {"POST", "/runtime-rollouts/{rollout}:promote", true},

@@ -386,7 +386,7 @@
     "failed": "“{action}” failed for {count, plural, one {# instance} other {# instances}}",
     "hibernate": {
       "title": "Hibernate {count, plural, one {# instance} other {# instances}}?",
-      "description": "Compute resources will be released; these instances wake up automatically when accessed."
+      "description": "Compute resources will be released; instances resume when members explicitly enter or wake them."
     },
     "stop": {
       "title": "Stop {count, plural, one {# instance} other {# instances}}?",
@@ -394,7 +394,15 @@
     },
     "delete": {
       "title": "Delete {count, plural, one {# instance} other {# instances}}?",
-      "description": "These instances release compute resources immediately and are purged after the grace period, during which you can undo."
+      "description": "By default, compute resources and workspace data for these {count, plural, one {# instance} other {# instances}} are permanently purged immediately and cannot be undone. Deletion can only be undone within a grace period if the applicable lifecycle policy configures one."
+    },
+    "deletePreview": {
+      "title": "Server delete impact preview",
+      "immediatePurge": "Immediate permanent purge (cannot be undone): {count}",
+      "gracePeriod": "Soft delete with grace period (undoable): {count}",
+      "recoveryProtected": "Recovery-protected (converted to ≥24h soft delete): {count}",
+      "recoveryBlocked": "Blocked by unfinished recovery (must rebuild first): {count}",
+      "ineligible": "Ineligible due to state or permission (skipped): {count}"
     }
   }
 }

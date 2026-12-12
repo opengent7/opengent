@@ -2916,6 +2916,33 @@ func (e InstanceClassInputSandboxLevel) Valid() bool {
 	}
 }
 
+// Defines values for InstanceDeletePreviewOutcome.
+const (
+	GracePeriod       InstanceDeletePreviewOutcome = "grace_period"
+	ImmediatePurge    InstanceDeletePreviewOutcome = "immediate_purge"
+	Ineligible        InstanceDeletePreviewOutcome = "ineligible"
+	RecoveryBlocked   InstanceDeletePreviewOutcome = "recovery_blocked"
+	RecoveryProtected InstanceDeletePreviewOutcome = "recovery_protected"
+)
+
+// Valid indicates whether the value is a known member of the InstanceDeletePreviewOutcome enum.
+func (e InstanceDeletePreviewOutcome) Valid() bool {
+	switch e {
+	case GracePeriod:
+		return true
+	case ImmediatePurge:
+		return true
+	case Ineligible:
+		return true
+	case RecoveryBlocked:
+		return true
+	case RecoveryProtected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceEgressWarningCode.
 const (
 	EgressPolicyFallback   InstanceEgressWarningCode = "egress_policy_fallback"
@@ -13213,24 +13240,24 @@ type CreateModelGatewayPolicyRequest struct {
 
 // CreateModelGatewayProviderRequest defines model for CreateModelGatewayProviderRequest.
 type CreateModelGatewayProviderRequest struct {
-	// Accounts 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124）
+	// Accounts 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124a）
 	Accounts          *[]CreateModelGatewayAccountRequest `json:"accounts,omitempty"`
 	AllowedProjectIds *[]string                           `json:"allowed_project_ids,omitempty"`
 
-	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（D-124）
+	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（D-124a）
 	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
 
-	// AuthHeader 自有类型的认证头模式（D-124）
+	// AuthHeader 自有类型的认证头模式（D-124a）
 	AuthHeader *CreateModelGatewayProviderRequestAuthHeader `json:"auth_header,omitempty"`
 
 	// AutoDisableMissing 同步时自动停用上游已没有的模型对应的目录条目
 	AutoDisableMissing *bool   `json:"auto_disable_missing,omitempty"`
 	BackendVersion     *string `json:"backend_version,omitempty"`
 
-	// BaseApi 自有类型主协议页签（D-124）
+	// BaseApi 自有类型主协议页签（D-124a）
 	BaseApi *CreateModelGatewayProviderRequestBaseApi `json:"base_api,omitempty"`
 
-	// ChatBaseUrl 自有类型的 OpenAI Chat 独立基址（D-124）
+	// ChatBaseUrl 自有类型的 OpenAI Chat 独立基址（D-124a）
 	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
 	// Conversion 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
@@ -13250,7 +13277,7 @@ type CreateModelGatewayProviderRequest struct {
 	EffortRounding   *CreateModelGatewayProviderRequestEffortRounding `json:"effort_rounding,omitempty"`
 	ExternalScopeRef *string                                          `json:"external_scope_ref,omitempty"`
 
-	// FetchModels 是否允许拉取上游模型列表（默认 true，D-124）
+	// FetchModels 是否允许拉取上游模型列表（默认 true，D-124a）
 	FetchModels *bool `json:"fetch_models,omitempty"`
 
 	// GeminiBaseUrl 自有类型的 Google Gemini 独立基址
@@ -13278,10 +13305,10 @@ type CreateModelGatewayProviderRequest struct {
 	// ModelSync 是否定期同步上游模型列表
 	ModelSync *CreateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
 
-	// Models 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500 个，仅用于自有类型，D-124）
+	// Models 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500 个，仅用于自有类型，D-124a）
 	Models *[]CreateModelCatalogEntryRequest `json:"models,omitempty"`
 
-	// ModelsUrl 可选的自定义上游模型列表地址（D-124）
+	// ModelsUrl 可选的自定义上游模型列表地址（D-124a）
 	ModelsUrl *string `json:"models_url,omitempty"`
 	Name      string  `json:"name"`
 
@@ -13298,7 +13325,7 @@ type CreateModelGatewayProviderRequest struct {
 	// ReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
 	ReconcileScope *CreateModelGatewayProviderRequestReconcileScope `json:"reconcile_scope,omitempty"`
 
-	// ResponsesBaseUrl 自有类型的 OpenAI Responses 独立基址（D-124）
+	// ResponsesBaseUrl 自有类型的 OpenAI Responses 独立基址（D-124a）
 	ResponsesBaseUrl *string `json:"responses_base_url,omitempty"`
 
 	// RotationDeleteOriginalKey 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
@@ -13318,10 +13345,10 @@ type CreateModelGatewayProviderRequest struct {
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
 
-// CreateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124）
+// CreateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124a）
 type CreateModelGatewayProviderRequestAuthHeader string
 
-// CreateModelGatewayProviderRequestBaseApi 自有类型主协议页签（D-124）
+// CreateModelGatewayProviderRequestBaseApi 自有类型主协议页签（D-124a）
 type CreateModelGatewayProviderRequestBaseApi string
 
 // CreateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时为 `opengent`（由 OpenGent 执行），自有内核只能为 `opengent`
@@ -13380,7 +13407,7 @@ type CreateModelProviderRequestType string
 
 // CreateModelRouteGroupRequest defines model for CreateModelRouteGroupRequest.
 type CreateModelRouteGroupRequest struct {
-	// AffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+	// AffinityMode 会话粘连模式（D-124a）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
 	AffinityMode      *ModelRouteAffinityMode `json:"affinity_mode,omitempty"`
 	AllowedProjectIds *[]string               `json:"allowed_project_ids,omitempty"`
 
@@ -13395,13 +13422,13 @@ type CreateModelRouteGroupRequest struct {
 	PatienceSec          *int32                                          `json:"patience_sec,omitempty"`
 	PiiMaskingOverride   *CreateModelRouteGroupRequestPiiMaskingOverride `json:"pii_masking_override,omitempty"`
 
-	// Publish 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124）
+	// Publish 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124a）
 	Publish *bool `json:"publish,omitempty"`
 
-	// SinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+	// SinkMode 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
 	SinkMode *ModelRouteSinkMode `json:"sink_mode,omitempty"`
 
-	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
 	// - `order`：按顺序依次尝试
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
@@ -14110,6 +14137,26 @@ type DailyUsageList struct {
 	Items []DailyUsage `json:"items"`
 }
 
+// DeletePreviewPolicyImpact defines model for DeletePreviewPolicyImpact.
+type DeletePreviewPolicyImpact struct {
+	Enabled     bool   `json:"enabled"`
+	Id          string `json:"id"`
+	Name        string `json:"name"`
+	WillDisable bool   `json:"will_disable"`
+}
+
+// DeletePreviewRouteGroupImpact defines model for DeletePreviewRouteGroupImpact.
+type DeletePreviewRouteGroupImpact struct {
+	DecisionModelCleared bool   `json:"decision_model_cleared"`
+	Id                   string `json:"id"`
+	ModelSlug            string `json:"model_slug"`
+	Name                 string `json:"name"`
+	Published            bool   `json:"published"`
+	RemainingMemberCount int    `json:"remaining_member_count"`
+	Status               string `json:"status"`
+	WillDisable          bool   `json:"will_disable"`
+}
+
 // DeleteTenantRequest defines model for DeleteTenantRequest.
 type DeleteTenantRequest struct {
 	// ConfirmSlug 租户的 slug，用于确认
@@ -14176,7 +14223,7 @@ type DesktopReleaseList struct {
 	NextPageToken *string          `json:"next_page_token,omitempty"`
 }
 
-// DetectModelGatewayProtocolsRequest 探测上游支持的协议（可选对已选模型逐个探测，D-124）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。
+// DetectModelGatewayProtocolsRequest 探测上游支持的协议（可选对已选模型逐个探测，D-124a）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。
 type DetectModelGatewayProtocolsRequest struct {
 	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
 
@@ -14189,7 +14236,7 @@ type DetectModelGatewayProtocolsRequest struct {
 	BaseUrl     *string `json:"base_url,omitempty"`
 	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
-	// FetchModels 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125）
+	// FetchModels 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125a）
 	FetchModels   *bool   `json:"fetch_models,omitempty"`
 	GeminiBaseUrl *string `json:"gemini_base_url,omitempty"`
 
@@ -14549,7 +14596,7 @@ type FetchAgentArtifactsRequest struct {
 // FetchAgentArtifactsRequestPlatforms defines model for FetchAgentArtifactsRequest.Platforms.
 type FetchAgentArtifactsRequestPlatforms string
 
-// FetchModelGatewayUpstreamModelsRequest 保存前或按当前表单拉取上游模型目录的请求（D-124）。
+// FetchModelGatewayUpstreamModelsRequest 保存前或按当前表单拉取上游模型目录的请求（D-124a）。
 type FetchModelGatewayUpstreamModelsRequest struct {
 	AnthropicBaseUrl *string                                           `json:"anthropic_base_url,omitempty"`
 	ApiKey           *string                                           `json:"api_key,omitempty"`
@@ -15066,6 +15113,28 @@ type InstanceClassInputSandboxLevel string
 // InstanceClassList defines model for InstanceClassList.
 type InstanceClassList struct {
 	Items []InstanceClass `json:"items"`
+}
+
+// InstanceDeletePreviewItem defines model for InstanceDeletePreviewItem.
+type InstanceDeletePreviewItem struct {
+	DeletionGraceHours int                          `json:"deletion_grace_hours"`
+	InstanceId         string                       `json:"instance_id"`
+	Name               string                       `json:"name"`
+	Outcome            InstanceDeletePreviewOutcome `json:"outcome"`
+	State              string                       `json:"state"`
+}
+
+// InstanceDeletePreviewOutcome defines model for InstanceDeletePreviewOutcome.
+type InstanceDeletePreviewOutcome string
+
+// InstanceDeletePreviewResponse defines model for InstanceDeletePreviewResponse.
+type InstanceDeletePreviewResponse struct {
+	GracePeriodCount       int                         `json:"grace_period_count"`
+	ImmediatePurgeCount    int                         `json:"immediate_purge_count"`
+	IneligibleCount        int                         `json:"ineligible_count"`
+	Items                  []InstanceDeletePreviewItem `json:"items"`
+	RecoveryBlockedCount   int                         `json:"recovery_blocked_count"`
+	RecoveryProtectedCount int                         `json:"recovery_protected_count"`
 }
 
 // InstanceEgressWarning 最近一次出站策略警告（D-084，确认事项 117；与 `image_warning` 相同，除了经事件流 `instance.warning` 推送也保存在实例上，离线的
@@ -17188,7 +17257,7 @@ type ModelGatewayPolicyTimeWindowUTC struct {
 	StartHour int `json:"start_hour"`
 }
 
-// ModelGatewayPreset 内置自有供应商或聚合中转站预设模板（D-125）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。
+// ModelGatewayPreset 内置自有供应商或聚合中转站预设模板（D-125a）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。
 type ModelGatewayPreset struct {
 	AnthropicBaseUrl  *string                        `json:"anthropic_base_url,omitempty"`
 	AuthHeader        *ModelGatewayPresetAuthHeader  `json:"auth_header,omitempty"`
@@ -17229,12 +17298,12 @@ type ModelGatewayPresetRegionLabel string
 // ModelGatewayPresetUpstreamProvider defines model for ModelGatewayPreset.UpstreamProvider.
 type ModelGatewayPresetUpstreamProvider string
 
-// ModelGatewayPresetList 内置模型供应商与聚合中转站预设模板列表（D-125）。
+// ModelGatewayPresetList 内置模型供应商与聚合中转站预设模板列表（D-125a）。
 type ModelGatewayPresetList struct {
 	Items []ModelGatewayPreset `json:"items"`
 }
 
-// ModelGatewayPresetRegion 预设模板的地区或套餐端点选项（如 Coding Plan / Pay as you go、中国区 / 国际区，D-125）。
+// ModelGatewayPresetRegion 预设模板的地区或套餐端点选项（如 Coding Plan / Pay as you go、中国区 / 国际区，D-125a）。
 type ModelGatewayPresetRegion struct {
 	AnthropicBaseUrl  *string                             `json:"anthropic_base_url,omitempty"`
 	AuthHeader        *ModelGatewayPresetRegionAuthHeader `json:"auth_header,omitempty"`
@@ -17258,10 +17327,10 @@ type ModelGatewayProvider struct {
 	// AllowedProjectIds 可用的项目；空表示全部项目
 	AllowedProjectIds []string `json:"allowed_project_ids"`
 
-	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124）
+	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124a）
 	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
 
-	// AuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+	// AuthHeader 自有类型的认证头选择（D-124a）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
 	AuthHeader *ModelGatewayProviderAuthHeader `json:"auth_header,omitempty"`
 
 	// AutoDisableMissing 同步时把上游已没有的模型对应的目录条目自动停用（上游重新出现时不自动启用）
@@ -17270,10 +17339,10 @@ type ModelGatewayProvider struct {
 	// BackendVersion 外部后端版本
 	BackendVersion string `json:"backend_version"`
 
-	// BaseApi 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
+	// BaseApi 自有类型编辑器当前主协议页签（D-124a）；空表示按 `upstream_provider` 推断
 	BaseApi *ModelGatewayProviderBaseApi `json:"base_api,omitempty"`
 
-	// ChatBaseUrl 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124）
+	// ChatBaseUrl 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124a）
 	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
 	// Conversion 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
@@ -17300,7 +17369,7 @@ type ModelGatewayProvider struct {
 	// ExternalScopeRef 外部平台的隔离范围引用（例如专用分组）；管理级别为 `self` 时是管理凭据所属的后端用户（New API 用户 ID 或用户名），级别探测与它比对
 	ExternalScopeRef string `json:"external_scope_ref"`
 
-	// FetchModels 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步）
+	// FetchModels 是否允许拉取与定期同步上游模型列表（D-124a；为 false 时跳过手动/定时模型同步）
 	FetchModels *bool `json:"fetch_models,omitempty"`
 
 	// GeminiBaseUrl 自有类型的 Google Gemini 独立基址（版本化路径，如 `https://generativelanguage.googleapis.com/v1beta`）
@@ -17345,7 +17414,7 @@ type ModelGatewayProvider struct {
 	// ModelSync 是否定期同步上游模型列表（间隔为部署配置 `model_gateway.model_sync_interval`，默认 6 小时）；同步不新增目录条目
 	ModelSync ModelGatewayProviderModelSync `json:"model_sync"`
 
-	// ModelsUrl 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124）
+	// ModelsUrl 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124a）
 	ModelsUrl *string `json:"models_url,omitempty"`
 	Name      string  `json:"name"`
 
@@ -17372,7 +17441,7 @@ type ModelGatewayProvider struct {
 	// 后端缺失（报告注明 `rotated_tokens_missing`）。总是返回。
 	ReconcileScope *ModelGatewayProviderReconcileScope `json:"reconcile_scope,omitempty"`
 
-	// ResponsesBaseUrl 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124）
+	// ResponsesBaseUrl 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124a）
 	ResponsesBaseUrl *string `json:"responses_base_url,omitempty"`
 
 	// RotationDeleteOriginalKey 第一次托管轮换后删除管理员原有的推理 Key（第 182 项，默认 `true`）。`false` 时原 Key 留在后端照常可用（操作带警告
@@ -17399,10 +17468,10 @@ type ModelGatewayProvider struct {
 	UpstreamProvider ModelGatewayProviderUpstreamProvider `json:"upstream_provider"`
 }
 
-// ModelGatewayProviderAuthHeader 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+// ModelGatewayProviderAuthHeader 自有类型的认证头选择（D-124a）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
 type ModelGatewayProviderAuthHeader string
 
-// ModelGatewayProviderBaseApi 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
+// ModelGatewayProviderBaseApi 自有类型编辑器当前主协议页签（D-124a）；空表示按 `upstream_provider` 推断
 type ModelGatewayProviderBaseApi string
 
 // ModelGatewayProviderConversion 协议转换由 OpenGent 在内存中执行，或交给外部后端；自有内核只能为 `opengent`
@@ -17466,6 +17535,13 @@ type ModelGatewayProviderCapabilityReason string
 
 // ModelGatewayProviderCapabilityStatus defines model for ModelGatewayProviderCapability.Status.
 type ModelGatewayProviderCapabilityStatus string
+
+// ModelGatewayProviderDeletePreview defines model for ModelGatewayProviderDeletePreview.
+type ModelGatewayProviderDeletePreview struct {
+	AffectedPolicies    []DeletePreviewPolicyImpact     `json:"affected_policies"`
+	AffectedRouteGroups []DeletePreviewRouteGroupImpact `json:"affected_route_groups"`
+	ProviderId          string                          `json:"provider_id"`
+}
 
 // ModelGatewayProviderDeletion 删除连接时尽力删除 OpenGent 在后端新建的推理 Key 的结果（`delete_managed_keys=true`，第 186 项）。只有数量与失败代码，没有 Key。
 type ModelGatewayProviderDeletion struct {
@@ -18224,14 +18300,14 @@ type ModelProviderSettingsUpdate struct {
 	AutoTest bool `json:"auto_test"`
 }
 
-// ModelRouteAccountHealth 路由成员下单个账户（或外部连接级推理凭据）的实时运行态与静态状态（D-125）。
+// ModelRouteAccountHealth 路由成员下单个账户（或外部连接级推理凭据）的实时运行态与静态状态（D-125a）。
 type ModelRouteAccountHealth struct {
 	// AccountId 账户 ID；外部连接级推理凭据为空字符串
 	AccountId     string                               `json:"account_id"`
 	AccountLabel  string                               `json:"account_label"`
 	AccountStatus ModelRouteAccountHealthAccountStatus `json:"account_status"`
 
-	// Cooldown 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125）。
+	// Cooldown 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125a）。
 	Cooldown *ModelRouteCooldown `json:"cooldown,omitempty"`
 
 	// DecayedTokens `least_used` 使用的 1 小时半衰期衰减 Token 计数
@@ -18271,7 +18347,7 @@ type ModelRouteAccountHealthAccountStatus string
 // ModelRouteAccountHealthStatus defines model for ModelRouteAccountHealth.Status.
 type ModelRouteAccountHealthStatus string
 
-// ModelRouteAffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+// ModelRouteAffinityMode 会话粘连模式（D-124a）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
 type ModelRouteAffinityMode string
 
 // ModelRouteContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
@@ -18281,7 +18357,7 @@ type ModelRouteContentRouting struct {
 	Rules         *[]ModelRouteContentRule `json:"rules,omitempty"`
 }
 
-// ModelRouteContentRule 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
+// ModelRouteContentRule 规则意图路由条目（D-122 / D-124a）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。
 type ModelRouteContentRule struct {
 	HasImages *bool `json:"has_images,omitempty"`
 	HasTools  *bool `json:"has_tools,omitempty"`
@@ -18295,14 +18371,14 @@ type ModelRouteContentRule struct {
 	ReasoningEffort   *ModelRouteContentRuleReasoningEffort `json:"reasoning_effort,omitempty"`
 	TargetMemberIndex int                                   `json:"target_member_index"`
 
-	// TargetMemberRef 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124）
+	// TargetMemberRef 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124a）
 	TargetMemberRef *string `json:"target_member_ref,omitempty"`
 }
 
 // ModelRouteContentRuleReasoningEffort defines model for ModelRouteContentRule.ReasoningEffort.
 type ModelRouteContentRuleReasoningEffort string
 
-// ModelRouteCooldown 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125）。
+// ModelRouteCooldown 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125a）。
 type ModelRouteCooldown struct {
 	// By 冷却时长来源
 	By       ModelRouteCooldownBy `json:"by"`
@@ -18350,7 +18426,7 @@ type ModelRouteDecisionModelProtocol string
 
 // ModelRouteGroup defines model for ModelRouteGroup.
 type ModelRouteGroup struct {
-	// AffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+	// AffinityMode 会话粘连模式（D-124a）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
 	AffinityMode *ModelRouteAffinityMode `json:"affinity_mode,omitempty"`
 
 	// AllowedProjectIds 可用的项目；空表示全部项目
@@ -18367,10 +18443,10 @@ type ModelRouteGroup struct {
 	// DraftVersion 草稿版本，每次修改与发布时递增；修改与发布时作为 `expected_version`
 	DraftVersion int64 `json:"draft_version"`
 
-	// FirstTokenTimeoutSec 流式请求非末尾候选等待首内容事件的超时秒数（0 表示始终等待，D-124）
+	// FirstTokenTimeoutSec 流式请求非末尾候选等待首内容事件的超时秒数（0 表示始终等待，D-124a）
 	FirstTokenTimeoutSec *int32 `json:"first_token_timeout_sec,omitempty"`
 
-	// HasUnpublishedChanges 草稿是否包含尚未发布到线上版本的改动（D-124）
+	// HasUnpublishedChanges 草稿是否包含尚未发布到线上版本的改动（D-124a）
 	HasUnpublishedChanges *bool  `json:"has_unpublished_changes,omitempty"`
 	Id                    string `json:"id"`
 
@@ -18387,7 +18463,7 @@ type ModelRouteGroup struct {
 	ModelSlug string `json:"model_slug"`
 	Name      string `json:"name"`
 
-	// PatienceSec 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124）
+	// PatienceSec 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124a）
 	PatienceSec *int32 `json:"patience_sec,omitempty"`
 
 	// PiiMaskingOverride 路由组级 PII 脱敏覆盖（`inherit` 继承租户默认、`force_on` 强制开启、`bypass` 跳过脱敏；策略 `require_pii_redaction` 优先级始终最高）
@@ -18400,11 +18476,11 @@ type ModelRouteGroup struct {
 	// PublishedRevisionId 当前发布版本；从未发布时省略
 	PublishedRevisionId *string `json:"published_revision_id,omitempty"`
 
-	// SinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+	// SinkMode 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
 	SinkMode *ModelRouteSinkMode   `json:"sink_mode,omitempty"`
 	Status   ModelRouteGroupStatus `json:"status"`
 
-	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
 	// - `order`：按顺序依次尝试
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
@@ -18429,9 +18505,19 @@ type ModelRouteGroupPiiMaskingOverride string
 // ModelRouteGroupStatus defines model for ModelRouteGroup.Status.
 type ModelRouteGroupStatus string
 
+// ModelRouteGroupDeletePreview defines model for ModelRouteGroupDeletePreview.
+type ModelRouteGroupDeletePreview struct {
+	AffectedPolicies           []DeletePreviewPolicyImpact `json:"affected_policies"`
+	AffectedVirtualKeysCount   int                         `json:"affected_virtual_keys_count"`
+	FailClosedVirtualKeysCount int                         `json:"fail_closed_virtual_keys_count"`
+	Published                  bool                        `json:"published"`
+	RouteGroupId               string                      `json:"route_group_id"`
+	Status                     string                      `json:"status"`
+}
+
 // ModelRouteGroupGlobalHealthItem defines model for ModelRouteGroupGlobalHealthItem.
 type ModelRouteGroupGlobalHealthItem struct {
-	// Health 路由组实时健康快照（D-125）。
+	// Health 路由组实时健康快照（D-125a）。
 	Health       ModelRouteGroupHealth                       `json:"health"`
 	ManagedMode  *ModelRouteGroupGlobalHealthItemManagedMode `json:"managed_mode,omitempty"`
 	ModelSlug    string                                      `json:"model_slug"`
@@ -18439,7 +18525,7 @@ type ModelRouteGroupGlobalHealthItem struct {
 	RouteGroupId string                                      `json:"route_group_id"`
 	Status       ModelRouteGroupGlobalHealthItemStatus       `json:"status"`
 
-	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
 	// - `order`：按顺序依次尝试
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
@@ -18468,7 +18554,7 @@ type ModelRouteGroupGlobalHealthList struct {
 	Items             []ModelRouteGroupGlobalHealthItem `json:"items"`
 }
 
-// ModelRouteGroupHealth 路由组实时健康快照（D-125）。
+// ModelRouteGroupHealth 路由组实时健康快照（D-125a）。
 type ModelRouteGroupHealth struct {
 	CheckedAt time.Time `json:"checked_at"`
 
@@ -18482,7 +18568,7 @@ type ModelRouteGroupHealth struct {
 	RouteGroupId      string                                `json:"route_group_id"`
 	RouteGroupStatus  ModelRouteGroupHealthRouteGroupStatus `json:"route_group_status"`
 
-	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
 	// - `order`：按顺序依次尝试
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
@@ -18511,10 +18597,10 @@ type ModelRouteMember struct {
 	BackendModel    string `json:"backend_model"`
 	BackendRouteRef string `json:"backend_route_ref"`
 
-	// Enabled 该成员是否启用；停用后留在草稿中但发布时不参与路由（D-124）
+	// Enabled 该成员是否启用；停用后留在草稿中但发布时不参与路由（D-124a）
 	Enabled *bool `json:"enabled,omitempty"`
 
-	// Id 草稿成员行的稳定标识（`mrm_...`），供手动指定成员与内容路由规则稳定引用（D-124）
+	// Id 草稿成员行的稳定标识（`mrm_...`），供手动指定成员与内容路由规则稳定引用（D-124a）
 	Id *string `json:"id,omitempty"`
 
 	// PluginKey 发布版本中记录的插件；草稿成员省略
@@ -18525,7 +18611,7 @@ type ModelRouteMember struct {
 	Protocol   ModelRouteMemberProtocol `json:"protocol"`
 	ProviderId string                   `json:"provider_id"`
 
-	// ReasoningEffort 可选的成员级默认推理强度覆盖（D-124）
+	// ReasoningEffort 可选的成员级默认推理强度覆盖（D-124a）
 	ReasoningEffort *ModelRouteMemberReasoningEffort `json:"reasoning_effort,omitempty"`
 
 	// Weight 1–100；`weighted` 策略的权重
@@ -18535,10 +18621,10 @@ type ModelRouteMember struct {
 // ModelRouteMemberProtocol defines model for ModelRouteMember.Protocol.
 type ModelRouteMemberProtocol string
 
-// ModelRouteMemberReasoningEffort 可选的成员级默认推理强度覆盖（D-124）
+// ModelRouteMemberReasoningEffort 可选的成员级默认推理强度覆盖（D-124a）
 type ModelRouteMemberReasoningEffort string
 
-// ModelRouteMemberHealth 已发布路由组单个成员的汇总健康状态与账户明细（D-125）。
+// ModelRouteMemberHealth 已发布路由组单个成员的汇总健康状态与账户明细（D-125a）。
 type ModelRouteMemberHealth struct {
 	Accounts            []ModelRouteAccountHealth             `json:"accounts"`
 	ActiveCooldownUntil *time.Time                            `json:"active_cooldown_until,omitempty"`
@@ -18607,7 +18693,7 @@ type ModelRouteRevision struct {
 	// 路由。只有计数，不含响应 ID、成员或实例。发布版本的列表与详情返回；发布接口的响应中省略。
 	ActiveContinuations *int64 `json:"active_continuations,omitempty"`
 
-	// AffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+	// AffinityMode 会话粘连模式（D-124a）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
 	AffinityMode *ModelRouteAffinityMode `json:"affinity_mode,omitempty"`
 
 	// ContentRouting 路由组可选的内容路由策略（需租户开启 `model_gateway_content_routing` 才生效；生效时与 D-085 有状态 continuation 互斥）。
@@ -18624,10 +18710,10 @@ type ModelRouteRevision struct {
 	RevisionNo   int32  `json:"revision_no"`
 	RouteGroupId string `json:"route_group_id"`
 
-	// SinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+	// SinkMode 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
 	SinkMode *ModelRouteSinkMode `json:"sink_mode,omitempty"`
 
-	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
 	// - `order`：按顺序依次尝试
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
@@ -18648,10 +18734,10 @@ type ModelRouteRevisionList struct {
 	NextPageToken *string              `json:"next_page_token,omitempty"`
 }
 
-// ModelRouteSinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+// ModelRouteSinkMode 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
 type ModelRouteSinkMode string
 
-// ModelRouteStrategy 路由模式（D-124，与 Magpie 对齐）：
+// ModelRouteStrategy 路由模式（D-124a，与 Magpie 对齐）：
 // - `order`：按顺序依次尝试
 // - `weighted`：按成员权重平滑加权轮转
 // - `rotate`：轮询，每个新回合轮换到下一候选
@@ -19305,6 +19391,12 @@ type PoolGrantList struct {
 	Items []PoolGrant `json:"items"`
 }
 
+// PreviewDeleteInstancesRequest defines model for PreviewDeleteInstancesRequest.
+type PreviewDeleteInstancesRequest struct {
+	Force       *bool    `json:"force,omitempty"`
+	InstanceIds []string `json:"instance_ids"`
+}
+
 // ProbeSkillCandidate defines model for ProbeSkillCandidate.
 type ProbeSkillCandidate struct {
 	Conflict         *bool            `json:"conflict,omitempty"`
@@ -19941,7 +20033,7 @@ type ResetModelRouteGroupCooldownRequest struct {
 // ResetModelRouteGroupCooldownRequestProtocol 可选：限定目标成员的上游协议，避免影响同连接同模型的其他协议成员
 type ResetModelRouteGroupCooldownRequestProtocol string
 
-// ResetModelRouteGroupCooldownResponse 重置路由组冷却或 Drain 游标的结果统计（D-125）。
+// ResetModelRouteGroupCooldownResponse 重置路由组冷却或 Drain 游标的结果统计（D-125a）。
 type ResetModelRouteGroupCooldownResponse struct {
 	ClearedCooldowns  int32     `json:"cleared_cooldowns"`
 	ClearedSlowStarts int32     `json:"cleared_slow_starts"`
@@ -20005,7 +20097,7 @@ type RuntimeCliOverrideStatus string
 // （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
 // code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
 // 包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-// 挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+// 挂载制品（需求文档 §9.7，docs/runtime/arch-platform.md；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
 // 只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
 type RuntimeFeature string
 
@@ -21744,7 +21836,7 @@ type TenantSecurityPolicy struct {
 	// ModelGatewayAutoGroupMinProviders 自动编组所需的最少供应商数（1–20，默认 2；设为 1 时单供应商模型也可自动建组发布）。省略时保持当前值。
 	ModelGatewayAutoGroupMinProviders *int `json:"model_gateway_auto_group_min_providers,omitempty"`
 
-	// ModelGatewayAutoGroupStrategy 路由模式（D-124，与 Magpie 对齐）：
+	// ModelGatewayAutoGroupStrategy 路由模式（D-124a，与 Magpie 对齐）：
 	// - `order`：按顺序依次尝试
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
@@ -22217,20 +22309,20 @@ type UpdateModelGatewayProviderPluginRequest struct {
 type UpdateModelGatewayProviderRequest struct {
 	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
 
-	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124）
+	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124a）
 	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
 
-	// AuthHeader 自有类型的认证头模式（D-124）
+	// AuthHeader 自有类型的认证头模式（D-124a）
 	AuthHeader *UpdateModelGatewayProviderRequestAuthHeader `json:"auth_header,omitempty"`
 
 	// AutoDisableMissing 同步时自动停用上游已没有的模型对应的目录条目
 	AutoDisableMissing *bool   `json:"auto_disable_missing,omitempty"`
 	BackendVersion     *string `json:"backend_version,omitempty"`
 
-	// BaseApi 自有类型主协议页签（D-124）
+	// BaseApi 自有类型主协议页签（D-124a）
 	BaseApi *UpdateModelGatewayProviderRequestBaseApi `json:"base_api,omitempty"`
 
-	// ChatBaseUrl 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124）
+	// ChatBaseUrl 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124a）
 	ChatBaseUrl *string `json:"chat_base_url,omitempty"`
 
 	// Conversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
@@ -22250,7 +22342,7 @@ type UpdateModelGatewayProviderRequest struct {
 	EffortRounding   *UpdateModelGatewayProviderRequestEffortRounding `json:"effort_rounding,omitempty"`
 	ExternalScopeRef *string                                          `json:"external_scope_ref,omitempty"`
 
-	// FetchModels 是否允许拉取与同步上游模型列表（D-124）
+	// FetchModels 是否允许拉取与同步上游模型列表（D-124a）
 	FetchModels *bool `json:"fetch_models,omitempty"`
 
 	// GeminiBaseUrl 自有类型的 Google Gemini 独立基址（设为空串清除）
@@ -22274,7 +22366,7 @@ type UpdateModelGatewayProviderRequest struct {
 	// ModelSync 是否定期同步上游模型列表
 	ModelSync *UpdateModelGatewayProviderRequestModelSync `json:"model_sync,omitempty"`
 
-	// ModelsUrl 自定义上游模型列表地址（设为空串清除，D-124）
+	// ModelsUrl 自定义上游模型列表地址（设为空串清除，D-124a）
 	ModelsUrl *string `json:"models_url,omitempty"`
 	Name      *string `json:"name,omitempty"`
 
@@ -22293,7 +22385,7 @@ type UpdateModelGatewayProviderRequest struct {
 	// ReconcileScope 对账读取的后端记录范围（第 180 项），见 `ModelGatewayProvider.reconcile_scope`；只用于 New API（其他插件只能为 `backend_user`）。省略时新建为 `backend_user`、修改时不变
 	ReconcileScope *UpdateModelGatewayProviderRequestReconcileScope `json:"reconcile_scope,omitempty"`
 
-	// ResponsesBaseUrl 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124）
+	// ResponsesBaseUrl 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124a）
 	ResponsesBaseUrl *string `json:"responses_base_url,omitempty"`
 
 	// RotationDeleteOriginalKey 第一次托管轮换后删除原有的推理 Key（第 182 项），见 `ModelGatewayProvider.rotation_delete_original_key`；只用于外部连接（自有供应商只能为 `true`）。省略时新建为 `true`、修改时不变
@@ -22313,10 +22405,10 @@ type UpdateModelGatewayProviderRequest struct {
 	UpstreamProvider *UpdateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
 }
 
-// UpdateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124）
+// UpdateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124a）
 type UpdateModelGatewayProviderRequestAuthHeader string
 
-// UpdateModelGatewayProviderRequestBaseApi 自有类型主协议页签（D-124）
+// UpdateModelGatewayProviderRequestBaseApi 自有类型主协议页签（D-124a）
 type UpdateModelGatewayProviderRequestBaseApi string
 
 // UpdateModelGatewayProviderRequestConversion 外部连接的协议转换执行方；省略时保持不变，自有内核只能为 `opengent`
@@ -22373,7 +22465,7 @@ type UpdateModelProviderRequestType string
 
 // UpdateModelRouteGroupRequest defines model for UpdateModelRouteGroupRequest.
 type UpdateModelRouteGroupRequest struct {
-	// AffinityMode 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+	// AffinityMode 会话粘连模式（D-124a）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
 	AffinityMode      *ModelRouteAffinityMode `json:"affinity_mode,omitempty"`
 	AllowedProjectIds *[]string               `json:"allowed_project_ids,omitempty"`
 
@@ -22394,14 +22486,14 @@ type UpdateModelRouteGroupRequest struct {
 	PatienceSec        *int32                                          `json:"patience_sec,omitempty"`
 	PiiMaskingOverride *UpdateModelRouteGroupRequestPiiMaskingOverride `json:"pii_masking_override,omitempty"`
 
-	// Publish 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124）
+	// Publish 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124a）
 	Publish *bool `json:"publish,omitempty"`
 
-	// SinkMode 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+	// SinkMode 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
 	SinkMode *ModelRouteSinkMode                 `json:"sink_mode,omitempty"`
 	Status   *UpdateModelRouteGroupRequestStatus `json:"status,omitempty"`
 
-	// Strategy 路由模式（D-124，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
 	// - `order`：按顺序依次尝试
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
@@ -22907,16 +22999,16 @@ type Error = ErrorBody
 
 // GetTenantAgentPackagePolicyParams defines parameters for GetTenantAgentPackagePolicy.
 type GetTenantAgentPackagePolicyParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateTenantAgentPackagePolicyParams defines parameters for UpdateTenantAgentPackagePolicy.
 type UpdateTenantAgentPackagePolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -22924,40 +23016,40 @@ type UpdateTenantAgentPackagePolicyParams struct {
 type ListAgentPluginsParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateAgentPluginParams defines parameters for CreateAgentPlugin.
 type CreateAgentPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteAgentPluginParams defines parameters for DeleteAgentPlugin.
 type DeleteAgentPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetAgentPluginParams defines parameters for GetAgentPlugin.
 type GetAgentPluginParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateAgentPluginParams defines parameters for UpdateAgentPlugin.
 type UpdateAgentPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -22966,136 +23058,136 @@ type GetAgentPluginEgressParams struct {
 	// VersionId 查看某个待确认版本（缺省为当前发布的版本）
 	VersionId *string `form:"version_id,omitempty" json:"version_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // AllowAgentPluginEgressParams defines parameters for AllowAgentPluginEgress.
 type AllowAgentPluginEgressParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListAgentPluginVersionsParams defines parameters for ListAgentPluginVersions.
 type ListAgentPluginVersionsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateAgentPluginVersionParams defines parameters for CreateAgentPluginVersion.
 type CreateAgentPluginVersionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ApproveAgentPluginVersionParams defines parameters for ApproveAgentPluginVersion.
 type ApproveAgentPluginVersionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateAgentParams defines parameters for UpdateAgent.
 type UpdateAgentParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // CreateAgentVersionParams defines parameters for CreateAgentVersion.
 type CreateAgentVersionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UploadAgentArtifactParams defines parameters for UploadAgentArtifact.
 type UploadAgentArtifactParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // BlockAgentVersionParams defines parameters for BlockAgentVersion.
 type BlockAgentVersionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // DeprecateAgentVersionParams defines parameters for DeprecateAgentVersion.
 type DeprecateAgentVersionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // FetchAgentArtifactsParams defines parameters for FetchAgentArtifacts.
 type FetchAgentArtifactsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // PublishAgentVersionParams defines parameters for PublishAgentVersion.
 type PublishAgentVersionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // VerifyAgentVersionParams defines parameters for VerifyAgentVersion.
 type VerifyAgentVersionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // ListAlertChannelsParams defines parameters for ListAlertChannels.
 type ListAlertChannelsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateAlertChannelParams defines parameters for CreateAlertChannel.
 type CreateAlertChannelParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteAlertChannelParams defines parameters for DeleteAlertChannel.
 type DeleteAlertChannelParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetAlertChannelParams defines parameters for GetAlertChannel.
 type GetAlertChannelParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateAlertChannelParams defines parameters for UpdateAlertChannel.
 type UpdateAlertChannelParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // TestAlertChannelParams defines parameters for TestAlertChannel.
 type TestAlertChannelParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23104,7 +23196,7 @@ type ListAlertDeliveriesParams struct {
 	ChannelId *string `form:"channel_id,omitempty" json:"channel_id,omitempty"`
 	Limit     *int    `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23130,7 +23222,7 @@ type ListAuditLogsParams struct {
 	ResourceId   *AuditResourceID           `form:"resource_id,omitempty" json:"resource_id,omitempty"`
 	Result       *ListAuditLogsParamsResult `form:"result,omitempty" json:"result,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23195,7 +23287,7 @@ type ListBreakGlassGrantsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23207,16 +23299,16 @@ type ListBreakGlassGrantsParamsKind string
 
 // GetBreakGlassGrantParams defines parameters for GetBreakGlassGrant.
 type GetBreakGlassGrantParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ApproveBreakGlassGrantParams defines parameters for ApproveBreakGlassGrant.
 type ApproveBreakGlassGrantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23225,25 +23317,25 @@ type ConnectBreakGlassGrantParams struct {
 	// Wake 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
 	Wake *bool `form:"wake,omitempty" json:"wake,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DenyBreakGlassGrantParams defines parameters for DenyBreakGlassGrant.
 type DenyBreakGlassGrantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RevokeBreakGlassGrantParams defines parameters for RevokeBreakGlassGrant.
 type RevokeBreakGlassGrantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23258,16 +23350,16 @@ type ListCapabilityMarketplaceParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // InstallCapabilityMarketplaceItemParams defines parameters for InstallCapabilityMarketplaceItem.
 type InstallCapabilityMarketplaceItemParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23275,22 +23367,22 @@ type InstallCapabilityMarketplaceItemParams struct {
 type ListCapabilityAssignmentsParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetCapabilityAssignmentParams defines parameters for SetCapabilityAssignment.
 type SetCapabilityAssignmentParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetCustomImageBuildParams defines parameters for GetCustomImageBuild.
 type GetCustomImageBuildParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23304,7 +23396,7 @@ type GetCustomImageBuildLogsParams struct {
 	// LastEventID SSE 续传位置（与 `after_seq` 等价，请求头优先）
 	LastEventID *string `json:"Last-Event-ID,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23313,7 +23405,7 @@ type GetCustomImageBuildScanParams struct {
 	Severity *GetCustomImageBuildScanParamsSeverity `form:"severity,omitempty" json:"severity,omitempty"`
 	Layer    *GetCustomImageBuildScanParamsLayer    `form:"layer,omitempty" json:"layer,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23325,28 +23417,28 @@ type GetCustomImageBuildScanParamsLayer string
 
 // CancelCustomImageBuildParams defines parameters for CancelCustomImageBuild.
 type CancelCustomImageBuildParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RescanCustomImageBuildParams defines parameters for RescanCustomImageBuild.
 type RescanCustomImageBuildParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // WaiveCustomImageBuildScanParams defines parameters for WaiveCustomImageBuildScan.
 type WaiveCustomImageBuildScanParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23354,40 +23446,40 @@ type WaiveCustomImageBuildScanParams struct {
 type ListCustomImagesParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateCustomImageParams defines parameters for CreateCustomImage.
 type CreateCustomImageParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteCustomImageParams defines parameters for DeleteCustomImage.
 type DeleteCustomImageParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetCustomImageParams defines parameters for GetCustomImage.
 type GetCustomImageParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateCustomImageParams defines parameters for UpdateCustomImage.
 type UpdateCustomImageParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23398,82 +23490,82 @@ type ListCustomImageBuildsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListCustomImageRevisionsParams defines parameters for ListCustomImageRevisions.
 type ListCustomImageRevisionsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateCustomImageRevisionParams defines parameters for CreateCustomImageRevision.
 type CreateCustomImageRevisionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetCustomImageRevisionParams defines parameters for GetCustomImageRevision.
 type GetCustomImageRevisionParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ApproveCustomImageRevisionParams defines parameters for ApproveCustomImageRevision.
 type ApproveCustomImageRevisionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RejectCustomImageRevisionParams defines parameters for RejectCustomImageRevision.
 type RejectCustomImageRevisionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // BuildCustomImageParams defines parameters for BuildCustomImage.
 type BuildCustomImageParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeprecateCustomImageParams defines parameters for DeprecateCustomImage.
 type DeprecateCustomImageParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // PublishCustomImageParams defines parameters for PublishCustomImage.
 type PublishCustomImageParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RenderCustomImageSpecParams defines parameters for RenderCustomImageSpec.
 type RenderCustomImageSpecParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -23488,13 +23580,13 @@ type ListDesktopReleasesParams struct {
 
 // CreateDesktopReleaseParams defines parameters for CreateDesktopRelease.
 type CreateDesktopReleaseParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateDesktopReleasePolicyParams defines parameters for UpdateDesktopReleasePolicy.
 type UpdateDesktopReleasePolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -23515,13 +23607,13 @@ type ListEgressBlocksParams struct {
 	// Until 结束时间（不含）
 	Until *AuditUntil `form:"until,omitempty" json:"until,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListEgressPresetsParams defines parameters for ListEgressPresets.
 type ListEgressPresetsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23532,10 +23624,10 @@ type SetEgressPresetJSONBody struct {
 
 // SetEgressPresetParams defines parameters for SetEgressPreset.
 type SetEgressPresetParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23554,7 +23646,7 @@ type ListEgressRuleRequestsParams struct {
 	// IncludeTotal 为真时在响应中返回 `total`
 	IncludeTotal *bool `form:"include_total,omitempty" json:"include_total,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23563,28 +23655,28 @@ type ListEgressRuleRequestsParamsStatus string
 
 // CreateEgressRuleRequestParams defines parameters for CreateEgressRuleRequest.
 type CreateEgressRuleRequestParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ApproveEgressRuleRequestParams defines parameters for ApproveEgressRuleRequest.
 type ApproveEgressRuleRequestParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RejectEgressRuleRequestParams defines parameters for RejectEgressRuleRequest.
 type RejectEgressRuleRequestParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23592,25 +23684,25 @@ type RejectEgressRuleRequestParams struct {
 type ListEgressRulesParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateEgressRuleParams defines parameters for CreateEgressRule.
 type CreateEgressRuleParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteEgressRuleParams defines parameters for DeleteEgressRule.
 type DeleteEgressRuleParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23621,7 +23713,7 @@ type StreamEventsParams struct {
 	// LastEventId 续传位置（与 `Last-Event-ID` 请求头等价，请求头优先）
 	LastEventId *string `form:"last_event_id,omitempty" json:"last_event_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 	LastEventID     *string      `json:"Last-Event-ID,omitempty"`
 }
@@ -23633,40 +23725,40 @@ type StreamEventsParamsScope string
 type ListInstanceClassesParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateInstanceClassParams defines parameters for CreateInstanceClass.
 type CreateInstanceClassParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteInstanceClassParams defines parameters for DeleteInstanceClass.
 type DeleteInstanceClassParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateInstanceClassParams defines parameters for UpdateInstanceClass.
 type UpdateInstanceClassParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetInstanceStatsParams defines parameters for GetInstanceStats.
 type GetInstanceStatsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23692,7 +23784,7 @@ type ListInstancesParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
 	Q *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23704,10 +23796,10 @@ type ListInstancesParamsState string
 
 // CreateInstanceParams defines parameters for CreateInstance.
 type CreateInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -23715,64 +23807,64 @@ type CreateInstanceParams struct {
 type DeleteInstanceParams struct {
 	Force *bool `form:"force,omitempty" json:"force,omitempty"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetInstanceParams defines parameters for GetInstance.
 type GetInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateInstanceParams defines parameters for UpdateInstance.
 type UpdateInstanceParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetInstanceAgentVersionsParams defines parameters for GetInstanceAgentVersions.
 type GetInstanceAgentVersionsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetInstanceAgentVersionsParams defines parameters for SetInstanceAgentVersions.
 type SetInstanceAgentVersionsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateBreakGlassGrantParams defines parameters for CreateBreakGlassGrant.
 type CreateBreakGlassGrantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListInstanceCapabilitiesParams defines parameters for ListInstanceCapabilities.
 type ListInstanceCapabilitiesParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetInstanceCapabilitiesParams defines parameters for SetInstanceCapabilities.
 type SetInstanceCapabilitiesParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23785,7 +23877,7 @@ type ListInstanceEventsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23794,7 +23886,7 @@ type ListInstanceEventsParamsType string
 
 // CreateGatewayTicketParams defines parameters for CreateGatewayTicket.
 type CreateGatewayTicketParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23803,7 +23895,7 @@ type GetInstanceLogsParams struct {
 	// Tail 返回最近多少行
 	Tail *int `form:"tail,omitempty" json:"tail,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23814,7 +23906,7 @@ type ListInstanceOperationsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23825,31 +23917,31 @@ type OpenInstancePreviewJSONBody struct {
 
 // OpenInstancePreviewParams defines parameters for OpenInstancePreview.
 type OpenInstancePreviewParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListInstanceSecretBindingsParams defines parameters for ListInstanceSecretBindings.
 type ListInstanceSecretBindingsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetInstanceSecretBindingsParams defines parameters for SetInstanceSecretBindings.
 type SetInstanceSecretBindingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateInstanceShareParams defines parameters for CreateInstanceShare.
 type CreateInstanceShareParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -23860,31 +23952,31 @@ type ListInstanceSnapshotsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteInstanceSnapshotParams defines parameters for DeleteInstanceSnapshot.
 type DeleteInstanceSnapshotParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetInstanceSnapshotParams defines parameters for GetInstanceSnapshot.
 type GetInstanceSnapshotParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ArchiveInstanceParams defines parameters for ArchiveInstance.
 type ArchiveInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -23893,163 +23985,172 @@ type ConnectInstanceParams struct {
 	// Wake 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
 	Wake *bool `form:"wake,omitempty" json:"wake,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // HibernateInstanceParams defines parameters for HibernateInstance.
 type HibernateInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // KeepInstanceAwakeParams defines parameters for KeepInstanceAwake.
 type KeepInstanceAwakeParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // CreateMcpConnectionParams defines parameters for CreateMcpConnection.
 type CreateMcpConnectionParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // OpenInstanceIdeParams defines parameters for OpenInstanceIde.
 type OpenInstanceIdeParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // PinInstanceParams defines parameters for PinInstance.
 type PinInstanceParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RebuildInstanceParams defines parameters for RebuildInstance.
 type RebuildInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RestartInstanceParams defines parameters for RestartInstance.
 type RestartInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RestoreInstanceParams defines parameters for RestoreInstance.
 type RestoreInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RetryInstanceParams defines parameters for RetryInstance.
 type RetryInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RevokeInstanceSessionsParams defines parameters for RevokeInstanceSessions.
 type RevokeInstanceSessionsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SnapshotInstanceParams defines parameters for SnapshotInstance.
 type SnapshotInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // StartInstanceParams defines parameters for StartInstance.
 type StartInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // StopInstanceParams defines parameters for StopInstance.
 type StopInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // TransferInstanceParams defines parameters for TransferInstance.
 type TransferInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UndeleteInstanceParams defines parameters for UndeleteInstance.
 type UndeleteInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UnpinInstanceParams defines parameters for UnpinInstance.
 type UnpinInstanceParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpgradeInstanceParams defines parameters for UpgradeInstance.
 type UpgradeInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // WakeInstanceParams defines parameters for WakeInstance.
 type WakeInstanceParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// PreviewDeleteInstancesParams defines parameters for PreviewDeleteInstances.
+type PreviewDeleteInstancesParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -24057,55 +24158,55 @@ type WakeInstanceParams struct {
 type ListInstructionsParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateInstructionParams defines parameters for CreateInstruction.
 type CreateInstructionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteInstructionParams defines parameters for DeleteInstruction.
 type DeleteInstructionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetInstructionParams defines parameters for GetInstruction.
 type GetInstructionParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateInstructionParams defines parameters for UpdateInstruction.
 type UpdateInstructionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CheckK8sCredentialParams defines parameters for CheckK8sCredential.
 type CheckK8sCredentialParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetK8sRbacManifestParams defines parameters for GetK8sRbacManifest.
 type GetK8sRbacManifestParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24113,31 +24214,31 @@ type GetK8sRbacManifestParams struct {
 type ListLifecyclePoliciesParams struct {
 	Level *LifecyclePolicyLevel `form:"level,omitempty" json:"level,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteLifecyclePolicyParams defines parameters for DeleteLifecyclePolicy.
 type DeleteLifecyclePolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetLifecyclePolicyParams defines parameters for GetLifecyclePolicy.
 type GetLifecyclePolicyParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetLifecyclePolicyParams defines parameters for SetLifecyclePolicy.
 type SetLifecyclePolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24150,7 +24251,7 @@ type GetEffectiveLifecyclePolicyParams struct {
 	// InstanceClass 实例规格的 key
 	InstanceClass *string `form:"instance_class,omitempty" json:"instance_class,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24174,7 +24275,7 @@ type ListMcpProxyRequestsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24183,19 +24284,19 @@ type ListMcpProxyRequestsParamsStatus string
 
 // CreateGatewayMcpServerParams defines parameters for CreateGatewayMcpServer.
 type CreateGatewayMcpServerParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateGatewayMcpServerParams defines parameters for UpdateGatewayMcpServer.
 type UpdateGatewayMcpServerParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24203,97 +24304,97 @@ type UpdateGatewayMcpServerParams struct {
 type ListMcpServersParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateMcpServerParams defines parameters for CreateMcpServer.
 type CreateMcpServerParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteMcpServerParams defines parameters for DeleteMcpServer.
 type DeleteMcpServerParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetMcpServerParams defines parameters for GetMcpServer.
 type GetMcpServerParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateMcpServerParams defines parameters for UpdateMcpServer.
 type UpdateMcpServerParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateMcpServerConfigParams defines parameters for UpdateMcpServerConfig.
 type UpdateMcpServerConfigParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetMcpServerEgressParams defines parameters for GetMcpServerEgress.
 type GetMcpServerEgressParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // AllowMcpServerEgressParams defines parameters for AllowMcpServerEgress.
 type AllowMcpServerEgressParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RevokeMcpServerOAuthTokenParams defines parameters for RevokeMcpServerOAuthToken.
 type RevokeMcpServerOAuthTokenParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetMcpServerOAuthStatusParams defines parameters for GetMcpServerOAuthStatus.
 type GetMcpServerOAuthStatusParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // AuthorizeMcpServerOAuthParams defines parameters for AuthorizeMcpServerOAuth.
 type AuthorizeMcpServerOAuthParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DiscoverMcpServerOAuthParams defines parameters for DiscoverMcpServerOAuth.
 type DiscoverMcpServerOAuthParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24305,7 +24406,7 @@ type ListMcpServerRequestsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24314,22 +24415,22 @@ type ListMcpServerRequestsParamsStatus string
 
 // TestMcpServerParams defines parameters for TestMcpServer.
 type TestMcpServerParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateMeParams defines parameters for UpdateMe.
 type UpdateMeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RevokeMyAPITokenParams defines parameters for RevokeMyAPIToken.
 type RevokeMyAPITokenParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -24348,7 +24449,7 @@ type GetMyLlmUsageParams struct {
 	// Granularity 趋势分桶粒度：`day`（默认，只返回 `daily`）或 `hour`（额外返回 `hourly` 按小时分桶，仅当时间范围不超过 14 天时生效）
 	Granularity *GetMyLlmUsageParamsGranularity `form:"granularity,omitempty" json:"granularity,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24393,7 +24494,7 @@ type ListMyLlmUsageRequestsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24410,13 +24511,13 @@ type ListMyModelKeysParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateMyModelKeyParams defines parameters for CreateMyModelKey.
 type CreateMyModelKeyParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24424,31 +24525,31 @@ type CreateMyModelKeyParams struct {
 type ListMyModelKeyModelsParams struct {
 	ProjectId string `form:"project_id" json:"project_id"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateMyModelKeyParams defines parameters for UpdateMyModelKey.
 type UpdateMyModelKeyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RevokeMyModelKeyParams defines parameters for RevokeMyModelKey.
 type RevokeMyModelKeyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RotateMyModelKeyParams defines parameters for RotateMyModelKey.
 type RotateMyModelKeyParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24463,19 +24564,19 @@ type ListMyNotificationsParams struct {
 
 // MarkNotificationReadParams defines parameters for MarkNotificationRead.
 type MarkNotificationReadParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // MarkAllNotificationsReadParams defines parameters for MarkAllNotificationsRead.
 type MarkAllNotificationsReadParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // ChangeMyPasswordParams defines parameters for ChangeMyPassword.
 type ChangeMyPasswordParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -24483,13 +24584,13 @@ type ChangeMyPasswordParams struct {
 type GetMyProviderConfigsParams struct {
 	ProjectId string `form:"project_id" json:"project_id"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RevokeMySessionParams defines parameters for RevokeMySession.
 type RevokeMySessionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -24501,46 +24602,46 @@ type LookupModelGatewayCatalogMetadataParams struct {
 	// ProviderHint 可选供应商提示（如 `anthropic`、`openai`、`openrouter`、`deepseek`）
 	ProviderHint *string `form:"provider_hint,omitempty" json:"provider_hint,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayOperationParams defines parameters for GetModelGatewayOperation.
 type GetModelGatewayOperationParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // TestModelGatewayPiiMaskingParams defines parameters for TestModelGatewayPiiMasking.
 type TestModelGatewayPiiMaskingParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // ListModelGatewayPluginsParams defines parameters for ListModelGatewayPlugins.
 type ListModelGatewayPluginsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DisableModelGatewayPluginParams defines parameters for DisableModelGatewayPlugin.
 type DisableModelGatewayPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // EnableModelGatewayPluginParams defines parameters for EnableModelGatewayPlugin.
 type EnableModelGatewayPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24551,67 +24652,67 @@ type ListModelGatewayPoliciesParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateModelGatewayPolicyParams defines parameters for CreateModelGatewayPolicy.
 type CreateModelGatewayPolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteModelGatewayPolicyParams defines parameters for DeleteModelGatewayPolicy.
 type DeleteModelGatewayPolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayPolicyParams defines parameters for GetModelGatewayPolicy.
 type GetModelGatewayPolicyParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateModelGatewayPolicyParams defines parameters for UpdateModelGatewayPolicy.
 type UpdateModelGatewayPolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // EvaluateModelGatewayPoliciesParams defines parameters for EvaluateModelGatewayPolicies.
 type EvaluateModelGatewayPoliciesParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListModelGatewayPresetsParams defines parameters for ListModelGatewayPresets.
 type ListModelGatewayPresetsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListModelGatewayProviderPluginsParams defines parameters for ListModelGatewayProviderPlugins.
 type ListModelGatewayProviderPluginsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // InstallModelGatewayProviderPluginParams defines parameters for InstallModelGatewayProviderPlugin.
 type InstallModelGatewayProviderPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24620,70 +24721,70 @@ type ListModelGatewayProviderPluginCatalogParams struct {
 	// Q 按插件名称、包名、仓库或供应商 ID 过滤
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteModelGatewayProviderPluginParams defines parameters for DeleteModelGatewayProviderPlugin.
 type DeleteModelGatewayProviderPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayProviderPluginParams defines parameters for GetModelGatewayProviderPlugin.
 type GetModelGatewayProviderPluginParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateModelGatewayProviderPluginParams defines parameters for UpdateModelGatewayProviderPlugin.
 type UpdateModelGatewayProviderPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // AddModelGatewayProviderPluginAPIKeyParams defines parameters for AddModelGatewayProviderPluginAPIKey.
 type AddModelGatewayProviderPluginAPIKeyParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // FinishModelGatewayProviderPluginOAuthParams defines parameters for FinishModelGatewayProviderPluginOAuth.
 type FinishModelGatewayProviderPluginOAuthParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // StartModelGatewayProviderPluginOAuthParams defines parameters for StartModelGatewayProviderPluginOAuth.
 type StartModelGatewayProviderPluginOAuthParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateProviderFromMagpiePluginParams defines parameters for CreateProviderFromMagpiePlugin.
 type CreateProviderFromMagpiePluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SyncModelGatewayProviderPluginParams defines parameters for SyncModelGatewayProviderPlugin.
 type SyncModelGatewayProviderPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24694,16 +24795,16 @@ type ListModelGatewayProvidersParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateModelGatewayProviderParams defines parameters for CreateModelGatewayProvider.
 type CreateModelGatewayProviderParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24712,25 +24813,25 @@ type DeleteModelGatewayProviderParams struct {
 	// DeleteManagedKeys 同时删除 OpenGent 在后端新建的推理 Key（尽力而为，默认 `false`）
 	DeleteManagedKeys *bool `form:"delete_managed_keys,omitempty" json:"delete_managed_keys,omitempty"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayProviderParams defines parameters for GetModelGatewayProvider.
 type GetModelGatewayProviderParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateModelGatewayProviderParams defines parameters for UpdateModelGatewayProvider.
 type UpdateModelGatewayProviderParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24741,70 +24842,76 @@ type ListModelGatewayAccountsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateModelGatewayAccountParams defines parameters for CreateModelGatewayAccount.
 type CreateModelGatewayAccountParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteModelGatewayAccountParams defines parameters for DeleteModelGatewayAccount.
 type DeleteModelGatewayAccountParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayAccountParams defines parameters for GetModelGatewayAccount.
 type GetModelGatewayAccountParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateModelGatewayAccountParams defines parameters for UpdateModelGatewayAccount.
 type UpdateModelGatewayAccountParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayProviderCapabilitiesParams defines parameters for GetModelGatewayProviderCapabilities.
 type GetModelGatewayProviderCapabilitiesParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// PreviewDeleteModelGatewayProviderParams defines parameters for PreviewDeleteModelGatewayProvider.
+type PreviewDeleteModelGatewayProviderParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayProviderExternalAccountsParams defines parameters for GetModelGatewayProviderExternalAccounts.
 type GetModelGatewayProviderExternalAccountsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayProviderExternalPricingParams defines parameters for GetModelGatewayProviderExternalPricing.
 type GetModelGatewayProviderExternalPricingParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayProviderExternalQuotaParams defines parameters for GetModelGatewayProviderExternalQuota.
 type GetModelGatewayProviderExternalQuotaParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayProviderExternalRoutesParams defines parameters for GetModelGatewayProviderExternalRoutes.
 type GetModelGatewayProviderExternalRoutesParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24822,13 +24929,13 @@ type GetModelGatewayProviderExternalUsageParams struct {
 	// TokenName 只看该推理令牌名称的请求明细（New API）
 	TokenName *string `form:"token_name,omitempty" json:"token_name,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelGatewayProviderModelSyncParams defines parameters for GetModelGatewayProviderModelSync.
 type GetModelGatewayProviderModelSyncParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24839,40 +24946,40 @@ type ListModelCatalogEntriesParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateModelCatalogEntryParams defines parameters for CreateModelCatalogEntry.
 type CreateModelCatalogEntryParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteModelCatalogEntryParams defines parameters for DeleteModelCatalogEntry.
 type DeleteModelCatalogEntryParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelCatalogEntryParams defines parameters for GetModelCatalogEntry.
 type GetModelCatalogEntryParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateModelCatalogEntryParams defines parameters for UpdateModelCatalogEntry.
 type UpdateModelCatalogEntryParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24883,7 +24990,7 @@ type ListModelGatewayProviderOperationsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -24895,79 +25002,79 @@ type GetModelGatewayProviderReconciliationParams struct {
 	// To 结束日期（UTC，含），默认今天；不能晚于今天；范围最多 7 天
 	To *openapi_types.Date `form:"to,omitempty" json:"to,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListModelGatewayProviderUpstreamModelsParams defines parameters for ListModelGatewayProviderUpstreamModels.
 type ListModelGatewayProviderUpstreamModelsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CheckModelGatewayProviderManagementParams defines parameters for CheckModelGatewayProviderManagement.
 type CheckModelGatewayProviderManagementParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RotateModelGatewayProviderInferenceKeyParams defines parameters for RotateModelGatewayProviderInferenceKey.
 type RotateModelGatewayProviderInferenceKeyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SyncModelGatewayProviderBackendCostsParams defines parameters for SyncModelGatewayProviderBackendCosts.
 type SyncModelGatewayProviderBackendCostsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SyncModelGatewayProviderModelsParams defines parameters for SyncModelGatewayProviderModels.
 type SyncModelGatewayProviderModelsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // TestModelGatewayProviderParams defines parameters for TestModelGatewayProvider.
 type TestModelGatewayProviderParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DetectModelGatewayProtocolsParams defines parameters for DetectModelGatewayProtocols.
 type DetectModelGatewayProtocolsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // FetchModelGatewayUpstreamModelsParams defines parameters for FetchModelGatewayUpstreamModels.
 type FetchModelGatewayUpstreamModelsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SimulateModelGatewayRoutingParams defines parameters for SimulateModelGatewayRouting.
 type SimulateModelGatewayRoutingParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -24980,88 +25087,88 @@ type ListModelVirtualKeysParams struct {
 	ProjectId *string    `form:"project_id,omitempty" json:"project_id,omitempty"`
 	UserId    *string    `form:"user_id,omitempty" json:"user_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateModelVirtualKeyParams defines parameters for UpdateModelVirtualKey.
 type UpdateModelVirtualKeyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RevokeModelVirtualKeyParams defines parameters for RevokeModelVirtualKey.
 type RevokeModelVirtualKeyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelProviderSettingsParams defines parameters for GetModelProviderSettings.
 type GetModelProviderSettingsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateModelProviderSettingsParams defines parameters for UpdateModelProviderSettings.
 type UpdateModelProviderSettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListModelProvidersParams defines parameters for ListModelProviders.
 type ListModelProvidersParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateModelProviderParams defines parameters for CreateModelProvider.
 type CreateModelProviderParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteModelProviderParams defines parameters for DeleteModelProvider.
 type DeleteModelProviderParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelProviderParams defines parameters for GetModelProvider.
 type GetModelProviderParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateModelProviderParams defines parameters for UpdateModelProvider.
 type UpdateModelProviderParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // TestModelProviderParams defines parameters for TestModelProvider.
 type TestModelProviderParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25072,46 +25179,52 @@ type ListModelRouteGroupsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateModelRouteGroupParams defines parameters for CreateModelRouteGroup.
 type CreateModelRouteGroupParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteModelRouteGroupParams defines parameters for DeleteModelRouteGroup.
 type DeleteModelRouteGroupParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelRouteGroupParams defines parameters for GetModelRouteGroup.
 type GetModelRouteGroupParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateModelRouteGroupParams defines parameters for UpdateModelRouteGroup.
 type UpdateModelRouteGroupParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// PreviewDeleteModelRouteGroupParams defines parameters for PreviewDeleteModelRouteGroup.
+type PreviewDeleteModelRouteGroupParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelRouteGroupHealthParams defines parameters for GetModelRouteGroupHealth.
 type GetModelRouteGroupHealthParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25122,46 +25235,46 @@ type ListModelRouteGroupRevisionsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetModelRouteGroupRevisionParams defines parameters for GetModelRouteGroupRevision.
 type GetModelRouteGroupRevisionParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // PublishModelRouteGroupParams defines parameters for PublishModelRouteGroup.
 type PublishModelRouteGroupParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ResetModelRouteGroupCooldownParams defines parameters for ResetModelRouteGroupCooldown.
 type ResetModelRouteGroupCooldownParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListModelRouteGroupsHealthParams defines parameters for ListModelRouteGroupsHealth.
 type ListModelRouteGroupsHealthParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ReconcileModelRouteAutoGroupsParams defines parameters for ReconcileModelRouteAutoGroups.
 type ReconcileModelRouteAutoGroupsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25177,7 +25290,7 @@ type ListOperationsParams struct {
 	// ActorType 发起方筛选：`user` 人工发起（含服务账号），`system` 系统自动发起（空闲休眠、回收等）
 	ActorType *ListOperationsParamsActorType `form:"actor_type,omitempty" json:"actor_type,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25189,28 +25302,28 @@ type ListOperationsParamsActorType string
 
 // GetOperationParams defines parameters for GetOperation.
 type GetOperationParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CancelOperationParams defines parameters for CancelOperation.
 type CancelOperationParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdatePlanParams defines parameters for UpdatePlan.
 type UpdatePlanParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateAgentPackageSettingsParams defines parameters for UpdateAgentPackageSettings.
 type UpdateAgentPackageSettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25243,31 +25356,31 @@ type ListPlatformAuditLogsParamsResult string
 
 // CreatePlatformBrandAssetParams defines parameters for CreatePlatformBrandAsset.
 type CreatePlatformBrandAssetParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // CreateRuntimeCliOverrideParams defines parameters for CreateRuntimeCliOverride.
 type CreateRuntimeCliOverrideParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // DeleteRuntimeCliOverrideParams defines parameters for DeleteRuntimeCliOverride.
 type DeleteRuntimeCliOverrideParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // BlockRuntimeCliOverrideParams defines parameters for BlockRuntimeCliOverride.
 type BlockRuntimeCliOverrideParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateImageBuildSettingsParams defines parameters for UpdateImageBuildSettings.
 type UpdateImageBuildSettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25290,37 +25403,37 @@ type ListPlatformImageBuildsParamsStatus string
 
 // UpdateInstanceLogSettingsParams defines parameters for UpdateInstanceLogSettings.
 type UpdateInstanceLogSettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateModelGatewaySettingsParams defines parameters for UpdateModelGatewaySettings.
 type UpdateModelGatewaySettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // AllowModelGatewayPluginParams defines parameters for AllowModelGatewayPlugin.
 type AllowModelGatewayPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // DenyModelGatewayPluginParams defines parameters for DenyModelGatewayPlugin.
 type DenyModelGatewayPluginParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // SetModelGatewayPluginDedicatedManagementParams defines parameters for SetModelGatewayPluginDedicatedManagement.
 type SetModelGatewayPluginDedicatedManagementParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // SetModelGatewayPluginTenantDefaultParams defines parameters for SetModelGatewayPluginTenantDefault.
 type SetModelGatewayPluginTenantDefaultParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25347,7 +25460,7 @@ type ListPlatformProjectsParams struct {
 
 // UpdatePlatformProviderPolicyParams defines parameters for UpdatePlatformProviderPolicy.
 type UpdatePlatformProviderPolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25364,43 +25477,43 @@ type ListRelayCertRenewalsParams struct {
 
 // ApproveRelayCertRenewalParams defines parameters for ApproveRelayCertRenewal.
 type ApproveRelayCertRenewalParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RejectRelayCertRenewalParams defines parameters for RejectRelayCertRenewal.
 type RejectRelayCertRenewalParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateRelaySettingsParams defines parameters for UpdateRelaySettings.
 type UpdateRelaySettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateRuntimeRegistrationSettingsParams defines parameters for UpdateRuntimeRegistrationSettings.
 type UpdateRuntimeRegistrationSettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateSandboxDriverSettingsParams defines parameters for UpdateSandboxDriverSettings.
 type UpdateSandboxDriverSettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateSandboxInstanceSettingsParams defines parameters for UpdateSandboxInstanceSettings.
 type UpdateSandboxInstanceSettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateSecretEnvSettingsParams defines parameters for UpdateSecretEnvSettings.
 type UpdateSecretEnvSettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25422,13 +25535,13 @@ type ListPoolGrantsParams struct {
 
 // CreatePoolGrantParams defines parameters for CreatePoolGrant.
 type CreatePoolGrantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // DeletePoolGrantParams defines parameters for DeletePoolGrant.
 type DeletePoolGrantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25439,61 +25552,61 @@ type ListProjectsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateProjectParams defines parameters for CreateProject.
 type CreateProjectParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteProjectParams defines parameters for DeleteProject.
 type DeleteProjectParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetProjectParams defines parameters for GetProject.
 type GetProjectParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateProjectParams defines parameters for UpdateProject.
 type UpdateProjectParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListProjectImagesParams defines parameters for ListProjectImages.
 type ListProjectImagesParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetProjectLlmBudgetParams defines parameters for GetProjectLlmBudget.
 type GetProjectLlmBudgetParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateProjectLlmBudgetParams defines parameters for UpdateProjectLlmBudget.
 type UpdateProjectLlmBudgetParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25509,67 +25622,67 @@ type ListProjectMembersParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // AddProjectMemberParams defines parameters for AddProjectMember.
 type AddProjectMemberParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RemoveProjectMemberParams defines parameters for RemoveProjectMember.
 type RemoveProjectMemberParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateProjectMemberParams defines parameters for UpdateProjectMember.
 type UpdateProjectMemberParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetProjectQuotaParams defines parameters for GetProjectQuota.
 type GetProjectQuotaParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetProjectQuotaParams defines parameters for SetProjectQuota.
 type SetProjectQuotaParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ArchiveProjectParams defines parameters for ArchiveProject.
 type ArchiveProjectParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UnarchiveProjectParams defines parameters for UnarchiveProject.
 type UnarchiveProjectParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25585,49 +25698,49 @@ type ListProviderRequestsParams struct {
 	// IncludeTotal 为真时在响应中返回 `total`
 	IncludeTotal *bool `form:"include_total,omitempty" json:"include_total,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateProviderRequestParams defines parameters for CreateProviderRequest.
 type CreateProviderRequestParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ApproveProviderRequestParams defines parameters for ApproveProviderRequest.
 type ApproveProviderRequestParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RejectProviderRequestParams defines parameters for RejectProviderRequest.
 type RejectProviderRequestParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetTenantQuotaParams defines parameters for GetTenantQuota.
 type GetTenantQuotaParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetMemberQuotaDefaultsParams defines parameters for SetMemberQuotaDefaults.
 type SetMemberQuotaDefaultsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25659,37 +25772,37 @@ type ListRuntimeRolloutsParams struct {
 
 // CreateRuntimeRolloutParams defines parameters for CreateRuntimeRollout.
 type CreateRuntimeRolloutParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // CancelRuntimeRolloutParams defines parameters for CancelRuntimeRollout.
 type CancelRuntimeRolloutParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // PauseRuntimeRolloutParams defines parameters for PauseRuntimeRollout.
 type PauseRuntimeRolloutParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // PromoteRuntimeRolloutParams defines parameters for PromoteRuntimeRollout.
 type PromoteRuntimeRolloutParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // ResumeRuntimeRolloutParams defines parameters for ResumeRuntimeRollout.
 type ResumeRuntimeRolloutParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // CreateRuntimeParams defines parameters for CreateRuntime.
 type CreateRuntimeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25703,52 +25816,52 @@ type ListRuntimeVerificationsParams struct {
 
 // BlockRuntimeParams defines parameters for BlockRuntime.
 type BlockRuntimeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // DeprecateRuntimeParams defines parameters for DeprecateRuntime.
 type DeprecateRuntimeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // PublishRuntimeParams defines parameters for PublishRuntime.
 type PublishRuntimeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // SetDefaultRuntimeParams defines parameters for SetDefaultRuntime.
 type SetDefaultRuntimeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // VerifyRuntimeParams defines parameters for VerifyRuntime.
 type VerifyRuntimeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RegisterRuntimeFromImageParams defines parameters for RegisterRuntimeFromImage.
 type RegisterRuntimeFromImageParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // ListSandboxDriversParams defines parameters for ListSandboxDrivers.
 type ListSandboxDriversParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CheckSandboxDriverParams defines parameters for CheckSandboxDriver.
 type CheckSandboxDriverParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25757,7 +25870,7 @@ type ListSecretsParams struct {
 	Scope     *ListSecretsParamsScope `form:"scope,omitempty" json:"scope,omitempty"`
 	ProjectId *string                 `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25766,91 +25879,91 @@ type ListSecretsParamsScope string
 
 // CreateSecretParams defines parameters for CreateSecret.
 type CreateSecretParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteSecretParams defines parameters for DeleteSecret.
 type DeleteSecretParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetSecretParams defines parameters for GetSecret.
 type GetSecretParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateSecretParams defines parameters for UpdateSecret.
 type UpdateSecretParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListServiceAccountsParams defines parameters for ListServiceAccounts.
 type ListServiceAccountsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateServiceAccountParams defines parameters for CreateServiceAccount.
 type CreateServiceAccountParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetServiceAccountParams defines parameters for GetServiceAccount.
 type GetServiceAccountParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateServiceAccountParams defines parameters for UpdateServiceAccount.
 type UpdateServiceAccountParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListServiceAccountKeysParams defines parameters for ListServiceAccountKeys.
 type ListServiceAccountKeysParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateServiceAccountKeyParams defines parameters for CreateServiceAccountKey.
 type CreateServiceAccountKeyParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // RevokeServiceAccountKeyParams defines parameters for RevokeServiceAccountKey.
 type RevokeServiceAccountKeyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateSystemSettingsParams defines parameters for UpdateSystemSettings.
 type UpdateSystemSettingsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25868,7 +25981,7 @@ type ListSignupRequestsParamsStatus string
 
 // ApproveSignupRequestParams defines parameters for ApproveSignupRequest.
 type ApproveSignupRequestParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25879,7 +25992,7 @@ type RejectSignupRequestJSONBody struct {
 
 // RejectSignupRequestParams defines parameters for RejectSignupRequest.
 type RejectSignupRequestParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -25887,55 +26000,55 @@ type RejectSignupRequestParams struct {
 type ListSkillsParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateSkillParams defines parameters for CreateSkill.
 type CreateSkillParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteSkillParams defines parameters for DeleteSkill.
 type DeleteSkillParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetSkillParams defines parameters for GetSkill.
 type GetSkillParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateSkillParams defines parameters for UpdateSkill.
 type UpdateSkillParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListSkillVersionsParams defines parameters for ListSkillVersions.
 type ListSkillVersionsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateSkillVersionParams defines parameters for CreateSkillVersion.
 type CreateSkillVersionParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25950,10 +26063,10 @@ type BatchImportSkillsMultipartBody struct {
 
 // BatchImportSkillsParams defines parameters for BatchImportSkills.
 type BatchImportSkillsParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25965,10 +26078,10 @@ type ProbeSkillSourceParams struct {
 	// ProjectId 仅在以 `application/zip` 且 `scope=project` 上传时使用，指定目标项目 ID。
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -25979,46 +26092,46 @@ type ProbeSkillSourceParamsScope string
 type ListSubagentsParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateSubagentParams defines parameters for CreateSubagent.
 type CreateSubagentParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteSubagentParams defines parameters for DeleteSubagent.
 type DeleteSubagentParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetSubagentParams defines parameters for GetSubagent.
 type GetSubagentParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateSubagentParams defines parameters for UpdateSubagent.
 type UpdateSubagentParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetSystemStatusParams defines parameters for GetSystemStatus.
 type GetSystemStatusParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26026,40 +26139,40 @@ type GetSystemStatusParams struct {
 type ListTargetsParams struct {
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateTargetParams defines parameters for CreateTarget.
 type CreateTargetParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteTargetParams defines parameters for DeleteTarget.
 type DeleteTargetParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetTargetParams defines parameters for GetTarget.
 type GetTargetParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateTargetParams defines parameters for UpdateTarget.
 type UpdateTargetParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26068,205 +26181,205 @@ type GetTargetEgressTranslationParams struct {
 	// ProjectId 同时翻译该项目的项目级规则
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetTargetK8sCredentialParams defines parameters for GetTargetK8sCredential.
 type GetTargetK8sCredentialParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetTargetK8sCredentialParams defines parameters for SetTargetK8sCredential.
 type SetTargetK8sCredentialParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // VerifyTargetK8sCredentialParams defines parameters for VerifyTargetK8sCredential.
 type VerifyTargetK8sCredentialParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetTargetK8sRbacParams defines parameters for GetTargetK8sRbac.
 type GetTargetK8sRbacParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListTargetNodesParams defines parameters for ListTargetNodes.
 type ListTargetNodesParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteTargetNodeParams defines parameters for DeleteTargetNode.
 type DeleteTargetNodeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CordonNodeParams defines parameters for CordonNode.
 type CordonNodeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DrainNodeParams defines parameters for DrainNode.
 type DrainNodeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UncordonNodeParams defines parameters for UncordonNode.
 type UncordonNodeParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateRegistrationTokenParams defines parameters for CreateRegistrationToken.
 type CreateRegistrationTokenParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetTargetSandboxCredentialParams defines parameters for GetTargetSandboxCredential.
 type GetTargetSandboxCredentialParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetTargetSandboxCredentialParams defines parameters for SetTargetSandboxCredential.
 type SetTargetSandboxCredentialParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // VerifyTargetSandboxCredentialParams defines parameters for VerifyTargetSandboxCredential.
 type VerifyTargetSandboxCredentialParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateSSHInstallParams defines parameters for CreateSSHInstall.
 type CreateSSHInstallParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // GetSSHInstallParams defines parameters for GetSSHInstall.
 type GetSSHInstallParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // SetTargetVisibilityParams defines parameters for SetTargetVisibility.
 type SetTargetVisibilityParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ReapplyTargetSandboxEgressParams defines parameters for ReapplyTargetSandboxEgress.
 type ReapplyTargetSandboxEgressParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListTenantOtlpExportersParams defines parameters for ListTenantOtlpExporters.
 type ListTenantOtlpExportersParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // CreateTenantOtlpExporterParams defines parameters for CreateTenantOtlpExporter.
 type CreateTenantOtlpExporterParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteTenantOtlpExporterParams defines parameters for DeleteTenantOtlpExporter.
 type DeleteTenantOtlpExporterParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetTenantOtlpExporterParams defines parameters for GetTenantOtlpExporter.
 type GetTenantOtlpExporterParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateTenantOtlpExporterParams defines parameters for UpdateTenantOtlpExporter.
 type UpdateTenantOtlpExporterParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // TestTenantOtlpExporterParams defines parameters for TestTenantOtlpExporter.
 type TestTenantOtlpExporterParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListTenantAgentsParams defines parameters for ListTenantAgents.
 type ListTenantAgentsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateTenantAgentParams defines parameters for UpdateTenantAgent.
 type UpdateTenantAgentParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26277,7 +26390,7 @@ type ListTenantDomainsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26288,19 +26401,19 @@ type CreateTenantDomainJSONBody struct {
 
 // CreateTenantDomainParams defines parameters for CreateTenantDomain.
 type CreateTenantDomainParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // DeleteTenantDomainParams defines parameters for DeleteTenantDomain.
 type DeleteTenantDomainParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26312,34 +26425,34 @@ type UpdateTenantDomainJSONBody struct {
 
 // UpdateTenantDomainParams defines parameters for UpdateTenantDomain.
 type UpdateTenantDomainParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // VerifyTenantDomainParams defines parameters for VerifyTenantDomain.
 type VerifyTenantDomainParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // ListTenantProvidersParams defines parameters for ListTenantProviders.
 type ListTenantProvidersParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // UpdateTenantProviderParams defines parameters for UpdateTenantProvider.
 type UpdateTenantProviderParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26365,19 +26478,19 @@ type ListTenantsParamsStatus string
 
 // UpdateTenantParams defines parameters for UpdateTenant.
 type UpdateTenantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // CreateTenantBrandAssetParams defines parameters for CreateTenantBrandAsset.
 type CreateTenantBrandAssetParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // SetTenantBrandingParams defines parameters for SetTenantBranding.
 type SetTenantBrandingParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -26389,13 +26502,13 @@ type ExportTenantDataParams struct {
 
 // SetTenantImagePolicyParams defines parameters for SetTenantImagePolicy.
 type SetTenantImagePolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RevokeInvitationParams defines parameters for RevokeInvitation.
 type RevokeInvitationParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -26414,49 +26527,49 @@ type ListTenantMembersParams struct {
 
 // InviteTenantMemberParams defines parameters for InviteTenantMember.
 type InviteTenantMemberParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // DisableTenantMemberParams defines parameters for DisableTenantMember.
 type DisableTenantMemberParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // UpdateTenantMemberParams defines parameters for UpdateTenantMember.
 type UpdateTenantMemberParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // SetMemberQuotaParams defines parameters for SetMemberQuota.
 type SetMemberQuotaParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // SetTenantPlanParams defines parameters for SetTenantPlan.
 type SetTenantPlanParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // SetTenantSecurityPolicyParams defines parameters for SetTenantSecurityPolicy.
 type SetTenantSecurityPolicyParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // PutTenantSSOParams defines parameters for PutTenantSSO.
 type PutTenantSSOParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // TestTenantSSOParams defines parameters for TestTenantSSO.
 type TestTenantSSOParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -26467,37 +26580,37 @@ type ChangeTenantPlanJSONBody struct {
 
 // ChangeTenantPlanParams defines parameters for ChangeTenantPlan.
 type ChangeTenantPlanParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // DeleteTenantParams defines parameters for DeleteTenant.
 type DeleteTenantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // EnterTenantViewParams defines parameters for EnterTenantView.
 type EnterTenantViewParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RestoreTenantParams defines parameters for RestoreTenant.
 type RestoreTenantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // ResumeTenantParams defines parameters for ResumeTenant.
 type ResumeTenantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // SuspendTenantParams defines parameters for SuspendTenant.
 type SuspendTenantParams struct {
-	// IdempotencyKey 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
@@ -26509,7 +26622,7 @@ type GetDailyUsageParams struct {
 	Tz        *string `form:"tz,omitempty" json:"tz,omitempty"`
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26528,7 +26641,7 @@ type GetLlmUsageOverviewParams struct {
 	// Granularity 趋势分桶粒度：`day`（默认，只返回 `daily`）或 `hour`（额外返回 `hourly` 按小时分桶，仅当时间范围不超过 14 天时生效）
 	Granularity *GetLlmUsageOverviewParamsGranularity `form:"granularity,omitempty" json:"granularity,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26550,7 +26663,7 @@ type ListLlmUsageBackendCostsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26572,7 +26685,7 @@ type GetLlmUsageReportParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26593,7 +26706,7 @@ type ExportLlmUsageReportParams struct {
 	Tz        *LlmUsageTz      `form:"tz,omitempty" json:"tz,omitempty"`
 	ProjectId *LlmUsageProject `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26641,7 +26754,7 @@ type ListLlmUsageRequestsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26653,13 +26766,13 @@ type ListLlmUsageRequestsParamsErrorClass string
 
 // ListLlmUsageRequestAttemptsParams defines parameters for ListLlmUsageRequestAttempts.
 type ListLlmUsageRequestAttemptsParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // GetLlmUsageRequestPayloadParams defines parameters for GetLlmUsageRequestPayload.
 type GetLlmUsageRequestPayloadParams struct {
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26681,7 +26794,7 @@ type GetUsageReportParams struct {
 	Tz        *string `form:"tz,omitempty" json:"tz,omitempty"`
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26702,7 +26815,7 @@ type ExportUsageReportParams struct {
 	Tz        *string `form:"tz,omitempty" json:"tz,omitempty"`
 	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
 
-	// XOpenGentTenant 当前租户的 ID 或 slug（AGENTS.md §3.3）
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
@@ -26882,6 +26995,9 @@ type TransferInstanceJSONRequestBody = TransferInstanceRequest
 
 // UpgradeInstanceJSONRequestBody defines body for UpgradeInstance for application/json ContentType.
 type UpgradeInstanceJSONRequestBody = UpgradeInstanceRequest
+
+// PreviewDeleteInstancesJSONRequestBody defines body for PreviewDeleteInstances for application/json ContentType.
+type PreviewDeleteInstancesJSONRequestBody = PreviewDeleteInstancesRequest
 
 // CreateInstructionJSONRequestBody defines body for CreateInstruction for application/json ContentType.
 type CreateInstructionJSONRequestBody = CreateInstructionRequest
@@ -27327,7 +27443,7 @@ type ClientInterface interface {
 
 	// GetTenantAgentPackagePolicy 租户的 Agent 制品策略
 	//
-	// 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+	// 租户管理员（需求文档 §9.5、§9.7，docs/runtime/arch-platform.md）。`cli_source`：`inherit`（默认）
 	// 跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
 	// `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
 	// 解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
@@ -27631,7 +27747,7 @@ type ClientInterface interface {
 
 	// FetchAgentArtifactsWithBody 拉取制品
 	//
-	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
 	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -27647,7 +27763,7 @@ type ClientInterface interface {
 
 	// FetchAgentArtifacts 拉取制品
 	//
-	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
 	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -29829,7 +29945,7 @@ type ClientInterface interface {
 	// ListModelGatewayPresets 内置模型供应商与中转站预设模板列表
 	//
 	// 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
-	// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+	// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125a）。新建自有供应商时可一键带入，
 	// 管理员仍可自由修改任意端点或手动添加模型。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 	//
@@ -30535,7 +30651,7 @@ type ClientInterface interface {
 	// GetModelRouteGroupHealth 路由组成员与账户实时健康状态
 	//
 	// 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
-	// Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+	// Gateway 实例的租户隔离内存状态，D-125a）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
 	// 近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
 	// 会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
@@ -30584,7 +30700,7 @@ type ClientInterface interface {
 	// ResetModelRouteGroupCooldownWithBody 重置路由组成员或账户的运行态冷却
 	//
 	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
 	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
 	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
 	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -30599,7 +30715,7 @@ type ClientInterface interface {
 	// ResetModelRouteGroupCooldown 重置路由组成员或账户的运行态冷却
 	//
 	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
 	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
 	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
 	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -30670,7 +30786,7 @@ type ClientInterface interface {
 
 	// GetAgentPackageSettings Agent 制品设置
 	//
-	// 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+	// 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
 	// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
 	// 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
 	// `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
@@ -32167,7 +32283,7 @@ type ClientInterface interface {
 	// UpdateTenantAgentWithBody 启用 / 停用 ACP Agent 或固定版本
 	//
 	// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
 	// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
 	// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
 	// Agent、ACP Agent 选择通道、版本未发布）。
@@ -32180,7 +32296,7 @@ type ClientInterface interface {
 	// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本
 	//
 	// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
 	// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
 	// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
 	// Agent、ACP Agent 选择通道、版本未发布）。
@@ -32778,7 +32894,7 @@ type ClientInterface interface {
 
 // GetTenantAgentPackagePolicy 租户的 Agent 制品策略
 //
-// 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+// 租户管理员（需求文档 §9.5、§9.7，docs/runtime/arch-platform.md）。`cli_source`：`inherit`（默认）
 // 跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
 // `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
 // 解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
@@ -33368,7 +33484,7 @@ func (c *Client) DeprecateAgentVersion(ctx context.Context, agent string, versio
 
 // FetchAgentArtifactsWithBody 拉取制品
 //
-// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 // 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 // 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
 // 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -33393,7 +33509,7 @@ func (c *Client) FetchAgentArtifactsWithBody(ctx context.Context, agent string, 
 
 // FetchAgentArtifacts 拉取制品
 //
-// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 // 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 // 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
 // 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -36823,6 +36939,50 @@ func (c *Client) WakeInstance(ctx context.Context, instance InstancePath, params
 	return c.Client.Do(req)
 }
 
+// PreviewDeleteInstancesWithBody 预览批量删除实例的影响结果
+//
+// 只读预览最多 100 台实例在当前生效生命周期策略与未完成恢复保护下的实际删除行为（不修改任何状态，不写入任务队列）：
+// 按实例逐台判定是立即彻底清除（`immediate_purge`）、进入删除宽限期（`grace_period`）、因未完成恢复保护转为 ≥24h 软删（`recovery_protected`）、因未完成恢复阻止清除（`recovery_blocked`）或当前状态/权限不可删除（`ineligible`）。
+// 调用方无权查看的实例 ID 会被静默跳过，不泄露跨租户或跨项目实例是否存在。
+// 错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`NOT_FOUND`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /instances:delete-preview (the `PreviewDeleteInstances` operationId).
+func (c *Client) PreviewDeleteInstancesWithBody(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewDeleteInstancesRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewDeleteInstances 预览批量删除实例的影响结果
+//
+// 只读预览最多 100 台实例在当前生效生命周期策略与未完成恢复保护下的实际删除行为（不修改任何状态，不写入任务队列）：
+// 按实例逐台判定是立即彻底清除（`immediate_purge`）、进入删除宽限期（`grace_period`）、因未完成恢复保护转为 ≥24h 软删（`recovery_protected`）、因未完成恢复阻止清除（`recovery_blocked`）或当前状态/权限不可删除（`ineligible`）。
+// 调用方无权查看的实例 ID 会被静默跳过，不泄露跨租户或跨项目实例是否存在。
+// 错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`NOT_FOUND`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /instances:delete-preview (the `PreviewDeleteInstances` operationId).
+func (c *Client) PreviewDeleteInstances(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewDeleteInstancesRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListInstructions 列出租户与项目级 Instructions 规则
 //
 // 租户成员可查看；支持按 `project_id` 过滤。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
@@ -38540,7 +38700,7 @@ func (c *Client) EvaluateModelGatewayPolicies(ctx context.Context, params *Evalu
 // ListModelGatewayPresets 内置模型供应商与中转站预设模板列表
 //
 // 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
-// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125a）。新建自有供应商时可一键带入，
 // 管理员仍可自由修改任意端点或手动添加模型。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 //
@@ -39167,6 +39327,24 @@ func (c *Client) UpdateModelGatewayAccount(ctx context.Context, provider ModelGa
 // Corresponds with GET /model-gateway/providers/{provider}/capabilities (the `GetModelGatewayProviderCapabilities` operationId).
 func (c *Client) GetModelGatewayProviderCapabilities(ctx context.Context, provider ModelGatewayProviderPath, params *GetModelGatewayProviderCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetModelGatewayProviderCapabilitiesRequest(c.Server, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewDeleteModelGatewayProvider 预览删除模型网关供应商的级联影响
+//
+// 租户管理员。只读计算删除该模型网关供应商配置或外部连接时的 D-137 级联影响，包括受影响的路由组（解绑后是否因无可用成员或移除手动指定成员而被自动停用、剩余可用成员数、是否清空内容路由决策模型）以及引用该供应商的策略规则（是否因动作清空而被自动停用）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-gateway/providers/{provider}/delete-preview (the `PreviewDeleteModelGatewayProvider` operationId).
+func (c *Client) PreviewDeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewDeleteModelGatewayProviderRequest(c.Server, provider, params)
 	if err != nil {
 		return nil, err
 	}
@@ -40248,10 +40426,28 @@ func (c *Client) UpdateModelRouteGroup(ctx context.Context, routeGroup ModelRout
 	return c.Client.Do(req)
 }
 
+// PreviewDeleteModelRouteGroup 预览删除路由组的级联影响
+//
+// 租户管理员。只读计算删除该路由组时的 D-137 级联影响，包括引用该路由组的策略规则（仅剩该路由组条件时将被自动停用）以及绑定该路由组的活跃模型 API Key（同时绑定其他路由组的 Key 将移除该引用；仅绑定该路由组的 Key 将保持 fail-closed 拒绝状态）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Corresponds with GET /model-route-groups/{route_group}/delete-preview (the `PreviewDeleteModelRouteGroup` operationId).
+func (c *Client) PreviewDeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *PreviewDeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewDeleteModelRouteGroupRequest(c.Server, routeGroup, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetModelRouteGroupHealth 路由组成员与账户实时健康状态
 //
 // 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
-// Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+// Gateway 实例的租户隔离内存状态，D-125a）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
 // 近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
 // 会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
@@ -40350,7 +40546,7 @@ func (c *Client) PublishModelRouteGroup(ctx context.Context, routeGroup ModelRou
 // ResetModelRouteGroupCooldownWithBody 重置路由组成员或账户的运行态冷却
 //
 // 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
 // 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
 // 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
 // 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -40375,7 +40571,7 @@ func (c *Client) ResetModelRouteGroupCooldownWithBody(ctx context.Context, route
 // ResetModelRouteGroupCooldown 重置路由组成员或账户的运行态冷却
 //
 // 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
 // 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
 // 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
 // 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -40555,7 +40751,7 @@ func (c *Client) UpdatePlan(ctx context.Context, plan string, params *UpdatePlan
 
 // GetAgentPackageSettings Agent 制品设置
 //
-// 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+// 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
 // `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
 // 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
 // `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
@@ -44470,7 +44666,7 @@ func (c *Client) ListTenantAgents(ctx context.Context, params *ListTenantAgentsP
 // UpdateTenantAgentWithBody 启用 / 停用 ACP Agent 或固定版本
 //
 // 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
 // ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
 // 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
 // Agent、ACP Agent 选择通道、版本未发布）。
@@ -44493,7 +44689,7 @@ func (c *Client) UpdateTenantAgentWithBody(ctx context.Context, agent string, pa
 // UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本
 //
 // 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
 // ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
 // 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
 // Agent、ACP Agent 选择通道、版本未发布）。
@@ -54673,6 +54869,70 @@ func NewWakeInstanceRequest(server string, instance InstancePath, params *WakeIn
 	return req, nil
 }
 
+// NewPreviewDeleteInstancesRequest calls the generic PreviewDeleteInstances builder with application/json body
+func NewPreviewDeleteInstancesRequest(server string, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPreviewDeleteInstancesRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPreviewDeleteInstancesRequestWithBody constructs an http.Request for the PreviewDeleteInstances method, with any body, and a specified content type
+func NewPreviewDeleteInstancesRequestWithBody(server string, params *PreviewDeleteInstancesParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances:delete-preview")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+		if params.IdempotencyKey != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListInstructionsRequest constructs an http.Request for the ListInstructions method
 func NewListInstructionsRequest(server string, params *ListInstructionsParams) (*http.Request, error) {
 	var err error
@@ -60200,6 +60460,53 @@ func NewGetModelGatewayProviderCapabilitiesRequest(server string, provider Model
 	return req, nil
 }
 
+// NewPreviewDeleteModelGatewayProviderRequest constructs an http.Request for the PreviewDeleteModelGatewayProvider method
+func NewPreviewDeleteModelGatewayProviderRequest(server string, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/providers/%s/delete-preview", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewGetModelGatewayProviderExternalAccountsRequest constructs an http.Request for the GetModelGatewayProviderExternalAccounts method
 func NewGetModelGatewayProviderExternalAccountsRequest(server string, provider ModelGatewayProviderPath, params *GetModelGatewayProviderExternalAccountsParams) (*http.Request, error) {
 	var err error
@@ -62578,6 +62885,53 @@ func NewUpdateModelRouteGroupRequestWithBody(server string, routeGroup ModelRout
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewPreviewDeleteModelRouteGroupRequest constructs an http.Request for the PreviewDeleteModelRouteGroup method
+func NewPreviewDeleteModelRouteGroupRequest(server string, routeGroup ModelRouteGroupPath, params *PreviewDeleteModelRouteGroupParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "route_group", routeGroup, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-route-groups/%s/delete-preview", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -75075,7 +75429,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetTenantAgentPackagePolicyWithResponse 租户的 Agent 制品策略
 	//
-	// 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+	// 租户管理员（需求文档 §9.5、§9.7，docs/runtime/arch-platform.md）。`cli_source`：`inherit`（默认）
 	// 跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
 	// `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
 	// 解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
@@ -75399,7 +75753,7 @@ type ClientWithResponsesInterface interface {
 
 	// FetchAgentArtifactsWithBodyWithResponse 拉取制品
 	//
-	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
 	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -75415,7 +75769,7 @@ type ClientWithResponsesInterface interface {
 
 	// FetchAgentArtifactsWithResponse 拉取制品
 	//
-	// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+	// 超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 	// 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 	// 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
 	// 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -77779,7 +78133,7 @@ type ClientWithResponsesInterface interface {
 	// ListModelGatewayPresetsWithResponse 内置模型供应商与中转站预设模板列表
 	//
 	// 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
-	// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+	// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125a）。新建自有供应商时可一键带入，
 	// 管理员仍可自由修改任意端点或手动添加模型。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 	//
@@ -78553,7 +78907,7 @@ type ClientWithResponsesInterface interface {
 	// GetModelRouteGroupHealthWithResponse 路由组成员与账户实时健康状态
 	//
 	// 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
-	// Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+	// Gateway 实例的租户隔离内存状态，D-125a）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
 	// 近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
 	// 会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
@@ -78608,7 +78962,7 @@ type ClientWithResponsesInterface interface {
 	// ResetModelRouteGroupCooldownWithBodyWithResponse 重置路由组成员或账户的运行态冷却
 	//
 	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
 	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
 	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
 	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -78623,7 +78977,7 @@ type ClientWithResponsesInterface interface {
 	// ResetModelRouteGroupCooldownWithResponse 重置路由组成员或账户的运行态冷却
 	//
 	// 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-	// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+	// 可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
 	// 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
 	// 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
 	// 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -78702,7 +79056,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetAgentPackageSettingsWithResponse Agent 制品设置
 	//
-	// 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+	// 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
 	// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
 	// 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
 	// `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
@@ -80351,7 +80705,7 @@ type ClientWithResponsesInterface interface {
 	// UpdateTenantAgentWithBodyWithResponse 启用 / 停用 ACP Agent 或固定版本
 	//
 	// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
 	// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
 	// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
 	// Agent、ACP Agent 选择通道、版本未发布）。
@@ -80364,7 +80718,7 @@ type ClientWithResponsesInterface interface {
 	// UpdateTenantAgentWithResponse 启用 / 停用 ACP Agent 或固定版本
 	//
 	// 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+	// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
 	// ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
 	// 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
 	// Agent、ACP Agent 选择通道、版本未发布）。
@@ -90572,6 +90926,75 @@ func (r WakeInstanceResp) ContentType() string {
 	return ""
 }
 
+type PreviewDeleteInstancesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceDeletePreviewResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PreviewDeleteInstancesResp) GetJSON200() *InstanceDeletePreviewResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PreviewDeleteInstancesResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PreviewDeleteInstancesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PreviewDeleteInstancesResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PreviewDeleteInstancesResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r PreviewDeleteInstancesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PreviewDeleteInstancesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PreviewDeleteInstancesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PreviewDeleteInstancesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListInstructionsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -96301,6 +96724,75 @@ func (r GetModelGatewayProviderCapabilitiesResp) ContentType() string {
 	return ""
 }
 
+type PreviewDeleteModelGatewayProviderResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelGatewayProviderDeletePreview
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PreviewDeleteModelGatewayProviderResp) GetJSON200() *ModelGatewayProviderDeletePreview {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PreviewDeleteModelGatewayProviderResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PreviewDeleteModelGatewayProviderResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PreviewDeleteModelGatewayProviderResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PreviewDeleteModelGatewayProviderResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PreviewDeleteModelGatewayProviderResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PreviewDeleteModelGatewayProviderResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PreviewDeleteModelGatewayProviderResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PreviewDeleteModelGatewayProviderResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetModelGatewayProviderExternalAccountsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -98987,6 +99479,75 @@ func (r UpdateModelRouteGroupResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateModelRouteGroupResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PreviewDeleteModelRouteGroupResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelRouteGroupDeletePreview
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PreviewDeleteModelRouteGroupResp) GetJSON200() *ModelRouteGroupDeletePreview {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PreviewDeleteModelRouteGroupResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PreviewDeleteModelRouteGroupResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PreviewDeleteModelRouteGroupResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PreviewDeleteModelRouteGroupResp) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r PreviewDeleteModelRouteGroupResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PreviewDeleteModelRouteGroupResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PreviewDeleteModelRouteGroupResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PreviewDeleteModelRouteGroupResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -112925,7 +113486,7 @@ func (r ExportUsageReportResp) ContentType() string {
 
 // GetTenantAgentPackagePolicyWithResponse 租户的 Agent 制品策略
 //
-// 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+// 租户管理员（需求文档 §9.5、§9.7，docs/runtime/arch-platform.md）。`cli_source`：`inherit`（默认）
 // 跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
 // `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
 // 解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
@@ -113422,7 +113983,7 @@ func (c *ClientWithResponses) DeprecateAgentVersionWithResponse(ctx context.Cont
 
 // FetchAgentArtifactsWithBodyWithResponse 拉取制品
 //
-// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 // 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 // 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
 // 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -113444,7 +114005,7 @@ func (c *ClientWithResponses) FetchAgentArtifactsWithBodyWithResponse(ctx contex
 
 // FetchAgentArtifactsWithResponse 拉取制品
 //
-// 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+// 超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
 // 平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
 // 不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
 // 其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -116360,6 +116921,42 @@ func (c *ClientWithResponses) WakeInstanceWithResponse(ctx context.Context, inst
 	return ParseWakeInstanceResp(rsp)
 }
 
+// PreviewDeleteInstancesWithBodyWithResponse 预览批量删除实例的影响结果
+//
+// 只读预览最多 100 台实例在当前生效生命周期策略与未完成恢复保护下的实际删除行为（不修改任何状态，不写入任务队列）：
+// 按实例逐台判定是立即彻底清除（`immediate_purge`）、进入删除宽限期（`grace_period`）、因未完成恢复保护转为 ≥24h 软删（`recovery_protected`）、因未完成恢复阻止清除（`recovery_blocked`）或当前状态/权限不可删除（`ineligible`）。
+// 调用方无权查看的实例 ID 会被静默跳过，不泄露跨租户或跨项目实例是否存在。
+// 错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`NOT_FOUND`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances:delete-preview (the `PreviewDeleteInstances` operationId).
+func (c *ClientWithResponses) PreviewDeleteInstancesWithBodyWithResponse(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewDeleteInstancesResp, error) {
+	rsp, err := c.PreviewDeleteInstancesWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewDeleteInstancesResp(rsp)
+}
+
+// PreviewDeleteInstancesWithResponse 预览批量删除实例的影响结果
+//
+// 只读预览最多 100 台实例在当前生效生命周期策略与未完成恢复保护下的实际删除行为（不修改任何状态，不写入任务队列）：
+// 按实例逐台判定是立即彻底清除（`immediate_purge`）、进入删除宽限期（`grace_period`）、因未完成恢复保护转为 ≥24h 软删（`recovery_protected`）、因未完成恢复阻止清除（`recovery_blocked`）或当前状态/权限不可删除（`ineligible`）。
+// 调用方无权查看的实例 ID 会被静默跳过，不泄露跨租户或跨项目实例是否存在。
+// 错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`NOT_FOUND`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances:delete-preview (the `PreviewDeleteInstances` operationId).
+func (c *ClientWithResponses) PreviewDeleteInstancesWithResponse(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewDeleteInstancesResp, error) {
+	rsp, err := c.PreviewDeleteInstances(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewDeleteInstancesResp(rsp)
+}
+
 // ListInstructionsWithResponse 列出租户与项目级 Instructions 规则
 //
 // 租户成员可查看；支持按 `project_id` 过滤。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。.
@@ -117817,7 +118414,7 @@ func (c *ClientWithResponses) EvaluateModelGatewayPoliciesWithResponse(ctx conte
 // ListModelGatewayPresetsWithResponse 内置模型供应商与中转站预设模板列表
 //
 // 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
-// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+// HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125a）。新建自有供应商时可一键带入，
 // 管理员仍可自由修改任意端点或手动添加模型。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
 //
@@ -118346,6 +118943,22 @@ func (c *ClientWithResponses) GetModelGatewayProviderCapabilitiesWithResponse(ct
 		return nil, err
 	}
 	return ParseGetModelGatewayProviderCapabilitiesResp(rsp)
+}
+
+// PreviewDeleteModelGatewayProviderWithResponse 预览删除模型网关供应商的级联影响
+//
+// 租户管理员。只读计算删除该模型网关供应商配置或外部连接时的 D-137 级联影响，包括受影响的路由组（解绑后是否因无可用成员或移除手动指定成员而被自动停用、剩余可用成员数、是否清空内容路由决策模型）以及引用该供应商的策略规则（是否因动作清空而被自动停用）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-gateway/providers/{provider}/delete-preview (the `PreviewDeleteModelGatewayProvider` operationId).
+func (c *ClientWithResponses) PreviewDeleteModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*PreviewDeleteModelGatewayProviderResp, error) {
+	rsp, err := c.PreviewDeleteModelGatewayProvider(ctx, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewDeleteModelGatewayProviderResp(rsp)
 }
 
 // GetModelGatewayProviderExternalAccountsWithResponse 读取后端的上游账户
@@ -119271,10 +119884,26 @@ func (c *ClientWithResponses) UpdateModelRouteGroupWithResponse(ctx context.Cont
 	return ParseUpdateModelRouteGroupResp(rsp)
 }
 
+// PreviewDeleteModelRouteGroupWithResponse 预览删除路由组的级联影响
+//
+// 租户管理员。只读计算删除该路由组时的 D-137 级联影响，包括引用该路由组的策略规则（仅剩该路由组条件时将被自动停用）以及绑定该路由组的活跃模型 API Key（同时绑定其他路由组的 Key 将移除该引用；仅绑定该路由组的 Key 将保持 fail-closed 拒绝状态）。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /model-route-groups/{route_group}/delete-preview (the `PreviewDeleteModelRouteGroup` operationId).
+func (c *ClientWithResponses) PreviewDeleteModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *PreviewDeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*PreviewDeleteModelRouteGroupResp, error) {
+	rsp, err := c.PreviewDeleteModelRouteGroup(ctx, routeGroup, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewDeleteModelRouteGroupResp(rsp)
+}
+
 // GetModelRouteGroupHealthWithResponse 路由组成员与账户实时健康状态
 //
 // 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
-// Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+// Gateway 实例的租户隔离内存状态，D-125a）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
 // 近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
 // 会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
@@ -119359,7 +119988,7 @@ func (c *ClientWithResponses) PublishModelRouteGroupWithResponse(ctx context.Con
 // ResetModelRouteGroupCooldownWithBodyWithResponse 重置路由组成员或账户的运行态冷却
 //
 // 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
 // 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
 // 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
 // 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -119380,7 +120009,7 @@ func (c *ClientWithResponses) ResetModelRouteGroupCooldownWithBodyWithResponse(c
 // ResetModelRouteGroupCooldownWithResponse 重置路由组成员或账户的运行态冷却
 //
 // 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-// 可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+// 可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
 // 筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
 // 可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
 // 写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -119536,7 +120165,7 @@ func (c *ClientWithResponses) UpdatePlanWithResponse(ctx context.Context, plan s
 
 // GetAgentPackageSettingsWithResponse Agent 制品设置
 //
-// 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+// 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
 // `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
 // 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
 // `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
@@ -122833,7 +123462,7 @@ func (c *ClientWithResponses) ListTenantAgentsWithResponse(ctx context.Context, 
 // UpdateTenantAgentWithBodyWithResponse 启用 / 停用 ACP Agent 或固定版本
 //
 // 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
 // ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
 // 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
 // Agent、ACP Agent 选择通道、版本未发布）。
@@ -122852,7 +123481,7 @@ func (c *ClientWithResponses) UpdateTenantAgentWithBodyWithResponse(ctx context.
 // UpdateTenantAgentWithResponse 启用 / 停用 ACP Agent 或固定版本
 //
 // 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+// 平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
 // ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
 // 变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
 // Agent、ACP Agent 选择通道、版本未发布）。
@@ -131522,6 +132151,60 @@ func ParseWakeInstanceResp(rsp *http.Response) (*WakeInstanceResp, error) {
 	return response, nil
 }
 
+// ParsePreviewDeleteInstancesResp parses an HTTP response from a PreviewDeleteInstancesWithResponse call
+func ParsePreviewDeleteInstancesResp(rsp *http.Response) (*PreviewDeleteInstancesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreviewDeleteInstancesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceDeletePreviewResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListInstructionsResp parses an HTTP response from a ListInstructionsWithResponse call
 func ParseListInstructionsResp(rsp *http.Response) (*ListInstructionsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -135994,6 +136677,60 @@ func ParseGetModelGatewayProviderCapabilitiesResp(rsp *http.Response) (*GetModel
 	return response, nil
 }
 
+// ParsePreviewDeleteModelGatewayProviderResp parses an HTTP response from a PreviewDeleteModelGatewayProviderWithResponse call
+func ParsePreviewDeleteModelGatewayProviderResp(rsp *http.Response) (*PreviewDeleteModelGatewayProviderResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreviewDeleteModelGatewayProviderResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelGatewayProviderDeletePreview
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetModelGatewayProviderExternalAccountsResp parses an HTTP response from a GetModelGatewayProviderExternalAccountsWithResponse call
 func ParseGetModelGatewayProviderExternalAccountsResp(rsp *http.Response) (*GetModelGatewayProviderExternalAccountsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -138112,6 +138849,60 @@ func ParseUpdateModelRouteGroupResp(rsp *http.Response) (*UpdateModelRouteGroupR
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePreviewDeleteModelRouteGroupResp parses an HTTP response from a PreviewDeleteModelRouteGroupWithResponse call
+func ParsePreviewDeleteModelRouteGroupResp(rsp *http.Response) (*PreviewDeleteModelRouteGroupResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreviewDeleteModelRouteGroupResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelRouteGroupDeletePreview
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

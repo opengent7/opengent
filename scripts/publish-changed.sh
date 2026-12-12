@@ -110,6 +110,20 @@ if [ -z "$VERSION_ARG" ]; then
 fi
 COMMIT_SHA=$(git rev-parse "$HEAD_REF^{commit}")
 
+if [ -n "$BASE_REF" ] && [ "$TARGETS" = "auto" ]; then
+  if base_sha=$(git rev-parse --verify --quiet "$BASE_REF^{commit}" 2>/dev/null) && [ "$base_sha" = "$COMMIT_SHA" ]; then
+    echo "publish-changed: WARNING: --base '$BASE_REF' resolves to the same commit as --head '$HEAD_REF' (${COMMIT_SHA:0:10}); diff will be empty (0 changed files). If you already merged/synced main, pass the last published commit SHA or previous v* tag as --base." >&2
+  fi
+fi
+
+if [ -n "$ALIAS_FROM" ]; then
+  case "$VERSION_ARG" in
+    v[0-9]*)
+      echo "publish-changed: WARNING: --alias-from '$ALIAS_FROM' on formal release tag '$VERSION_ARG' reuses prior component binaries whose embedded --version still reports '$ALIAS_FROM'. Omit --alias-from and pass --targets all for strict binary version parity." >&2
+      ;;
+  esac
+fi
+
 detect_args=(--head "$HEAD_REF")
 [ -z "$BASE_REF" ] || detect_args+=(--base "$BASE_REF")
 [ "$USE_MERGE_BASE" -eq 1 ] && detect_args+=(--merge-base)

@@ -33,6 +33,27 @@ var (
 
 const MaxProviderPluginAllowedSpecs = 128
 
+// unapprovedSubscriptionPluginBases 列出尚未完成逐供应商产品/条款授权的社区订阅认证插件（D-095 / D-099 / D-142）。
+// 这些包不会被通配符（* / @scope/*）意外放行，也不在默认离线目录推荐；仅当平台管理员在白名单中显式逐项列出具体包名时才允许。
+var unapprovedSubscriptionPluginBases = map[string]struct{}{
+	"@magpie-community/opencode-copilot-auth": {},
+	"@magpie-community/opencode-cursor-auth":  {},
+	"@magpie-community/opencode-kiro-auth":    {},
+	"@magpie-community/opencode-qoder-auth":   {},
+	"@magpie-community/opencode-trae-auth":    {},
+	"@magpie-community/opencode-factory-auth": {},
+}
+
+// IsUnapprovedSubscriptionPluginSpec 判断插件 spec 是否属于未经官方逐供应商授权的社区订阅认证插件。
+func IsUnapprovedSubscriptionPluginSpec(spec string) bool {
+	s, err := ValidateMagpiePluginSpec(spec)
+	if err != nil {
+		return false
+	}
+	_, ok := unapprovedSubscriptionPluginBases[strings.ToLower(MagpiePluginSpecBase(s))]
+	return ok
+}
+
 // MagpiePluginSpecBase 去除版本号或 git ref 后缀，返回用于白名单匹配的规范基础包名（如 @scope/pkg、pkg 或 github:owner/repo）。
 func MagpiePluginSpecBase(spec string) string {
 	s := strings.TrimSpace(spec)
@@ -108,12 +129,14 @@ func NormalizeProviderPluginAllowedSpecs(in []string) ([]string, error) {
 }
 
 // MagpiePluginSpecAllowed 判断指定插件 spec 是否命中平台白名单；白名单为空时严格默认拒绝（fail-closed）。
+// 未经逐供应商授权的社区订阅认证插件不受通配符（* / @scope/* / github:owner/*）放行，必须由管理员在白名单中显式逐项指定。
 func MagpiePluginSpecAllowed(spec string, allowlist []string) bool {
 	s, err := ValidateMagpiePluginSpec(spec)
 	if err != nil || len(allowlist) == 0 {
 		return false
 	}
 	base := MagpiePluginSpecBase(s)
+	requireExplicit := IsUnapprovedSubscriptionPluginSpec(s)
 	lowerSpec := s
 	if strings.HasPrefix(strings.ToLower(s), "github:") {
 		lowerSpec = strings.ToLower(s)
@@ -124,9 +147,15 @@ func MagpiePluginSpecAllowed(spec string, allowlist []string) bool {
 			continue
 		}
 		if pat == "*" {
+			if requireExplicit {
+				continue
+			}
 			return true
 		}
 		if npmScopeWildRE.MatchString(pat) {
+			if requireExplicit {
+				continue
+			}
 			prefix := strings.TrimSuffix(pat, "*") // "@scope/"
 			if strings.HasPrefix(base, prefix) {
 				return true
@@ -134,6 +163,9 @@ func MagpiePluginSpecAllowed(spec string, allowlist []string) bool {
 			continue
 		}
 		if ghOwnerWildRE.MatchString(pat) {
+			if requireExplicit {
+				continue
+			}
 			// Disallow tenant-supplied #ref (e.g. fork commits) under wildcard github:owner/* entries.
 			if magpiePluginSpecHasPin(s) {
 				continue

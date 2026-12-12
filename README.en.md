@@ -13,9 +13,9 @@ OpenGent is a multi-tenant control platform for remote coding agents. It keeps e
 - **Multi-tenancy and project isolation**: platform → tenant → project → instance. Instances are private to their owner by default.
 - **Persistent instances**: the workspace, configuration and recoverable state live on the instance's persistent volume, so agent processes can be stopped and resumed.
 - **Unified access**: the Gateway serves as the API entry point, proxies instance domains, issues one-time tickets and controls tunnel access.
-- **Execution target abstraction**: Docker, SSH hosts, Kubernetes / K3s (through an Operator or direct API access) and sandbox platforms (OpenSandbox, the E2B protocol, Daytona, Vercel Sandbox) implement one Provider interface and pass the same conformance tests.
-- **Model gateway**: real model-provider keys never leave the platform side. Instances reach models through credential substitution or the model gateway.
-- **Runtime management**: the instance image ships the T3 Runtime, the Runtime Agent, `og-init`, and preinstalled Claude Code / Codex toolchains.
+- **Execution target abstraction**: Docker, SSH hosts, Kubernetes / K3s (through an Operator or direct API access) and sandbox platforms (OpenSandbox, E2B, CubeSandbox, SPACE, Daytona, Vercel Sandbox) implement one Provider interface and pass the same conformance tests.
+- **Model gateway**: real model-provider keys never leave the platform side. Instances reach models through credential substitution (`/p/`) or the model gateway (`/m/`).
+- **Runtime management**: the instance image ships the T3 Runtime, the Runtime Agent, `og-init`, and preinstalled core CLIs (Claude Code, Codex, OpenCode, Pi, Antigravity), backed by declarative `ManagedPolicy` controls and digest-verified `og-init` fallback installs.
 - **Security boundaries**: PostgreSQL RLS tenant isolation, owner-private instances, envelope-encrypted secrets, append-only audit logs, mTLS node tunnels, an instance egress proxy and sandbox constraints.
 - **Clients and SDKs**: Admin Web, plus member web and desktop clients based on T3 Code. Go, Python and TypeScript SDKs are generated from OpenAPI.
 
@@ -111,7 +111,7 @@ For the full first-run setup, runtime images, instance access and end-to-end flo
 | `make runtime-image-multiarch` | Build amd64 + arm64 runtime images; `PUSH=1` pushes the multi-arch index |
 | `make down` | Stop the single-host deployment and keep the data volumes |
 
-For the local toolchain and test boundaries, see [`docs/runtime/ops-local-dev.md`](docs/runtime/ops-local-dev.md).
+For the local toolchain and test boundaries, see [`docs/runtime/dev-local-dev.md`](docs/runtime/dev-local-dev.md). For Go server layering and generated directories, see [`server/README.md`](server/README.md).
 
 ## Documentation
 
@@ -121,6 +121,7 @@ For the local toolchain and test boundaries, see [`docs/runtime/ops-local-dev.md
 - [`server/internal/config/REFERENCE.md`](server/internal/config/REFERENCE.md): configuration keys, environment variables and defaults for every component (generated from code)
 - [`docs/runtime/spec-instance-state-machine.md`](docs/runtime/spec-instance-state-machine.md): instance state machine and asynchronous operations
 - [`docs/runtime/spec-access-control.md`](docs/runtime/spec-access-control.md): roles, tenant isolation and owner-private rules
+- [`docs/runtime/spec-opt-in-switches.md`](docs/runtime/spec-opt-in-switches.md): D-129 / D-131 / D-134 platform and tenant opt-in switch matrix and two-tier privacy boundaries
 - [`docs/runtime/guide-admin-tenant.md`](docs/runtime/guide-admin-tenant.md), [`docs/runtime/guide-admin-platform.md`](docs/runtime/guide-admin-platform.md): Admin Web guides
 
 The API contract is [`server/api/openapi.yaml`](server/api/openapi.yaml), and the tunnel protocol is defined in [`server/proto/`](server/proto/). `docs/README.md` explains how design-time and runtime documents are split.
@@ -132,7 +133,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the contribution workflow and [`AGE
 - Change the OpenAPI contract first, then generate the server types and client code.
 - Do not edit generated directories by hand: `server/internal/store/sqlc/`, `server/internal/http/gen/`, `server/proto/gen/` and so on.
 - Do not commit `.env` files, certificates, private keys, kubeconfigs or any other credentials.
-- The control plane never stores session content, prompts or workspace files in plaintext.
+- By default, the control plane and `/m/` model gateway do not persist conversation bodies, prompts, or raw upstream errors, and workspaces/snapshots remain encrypted on the instance side; bounded scrubbed capture is permitted only when explicitly enabled via both platform and tenant D-129 opt-in switches, and plaintext secrets/keys/tokens must never be logged, persisted unencrypted, or echoed (see [`docs/runtime/spec-opt-in-switches.md`](docs/runtime/spec-opt-in-switches.md)).
 
 ## Related projects
 

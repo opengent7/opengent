@@ -400,6 +400,14 @@
       "draft": "Remove from draft"
     }
   },
+  "cascadePreview": {
+    "policiesTitle": "Will automatically update {count, plural, one {# referencing policy} other {# referencing policies}}",
+    "policyWillDisable": "Auto-disable (no action/scope left)",
+    "policyWillClean": "Remove reference",
+    "routeGroupTitle": "Deleting this route group cascades to the following resources",
+    "virtualKeysUpdated": "{count, plural, one {# active model API key} other {# active model API keys}} will drop this route group binding",
+    "virtualKeysFailClosed": "{count, plural, one {# active model API key is} other {# active model API keys are}} scoped solely to this route group and will stay fail-closed"
+  },
   "connectionTest": {
     "button": "Test connection",
     "ok": "{name}: connection OK",
@@ -1730,7 +1738,7 @@
   "magpiePlugins": {
     "button": "Magpie plugins",
     "title": "Magpie provider plugins",
-    "description": "Install OpenCode v1 / Magpie community provider plugins to connect additional vendors and subscriptions through OpenGent's Model Gateway.",
+    "description": "Install platform-allowlisted OpenCode v1 / Magpie third-party provider plugins in an isolated Gateway sandbox to connect additional model vendors (tenants are responsible for upstream Terms of Service compliance).",
     "websiteLink": "Open {name} website",
     "tabs": {
       "installed": "Installed ({count})",
@@ -1742,7 +1750,7 @@
       "openSettings": "Open gateway settings"
     },
     "install": {
-      "placeholder": "@magpie-community/opencode-copilot-auth or github:owner/repo",
+      "placeholder": "@scope/provider-plugin or github:owner/repo",
       "action": "Install",
       "installing": "Installing…",
       "success": "Installed plugin {name}",
@@ -1750,7 +1758,7 @@
     },
     "catalog": {
       "searchPlaceholder": "Search Magpie community provider plugins…",
-      "offlineNotice": "Showing curated offline catalog (remote Magpie registry unavailable).",
+      "offlineNotice": "Remote Magpie registry is unavailable; enter a platform-allowlisted plugin spec manually.",
       "installed": "Installed",
       "notAllowed": "Not allowlisted",
       "notAllowedHint": "Not on the platform Magpie provider plugin allowlist. Ask a super admin to approve this spec in Platform Settings → Model Gateway.",

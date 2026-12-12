@@ -11,6 +11,102 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearAllLLMRequestPayloadFields = `-- name: ClearAllLLMRequestPayloadFields :execrows
+UPDATE llm_request_payloads
+SET request_body          = CASE WHEN $1::boolean THEN NULL ELSE request_body END,
+    response_body         = CASE WHEN $1::boolean THEN NULL ELSE response_body END,
+    truncated             = CASE WHEN $1::boolean THEN false ELSE truncated END,
+    pii_records           = CASE WHEN $2::boolean THEN '[]'::jsonb ELSE pii_records END,
+    upstream_error_detail = CASE WHEN $3::boolean THEN NULL ELSE upstream_error_detail END
+WHERE ($1::boolean AND (request_body IS NOT NULL OR response_body IS NOT NULL OR truncated))
+   OR ($2::boolean AND pii_records <> '[]'::jsonb)
+   OR ($3::boolean AND upstream_error_detail IS NOT NULL)
+`
+
+type ClearAllLLMRequestPayloadFieldsParams struct {
+	ClearBody  bool
+	ClearPii   bool
+	ClearError bool
+}
+
+// scope: platform 平台关闭 D-129 留存开关时跨租户同步物理清除已留存明文预览，防止 TTL 内重开开关复活历史正文
+func (q *Queries) ClearAllLLMRequestPayloadFields(ctx context.Context, arg ClearAllLLMRequestPayloadFieldsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearAllLLMRequestPayloadFields, arg.ClearBody, arg.ClearPii, arg.ClearError)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const clearTenantLLMRequestPayloadFields = `-- name: ClearTenantLLMRequestPayloadFields :execrows
+UPDATE llm_request_payloads
+SET request_body          = CASE WHEN $1::boolean THEN NULL ELSE request_body END,
+    response_body         = CASE WHEN $1::boolean THEN NULL ELSE response_body END,
+    truncated             = CASE WHEN $1::boolean THEN false ELSE truncated END,
+    pii_records           = CASE WHEN $2::boolean THEN '[]'::jsonb ELSE pii_records END,
+    upstream_error_detail = CASE WHEN $3::boolean THEN NULL ELSE upstream_error_detail END
+WHERE tenant_id = $4
+  AND (
+    ($1::boolean AND (request_body IS NOT NULL OR response_body IS NOT NULL OR truncated))
+    OR ($2::boolean AND pii_records <> '[]'::jsonb)
+    OR ($3::boolean AND upstream_error_detail IS NOT NULL)
+  )
+`
+
+type ClearTenantLLMRequestPayloadFieldsParams struct {
+	ClearBody  bool
+	ClearPii   bool
+	ClearError bool
+	TenantID   string
+}
+
+func (q *Queries) ClearTenantLLMRequestPayloadFields(ctx context.Context, arg ClearTenantLLMRequestPayloadFieldsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearTenantLLMRequestPayloadFields,
+		arg.ClearBody,
+		arg.ClearPii,
+		arg.ClearError,
+		arg.TenantID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAllEmptyLLMRequestPayloads = `-- name: DeleteAllEmptyLLMRequestPayloads :execrows
+DELETE FROM llm_request_payloads
+WHERE request_body IS NULL
+  AND response_body IS NULL
+  AND pii_records = '[]'::jsonb
+  AND upstream_error_detail IS NULL
+`
+
+// scope: platform 平台关闭 D-129 留存开关时跨租户同步删除已清空的留存空行
+func (q *Queries) DeleteAllEmptyLLMRequestPayloads(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAllEmptyLLMRequestPayloads)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteEmptyTenantLLMRequestPayloads = `-- name: DeleteEmptyTenantLLMRequestPayloads :execrows
+DELETE FROM llm_request_payloads
+WHERE tenant_id = $1
+  AND request_body IS NULL
+  AND response_body IS NULL
+  AND pii_records = '[]'::jsonb
+  AND upstream_error_detail IS NULL
+`
+
+func (q *Queries) DeleteEmptyTenantLLMRequestPayloads(ctx context.Context, tenantID string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteEmptyTenantLLMRequestPayloads, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteModelUsageHour = `-- name: DeleteModelUsageHour :execrows
 DELETE FROM llm_usage_hourly WHERE tenant_id = $1 AND period_start = $2
 `

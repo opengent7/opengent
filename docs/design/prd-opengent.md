@@ -1,13 +1,13 @@
 # OpenGent 远程 Coding Agent 控制平台：需求设计文档
 
 > 状态：有效
-> 最后核对：2026-12-12（T3 Code 基线：D-139，v1.56）。此前 2026-12-11（删除宽限期 `deletion_grace_hours` 平台默认值调整为 `0`，默认一步进入 `deleting` 彻底销毁并释放配额，v1.55；同日 T3 Code 基线：D-138，v1.54）。此前 2026-12-10（T3 Code 基线：D-135，v1.53）。此前 2026-12-09（T3 Code 基线：D-132，v1.52）。此前 2026-12-08（D-131：Runtime 镜像自描述自动登记、核心 CLI 预装扩展（`opencode` / `pi` / `antigravity`）、通道收敛与统一声明式 T3 Provider 策略重构规划，v1.51；同日 T3 Code 基线：D-130，v1.50）。此前 2026-12-07（D-129：将模型网关正文/能力/扩展及平台模式个人订阅登录（R8）硬限制改为默认保守的可配置开关，v1.49；同日 T3 Code 基线：D-125，v1.48）。此前 2026-12-06（T3 Code 基线：D-124，v1.47）。此前 2026-12-04（T3 Code 基线：D-121，v1.46）。此前 2026-12-03（T3 Code 基线：D-120，v1.45）。此前 2026-12-03（基线提交 89901416；同步 §11.6 上游基线引用与 §11.8 客户端多语言现状：v1.44）。此前 2026-12-02（基线提交 13de2009；Admin Web 租户导航分组重排与超级管理员 / 租户管理员双层概览补齐：v1.43）。此前 2026-12-01（T3 Code 基线：D-117）。此前 2026-11-30（T3 Code 基线：D-116）。此前 2026-11-27（基线 829ba380；新增项目托管云主机规划与本设备休眠历史验收，均非已交付能力）。此前 2026-11-26（T3 Code 基线：D-113，遥测改为默认关闭的设置开关）。此前 2026-11-21（T3 Code 基线：D-109；本地模式临时开放 T3 Connect：D-108；新增待决问题 28）。此前 2026-11-20（T3 Code 基线：D-107）。此前 2026-11-19（T3 Code 基线：D-104）。此前 2026-11-17（T3 Code 基线：D-103）。此前 2026-11-13（T3 Code 基线：D-102）。此前 2026-11-05（T3 Code 基线：D-094）。此前 2026-10-26（基线提交 3fe1e41f；更新桌面自签名要求与 D2 状态：D-087；其余内容保留原核对记录）。此前 2026-10-23（自定义镜像的规范形式：D-081）
+> 最后核对：2026-12-12（基线提交 978e594c；v1.57 同步 D-123–D-142 实质决策、被动 409 唤醒语义、能力中心扩展与归档引用修正）
 > 关联代码：server/、t3code/、deploy/
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.55（见下方变更记录） |
-| 日期 | 2026-10-10 |
+| 文档版本 | v1.57（见下方变更记录） |
+| 基线确认日期 | 2026-10-10 |
 | 产品代号 | OpenGent |
 | 适用读者 | 产品、后端、前端、运维、测试、安全 |
 | 状态 | 已确认（2026-10-10），作为当前需求基线 |
@@ -16,61 +16,31 @@
 
 | 版本 | 日期 | 摘要 |
 | --- | --- | --- |
+| v1.57 | 2026-12-12 | 同步近期已落地决策至需求正文：被动访问休眠实例不自动唤醒并返回 `409 INSTANCE_UNAVAILABLE`（D-141，§5.3.3、§7.4、§17.2）；内置模型网关设为默认模型来源并支持全量可编辑/级联联动（D-123 / D-124a / D-136 / D-137，§6.1、§10.2.9）；沙箱驱动表拆出 `cubesandbox` / `space`（D-128，§8.8.2）；能力中心补齐 `Instructions` / `Subagents`、远程 MCP 代理与安全扫描（D-126 / D-133 / D-134，§9.8）；客户端 C7 / R7 / R8、风险表与 §17.2 对齐 D-129 / D-131；常规 T3 上游同步不再递增 PRD 版本号（D-140，§11.6）；修正 §14 OTLP 现状、§15.5 SDK 版本（见 D-101）、§15–16/附录 A 指针与 §18.2 排序，并新增待决项 #31（Magpie 订阅插件合规授权，D-142）。 |
 | v1.56 | 2026-12-12 | T3 源码基线更新为上游 main `726c83dd12`（版本仍为 `0.1.15`），Runtime npm 回退版本不变（D-139、11.6）。 |
 | v1.55 | 2026-12-11 | 实例删除宽限期 `deletion_grace_hours` 平台默认值由 24 小时改为 0 小时：未显式配置宽限期或管理员 `force=true` 时，删除实例直接转入 `Deleting → Purged` 一步销毁计算资源与持久卷并释放配额；仅当租户策略配置 `deletion_grace_hours > 0` 时进入 `DeletePending` 软删除保留期（§5.2、§5.3.5）。 |
+| v1.51 | 2026-12-08 | Runtime 版本改为镜像自描述自动登记（`auto_promote` 默认 `manual`）；Agent 目录重构为对齐 T3 Code `ProviderDriverKind` 的统一声明式 Provider 策略（远端原生 `ManagedPolicy` + 本地 D-098 双轨改写）；首批镜像扩展预装 `opencode`、`pi`、`antigravity`，两步废弃 `agent-packages` 通道并泛化 `og-init` 启动期安装为全目标应急通道；细化 D-129 个人订阅开关与 Provider 审批申请流（§9、§18.2 第 10 项；D-131，规划见 `plan-runtime-provider-catalog.md`）。 |
+| v1.49 | 2026-12-07 | 将模型网关正文/能力/扩展限制（D-076 / D-078 / D-082 / D-122 / D-127）与平台模式个人订阅登录限制（R8 / D-074）从绝对硬禁令调整为默认保守的平台/租户可配置开关（6.5、11.3、13.2、13.3、18.2；D-129，设计先行，各开关实现按专项 PR 落地）。 |
+
+<details>
+<summary>历史变更记录（v1.2–v1.54，含早期 T3 基线流水）</summary>
+
+| 版本 | 日期 | 摘要 |
+| --- | --- | --- |
 | v1.54 | 2026-12-11 | T3 源码基线更新为上游 main `5693969761`（版本仍为 `0.1.15`），Runtime npm 回退版本不变（D-138、11.6）。 |
 | v1.53 | 2026-12-10 | T3 源码基线更新为上游 main `03aa57aa65`（版本仍为 `0.1.15`），Runtime npm 回退版本不变（D-135、11.6）。 |
 | v1.52 | 2026-12-09 | T3 源码基线更新为上游 main `378973a2e0`（版本仍为 `0.1.15`），Runtime npm 回退版本不变（D-132、11.6）。 |
-| v1.51 | 2026-12-08 | Runtime 版本改为镜像自描述自动登记（`auto_promote` 默认 `manual`）；Agent 目录重构为对齐 T3 Code `ProviderDriverKind` 的统一声明式 Provider 策略（远端原生 `ManagedPolicy` + 本地 D-098 双轨改写）；首批镜像扩展预装 `opencode`、`pi`、`antigravity`，两步废弃 `agent-packages` 通道并泛化 `og-init` 启动期安装为全目标应急通道；细化 D-129 个人订阅开关与 Provider 审批申请流（§9、§18.2 第 10 项；D-131，规划见 `plan-runtime-provider-catalog.md`）。 |
 | v1.50 | 2026-12-08 | T3 源码基线更新为上游 main `d6af543d8f`（版本 `0.1.15`），Runtime npm 回退版本更新为 `t3@0.1.15`，CLI 归档构建升级为 Node `26.14.0`（D-130、11.6）。 |
-| v1.49 | 2026-12-07 | 将模型网关正文/能力/扩展限制（D-076 / D-078 / D-082 / D-122 / D-127）与平台模式个人订阅登录限制（R8 / D-074）从绝对硬禁令调整为默认保守的平台/租户可配置开关（6.5、11.3、13.2、13.3、18.2；D-129，设计先行，各开关实现按专项 PR 落地）。 |
 | v1.48 | 2026-12-07 | T3 源码基线更新为上游 main `5f8c017426`（版本仍为 `0.1.14`），Runtime npm 回退版本不变（D-125、11.6）。 |
 | v1.47 | 2026-12-06 | T3 源码基线更新为上游 main `67bcb9f534`（版本 `0.1.14`），Runtime npm 回退版本更新为 `t3@0.1.14`（D-124、11.6）。 |
 | v1.46 | 2026-12-04 | T3 源码基线更新为上游 main `cc050e021a`（版本仍为 `0.1.13`），Runtime npm 回退版本不变（D-121、11.6）。 |
 | v1.45 | 2026-12-03 | T3 源码基线更新为上游 main `e0661db2c8`（版本仍为 `0.1.13`），Runtime npm 回退版本不变（D-120、11.6）。 |
 | v1.44 | 2026-12-03 | 同步 §11.6 当前上游基线引用为 `2bc37d9718`（版本 `0.1.13`，D-117）；更新 §11.8 与 §18.1 风险表，记录客户端主界面与 OpenGent 界面均已交付 `zh-CN` / `en-US` 多语言且本地与平台模式共用显示语言设置（D-113）。 |
-| v1.43 | 2026-12-02 | Admin Web 租户区左侧导航按管理意图重排为 6 组（工作台、智能体资源、组织与权限、运行与环境、记录与统计、系统设置），URL 与角色权限不变；区分超级管理员平台概览与租户管理员概览：租户概览严格展示当前租户指标、7 / 30 天趋势与唤醒成功率、实例状态分布、隔离后的系统状态（平台服务汇总 + 本租户项）与最近任务 / 能力更新 / 审计动态；超级管理员平台概览展示跨全部租户的全平台指标、运行趋势、各租户实例与资源排行、平台底层组件状态明细与治理待办（§10.1、§10.2.1、§10.2.14、§17.1）。 |
-| v1.42 | 2026-12-01 | T3 源码基线更新为上游 main `2bc37d9718`（版本仍为 `0.1.13`），Runtime npm 回退版本不变（D-117、11.6）。 |
-| v1.41 | 2026-11-30 | T3 源码基线更新为上游 main `571203911c`（版本 `0.1.13`），Runtime npm 回退版本 `t3@0.1.13`（D-116、11.6）。 |
-| v1.40 | 2026-11-27 | 新增项目按需使用托管云主机、编排 K8s/K3s 实例 Pod 扩缩容的目标、资源映射、双层生命周期与待决问题（§8.9、§17.1、§18.2）；区分休眠时只读本设备缓存与明确进入实例的访问唤醒（§11.4.4）。设计先行，未实施或验收；D-114。 |
-| v1.39 | 2026-11-26 | T3 源码基线更新为上游 main `b972842270`（版本 `0.1.12`），Runtime npm 回退版本 `t3@0.1.12`；OpenGent 构建的遥测默认关闭，由"设置 → 通用 → 隐私"中的开关控制，平台实例始终不发送（D-113、C12、11.6）。 |
-| v1.38 | 2026-11-21 | T3 源码基线更新为上游 main `e7b1b88bef`（`v0.1.11` 之后 132 个提交），Runtime npm 回退版本保持 `t3@0.1.11`（D-109、11.6）。 |
-| v1.37 | 2026-11-21 | 桌面端本地模式临时开放 T3 Connect，平台模式与实例 Runtime 仍然关闭（D-108、C12、11.10）；新增待决问题 28：没有公网、不在同一局域网时如何连接本地模式的环境。 |
-| v1.36 | 2026-11-20 | T3 源码基线更新为上游 main `c7157d376d`（`v0.1.11` 之后 33 个提交），Runtime npm 回退版本 `t3@0.1.11`（D-107、11.6）。 |
-| v1.35 | 2026-11-19 | T3 源码基线更新为上游 main `6fd14f46d6`（`v0.1.10` 之后 366 个提交），Runtime npm 回退版本保持 `t3@0.1.10`（D-104、11.6）。 |
-| v1.34 | 2026-11-17 | T3 源码基线更新为上游正式标签 `v0.1.10`（`7d32075e37`），Runtime npm 回退版本 `t3@0.1.10`（D-103、11.6）。 |
-| v1.33 | 2026-11-13 | T3 源码基线更新为上游 main `afff0d3efe`（`v0.1.9` 之后 846 个提交），Runtime npm 回退版本 `t3@0.1.9`（D-102、11.6）。 |
-| v1.32 | 2026-11-05 | T3 源码基线更新为上游 main `bb4afa5425`（`v0.1.7` 之后 25 个提交），Runtime npm 回退版本 `t3@0.1.7`（D-094、11.6）。 |
-| v1.31 | 2026-10-26 | 当前桌面交付采用自签名，D2 当前自签名方案已完成，CI 执行证据单独跟踪；公共可信证书与公证改为未来可选扩展，保留安装与自动更新的要求及实际验收记录，明确本地与 CI 的签名材料保护及系统信任边界（11.9、17、18；D-087）。 |
-| v1.30 | 2026-10-23 | 自定义镜像改为结构化规范（apt / npm / pip 包、环境变量、文件、构建命令），平台渲染 Dockerfile，不开放自由 Dockerfile 片段；项目自用镜像需租户管理员审批（9.6；D-081）。 |
-| v1.29 | 2026-10-19 | 明确 M5 V3 首轮仅实现平台运行的 Runtime 环境自检，完整门禁 B 的 T3 RPC 用例后续扩展（9.4；D-070）。 |
-| v1.28 | 2026-10-19 | 明确失败、重试与重复重建不得损坏已持久化数据；计算资源与数据生命周期分离，恢复来源及重建前备份持续保护，未完成恢复不可绕过；新增故障注入验收与清理未完成不得释放记录、配额的约束（5.3.5、5.3.7、8.8.3、14；D-068）。 |
-| v1.27 | 2026-10-17 | 模型供应商凭据默认代换（P0，随 M2）：实例内只有占位凭据，Runtime Agent 把模型请求经实例证书转给 Gateway 的凭据代换端点，真实 Key 不进入实例（6.1、6.5、8.8.3、13.1、17.2、18；D-057）。快照格式 v2：在打包流上按内容切块，按实例去重、只上传变化的块，pack 文件直传，v1 快照仍可恢复（5.3.7；D-058）。 |
-| v1.26 | 2026-10-17 | 沙箱平台接入提前：保留自研 K8s / K3s 为主线，统一 Provider 接口、实例主动隧道与一致性测试提到 P0（M2），OpenSandbox 与 E2B 兼容驱动（覆盖 E2B、CubeSandbox）为 P1 随 M2 交付，Vercel Sandbox、Daytona、Perplexity SPACE 为 P2（M7），Azure 动态会话暂不接入（8.1、8.8、17.1、18.2 第 13、24 项；D-046，评估见 `research-sandbox-providers.md`）。 |
-| v1.25 | 2026-10-15 | 回写 Docker 每实例路由网络、nftables 主隔离边界、禁用地址伪装及 IPv6、故障告警与停止保护、持续对账恢复（D-041、D-042）；排空保留停止意图，安装令牌改用临时文件。 |
-| v1.24 | 2026-10-15 | 明确 MCP 共用配置文件保持个人配置可编辑，来源标记与同步恢复平台条目；补齐 OpenCode / Cursor 插件调研结论，首批适配范围不变（D-040）。 |
-| v1.23 | 2026-10-13 | T3 升级目标定为 `v0.0.46-nightly.20261013.3042`（`5d6e4192bf`），源码与 Runtime npm 版本同步（D-035、11.6）；M0 历史验证基线保留，版本与合入步骤统一见上游同步手册，目标选择不代表完整升级验收通过。修正配对 CLI 参数为可重复的 `--scope`。 |
-| v1.22 | 2026-10-13 | 新增 Agent 插件管理（9.8）：租户管理员维护租户公用插件，项目可调整下发方式或停用，成员按实例选择是否使用（新插件默认"可选"）；插件内的钩子、MCP、密钥与远程域名按 Skill / MCP 的规则管控；与模型网关插件区分（2 节术语）。同步角色、功能清单、安全策略、Admin Web（10.2.17）、客户端（C18）、Runtime（R13）、风险与推进计划；18.2 增加已决问题 21–23（P0 不开放项目自用插件；首批支持 Claude Code 与 Codex 插件）。 |
-| v1.21 | 2026-10-12 | 存活时间默认值改为 120 分钟，租户管理员可设 10 分钟 – 30 天的任意时长；成员可以调整自己实例的存活时间，最高不超过租户管理员（及项目）设置的生效值（5.3.1、5.3.6、10.2.7、18 节第 18 项）。"保持唤醒"上限仍为 49 小时。 |
-| v1.20 | 2026-10-12 | 存活时间默认值改为 24 小时（可设 10 分钟 – 48 小时），成员可调范围 24 – 48 小时，"保持唤醒"上限 49 小时（5.3.1、10.2.7、18 节第 18 项；M1b 计划评审确认）。 |
-| v1.19 | 2026-10-11 | 数据驻留红线改为"平台不保存明文、不解析内容；快照只以实例级数据密钥信封加密的密文存放"（4.2、5.3.7、13.2，D-017）；修正角色范围与 SDK 优先级的措辞（2.3）；快照完成后 `Failed` 回到 `Stopped`（5.2、5.3.7）；K8s 直连在生产模式下禁止跳过 TLS 校验（8.3）；租户停用 / 恢复与 `:connect` 为同步例外（15.1）；首次启动初始密码改为写入 0600 文件交付（12.2）。 |
-| v1.18 | 2026-10-10 | 回写 M0 补充验证（`research-t3code-poc.md` 4.8）：模型列表由平台写入 T3 设置并隐藏供应商不提供的官方模型（6.5、R7、10.2.9）；C1 / C7 补充平台模式下需隐藏或只读的设置项；离线构建预置 SPDX 许可证缓存（12.4）。 |
-| v1.17 | 2026-10-10 | 回写 M0 技术验证结论（`research-t3code-poc.md`）：安全边界明确为 Gateway 平台层；配对凭据改由实例内 `og-init` 代签；实例入站改为沙箱内转发；L1 / L2 下 Chrome 与 Agent 沙箱默认值；出站代理采用"内部网络 + DNS 引流 + SNI 判定"；构建开销目标调整为 40%；C12 遥测清单、基础镜像依赖、双模式实现方式、移动端兼容性等。 |
-| v1.16 | 2026-10-10 | 私有镜像基线由"锁定 v0.0.45"改为"上游 main 固定提交"（M0 调研发现 PRD 依赖的能力只在 main 上），v0.0.46 正式版发布后切换到正式标签（4.3.3、9.1、11.6）。 |
-| v1.15 | 2026-10-10 | 评审确认，状态改为"有效"，作为当前需求基线；决定记录补充第 17–19 项。 |
-| v1.14 | 2026-10-10 | K8s 接入的 API 直连模式提到 P0，支持 kubeconfig 与"API Server 地址 + CA + Token"两种填写方式；集群内组件由平台自动部署（8.3.1）；同步接入向导、安全、推进计划。 |
-| v1.13 | 2026-10-10 | 明确租户管理员可设置实例无活动后的存活时间（空闲超时）、判定条件与成员可调范围，项目可覆盖（5.3.1）；同步 Admin Web 与客户端。 |
-| v1.12 | 2026-10-10 | Skill 与 MCP 改为租户公用 / 项目自用两级条目，项目管理员可新增自用条目；取消"强制"下发方式与平台目录，成员始终可以按实例开关（9.8）。 |
-| v1.11 | 2026-10-10 | 新增 Skill 与 MCP 统一管理（9.8）：租户库、项目默认、强制 / 默认启用 / 可选三种下发方式，Runtime Agent 同步下发；同步 Admin Web、客户端（C18）、Runtime（R13）、接口、数据模型、推进计划。 |
-| v1.10 | 2026-10-10 | 新增 Go / Python / TypeScript SDK 需求（15.5）与租户服务账号（6.2）；补充术语、Admin Web 服务账号页面、审计主体类型、推进计划与风险。 |
-| v1.9 | 2026-10-10 | 全文一致性修订（双模式客户端、通知提到 P0、Agent 版本职责划分、快照 / 重建状态、"成员范围"统一为项目范围等）；里程碑改为推进计划；接口、数据模型与执行层实现细节拆到 `design/plan-*.md`；压缩变更记录。 |
-| v1.8 | 2026-10-10 | 出站白名单支持项目级放行申请，由租户管理员审批（8.6.7）。 |
-| v1.7 | 2026-10-10 | 客户端双模式随时切换，系统设置共享、数据按模式隔离（11.4.6、11.10）。 |
-| v1.6 | 2026-10-10 | 关闭待决问题 2–13：默认配额与规格、出站白名单、Break-glass、快照与重建、桌面端分发、项目管理员 P0、K3s 等。 |
-| v1.5 | 2026-10-10 | SaaS 层级定为"平台 → 租户 → 项目 → 实例"，"组织"统一改为"租户"，机器可租户共享或指定项目。 |
-| v1.4 | 2026-10-10 | 新增托管沙箱平台接入规划与 Provider 能力声明（8.8、8.1）。 |
-| v1.3 | 2026-10-10 | 多租户 SaaS、实例域名隔离（7.7）、状态机补全、多语言与主题、技术选型定稿、裸金属 / VPS 支持矩阵。 |
-| v1.2 | 2026-10-10 | 基于 T3 Code 改造用户前端与实例 Runtime；新增沙箱隔离（8.6）。 |
+| v1.43 | 2026-12-02 | Admin Web 租户区左侧导航按管理意图重排为 6 组（工作台、智能体资源、组织与权限、运行与环境、记录与统计、系统设置），URL 与角色权限不变；区分超级管理员平台概览与租户管理员概览（§10.1、§10.2.1、§10.2.14、§17.1）。 |
+| v1.42–v1.32 | 2026-11-05 – 2026-12-01 | 历史 T3 源码基线同步（D-094 / D-102 / D-103 / D-104 / D-107 / D-109 / D-113 / D-116 / D-117）、桌面本地模式临时开放 T3 Connect（v1.37，D-108）与项目托管云主机规划（v1.40，D-114）；完整明细见 git 历史与 [decisions.md](decisions.md)。 |
+| v1.31–v1.2 | 2026-10-10 – 2026-10-26 | M0–M7 需求演进（自签名 D-087、自定义镜像 D-081、数据保护 D-068、模型凭据代换 D-057、快照 v2 D-058、沙箱平台 D-046、Agent 插件、出站审批与双模式客户端）；完整明细见 git 历史。 |
+
+</details>
 
 ---
 
@@ -88,8 +58,8 @@
 - 第 12 章：平台自身部署（Docker Compose / Helm）。
 - 第 13 章：安全、隐私与合规。
 - 第 14 章：非功能需求。
-- 第 15 章：接口约定（接口清单与内部协议见 `plan-api-and-data-model.md`）。
-- 第 16 章：数据模型要求（表结构见 `plan-api-and-data-model.md`）。
+- 第 15 章：接口约定（最终契约见 `server/api/openapi.yaml` 与 `server/proto/`）。
+- 第 16 章：数据模型要求（最终表结构见 `server/internal/store/migrations/`）。
 - 第 17 章：推进计划与 P0 清单。
 - 第 18 章：风险与待决问题。
 
@@ -297,7 +267,7 @@ flowchart LR
 
 | 风险 | 应对 |
 | --- | --- |
-| 项目处于早期（0.0.x），上游自述"可能有 bug"，迭代极快（每天多次提交） | 私有镜像基线锁定上游 main 的固定提交（M0 使用 nightly 标签 `v0.0.46-nightly.20261010.2922`，提交 `bd2346eda`，npm 包同名版本）；上游出现包含所需能力的正式标签（预计 v0.0.46）后改为锁定该标签；当前基线见 `../runtime/ops-t3code-sync.md` 与 D-035，M0 记录不代表新版本已完成同等验证；之后每月合并一次上游；改动集中在少数扩展点（见 11.7）。依据见 `research-t3code-poc.md` 第二节 |
+| 项目处于早期（0.0.x），上游自述"可能有 bug"，迭代极快（每天多次提交） | 私有镜像基线锁定上游 main 的固定提交（当前同步基线与流程见 `../runtime/dev-t3code-sync.md` 与 D-140；M0 早期验证记录见 `research-t3code-poc.md` 第二节）；改动集中在少数扩展点（见 11.7） |
 | 上游基本不接受大功能贡献，我们的改动需要长期自行维护 | 改动做成独立包与小补丁，避免散落修改业务代码 |
 | 技术栈学习成本高（Effect 4、TypeScript 7、Vite+、pnpm） | 前端与 Runtime 开发预留 1 到 2 周熟悉期 |
 | 支持的 Agent 少于 AionUi，缺少 Gemini CLI、Qwen Code 等 | 本期以 Claude Code、Codex、OpenCode、Cursor 为主；P2 移植 Synara 的适配器或新增通用 ACP 适配器（均为 MIT，可合并，需保留版权声明） |
@@ -319,9 +289,9 @@ flowchart LR
 | 可观测性 | Prometheus 指标、OpenTelemetry 链路、结构化日志（JSON） | 标准生态 |
 | 认证 | 内置账号 + OIDC（P0 通用 OIDC；P1 飞书/钉钉/企业微信/LDAP） | 企业接入 |
 
-### 4.5 代码仓库结构（建议 Monorepo）
+### 4.5 代码仓库结构（Monorepo）
 
-仓库结构以仓库根 `AGENTS.md` §2 为准，本文不再重复。
+仓库顶层目录与分层规则以 [`server/README.md`](../../server/README.md)、[`admin-web/README.md`](../../admin-web/README.md) 及仓库根 [`AGENTS.md`](../../AGENTS.md) 为准，本文不再重复。
 
 ---
 
@@ -506,14 +476,14 @@ Runtime Agent 每 30 秒上报一次活跃度。实例同时满足以下条件�
 4. Provider 释放计算资源：K8s 将 StatefulSet 副本数置 0；Docker `stop` 容器；SSH 停止 systemd 单元。
 5. 状态变为 `Hibernated`，记录 `hibernated_at`。
 
-#### 5.3.3 唤醒流程
+#### 5.3.3 唤醒流程（D-141 修订）
 
-触发源：用户通过 Gateway 访问、用户点击唤醒、平台定时任务到期（P2，由控制面调度器代为唤醒，见 11.5）、管理员操作。
+触发源：用户显式进入（默认 `:connect` 且 `wake != false`）、用户点击唤醒（`:wake`）、端口预览、经授权的个人 `write` API Token 访问外部 `/mcp`、平台定时任务到期（由控制面调度器代为唤醒，见 11.5）、管理员操作。
 
-1. Gateway 收到请求，发现实例 `Hibernated`，调用控制面 `wake`（并发请求去重）。
-2. HTTP 请求与 WebSocket 升级请求都返回 `503` + `Retry-After` + 状态 JSON（见 7.4）；客户端的 OpenGent 线路识别该响应，显示唤醒进度。
-3. Provider 恢复计算资源，Runtime Agent 校验 Agent Package，启动 T3 Runtime，健康检查通过后 `Running`。
-4. 客户端连接驱动自动重连；T3 的订阅机制按需重新下发线程状态，恢复线程列表与当前线程。
+1. **被动入口不自动唤醒（D-141）**：普通 Gateway 实例子域名代理请求（后台重连、静态探测）或 `:connect?wake=false` 命中 `Hibernated` 实例时，直接返回 `409 INSTANCE_UNAVAILABLE`（`details.state = "hibernated"`），绝不隐式唤醒，防止多设备后台重连触发幽灵唤醒。
+2. **显式唤醒**：显式授权入口发现实例 `Hibernated` 时调用控制面 `wake`（并发请求去重）；唤醒进行中返回 `503 INSTANCE_WAKING` + `Retry-After`（见 7.4），客户端订阅平台事件流（含 `Operation.phase`）展示唤醒进度。
+3. Provider 恢复计算资源（支持 warm wake 时尽量跳过重复重建配置），Runtime Agent 启动 T3 Runtime，健康检查通过后转 `Running`。
+4. 客户端连接驱动重连并按订阅恢复线程列表与当前线程。
 
 #### 5.3.4 长期未用回收（Reclaim，P1）
 
@@ -597,7 +567,7 @@ Runtime Agent 每 30 秒上报一次活跃度。实例同时满足以下条件�
 | Skill 与 MCP | 租户公用 / 项目自用两级条目、下发方式、成员按实例开关、同步下发、拉黑（9.8） | P0 |
 | Agent 插件 | 租户公用插件（租户管理员维护）、项目调整下发方式、成员按实例选择、同步下发、拉黑（9.8） | P0 |
 | 模型凭据代换 | 实例内只有占位凭据，模型请求经 Gateway 的凭据代换端点写入真实 Key 后转发；覆盖 Anthropic 与 OpenAI 兼容接口（6.5，D-057） | P0 |
-| LLM 代理 | 在凭据代换之上提供路由组、账户池、外部 connector 与 Token 用量（模型网关方案，M6 L；实例内沿用实例证书，虚拟 Key 只给实例外调用方，D-077） | P2 |
+| 模型网关（LLM 代理） | 租户实例默认模型来源（D-123）：在凭据代换之上提供多协议端点（Anthropic / Chat / Responses / Gemini）、云原生上游（Bedrock / Vertex / Azure）、路由组与失败切换、账户池、外部 connector、受控策略与插件沙箱、Token 与费用账本及虚拟 Key（D-077 / D-124a / D-129 / D-133 / D-134 / D-136 / D-137 / D-142） | 已交付（默认开启） |
 
 ### 6.2 认证与会话
 
@@ -831,18 +801,18 @@ Runtime Agent 每 30 秒上报一次活跃度。实例同时满足以下条件�
 
 **Break-glass（P1）**：审批方式是租户级设置，默认"仅通知"：管理员填写原因后立即获得访问权，同时通知实例所有者。租户管理员可以改为"需所有者审批"：所有者在站内信或客户端中批准，超时未批准自动拒绝。该设置每次修改都要通知本租户全体成员（站内信 + 邮件）并写审计。获得授权后，控制面为其签发仅含 `orchestration:read`（可选 `filesystem:read`）的限时 T3 会话，到期自动吊销，全程审计。
 
-### 7.4 唤醒交互协议
+### 7.4 唤醒交互协议（D-141 修订）
 
-T3 的 WebSocket 承载的是 RPC 协议，Gateway 不能在其中插入自定义帧。因此唤醒信息统一在连接建立之前返回：
+T3 的 WebSocket 承载的是 RPC 协议，Gateway 不能在其中插入自定义帧。因此唤醒与不可用状态统一在连接建立之前返回：
 
-- HTTP 请求与 WebSocket 升级请求：返回 `503`，`Retry-After: 3`，Body：
+- **休眠态被动入口（D-141）**：普通 Gateway 实例子域名请求（如客户端后台重连）及 `:connect?wake=false` 命中 `Hibernated` 实例时返回 `409 INSTANCE_UNAVAILABLE`（`details.state = "hibernated"`），**不触发唤醒**；客户端停止自动重连退避，保持休眠态或展示本机缓存。
+- **唤醒进行中（显式进入 / `:wake` / 端口预览 / 个人 `write` Token `/mcp` 触发后）**：返回 `503`，`Retry-After: 3`，Body：
   ```json
   { "code": "INSTANCE_WAKING", "instance_id": "ins_xxx", "state": "Waking", "progress": 40, "message": "正在启动 Runtime" }
   ```
-- 客户端的 OpenGent 线路识别 `INSTANCE_WAKING`，把连接状态显示为"唤醒中"，同时订阅平台事件流 `GET /api/v1/events/stream` 获取进度；就绪后立即重连，而不是等待退避计时器。
+- 客户端的 OpenGent 线路识别 `INSTANCE_WAKING`，把连接状态显示为"唤醒中"，同时订阅平台事件流 `GET /api/v1/events/stream`（含 `Operation.phase`）获取进度；就绪后立即重连，而不是等待退避计时器。
 - 唤醒失败：返回 `INSTANCE_WAKE_FAILED` 与原因（配额不足、节点离线、镜像拉取失败等）。
 - `Stopped` 实例不自动唤醒，返回 `INSTANCE_STOPPED`。
-- 环境描述符等公开端点在实例休眠时同样返回 `503`，避免 T3 连接驱动把休眠误判为"线路不可用"而长时间冷却。
 
 ### 7.5 隧道协议
 
@@ -899,7 +869,7 @@ T3 的 WebSocket 承载的是 RPC 协议，Gateway 不能在其中插入自定�
 
 ### 8.1 统一 Provider 接口
 
-Provider 是执行目标之上**唯一**的抽象边界：控制面、Gateway、生命周期控制器只面向 Provider 编程。接入新平台时不得绕过 Provider 把平台特性泄漏到上层；平台做不到的能力通过 `Capabilities` 声明缺失，由上层降级处理。接口定义与 `Capabilities` 字段说明见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 1 节。
+Provider 是执行目标之上**唯一**的抽象边界：控制面、Gateway、生命周期控制器只面向 Provider 编程。接入新平台时不得绕过 Provider 把平台特性泄漏到上层；平台做不到的能力通过 `Capabilities` 声明缺失，由上层降级处理。接口定义与 `Capabilities` 字段说明见 [arch-provider.md](../runtime/arch-provider.md)（历史方案归档于 [archive/plan-execution-runtime.md](../archive/plan-execution-runtime.md)）。
 
 Provider 的实现分两个家族（P0，M2 落地）：
 
@@ -910,7 +880,7 @@ Provider 的实现分两个家族（P0，M2 落地）：
 
 ### 8.2 实例内部布局（三种目标一致）
 
-三种目标的实例内部布局一致：持久数据只有 `/home/agent`（含 T3 home `/home/agent/.t3`）与 `/workspace`；注入的密钥在 tmpfs；Runtime Agent 以独立用户 `og-runtime` 运行，T3 Runtime 及其拉起的 Agent CLI、终端、无头 Chrome 以 `agent` 用户运行，`agent` 用户读不到平台凭据；T3 Runtime 只监听 `127.0.0.1`，入站流量由同一容器内的 Runtime Agent 经 mTLS 转发端口转入（8.6.4）；容器内另有以 root 运行的极小 init 进程 `og-init`，负责启动上述进程并代签配对凭据（7.3）；T3 Connect、Tailscale、配对链接等对外暴露功能在私有镜像中关闭。目录、用户与端口明细见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 2 节。
+三种目标的实例内部布局一致：持久数据只有 `/home/agent`（含 T3 home `/home/agent/.t3`）与 `/workspace`；注入的密钥在 tmpfs；Runtime Agent 以独立用户 `og-runtime` 运行，T3 Runtime 及其拉起的 Agent CLI、终端、无头 Chrome 以 `agent` 用户运行，`agent` 用户读不到平台凭据；T3 Runtime 只监听 `127.0.0.1`，入站流量由同一容器内的 Runtime Agent 经 mTLS 转发端口转入（8.6.4）；容器内另有以 root 运行的极小 init 进程 `og-init`，负责启动上述进程并代签配对凭据（7.3）；T3 Connect、Tailscale、配对链接等对外暴露功能在私有镜像中关闭。目录、用户与端口明细见 [arch-platform.md](../runtime/arch-platform.md)（历史初版见 [archive/plan-execution-runtime.md](../archive/plan-execution-runtime.md)）。
 
 ### 8.3 Kubernetes 目标
 
@@ -970,7 +940,7 @@ Provider 的实现分两个家族（P0，M2 落地）：
 
 #### 8.3.2 资源映射
 
-Operator 为每个实例生成的 K8s 资源（CRD、命名空间、StatefulSet、PVC、NetworkPolicy 等）见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 3 节。
+Operator 为每个实例生成的 K8s 资源（CRD、命名空间、StatefulSet、PVC、NetworkPolicy 等）见 [arch-k8s.md](../runtime/arch-k8s.md)。
 
 Pod 规范要求：容器内进程以非 root 用户运行（唯一例外是实例 init 进程 og-init：它以 root 启动，只保留 SETUID / SETGID 两项 capability，用于以 og-runtime 与 agent 身份启动进程，见 7.3；因此 Pod 不设置 `runAsNonRoot`，命名空间的 Pod Security 等级为 baseline，D-050）、`readOnlyRootFilesystem`（可写目录用 emptyDir/PVC）、`allowPrivilegeEscalation: false`、`capabilities.drop: [ALL]`（之后只为 og-init 加回 SETUID / SETGID）、`seccompProfile: RuntimeDefault`；`runtimeClassName` 按实例规格的沙箱等级映射（见 8.6.3）；支持 `nodeSelector`、`tolerations`、`imagePullSecrets`、节点 Agent Package 缓存（hostPath 或共享 PVC，P1）。
 
@@ -998,7 +968,7 @@ Pod 规范要求：容器内进程以非 root 用户运行（唯一例外是实�
 
 #### 8.4.2 资源映射
 
-Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 4 节。
+Docker 网络、卷、容器的命名与标签见 [arch-provider.md](../runtime/arch-provider.md)（历史初版见 [archive/plan-execution-runtime.md](../archive/plan-execution-runtime.md)）。
 
 容器参数：`--cpus`、`--memory`、`--pids-limit`、`--security-opt no-new-privileges`、`--cap-drop ALL`、`--read-only` + tmpfs、非 root 用户；推荐开启 userns-remap；`--runtime` 按实例规格的沙箱等级选择（`runc` / `runsc` / Kata，见 8.6.3）。磁盘配额：使用 overlay2 + xfs 项目配额时设置 `--storage-opt size`；否则由 Node Agent 定期统计用量并告警。
 
@@ -1024,7 +994,7 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 
 #### 8.5.3 实例实现
 
-每个实例对应一个独立 Linux 用户与 systemd 单元，用 systemd cgroup 与沙箱选项做资源限制和文件系统隔离，实现明细见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 5 节。
+每个实例对应一个独立 Linux 用户与 systemd 单元，用 systemd cgroup 与沙箱选项做资源限制和文件系统隔离，实现明细见 [ops-ssh-target.md](../runtime/ops-ssh-target.md)。
 
 **安全等级标注**：SSH 目标只提供弱化的 L1 隔离（无容器边界，见 8.6.3），Admin Web 需标注为"可信主机"类型，并通过可见范围（6.8.7）限制哪些项目可用；租户设定最低沙箱等级为 `gvisor`/`kata` 时，SSH 目标自动退出调度候选。
 
@@ -1084,7 +1054,7 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 
 **SSH Host**
 
-- 无容器层，只能达到弱化的 L1：Linux 用户隔离 + systemd 沙箱选项（见 8.5.3 与 plan-execution-runtime.md 第 5 节）+ 主机防火墙。
+- 无容器层，只能达到弱化的 L1：Linux 用户隔离 + systemd 沙箱选项（见 8.5.3 与 [ops-ssh-target.md](../runtime/ops-ssh-target.md)）+ 主机防火墙。
 - P2 可选增强：用 bubblewrap 包装 Agent CLI 进程（只挂载人 `/workspace`、`/home/agent` 与必要系统路径）。注意 bubblewrap 与 gVisor 无关，仅是进程级文件系统隔离。
 - 需要 L2/L3 的场景应在 SSH 主机上改装 Docker/Podman 后改用 Docker 模式。
 
@@ -1203,15 +1173,17 @@ Docker 网络、卷、容器的命名与标签见 [plan-execution-runtime.md](pl
 
 | 驱动 | 覆盖的平台 | 托管方式 | 优先级 |
 | --- | --- | --- | --- |
-| `opensandbox` | OpenSandbox（Docker / K8s 后端，可选 gVisor、Kata、Firecracker） | 自托管 | P1（M2） |
-| `e2b` | E2B（SaaS 或自托管）、CubeSandbox（自托管，E2B 兼容）；Perplexity SPACE 的 E2B 兼容包装在 M7 验证 | 两者 | P1（M2）；SPACE 为 P2（M7） |
-| `vercel` | Vercel Sandbox（休眠为停止 + 文件系统快照） | SaaS | P2（M7） |
-| `daytona` | Daytona | 两者 | P2（M7） |
+| `opensandbox` | OpenSandbox（Docker / K8s 后端，可选 gVisor、Kata、Firecracker） | 自托管 | P1（M2，已交付） |
+| `e2b` | E2B（SaaS 或自托管） | 两者 | P1（M2，已交付） |
+| `cubesandbox` | CubeSandbox（自托管，与 `e2b` 共享 `e2bwire` 底层，见 D-128） | 自托管 | P1（D-128，已交付） |
+| `space` | Perplexity SPACE（独立驱动，共享 `e2bwire` 底层，不支持租户自定义镜像，见 D-128） | SaaS | P2（M7 / D-128，已交付） |
+| `vercel` | Vercel Sandbox（休眠为停止 + 文件系统快照） | SaaS | P2（M7，已交付；付费套餐待真实验收） |
+| `daytona` | Daytona | 两者 | P2（M7，已交付） |
 | — | Azure Container Apps 动态会话：会话空闲 5–60 分钟即销毁、无持久卷，不满足常驻实例的门槛 | — | 暂不接入（P3） |
 
 平台能力变化快，每个驱动开发前按门槛复核，并更新评估文档的平台表。
 
-实施状态（2026-10-29，M7）：`vercel`、`daytona` 驱动与 Perplexity SPACE（经 `e2b` 驱动）已实现并通过一致性测试；E2B 云与 Daytona 已在真实免费账号上验收（成员全流程、自定义镜像、会话上限轮换），Vercel 需要 Pro 套餐，不作为验收项；`egress=platform` 对 E2B 云不启用（D-088）。详见 `docs/runtime/ops-sandbox-target.md`。
+实施状态（D-128 同步）：全部 6 个沙箱驱动均已实现并通过一致性测试；E2B 云与 Daytona 已完成真实账号验收，Vercel 需付费套餐暂未真实验收；`egress=platform` 对 E2B 云不启用（D-088）。详见 `docs/runtime/ops-sandbox-target.md`。
 
 #### 8.8.3 架构适配点
 
@@ -1331,15 +1303,15 @@ P0：超级管理员手动将版本标记为 `verified`。P1：平台自动运�
 
 ### 9.7 实例内安装流程
 
-Runtime Agent 在实例启动时拉取期望的 Agent 列表、校验并安装 Agent Package、写入 Runtime 设置与密钥、同步 Skill、MCP 与 Agent 插件（9.8），再启动 T3 Runtime 并上报就绪。步骤明细见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 6 节。
+Runtime Agent 在实例启动时拉取期望的 Agent 列表、校验并安装 Agent Package、写入 Runtime 设置与密钥、同步 Skill、MCP 与 Agent 插件（9.8），再启动 T3 Runtime 并上报就绪。步骤明细见 [arch-platform.md](../runtime/arch-platform.md) 与 [arch-capabilities.md](../runtime/arch-capabilities.md)。
 
-### 9.8 Skill、MCP 与 Agent 插件管理（P0）
+### 9.8 能力中心：Skill、MCP、Agent 插件、Instructions 与 Subagents（P0 / D-126 / D-133 / D-134）
 
-租户管理员维护租户公用的 Skill、MCP Server 与 Agent 插件，项目管理员维护项目自用的 Skill 与 MCP，并分别设置下发方式；**成员始终可以为自己的每个实例决定是否使用**。Runtime Agent 负责把实例启用的条目下发到各 Agent 的配置中。
+租户管理员维护租户公用的 Skill、MCP Server、Agent 插件、统一指令（Instructions）与子代理（Subagents），项目管理员维护项目自用条目，并分别设置下发方式；**成员始终可以为自己的每个实例决定是否使用**。Runtime Agent 负责把实例启用的条目下发到各 Agent 的配置中。
 
-> 本节的"插件"指 Agent 插件（Agent 自身的扩展包），与接入上游模型服务的模型网关插件（`plan-model-gateway-plugins.md`）无关。
+> 本节的"插件"指 Agent 插件（Agent 自身的扩展包），与接入上游模型服务的模型网关插件（见 `../runtime/arch-model-gateway.md`）无关。
 
-> 本节的 MCP 指实例内 Agent 调用的外部 MCP Server，与 7.2 中 T3 Runtime 自身对外暴露的 `/mcp` 端点无关。
+> 本节的 MCP 指实例内 Agent 调用的外部 MCP Server，与 7.2 中 T3 Runtime 自身对外暴露的 `/mcp` 端点无关。远程 MCP 支持经 Gateway 代理（`delivery_mode = "gateway"`，零密钥入沙箱、按次鉴权、只读 `tools/list` 工具发现与 `disabled_tools` 按工具阻断，见 D-126 / D-133）；Skill 与 `stdio` MCP 内置静态安全扫描及高危阻断策略（`skill_scan_high_action` / `mcp_stdio_scan_high_action`，见 D-134），详细矩阵见 `../runtime/arch-capabilities.md`。
 
 **管理对象**
 
@@ -1508,12 +1480,11 @@ Admin Web
 
 - 租户级、项目级与成员级配额表；可修改成员默认配额（默认 3 个实例、2 个同时运行）与默认实例规格（默认 2C4G / 20GB）；成员列表中显示当前用量与上限；支持批量设置。
 
-#### 10.2.9 模型供应商与密钥（P0）
+#### 10.2.9 模型网关、供应商与密钥（P0 / D-123 / D-136 / D-137）
 
-- 供应商列表：类型、名称、Base URL、可用模型、可用项目范围、状态（连通性测试）。
-- 可用模型：从供应商接口自动发现（如 OpenAI 兼容的 `/v1/models`）或手工填写；可为模型设置显示名、适用的 Agent（例如只给 Claude Code 使用）与上下文窗口大小。成员在客户端只能选到这里列出的模型（6.5）。
-- 密钥只写不读，显示末 4 位与更新时间。
-- 项目级密钥在项目详情中由项目管理员维护（10.2.15）。
+- **内置模型网关（默认模型来源，D-123）**：管理自有供应商（多协议端点、官方厂商预设模板库与保存前探测，D-124a / D-125a）、外部连接器（CLIProxyAPI / New API / Sub2API / LiteLLM）、受控第三方供应商插件（D-134 / D-142）、模型目录与同步、路由组与实时健康/冷却面板、策略规则与干跑模拟器（D-127）、模型 API Key（虚拟 Key）。全部配置项支持直接修改与删除，并在同一事务内自动联动路由组、策略与虚拟 Key 引用（保持 fail-closed 安全边界，D-136 / D-137）。
+- **兼容单连接供应商（`/model-providers`）**：作为兼容选项保留，支持修改协议类型与 Base URL 并自动触发实例同步（D-137）。
+- 密钥只写不读，显示末 4 位与更新时间；项目级密钥在项目详情中由项目管理员维护（10.2.15）。
 
 #### 10.2.10 用户（P0）
 
@@ -1627,7 +1598,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | C4 | 桌面端默认启动本地服务端（本地环境） | 桌面端提供**双模式，随时切换，不要求退出登录**：平台模式（登录 OpenGent，只连接平台实例）与本地模式（保留 T3 原有的本地服务端与本地环境，可使用个人订阅账号）。实现方式：桌面端**始终启用**本地服务端，不使用上游 `localEnvironmentEnabled` 开关（修改它会重启应用）；环境目录按模式分区存储（本地模式一个目录，平台模式按平台账号各一个目录），两组连接都保持在线，界面按当前模式过滤显示。安装包包含本地服务端（见 11.10、11.4.6） | P0 |
 | C5 | 无实例概念 | 新增实例列表、创建向导、实例详情、生命周期操作、配额提示、状态横幅（新包 `packages/opengent-instances`） | P0 |
 | C6 | 添加项目时选择本机目录 | 远程目录浏览（经 T3 文件系统 RPC，根目录限定为 `/workspace`）+ 新建 Workspace（空目录 / Git 克隆） | P0 |
-| C7 | Provider 设置页检测本机 CLI，可安装、升级、配置路径 | 平台模式：显示平台安装的 Agent 及版本（只读），隐藏安装、升级与路径配置，模型 Key 引导到平台的个人设置。M0 实测需设为只读或隐藏的项：Binary path、`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / Shadow home path、Launch arguments、Environment variables、Add provider、"Add custom model"、Claude 的"Install"按钮、"Connect another ChatGPT account"（订阅登录）；模型列表只显示平台写入的模型（6.5）。本地模式：保留上游行为（检测、安装、订阅登录均在本机） | P0 |
+| C7 | Provider 设置页检测本机 CLI，可安装、升级、配置路径 | 平台模式（D-131）：展示全部已知 T3 Driver 目录卡片；已开通的 Driver 可直接启用并自动注入声明式 `ProviderRewriteSpec` 改写配置，启动字段（Binary path / Launch args / 受管环境变量）由只读 `/etc/t3code/policy.json`（`ManagedPolicy`）锁定；未开通或未放行个人登录的 Driver 支持一键发起 `provider_enable_requests` 审批申请；个人订阅登录默认禁用，仅在 D-129 平台总闸门 + 租户白名单放行时对指定 Driver 开放。本地模式：保留上游行为，并支持对平台已开通网关型 Provider 一键接入平台模型（D-098 / D-131） | P0 |
 | C8 | 附件与文件读写基于环境文件系统 | 复用；新增"上传到 Workspace"（P0）与"下载目录（打包 zip）"（P1） | P0 |
 | C9 | 连接状态：已连接 / 重连中 / 线路冷却 | 增加"唤醒中（带进度）/ 已休眠 / 已停止 / 升级中 / 快照中 / 重建中"；唤醒就绪后立即重连，不等待退避计时器 | P0 |
 | C10 | 通知 | 复用 T3 的回合完成、等待审批通知；Web 使用浏览器通知，桌面端使用系统通知；移动推送 P2 | P0 |
@@ -1650,8 +1621,8 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | R4 | 文件系统 RPC 的可浏览根目录限定为 `/workspace` 与 `HOME`。说明：终端与 Agent 仍能访问 `agent` 用户可读的任意文件，这项限制只用于界面，真正的隔离依赖 `og-runtime` 用户与实例边界（见 6.5、13.1） | P0 |
 | R5 | 活跃度：Runtime Agent 以 `orchestration:read` 订阅获得运行中的 run 与收尾工作；终端前台进程、浏览器标签页使用状态若无法从现有 RPC 获得，新增只读的活跃度 RPC | P0 |
 | R6 | 排空（drain）：新增管理接口，进入排空后拒绝新的 run，等待在途事件与 outbox 提交完成后返回；之后 Runtime Agent 发送 SIGTERM | P0 |
-| R7 | Provider 配置由平台写入：Runtime Agent 在启动 T3 前写入 `~/.t3/userdata/settings.json` 的 `providerInstances.<driver>.config`，包括 CLI 路径（指向 `/opt/opengent/bin`）、模型列表（`customModels`，来自模型供应商配置，见 6.5）与环境变量引用；禁用 Runtime 内的 CLI 安装、升级与 `t3 update` 自更新 | P0 |
-| R8 | 订阅登录：平台模式下默认禁用，包括隐藏入口、包装脚本拒绝登录子命令、检测并删除订阅凭据文件（见 6.5）；按 D-129 支持经平台/租户显式开关放开 | P0 |
+| R7 | Provider 配置与 `ManagedPolicy` 由平台统一声明式下发（D-131）：`og-init` 在启动期写入只读 `/etc/t3code/policy.json` 锁定 `allowedDrivers`、启动参数与受管环境变量；`runtime-agent` 按 `ProviderRewriteSpec` 绑定回环占位凭据并热同步 `customModels` 与 `acpRegistry`；禁用 Runtime 内的未受管 CLI 安装与 `t3 update` 自更新 | P0 |
+| R8 | 订阅登录：平台模式下默认禁用（隐藏入口、包装脚本拦截登录子命令、清理未授权凭据文件，见 6.5）；按 D-129 / D-131 支持经平台总闸门 + 租户开关按 Driver 白名单显式放开 | P0 |
 | R9 | 受信签发方：接受平台私钥签名的短期令牌，通过 OAuth Token Exchange 直接换取 T3 会话（见 7.3） | P1 |
 | R10 | 能力声明：在环境描述符中增加 `opengent` 能力字段（Runtime 版本、Runtime Agent 版本、平台特性开关），供客户端判断兼容 | P1 |
 | R11 | 外部 MCP 客户端接入默认关闭，由 Runtime 设置控制（实例内 Agent 仍使用内部 `/mcp`） | P0 |
@@ -1728,7 +1699,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ### 11.6 上游同步策略
 
-1. T3 Code 私有镜像是独立的**私有**仓库（`opengent7/t3code`，上游镜像加 OpenGent 改动；GitHub Fork 不能设为私有，因此不使用 Fork 功能），以 submodule 引入主仓库，保留上游历史；上游同步方式见 `docs/runtime/ops-t3code-sync.md`。基线锁定上游 main 的固定提交，优先选择与 main 接近的正式或 nightly 标签；当前基线为上游 main `726c83dd12a5c984fa8380f76cc4651935ef5960`（版本仍为 `0.1.15`，`v0.1.16-nightly.20261211.6068`（`98a435d242`）之后 47 个提交，见 D-139 与同步手册），源码子模块与 `runtime/Dockerfile` 的 npm 回退版本保持可追溯；此后每月合并一次上游，合并目标优先选择正式标签。注意 v0.0.45 不包含环境内浏览器标签页、细分权限范围与 `t3 auth pairing create --scope <scope>`（可重复），不能作为基线。
+1. T3 Code 私有镜像是独立的**私有**仓库（`opengent7/t3code`，上游镜像加 OpenGent 改动；GitHub Fork 不能设为私有，因此不使用 Fork 功能），以 submodule 引入主仓库，保留上游历史；**当前上游同步基线、同步台账与合并检查步骤统一见 [`docs/runtime/dev-t3code-sync.md`](../runtime/dev-t3code-sync.md)**（自 D-140 起，常规无架构/边界变化的同步不再写入 `decisions.md` 或递增本 PRD 版本号）。源码子模块与 `runtime/Dockerfile` 的 npm 回退版本保持可追溯。注意 v0.0.45 不包含环境内浏览器标签页、细分权限范围与 `t3 auth pairing create --scope <scope>`（可重复），不能作为基线。
 2. 改动优先放在新增包（`packages/opengent-*`）和少数扩展点（见 11.7），避免散落修改业务组件。
 3. 客户端的 OpenGent 改动用构建期开关（例如 `OPENGENT_REMOTE=1`）控制，便于与上游行为对比回归。
 4. 为改造点建立 E2E 回归用例（Playwright 覆盖 Web 与桌面端），每次合并上游后在真实实例上运行。
@@ -1754,7 +1725,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ### 11.8 客户端多语言与主题
 
-- **现状（已交付）**：T3 Code 上游与私有镜像已具备统一的 i18n 基础设施（`apps/web/src/i18n/`），客户端主界面与 OpenGent 新增界面均已提供 `zh-CN` 与 `en-US`（P0），语言设置在"设置 → 通用 → 显示"与平台账号设置中保持一致，本地与平台模式共用（D-113）。同步上游时需核对 `i18n/` 与文案变更不回退。
+- **现状（已交付）**：T3 Code 上游与私有镜像已具备统一的 i18n 基础设施（`apps/web/src/i18n/`），客户端主界面与 OpenGent 新增界面均已提供 `zh-CN` 与 `en-US`（P0），语言设置在"设置 → 通用 → 显示"与平台账号设置中保持一致，本地与平台模式共用（D-100 / D-142 结项）。同步上游时需核对 `i18n/` 与文案变更不回退。
 - **主题**：客户端沿用 T3 Code 自身的外观设置；OpenGent 新增界面使用同一套设计令牌。租户品牌主色是否作用于客户端，按 T3 主题机制演进评估。
 
 ### 11.9 桌面端分发：签名与自动更新（P0）
@@ -1912,7 +1883,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 可靠性 | 实例数据 | 休眠/唤醒/升级/重启/故障重试/重复重建不得损坏已持久化数据；恢复来源持续保护至数据恢复成功，验收见 5.3.7 |
 | 可靠性 | 控制器 | 所有操作幂等，重复执行无副作用 |
 | 可观测 | 指标 | 控制面、Gateway、Node Agent、Operator、Runtime Agent 均暴露 Prometheus 指标 |
-| 可观测 | 链路 | 创建/唤醒全链路 Trace（OpenTelemetry） |
+| 可观测 | 链路 | 元数据级 OTLP 导出（已按 D-133 / D-134 实现，遵循 GenAI Semantic Conventions，默认仅导白名单元数据）；创建/唤醒全链路 Trace 尚未实现（见 D-105） |
 | 兼容 | 浏览器 | Chrome/Edge/Firefox/Safari 最近 2 个大版本 |
 | 兼容 | 桌面端 | macOS 12+、Windows 10+、Ubuntu 22.04+ |
 | 兼容 | 执行目标 | K8s / K3s 1.27+；Docker 默认路由模式 28+（API 1.48+，显式 internal 模式仍兼容 24+）；Linux 内核 5.10+、systemd、cgroup v2；裸金属与 KVM 型 VPS；容器型 VPS（OpenVZ/LXC）仅支持 SSH 模式 |
@@ -1940,15 +1911,15 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ### 15.2 平台 API（主要）
 
-接口清单（认证、租户、项目、机器、实例、Agent 与 Runtime、配置类）见 [plan-api-and-data-model.md](plan-api-and-data-model.md) 第 1 节。最终以 `server/api/openapi.yaml` 为准。
+对外 API 契约唯一权威来源为 [`server/api/openapi.yaml`](../../server/api/openapi.yaml)（早期设计初稿已归档于 [archive/plan-api-and-data-model.md](../archive/plan-api-and-data-model.md)）。
 
 ### 15.3 Gateway 实例代理
 
-见 [plan-api-and-data-model.md](plan-api-and-data-model.md) 第 2 节；路由规则与鉴权要求见 7.2、7.3。
+运行时路由规则、两层鉴权、模型代换与 MCP 代理详述见 [`docs/runtime/arch-gateway-auth.md`](../runtime/arch-gateway-auth.md)；需求口径见 7.2、7.3。
 
 ### 15.4 隧道与内部协议（gRPC，摘要）
 
-隧道消息与 Runtime Agent ↔ 控制面接口见 [plan-api-and-data-model.md](plan-api-and-data-model.md) 第 3 节。最终以 `server/proto/` 为准。
+隧道消息与内部协议唯一权威来源为 [`server/proto/`](../../server/proto/)；架构与通信路径见 [`docs/runtime/arch-platform.md`](../runtime/arch-platform.md)。
 
 ### 15.5 SDK（P1）
 
@@ -1977,7 +1948,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 **生成、版本与发布**
 
 - 三种 SDK 都从 `openapi.yaml` 生成底层代码，再加一层手写的易用封装（认证、分页、等待操作、重试）；生成代码不手改。
-- 版本遵循 SemVer，独立于平台版本：SDK 主版本对应 API 版本（`/api/v1` → SDK 1.x）；新增接口发布次版本，破坏性变更只随 API 主版本发生。每个版本附变更说明，并标明支持的最低平台版本。
+- 版本规则（**见决策 D-101**）：1.0 之前平台、Helm Chart、桌面端与三种 SDK 统一跟随 T3 Code 基线版本号（`0.1.x`），不再独立维护 `1.x` 主版本线；每个版本附变更说明与兼容性提示。
 - 发布渠道：Go module、PyPI（包名 `opengent`）、npm（包名 `@opengent/sdk`）；离线部署包（12.4）附带三种 SDK 的发布产物。
 - 文档：每种语言提供 README、接口参考文档（由代码生成）与示例，示例至少包括"创建实例并等待运行""批量查询项目实例""管理出站规则"。
 
@@ -1990,7 +1961,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 ## 16. 数据模型（PostgreSQL 主要表）
 
-所有租户作用域的表都带 `tenant_id` 并启用行级安全（RLS）；项目作用域的表同时带 `tenant_id` 与 `project_id`。主要表与关键字段见 [plan-api-and-data-model.md](plan-api-and-data-model.md) 第 4 节，最终以迁移 SQL 为准。
+所有租户作用域的表都带 `tenant_id` 并启用 `FORCE ROW LEVEL SECURITY`；项目作用域的表同时带 `tenant_id` 与 `project_id`。权威表结构以 [`server/internal/store/migrations/`](../../server/internal/store/migrations/) 为准（早期草图已归档于 [archive/plan-api-and-data-model.md](../archive/plan-api-and-data-model.md)）。
 
 ---
 
@@ -2000,17 +1971,18 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 
 各阶段按依赖关系推进，不设固定工期；一个阶段的完成标准全部满足后才算完成，可以并行的阶段已注明。M0–M3 全部完成即首个可用版本（17.2 P0 清单）。
 
-| 阶段 | 目标 | 主要交付 | 完成标准 | 前置 / 并行 |
-| --- | --- | --- | --- | --- |
-| **M0 技术验证** | 验证核心假设 | 1）容器内以 `agent` 用户运行 `t3 serve`（只监听 127.0.0.1）+ Claude Code / Codex；2）T3 Web 与桌面端经简易子域名反向代理访问容器内 Runtime，流式线程、审批、Diff、终端、浏览器标签页可用；3）独立用户进程创建带权限范围的配对凭据，不含 `access:write`；4）停止 / 启动容器、打包卷再恢复后，线程、检查点、CLI 会话可恢复；5）gVisor 下 T3 Runtime、无头 Chrome、Agent CLI 可用；6）出站代理方案（DNS + SNI）与 Agent CLI 兼容；7）桌面端双模式切换与数据分区可行；8）确认 11.7 扩展点、端口与配置项 | 以上结论写入 `docs/design/research-t3code-poc.md`，改造清单确认；桌面签名方案按 11.9 / D-087 确认 | 无 |
-| **M1a 平台基础** | 认证、租户、项目、Docker 实例端到端跑通 | 认证与 RBAC（超级管理员 / 租户管理员 / 项目管理员 / 项目成员）、多租户基础（租户创建 / 停用、默认套餐、租户 OIDC、RLS）、项目与项目成员、通知（站内信、邮件）、执行目标（Docker）+ Node Agent + 隧道、机器可见范围、实例 CRUD 与基础生命周期（含删除宽限与撤销）、Gateway 两层鉴权与实例域名隔离（7.7）、Agent 目录与 Runtime 版本、Docker Compose 部署 | Compose 环境中跑通：超级管理员建租户 → 租户管理员建项目、接入 Docker 机器、邀请成员 → 成员创建实例并通过 T3 Web 对话 | M0 |
-| **M1b 治理能力** | 补齐 P0 治理与 Admin Web | 出站白名单（Docker）与项目级审批、Skill 与 MCP 两级条目与下发、租户公用 Agent 插件（9.8）、三级配额、三作用域密钥与模型供应商、实例规格、生命周期策略与空闲休眠 / 访问唤醒、审计、i18n 与主题框架、Admin Web P0 页面、用量计量采集 | 10.2 中 P0 页面可用；出站默认拒绝生效；空闲休眠与访问唤醒满足 G5 | M1a |
-| **M2 K8s / K3s 与数据可靠性** | Kubernetes 目标、统一 Provider 接口与沙箱平台、平台 Helm 部署、快照与重建 | 统一 Provider 接口、实例主动隧道与一致性测试（8.1、8.8.3）；模型凭据代换（6.5）；快照格式 v2（5.3.7）；OpenSandbox 与 E2B 兼容驱动（P1，8.8.2）；Operator + CRD（含 K3s）、K8s API 直连模式（kubeconfig / API Server 地址 + Token，自动部署集群内组件）、PVC / NetworkPolicy、出站白名单（K8s / K3s）、gVisor（K8s / K3s）、快照 / 重建 / 恢复（5.3.7）、同集群模式、Helm Chart（平台与 Operator）、Gateway 多副本隧道路由 | 8.3.3 验收通过（含 4C8G 单节点 K3s）；重建后数据恢复验收通过（5.3.7）；Docker、K8s 两种模式通过 Provider 一致性测试；模型凭据代换下真实回合可用且实例内没有真实 Key；快照 v2 只上传变化的块、删除任意快照不影响其他快照。P1 的两个沙箱驱动通过一致性测试，但不阻塞首个可用版本 | M1a；可与 M1b 并行 |
-| **M3 用户前端** | T3 Code 改造版 Web 与桌面端 | C1–C15、C18、R1–R8、R11–R13；平台代签的 Runtime 会话；实例列表、创建、切换、唤醒体验；本地模式与模式切换（11.10）；自签名与自动更新（11.9，D-087） | 11.4.4 的断线与恢复场景全部通过；签名安装包可安装并自动更新 | M0；可与 M1、M2 并行，联调依赖 M1a |
-| **M4 SSH 与生命周期完善** | SSH Host 与长期未用回收 | SSH 主机接入与实例实现、长期未用回收 + 回收快照 + 归档恢复、成员离职处理 | 8.5.4 验收通过；回收后在保留期内恢复成功 | M1b |
-| **M5 增强** | P1 功能 | 移动端、受信签发方（R9）、gVisor（Docker）、定时快照、版本自动验证门禁、`scheduled` / `canary` 升级策略、Break-glass、OIDC 国内 IdP、用量报表、审计员角色、个人 API Token 与服务账号、Skill / MCP"仅允许托管条目"策略、Go / Python / TypeScript SDK（15.5）、租户自助注册与多套餐、域名验证、租户删除与数据导出、离线部署包、客户端 i18n（按 11.8 结论） | 按功能逐项验收 | M0–M3 |
-| **M6** | P2 功能 | 平台资源池（跨租户共享机器，强制 gVisor）、Kata 沙箱、SSH 目标 bubblewrap 增强、LLM 代理、更多 Agent 适配器、端口预览、定时任务、MCP 端点、自定义镜像、IDE 联动、只读分享 | 按功能逐项验收 | 按需 |
-| **M7** | P2 沙箱平台扩展 | 更多沙箱平台驱动（8.8.2）：Vercel Sandbox、Daytona；以 E2B 驱动验证 Perplexity SPACE；平台侧出站白名单直连（`egress=platform`） | 各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新 | M2 |
+| 阶段 | 状态 | 目标 | 主要交付 | 完成标准 | 前置 / 并行 |
+| --- | --- | --- | --- | --- | --- |
+| **M0 技术验证** | 已完成 | 验证核心假设 | 1）容器内以 `agent` 用户运行 `t3 serve`（只监听 127.0.0.1）+ Claude Code / Codex；2）T3 Web 与桌面端经简易子域名反向代理访问容器内 Runtime，流式线程、审批、Diff、终端、浏览器标签页可用；3）独立用户进程创建带权限范围的配对凭据，不含 `access:write`；4）停止 / 启动容器、打包卷再恢复后，线程、检查点、CLI 会话可恢复；5）gVisor 下 T3 Runtime、无头 Chrome、Agent CLI 可用；6）出站代理方案（DNS + SNI）与 Agent CLI 兼容；7）桌面端双模式切换与数据分区可行；8）确认 11.7 扩展点、端口与配置项 | 以上结论写入 `docs/design/research-t3code-poc.md`，改造清单确认；桌面签名方案按 11.9 / D-087 确认 | 无 |
+| **M1a 平台基础** | 已完成 | 认证、租户、项目、Docker 实例端到端跑通 | 认证与 RBAC（超级管理员 / 租户管理员 / 项目管理员 / 项目成员）、多租户基础（租户创建 / 停用、默认套餐、租户 OIDC、RLS）、项目与项目成员、通知（站内信、邮件）、执行目标（Docker）+ Node Agent + 隧道、机器可见范围、实例 CRUD 与基础生命周期（含删除宽限与撤销）、Gateway 两层鉴权与实例域名隔离（7.7）、Agent 目录与 Runtime 版本、Docker Compose 部署 | Compose 环境中跑通：超级管理员建租户 → 租户管理员建项目、接入 Docker 机器、邀请成员 → 成员创建实例并通过 T3 Web 对话 | M0 |
+| **M1b 治理能力** | 已完成 | 补齐 P0 治理与 Admin Web | 出站白名单（Docker）与项目级审批、Skill 与 MCP 两级条目与下发、租户公用 Agent 插件（9.8）、三级配额、三作用域密钥与模型供应商、实例规格、生命周期策略与空闲休眠 / 访问唤醒、审计、i18n 与主题框架、Admin Web P0 页面、用量计量采集 | 10.2 中 P0 页面可用；出站默认拒绝生效；空闲休眠与唤醒满足 G5 | M1a |
+| **M2 K8s / K3s 与数据可靠性** | 已完成 | Kubernetes 目标、统一 Provider 接口与沙箱平台、平台 Helm 部署、快照与重建 | 统一 Provider 接口、实例主动隧道与一致性测试（8.1、8.8.3）；模型凭据代换（6.5）；快照格式 v2（5.3.7）；OpenSandbox 与 E2B 兼容驱动（P1，8.8.2）；Operator + CRD（含 K3s）、K8s API 直连模式（kubeconfig / API Server 地址 + Token，自动部署集群内组件）、PVC / NetworkPolicy、出站白名单（K8s / K3s）、gVisor（K8s / K3s）、快照 / 重建 / 恢复（5.3.7）、同集群模式、Helm Chart（平台与 Operator）、Gateway 多副本隧道路由 | 8.3.3 验收通过（含 4C8G 单节点 K3s）；重建后数据恢复验收通过（5.3.7）；Docker、K8s 两种模式通过 Provider 一致性测试；模型凭据代换下真实回合可用且实例内没有真实 Key；快照 v2 只上传变化的块、删除任意快照不影响其他快照 | M1a；可与 M1b 并行 |
+| **M3 用户前端** | 已完成 | T3 Code 改造版 Web 与桌面端 | C1–C15、C18、R1–R8、R11–R13；平台代签的 Runtime 会话；实例列表、创建、切换、唤醒体验；本地模式与模式切换（11.10）；自签名与自动更新（11.9，D-087） | 11.4.4 的断线与恢复场景全部通过；签名安装包可安装并自动更新 | M0；可与 M1、M2 并行，联调依赖 M1a |
+| **M4 SSH 与生命周期完善** | 已完成 | SSH Host 与长期未用回收 | SSH 主机接入与实例实现、长期未用回收 + 回收快照 + 归档恢复、成员离职处理 | 8.5.4 验收通过；回收后在保留期内恢复成功 | M1b |
+| **M5 增强** | 基本完成（移动端延期，见 D-100） | P1 功能 | 移动端（**已延期，见 D-100**）、受信签发方（R9）、gVisor（Docker）、定时快照、版本自动验证门禁、`scheduled` / `canary` 升级策略、Break-glass、OIDC 国内 IdP、用量报表、审计员角色、个人 API Token 与服务账号、Skill / MCP"仅允许托管条目"策略、Go / Python / TypeScript SDK（15.5）、租户自助注册与多套餐、域名验证、租户删除与数据导出、离线部署包、客户端 i18n（已交付，见 D-142） | 按功能逐项验收 | M0–M3 |
+| **M6** | 已完成（未做项见 D-100） | P2 功能 | 平台资源池（跨租户共享机器，强制 gVisor）、Kata 沙箱、SSH 目标 bubblewrap 增强（不单独实施，见 D-100）、LLM 代理、更多 Agent 适配器、端口预览、定时任务、MCP 端点、自定义镜像、IDE 联动、只读分享 | 按功能逐项验收 | 按需 |
+| **M7** | 已完成（Vercel 付费套餐待验） | P2 沙箱平台扩展 | 更多沙箱平台驱动（8.8.2）：Vercel Sandbox、Daytona、`cubesandbox` / `space` 独立驱动（D-128）；平台侧出站白名单直连（`egress=platform`） | 各驱动通过 Provider 一致性测试；`research-sandbox-providers.md` 平台表复核更新 | M2 |
+| **M8+ 持续迭代** | 进行中 | 深度治理与客户端融合 | 内置 Magpie 模型网关深度对齐与全量联动（D-123–D-137）、远程 MCP Gateway 代理与安全扫描（D-126 / D-134）、Runtime 自动登记与统一 `ManagedPolicy`（D-131，Phase 0 待实测）、客户端云端环境融合（`plan-client-instance-environment.md`）、Compute Fleet（§8.9，待 §18.2 确认） | 按各专项方案与决策逐项验收 | M2 / M3 / M6 |
 
 §8.9 的 Compute Fleet 是 M2 统一 Provider 和 M1b 治理能力之上的后续规划，依赖相应目标的接入与数据保留能力；不回填已完成的 M2/M6/M7，不改变首版 P0 清单，阶段编号与首批目标待 §18.2 评审。本机缓存只读验收是 M3 客户端的后续改进，不依赖 Fleet。Admin Web 导航分组重排与双层概览补齐（含租户操作列表 `listOperations`、租户系统状态 `getSystemStatus` 与超级管理员平台概览 `getPlatformOverview`）属 M1b 已交付控制台之上的体验改进，不影响已有阶段的验收结论。
 
@@ -2020,8 +1992,8 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 2. Docker Host 与 Kubernetes / K3s 执行目标接入（K8s 支持 Operator 与 API 直连两种模式）、节点状态、封锁/排空。
 3. 沙箱隔离：L1 加固基线（全部目标）、沙箱等级字段与调度过滤（gVisor：K8s / K3s 为 P0，随 M2；Docker 为 P1，随 M5）。
 4. 实例：创建、启动、停止、休眠、唤醒、重启、删除（宽限期与撤销）、保持唤醒、钉住。
-5. 空闲自动休眠；访问自动唤醒。
-6. Agent 目录（Claude Code、Codex、OpenCode、Cursor CLI）、版本拉取、手动验证、stable/beta 发布、`on-next-start` / `when-idle` 升级、回滚、拉黑。
+5. 空闲自动休眠；显式授权入口唤醒，普通被动入口不触发唤醒（D-141）。
+6. Agent 与 Provider 目录（覆盖范围按 §18.2 第 10 项与 D-131）、Runtime 自描述自动登记、发布与回滚、拉黑。
 7. Runtime 版本与基础镜像管理、兼容约束。
 8. 实例规格、生命周期策略、三级配额、租户 / 项目 / 成员密钥与模型供应商；模型 Key 默认代换，真实 Key 不进入实例（6.5）。
 9. 审计日志。
@@ -2033,7 +2005,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 15. 多语言（简体中文、英文）与多主题（明暗 × 色彩主题 + 租户品牌主色），覆盖 Admin Web 与客户端中 OpenGent 新增的界面。
 16. 实例域名与 Cookie 隔离（7.7）；用量计量采集（6.9）。
 17. 出站网络默认拒绝 + 白名单，含项目级放行申请与租户管理员审批（8.6.7）；快照、重建与恢复（5.3.7）。
-18. 桌面端：本地模式（11.10）、自签名与自动更新（11.9，D-087）；平台模式禁止个人订阅账号（6.5）。
+18. 桌面端：本地模式（11.10）、自签名与自动更新（11.9，D-087）；平台模式默认禁止个人订阅账号（6.5，可按 D-129 / D-131 显式开关放开）。
 19. Skill 与 MCP：租户公用 / 项目自用两级条目、默认启用 / 可选（项目可停用租户公用条目）、成员按实例开关、同步下发与拉黑；Agent 插件：租户公用、发布前审查、成员按实例选择（9.8）。
 
 ---
@@ -2051,10 +2023,10 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | gVisor 与 Agent CLI 自带沙箱（seccomp/bubblewrap）、无头 Chrome 叠加后不兼容或性能超预期 | L2 无法默认启用 | M0/M2 逐项验证（8.6.5、8.6.6）；不兼容时按 Agent 逐个降级；L2 保留为可选等级而非强制 |
 | Kata 需要节点支持硬件虚拟化，VPS（尤其云主机）通常不开放嵌套虚拟化 | L3 覆盖率低 | 节点能力上报部署形态与 `/dev/kvm` 后由调度器过滤；文档给出裸金属/支持嵌套虚拟化机型的部署指引 |
 | 容器型 VPS（OpenVZ/LXC）无法运行 Docker、gVisor、Kata | 部分用户的主机无法接入 | 预检拦截并明确提示；支持矩阵（第 8 章）引导这类主机改用 SSH 模式 |
-| Agent CLI 服务条款限制服务器部署或共享 | 合规风险 | 平台模式只用 API Key、禁止个人订阅账号（6.5）；法务确认 |
+| Agent CLI 服务条款限制服务器部署或共享 | 合规风险 | 平台模式默认只用 API Key、禁止个人订阅账号（6.5）；按 D-129 / D-131 显式开启个人订阅开关时记审计并由开启方承担上游条款责任；法务确认 |
 | 出站默认白名单影响开发体验（依赖安装、访问文档站点失败） | 成员抱怨、效率下降 | 内置预设覆盖常用源；拦截记录可查；一键申请放行（P1） |
 | 自签名缺少系统公有信任，Gatekeeper / SmartScreen 或组织策略可能拦截 | 安装与更新需按目标系统策略验证 | 核对签名完整性与身份一致性，分别验收安装和自动更新；公共可信证书与公证作为未来可选扩展（11.9，D-087） |
-| 平台模式禁止订阅账号只能做到检测与审计，无法完全阻止 | 个别成员绕过 | 包装脚本 + 凭据文件检测 + 审计通知；在服务条款中明确 |
+| 平台模式默认禁止订阅账号只能做到检测与审计，无法完全阻止 | 个别成员绕过 | 包装脚本 + 凭据文件检测 + 审计通知；按 D-129 / D-131 显式放开时按 Driver 白名单审计管控，并在服务条款中明确 |
 | K8s 网络存储挂载慢导致唤醒超时 | 体验下降 | 推荐本地 SSD StorageClass；镜像与 Package 预热；唤醒进度展示 |
 | SSH 目标隔离弱 | 安全风险 | 标注可信主机、限制可用项目（6.8.7）、推荐 Docker 模式 |
 | 注入到实例内的 API Key 可被成员读取 | 密钥泄露 | 模型 Key 默认代换，真实 Key 不进入实例（6.5，P0）；其余直接注入的密钥告知风险；Git 凭据临时获取为 P1 |
@@ -2063,7 +2035,7 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 长连接经过多层代理（LB/Ingress/Gateway/隧道） | 断线频繁 | 心跳、超时统一配置；客户端重连与事件补发 |
 | 各 Agent 的 Skill / MCP / 插件目录与配置格式不同，且随版本变化 | 下发失败或 Agent 升级后失效 | Runtime Agent 按 Agent 做适配层；纳入 9.4 版本验证门禁 |
 | SDK 与 API 演进不同步，或接口描述不完整导致生成的 SDK 难用 | 对接方体验差、出现不兼容 | SDK 从 `openapi.yaml` 生成并由 CI 校验一致；15.1 要求每个接口有 `operationId`、示例与错误码；共用契约测试 |
-| 客户端全量翻译涉及上游组件，合并上游时易产生文案或运行冲突 | 合并上游冲突或文案遗漏 | 已接入统一 i18n（`zh-CN` / `en-US`，11.8、D-113）；每次合并上游时核对 `i18n/` 与 OpenGent 扩展文案不回退 |
+| 客户端全量翻译涉及上游组件，合并上游时易产生文案或运行冲突 | 合并上游冲突或文案遗漏 | 已接入统一 i18n（`zh-CN` / `en-US`，11.8、D-142）；每次合并上游时核对 `i18n/` 与 OpenGent 扩展文案不回退 |
 | 独立实例域名提高私有化部署门槛（额外域名、DNS 与证书） | 部署受阻 | 私有化允许同域降级（标注风险），由 7.7 的其余措施兜底；SaaS 部署强制独立域名 |
 | 平台资源池（P2）强制 gVisor，部分 Agent 或无头 Chrome 在 gVisor 下不兼容 | 资源池能力受限 | M0 验证（8.6.6）；不兼容的 Agent 在资源池上禁用并在界面提示，租户可改用自有机器 |
 
@@ -2098,8 +2070,8 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 23 | 首批支持插件的 Agent（2026-10-13） | Claude Code 与 Codex；2026-10-15 调研确认 OpenCode 使用 JS/TS 插件，Cursor 支持 Agent Plugins / Cursor 插件格式（D-040）；两者仍需独立适配与安装验证，完成前不显示插件能力 | 9.8 |
 | 24 | 沙箱平台的出站控制、模板构建与 SaaS 开放方式（2026-10-17） | 出站全部经实例隧道回到平台出站代理（`egress=tunnel`），平台侧只放行 Gateway，带宽由平台承担；模板由控制面用租户的平台凭据按目标构建；SaaS 托管的沙箱平台默认关闭，由超级管理员在套餐中开放、租户管理员显式开启 | 8.8.3、8.8.4 |
 | 25 | 模型凭据代换的优先级（2026-10-17） | 从 P2（LLM 代理）提前到 P0，随 M2 交付最小版：只覆盖模型 API，平台侧只改写认证头；虚拟 Key、路由与用量仍由模型网关方案负责（D-057） | 6.5 |
-| 27 | 模型网关读取正文元数据与进程形态（2026-10-21） | 默认只在模型网关路径的内存中读取固定白名单的协议元数据（D-076），并允许在内存中解析与改写正文以做跨协议转换（D-078）；网关作为插件挂在 `cmd/gateway` 的代换监听上，实例内不用虚拟 Key（D-077）。2026-12-07 调整为：正文日志/错误回显、网关工具/内容能力与策略/扩展限制均改为默认保守的平台/租户可配置开关（D-129） | 6.5、6.9 |
 | 26 | 快照格式（2026-10-17） | M2 改为切块格式 v2：按内容切块、按实例去重、只上传变化的块；不做跨实例去重；v1 快照保留可恢复（D-058） | 5.3.7 |
+| 27 | 模型网关读取正文元数据与进程形态（2026-10-21） | 默认只在模型网关路径的内存中读取固定白名单的协议元数据（D-076），并允许在内存中解析与改写正文以做跨协议转换（D-078）；网关作为插件挂在 `cmd/gateway` 的代换监听上，实例内不用虚拟 Key（D-077）。2026-12-07 调整为：正文日志/错误回显、网关工具/内容能力与策略/扩展限制均改为默认保守的平台/租户可配置开关（D-129），关闭开关时同步物理清除历史留存字段（D-142） | 6.5、6.9 |
 
 新的待决问题：
 
@@ -2108,12 +2080,13 @@ T3 Code 本身就是"执行在环境、客户端远程控制"的架构，数据�
 | 28 | 本地模式的环境没有公网地址、也不在同一局域网时，手机或另一台电脑怎样连接（2026-11-21） | 临时使用上游 T3 Connect（D-108）。备选：经 Gateway 的 OpenGent 个人环境中继（机器主动回连 Tunnel Hub，登录 OpenGent 账号后在任意客户端可见）。需要确定：与 D-098 的关系、流量经过平台的告知或端到端加密、个人环境在哪种模式的列表中出现（11.10）、手机端是否需要 OpenGent 自己的移动端、租户管理员开关与带宽成本 | 11.10、C1、C12 |
 | 29 | Compute Fleet 的首期阶段、云账号和隔离单位 | 首批云厂商、地域与数据处理方、目标类型、VM 由平台还是租户账号持有、主机是否项目独占、是否允许同项目成员共用 SSH 主机，须在实现前确认。项目获准使用容量不等于可以处置云资源（D-114） | 6.8.7、8.9、17.1 |
 | 30 | 谁承担云主机运行、闲置磁盘及快照费用，谁可授权自动回收 | §6.9 的实例用量不等于云账单。本期不做支付；成本归属、管理员手动开机还是预授权调度器自动扩容、租户 / 项目台数与预算上限、缩容是否只停机、自动销毁的授权人 / 保留期 / 数据恢复条件均未定。未确认前不得因闲置或对账差异自动删盘 | 5.3.7、6.9、8.9 |
+| 31 | 模型网关层接入社区订阅认证插件（Copilot / Cursor / Kiro / Qoder / Trae / Factory）的产品与法务授权（2026-12-12） | 按 D-142 已从离线回退目录清空、在默认目录隐藏并禁止 `*` / `@scope/*` 通配符放行（仅允许管理员在白名单显式逐项列出具体包名）。待产品与法务逐供应商确认是否正式上架、是否归入 R8 租户个人订阅开关体系、以及与 D-095 / D-099 暂缓口径的最终关系 | 6.5、13.3、D-095、D-099、D-142 |
 
 ---
 
 ## 附录 A：关键时序
 
-创建实例、访问休眠实例、空闲休眠三条关键时序见 [plan-execution-runtime.md](plan-execution-runtime.md) 第 7 节。
+创建实例、休眠与唤醒（含被动 409 与显式唤醒）、空闲休眠三条关键时序见 [arch-platform.md](../runtime/arch-platform.md) 与 [spec-instance-state-machine.md](../runtime/spec-instance-state-machine.md)（历史初版时序归档于 [archive/plan-execution-runtime.md](../archive/plan-execution-runtime.md)）。
 
 ## 附录 B：参考
 

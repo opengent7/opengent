@@ -62,6 +62,7 @@
     "archiveInstance": "Archive instance",
     "restoreInstance": "Restore archived instance",
     "purgeInstance": "Purge instance",
+    "previewDeleteInstances": "Preview bulk instance deletion impact",
     "transferInstance": "Transfer instance owner",
     "upgradeInstance": "Upgrade instance",
     "connectInstance": "Connect to instance",

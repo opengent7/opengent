@@ -51,6 +51,7 @@ export const idempotentWrites: readonly (readonly [string, string])[] = [
   ["DELETE", "/instance-classes/{class}"],
   ["PUT", "/instance-classes/{class}"],
   ["POST", "/instances"],
+  ["POST", "/instances:delete-preview"],
   ["DELETE", "/instances/{instance}"],
   ["PATCH", "/instances/{instance}"],
   ["POST", "/instances/{instance}:archive"],

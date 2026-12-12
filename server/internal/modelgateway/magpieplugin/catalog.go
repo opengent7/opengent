@@ -182,61 +182,8 @@ func sanitizeHTTPSURL(raw string) string {
 	return u.String()
 }
 
+// curatedFallbackCatalog 默认返回空列表（D-095 / D-099 / D-142）：源码不硬编码推荐未经逐供应商授权的社区订阅认证插件；
+// 离线或远端目录不可达时，由管理员手动输入经平台白名单审批的插件 spec。
 func curatedFallbackCatalog() []domain.MagpiePluginCatalogEntry {
-	return []domain.MagpiePluginCatalogEntry{
-		{
-			Spec:        "@magpie-community/opencode-copilot-auth",
-			Package:     "@magpie-community/opencode-copilot-auth",
-			Repo:        "magpie-community/plugins",
-			Name:        "GitHub Copilot",
-			Description: "Connect GitHub Copilot subscriptions via OpenCode v1 provider plugin (OAuth device code + model catalog).",
-			ProviderID:  "github-copilot",
-			Website:     "https://github.com/features/copilot",
-		},
-		{
-			Spec:        "@magpie-community/opencode-cursor-auth",
-			Package:     "@magpie-community/opencode-cursor-auth",
-			Repo:        "magpie-community/plugins",
-			Name:        "Cursor",
-			Description: "Connect Cursor subscription models through Magpie community OpenCode provider plugin.",
-			ProviderID:  "cursor",
-			Website:     "https://cursor.com",
-		},
-		{
-			Spec:        "@magpie-community/opencode-kiro-auth",
-			Package:     "@magpie-community/opencode-kiro-auth",
-			Repo:        "magpie-community/plugins",
-			Name:        "Kiro",
-			Description: "Connect AWS Kiro subscription models via OpenCode v1 provider plugin.",
-			ProviderID:  "kiro",
-			Website:     "https://kiro.dev",
-		},
-		{
-			Spec:        "@magpie-community/opencode-qoder-auth",
-			Package:     "@magpie-community/opencode-qoder-auth",
-			Repo:        "magpie-community/plugins",
-			Name:        "Qoder",
-			Description: "Connect Qoder subscription models via OpenCode v1 provider plugin.",
-			ProviderID:  "qoder",
-			Website:     "https://qoder.com",
-		},
-		{
-			Spec:        "@magpie-community/opencode-trae-auth",
-			Package:     "@magpie-community/opencode-trae-auth",
-			Repo:        "magpie-community/plugins",
-			Name:        "Trae",
-			Description: "Connect Trae subscription models via OpenCode v1 provider plugin.",
-			ProviderID:  "trae",
-			Website:     "https://www.trae.ai",
-		},
-		{
-			Spec:        "@magpie-community/opencode-factory-auth",
-			Package:     "@magpie-community/opencode-factory-auth",
-			Repo:        "magpie-community/plugins",
-			Name:        "Factory (Droid)",
-			Description: "Connect Factory subscription models via OpenCode v1 provider plugin.",
-			ProviderID:  "factory",
-			Website:     "https://factory.ai",
-		},
-	}
+	return []domain.MagpiePluginCatalogEntry{}
 }

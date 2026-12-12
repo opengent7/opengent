@@ -909,6 +909,14 @@ class InstanceClassSandboxLevel(_StrEnum):
     KATA = "kata"
 
 
+class InstanceDeletePreviewOutcome(_StrEnum):
+    IMMEDIATE_PURGE = "immediate_purge"
+    GRACE_PERIOD = "grace_period"
+    RECOVERY_PROTECTED = "recovery_protected"
+    RECOVERY_BLOCKED = "recovery_blocked"
+    INELIGIBLE = "ineligible"
+
+
 class InstanceDesiredState(_StrEnum):
     RUNNING = "running"
     HIBERNATED = "hibernated"
@@ -4681,6 +4689,26 @@ class DailyUsageList(_ExtraModel[Any]):
 
 
 @define
+class DeletePreviewPolicyImpact(_ExtraModel[Any]):
+    id: str
+    name: str
+    enabled: bool
+    will_disable: bool
+
+
+@define
+class DeletePreviewRouteGroupImpact(_ExtraModel[Any]):
+    id: str
+    name: str
+    model_slug: str
+    status: str
+    published: bool
+    will_disable: bool
+    remaining_member_count: int
+    decision_model_cleared: bool
+
+
+@define
 class DeleteTenantRequest(_ExtraModel[Any]):
     confirm_slug: str
     reason: Unset | str = UNSET
@@ -5296,6 +5324,25 @@ class InstanceClassInput(_ExtraModel[Any]):
 @define
 class InstanceClassList(_ExtraModel[Any]):
     items: list[InstanceClass]
+
+
+@define
+class InstanceDeletePreviewItem(_ExtraModel[Any]):
+    instance_id: str
+    name: str
+    state: str
+    outcome: InstanceDeletePreviewOutcome
+    deletion_grace_hours: int
+
+
+@define
+class InstanceDeletePreviewResponse(_ExtraModel[Any]):
+    immediate_purge_count: int
+    grace_period_count: int
+    recovery_protected_count: int
+    recovery_blocked_count: int
+    ineligible_count: int
+    items: list[InstanceDeletePreviewItem]
 
 
 @define
@@ -6756,6 +6803,13 @@ class ModelGatewayProviderCapability(_ExtraModel[Any]):
 
 
 @define
+class ModelGatewayProviderDeletePreview(_ExtraModel[Any]):
+    provider_id: str
+    affected_route_groups: list[DeletePreviewRouteGroupImpact]
+    affected_policies: list[DeletePreviewPolicyImpact]
+
+
+@define
 class ModelGatewayProviderDeletion(_ExtraModel[Any]):
     managed_keys: ModelGatewayProviderDeletionManagedKeys
 
@@ -7355,6 +7409,16 @@ class ModelRouteGroup(_ExtraModel[Any]):
 
 
 @define
+class ModelRouteGroupDeletePreview(_ExtraModel[Any]):
+    route_group_id: str
+    status: str
+    published: bool
+    affected_policies: list[DeletePreviewPolicyImpact]
+    affected_virtual_keys_count: int
+    fail_closed_virtual_keys_count: int
+
+
+@define
 class ModelRouteGroupGlobalHealthItem(_ExtraModel[Any]):
     route_group_id: str
     name: str
@@ -7926,6 +7990,12 @@ class PoolGrant(_ExtraModel[Any]):
 @define
 class PoolGrantList(_ExtraModel[Any]):
     items: list[PoolGrant]
+
+
+@define
+class PreviewDeleteInstancesRequest(_ExtraModel[Any]):
+    instance_ids: list[str]
+    force: Unset | bool = False
 
 
 @define
@@ -10138,6 +10208,8 @@ __all__ = [
     "CustomImageVulnerabilitySeverity",
     "DailyUsage",
     "DailyUsageList",
+    "DeletePreviewPolicyImpact",
+    "DeletePreviewRouteGroupImpact",
     "DeleteTenantRequest",
     "DesktopChannel",
     "DesktopChannelPolicy",
@@ -10251,6 +10323,9 @@ __all__ = [
     "InstanceClassInputSandboxLevel",
     "InstanceClassList",
     "InstanceClassSandboxLevel",
+    "InstanceDeletePreviewItem",
+    "InstanceDeletePreviewOutcome",
+    "InstanceDeletePreviewResponse",
     "InstanceDesiredState",
     "InstanceEgressWarning",
     "InstanceEgressWarningCode",
@@ -10524,6 +10599,7 @@ __all__ = [
     "ModelGatewayProviderCapabilityReason",
     "ModelGatewayProviderCapabilityStatus",
     "ModelGatewayProviderConversion",
+    "ModelGatewayProviderDeletePreview",
     "ModelGatewayProviderDeletion",
     "ModelGatewayProviderDeletionManagedKeys",
     "ModelGatewayProviderEffortRounding",
@@ -10622,6 +10698,7 @@ __all__ = [
     "ModelRouteDecisionModel",
     "ModelRouteDecisionModelProtocol",
     "ModelRouteGroup",
+    "ModelRouteGroupDeletePreview",
     "ModelRouteGroupGlobalHealthItem",
     "ModelRouteGroupGlobalHealthItemManagedMode",
     "ModelRouteGroupGlobalHealthItemStatus",
@@ -10713,6 +10790,7 @@ __all__ = [
     "PluginSecretRef",
     "PoolGrant",
     "PoolGrantList",
+    "PreviewDeleteInstancesRequest",
     "ProbeSkillCandidate",
     "ProbeSkillSourceMeta",
     "ProbeSkillSourceMetaType",

@@ -42,6 +42,7 @@ type InstanceService interface {
 	SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (service.InstanceView, error)
 	AgentVersionChoice(ctx context.Context, instanceID string) (service.AgentVersionChoice, error)
 	Rename(ctx context.Context, instanceID, name string) (service.InstanceView, error)
+	PreviewDelete(ctx context.Context, instanceIDs []string, force bool) (*service.InstanceDeletePreview, error)
 }
 
 // 须先于实例读写调用：complete 与实例重置同事务提交，保证后续读取不早于该闸门。
@@ -228,6 +229,31 @@ func (a *API) DeleteInstance(ctx context.Context, req gen.DeleteInstanceRequestO
 		return nil, err
 	}
 	return gen.DeleteInstance202JSONResponse{InstanceOperationJSONResponse: op}, nil
+}
+
+func (a *API) PreviewDeleteInstances(ctx context.Context, req gen.PreviewDeleteInstancesRequestObject) (gen.PreviewDeleteInstancesResponseObject, error) {
+	out, err := requireBody(req.Body, func(b *gen.PreviewDeleteInstancesRequest) (*service.InstanceDeletePreview, error) {
+		return a.Instances.PreviewDelete(ctx, b.InstanceIds, deref(b.Force))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.PreviewDeleteInstances200JSONResponse{
+		ImmediatePurgeCount:    out.ImmediatePurgeCount,
+		GracePeriodCount:       out.GracePeriodCount,
+		RecoveryProtectedCount: out.RecoveryProtectedCount,
+		RecoveryBlockedCount:   out.RecoveryBlockedCount,
+		IneligibleCount:        out.IneligibleCount,
+		Items: mapSlice(out.Items, func(it service.InstanceDeletePreviewItem) gen.InstanceDeletePreviewItem {
+			return gen.InstanceDeletePreviewItem{
+				InstanceId:         it.InstanceID,
+				Name:               it.Name,
+				State:              it.State,
+				Outcome:            gen.InstanceDeletePreviewOutcome(it.Outcome),
+				DeletionGraceHours: int(it.DeletionGraceHours),
+			}
+		}),
+	}, nil
 }
 
 func (a *API) StartInstance(ctx context.Context, req gen.StartInstanceRequestObject) (gen.StartInstanceResponseObject, error) {

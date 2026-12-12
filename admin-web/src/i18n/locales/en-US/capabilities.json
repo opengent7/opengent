@@ -324,7 +324,7 @@
     "disabledToolsBadge": "{count} disabled",
     "disabledTools": {
       "label": "Disabled tools (disabled_tools)",
-      "help": "One MCP tool name per line or comma-separated. Blocked at the Gateway proxy and synced to supporting agents (Claude Code, Codex, OpenCode, Qwen Code).",
+      "help": "One MCP tool name per line or comma-separated. Hard server-side filtering and blocking (JSON-RPC -32602 on tools/call) is enforced only in Gateway proxy mode; direct remote and local stdio modes sync to supporting agent configs on a best-effort basis without control-plane enforcement.",
       "placeholder": "delete_repository\ndrop_table",
       "discoverAction": "Test & discover tools",
       "discovering": "Discovering tools…",

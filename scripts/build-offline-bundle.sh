@@ -9,7 +9,7 @@
 #   --build          本机 buildx 构建（--platform linux/<arch>，需 T3_ARTIFACT 等构建参数）
 set -euo pipefail
 
-VERSION="" RUNTIME_IMAGE="" ARCH=amd64 SOURCE=registry REGISTRY=registry.cn-hangzhou.aliyuncs.com/opengent OUTPUT=dist/offline INCLUDE_OPTIONAL=0
+VERSION="" RUNTIME_IMAGE="" ARCH=amd64 SOURCE=registry REGISTRY=registry.cn-hangzhou.aliyuncs.com/opengent OUTPUT=dist/offline INCLUDE_OPTIONAL=0 LIST_THIRD_PARTY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION=$2; shift 2 ;;
@@ -18,17 +18,60 @@ while [ $# -gt 0 ]; do
     --from-registry) SOURCE=registry; REGISTRY=$2; shift 2 ;;
     --build) SOURCE=build; shift ;;
     --include-optional) INCLUDE_OPTIONAL=1; shift ;;
+    --list-third-party) LIST_THIRD_PARTY=1; shift ;;
     --output) OUTPUT=$2; shift 2 ;;
     -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+# 按 docker-compose.yml 的实际服务定义提取第三方镜像：
+# 默认（INCLUDE_OPTIONAL=0）包含全部未配置 profiles 的默认启动服务（如 postgres、mailpit、registry），
+# 保证离线 install.sh compose --pull never 镜像闭包完整；传入 --include-optional 时额外打包含 profiles 的可选服务。
+resolve_third_party_images() {
+  awk -v inc_opt="$INCLUDE_OPTIONAL" '
+    function flush() {
+      if (svc != "" && img != "" && img !~ /^opengent\//) {
+        if (inc_opt == 1 || has_profiles == 0) {
+          print img
+        }
+      }
+      svc = ""; img = ""; has_profiles = 0
+    }
+    /^services:[[:space:]]*$/ { in_services = 1; next }
+    in_services && /^[^[:space:]#]/ { flush(); in_services = 0; next }
+    !in_services { next }
+    /^  [A-Za-z0-9_.-]+:[[:space:]]*(#.*)?$/ {
+      flush()
+      svc = $1
+      sub(/:$/, "", svc)
+      next
+    }
+    /^    profiles:[[:space:]]*/ { has_profiles = 1; next }
+    /^    image:[[:space:]]*/ {
+      line = $0
+      sub(/^    image:[[:space:]]*/, "", line)
+      sub(/[[:space:]]+#.*$/, "", line)
+      gsub(/^["'\'']|["'\'']$/, "", line)
+      img = line
+      next
+    }
+    END { flush() }
+  ' "$ROOT/deploy/compose/docker-compose.yml" | LC_ALL=C sort -u
+}
+
+if [ "$LIST_THIRD_PARTY" -eq 1 ]; then
+  resolve_third_party_images
+  exit 0
+fi
+
 [ -n "$VERSION" ] || { echo "--version is required" >&2; exit 2; }
 [ -n "$RUNTIME_IMAGE" ] || { echo "--runtime-image is required (a digest-pinned Runtime image)" >&2; exit 2; }
 case "$RUNTIME_IMAGE" in *@sha256:*) ;; *) echo "--runtime-image must be pinned by digest" >&2; exit 2 ;; esac
 case "$ARCH" in amd64|arm64) ;; *) echo "--arch must be amd64 or arm64" >&2; exit 2 ;; esac
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NAME="opengent-offline-${VERSION}-linux-${ARCH}"
 OUT="$OUTPUT/$NAME"
 rm -rf "$OUT"
@@ -51,15 +94,9 @@ done
 echo "==> third-party images"
 THIRD=()
 while IFS= read -r img; do
-  if [ "$INCLUDE_OPTIONAL" -eq 0 ]; then
-    case "$img" in
-      *mailpit*|*sub2api*|*silo*) continue ;;
-    esac
-  fi
+  [ -n "$img" ] || continue
   THIRD+=("$img")
-done < <(
-  grep -E '^[[:space:]]+image:' "$ROOT/deploy/compose/docker-compose.yml" | sed -E 's/^[[:space:]]+image:[[:space:]]*//' |
-    grep -v '^opengent/' | sort -u)
+done < <(resolve_third_party_images)
 for img in "${THIRD[@]}"; do
   docker pull -q --platform "$PLATFORM" "$img" >/dev/null
 done

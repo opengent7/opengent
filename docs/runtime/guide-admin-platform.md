@@ -1,10 +1,10 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-12-02（基线提交 13de2009；平台概览展示跨全部租户的全平台指标条、近 7 / 30 天跨租户运行趋势与唤醒成功率、各租户实例与资源排行、平台底层组件明细状态及治理待办）。此前 2026-10-26（"替换日志中的 Key 与令牌"识别的格式扩展到 URL 编码的 Key、`Authorization: Token`、AWS Secret Access Key、`password=` / `"password":` 等赋值与跨行的 PEM 私钥块，第 333 项）。此前 2026-10-25（"Agent CLI 来源"卡片中的管理员开关：允许租户覆盖、启动时等待下载、只拉取已验证的版本、不兼容时回退、镜像结构不合规时启动失败、删除不再引用的制品，确认事项 243、248、250–252、262）。此前同日（系统设置"实例日志"：替换日志中的 Key 与令牌，第 228 项）。此前同日（多架构 Runtime 镜像改用 `make runtime-image-multiarch`）。此前同日（"Agent CLI 来源"：arm64 机器的真实验收通过与切换建议）。此前同日（"Agent CLI 来源"：没有对象存储时不能改为"制品"、已改的标明不生效，没有发布版本的 Agent 不再提示，确认事项 271、276；同日"Agent CLI 来源"的真实测试机验收结果与切换建议；同日 Agent 目录的"拉取制品"、上传制品与"Agent CLI 来源"；同日 Runtime 版本列表的"兼容 Agent 范围"列；同日模型网关插件的“允许专属管理”开关）。此前 2026-10-24（系统设置中的"模型网关"与模型网关插件的"租户默认"、摘要不一致提示（D-084）；同日系统设置中的“沙箱实例”：强制重启的通知范围与提前提醒、启动时重新下发出站规则（D-084，确认事项 106、137）；同日系统设置的“沙箱平台驱动”：选择提供给租户的沙箱驱动；同日自定义镜像构建设置中的管理开关；同日系统设置中的"密钥环境变量"；同日系统设置的“公网中继”：平台入口选择权限与中继证书续期批准；套餐的“允许公网中继”）。此前 2026-10-21（M6 R：平台资源池页面；M6 A1 / A2：ACP Agent 目录、版本制品与 Runtime 能力）
-> 关联代码：admin-web/src/features/platform/、server/internal/service/platform_overview.go、server/internal/service/relay_policy.go、admin-web/src/features/agents/、server/internal/service/catalog.go、server/internal/service/agent_artifact.go、server/internal/agentartifact/、admin-web/src/routes/_app/platform/、server/internal/service/runtime_verification.go、server/internal/oginit/selfcheck.go
+> 最后核对：2026-12-12（基线 main@978e594c；清除重复段落与旧编号，同步 D-129/D-131/D-134/D-142 平台开关、Runtime 自动登记与 ogctl 运维入口）
+> 关联代码：admin-web/src/features/platform/、admin-web/src/features/agents/、admin-web/src/routes/_app/platform/、server/internal/service/platform_overview.go、server/internal/service/relay_policy.go、server/internal/service/catalog.go、server/internal/service/agent_artifact.go、server/internal/service/runtime_verification.go、server/internal/domain/model_gateway_switches.go、server/cmd/ogctl/
 
-平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。部署与首次登录见 `ops-deploy-compose.md`；租户内的日常管理见 `guide-admin-tenant.md`。
+平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。平台日常自动化运维也可使用命令行工具 `ogctl platform`（需 `OPENGENT_PLATFORM_TOKEN`，与租户令牌严格隔离，完整操作见 [opengent-ops/SKILL.md](../../.agents/skills/opengent-ops/SKILL.md)）。部署与首次登录见 [ops-deploy-compose.md](ops-deploy-compose.md)；租户内的日常管理见 [guide-admin-tenant.md](guide-admin-tenant.md)。
 
 ## 平台概览
 
@@ -18,9 +18,16 @@
 
 新实例能创建的前提是：有一个**已发布并设为默认**的 Runtime 版本，以及至少一个租户。平台概览会在缺少默认 Runtime 时提示。
 
-1. **Runtime 版本 → 添加版本**：填写版本号与镜像引用。镜像必须用摘要固定（`…@sha256:<64 位十六进制>`），版本创建后处于"测试中"。验证后**发布**，再**设为默认**。默认版本不能弃用或拉黑，需要先把其他版本设为默认。用包含受信签发方（R9）的 t3 制品构建的镜像，登记时打开"接受平台连接断言"（即 `features` 中的 `trusted_issuer`）：使用它的实例在连接时由控制面直接签发凭据，不再经实例内的 og-init。
+1. **Runtime 版本 → 添加版本（或自动登记）**：填写版本号与镜像引用，或通过 `ogctl platform runtime register --from-image`（`POST /api/v1/runtime-versions:register-from-image`，D-131）从已推送镜像的 OCI 标签自动读取版本、能力与支持列表并幂等登记。镜像必须用摘要固定（`…@sha256:<64 位十六进制>`），版本创建后处于"测试中"；配合平台设置 `auto_verify_on_register` 与 `auto_promote`（`manual` / `on_verified`）可在登记后自动触发验证并在通过后晋升默认。手动流程为验证后**发布**，再**设为默认**。默认版本不能弃用或拉黑，需要先把其他版本设为默认。用包含受信签发方（R9）的 t3 制品构建的镜像，登记时打开"接受平台连接断言"（即 `features` 中的 `trusted_issuer`）：使用它的实例在连接时由控制面直接签发凭据，不再经实例内的 og-init。
    列表的"兼容 Agent 范围"与"最低客户端版本"列显示登记时填写的兼容约束（`agent_constraints`、`min_client_version`），即兼容矩阵；Agent 版本的"兼容 Runtime"列是另一侧的约束。
-2. **系统设置**：平台品牌（未设置品牌的租户使用这里的名称、Logo 与主色）、平台默认语言与时区。"实例日志"卡片的"替换日志中的 Key 与令牌"（第 228 项，默认关闭，记录审计）让实例详情的运行日志在返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer / Basic / `Authorization: Token` 凭据、AWS Secret Access Key、OpenGent 令牌、URL 编码后的这些令牌、`password=` / `api_key=` / `"client_secret": "…"` 之类的密码与密钥赋值、URL 中的密码、整块 PEM 私钥（跨行时起始行到结束行都替换）等，第 228、333 项；正则为 RE2，线性时间）替换为 `[REDACTED]`（实例内的占位凭据 `og-ph-…` 不替换）；Runtime 本身不写会话内容与密钥，这只是尽力而为的额外一层，格式未知的密钥挡不住。"公网中继"卡片设置谁可以为沙箱目标选择平台入口（租户管理员（默认）/ 只有超级管理员 / 按套餐）与中继证书续期方式（自动（默认）/ 需要超级管理员批准）；人工批准时下方列出续期申请，当前证书剩余不到 14 天的申请会突出显示，批准后中继在下一次请求（最多一小时）时取得新证书（`ops-sandbox-target.md`"平台的中继设置"）。控制台地址与实例域名来自部署配置（只读）；二者相同或互为子域名时页面会提示风险——实例内的页面可以读写控制台的部分 Cookie，生产部署应为实例使用独立域名（PRD §7.7）。"密钥环境变量"决定成员的 env 密钥能否使用某个 `T3CODE_` 变量名：这类变量会改变 T3 自身的行为，默认都不放行，只能放行平台评估过的名字（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`，用于追加 Codex 启动参数；启用个人订阅的参数仍会被丢弃）。关闭后已有的密钥不再注入（实例重启后），也不能再绑定。"沙箱平台驱动"列出部署中注册的驱动，默认全部提供；关闭的驱动不能用于新接入的沙箱目标，已接入的目标与实例照常工作。Vercel Sandbox 与 Daytona 只在替身上通过一致性测试，可以先关闭，真实平台验收后再提供（`ops-sandbox-target.md`"管理员开关"）。"沙箱实例"卡片（D-084）：沙箱平台单次运行上限前一直不空闲的实例会被强制重启，默认只通知所有者，可以同时通知租户管理员；可以设置强制重启前多少分钟提前提醒所有者一次（0 为不提醒，最大 240）；“控制面启动时重新下发出站规则”打开后，控制面每次启动约 1 分钟后对经平台出站的沙箱机器上运行中的沙箱重新下发一次当前出站规则（只支持 E2B 云，用于处理早期创建、仍放开公共 DNS 的沙箱），处理完后关闭（`ops-sandbox-target.md`"E2B"）。"沙箱平台驱动"列出部署中注册的驱动，默认全部提供；关闭的驱动不能用于新接入的沙箱目标，已接入的目标与实例照常工作。Vercel Sandbox 与 Daytona 只在替身上通过一致性测试，可以先关闭，真实平台验收后再提供（`ops-sandbox-target.md`"管理员开关"）。"模型网关"卡片（D-084，默认值即此前的行为）：新租户默认允许模型 API Key（只影响之后创建与自助注册的租户）、允许个人 API Token 管理模型 API Key（默认只能用登录会话或服务账号 Key）、审计每个模型 API Key 推理请求（默认否；开启后审计表随请求量增长，审计写不进去的请求会被拒绝）、推理强度取舍方向（上游模型不接受客户端的推理强度且两个取值一样近时取较高或较低的一个，连接可以单独设置；见 `arch-model-gateway.md`“推理强度的映射”）。
+2. **系统设置**：
+   - **平台品牌与基础**：平台品牌（未设置品牌的租户使用这里的名称、Logo 与主色）、平台默认语言与时区。控制台地址与实例域名来自部署配置（只读）；二者相同或互为子域名时页面会提示风险——实例内的页面可以读写控制台的部分 Cookie，生产部署应为实例使用独立域名（PRD §7.7）。
+   - **实例日志**："替换日志中的 Key 与令牌"（默认关闭，记录审计）让实例详情的运行日志在返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer / Basic / `Authorization: Token` 凭据、AWS Secret Access Key、OpenGent 令牌、URL 编码后的这些令牌、`password=` / `api_key=` / `"client_secret": "…"` 之类的密码与密钥赋值、URL 中的密码、整块 PEM 私钥（跨行时起始行到结束行都替换）等；正则为 RE2，线性时间）替换为 `[REDACTED]`（实例内的占位凭据 `og-ph-…` 不替换）；Runtime 本身不写会话内容与密钥，这只是尽力而为的额外一层，格式未知的密钥挡不住。
+   - **公网中继**：设置谁可以为沙箱目标选择平台入口（租户管理员（默认）/ 只有超级管理员 / 按套餐）与中继证书续期方式（自动（默认）/ 需要超级管理员批准）；人工批准时下方列出续期申请，当前证书剩余不到 14 天的申请会突出显示，批准后中继在下一次请求（最多一小时）时取得新证书（`ops-sandbox-target.md`"平台的中继设置"）。
+   - **密钥环境变量**：决定成员的 env 密钥能否使用某个 `T3CODE_` 变量名：这类变量会改变 T3 自身的行为，默认都不放行，只能放行平台评估过的名字（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`，用于追加 Codex 启动参数；启用个人订阅的参数仍会被丢弃）。关闭后已有的密钥不再注入（实例重启后），也不能再绑定。
+   - **沙箱平台驱动**：列出部署中注册的驱动，默认全部提供；关闭的驱动不能用于新接入的沙箱目标，已接入的目标与实例照常工作。Daytona Cloud（Phase 0 实机验收推进中）与 Vercel Sandbox 可按实际验收情况按需启停（`ops-sandbox-target.md`"管理员开关"）。
+   - **沙箱实例**（D-084）：沙箱平台单次运行上限前一直不空闲的实例会被强制重启，默认只通知所有者，可以同时通知租户管理员；可以设置强制重启前多少分钟提前提醒所有者一次（0 为不提醒，最大 240）；“控制面启动时重新下发出站规则”打开后，控制面每次启动约 1 分钟后对经平台出站的沙箱机器上运行中的沙箱重新下发一次当前出站规则（只支持 E2B 云，用于处理早期创建、仍放开公共 DNS 的沙箱），处理完后关闭（`ops-sandbox-target.md`"E2B"）。
+   - **模型网关与 D-129 / D-134 / D-142 平台总闸**：基础项（D-084）包含新租户默认允许模型 API Key、允许个人 API Token 管理模型 API Key、审计每个模型 API Key 推理请求、推理强度取舍方向（`arch-model-gateway.md`"推理强度的映射"）。隐私与高危扩展总闸**出厂全部关闭**（详见 [spec-opt-in-switches.md](spec-opt-in-switches.md)）：`allow_body_capture`（允许租户开启正文捕获，关闭时原子物理清除全平台已留存正文，D-142）、`allow_otlp_body_export`（允许 OTLP 导出携带正文）、`allow_content_policy`（允许租户开启内容意图路由）、`allow_upstream_error_echo`（允许租户开启上游错误脱敏摘要）、`allow_provider_plugins` 与 `provider_plugin_allowed_specs`（允许安装 Magpie 供应商插件，默认空白名单严格拒绝，且宽泛通配符无法匹配 6 个未批准社区订阅认证插件，D-142），以及智能体个人订阅登录总闸 `allow_personal_provider_login`（D-129/D-131）。
 3. **套餐定义**：套餐的名称、项目数上限与默认配额（实例数、运行中实例、CPU、内存、存储、每成员实例数）。留空表示不限。"允许公网中继"只在中继设置为"按套餐"时生效（默认关闭）。
 4. **模型网关插件**（`/admin/platform/model-gateway-plugins`）：三个外部服务各有“允许专属管理”开关（默认关）：打开后租户才能把该插件的连接设为“专属后端”管理级别——使用后端的全局管理凭据（CLIProxyAPI 管理密钥、Sub2API Admin API Key、New API 管理员 PAT）读取账号、分组与全局用量，租户还要输入连接名确认该后端只服务本租户，平台另做跨租户唯一性检查（尽力而为）；平台自带的 Sub2API 始终不能这样使用。关闭需确认，卡片显示受影响的专属连接数：它们保留设置，但立即失去该级别，读取返回“需要隔离”，不再使用全局凭据。每次修改写跨租户审计。除允许 / 禁止外，每个插件有"租户默认"——没有为该插件做过设置的租户使用的状态（出厂为 OpenGent 内置启用、外部服务停用），修改需确认并立即影响这些租户，已启用或停用过的租户不变。部署配置 `model_gateway.plugin_digest_mismatch=disable_plugin` 时，摘要与构建期记录不一致的插件在卡片顶部显示"摘要校验失败，插件已停用"与构建期摘要，对所有租户不可用，重新 `make gen` 并发布后恢复。
 
@@ -46,34 +53,33 @@
 - **全部项目**、**全部用户**：按名称或邮箱搜索，项目可按租户筛选。每次查询本身都会写入审计，因此搜索在停止输入后才发出。
 - **跨租户审计**：全平台的审计日志，包括不属于任何租户的记录（如登录失败）；可按租户、操作者 ID、动作、资源类型、结果筛选。
 
-## Agent 目录
+## Agent 目录与智能体驱动目录
 
-- 每个内置 Agent 可设置"新租户默认启用"。
-- **经审核的 ACP Agent（M6 A1，D-074）：** 目录中标记为"ACP"的条目（Qwen Code、Gemini CLI）由平台预置，不能新建；卡片显示 ACP 注册表 id、所需的模型供应商类型与认证方式。ACP 条目不能"默认启用"，由租户管理员按租户启用。
+- **10 驱动智能体目录（D-131）**：平台内置目录涵盖 10 个智能体驱动（7 个在标准 Runtime 镜像默认预装，3 个按需安装；完整清单与默认启用状态见 [arch-capabilities.md](arch-capabilities.md)）。超级管理员可在平台层控制全局个人订阅登录开关（`allow_personal_provider_login`，默认关）与全局禁用列表；租户层默认启用集合由目录基线决定，并可由租户管理员在「智能体资源 → 智能体」中按租户覆盖或审批成员申请。
+- **经审核的 ACP Agent（M6 A1，D-074）：** 目录中标记为"ACP"的条目（如 Qwen Code、Gemini CLI）由平台预置，不能新建；卡片显示 ACP 注册表 id、所需的模型供应商类型与认证方式。ACP 条目默认不自动对新租户开启，由租户管理员按租户启用。
   - 添加 ACP 版本时必须固定制品：**npm 包**填写 `<包名>@<版本>`（默认取条目的包名加版本号，不接受范围或标签）与 npm registry 的 `dist.integrity`（`sha512-…`）；**二进制**按 `linux-x64` / `linux-arm64` 填写 https 下载地址、必填的 sha256 与压缩包内的命令相对路径。内置 Agent 不接受制品。
-  - 实例启动时由 og-init 按固定的制品安装（npm 先校验 `dist.integrity` 再 `--ignore-scripts` 安装；binary 校验 sha256），不在镜像中预装。只有登记时 `features` 含 `acp:qwen-code` 的 Runtime 版本会收到 Qwen Code（镜像带有包装脚本与系统级设置）；Gemini CLI 在 M6 A4 提供。
+  - 实例启动时由 og-init 按固定的制品安装（npm 先校验 `dist.integrity` 再 `--ignore-scripts` 安装；binary 校验 sha256），不在镜像中预装。只有登记时 `features` 含对应能力的 Runtime 版本会下发该 Agent（镜像带有包装脚本与系统级设置）。
   - npm 源默认 `https://registry.npmjs.org/`，可用部署配置 `OPENGENT_AGENTS__NPM_REGISTRY`（`agents.npm_registry`，必须是 https）改为内网或国内镜像；租户的出站预设"Agent 制品"按它放行。
-  - Gemini CLI 需要 `gemini` 模型供应商类型（M6 A4），在此之前租户启用后也不会出现在实例中；建议验收通过前不发布它的版本。
-  - 实例内的安装与下发在 M6 A2 实施，本期只登记目录、版本与租户设置。
+  - Gemini CLI 需要 `gemini` 模型供应商类型，未配置前即使租户启用也不会在实例中下发模型。
 - 版本流程：**添加版本**（待验证）→ **标记为已验证** → **发布到稳定 / Beta 渠道**；不再推荐时**弃用**；有安全问题时**拉黑**并填写原因（原因对租户管理员可见）。
 - **制品（Agent Package，PRD §9.3）：** 内置 Agent 的版本行有"制品"列，按平台（`linux-x64`、`linux-arm64`）显示状态（等待拉取、拉取中、可用、失败）、大小与 SHA-256 前缀，失败时显示原因。
   - **拉取制品**（行菜单）：平台在控制面进程内从 npm 源（部署配置 `OPENGENT_AGENTS__NPM_REGISTRY`，与 ACP 制品相同）下载主包和匹配平台的依赖，逐个校验 `dist.integrity`，不执行安装脚本，打包为 tar.gz 后按 SHA-256 存入对象存储。拉取在后台进行，页面每 5 秒刷新；失败自动重试，3 次后显示"失败"，可再次拉取。**重新拉取全部制品**会覆盖已就绪的平台。只支持 npm 来源的 Agent（Claude Code、Codex、OpenCode）。
   - **上传制品…**：用于离线环境或没有 npm 来源的 Agent（例如 Cursor）。上传一个 tar.gz（不超过 1 GiB），根目录需要 `opengent-package.json` 清单（`format` 为 1，`agent`、`version`、`platform` 与所选版本和平台一致，`entry` 是入口命令的相对路径）和可执行的入口文件；不能包含绝对路径、`..`、越出目录的链接、硬链接或设备文件。同平台已有的制品会被替换。
   - 拉黑的版本不能拉取或上传；没有配置对象存储时两项操作都返回"服务不可用"。拉取、上传与后台任务的结果都写审计（`fetchAgentArtifacts`、`uploadAgentArtifact`、`agentArtifactReady` / `agentArtifactFailed`）。
-- **Agent CLI 来源**（Agent 目录页顶部的卡片，待确认第 243、252 项）：
-  - **Runtime 镜像（预装）**（默认）：实例使用 Runtime 镜像中预装的 Claude Code、Codex，Agent 目录只记录版本。
+- **Agent CLI 来源**（Agent 目录页顶部的卡片）：
+  - **Runtime 镜像（预装）**（默认）：实例使用 Runtime 镜像中预装的 Agent CLI，Agent 目录只记录版本。
   - **制品（按版本挂载）**：实例启动、唤醒、重启时，按租户为每个内置 Agent 选的固定版本或通道（"Agent 版本"页）挂载已就绪的制品。只在 Docker 与 SSH 机器上，并且实例的 Runtime 版本要声明能力"Agent 制品"（`agent-packages`，镜像带有新的包装脚本）。没有发布版本、版本与 Runtime 不兼容（版本的"兼容 Runtime"与 Runtime 的"兼容 Agent 范围"）、制品未拉取、节点下载失败或在"启动时等待下载"的时间内没下载完时，该 Agent 使用镜像中的版本，不影响启动；除"没有发布版本"（平台没有为这个 Agent 发布任何版本、租户也没有固定版本，静默使用镜像版本）外，成员的实例事件中出现提示。Kubernetes 与沙箱平台上的实例总是使用镜像中的版本。
   - **发布版本时自动拉取制品**（默认关）：发布到通道时，还没有就绪制品的平台自动开始拉取。
-  - **启动时等待下载**（确认事项 248）：机器上还没有缓存时，"有限等待"（默认，180 秒，可改为 10–1800 秒）超时后本次使用镜像中的版本、下载在后台继续；"一直等到下载完成"让机器上的第一个实例多等几分钟（仍受部署配置 `lifecycle.ensure_timeout`，默认 15 分钟，约束，超出时启动失败）；"从不等待"只挂载已缓存的制品，总是下次启动生效。
-  - **只允许拉取已验证的版本**（默认关，确认事项 252）：打开后只有已验证、已发布或已弃用的版本可以拉取或上传制品。
-  - **允许租户覆盖 Agent CLI 来源**（默认关，确认事项 243）：打开后租户管理员可以在"Agent 版本"页为本租户选择"Runtime 镜像"或"制品"；关闭后租户的选择保留但不生效。
-  - **不兼容时回退到通道中兼容的版本**（默认关，确认事项 250）：版本与实例的 Runtime 不兼容时，改用通道中满足约束的最新发布版本，而不是镜像中的版本加提示。租户可以覆盖。
-  - **镜像结构不合规时启动失败**（默认关，确认事项 262）：SSH 机器上，自定义镜像的目录结构让制品挂载点越出镜像（例如 `/opt` 链接到镜像之外）时让启动失败；默认跳过该制品、使用镜像中的版本。Docker 机器不受影响。
-  - **删除对象存储中不再引用的制品**（默认关，确认事项 251）：每 6 小时一次的任务删除重新拉取或重新上传后不再被任何版本引用的制品对象；正在上传或拉取、24 小时内写入、不再引用不满 24 小时的对象保留。每次删除写系统审计 `collectAgentArtifactObjects`。
+  - **启动时等待下载**：机器上还没有缓存时，"有限等待"（默认，180 秒，可改为 10–1800 秒）超时后本次使用镜像中的版本、下载在后台继续；"一直等到下载完成"让机器上的第一个实例多等几分钟（仍受部署配置 `lifecycle.ensure_timeout`，默认 15 分钟，约束，超出时启动失败）；"从不等待"只挂载已缓存的制品，总是下次启动生效。
+  - **只允许拉取已验证的版本**（默认关）：打开后只有已验证、已发布或已弃用的版本可以拉取或上传制品。
+  - **允许租户覆盖 Agent CLI 来源**（默认关）：打开后租户管理员可以在"Agent 版本"页为本租户选择"Runtime 镜像"或"制品"；关闭后租户的选择保留但不生效。
+  - **不兼容时回退到通道中兼容的版本**（默认关）：版本与实例的 Runtime 不兼容时，改用通道中满足约束的最新发布版本，而不是镜像中的版本加提示。租户可以覆盖。
+  - **镜像结构不合规时启动失败**（默认关）：SSH 机器上，自定义镜像的目录结构让制品挂载点越出镜像（例如 `/opt` 链接到镜像之外）时让启动失败；默认跳过该制品、使用镜像中的版本。Docker 机器不受影响。
+  - **删除对象存储中不再引用的制品**（默认关）：每 6 小时一次的任务删除重新拉取或重新上传后不再被任何版本引用的制品对象；正在上传或拉取、24 小时内写入、不再引用不满 24 小时的对象保留。每次删除写系统审计 `collectAgentArtifactObjects`。
   - 修改写审计（`updateAgentPackageSettings`），在实例下次启动、唤醒或重启时生效（只拉取已验证的版本、删除不再引用的制品立即生效）。
-  - 部署配置（不在界面中）：制品下载地址的有效期 `OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL`（默认沿用 `objectstore.presign_ttl`，确认事项 263）；拉取时允许的 tarball 主机 `OPENGENT_AGENTS__NPM_TARBALL_HOSTS`（默认不限制，确认事项 264）。节点配置：复用缓存前重新校验 `OPENGENT_NODE_AGENT_PACKAGE_REVERIFY=1`（默认关，确认事项 266）。见 `arch-platform.md`"Agent 制品"。
+  - 部署配置（不在界面中）：制品下载地址的有效期 `OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL`（默认沿用 `objectstore.presign_ttl`）；拉取时允许的 tarball 主机 `OPENGENT_AGENTS__NPM_TARBALL_HOSTS`（默认不限制）。节点配置：复用缓存前重新校验 `OPENGENT_NODE_AGENT_PACKAGE_REVERIFY=1`（默认关）。见 `arch-platform.md`"Agent 制品"。
   - 部署没有配置对象存储时不能改为"制品"（保存时提示"部署没有配置对象存储"，`OBJECT_STORAGE_NOT_CONFIGURED`）；已经是"制品"而之后去掉了对象存储时，卡片上方提示"开关没有生效"，所有实例使用镜像中的版本。
-  - 切换前先把要用的版本发布到通道并**拉取制品**（或打开自动拉取）：开关为"制品"时，已发布但没有就绪制品的 Agent 每次启动都会给成员发提示（还没有发布任何版本的 Agent 不提示）。2026-10-25 在 amd64 与 arm64 的 Docker、SSH 机器上都通过了真实验收；配置了对象存储的部署建议改为"制品"。默认值仍是"Runtime 镜像"，因为没有对象存储的部署不能使用制品（`design/plan-execution-runtime.md` 6.1）。机器既有 amd64 又有 arm64 时，Runtime 版本要登记多架构镜像（`make runtime-image` 一次只构建一种架构，多架构用 `make runtime-image-multiarch`，见 `ops-deploy-compose.md`"Runtime 镜像与模型供应商"）。
+  - 切换前先把要用的版本发布到通道并**拉取制品**（或打开自动拉取）：开关为"制品"时，已发布但没有就绪制品的 Agent 每次启动都会给成员发提示（还没有发布任何版本的 Agent 不提示）。2026-10-25 在 amd64 与 arm64 的 Docker、SSH 机器上都通过了真实验收；配置了对象存储的部署建议改为"制品"。默认值仍是"Runtime 镜像"，因为没有对象存储的部署不能使用制品（见 [arch-platform.md](arch-platform.md)）。机器既有 amd64 又有 arm64 时，Runtime 版本要登记多架构镜像（`make runtime-image` 一次只构建一种架构，多架构用 `make runtime-image-multiarch`，见 [ops-deploy-compose.md](ops-deploy-compose.md)）。
 
 ## 租户删除与恢复（M5 T1）
 

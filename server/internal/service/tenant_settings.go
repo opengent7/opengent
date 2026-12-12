@@ -504,6 +504,27 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		if err := q.SetTenantSecurityPolicy(ctx, sqlc.SetTenantSecurityPolicyParams{ID: tenantID, SecurityPolicy: p.JSON()}); err != nil {
 			return err
 		}
+		// 关闭 D-129 正文/PII/错误留存开关时同步物理清除本租户已存历史字段，防止 TTL 内重开开关导致历史明文复活（D-142）。
+		clearBody := cur.ModelGatewayBodyCapture && !p.ModelGatewayBodyCapture
+		clearPII := cur.ModelGatewayPIIAuditRecords && !p.ModelGatewayPIIAuditRecords
+		clearErr := cur.ModelGatewayUpstreamErrorEcho && !p.ModelGatewayUpstreamErrorEcho
+		if clearBody || clearPII || clearErr {
+			cleared, err := q.ClearTenantLLMRequestPayloadFields(ctx, sqlc.ClearTenantLLMRequestPayloadFieldsParams{
+				TenantID:   tenantID,
+				ClearBody:  clearBody,
+				ClearPii:   clearPII,
+				ClearError: clearErr,
+			})
+			if err != nil {
+				return err
+			}
+			purged, err := q.DeleteEmptyTenantLLMRequestPayloads(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			params["cleared_payload_rows"] = cleared
+			params["purged_payload_rows"] = purged
+		}
 		// 每次策略写入都对账，避免并发 PUT 的旧值比较漏掉变更；离线实例在启动时读取新策略。
 		if s.capSync != nil {
 			return s.capSync.EnqueueCapabilitySync(ctx, tx, tenantID, "")

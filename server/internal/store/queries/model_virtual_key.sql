@@ -72,6 +72,13 @@ SET name = sqlc.arg('name'),
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND revoked_at IS NULL
 RETURNING *;
 
+-- name: ListActiveModelVirtualKeysWithBindings :many
+SELECT * FROM model_virtual_keys
+WHERE tenant_id = $1
+  AND revoked_at IS NULL
+  AND (cardinality(route_group_ids) > 0 OR cardinality(model_patterns) > 0)
+ORDER BY id ASC;
+
 -- name: ListActiveModelVirtualKeysWithBindingsForUpdate :many
 SELECT * FROM model_virtual_keys
 WHERE tenant_id = $1

@@ -2,7 +2,7 @@
 # 把上游 pingdotgg/t3code 同步到私有镜像 opengent7/t3code：
 #   上游 main  -> 镜像的 upstream/main 分支
 #   上游标签   -> 镜像的同名标签
-# 不会改动镜像的 main（OpenGent 开发分支）。合并上游到 main 的步骤见 docs/runtime/ops-t3code-sync.md。
+# 不会改动镜像的 main（OpenGent 开发分支）。合并上游到 main 的步骤见 docs/runtime/dev-t3code-sync.md。
 set -euo pipefail
 
 UPSTREAM="https://github.com/pingdotgg/t3code.git"
@@ -23,4 +23,4 @@ echo "最新的 nightly 标签："
 git -C "$CACHE" tag --sort=-creatordate --list 'v*-nightly.*' | head -3
 echo "最新的正式标签："
 git -C "$CACHE" tag --sort=-creatordate --list 'v[0-9]*' | grep -v -- '-' | head -3
-echo "合并到镜像 main 时别忘了：在主仓库执行 make t3code-sdk 同步 TypeScript SDK 副本（docs/runtime/ops-t3code-sync.md）。"
+echo "合并到镜像 main 时别忘了：在主仓库执行 make t3code-sdk 同步 TypeScript SDK 副本（docs/runtime/dev-t3code-sync.md）。"

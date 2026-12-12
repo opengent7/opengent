@@ -1,8 +1,8 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-12-12（基线更新到上游 main `726c83dd12`，t3code#118，主仓 gitlink `dde1fef17e`，D-139；同日重构 `runtime/t3/build.Dockerfile` 为单次 BuildKit 图原生交叉生成双架构 SEA / Rust / 用户 Web + 目标阶段持久化缓存与 `pigz` 压缩并补拷 `.pnpmfile.cjs` 与 `apps/web/deps`、`t3-publish` 三层并发推送与已发布跳过、`runtime/Dockerfile` 固定 CLI 层前移避免重传 1.86 GB 层，新增提 PR 按需快速门禁 `scripts/pr-prep.sh` / `make pr-prep`）。此前 2026-12-11（基线更新到上游 main `5693969761`，t3code#115，主仓 gitlink `3d7a131205`，D-138）。此前 2026-12-10（基线更新到上游 main `03aa57aa65`，t3code#114，桌面端 Origin 保留、平台模式修复与 PR #530 SDK 副本同步后主仓 gitlink `53977ef5e2`，新增跨仓出包门禁 `scripts/t3code-preflight.sh` 与 `make check-t3-sync`，D-135）。此前 2026-12-09（基线更新到上游 main `378973a2e0`，t3code#113，主仓 gitlink `b3c4968a84`，D-132）。此前 2026-12-08（基线更新到上游 main `d6af543d8f`（v0.1.15），t3code#110、t3code#111，主仓 gitlink `11aa99c1fb`，上游改用 Node 26.14.0 与 pnpm 12.26.0，平台发布 v0.1.15，D-130）。此前 2026-12-07（基线更新到上游 main `5f8c017426`，t3code#107，主仓 gitlink `84ade993dc`，D-125）。此前 2026-12-06（基线更新到上游 main `67bcb9f534`（v0.1.14），t3code#106，主仓 gitlink `f67a8e740e`，D-124）。此前 2026-12-04（基线更新到上游 main `cc050e021a`，t3code#103，主仓 gitlink `d2b8943048`，D-121）。此前 2026-12-03（基线更新到上游 main `e0661db2c8`，t3code#101，主仓 gitlink `9542bb86be`，D-120；上游改用 General Translation v12，合并后用 `gt generate` 重建目录）。此前 2026-12-03（主仓 gitlink 更新至 `e474733b76`，t3code#100；同步源码归档版本命名与内容校验规则）。此前 2026-12-02（基线提交 13de2009；主仓 gitlink 更新至 `ea19d48e65`，同步源码归档版本命名规则）。此前 2026-12-01（基线更新到上游 main `2bc37d9718`（0.1.13 之后的 v0.1.14 nightly），D-117）。此前 2026-11-30（基线更新到上游 main `571203911c`（v0.1.13），D-116）。此前 2026-11-26（基线更新到上游 main `b972842270`（v0.1.12），D-113；合并后增加"对比上一轮上游增量"的检查，补回 t3code#90 丢失的上游修复）。此前 2026-11-25（基线更新到上游 main `c5918e5d24`，D-111；直连 `github.com:443` 不通时同步脚本经代理访问上游）。此前 2026-11-23（基线更新到上游 main `83119ae8bd`，D-110）。此前 2026-11-21（基线更新到上游 main `e7b1b88bef`，D-109；同步脚本经代理访问上游）。此前 2026-11-20（基线更新到上游 main `c7157d376d`，补记 squash 合并丢失的上游祖先，D-107）。此前 2026-11-19（基线更新到上游 main `6fd14f46d6`，D-104）。此前 2026-11-18（合并上游后同步 TypeScript SDK 副本成为固定步骤；t3code#78 同步了 SDK）。此前 2026-11-17（基线更新到上游正式标签 `v0.1.10`；上游改用 Node 26.13.1 与 pnpm 12，D-103）。此前 2026-11-13（基线更新到上游 main `afff0d3efe`；补充测试环境与 npm 源的注意事项，D-102）。此前 2026-11-05（基线更新到上游 main `bb4afa5425`；补充合并后的 OpenGent 引用核对与 Node 26 构建要求，D-094）。此前 2026-10-24（t3code#55 固定 node-pty 后按已提交的构建 Dockerfile 直接构建；此前 2026-10-14，M3 R-B）
-> 关联代码：scripts/detect-publish-targets.sh、scripts/publish-changed.sh、scripts/pr-prep.sh、scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/t3code-preflight.sh、scripts/t3-version.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、runtime/t3/build.Dockerfile、t3code/、.gitmodules、runtime/Dockerfile
+> 最后核对：2026-12-12（基线 main@978e594c；按 D-140 将常规上游同步收口到本文基线台账表与 Commit Trailer，不再写入 decisions.md 或递增 PRD 版本号）
+> 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/t3code-preflight.sh、scripts/pr-prep.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、runtime/t3/build.Dockerfile、runtime/Dockerfile、t3code/、.gitmodules
 
 ## 仓库布局
 
@@ -60,7 +60,28 @@ scripts/sync-t3code-upstream.sh
 
 3. 同步修改 `runtime/Dockerfile` 的 `T3_VERSION`，避免源码和实例 Runtime 版本分离。检查 og-init 的启动、配对与会话 CLI，Runtime Agent 的编排协议、活跃度读取和 Provider 设置是否兼容。构建新镜像后运行 `OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run '^TestRealRuntimeImage$' -count=1 ./test/`（在 `server/` 中）。这是 Runtime 冒烟检查；PRD §11.6 的真实实例 Web / Electron 回归仍需单独执行。
 4. 按 PRD §11.6 完成回归后，再合并镜像的 `main` 并推送；主仓库提交 submodule 指针、Runtime 版本和文档，提交后执行 `make check-t3-sync` 确认 `t3code` 工作区干净且已推送、SDK 副本一致、主仓 gitlink 对齐且对应 `opengent/t3code:<rev>` 制品镜像已在仓库可查。只切换工作区不会更新已提交的 gitlink，也不会改变已部署实例。
-5. 更新本文的当前基线与核对日期；在 `docs/design/decisions.md` 追加基线选择，保留 D-009 的历史记录。PRD 的当前基线引用与版本记录一并更新；M0 调研、归档、PoC 镜像、API 示例和版本格式测试中的旧版本不代表当前运行版本，无需逐一替换。
+5. **更新台账与提交信息（D-140）**：更新本文的「当前上游基线」、下方的「同步基线台账」表与核对日期，并在主仓更新子模块指针的提交信息中写入标准 Commit Trailer：
+   ```text
+   Upstream-Baseline: <upstream-sha> (<tag-or-version>)
+   T3-Fork-PR: t3code#<pr> (<gitlink-sha>)
+   Cross-Repo-Audit: clean | <brief note>
+   SDK-Sync: checked
+   ```
+   **常规上游同步不再追加 `docs/design/decisions.md` 记录，也不再递增 PRD 版本号**（D-140）；仅当同步改动了跨仓契约（`OPENGENT_REMOTE` 门控、配对、环境 ID、Gateway CORS/协议头、客户端最小版本要求）时，才在 `decisions.md` 写入 ADR 并更新 PRD。M0 调研、归档、PoC 镜像、API 示例和版本格式测试中的旧版本不代表当前运行版本，无需逐一替换。
+
+## 同步基线台账（D-140）
+
+常规上游同步以本表与 Git 子模块提交历史作为唯一审计链（仅保留最近 10 次记录，更早历史可查阅 `git log -- t3code` 与 D-009–D-139）：
+
+| 日期 | 上游基线（`pingdotgg/t3code`） | 私有镜像 PR / gitlink | 跨仓边界 / 备注 |
+| --- | --- | --- | --- |
+| 2026-12-12 | `726c83dd12`（0.1.15 / nightly.20261211+47） | t3code#118 / `dde1fef17e` | 重构 `runtime/t3/build.Dockerfile` 单图双架构构建 + `make pr-prep`（D-139） |
+| 2026-12-11 | `5693969761` | t3code#115 / `3d7a131205` | 常规同步（D-138） |
+| 2026-12-10 | `03aa57aa65` | t3code#114 / `53977ef5e2` | 桌面端 Origin 保留、平台模式修复 + `make check-t3-sync`（D-135） |
+| 2026-12-09 | `378973a2e0` | t3code#113 / `b3c4968a84` | 常规同步（D-132） |
+| 2026-12-08 | `d6af543d8f`（v0.1.15） | t3code#110-111 / `11aa99c1fb` | 上游升级 Node 26.14.0 / pnpm 12.26.0，平台发布 v0.1.15（D-130） |
+| 2026-12-07 | `5f8c017426` | t3code#107 / `84ade993dc` | 常规同步（D-125） |
+| 2026-12-06 | `67bcb9f534`（v0.1.14） | t3code#106 / `f67a8e740e` | 常规同步（D-124） |
 
 ## 构建与发布 Runtime 用的 t3（M3 R-B）
 

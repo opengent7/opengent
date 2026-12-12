@@ -22,6 +22,7 @@ type ModelGatewayService interface {
 	CreateProvider(ctx context.Context, in service.GatewayProviderInput) (*service.GatewayProvider, error)
 	UpdateProvider(ctx context.Context, id string, in service.GatewayProviderInput) (*service.GatewayProvider, error)
 	DeleteProvider(ctx context.Context, id string, deleteManagedKeys bool) (*service.ProviderDeletion, error)
+	PreviewDeleteProvider(ctx context.Context, id string) (*service.ProviderDeletePreview, error)
 	TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error)
 	ListUpstreamModels(ctx context.Context, id string) (gateway.ModelDiscoveryResult, error)
 	DetectProtocols(ctx context.Context, req gateway.ProtocolDetectRequest) (gateway.ProtocolDetectResult, error)
@@ -209,6 +210,36 @@ func (a *API) DeleteModelGatewayProvider(ctx context.Context, req gen.DeleteMode
 	out := gen.DeleteModelGatewayProvider200JSONResponse{}
 	out.ManagedKeys.Deleted, out.ManagedKeys.Failed, out.ManagedKeys.ErrorCode = del.ManagedKeys.Deleted, del.ManagedKeys.Failed, optStr(del.ManagedKeys.Code)
 	return out, nil
+}
+
+func (a *API) PreviewDeleteModelGatewayProvider(ctx context.Context, req gen.PreviewDeleteModelGatewayProviderRequestObject) (gen.PreviewDeleteModelGatewayProviderResponseObject, error) {
+	out, err := a.ModelGateway.PreviewDeleteProvider(ctx, req.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return gen.PreviewDeleteModelGatewayProvider200JSONResponse{
+		ProviderId: out.ProviderID,
+		AffectedRouteGroups: mapSlice(out.AffectedRouteGroups, func(rg service.DeletePreviewRouteGroupImpact) gen.DeletePreviewRouteGroupImpact {
+			return gen.DeletePreviewRouteGroupImpact{
+				Id:                   rg.ID,
+				Name:                 rg.Name,
+				ModelSlug:            rg.ModelSlug,
+				Status:               rg.Status,
+				Published:            rg.Published,
+				WillDisable:          rg.WillDisable,
+				RemainingMemberCount: rg.RemainingMemberCount,
+				DecisionModelCleared: rg.DecisionModelCleared,
+			}
+		}),
+		AffectedPolicies: mapSlice(out.AffectedPolicies, func(p service.DeletePreviewPolicyImpact) gen.DeletePreviewPolicyImpact {
+			return gen.DeletePreviewPolicyImpact{
+				Id:          p.ID,
+				Name:        p.Name,
+				Enabled:     p.Enabled,
+				WillDisable: p.WillDisable,
+			}
+		}),
+	}, nil
 }
 
 func (a *API) TestModelGatewayProvider(ctx context.Context, req gen.TestModelGatewayProviderRequestObject) (gen.TestModelGatewayProviderResponseObject, error) {

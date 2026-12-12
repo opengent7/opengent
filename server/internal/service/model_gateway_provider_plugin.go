@@ -186,14 +186,20 @@ func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, que
 		return ProviderPluginCatalogResponse{}, fmt.Errorf("provider plugin catalog: %w", err)
 	}
 	items, remote := s.catalog.List(ctx, query)
-	for i := range items {
-		items[i].Allowed = domain.MagpiePluginSpecAllowed(items[i].Spec, allowedSpecs)
-		if id, ok := installedBySpec[items[i].Spec]; ok {
-			items[i].Installed = true
-			items[i].PluginID = id
+	filtered := make([]domain.MagpiePluginCatalogEntry, 0, len(items))
+	for _, it := range items {
+		it.Allowed = domain.MagpiePluginSpecAllowed(it.Spec, allowedSpecs)
+		if id, ok := installedBySpec[it.Spec]; ok {
+			it.Installed = true
+			it.PluginID = id
 		}
+		// 未经逐供应商授权的社区订阅认证插件默认从目录隐藏，仅当平台白名单显式放行或租户已安装时展示（D-095 / D-099 / D-142）。
+		if domain.IsUnapprovedSubscriptionPluginSpec(it.Spec) && !it.Allowed && !it.Installed {
+			continue
+		}
+		filtered = append(filtered, it)
 	}
-	resp.Items = items
+	resp.Items = filtered
 	resp.RemoteLoaded = remote
 	return resp, nil
 }

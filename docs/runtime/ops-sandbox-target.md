@@ -1,20 +1,20 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-12-07（将 CubeSandbox 与 Perplexity SPACE 从 `e2b` 驱动拆为独立驱动 `cubesandbox` 与 `space`：`e2b` 仅保留标准 E2B 云 / E2B Embed 行为，`cubesandbox` 直接走其模板接口与 Host 路由且不报私网入口警告，`space` 原生声明 `CustomImage=false` 与 tunnel 出站）。此前 2026-11-17（已注册驱动补上 Vercel，指向新增驱动清单）。此前 2026-11-06（SPACE 不再验证公开镜像来源，部署前提保留）。此前 2026-11-06（自定义镜像的验证状态：E2B 云与 Daytona 已在真实账号上验证，删去与之矛盾的"待验证"）。此前 2026-10-30（公网中继真实环境验收记录；D-090：SPACE 的 Runtime 镜像来源与登记步骤）。此前 2026-10-28（M7 真实账号验收，见文末"真实账号验收记录"）。此前 2026-10-25（平台错误应答中回显的 API Key、引导令牌与仓库凭据被替换后才进入校验结果、操作记录与日志）。此前 2026-10-24（M7-2：Perplexity SPACE 自托管经 `e2b` 驱动通过一致性测试与出站负向检查，方言与限制见"Perplexity SPACE（E2B 兼容实现）"；同日沙箱实例的管理开关（D-084，确认事项 106、117、137、145）：租户策略 `sandbox_upgrade_apply`（on_rebuild / auto_rebuild）与实例的 `sandbox.upgrade_pending`、机器详情"重新下发出站规则"（`reapplyTargetSandboxEgress`，E2B 云）与平台设置 `egress_reapply_on_startup`、强制重启的通知范围与提前提醒（`session_restart_notify_tenant_admins`、`session_restart_warning_minutes`）、实例上保存的 `egress_warning`，迁移 `20261024170000_sandbox_instance_switches.sql`；同日沙箱目标的管理员开关（D-084，第 99、119 / 126、121 / 130 / 143、129、140 项）：平台提供的驱动、严格账号校验、按目标关闭自定义镜像、Vercel 的快照保留份数 / 过期天数与资源配比，迁移 `20261024160000_sandbox_target_switches.sql`；同日重建回退到历史快照可要求成员确认（`rebuild_snapshot_fallback`）；同日管理员开关（产品负责人 2026-10-24，确认事项 34/53、49、54）：平台中继设置 `platform_entry_chooser`（tenant_admin / super_admin_only / by_plan，套餐 `allow_relay`）与 `cert_renewal`（auto / manual，续期申请与批准、Gateway 续期指标），目标级 `platform_entry_migration`（keep_until_rebuild / rebuild_on_next_wake），迁移 `20261024120000_relay_and_model_sync_switches.sql`；同日 E2B 单次运行上限按托管方式：`sandbox.e2b_session_cap` 只作为 E2B 云目标的默认值，自托管默认不限，目标选项 `session_cap` 覆盖（第 136 项）；同日实例响应的 `sandbox.wake` 与 `forced_restart_at`，强制余量随 `session_force_margin` 生效；同日 M7-8：四个驱动都能运行自定义镜像——平台仓库可达性、Vercel 推送到 `opengent-images`、Daytona 登记组织镜像仓库与 `write:registries`、E2B / CubeSandbox 模板构建带仓库凭据、OpenSandbox `image.auth`、`IMAGE_PREPARE_FAILED`、构建回收后的模板清理；同日 M7-5：E2B 与 Vercel 单次运行上限前的计划内重启及其部署配置；同日 M7-4：Vercel Sandbox 驱动——接入要求、VCR 镜像同步、持久沙箱与快照保留、冷启动、出站只按域名放行平台地址、清除确认与验证状态；同日 M7-3：Daytona Cloud 驱动——接入要求、snapshot、生命周期、出站与验证状态；同日 M7-6：E2B 目标可选 `egress=platform`，`PUT /sandboxes/{id}/network` 下发原生策略、回退前改回 tunnel；同日 M7-1：E2B 出站只按 IP 放行平台地址、平台主机名固定到沙箱 `/etc/hosts`（关闭经 `8.8.8.8` 的 DNS 外传）；一致性测试的出站负向检查；单实例资源上限与驱动选项）。此前 2026-10-23（D-080：中继主机部署 `deploy/relay/`（Compose、systemd）与 `opengent-relay health`；目标级平台入口 `platform_entry`、控制面 `tunnel.relay_entry`、`platform_entry_private` 提示；同日公网中继的签发、Gateway 连接器与在线续期、中继本体与运行方式）
-> 关联代码：server/internal/provider/sandbox/vercel/、server/internal/provider/sandbox/e2bwire/、server/internal/provider/sandbox/cubesandbox/、server/internal/provider/sandbox/space/、server/test/provider_conformance_vercel_integration_test.go、server/test/sandbox_vercel_target_integration_test.go、admin-web/src/features/machines/components/VercelTargetOptions.tsx、server/internal/provider/providertest/、server/test/testdata/egressprobe/、server/internal/provider/sandbox/、server/internal/service/target_sandbox.go、server/internal/lifecycle/provider.go、server/internal/lifecycle/rebuild_protection.go、server/test/sandbox_rebuild_protection_integration_test.go、server/cmd/og-init/main.go、server/test/provider_conformance_opensandbox_integration_test.go、server/test/provider_conformance_e2b_integration_test.go、server/internal/service/sandbox_renew.go、server/cmd/relay/、deploy/relay/、server/internal/relay/、server/internal/config/relay.go、server/proto/relay/v1/、server/cmd/server/relay.go、server/internal/app/gatewayapp/relay_connector.go、server/internal/app/gatewayapp/gateway.go、server/internal/service/platform_entry.go、server/internal/service/relay_policy.go、server/internal/service/instance_entry_rebuild.go、server/internal/domain/relay_policy.go、server/test/relay_switches_integration_test.go、admin-web/src/features/platform/components/RelaySettingsSection.tsx、admin-web/src/features/machines/components/PlatformEntryMigrationEditor.tsx、server/internal/service/instance_tunnel.go、server/test/sandbox_platform_entry_integration_test.go、admin-web/src/features/machines/components/PlatformEntryField.tsx、admin-web/src/features/machines/components/EgressModeEditor.tsx、server/internal/service/egress_platform.go、server/internal/provider/sandbox/daytona/、server/test/provider_conformance_daytona_integration_test.go、server/test/sandbox_daytona_target_integration_test.go、server/internal/service/sandbox_session.go、server/test/sandbox_session_restart_integration_test.go、server/test/sandbox_custom_image_integration_test.go、server/test/sandbox_e2b_target_integration_test.go、admin-web/src/features/machines/components/SandboxTargetFields.tsx、admin-web/src/features/machines/components/SandboxTargetCard.tsx、server/internal/domain/sandbox_settings.go、server/internal/service/target_sandbox_settings.go、server/test/sandbox_target_switches_integration_test.go、admin-web/src/features/machines/components/SandboxTargetSettingsEditor.tsx、admin-web/src/features/platform/components/SandboxDriverSettingsCard.tsx、server/internal/service/sandbox_switches.go、server/internal/service/target_egress_reapply.go、server/internal/provider/sandbox/reapply.go、server/internal/provider/sandbox/e2b/reapply.go、server/test/sandbox_instance_switches_integration_test.go、admin-web/src/features/machines/components/EgressReapplyCard.tsx、admin-web/src/features/platform/components/SandboxInstanceSettingsCard.tsx
+> 最后核对：2026-12-12（基线提交 978e594c；统一 6 驱动、5 驱动支持自定义镜像与 Daytona 已真机验证状态）
+> 关联代码：`server/internal/provider/sandbox/`、`server/internal/service/`、`server/internal/relay/`、`deploy/relay/`、`admin-web/src/features/machines/`
 
 沙箱平台目标（`type=sandbox`）的管理员开关见下文"管理员开关"。模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。已注册的驱动：`opensandbox`（自托管）、`e2b`（E2B 云与 E2B Embed）、`cubesandbox`（腾讯云 CubeSandbox，自托管）、`space`（Perplexity SPACE，自托管，不支持自定义镜像）、`daytona`（Daytona Cloud，只允许 SaaS，M7-3，见下文"Daytona Cloud"）与 `vercel`（Vercel Sandbox，只允许 SaaS，带 `options`，M7-4，见下文"Vercel Sandbox"）。新增驱动的步骤见 `arch-provider.md`"新增沙箱驱动"。
 
 机器详情显示目标的能力（休眠方式、数据保存方式、单次运行上限）与单实例资源上限。上限是驱动声明与最近一次凭据校验从平台账号读到的上限中较严的一组；实例规格超出所有可用沙箱目标的上限时，实例启动失败（`NO_CAPACITY`，消息写明目标与超出的项），改用更小的规格或其他机器。休眠方式为"停止"的目标唤醒是冷启动，运行中的进程会重启；实例响应以 `sandbox.wake=cold` 告知成员（成员看不到目标时也给出，见 `spec-instance-state-machine.md`"沙箱目标的唤醒方式"）。
 
-沙箱平台在错误应答中回显请求里的凭据时，平台在写入校验结果、操作记录与日志之前把它们替换为 `[redacted]`：四个驱动的 API 错误都去掉目标的 API Key；后台执行的启动另外去掉这次带给平台的引导令牌与平台仓库的拉取凭据。
+沙箱平台在错误应答中回显请求里的凭据时，平台在写入校验结果、操作记录与日志之前把它们替换为 `[redacted]`：全部 **6 个已注册驱动**（`opensandbox`、`e2b`、`cubesandbox`、`space`、`daytona`、`vercel`）的 API 错误都去掉目标的 API Key；后台执行的启动另外去掉这次带给平台的引导令牌与平台仓库的拉取凭据。
 
 ## 管理员开关（D-083）
 
 默认值都是确认时的行为，升级后不变；修改都写审计。语义与存储见 `arch-provider.md`"目标设置与平台提供的驱动"。
 
-- **平台提供的驱动**（超级管理员，系统设置"沙箱平台驱动"，`PUT /platform/sandbox-driver-settings`）：默认提供全部已注册的驱动。`vercel`、`daytona` 只在替身上通过一致性测试（见各节"验证"），需要等真实平台验收的部署可以先关闭它们：租户不能再用它们接入新机器（`driver_not_offered`），已接入的目标与实例照常工作，机器详情提示"平台已不再提供这个驱动"。
+- **平台提供的驱动**（超级管理员，系统设置"沙箱平台驱动"，`PUT /platform/sandbox-driver-settings`）：默认提供全部 **6 个** 已注册驱动。其中 `opensandbox`、`e2b` 与 `daytona` 已在真实平台验收（见文末「真实账号验收记录」），`vercel`、`cubesandbox` 与 `space` 当前仅在替身或拆分前兼容层验证；需要等待真实平台验收的部署可先在平台设置中隐藏对应驱动（`hidden_drivers`）：租户不能再用它们接入新机器（`driver_not_offered`），已接入的目标与实例照常工作，机器详情提示"平台已不再提供这个驱动"。
 - **严格账号校验**（租户管理员，机器详情"目标设置"，`settings.strict_account_checks`，默认关闭）：Daytona 读不到组织网络分级（`daytona_network_tier_unknown`）、API Key 缺少 `write:registries`（`daytona_registry_permission`），Vercel 读不到 team 套餐（`vercel_plan_unknown`）默认只提示、目标可用；开启后按校验失败处理，目标 `not_ready`，`check.error` 以该代码开头。开关立即按最近一次校验结果生效，无需重新校验；条件确认后（例如 Daytona 控制台确认 Tier 3、补上权限）重新校验即可恢复。
 - **自定义镜像**（`settings.custom_images`，默认开启）：某个平台的私有仓库拉取尚未验证时可以按目标关闭，使用自定义镜像的实例不调度到这里，标准镜像不受影响。
 - **Vercel 快照保留**（`settings.snapshot_retention` 1–10，默认 1；`settings.snapshot_expiration_days` 0–365，默认 0 永不过期）：多保留几份快照会增加 Vercel 存储费用；设置过期天数后长期休眠的实例在快照过期后无法唤醒，只能从 OpenGent 快照重建，应同时开启定时快照。修改在实例下一次启动或唤醒时生效。
@@ -22,12 +22,12 @@
 
 ## 自定义镜像（M7-8）
 
-四个驱动都能运行租户的自定义镜像（机器详情"自定义镜像：支持"，各驱动的做法见 `arch-provider.md`"沙箱目标上的自定义镜像"）。使用自定义镜像的实例只调度到支持它、且构建为 linux/amd64 的沙箱目标。部署与接入时注意：
+6 个沙箱驱动中有 **5 个**（`opensandbox`、`e2b`、`cubesandbox`、`daytona`、`vercel`）支持运行租户的自定义镜像（`space` 驱动原生 `CustomImage=false`，不支持私有仓库拉取；各驱动的做法见 `arch-provider.md`"沙箱目标上的自定义镜像"）。使用自定义镜像的实例只调度到支持它、且构建为 linux/amd64 的沙箱目标。部署与接入时注意：
 
 - **平台镜像仓库须对沙箱平台可达**（Vercel 除外：由控制面拉取）：Daytona 的 runner、E2B / CubeSandbox 的模板构建器、OpenSandbox 的 Docker 主机或集群节点直接从平台仓库（`registry.host`）拉取，仓库的 token 接口（`/api/v1/registry/token`）也必须可达。E2B 云与 Daytona 在公网上，需要公网可达的仓库地址与有效证书；控制面拉取（Vercel）时 token 接口应与仓库同一主机（Compose 与 Helm 都经 Gateway 发布 `/v2/` 与 `/api/v1/`），或是公网地址——go-containerregistry 拒绝指向私有地址的其他 realm。
 - **凭据**：按"目标 × 租户"签发的机器人凭据（只能换取该租户仓库与平台目录的拉取令牌，60 天有效，剩余 30 天时签发新的一份，旧的保留到过期）。Daytona 把它保存在组织的镜像仓库条目中（`opengent-t-<租户>`，URL 为该租户的仓库前缀；API Key 需要 `write:registries`，缺少时校验提示 `daytona_registry_permission`，使用自定义镜像的实例失败），每次为自定义镜像准备 snapshot 时核对并在轮换后更新；E2B / CubeSandbox 只在模板构建请求中带上；OpenSandbox 放在创建请求的 `image.auth`（Kubernetes 后端写成随沙箱删除的 imagePullSecret，Pod 被重新调度到其他节点时用它重新拉取，凭据过期后会失败）；Vercel 的机器人凭据不离开控制面。
 - **准备与失败**：Vercel 把构建推送到租户 VCR 的 `opengent-images`（tag `ci-<digest 前 12 位>`）；Daytona 与 E2B 按"构建 × 规格（× 区域）"各准备一个 snapshot / 模板，记录在机器详情的模板列表中。准备失败时实例以 `IMAGE_PREPARE_FAILED` 失败，消息带平台给出的原因（例如仓库拉取被拒绝、仓库不可达、架构不是 amd64）。
-- **换镜像与升级**：沙箱已存在时驱动只恢复它，`:upgrade` 换的镜像（与新的 Runtime 版本）在沙箱重新创建之后才实际运行。控制面记录每个沙箱创建时的镜像与 Runtime 版本（`agent_instances.sandbox_image` / `sandbox_runtime_version_id`，迁移时按当前记录回填），与实例记录不同、或已有沙箱而还有待生效的变更时，实例响应给出 `sandbox.upgrade_pending`，实例详情提示"升级待重建后生效"。租户策略 `sandbox_upgrade_apply`（租户设置 → 安全，D-084，确认事项 145）决定何时重建：
+- **换镜像与升级**：沙箱已存在时驱动只恢复它，`:upgrade` 换的镜像（与新的 Runtime 版本）在沙箱重新创建之后才实际运行。控制面记录每个沙箱创建时的镜像与 Runtime 版本（`agent_instances.sandbox_image` / `sandbox_runtime_version_id`，迁移时按当前记录回填），与实例记录不同、或已有沙箱而还有待生效的变更时，实例响应给出 `sandbox.upgrade_pending`，实例详情提示"升级待重建后生效"。租户策略 `sandbox_upgrade_apply`（租户设置 → 安全，D-084）决定何时重建：
   - `on_rebuild`（默认）：保持上述行为，由成员或管理员 `:rebuild`。
   - `auto_rebuild`：有待生效变更的沙箱实例在下一次启动、唤醒或重启时（含运行中实例的 `:upgrade`，返回的操作类型为 `rebuild`）改为受保护的重建——先做重建前快照，再删除沙箱、以新镜像新建并从快照恢复（与 `platform_entry_migration=rebuild_on_next_wake` 同一条路径，D-079 的数据保护与 `rebuild_snapshot_fallback` 同样适用），审计 `rebuildInstance`（`reason=sandbox_image_changed`）。不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。自定义镜像在目标版本上还没有可用构建时不重建（启动保留当前镜像）。没有独立数据卷的平台（E2B、Vercel、Daytona）上重建依赖快照恢复，打开前确认快照存储可用。
 - **回收**：构建被回收（`pruned`，见 `ops-image-build.md`）后，回收任务删除它在沙箱目标上的副本：Vercel 删除 VCR 中的清单（VCR 是否支持 OCI 删除未在真实账号上核实，失败时记录在模板列表中，24 小时后重试，可在 Vercel 控制台手动删除）；Daytona 与 E2B 只在没有沙箱由该 snapshot / 模板创建时删除，否则记为"仍被使用"并在 24 小时后重试。Daytona 组织中的镜像仓库条目不随构建或目标删除，删除目标后请在 Daytona 控制台删除 `opengent-t-<租户>` 条目（其中的凭据会在 60 天内过期）。
@@ -263,13 +263,13 @@ E2B 与 Vercel 目标上的运行中实例在会话上限前计划内重启（�
 | `sandbox.session_restart_jitter`（`OPENGENT_SANDBOX__SESSION_RESTART_JITTER`） | `10m` | 窗口起点按实例错开的最大时长，避免同时启动的实例一起重启 |
 | `sandbox.session_max_restarts`（`OPENGENT_SANDBOX__SESSION_MAX_RESTARTS`） | `5` | 同一目标上同时进行的重启数上限（只限制空闲重启，强制重启不受限） |
 
-强制重启的通知（平台设置，系统设置 → 沙箱实例，超级管理员，D-084，确认事项 137）：`session_restart_notify_tenant_admins`（默认关闭）打开后强制重启的站内通知同时发给租户管理员；`session_restart_warning_minutes`（默认 0 = 不提醒，最大 240）大于 0 时，实例一直不空闲、进入强制时间前这么多分钟时提醒所有者一次（实例警告 `platform_session_restart_soon`，带 `forced_restart_at`；站内通知；审计 `warnInstanceRestart`；同一次运行只提醒一次）。
+强制重启的通知（平台设置，系统设置 → 沙箱实例，超级管理员，D-084）：`session_restart_notify_tenant_admins`（默认关闭）打开后强制重启的站内通知同时发给租户管理员；`session_restart_warning_minutes`（默认 0 = 不提醒，最大 240）大于 0 时，实例一直不空闲、进入强制时间前这么多分钟时提醒所有者一次（实例警告 `platform_session_restart_soon`，带 `forced_restart_at`；站内通知；审计 `warnInstanceRestart`；同一次运行只提醒一次）。
 
 排查：审计 `restartInstance`（`actor_id=sandbox-session`，`mode=idle|forced`）；日志组件 `sandbox-session`（`session restart waits for an idle moment` 为 Debug，`session restart postponed: another operation is in progress` 为 Info）。实例详情显示会话上限、计划内重启与最迟强制重启时间（`session_deadline`、`planned_restart_at`、`forced_restart_at`）。
 
 ## 公网中继 opengent-relay（D-080）
 
-平台不能对公网开放时，E2B 上的实例可以经公网中继访问平台（方案见 `docs/archive/plan-e2b-public-relay.md`）。组成：中继本体（`server/cmd/relay`）、签发命令 `opengent-server relay sign`、Gateway 内的连接器，以及按执行目标选择的"平台入口"。启用步骤：
+平台不能对公网开放时，E2B 上的实例可以经公网中继访问平台（方案见 [plan-e2b-public-relay.md](../archive/plan-e2b-public-relay.md)）。组成：中继本体（`server/cmd/relay`）、签发命令 `opengent-server relay sign`、Gateway 内的连接器，以及按执行目标选择的"平台入口"。启用步骤：
 
 1. 部署中继并签发证书（下文"中继主机部署"）；
 2. Gateway 配置 `relay.peers`（下文"Gateway 连接器"）；
@@ -278,7 +278,7 @@ E2B 与 Vercel 目标上的运行中实例在会话上限前计划内重启（�
 
 ### 平台的中继设置（管理员开关）
 
-产品负责人 2026-10-24 把已确认的中继默认行为改为开关（确认事项 34/53、49、54），默认值保持原行为。平台级设置在 Admin Web"系统设置 → 公网中继"中修改（超级管理员，`GET/PUT /platform/relay-settings`，写审计 `updateRelaySettings`；保存在 `platform_settings.relay`，读取时无法识别的取值按默认值）：
+产品负责人将中继默认行为开放为平台开关（D-084），默认值保持原行为。平台级设置在 Admin Web"系统设置 → 公网中继"中修改（超级管理员，`GET/PUT /platform/relay-settings`，写审计 `updateRelaySettings`；保存在 `platform_settings.relay`，读取时无法识别的取值按默认值）：
 
 | 设置 | 取值 | 行为 |
 | --- | --- | --- |
@@ -290,7 +290,7 @@ E2B 与 Vercel 目标上的运行中实例在会话上限前计划内重启（�
 
 - 设置只约束之后的修改：收回权限或套餐开关后，已选择中继的目标与已有实例不变。超级管理员总是可以修改入口（经"进入租户视图"）。
 - 目标接口返回 `sandbox.platform_entry_editable` 与 `sandbox.relay_selectable`，驱动列表返回 `relay_selectable`，界面据此禁用选项并说明原因；判断以服务端为准。
-- 中继连接状态（确认事项 36）暂不在界面显示：会话状态只在各 Gateway 副本的内存与指标中，控制面没有可读的状态；继续按指标告警（下文"指标"与"Gateway 连接器"）。
+- 中继连接状态暂不在界面显示：会话状态只在各 Gateway 副本的内存与指标中，控制面没有可读的状态；继续按指标告警（下文"指标"与"Gateway 连接器"）。
 
 ### 按目标启用（`platform_entry`）
 
@@ -307,7 +307,7 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 - 目标的平台入口（`platform_entry`，`direct` 默认 / `relay`）在创建沙箱目标时或之后由租户管理员修改（`PATCH /targets/{id}`，写审计 `updateTarget`）。只用于沙箱平台目标（其他类型 `INVALID_ARGUMENT`）；部署没有配置 `tunnel.relay_entry` 时选择 `relay` 返回 `INVALID_STATE`（`details.reason=relay_not_configured`），界面上该选项不可选。
 - 选择 `relay` 后，之后新建的沙箱得到中继的三个地址（`OPENGENT_TUNNEL_ENROLL` / `OPENGENT_TUNNEL_HUB` / `OPENGENT_CREDENTIAL_ENDPOINT`），驱动的出站放行也只放行这些地址（E2B 仍同时放行主机名与创建时解析出的 IPv4）。`tunnel.server_name`、CA 指纹与实例侧代码都不变。
 - 生效时机：实例记录沙箱创建时使用的入口（`agent_instances.platform_entry`），暂停后恢复、重新拉起同一实例都沿用它；重建与恢复归档清除放置时一并清除，新沙箱按目标当前的入口创建。所以修改入口不影响已有实例，机器详情显示"N 个实例在重建前仍使用原入口"。迁移期间两种入口都要保持可用；E2B 没有独立数据卷，重建前提醒成员。
-- 修改入口后已有实例的处理（目标级 `platform_entry_migration`，租户管理员在机器详情或创建时设置，写审计 `updateTarget`；确认事项 54）：
+- 修改入口后已有实例的处理（目标级 `platform_entry_migration`，租户管理员在机器详情或创建时设置，写审计 `updateTarget`）：
   - `keep_until_rebuild`（默认）：如上，重建前沿用原入口，不提供批量重建。
   - `rebuild_on_next_wake`：沙箱记录了另一个入口的实例，下一次启动（`:start`）或唤醒（`:wake`、访问唤醒、定时任务唤醒、保持唤醒）时改为重建：返回的操作类型为 `rebuild`，先做重建前快照（`pre_rebuild`），再删除沙箱、按目标当前的入口新建并从快照恢复，与手动 `:rebuild` 相同（D-079 的数据保护同样适用），写审计 `rebuildInstance`（`reason=platform_entry_changed`）。重建期间实例状态为 `rebuilding`，与手动重建相同（触发唤醒的访问返回 `INSTANCE_WAKING`，之后的连接按状态矩阵等待重建完成）。不能安全重建时按原入口照常启动并发出实例警告 `platform_entry_rebuild_skipped`（`reason`：`snapshots_unavailable` 没有配置快照存储、`unfinished_recovery` 有未完成的恢复、`snapshot_quota_exceeded` 快照配额已满）。重建前快照失败时本次启动失败（`SNAPSHOT_FAILED`），下一次启动会再次尝试；要停止尝试，把目标改回 `keep_until_rebuild`。
 - 已记录 `relay` 的实例在部署删除 `tunnel.relay_entry` 后无法启动（启动日志写明 `tunnel.relay_entry is not set`），恢复配置或把目标改回 `direct` 后重建。
@@ -329,21 +329,13 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 - 过滤与限额：先做来源检查（`allow_cidrs`；每个来源的新建速率 `limits.per_ip_rate` / `per_ip_burst`，默认 50/s、突发 200；每个来源并发 `per_ip_concurrent` 2000；全局并发 `max_concurrent` 20000；IPv6 按 /64 计为一个来源），再在 `hello_timeout`（5 秒）内只读取 ClientHello（最多 `max_hello_bytes`，16 KiB）：SNI 必须等于 `server_name`（不区分大小写），必须支持 TLS 1.3，注册与 Hub 端口的 ALPN 必须含 `h2`。检查期间中继不向沙箱写任何字节；通过后已读字节原样转发。没有可用的连接器会话、`open_timeout`（10 秒）内连接器没有回连、或连接器拒绝时直接关闭，不排队。转发中的连接两个方向都超过 `idle_timeout`（10 分钟，0 为不限）没有数据时关闭。
 - 连接器端口只接受平台 CA 签发、名称为 `relay-connector` 的平台组件证书（`opengent://platform/relay-connector`），其他证书在 TLS 握手阶段被拒绝。
 - 在线续期：中继证书剩余不到三分之一有效期时，中继在控制流上用同一把私钥请求续期。Gateway 只在以下条件都满足时签发：CSR 公钥的 SPKI 等于 `relay.peers[].spki_sha256`；名称取配置（不看 CSR）；当前证书剩余不到一半有效期；距该中继上次签发超过 10 分钟。签发写平台范围审计（`renewRelayCertificate`，`actor_id=gateway:<副本>`），审计写不进去就不交付证书（中继一小时后重试）。新证书原地写回 `cert_file`，私钥与指纹不变，Gateway 配置不用改。
-  - 人工确认模式（中继设置 `cert_renewal=manual`，确认事项 49）：Gateway 每次收到续期请求时读取设置，在上面的条件检查之后、签发之前登记续期申请（`relay_cert_renewals`，每个中继同时只有一条未结束的申请；重复请求只累计次数并更新 `last_requested_at` 与中继当前证书的到期时间，新申请写平台审计 `requestRelayCertificateRenewal`），回复中继"等待批准"，中继继续使用当前证书、一小时后重试。超级管理员在"系统设置 → 中继证书续期申请"中批准（`POST /platform/relay-cert-renewals/{id}:approve`，审计 `approveRelayCertRenewal`）后，中继下一次请求时签发，申请变为 `issued`（在线续期与 `relay sign` 都会结束该中继未结束的申请）；驳回（`:reject`）后中继下一次请求会登记新的申请，要停用中继应从 `relay.peers` 中移除。中继换了私钥（SPKI 变化）时已有的批准作废、回到待批准。读取设置或登记失败时不签发（`renewal could not be authorized`）。
+  - 人工确认模式（中继设置 `cert_renewal=manual`）：Gateway 每次收到续期请求时读取设置，在上面的条件检查之后、签发之前登记续期申请（`relay_cert_renewals`，每个中继同时只有一条未结束的申请；重复请求只累计次数并更新 `last_requested_at` 与中继当前证书的到期时间，新申请写平台审计 `requestRelayCertificateRenewal`），回复中继"等待批准"，中继继续使用当前证书、一小时后重试。超级管理员在"系统设置 → 中继证书续期申请"中批准（`POST /platform/relay-cert-renewals/{id}:approve`，审计 `approveRelayCertRenewal`）后，中继下一次请求时签发，申请变为 `issued`（在线续期与 `relay sign` 都会结束该中继未结束的申请）；驳回（`:reject`）后中继下一次请求会登记新的申请，要停用中继应从 `relay.peers` 中移除。中继换了私钥（SPKI 变化）时已有的批准作废、回到待批准。读取设置或登记失败时不签发（`renewal could not be authorized`）。
   - 临近到期的告警：中继在剩余三分之一（90 天证书约 30 天）时开始请求，批准前证书照常到期，到期后中继整体断开。申请的当前证书剩余不到 14 天时界面突出显示，Gateway 记 `Error` 日志（`relay certificate expires soon and its renewal awaits approval`）；另按下文的 Gateway 指标 `opengent_gateway_relay_renewals_total{result="awaiting_approval"}` 与 `opengent_gateway_relay_cert_expiry_seconds`，或中继侧的 `opengent_relay_cert_expiry_seconds` 配置告警。也可以随时改用线下签发：在控制面运行 `opengent-server relay sign`（见上文"首次签发"），把证书拷回中继并重启。换私钥或吊销中继：重新 `init` / `sign`，更新 `relay.peers` 的指纹并重启 Gateway，旧中继随即被所有连接器拒绝。
 - 指标：`opengent_relay_connector_sessions{peer}`、`opengent_relay_connections_total{service,result}`（`forwarded`、`sni_mismatch`、`bad_hello`、`rate_limited`、`cidr_denied`、`no_connector`、`open_timeout`、`rejected_by_connector`）、`opengent_relay_active_connections{service}`、`opengent_relay_bytes_total{service,direction}`（`upstream` 为沙箱到平台）、`opengent_relay_open_seconds`、`opengent_relay_cert_expiry_seconds`。日志只有连接元数据：会话上下线为 `Info`，逐连接为 `Debug`，拒绝按服务与原因每分钟汇总一条 `Warn`。
 
-### 公网中继真实环境验收（2026-10-30）
+### 公网中继真实环境验收摘要
 
-平台以 Compose 部署在办公室测试机（私网地址，没有任何入站映射，Docker 目标的机器不需要），中继部署在公网主机（`deploy/relay/` 的 Compose，中继名 `dz-1`，按上文"中继主机部署"签发），沙箱平台为 **E2B 云**（`hosting=saas`，平台入口 `relay`），Runtime 为阿里云公开仓库中的 amd64 镜像（E2B 只能匿名拉取，Runtime 版本没有仓库凭据）。成员 Web 经本机 SSH 隧道访问平台。全部通过：
-
-- 连接：Gateway 对中继保持 2 条连接器会话，中继 `/healthz` 为 `ok`；实例的注册与 Hub 连接都经中继（`opengent_relay_connections_total{result="forwarded"}`），实例记录 `platform_entry=relay`；从创建到运行约 2 分 30 秒（含模板）。
-- 成员 Web：进入实例约 10 秒；Claude Code 一轮对话（经凭据代换端口 8446）写文件并执行命令，流式输出正常。
-- 出站：npm、git 允许；未放行的公网域名被出站代理拒绝（CONNECT 403），平台私网地址不可达；`169.254.169.254` 返回 401（E2B 自带 MMDS，见 D-088）。PyPI 未测（Runtime 镜像没有 pip）。
-- 休眠 10 秒、唤醒 15 秒，之后文件完整、同一线程继续；重启中继约 15 秒、重启 Gateway 约 18 秒后实例的 Hub 连接自动恢复，之后模型回合正常。
-- 抓包：验收期间中继上 8443 / 8444 / 8446 / 7443 共约 170 MB 流量中，对话标记、提示词、占位凭据（`og-ph-`）、`Bearer` / `x-api-key` 认证头与模型名都没有出现，中继只看到 TLS。
-- 观察到的现象：一次连接器会话因 keepalive 10 秒内没有收到确认而断开（办公室网络到公网主机的抖动），承载在该会话上的实例隧道约 20 秒后自动重连，期间成员 Web 终端提示重连；之后没有复现。连接器的 keepalive 参数目前不可配置。
-- 验收前置：租户套餐需开启 `allow_saas_sandbox`，E2B 云目标必须填写 `region` 与 `data_processor`。
+2026-10-30 已在私网 Compose 控制面 + 公网 `deploy/relay/` + E2B 云（`hosting=saas`、`platform_entry=relay`）环境完成全链路验收（含 8443/8444/8446/7443 抓包核验仅见 TLS、休眠唤醒与中继/Gateway 重启自动重连）；完整流水见 [acceptance-logs-2026-10.md](../archive/acceptance-logs-2026-10.md#公网中继真实环境验收2026-10-30)。前置：租户套餐需开启 `allow_saas_sandbox`，E2B 云目标需填 `region` 与 `data_processor`。
 
 ### 中继主机部署（`deploy/relay/`）
 
@@ -393,22 +385,11 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 | `max_streams` 增加 | 调大 `relay.max_streams` 或 `relay.connections_per_peer`，或增加 Gateway 副本 |
 | 中继日志 `relay certificate renewal refused by the platform`（`awaits approval`） | 中继设置为人工确认：在"系统设置 → 中继证书续期申请"中批准，或改回自动续期 |
 
-## 真实账号验收记录（2026-10-28，免费账号）
+## 真实账号验收边界与运维注意
 
-平台部署在公网主机，经 Admin Web 与成员 Web 走完整流程（实例同一时刻最多 1 个，测完即删；三家账号验收后均无残留沙箱；Vercel 需要 Pro 套餐，不作为验收项）。
+2026-10-28 免费账号实测（E2B 云与 Daytona 的实例全生命周期、自定义镜像拉取、M7-5 会话上限空闲/强制轮换与出站红线；Vercel Hobby 按预期拒绝、Pro/Enterprise 付费生命周期与 VCR 尚未真机验收）的完整流水见 [acceptance-logs-2026-10.md](../archive/acceptance-logs-2026-10.md#沙箱平台免费账号与出站红线验收2026-10-28)。当前持续适用的运维注意：
 
-- **E2B**：接入校验、默认规格模板就绪；成员创建实例并完成 Claude Code 回合；关闭标签页 60 秒后会话仍在；休眠后由访问唤醒，历史保留；删除后 Admin 清除。
-- **Daytona**：接入通过并带 `daytona_network_tier_unknown` 提示（组织读不到分级）。第一轮真实验收中，成员端进入实例时一直停在"正在连接…"（服务端 `node is not connected`），**后来没有复现，原因未查明**。已做的排查：同一账号从沙箱内访问公网正常（不是 Tier 1 / 2 的网络限制）；重试 11 次新建、3 次休眠唤醒、先建 E2B 实例删除后立刻建 Daytona 实例（与首次失败相同的顺序），隧道都在上线后 2 到 5 秒内连上；一个实例的隧道连续 15 分钟没有断开，成员 Web 里 20 分钟每 2 分钟检查一次工作区都可用，关页 60 秒后重开恢复，两次休眠唤醒约 40 秒恢复；沙箱内核对过自定义层、runtime-agent 与 T3 都在运行。读代码确认：实例进入"运行中"之前必须经隧道读到 Runtime 状态（`awaitReady`），所以首次失败时隧道在就绪后曾经连上过，后来断开并且没有及时重连——这是推断，没有当时的现场数据（当时没有保留沙箱内日志）。再次出现时先保留实例，从 Daytona 控制台或 Toolbox 读沙箱内的 `/var/log/opengent-init.log` 与 Runtime Agent 日志，并看 Gateway 日志里该实例的 `instance tunnel disconnected` / `connected` 时间线。其余真实验收结果：成员创建实例并完成两个 Claude Code 回合（首回合约 2 分钟，含冷启动）、关闭标签页后会话仍在、休眠与唤醒（唤醒约 22 到 40 秒）、删除并清除；编辑预置规格为沙箱可用也成功。
-- **Vercel**：Hobby 套餐校验不通过，界面显示 `vercel_plan_hobby` 与原因，符合预期；Pro 或 Enterprise 的创建、休眠、唤醒未验收。
-- 验收中发现并修复：邀请链接 `/admin/invite` 在 Admin Web 没有路由（404）；Vercel 的命令输出、`env: null`、停止请求体与公网隧道 SNI；Admin Web 编辑、设默认与删除实例规格误用 key 作为路径参数。
-
-### 自定义镜像与出站红线、会话上限（2026-10-28，免费账号）
-
-- **自定义镜像（M7-8）**：平台以 Compose 部署在公网主机，仓库经 Caddy 发布有效的 HTTPS 证书（`OPENGENT_PUBLIC_URL` 与 `OPENGENT_REGISTRY_HOST` 都是公网域名，令牌接口 realm 与仓库同主机），同一主机的 Docker 机器兼作租户构建机。一个只写 profile 脚本的自定义镜像（r2，新增层 190 B）构建 5 分 33 秒，扫描通过，发布并设为项目默认镜像。**E2B** 与 **Daytona** 都从平台私有仓库真实拉取成功：E2B 按"构建 × 规格"建出模板、Daytona 登记组织镜像仓库（`opengent-t-<租户>`）并建出 snapshot，状态都为就绪；两个平台上的实例里 `bash -lc 'printenv OG_IMAGE_MARK'` 都输出 `m7-custom`；Daytona 另验证了关页恢复与休眠唤醒。Vercel（VCR 推送与清单删除）未验收。
-- **镜像规范的限制**：`OG_IMAGE_MARK` 这类平台保留的变量名不能放在 `env` 中（`variable is reserved by the platform`），改用 `RUN` 写 `/etc/profile.d/*.sh`，只在登录 shell 可见。基础镜像（Debian trixie）已带 `jq`，所以规范里加 apt 包 `jq` 实际是空操作。
-- **构建机上的"internal error on the build machine"**：首次真实验收的 r1 构建 1 分 44 秒后以 `BUILD_FAILED` / `internal error on the build machine` 失败，构建机 Node Agent 日志是 `image build failed … pull registry.cn-hangzhou.aliyuncs.com/opengent/egress:latest: Error …`——全新构建机第一次构建要从阿里云拉出站代理镜像，拉取出错（网络）；当时错误没有被归类，界面只显示通用文案（2026-10-29 起归为 `PREPARE_FAILED` 并带原因，见 `ops-image-build.md`"排障"）；镜像拉到本机后同一规范重试成功（5 次构建全部成功，含只装 `jq` 的受控对比）。排查这类"internal error"时看构建机的 Node Agent 日志（`journalctl -u opengent-node`）；构建机可以先 `docker pull` 出站代理与 BuildKit 镜像。另：不放行系统软件源时 apt 只报 `Could not resolve 'deb.debian.org'` 的警告，包已在基础镜像里时构建仍成功；要装新包必须启用"系统软件源"预设，否则 `apt-get install` 失败；构建日志出现名称解析或连接失败时，状态消息会提示检查出站规则与预设（2026-10-29）。
-- **成员 Web 与实例入口域名**：实例入口是 `ins_<id>.env.<域名>`（默认 `env.localhost`），公网 HTTPS 部署需要通配符证书与解析；用 nip.io 这类公共域名无法签发通配符证书，也无法解析带下划线的主机名，因此这次验收的成员 Web 走本机 SSH 隧道（`OPENGENT_ENV_PORT` 设为隧道端口、`OPENGENT_ALLOWED_ORIGINS` 加入 `http://localhost:<端口>`），仓库与沙箱回连走公网。成员端首次进入沙箱实例可能要 1 分钟以上才渲染出工作区，期间主区空白。
-- **会话上限轮换（M7-5）**：把 `OPENGENT_SANDBOX__E2B_SESSION_CAP` 缩短后在真实 E2B 云上验证两条路径。空闲：上限 `15m`（窗口 `10m`、强制余量 `2m`、空闲 `1m`、错开 `1m`），实例在窗口起点加错开后做了 5 次计划内重启（暂停加恢复），每次约 40 秒完成、审计 `restartInstance` 成功，实例回到运行并把 `session_deadline` 重置为一个上限之后。强制：上限 `10m`（窗口 `7m`、余量 `1m`），成员 Web 里让 Claude Code 连续执行 `sleep 100`（有进行中的回合），窗口内没有空闲重启，到上限前 1 分钟才重启，日志 `restarting instance before the sandbox session limit` 的 `mode` 为 `forced`，排空 22 秒后暂停恢复，约 55 秒回到运行。判定为"忙"的是进行中的回合、终端前台进程、IDE 连接、待确认的权限与最近的 Gateway 访问；`:keep-awake` 与没有凭据的环境入口请求都不算。
-- **出站红线（M7-7，E2B 云）**：默认（tunnel）策略下，未放行的公网地址、私有地址、未放行域名、直连 DNS 与 DoH 都被拦住，但 **`169.254.169.254:80` 可达（HTTP 401）**——这是 E2B 沙箱（Firecracker）自带的 MMDS，`denyOut` 不作用于它。`egress=platform` 的红线测试里，放行域名解析到 `169.254.169.254`（测试域名 `169-254-169-254.nip.io`）时同样可达，放行域名解析到私有地址（`10-0-0-1.nip.io`）时不可达，规则删除后 60 秒内不可达。因此 E2B 云**不满足红线 2**：保持 `OPENGENT_SANDBOX_E2B_PLATFORM_EGRESS` 关闭（默认），不要对 E2B 云目标启用 `egress=platform`；一致性测试在 E2B 云上以 `OPENGENT_TEST_EGRESS_REPORT_ONLY="cloud metadata"` 只报告该项。MMDS 里的内容（沙箱自身的元数据）是否含可利用的信息、是否需要在 Runtime 内用 iptables 封堵，待产品负责人决定。
-- **清理**：平台删除目标时不会删除 E2B 模板与 Daytona 的镜像仓库条目 / snapshot；验收后手动删除了 4 个 E2B 模板、4 个 Daytona snapshot 与 `opengent-t-<租户>` 仓库条目。
+- **E2B 云 MMDS 红线**：Firecracker MMDS（`169.254.169.254:80`，返回 HTTP 401）不受 `denyOut` 约束，因此保持 `OPENGENT_SANDBOX_E2B_PLATFORM_EGRESS` 默认关闭，不要对 E2B 云目标启用 `egress=platform`（一致性测试以 `OPENGENT_TEST_EGRESS_REPORT_ONLY="cloud metadata"` 仅报告该项）。
+- **Daytona 隧道排查**：若偶发成员进入实例卡在"正在连接…"且服务端报 `node is not connected`，先保留实例，从 Daytona 控制台或 Toolbox 检查沙箱内 `/var/log/opengent-init.log` 与 Runtime Agent 日志，并对照 Gateway 的 `instance tunnel disconnected` / `connected` 时间线。
+- **外部资源清理**：平台删除沙箱目标时不会删除上游平台已创建的 E2B 模板或 Daytona snapshot / `opengent-t-<租户>` 镜像仓库条目，下线目标后需在对应云控制台按需手工清理。
 

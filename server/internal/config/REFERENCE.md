@@ -211,7 +211,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_MODEL_GATEWAY__ENABLED` | `model_gateway.enabled` | 布尔 | `false` | Enabled 打开代换端点上的 `/m/{protocol}/…` 路径（OPENGENT_MODEL_GATEWAY__ENABLED），默认关闭；关闭时 `/m/` 一律 404，与未引入模型网关时相同。 |
 | `OPENGENT_MODEL_GATEWAY__MAX_REQUEST_BYTES` | `model_gateway.max_request_bytes` | 数字 | `134217728` | MaxRequestBytes 是单个请求体（解压后）的上限，默认 128 MiB。 |
 | `OPENGENT_MODEL_GATEWAY__REQUEST_READ_TIMEOUT` | `model_gateway.request_read_timeout` | 时长 | `60s` | RequestReadTimeout 是读取请求体的空闲时限（每收到字节即顺延），默认 60 秒。 |
-| `OPENGENT_MODEL_GATEWAY__MAX_ATTEMPTS` | `model_gateway.max_attempts` | 数字 | `3` | MaxAttempts 是一次请求首轮（首字节之前）最多尝试的上游（账户）次数，默认 3；若路由组开启 patience_sec（上限 240 秒），全员临时限流或过载时还会在 patience 窗口内按退避（2s→30s，最多 12 轮）与各候选 Retry-After 重试临时繁忙候选（D-124）。 |
+| `OPENGENT_MODEL_GATEWAY__MAX_ATTEMPTS` | `model_gateway.max_attempts` | 数字 | `3` | MaxAttempts 是一次请求首轮（首字节之前）最多尝试的上游（账户）次数，默认 3；若路由组开启 patience_sec（上限 240 秒），全员临时限流或过载时还会在 patience 窗口内按退避（2s→30s，最多 12 轮）与各候选 Retry-After 重试临时繁忙候选（D-124a）。 |
 | `OPENGENT_MODEL_GATEWAY__ACCOUNT_MAX_CONCURRENCY` | `model_gateway.account_max_concurrency` | 数字 | `0` | AccountMaxConcurrency 是每个账户同时在上游的请求数上限的默认值，默认 0（不限）；超出时排队，满了换下一个候选。 |
 | `OPENGENT_MODEL_GATEWAY__ACCOUNT_MAX_RPM` | `model_gateway.account_max_rpm` | 数字 | `0` | AccountMaxRPM 是每个账户每分钟发往上游的请求数上限的默认值，默认 0（不限）。 |
 | `OPENGENT_MODEL_GATEWAY__AFFINITY_TTL` | `model_gateway.affinity_ttl` | 时长 | `1h` | AffinityTTL 是会话粘连（同一会话固定到上次回答的账户，只在内存中保存会话键的哈希，D-078）的有效期，默认 1 小时。 |

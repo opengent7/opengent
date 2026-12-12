@@ -324,7 +324,7 @@
     "disabledToolsBadge": "已禁用 {count} 个工具",
     "disabledTools": {
       "label": "按工具禁用（disabled_tools）",
-      "help": "每行或逗号分隔填写要屏蔽的 MCP 工具名；Gateway 代理层与支持的 Agent 配置（Claude Code / Codex / OpenCode / Qwen Code）均会禁用所选工具。",
+      "help": "每行或逗号分隔填写要屏蔽的 MCP 工具名。仅在 Gateway 代理模式下由平台在服务端强制过滤与拦截（tools/call 返回 -32602）；实例直连与本地 stdio 模式仅同步至支持的 Agent 客户端配置（尽力生效，不提供控制面拦截保证）。",
       "placeholder": "delete_repository\ndrop_table",
       "discoverAction": "测试并发现工具",
       "discovering": "正在发现工具…",

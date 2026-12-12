@@ -103,6 +103,9 @@ var extendedOperationPrefixes = []string{
 	"UpdateMyModelKey",
 	"UpdateSubagent",
 	"UpdateTenantOtlpExporter",
+	"PreviewDeleteInstances",
+	"PreviewDeleteModelGatewayProvider",
+	"PreviewDeleteModelRouteGroup",
 }
 
 func isExtendedRawMethod(name string) bool {

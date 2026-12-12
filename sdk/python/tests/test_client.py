@@ -737,3 +737,115 @@ def test_transient_refresh_failure_preserves_access_token() -> None:
         c.projects.list()
     assert c._state.access_token == "keep-me"
     c.close()
+
+
+def test_binary_upload_helpers_sync_and_async(tmp_path: object) -> None:
+    from pathlib import Path
+
+    assert isinstance(tmp_path, Path)
+    seen: list[httpx.Request] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        seen.append(r)
+        if r.url.path == "/api/v1/skills/skl_1/versions":
+            return httpx.Response(
+                201,
+                json={
+                    "id": "skv_1",
+                    "version": 1,
+                    "source": {"type": "upload"},
+                    "git_commit": "",
+                    "sha256": "a" * 64,
+                    "size_bytes": len(r.content),
+                    "created_by": "usr_1",
+                    "created_at": "2026-12-12T00:00:00Z",
+                },
+            )
+        if r.url.path == "/api/v1/agent-plugins/plg_1/versions":
+            return httpx.Response(
+                201,
+                json={
+                    "id": "plv_1",
+                    "version": 1,
+                    "source": {"type": "upload"},
+                    "git_commit": "",
+                    "sha256": "b" * 64,
+                    "size_bytes": len(r.content),
+                    "manifest": {
+                        "name": "demo",
+                        "version": "1.0.0",
+                        "description": "",
+                        "commands": [],
+                        "agents": [],
+                        "skills": [],
+                        "hooks": [],
+                        "mcp_servers": [],
+                        "apps": [],
+                        "env": [],
+                        "domains": [],
+                    },
+                    "approved": False,
+                    "created_by": "usr_1",
+                    "created_at": "2026-12-12T00:00:00Z",
+                },
+            )
+        if r.url.path == "/api/v1/agents/claude-code/versions/1.0.0/artifacts/linux-x64":
+            return httpx.Response(
+                200,
+                json={
+                    "platform": "linux-x64",
+                    "status": "ready",
+                    "source": "upload",
+                    "sha256": "c" * 64,
+                    "size_bytes": len(r.content),
+                    "error": "",
+                    "updated_at": "2026-12-12T00:00:00Z",
+                },
+            )
+        if r.url.path == "/api/v1/skills:probe":
+            return httpx.Response(200, json={"source": {"type": "zip"}, "candidates": [], "truncated": False})
+        if r.url.path == "/api/v1/skills:import":
+            return httpx.Response(200, json={"items": []})
+        return httpx.Response(404, json={"error": {"code": "NOT_FOUND", "message": "not found"}})
+
+    zip_file = tmp_path / "pkg.zip"
+    zip_file.write_bytes(b"PK\x03\x04demo")
+
+    c = client(handler)
+    sv = c.upload_skill_version("skl_1", zip_file, idempotency_key="k-skl")
+    assert sv.id == "skv_1"
+    assert seen[-1].headers["content-type"] == "application/zip"
+    assert seen[-1].headers["idempotency-key"] == "k-skl"
+    assert seen[-1].content == b"PK\x03\x04demo"
+
+    pv = c.upload_agent_plugin_version("plg_1", b"zip-bytes")
+    assert pv.id == "plv_1"
+    assert seen[-1].headers["content-type"] == "application/zip"
+
+    art = c.upload_agent_artifact("claude-code", "1.0.0", "linux-x64", b"gz-bytes")
+    assert art.status.value == "ready"
+    assert seen[-1].method == "PUT"
+    assert seen[-1].headers["content-type"] == "application/gzip"
+
+    probe = c.probe_skill_zip(b"zip-probe", scope="tenant")
+    assert probe.candidates == []
+    assert seen[-1].url.params.get("scope") == "tenant"
+
+    imp = c.batch_import_skills_zip(b"zip-imp", {"scope": "tenant", "items": []})
+    assert imp.items == []
+    assert seen[-1].headers["content-type"].startswith("multipart/form-data;")
+    assert b'"scope":"tenant"' in seen[-1].content
+    c.close()
+
+    async def run_async() -> None:
+        async with AsyncClient(
+            "https://og.test", api_key="k", tenant="t", transport=httpx.MockTransport(handler)
+        ) as ac:
+            sv2 = await ac.upload_skill_version("skl_1", b"async-zip")
+            assert sv2.id == "skv_1"
+            art2 = await ac.upload_agent_artifact("claude-code", "1.0.0", "linux-x64", b"async-gz")
+            assert art2.status.value == "ready"
+            imp2 = await ac.batch_import_skills_zip(b"async-imp", {"scope": "tenant", "items": []})
+            assert imp2.items == []
+
+    asyncio.run(run_async())

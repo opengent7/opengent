@@ -1,4 +1,4 @@
-# 只包含 admin-web 与 sdk/typescript；t3code 有自己的 workspace（AGENTS.md §2）。版本跟随 t3code 的 catalog，
+# 只包含 admin-web 与 sdk/typescript；t3code 有自己的 workspace（见 AGENTS.md「Workflow & Hygiene」）。版本跟随 t3code 的 catalog，
 # 例外：typescript 固定 5.9——openapi-typescript 依赖 TypeScript 编译器的 JS API，TypeScript 7（原生实现）不提供。
 packages:
   - admin-web

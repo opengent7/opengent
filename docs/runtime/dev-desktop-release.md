@@ -1,8 +1,8 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-12-12（改进 `desktop-dev-signing.ps1` 非提权 SSH 会话下仅修改 DACL 的幂等权限保护、自动探测 NuGet/用户目录 Python 3，以及可选 `-CopyToDir` 产物归档参数）。此前 2026-12-10（增加打包前防脏树与已推送门禁 `scripts/t3code-preflight.sh` / `-AllowDirty` 及构建溯源 `SOURCE.txt`）。此前 2026-12-08（v0.1.15 发布同步工具链版本 Node 26.14.0 / pnpm 12.26.0）。此前 2026-12-02（基线提交 13de2009；同步当前 Windows 打包步骤的 pnpm 12 与交叉构建示例的 Node 26.13.1）。此前 2026-11-26（附带的 WSL runtime 必须是同一提交的 OpenGent CLI 归档，D-113）。此前 2026-11-19（Windows 构建与 `desktop-dev-signing.ps1` 改为 Node.js 26；基线：主仓库 `d4df4ed6`、镜像 `22ffebfdcb`，即 t3code#80；修复 macOS launcher UUID 冲突与签名流程，局域网授权仍需安装后实测）。此前 2026-11-13（v0.1.7 三平台产物、更新源登记与下载验证完成）。此前 2026-11-07（v0.1.7 Windows 构建：密码登录才能签名、Node 24 与 electron-builder 镜像、t3code#72 恢复 Windows 自签名）。此前 2026-10-26（D1、D2 当前自签名方案与 D-087）
-> 关联代码：server/internal/gateway/downloads.go、server/internal/app/gatewayapp/gateway.go、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、scripts/t3code-preflight.sh、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/build-desktop-artifact.ts、t3code/scripts/lib/opengent-desktop.ts、t3code/scripts/lib/opengent-adhoc-sign.ts、t3code/scripts/lib/opengent-mac-after-pack.ts、t3code/scripts/lib/opengent-mac-uuid.ts、t3code/scripts/lib/opengent-nsis.nsh
+> 最后核对：2026-12-12（基线 main@978e594c；迁移至 dev- 前缀并收口抬头，保留自签名、防脏树预检与多平台构建手册）
+> 关联代码：server/internal/gateway/downloads.go、server/internal/app/gatewayapp/gateway.go、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、scripts/t3code-preflight.sh、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，当前决策见 D-087；D-037 保留为历史记录。
 
@@ -107,15 +107,7 @@ T3CODE_HOME="$(mktemp -d)" arch -x86_64 "$app/Contents/MacOS/OpenGent"
 
 `OPENGENT_MAC_SKIP_SIGNING=1` 仅允许 OpenGent 的 macOS 未指定 `--signed` 构建：afterPack 仍准备编译缓存并重写 UUID，但省略签名，设置 `mac.identity=null`、`mac.notarize=false`、`dmg.sign=false`，不执行 ad-hoc 签名。与 `--signed`、自签身份/钥匙串或 CSC 签名配置并用会报错，不会静默忽略签名意图。此模式只用于先产出文件、再在沙箱外签名；不能作为自签名验收通过。指定 `--signed` 的 Developer ID 路径也在 afterPack 中重写 UUID，再交给正常签名流程。
 
-此前执行记录（2026-10-26，rebase 前镜像 `1bdb9bcbba888546b47cc39b3c6ad05824d12ee7`）：以下保留当时的构建与检查结果，114 项测试等未在 rebase 后提交上重跑。当前 macOS x64 的 D1 状态已按产品负责人确认成功；本次确认没有新增构建或运行记录。
-
-- **已验证**：恢复 Windows NSIS 协议注册、显式 PFX 签名配置、按实际产品名检查 Windows 可执行文件，以及 sharp 背景/PNG ICNS 生成。3 个聚焦测试文件共 114 项通过，scripts 类型检查与定向 lint 通过。上述结果属于 rebase 前基线。
-- **已生成并核对**：无签名 x64 `.app` 与 ZIP（含 ZIP blockmap）。`PlistBuddy` 返回 `com.opengent.desktop` / `OpenGent` / `opengent`；主程序和 resource-monitor 的 `file` 均为 `Mach-O 64-bit executable x86_64`。`unzip -tq` 返回 `No errors detected`；`iconutil -c iconset` 成功反解出 10 个图标尺寸。node-pty x64 构建完成，构建日志明确输出 `skipped macOS code signing reason=identity explicitly is set to null`。
-- **当时的 DMG 结果**：完整命令退出 1，`hdiutil: create failed - 设备未配置`，随后 dmgbuild 报 `plistlib.InvalidFileException`；当时未生成 DMG。此为此前执行记录，当前 D1 已按产品负责人确认完成，不将这次失败重新列为当前待办。
-- **自签名与 codesign 验证：通过（2026-10-26，沙箱外）**。`init`/`import-macos` 补好独立钥匙串后，对 x64 `.app` 副本执行 `codesign --force --deep --sign "OpenGent Dev Signing" --keychain …/signing.keychain-db`（与 afterPack 钩子相同的参数），`codesign --verify --deep --strict` 输出 `valid on disk` / `satisfies its Designated Requirement`；`codesign -dv`：`Identifier=com.opengent.desktop`、`Format=app bundle with Mach-O thin (x86_64)`、`Authority=OpenGent Dev Signing`。自签证书在 `security find-identity` 中为 `CSSMERR_TP_NOT_TRUSTED`，属预期。当时签名后未重新打包 ZIP 或重算摘要；DMG 在受限沙箱内因 `hdiutil` 失败，未在沙箱外重试。
-- **当时的启动记录**：该次构建时本机未安装 Rosetta，没有启动 x64 应用，也未记录内置服务端持续存活结果；当前 D1 的成功状态来自上述产品负责人确认，不追记为该次已实测。
-
-该次构建的 `pnpm install --frozen-lockfile` 完成依赖链接后，prepare 的 `vp config --no-agent` 因 Git 公共配置文件不可写而失败。随后以 `--frozen-lockfile --ignore-scripts` 恢复锁定依赖，构建进程设置 `pnpm_config_verify_deps_before_run=false` 避免 pnpm 自动重装再次触发该步骤，未提交锁文件变更。Rust target 与 Cargo 下载使用可写的临时 `RUSTUP_HOME` / `CARGO_HOME`；`HTTPS_PROXY=http://127.0.0.1:6152`、`NODE_USE_ENV_PROXY=1`、`CARGO_HTTP_PROXY` 按要求设置，未覆盖 `HOME`。
+此前 macOS x64 交叉打包、`.app` / ZIP 核对与沙箱外自签名 `codesign --verify` 的 2026-10-26 历史执行记录已归档至 [acceptance-logs-2026-10.md](../archive/acceptance-logs-2026-10.md#macos-x64-构建与自签名验证2026-10-26)。当前 macOS x64 的 D1 状态已按产品负责人确认完成。
 
 用户级 Electron 缓存不可写时，可设置 `ELECTRON_DOWNLOAD_CACHE_MODE=1`（electron-builder 26.15.6 的只读缓存模式）、`ELECTRON_BUILDER_CACHE=<可写临时目录>` 与 `TMPDIR=<可写临时目录>`。这些设置不代替签名或启动验证。
 
@@ -162,12 +154,10 @@ Start-Process 'opengent://callback'
 
 自签名不建立发布者公有信任或应用信誉。SmartScreen 仍可能显示 “Windows protected your PC”，组织策略或 Smart App Control 可能禁止继续；导入测试证书也不能承诺消除 SmartScreen。D1 与 D2 的完成状态按当前自签名方案记录，不承诺系统默认信任。[Microsoft SmartScreen 说明](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)、[Smart App Control 签名要求](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/code-signing-for-smart-app-control)。
 
-### Windows 验证边界（2026-10-26）
+### Windows 构建机注意事项与验证边界
 
-- **已验证（2026-10-26，真实 Windows 10 企业版 x64）**：VS Build Tools 17.14（MSVC 14.44、x64 与 arm64 的 `link.exe` 与 Spectre 库、Windows SDK 22621）、Node 24.22.1、pnpm 11.10.0、Rust 1.99.1、Python 3.12.8 下，`desktop-dev-signing.ps1 Build -Arch x64` 退出码 0，产出 `OpenGent-0.0.45-x64.exe`（141.4 MB）、`latest.yml` 与 blockmap；构建日志 `Validated Windows payload (54 files, 12 sidecar natives)`。脚本在该机生成自签证书；`Get-AuthenticodeSignature` 显示签名者 `CN=OpenGent Dev Signing, O=OpenGent Development`、带 DigiCert 时间戳，`Status=UnknownError`（"证书链终止于不受信任的根证书"），符合自签预期。`VersionInfo.ProductName=OpenGent`。
-- **安装运行（产品负责人口头确认，2026-10-26）**：在构建机上安装并测试，反馈"没有问题"；未留存注册表项、`opengent://` 回调、升级与卸载的逐项输出，这些细项仍按"未单独验证"对待。
-- **当前 arm64 状态与此前证据边界**：Windows arm64 已按产品负责人 2026-10-26 指示确认成功；此前因缺 ARM64 Windows 主机，没有构建与真机运行记录，本轮未新增这些记录。升级与卸载后的注册行为仍未留存逐项输出，独立记录证据，不改变当前 D1 / D2 完成状态。
-- **此前已验证**：rebase 前镜像 `1bdb9bcbba` 上的 114 项聚焦测试、scripts 类型检查、定向 lint、两架构 electron-builder 配置 schema；P12 → PFX/公共证书导出与权限；Linux NSIS 3.11 协议宏编译探针；rebase 后未重跑。
+2026-10-26 真实 Windows 10 x64 构建与签名验收及 arm64 确认边界已归档至 [acceptance-logs-2026-10.md](../archive/acceptance-logs-2026-10.md#windows-构建与安装验证2026-10-26)。构建机实操注意事项：
+
 - **构建机注意事项**：
   - 通过 SSH 登录的会话里 `winget` 不可用（应用别名报 `Access is denied`），工具链需用官方安装包安装；Windows OpenSSH 会在会话结束时杀掉后台子进程，长任务用计划任务或保持 SSH 会话。
   - 构建 Web 时 `third-party-licenses` 插件会从 `raw.githubusercontent.com` 下载 SPDX 模板；该域名不可达时，先在能访问的机器上 `pnpm licenses:sync`，再把 `t3code/.generated/` 拷到构建机，构建会优先读缓存。

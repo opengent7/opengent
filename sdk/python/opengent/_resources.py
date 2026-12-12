@@ -143,6 +143,7 @@ from ._models import (
     InstanceClass,
     InstanceClassInput,
     InstanceClassList,
+    InstanceDeletePreviewResponse,
     InstanceEventList,
     InstanceIde,
     InstanceList,
@@ -248,6 +249,7 @@ from ._models import (
     ModelGatewayPresetList,
     ModelGatewayProvider,
     ModelGatewayProviderCapabilities,
+    ModelGatewayProviderDeletePreview,
     ModelGatewayProviderDeletion,
     ModelGatewayProviderList,
     ModelGatewayProviderPlugin,
@@ -265,6 +267,7 @@ from ._models import (
     ModelProviderSettings,
     ModelProviderSettingsUpdate,
     ModelRouteGroup,
+    ModelRouteGroupDeletePreview,
     ModelRouteGroupGlobalHealthList,
     ModelRouteGroupHealth,
     ModelRouteGroupList,
@@ -294,6 +297,7 @@ from ._models import (
     PlatformUserList,
     PoolGrant,
     PoolGrantList,
+    PreviewDeleteInstancesRequest,
     ProbeSkillSourceRequest,
     ProbeSkillSourceResponse,
     ProbeSkillSourceScope,
@@ -1669,6 +1673,18 @@ class InstancesResource:
             "POST", f"/instances/{_q(instance)}:pin", Instance, headers={"Idempotency-Key": idempotency_key}
         )
 
+    def preview_delete(
+        self, *, body: PreviewDeleteInstancesRequest, idempotency_key: Unset | str = UNSET
+    ) -> InstanceDeletePreviewResponse:
+        """previewDeleteInstances (POST /instances:delete-preview)."""
+        return self._c._call(
+            "POST",
+            "/instances:delete-preview",
+            InstanceDeletePreviewResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def rebuild(
         self, instance: str, *, body: Unset | RebuildInstanceRequest = UNSET, idempotency_key: Unset | str = UNSET
     ) -> InstanceOperation:
@@ -2633,6 +2649,12 @@ class ModelGatewayResource:
             params={"backend_model": backend_model, "provider_hint": provider_hint},
         )
 
+    def preview_delete_provider(self, provider: str) -> ModelGatewayProviderDeletePreview:
+        """previewDeleteModelGatewayProvider (GET /model-gateway/providers/{provider}/delete-preview)."""
+        return self._c._call(
+            "GET", f"/model-gateway/providers/{_q(provider)}/delete-preview", ModelGatewayProviderDeletePreview
+        )
+
     def rotate_provider_inference_key(
         self, provider: str, *, idempotency_key: Unset | str = UNSET
     ) -> ModelGatewayOperation:
@@ -3093,6 +3115,12 @@ class ModelRouteGroupsResource:
             f"/model-route-groups/{_q(route_group)}/revisions",
             ModelRouteRevisionList,
             params={"page_size": page_size, "page_token": page_token},
+        )
+
+    def preview_delete(self, route_group: str) -> ModelRouteGroupDeletePreview:
+        """previewDeleteModelRouteGroup (GET /model-route-groups/{route_group}/delete-preview)."""
+        return self._c._call(
+            "GET", f"/model-route-groups/{_q(route_group)}/delete-preview", ModelRouteGroupDeletePreview
         )
 
     def publish(
@@ -5991,6 +6019,18 @@ class AsyncInstancesResource:
             "POST", f"/instances/{_q(instance)}:pin", Instance, headers={"Idempotency-Key": idempotency_key}
         )
 
+    async def preview_delete(
+        self, *, body: PreviewDeleteInstancesRequest, idempotency_key: Unset | str = UNSET
+    ) -> InstanceDeletePreviewResponse:
+        """previewDeleteInstances (POST /instances:delete-preview)."""
+        return await self._c._call(
+            "POST",
+            "/instances:delete-preview",
+            InstanceDeletePreviewResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def rebuild(
         self, instance: str, *, body: Unset | RebuildInstanceRequest = UNSET, idempotency_key: Unset | str = UNSET
     ) -> InstanceOperation:
@@ -6981,6 +7021,12 @@ class AsyncModelGatewayResource:
             params={"backend_model": backend_model, "provider_hint": provider_hint},
         )
 
+    async def preview_delete_provider(self, provider: str) -> ModelGatewayProviderDeletePreview:
+        """previewDeleteModelGatewayProvider (GET /model-gateway/providers/{provider}/delete-preview)."""
+        return await self._c._call(
+            "GET", f"/model-gateway/providers/{_q(provider)}/delete-preview", ModelGatewayProviderDeletePreview
+        )
+
     async def rotate_provider_inference_key(
         self, provider: str, *, idempotency_key: Unset | str = UNSET
     ) -> ModelGatewayOperation:
@@ -7447,6 +7493,12 @@ class AsyncModelRouteGroupsResource:
             f"/model-route-groups/{_q(route_group)}/revisions",
             ModelRouteRevisionList,
             params={"page_size": page_size, "page_token": page_token},
+        )
+
+    async def preview_delete(self, route_group: str) -> ModelRouteGroupDeletePreview:
+        """previewDeleteModelRouteGroup (GET /model-route-groups/{route_group}/delete-preview)."""
+        return await self._c._call(
+            "GET", f"/model-route-groups/{_q(route_group)}/delete-preview", ModelRouteGroupDeletePreview
         )
 
     async def publish(
@@ -9338,6 +9390,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getInstance": ("GET", "/instances/{instance}"),
     "updateInstance": ("PATCH", "/instances/{instance}"),
     "deleteInstance": ("DELETE", "/instances/{instance}"),
+    "previewDeleteInstances": ("POST", "/instances:delete-preview"),
     "startInstance": ("POST", "/instances/{instance}:start"),
     "stopInstance": ("POST", "/instances/{instance}:stop"),
     "hibernateInstance": ("POST", "/instances/{instance}:hibernate"),
@@ -9385,6 +9438,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayProvider": ("GET", "/model-gateway/providers/{provider}"),
     "updateModelGatewayProvider": ("PATCH", "/model-gateway/providers/{provider}"),
     "deleteModelGatewayProvider": ("DELETE", "/model-gateway/providers/{provider}"),
+    "previewDeleteModelGatewayProvider": ("GET", "/model-gateway/providers/{provider}/delete-preview"),
     "testModelGatewayProvider": ("POST", "/model-gateway/providers/{provider}:test"),
     "listModelGatewayProviderUpstreamModels": ("GET", "/model-gateway/providers/{provider}/upstream-models"),
     "checkModelGatewayProviderManagement": ("POST", "/model-gateway/providers/{provider}:check-management"),
@@ -9452,6 +9506,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelRouteGroup": ("GET", "/model-route-groups/{route_group}"),
     "updateModelRouteGroup": ("PATCH", "/model-route-groups/{route_group}"),
     "deleteModelRouteGroup": ("DELETE", "/model-route-groups/{route_group}"),
+    "previewDeleteModelRouteGroup": ("GET", "/model-route-groups/{route_group}/delete-preview"),
     "publishModelRouteGroup": ("POST", "/model-route-groups/{route_group}:publish"),
     "listModelRouteGroupRevisions": ("GET", "/model-route-groups/{route_group}/revisions"),
     "getModelRouteGroupRevision": ("GET", "/model-route-groups/{route_group}/revisions/{revision}"),

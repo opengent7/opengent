@@ -386,7 +386,7 @@
     "failed": "{count} 台实例「{action}」失败",
     "hibernate": {
       "title": "批量休眠 {count} 台实例？",
-      "description": "将休眠这 {count} 台实例以释放计算资源，成员下次访问时会自动唤醒。"
+      "description": "将休眠这 {count} 台实例以释放计算资源，成员显式进入或触发唤醒操作后恢复运行。"
     },
     "stop": {
       "title": "批量停止 {count} 台实例？",
@@ -394,7 +394,15 @@
     },
     "delete": {
       "title": "批量删除 {count} 台实例？",
-      "description": "这 {count} 台实例会立即释放计算资源，并在宽限期后清除数据；宽限期内可以撤销。"
+      "description": "默认立即彻底清除这 {count} 台实例的计算资源与工作区数据且不可撤销；仅当实例适用的生命周期策略配置了删除宽限期时才可在宽限期内撤销。"
+    },
+    "deletePreview": {
+      "title": "服务端删除影响预览",
+      "immediatePurge": "立即彻底清除（不可撤销）：{count} 台",
+      "gracePeriod": "进入删除宽限期（可撤销）：{count} 台",
+      "recoveryProtected": "含未完成恢复保护（转为 ≥24 小时软删）：{count} 台",
+      "recoveryBlocked": "含未完成恢复保护（阻止清除，需先完成重建恢复）：{count} 台",
+      "ineligible": "当前状态或权限不允许删除（跳过）：{count} 台"
     }
   }
 }

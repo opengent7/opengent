@@ -9,7 +9,7 @@ ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2;
 
 -- name: GetLocalLockTimeout :one
--- 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125）。
+-- 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125a）。
 SELECT current_setting('lock_timeout')::text AS raw_setting;
 
 -- name: SetLocalLockTimeout :exec
@@ -23,7 +23,7 @@ SELECT pg_advisory_xact_lock(hashtextextended('opengent.model_route_group:' || s
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: GetModelRouteGroupPublishedRevisionForShare :one
--- Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125）。
+-- Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125a）。
 SELECT published_revision_id FROM model_route_groups WHERE tenant_id = $1 AND id = $2 FOR SHARE;
 
 -- name: ListAllModelRouteGroups :many

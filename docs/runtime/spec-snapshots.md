@@ -1,15 +1,17 @@
 # 实例快照
 
 > 状态：有效
-> 最后核对：2026-12-02（基线提交 13de2009；补充打包期间 `.og-tmp-*` 原子写临时普通文件并发消失的处理规则）。此前 2026-11-18（删除快照的审计动作改为 operationId `deleteInstanceSnapshot`）。此前 2026-10-24（被拒绝的重建保存在实例的 `rebuild_warning` 上（t3code#57，迁移 `20261024190000`）；`RebuildInstanceRequest.skip_snapshot` 不再写 `default`，SDK 类型中可选；同日重建回退到历史快照可要求确认（`rebuild_snapshot_fallback`、`rebuild_fallback_allowed`））。此前 2026-10-22（D-079：沙箱重建的数据保护与新卷恢复）
-> 关联代码：server/internal/store/migrations/20261017091500_snapshots.sql、server/internal/store/migrations/20261017160000_snapshot_operations.sql、server/internal/store/migrations/20261018120000_snapshot_v2.sql、server/internal/store/migrations/20261019170000_snapshot_pack_gc.sql、server/internal/snapshot/cdc.go、server/internal/snapshot/v2.go、server/internal/lifecycle/snapshot.go、server/internal/lifecycle/recovery.go、server/internal/lifecycle/rebuild_protection.go、server/internal/domain/rebuild_protection.go、server/internal/store/migrations/20261022200000_instance_data_generation.sql、server/internal/store/migrations/20261024190000_instance_rebuild_warning.sql、server/internal/store/migrations/20261020020000_instance_recovery_sources.sql、server/internal/service/instance_snapshot.go、server/internal/store/queries/snapshots.sql、server/internal/service/snapshot.go、server/internal/service/snapshot_schedule.go、server/internal/service/quota.go、server/internal/domain/quota.go、server/internal/http/handler/snapshot.go、server/internal/snapshot/、server/internal/oginit/stream.go、server/internal/runtimeagent/snapshot.go、server/cmd/runtime-agent/main.go、server/cmd/og-init（snapshot-pack / snapshot-unpack）
+> 最后核对：2026-12-12（基线提交 978e594c；明确区分快照 v1 与 v2 的密钥/对象路径/配额及计量口径差异）
+> 关联代码：`server/internal/snapshot/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/oginit/`、`server/internal/runtimeagent/`、`server/internal/store/queries/snapshots.sql`
 
 需求来源：PRD §5.3.7；数据驻留规则见 D-017、D-047。接口以 `openapi.yaml` 的 `snapshots` 标签为准，表结构以迁移为准。本文只写语义。实例侧的打包、加密与直传（S3）见下文"实例侧格式与流程"；`:snapshot`、`:rebuild` 的生命周期操作（S4）见"快照与重建操作"。
 
 ## 内容与数据驻留
 
-- 快照是实例持久卷（`/home/agent` 与 `/workspace`）在实例侧打包（tar + zstd）并分块 AES-256-GCM 加密后的密文，由实例用预签名 URL 直接写入对象存储的租户前缀（`tenants/<租户>/snapshots/<实例>/…`，`objectstore.TenantScope`），数据不经控制面中转。
-- 每份快照一个数据密钥，由控制面以租户主密钥信封封装后保存在 `snapshots.wrapped_key`；对象键与被封装的密钥只在控制面与实例之间使用，**任何接口都不返回**。控制面不保存、不解包快照内容。
+- 快照是实例持久卷（`/home/agent` 与 `/workspace`）在实例侧打包并加密后的密文，由实例用预签名 URL 直接写入对象存储的租户前缀（`tenants/<租户>/instances/<实例>/…`，`objectstore.TenantScope`），数据不经控制面中转。当前支持两种存储格式：
+  - **格式 v1（分段整包，旧版 Runtime 回退）**：`tar + zstd` 整体压缩并分块 AES-256-GCM 加密，每份快照独立生成数据密钥（封装于 `snapshots.wrapped_key`），对象写入 `tenants/<租户>/instances/<实例>/snapshots/<快照>/<段序号>`。
+  - **格式 v2（FastCDC 内容切块去重，现代 Runtime 默认）**：未压缩有序 tar 流做 FastCDC 内容切块并逐块 `zstd + AES-256-GCM` 加密；使用**实例级**快照主密钥（封装于 `agent_instances.snapshot_key`，HKDF 派生块 ID/加密/索引密钥），新块写入共享 pack（`tenants/<租户>/instances/<实例>/packs/<快照 ID>-<序号>`），每份快照写入独立加密索引（`…/snapshots/<快照>/index`）。
+- 对象键与封装后的密钥只在控制面与实例之间使用，**任何 API 接口都不返回**。控制面不保存、不解包快照内容。
 - 快照不含密钥（tmpfs，重建后重新注入）与 Agent Package。
 
 ## 实例侧格式与流程（M2 S3，D-055）
@@ -57,14 +59,14 @@
   6. **当前数据无法保全时（D-079）**：重建前快照未完成时按 `domain.DecideRebuildCapture` 处理，任何分支都不删除未保全的数据。
      - 重建前不是 `failed` 的实例、或目标不能保留持久卷（节点型目标、E2B）：操作失败（`SNAPSHOT_FAILED`），不删除任何数据，可稍后再试。仍可读取的实例不会被历史快照替换。
      - 原为 `failed` 且目标能保留持久卷（OpenSandbox）、有可恢复快照（显式 `snapshot_id`，否则最近一份可用快照）：重建前快照记为 `failed`，操作改为从该快照恢复并固定为恢复来源（无备份），阶段 `rebuild_keep_delete` 下发 `DeleteRequest{Rebuild, KeepData}`，只删除计算资源、原卷不动；成功后 `agent_instances.data_generation` 加 1（与进入调度同一事务），新沙箱挂载新的一组卷并恢复。发出 `instance.warning` `rebuild_from_earlier_snapshot`（`snapshot_id`、`snapshot_completed_at`、`data_generation`、`previous_data_generation`）：快照之后的写入保留在旧卷中，需管理员人工找回。
-     - 同上但租户要求确认（安全策略 `rebuild_snapshot_fallback=require_confirmation`，待确认第 30 项）而请求没有带 `confirm_snapshot_fallback=true`：`DecideRebuildCapture` 返回 `RebuildCaptureNeedsConfirmation`，操作与实例原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，发出 `rebuild_data_not_protected`（`reason=confirmation_required`、`snapshot_id`、`snapshot_completed_at`），不删除任何数据。是否允许回退在发起重建时按策略与请求固定到 `operations.rebuild_fallback_allowed`（迁移 `20261024130000_policy_switches.sql`，默认 true），之后修改策略不影响进行中的重建。
+     - 同上但租户要求确认（安全策略 `rebuild_snapshot_fallback=require_confirmation`）而请求没有带 `confirm_snapshot_fallback=true`：`DecideRebuildCapture` 返回 `RebuildCaptureNeedsConfirmation`，操作与实例原因为 `SNAPSHOT_FALLBACK_NOT_CONFIRMED`，发出 `rebuild_data_not_protected`（`reason=confirmation_required`、`snapshot_id`、`snapshot_completed_at`），不删除任何数据。是否允许回退在发起重建时按策略与请求固定到 `operations.rebuild_fallback_allowed`（迁移 `20261024130000_policy_switches.sql`，默认 true），之后修改策略不影响进行中的重建。
      - 同上但没有可恢复快照：操作与实例原因为 `DATA_NOT_PROTECTED`，发出 `rebuild_data_not_protected`（`reason=no_snapshot`）。
      - Provider 拒绝 `KeepData` 删除（旧版沙箱的卷会随它删除）：不做任何改动，解除本次固定的恢复来源（没有删除任何数据），操作与实例原因为 `DATA_NOT_PROTECTED`，发出 `rebuild_data_not_protected`（`reason=volumes_not_retained`）。
      - 以上三种拒绝在发出 `rebuild_data_not_protected` 的同一事务中把结果保存在 `agent_instances.rebuild_warning`（迁移 `20261024190000_instance_rebuild_warning.sql`，`domain.InstanceRebuildWarning`），实例响应为 `rebuild_warning`：`{code, reason, snapshot_id?, snapshot_completed_at?, operation_id, occurred_at}`，`snapshot_*` 只在 `confirmation_required` 时给出（`snapshot_completed_at` 与快照记录的 `completed_at` 相同）。离线的客户端据此提示"从某时刻的快照恢复"并再次发起带 `confirm_snapshot_fallback=true` 的重建（t3code#57）。发起新的重建（`lifecycle.Begin`，成员、自动重建、发布计划等所有入口）时清除，重建成功时再兜底清除；`rebuild_from_earlier_snapshot` 发生在会成功的重建中，不保存。实例可见的角色（含所有者）都能读到。
      - 固定来源没有备份（来自更早快照）的未完成恢复，后续重建同样走 `KeepData` 删除并换用新卷，不会把恢复写到可能仍有未保全数据的卷上；这会留下部分恢复的旧卷组，同样需要人工清理。
      - 同步拒绝：`skip_snapshot=true`（已放置的实例）与没有可用快照时，`409 INVALID_STATE` 的 `details.reason` 为 `data_not_protected`。
 - **跨失败保护**：`instance_recoveries` 独立于 Operation 存续，控制面重启、失败或多次重建不改变固定来源。引用外键保护快照行，删除 / GC 路径在实例锁下检查恢复引用，来源与重建前备份的索引、密文段和 pack 不得被清理。来源已丢失的历史恢复以阻断记录保留，需修复真实数据与来源关联，不能删除阻断记录后直接启动部分恢复卷。
-- **上传与恢复**：控制面为每份快照生成数据密钥，以主密钥封装后写入 `wrapped_key`（重试沿用同一密钥），按实例磁盘规格（1.25 倍，至少 1 GiB）签发预签名 PUT 地址（段默认 32 MiB，地址约 4000 个以内，磁盘更大时增大段），有效期覆盖整个任务（2.5 小时）；恢复按记录的段数签发 GET 地址。完成后写入密文大小与段数（`segments`）。Runtime Agent 重启导致任务丢失时重新发起，次数用完后失败。
+- **上传与恢复**：v1 由控制面为每份快照生成独立数据密钥（封装写入 `snapshots.wrapped_key`，重试沿用同一密钥），按实例磁盘规格（1.25 倍，至少 1 GiB）签发预签名 PUT 地址（段默认 32 MiB，地址约 4000 个以内，磁盘更大时增大段），有效期覆盖整个任务（2.5 小时），恢复按记录的段数签发 GET 地址；v2 沿用实例级 `agent_instances.snapshot_key` 并为 pack 与加密索引签发预签名 URL（见上文“格式 v2”）。完成后写入密文大小与段数（`segments`）。Runtime Agent 重启导致任务丢失时重新发起，次数用完后失败。
 - **出站**：平台为所有实例隐式放行对象存储的地址（端点域名与 `<bucket>.<端点>` 两种寻址风格；IP 端点按单地址放行），与租户 / 项目规则一起下发。K8s 实例 Pod 与 Docker 实例一样注入 `OPENGENT_EGRESS_PROXY`。端点是解析到私有地址的域名时代理仍会拒绝，此时用 IP 端点或公网地址。
 - **限制**：从 `unavailable` 或节点已移除的状态重建时，旧节点恢复后其上的容器与卷不会自动清理（后续由节点对账清理迁走的实例）。
 - **沙箱平台目标**：快照、重建前快照与恢复的流程与节点型目标相同（启动 / 恢复沙箱、停止 T3、打包上传、暂停或回到运行）。实例的出站只能经实例主动隧道，Runtime Agent 经本地 CONNECT 入口（`127.0.0.1:3128`，D-061）访问对象存储，由 Gateway 按同一组隐式规则放行。重建仅在恢复来源受保护后替换沙箱并恢复；OpenSandbox 独立保留原卷，不随计算资源删除。最终 purge / 归档清理缺少独立卷删除能力时报告 `DATA_CLEANUP_REQUIRED`，保持资源记录与配额，详见 `ops-sandbox-target.md`。
@@ -99,8 +101,10 @@
 
 应用新版本前执行 `20261019170000_snapshot_pack_gc.sql`。迁移增加带默认值的 `snapshot_packs.deleting` 列与引用检查触发器，旧版本未完成的引用写入会被新 GC 正确等待；无需迁移已有快照密文。部署本修复时应先停止旧版本的快照删除 / GC 写进程，再迁移并启动新版本：旧 GC 直接删除对象，无法由数据库触发器拦截其 S3 删除，因此不能与新版本 GC 混跑。对象删除失败不回滚认领状态，重试同一快照删除即可继续。
 
-## 存储配额
+## 存储配额与计量口径差异
 
-快照的密文大小计入实例所有者的成员配额、实例所在项目与租户的 `storage_gib`：三级的存储用量 = 计入总数的实例卷之和 + 快照 `size_bytes` 之和（配额查看接口的 `usage.disk_bytes` 同口径）。快照完成前大小为 0；创建快照时只要求三级存储用量都还未达到上限（`domain.CheckSnapshotQuota`），完成后的实际大小计入之后的检查。
+- **存储配额（`storage_gib`，成员 / 项目 / 租户三级）**：三级存储用量 = 计入总数的实例卷之和 + **v1 快照密文大小** + **v2 快照索引大小** + **实例全部 `snapshot_packs` 大小（含尚未完成对象清理的 `deleting` pack，防止清理失败前绕过配额）**（配额接口 `usage.disk_bytes` 同口径）。快照完成前大小为 0；创建快照时要求三级存储用量都未达上限（`domain.CheckSnapshotQuota`），完成后实际大小计入后续检查。
+- **用量计量（`snapshot_storage_gib_hours`，见 `spec-usage-metering.md`）**：按对象存储实际稳定占用采样，**排除已标记 `deleting` 的 pack**；因此短时删除窗口内配额读数可能略高于同期计量采样，对象删除成功后两者一致。
 
-实例所有者转移修复还需执行 `20261019180000_snapshot_pack_owner.sql`，按实例当前所有者纠正历史 pack 的计费归属（含 deleting pack）。该数据校正的 Down 不恢复错误的旧所有者。
+实例所有者转移在事务内同步更新快照索引及所有 pack 的所有者（含 `deleting` pack）。
+- **已知限制**：v2 中仍被其他快照引用的共享 pack 不会因单份快照删除而立即部分回收（pack 紧缩 / repack 为后续优化项）。

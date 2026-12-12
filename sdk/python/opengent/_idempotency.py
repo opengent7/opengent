@@ -76,6 +76,7 @@ IDEMPOTENT_WRITES: tuple[tuple[str, str], ...] = (
     ("POST", "/instances/{instance}:unpin"),
     ("POST", "/instances/{instance}:upgrade"),
     ("POST", "/instances/{instance}:wake"),
+    ("POST", "/instances:delete-preview"),
     ("POST", "/instructions"),
     ("DELETE", "/instructions/{instruction}"),
     ("PATCH", "/instructions/{instruction}"),

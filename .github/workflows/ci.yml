@@ -73,7 +73,48 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - run: node scripts/check-doc-links.mjs
+      - name: doc impact hint (non-blocking)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA" 2>/dev/null || true)
+          [ -n "$changed" ] || exit 0
+          matched=""
+          for f in docs/runtime/*.md; do
+            header=$(grep -m1 '^> 关联代码：' "$f" || true)
+            [ -n "$header" ] || continue
+            code_list=$(printf '%s' "${header#> 关联代码：}" | tr '、，,' '\n')
+            hit=0
+            while IFS= read -r raw; do
+              p=$(printf '%s' "$raw" | sed -E 's/（[^）]*）//g; s/\([^)]*\)//g; s/`//g; s/^[[:space:]]+//; s/[[:space:]]+$//; s/\*.*$//')
+              [ -n "$p" ] || continue
+              if printf '%s\n' "$changed" | grep -q "^$p"; then
+                hit=1
+                break
+              fi
+            done <<EOF
+          $code_list
+          EOF
+            if [ "$hit" -eq 1 ]; then
+              if printf '%s\n' "$changed" | grep -qxF "$f"; then
+                matched="${matched}- [x] \`$f\` (updated in this PR)\n"
+              else
+                matched="${matched}- [ ] \`$f\` (review if contract changed)\n"
+              fi
+            fi
+          done
+          if [ -n "$matched" ]; then
+            {
+              echo "### Related Runtime Docs"
+              printf '%b' "$matched"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # 生成代码一致性（make gen 后工作区无 diff）。TypeScript / Python SDK 的生成由各自的任务检查。
   gen:
@@ -96,7 +137,7 @@ jobs:
         run: |
           make gen SQLC=sqlc BUF=buf CONTROLLER_GEN=controller-gen
           git diff --exit-code && test -z "$(git ls-files --others --exclude-standard -- server sdk deploy)"
-      # 已发布的 operationId 不删除、不改名、不改方法与路径（AGENTS.md §3.3）；基线是版本号最高的 v* 标签，浅拉取即可。
+      # 已发布的 operationId 不删除、不改名、不改方法与路径（AGENTS.md「Workflow & Hygiene」）；基线是版本号最高的 v* 标签，浅拉取即可。
       - name: published operations unchanged
         run: |
           git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
@@ -314,7 +355,7 @@ jobs:
       - name: lint, typecheck and test
         run: make sdk-python
 
-  # t3code 子模块（私有镜像）每次更新指针都必须已发布对应的 t3 制品（M3 R-B，ops-t3code-sync.md）。
+  # t3code 子模块（私有镜像）每次更新指针都必须已发布对应的 t3 制品（M3 R-B，dev-t3code-sync.md）。
   # CI 不检出私有子模块，按 gitlink 从私有镜像仓库拉取，检查两种架构的归档都在且内容完整。
   t3-artifacts:
     needs: changes

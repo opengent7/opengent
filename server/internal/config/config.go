@@ -768,7 +768,7 @@ type ModelGateway struct {
 	// RequestReadTimeout 是读取请求体的空闲时限（每收到字节即顺延），默认 60 秒。
 	RequestReadTimeout time.Duration `koanf:"request_read_timeout"`
 	// MaxAttempts 是一次请求首轮（首字节之前）最多尝试的上游（账户）次数，默认 3；若路由组开启 patience_sec（上限 240 秒），
-	// 全员临时限流或过载时还会在 patience 窗口内按退避（2s→30s，最多 12 轮）与各候选 Retry-After 重试临时繁忙候选（D-124）。
+	// 全员临时限流或过载时还会在 patience 窗口内按退避（2s→30s，最多 12 轮）与各候选 Retry-After 重试临时繁忙候选（D-124a）。
 	MaxAttempts int `koanf:"max_attempts"`
 	// AccountMaxConcurrency 是每个账户同时在上游的请求数上限的默认值，默认 0（不限）；超出时排队，满了换下一个候选。
 	// 账户设置了 max_concurrency / max_rpm（model_gateway_accounts）时以账户为准。
@@ -841,7 +841,7 @@ func (m ModelGateway) ManagementLockoutCooldownDuration() time.Duration {
 	return 0
 }
 
-// Cache 是缓存配置（AGENTS.md §3.4）。
+// Cache 是缓存配置（docs/runtime/arch-platform.md）。
 type Cache struct {
 	// Driver 取 memory（默认）或 redis。
 	Driver string `koanf:"driver"`

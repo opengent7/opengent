@@ -1,8 +1,8 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-12-08（收口机器接入流程：新增 `POST /sandbox-drivers:check`、`GET /k8s-rbac`、`POST /k8s-credential:check` 与 `POST /targets` 一步原子校验创建，支持可选 `visibility` / `sandbox_credential` / `k8s_credential`，探测全部移出数据库事务并接入多副本 PostgreSQL 探测预算 `target_probe_buckets` / `target_probe_leases`）。此前 2026-12-07（将原 E2B 兼容聚合驱动拆分为独立驱动：`e2b`（标准 E2B 云与 E2B Embed）、`cubesandbox`（腾讯云 CubeSandbox，仅自托管）与 `space`（Perplexity SPACE，仅自托管，`CustomImage=false`），公共底层协议抽到 `e2bwire/`，消除运行时方言猜测）。此前 2026-12-04（补充沙箱目标配置可经 `PATCH /targets/{target}` 的 `sandbox` 修改：地址、流量地址、并发限额、出站策略、地域、数据处理方、驱动选项；无未清除实例时也可改驱动、托管方式与寻址选项，修改连接相关字段且已配置 API Key 时自动重新校验）。此前 2026-12-02（基线提交 13de2009；补充 K8s `UNSCHEDULABLE` 调度等待上报与撤回确认语义、单调命令序号及 `AllowCreateData` 持久证据判定）。此前 2026-11-17（新增"新增沙箱驱动"清单；已注册驱动补上 Vercel；驱动在应用组装时只登记一次）。此前 2026-10-25（K8s 目标的引导变量只写进引导 Secret，模式 B 由 `k8s.APIBootstrap` 在下发 Ensure 前写入，见 `arch-k8s.md`"引导 Secret"）。此前 2026-10-24（可选接口 `sandbox.TunnelEgressReapplier`（D-084，确认事项 106，E2B 云）；沙箱目标上 Ensure 成功后记录沙箱创建时的镜像与 Runtime 版本（确认事项 145）；同日沙箱目标的管理员开关（D-084，第 99、119 / 126、121 / 130 / 143、129、140 项）：可修改的目标设置 `settings` 与不可修改的 `options` 的分工，`sandbox.Settings`、`sandbox.AccountChecker` / `StrictCheck`、`sandbox.ShapeFitter` 与调度过滤，平台提供的驱动 `sandbox_drivers`；同日 `sandbox.RunLimiter`：E2B 的 `MaxRun` 按目标的托管方式与 `session_cap` 选项计算，自托管默认 0；同日 M7-8：沙箱目标的自定义镜像——按目标驱动的 `CustomImage` 与 linux/amd64 调度过滤、`IMAGE_PREPARE_FAILED`、`sandbox.TemplateRemover` 与构建回收后的模板清理；同日 M7-5：`sandbox.SessionLimiter` 与单次运行上限前的计划内重启，E2B 的 `SessionCap` / `MaxRun`；同日 M7-4：Vercel 驱动注册、`stop` / `snapshot` 能力、24 小时会话上限与续期（`SessionDeadline` 供 M7-5）、VCR 镜像同步、清除确认快照、`EgressApplier`（部署开关，默认关闭）；同日 M7-3：Daytona 驱动注册、`stop` / `disk` 能力与 4 vCPU / 8 GiB / 10 GiB 上限、一致性测试的 `EnvRefresher`；同日 M7-6 `egress=platform` 核心：目标的出站方式 `egress_mode`、`sandbox.EgressApplier` 与 `EnsureRequest.Egress`、一致性测试的 `PlatformEgressHarness`；同日 M7-1 驱动框架：按目标的能力 `CapabilitiesFor`、单实例资源上限 `sandbox.Limits` 与调度过滤、`Check(ctx, Target)` 与驱动选项、`Hibernate=stop` 的令牌重投、一致性测试的 `EgressHarness`）。此前 2026-10-23（`EnsureRequest.Arch`：K8s 的 `kubernetes.io/arch` 选择器；自定义镜像 CI2：`CustomImage` 能力语义与 `EnsureRequest.RegistryAuth`；同日 D-080：沙箱目标的平台入口）。此前 2026-10-19（基线提交 36da987；D-068：数据保留与清理语义）
-> 关联代码：server/internal/provider/sandbox/vercel/、server/internal/provider/sandbox/e2bwire/、server/internal/provider/sandbox/cubesandbox/、server/internal/provider/sandbox/space/、server/internal/store/migrations/20261207230000_sandbox_split_e2b_drivers.sql、server/internal/store/migrations/20261208130000_target_probe_budget.sql、server/internal/service/target_probe_budget.go、server/test/target_atomic_connect_integration_test.go、server/internal/domain/instance.go（PickSandboxTarget）、server/internal/store/migrations/20261024030000_sandbox_driver_options.sql、server/test/sandbox_driver_framework_integration_test.go、server/test/testdata/egressprobe/、server/internal/lifecycle/provider.go、server/internal/provider/、server/internal/provider/node/、server/internal/provider/sandbox/、server/internal/provider/instancetunnel/、server/internal/provider/providertest/、server/internal/app/server.go、server/internal/service/target_sandbox.go、server/internal/service/sandbox_renew.go、server/internal/service/instance_tunnel.go、server/test/provider_conformance_*_integration_test.go、server/internal/provider/egress.go、server/internal/domain/egress_platform.go、server/internal/service/egress_platform.go、server/test/sandbox_egress_platform_integration_test.go、server/internal/service/sandbox_session.go、server/internal/domain/sandbox_session.go、server/test/sandbox_session_restart_integration_test.go、server/internal/provider/sandbox/daytona/registry.go、server/test/sandbox_custom_image_integration_test.go、server/internal/domain/sandbox_settings.go、server/internal/service/target_sandbox_settings.go、server/test/sandbox_target_switches_integration_test.go、server/internal/provider/sandbox/reapply.go、server/internal/provider/sandbox/e2b/reapply.go
+> 最后核对：2026-12-12（基线提交 978e594c；统一 6 沙箱驱动能力表、Daytona 真机验证状态与内部动态 mTLS 证书轮换）
+> 关联代码：`server/internal/provider/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/domain/`、`server/internal/pki/`、`server/test/`
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
 
@@ -49,7 +49,18 @@
 
 当前实现：Docker 与 K8s 的节点型实现为 `disk` / `stop` / `node-tunnel` / `proxy` / `l1`、`Nodes=true`、`Exec=true`（沙箱等级由实例规格映射为运行时，见 `arch-k8s.md`）。
 
-沙箱平台的能力按目标计算（M7-1）：`Provider.Capabilities()`（`sandbox.Router`）只是家族的共同能力（`instance-tunnel` / `tunnel` / `provider-managed`、`Nodes=false`），控制器只用其中的 `Access` 与 `Nodes`；`sandbox.CapabilitiesFor(驱动, 目标)` 以驱动声明的默认能力为基础、目标的托管方式覆盖 `Hosting`，并固定家族不变项（驱动不能改变 `Access`、`Nodes`、`Isolation`；`Egress` 为 `tunnel`，目标选择 `egress_mode=platform` 且驱动实现 `sandbox.EgressApplier` 时为 `platform`，M7-6）。`Router.CapabilitiesFor(ctx, inst)` 实现 `lifecycle.TargetCapabilities`：控制器判断用户隔离（是否允许注入租户 / 项目级密钥）时用目标的能力，读取目标失败按 `UserIsolation=false` 处理。机器详情（`sandbox.capabilities`）与驱动列表返回同一结果。现有驱动：OpenSandbox `disk` / `pause`，E2B `pause` / `pause`（`MaxRun` 按目标：选项 `session_cap`，未填写时 `hosting=saas` 为部署配置的 `sandbox.e2b_session_cap`、默认 24 小时，自托管为 0；驱动实现 `sandbox.RunLimiter`，`CapabilitiesFor` 以它覆盖 `MaxRun`，M7-5 / 第 136 项），CubeSandbox `pause` / `pause`（仅自托管，`CustomImage=true`，支持可选 `session_cap`，默认 0），Perplexity SPACE `pause` / `pause`（仅自托管，`CustomImage=false`，支持可选 `session_cap`，默认 0），Daytona `disk` / `stop`（`Hosting=saas`，单实例上限 4 vCPU / 8 GiB / 10 GiB），Vercel `snapshot` / `stop`（`Hosting=saas`，`MaxRun` 24 小时）；所有驱动均为 `UserIsolation=true`，除 `space` 外 `CustomImage=true`（M7-8）；OpenSandbox 与 Daytona 的 `MaxRun=0`。
+沙箱平台的能力按目标计算：`Provider.Capabilities()`（`sandbox.Router`）只是家族的共同能力（`instance-tunnel` / `tunnel` / `provider-managed`、`Nodes=false`）；`sandbox.CapabilitiesFor(驱动, 目标)` 以驱动声明的默认能力为基础、目标托管方式覆盖 `Hosting` 并固定家族不变项（`Egress` 在目标选择 `egress_mode=platform` 且驱动启用 `EgressApplier` 时为 `platform`）。全部 **6 个已注册沙箱驱动** 的权威能力矩阵如下（5 个支持自定义镜像，`space` 不支持）：
+
+<!-- doccontract:sandbox-drivers:start -->
+| 驱动键 (`driver`) | 允许托管方式 | `Persistence` | `Hibernate` | `CustomImage` | `MaxRun` | 说明 |
+|---|---|---|---|---|---|---|
+| `opensandbox` | `self-hosted` | `disk` | `pause` | `true` | `0` | 独立保留卷；尚缺独立卷删除 API（`DATA_CLEANUP_REQUIRED`） |
+| `e2b` | `saas`, `self-hosted` | `pause` | `pause` | `true` | SaaS 默认 24h / 自托管 0 | 标准 E2B 云与 E2B Embed；支持 `session_cap` 覆盖 |
+| `cubesandbox` | `self-hosted` | `pause` | `pause` | `true` | `0`（支持 `session_cap`） | 腾讯云 CubeSandbox（独立驱动，共用 `e2bwire/`） |
+| `space` | `self-hosted` | `pause` | `pause` | `false` | `0`（支持 `session_cap`） | Perplexity SPACE（拒绝 `fromImageRegistry`） |
+| `daytona` | `saas` | `disk` | `stop` | `true` | `0` | 单实例上限 4 vCPU / 8 GiB / 10 GiB 磁盘；已完成真机验收 |
+| `vercel` | `saas` | `snapshot` | `stop` | `true` | `24h` | VCR 镜像同步；固定资源配比；当前仅替身验证 |
+<!-- doccontract:sandbox-drivers:end -->
 
 ## SSH 主机目标（PRD §8.5；M4，D-065）
 
@@ -68,8 +79,8 @@
 - `sandbox.Limits`：单个沙箱有资源上限的平台（调度过滤，见上文）。
 - `sandbox.TokenDeliverer`：休眠为停止（`Hibernate=stop`）的平台必须实现。这类平台恢复时冷启动或重放创建参数，创建时的一次性引导令牌已失效；Router 在每次 `Ensure` 成功后把这次启动签发的令牌投递到 `/var/lib/opengent-runtime/identity/bootstrap-token`（与 OpenSandbox Kubernetes 后端恢复时的语义相同），`Ensure` 失败不投递；声明 `stop` 而没有实现它的驱动启动失败。Admin Web 对 `hibernate=stop` 的目标标注"唤醒为冷启动，正在运行的进程会重启"。
 
-- `sandbox.TunnelEgressReapplier`（D-084，确认事项 106）：把 tunnel 方式的当前出站规则（只放行平台地址）重新下发到已有的运行中沙箱，供机器详情的“重新下发出站规则”与启动时的自动处理使用；沙箱没有在运行时返回 `ErrNoRunningSandbox`，平台或该托管方式没有可用接口时返回 `ErrEgressReapplyUnsupported`（需要重建）。E2B 只对 `hosting=saas` 实现：先经 envd 把平台主机名固定到 `/etc/hosts`（修复前创建的沙箱靠公共 DNS 解析平台主机名），再 `PUT /sandboxes/{id}/network`；自托管（E2B Embed、CubeSandbox）返回不支持。
-- 沙箱运行的镜像（D-084，确认事项 145）：驱动在沙箱已存在时只恢复它，所以控制器在沙箱目标上的 Ensure 成功后把实例当前的镜像与 Runtime 版本记为这个沙箱的（`agent_instances.sandbox_image` / `sandbox_runtime_version_id`，已有记录时不变，`ClearInstancePlacement` 与回收时清空）；实例接口据此给出 `sandbox.upgrade_pending`，租户策略 `sandbox_upgrade_apply=auto_rebuild` 据此把下一次启动改为重建（`spec-instance-state-machine.md`）。
+- `sandbox.TunnelEgressReapplier`（D-084）：把 tunnel 方式的当前出站规则（只放行平台地址）重新下发到已有的运行中沙箱，供机器详情的“重新下发出站规则”与启动时的自动处理使用；沙箱没有在运行时返回 `ErrNoRunningSandbox`，平台或该托管方式没有可用接口时返回 `ErrEgressReapplyUnsupported`（需要重建）。E2B 只对 `hosting=saas` 实现：先经 envd 把平台主机名固定到 `/etc/hosts`（修复前创建的沙箱靠公共 DNS 解析平台主机名），再 `PUT /sandboxes/{id}/network`；自托管（E2B Embed、CubeSandbox）返回不支持。
+- 沙箱运行的镜像（D-084）：驱动在沙箱已存在时只恢复它，所以控制器在沙箱目标上的 Ensure 成功后把实例当前的镜像与 Runtime 版本记为这个沙箱的（`agent_instances.sandbox_image` / `sandbox_runtime_version_id`，已有记录时不变，`ClearInstancePlacement` 与回收时清空）；实例接口据此给出 `sandbox.upgrade_pending`，租户策略 `sandbox_upgrade_apply=auto_rebuild` 据此把下一次启动改为重建（`spec-instance-state-machine.md`）。
 - `sandbox.EgressApplier`（M7-6，`egress=platform`）：能把出站规则翻译为平台原生网络策略的平台（目前是 E2B 与 Vercel，分别由部署开关 `sandbox.e2b_platform_egress`、`sandbox.vercel_platform_egress` 开放，默认关闭，`PlatformEgressEnabled` 为 false 时视同不支持）。`EgressSpec` 声明平台能表达什么（域名、通配语义、按域名匹配的端口、明文 HTTP、CIDR 拒绝及是否优先、是否固定拒绝私有段、是否放开公共解析器、条数上限），`domain.TranslatePlatformEgress` 据此翻译；`ApplyEgress` 把策略整体替换到运行中的沙箱（没有运行中的沙箱时返回 `ErrNoRunningSandbox`）。驱动还必须使用 `EnsureRequest.Egress`：创建时就带上策略，恢复后先下发再启动 og-init，下发失败即启动失败。Router 在 `Ensure` 前经 `Router.Egress`（`EgressService.PlatformEgressFor`）计算本次的策略（目标为 `platform` 时为翻译结果，目标为 `tunnel` 而实例此前下发过原生策略时为只放行平台地址的最小策略），成功后经 `EgressApplied` 记录；目标为 `platform` 而驱动不支持时启动失败。只有能实现它的驱动才能选择 `platform`（`egress_modes`），语义与同步见 `arch-egress.md`"沙箱平台原生策略"。
 - `sandbox.Renewer`：单次运行有时长上限的平台（E2B、Vercel）。`service.SandboxRenewer` 每 5 分钟跨租户列出运行中、位于这些驱动目标上的实例（只取实例与目标 ID），逐个续期；失败只记录，平台到期自动暂停（E2B）或停止并快照（Vercel），下一次进入实例时唤醒。Vercel 的续期不超过会话开始后 24 小时（`Capabilities.MaxRun`）。
 - `sandbox.SessionLimiter`（M7-5）：会话有硬上限的平台（E2B 按列表接口的 `startedAt` + 目标的上限（`MaxRunFor`；不限的目标直接返回没有上限、不访问平台），Vercel 按会话开始 + 24 小时）报告运行中会话的上限（只读，不唤醒）。`service.SandboxSessionService`（River 周期任务 `sandbox_session_sweep`，每分钟）记录上限并在上限前计划内重启运行中的实例（空闲时，或上限前 5 分钟强制），规则见 `spec-instance-state-machine.md`"沙箱单次运行上限前的计划内重启"。重启复用控制器的 `restart` 操作（排空 → `Stop` → `Ensure`，`AllowCreateData=false`）。
@@ -92,7 +103,7 @@
 
 驱动侧的形态是 `sandbox.Target.Settings`（`sandbox.Settings`，零值即默认值，`sandbox.SettingsFrom` 转换），`TargetService.SandboxTarget`（Router 的 `Lookup`）、调度器的候选与 `SandboxCapabilities` 都带上它。Vercel 的快照保留在每次 `Ensure` 核对（`keepRetention`），修改设置后在实例下一次启动或唤醒时改为新值。
 
-平台提供哪些驱动是超级管理员的平台设置 `platform_settings.sandbox_drivers`（`{"hidden_drivers": [...]}`，`domain.SandboxDriverSettings`）：记录隐藏的驱动，默认为空即提供全部已注册的驱动（包括只在替身上验证过的 `vercel`、`daytona`），将来新注册的驱动也默认提供。隐藏的驱动不出现在 `GET /sandbox-drivers` 中，新建目标为 `INVALID_ARGUMENT`（`details.reason=driver_not_offered`）；已有目标照常调度与运行，机器详情 `sandbox.driver_offered=false`。
+平台提供哪些驱动是超级管理员的平台设置 `platform_settings.sandbox_drivers`（`{"hidden_drivers": [...]}`，`domain.SandboxDriverSettings`）：记录隐藏的驱动，默认为空即提供全部已注册的 **6 个驱动**（其中 `opensandbox`、`e2b`、`daytona` 已真机验证；`cubesandbox`、`space`、`vercel` 当前仅在替身上验证，详见 [ops-sandbox-target.md](ops-sandbox-target.md)），将来新注册的驱动也默认提供。隐藏的驱动不出现在 `GET /sandbox-drivers` 中，新建目标为 `INVALID_ARGUMENT`（`details.reason=driver_not_offered`）；已有目标照常调度与运行，机器详情 `sandbox.driver_offered=false`。
 
 ### 沙箱目标上的自定义镜像（M7-8）
 
@@ -115,9 +126,12 @@
 
 已有沙箱不随镜像变更重建：沙箱目标上的驱动在沙箱已存在时只恢复它（与 Runtime 版本升级相同），`:upgrade` 换的镜像在沙箱重新创建（`:rebuild`）之后才实际运行。
 
-## 实例证书与实例主动隧道（PRD §8.8.3、§6.5）
+## 证书体系与实例主动隧道（PRD §8.8.3、§6.5）
 
-所有目标的实例都持有实例证书（M2 V1）：没有节点的目标（沙箱平台等 API 型目标，Provider 声明 `access=instance-tunnel`）用它主动连入 Tunnel Hub；节点型与 K8s 目标的实例不建立隧道，证书用于访问模型凭据代换端点（D-057）。
+平台 mTLS 证书分为三层：
+1. **平台内部根 CA**：由部署提供/托管，供控制面、Gateway、Relay 与节点/实例互信。
+2. **平台组件内部动态叶子证书（`pki.DynamicCertificate`）**：控制面与 Gateway 进程持 CA 运行时自动签发并按 `min(30 天, TTL/3)` 提前无感轮换服务端与客户端 mTLS 证书，不需重启组件。
+3. **节点与实例证书**：所有目标的实例都持有实例证书（`opengent://instance/<实例 ID>`）：没有节点的目标（沙箱平台等 API 型目标，Provider 声明 `access=instance-tunnel`）用它主动连入 Tunnel Hub；节点型与 K8s 目标的实例不建立隧道，证书用于访问模型凭据代换与模型网关端点（D-057 / D-077）。
 
 - 签发：生命周期控制器每次下发 Ensure 时为实例签发一次性引导令牌（前缀 `ogi_`，只保存哈希，30 分钟有效，单次使用），连同注册服务地址、证书名、平台 CA 指纹作为 `OPENGENT_TUNNEL_*` 注入实例；`access=instance-tunnel` 时另加 Hub 地址与 `OPENGENT_INSTANCE_TUNNEL=1`。og-init 只把 `OPENGENT_*` 交给 Runtime Agent，T3 拿不到。平台未配置注册地址（`tunnel.enroll_public_addr`、`tunnel.server_name`、CA）时，节点型目标照常启动、没有实例证书，没有节点的目标启动失败。K8s / K3s 目标上这些变量只写进实例的引导 Secret，不写进 `AgentInstance`（模式 B 由控制面在下发 Ensure 前写入，隧道组件收到的 Ensure 不带它们；见 `arch-k8s.md`"引导 Secret"）。
 - 注册：Runtime Agent 用令牌换取只对本实例有效的证书（CommonName 与 URI SAN `opengent://instance/<实例 ID>`），保存在 `og-runtime` 的 0700 目录 `/var/lib/opengent-runtime/identity`（tmpfs，私钥 0600：Runtime Agent 重启后沿用，容器重启后消失，不进入快照；agent 用户读不到）。节点型与 K8s 实例只能经出站代理访问平台，注册经 `OPENGENT_EGRESS_PROXY` 的 HTTP CONNECT 进行，平台为所有实例隐式放行注册服务地址（与对象存储相同，D-056）。控制面在同一事务中登记证书序列号（`agent_instances.tunnel_cert_serial`），重新签发即取代旧证书，实例进入删除流程后拒绝连接、心跳时结束已有会话。续期时只有当前证书可以换新（实例隧道经 Hub 续期；节点型实例的续期随凭据代换端点提供）。Runtime Agent 的 `GET /v1/status` 以 `identity` 报告是否已持有证书。 实例隧道的续期在会话存活期间定时检查，失败每分钟重试；新证书保存成功后结束旧控制会话及其数据流，重新建立 TLS 连接后再接入，服务端仍严格校验当前证书序列号。

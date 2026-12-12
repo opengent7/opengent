@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 桌面交付自签名材料管理（见 docs/runtime/ops-desktop-release.md）。
+# 桌面交付自签名材料管理（见 docs/runtime/dev-desktop-release.md）。
 #
 #   scripts/desktop-dev-signing.sh init             生成自签代码签名证书（独立钥匙串）与 GPG 密钥
 #   scripts/desktop-dev-signing.sh unlock           解锁独立钥匙串（构建前执行）

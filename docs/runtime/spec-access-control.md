@@ -1,10 +1,10 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-12-02（基线提交 13de2009；补充生产模式 `database.app_role` 与镜像构建机沙箱检查、资源池构建机沙箱要求、邀请与改密限流审计边界、端口预览跨源拦截与 WebSocket 周期重鉴权）。此前 2026-10-26（机器详情只对能管理机器的调用者列出全部指定项目；生效生命周期策略要求机器对项目可见；隐藏租户级出站规则时的剩余线索，第 332、334 项）。此前 2026-10-25（租户安全策略 hide_tenant_egress_rules 与 targets_require_project_membership，第 197、198 项）。此前同日（授权矩阵审计：进入实例的接口对 Token 一律 403；Skill / MCP 维护接口对看不到条目的成员为 404）。此前 2026-10-21（M6 L 阶段 1：模型网关管理接口与密钥用途）、2026-10-20（M6 R：平台资源池；M6 A1：租户 Agent 设置）
-> 关联代码：server/internal/authz/authz.go、server/internal/config/config.go、server/internal/gateway/preview.go、server/internal/http/router.go、server/internal/audit/、server/internal/service/audit_log.go、server/internal/service/api_token.go、server/internal/service/service_account.go、server/internal/service/break_glass.go、server/internal/service/instance_share.go、server/internal/service/platform_pool.go、server/internal/service/catalog_tenant.go、server/internal/service/model_gateway.go、server/internal/service/model_route_group.go、server/internal/http/scope.go、server/internal/store/migrations/、server/test/（authz_matrix_integration_test.go 为全接口授权矩阵）、server/cmd/ogctl/e2e.go
+> 最后核对：2026-12-12（基线提交 978e594c；补齐个人 write Token `/mcp` 例外、审计员/项目管理员菜单权限与被动 409/D-129 链接）
+> 关联代码：`server/internal/authz/`、`server/internal/audit/`、`server/internal/gateway/`、`server/internal/http/`、`server/internal/service/`、`admin-web/src/features/access/`
 
-需求来源为 PRD §3.2、§6.7、§6.8；工程约定见 AGENTS.md §3.5、§3.6。Gateway 上的实例访问鉴权见 `arch-gateway-auth.md`。
+需求来源为 PRD §3.2、§6.7、§6.8；安全红线见仓库根目录 `AGENTS.md`「Non-Enforceable Security & Isolation Red Lines」，可配置治理开关边界见 [spec-opt-in-switches.md](spec-opt-in-switches.md)。Gateway 上的实例访问鉴权见 [arch-gateway-auth.md](arch-gateway-auth.md)。
 
 ## 角色
 
@@ -20,8 +20,8 @@
 - 不是租户成员（且不是超级管理员）、看不到的项目或实例：`404 NOT_FOUND`，不泄露资源是否存在。跨租户访问（包括用 ID 猜测）一律如此。
 - 能看到资源但角色不足：`403 PERMISSION_DENIED`。维护接口与读取接口按同一可见范围判断：例如租户公用 Skill / MCP 对看不到它的成员（不在下发它的任何项目中）读取与修改都是 `404`，能看到但不能维护时修改为 `403`。
 - 全接口授权矩阵 `server/test/authz_matrix_integration_test.go` 从 `openapi.yaml` 枚举全部接口，逐一验证未认证 `401`、其他租户 `404`（带着本租户资源 ID 的响应与随机 ID 完全一致，响应中不出现其他租户的资源 ID 与密钥明文）、平台接口对租户管理员 `403`、同租户低权限 `403` / `404`、只读 Token 对写接口 `403`，以及管理员与 Token 不能进入他人实例。新增接口自动纳入。
-- 租户级出站规则对不能管理它的成员：默认删除为 `403`（同租户内权限不足），按项目列出时包含租户级规则；租户安全策略 `hide_tenant_egress_rules`（第 197 项，默认关闭）开启后删除为 `404`（与不存在的规则响应一致），按项目列出时不含租户级规则；同时提交申请不再返回 `409 covered`，申请列表与到期提醒不带租户级规则的 ID（第 332 项）。
-- 机器详情与列表的 `project_ids`（第 334 项）：租户管理员（能查看全部机器）看到全部指定项目，其他调用者只看到其中自己所属的项目。`GET /lifecycle-policies:effective?project_id=&target_id=` 要求机器对该项目可见（与调度器、机器列表同一个可见范围查询 `ListVisibleTargets`），否则 `404`（与不存在的机器相同）。审计员不受第 198 项影响的做法与需求文档 §3.2“审计员只读审计日志”不一致，保持现状：审计员没有查看全部机器的权限，开关开启且不属于任何项目时看不到机器。
+- 租户级出站规则对不能管理它的成员：默认删除为 `403`（同租户内权限不足），按项目列出时包含租户级规则；租户安全策略 `hide_tenant_egress_rules`（默认关闭）开启后删除为 `404`（与不存在的规则响应一致），按项目列出时不含租户级规则；同时提交申请不再返回 `409 covered`，申请列表与到期提醒不带租户级规则的 ID。
+- 机器详情与列表的 `project_ids`：租户管理员（能查看全部机器）看到全部指定项目，其他调用者只看到其中自己所属的项目。`GET /lifecycle-policies:effective?project_id=&target_id=` 要求机器对该项目可见（与调度器、机器列表同一个可见范围查询 `ListVisibleTargets`），否则 `404`（与不存在的机器相同）。审计员没有查看全部机器的权限，开关开启且不属于任何项目时看不到机器。
 - 平台级资源（套餐、租户列表、系统设置、跨租户的项目 / 用户 / 审计列表、Agent 目录与 Runtime 版本的写操作）只允许超级管理员；它们的存在不是秘密，非超级管理员返回 403。
 - 租户内资源一律用请求头 `X-OpenGent-Tenant`（ID 或 slug）指定租户，租户管理接口用路径参数；租户 ID 只取自已校验的上下文，不取自请求体。
 - 数据库层兜底：租户表启用 RLS（FORCE），应用以 `opengent_app` 角色查询并在事务内设置作用域；未设置作用域时读不到租户数据。
@@ -33,7 +33,7 @@
 | 读取租户、成员目录 | ✓ | ✓ |
 | 修改租户、管理成员与邀请、管理 SSO、管理机器与节点、管理模型供应商、维护租户级密钥、维护租户公用 Skill / MCP 与 Agent 插件（含确认发布、拉黑）、查看与修改租户的 Agent 启用与固定版本（`/tenant-agents`，表 `tenant_agents` 带 RLS）、维护模型网关的供应商配置 / 外部连接 / 账户 / 模型目录（`/model-gateway/providers…`，`model_gateway.manage`）与路由组（`/model-route-groups…`，`model_route_group.manage`；项目管理员只读已发布路由组待确认，暂为 403） | ✓ | 403 |
 | 维护自己的成员级密钥（只有本人可见，租户管理员也是 404） | ✓ | ✓ |
-| 看到全部项目 / 全部机器 / 全部实例 | ✓ | 只看到所属项目与可用的机器、自己的实例（项目管理员还能看到所管理项目的实例）。可用的机器 = 全租户可见 + 指定给所属项目，不属于任何项目的成员也能看到全租户可见的机器；租户安全策略 `targets_require_project_membership`（第 198 项，默认关闭）开启后，他们的机器列表为空，机器详情与节点 `404` |
+| 看到全部项目 / 全部机器 / 全部实例 | ✓ | 只看到所属项目与可用的机器、自己的实例（项目管理员还能看到所管理项目的实例）。可用的机器 = 全租户可见 + 指定给所属项目，不属于任何项目的成员也能看到全租户可见的机器；租户安全策略 `targets_require_project_membership`（默认关闭）开启后，他们的机器列表为空，机器详情与节点 `404` |
 | 新建项目 | ✓ | 403 |
 | 查看审计日志（`GET /audit-logs`） | ✓ | 成员 403，审计员 ✓ |
 | 停用 / 恢复租户、修改套餐 | 仅超级管理员 | 403 |
@@ -48,7 +48,11 @@
 
 项目列表与项目详情返回 `my_role`（调用者在该项目中的角色，不是项目成员时缺省）。Admin Web 据此决定项目管理员可见的项目（需求文档 §10.1）；`/me` 不返回项目角色，因为 `project_members` 的 RLS 只在租户作用域内可读。
 
-Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permissions.ts`（只影响界面，鉴权以本文为准）：租户管理员与以租户视图进入的超级管理员看到租户区全部模块；项目管理员只看到"项目"中自己管理的项目；审计员只看到审计日志；只有项目成员身份的用户看到"无管理权限"页。超级管理员进入自己不是租户管理员的租户时调用 `enterTenantView`（同一浏览器会话每个租户一次），顶栏常驻提示。
+Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permissions.ts`（只影响界面，鉴权以本文为准）：
+- **租户管理员 / 以租户视图进入的超级管理员**：看到租户区全部模块；超级管理员进入自己不是租户管理员的租户时调用 `enterTenantView`（同一浏览器会话每个租户一次），顶栏常驻提示。
+- **项目管理员**：看到所管理项目的「项目（`projects.view` / `project.manage`）」、「自定义镜像（`custom_images.view` / `custom_image.manage`，限项目范围）」与「资源与模型用量（`usage.view` / `resource_usage.view`，限所管理项目）」。
+- **审计员 (`auditor`)**：看到「审计日志（`audit.view`）」、「模型用量只读（`usage.view`）」与「模型网关策略只读（`model_gateway_policy.read`）」。
+- **普通项目成员**：无租户管理模块权限，看到「无管理权限」引导页。
 
 ### 实例
 
@@ -82,7 +86,9 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 - scope 只有 `read`、`write` 两种：只有 `read` 时写操作返回 `403`。权限不超过本人角色，判定规则与登录会话相同。
 - 过期时间必填，范围 1–365 天；每人最多 50 个有效 Token。过期、吊销或用户停用后返回 `401`。
 - Token 不能管理 Token 与会话，也不能改密码、登出或签发桌面端授权（`sessionOnlyOperations`），这些操作必须使用登录会话。
-- Token 不能访问实例：Gateway 只接受登录会话的 Access Token；`:connect`、`:mcp-connection`、`:open-ide`、签发 Gateway 票据（`/gateway-tickets`）与端口预览（`/previews`）都只接受登录会话，以 Token 调用返回 `403`（不是 `401`）。
+- Token 访问实例的边界（仅一处显式例外）：
+  - **常规交互与会话入口一律拒绝**：Gateway 普通实例入口只接受登录会话的 Access Token / `og_gw`；`:connect`、`:mcp-connection`、`:open-ide`、签发 Gateway 票据（`/gateway-tickets`）、端口预览（`/previews`）与 `/api/opengent/mcp-client-session` 兑换都只接受登录会话，以个人 API Token 调用返回 `403`（在 Gateway `/api/opengent/mcp-client-session` 返回 `401`）。
+  - **外部 MCP 端点例外（`/{instance}` 域名下 `/mcp`）**：当租户开启 `allow_mcp_endpoint=true` 且 Runtime 支持 `mcp_assertion` 时，实例所有者可使用具备 `write` scope 的个人 API Token（`ogt_`）调用本实例的 `/mcp` JSON-RPC 端点（禁止 WebSocket 升级，禁止受控访问/只读分享持有人，禁止服务账号 Key，禁止只读 Token）。
 - 经 Token 执行的操作，审计参数中带 `api_token_id`；`last_used_at` 最多每分钟更新一次。
 
 ## 服务账号
@@ -178,5 +184,5 @@ M1b 新增的负向验收（`docs/archive/plan-m1b-governance.md` 第一节）�
 | 成员级密钥被其他成员或管理员读取 | 不可见；任何接口都不返回明文 | `secret_integration_test.go`；`make e2e-m1b` |
 | 项目管理员管理其他项目、使用租户级模块 | 404 / 403，界面隐藏 | `authz` 单元测试、`project_member_integration_test.go`；`admin-web` 菜单测试；`make e2e-m1b` |
 | 超级管理员进入租户视图后的操作 | 写审计（`enterTenantView`）；仍不能进入实例 | `platform_integration_test.go`；`make e2e-m1b` |
-| 未鉴权或非所有者访问休眠实例 | 401 / 404，不触发唤醒；所有者并发访问只唤醒一次 | `wake_integration_test.go`；`make e2e-m1b` |
+| 未鉴权或非所有者访问休眠实例；所有者被动访问休眠实例 | 匿名/非所有者 `401` / `404` 不触发唤醒；所有者普通 Gateway 被动访问与 `:connect?wake=false` 返回 `409 INSTANCE_UNAVAILABLE` 不唤醒（D-141）；所有者 `:connect`（`wake=true`）/ 预览 / `/mcp` 并发访问只唤醒一次 | `wake_integration_test.go`；`make e2e-m1b` |
 | 进行中的 Agent 回合 | 不会被空闲休眠打断 | `idle_integration_test.go` |

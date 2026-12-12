@@ -69,7 +69,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -96,7 +96,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -126,7 +126,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -444,7 +444,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -488,7 +488,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -515,7 +515,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -541,7 +541,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -571,7 +571,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -600,7 +600,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -628,7 +628,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -660,7 +660,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -691,7 +691,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -724,7 +724,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -750,7 +750,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -779,7 +779,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -807,7 +807,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -831,7 +831,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -856,7 +856,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -882,7 +882,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -908,7 +908,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -934,7 +934,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -1411,7 +1411,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -1440,7 +1440,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -1474,7 +1474,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -1500,7 +1500,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -1525,7 +1525,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -1554,7 +1554,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -1585,7 +1585,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -1951,7 +1951,7 @@ export interface paths {
     /**
      * 拉取制品
      * @deprecated
-     * @description 超级管理员（需求文档 §9.3，plan-execution-runtime.md 6.1）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
+     * @description 超级管理员（需求文档 §9.3，docs/runtime/arch-platform.md）。把指定平台（默认 `linux-x64` 与 `linux-arm64`）置为等待拉取，
      *     平台在控制面进程内从 npm 源（部署配置 `agents.npm_registry`）组装制品：主包与匹配平台的依赖，逐个校验 `dist.integrity`，
      *     不执行安装脚本；完成后按 SHA-256 存入对象存储。已就绪或正在拉取的平台只有 `force` 时重新拉取。只支持 npm 来源的内置 Agent，
      *     其他 Agent 用手动上传。进度见版本的 `artifacts`。平台开关 `fetch_verified_only` 打开时只允许已验证（`verified`、`published`、
@@ -2022,7 +2022,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -2047,7 +2047,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -2078,7 +2078,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -2109,7 +2109,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -2139,7 +2139,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -2165,7 +2165,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -2189,7 +2189,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -2207,7 +2207,7 @@ export interface paths {
     /**
      * 启用 / 停用 ACP Agent 或固定版本
      * @description 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-     *     平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，plan-execution-runtime.md 6.1）。固定的版本必须已发布（`published`）。
+     *     平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
      *     ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
      *     变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
      *     Agent、ACP Agent 选择通道、版本未发布）。
@@ -2219,7 +2219,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -2228,7 +2228,7 @@ export interface paths {
     /**
      * 租户的 Agent 制品策略
      * @deprecated
-     * @description 租户管理员（需求文档 §9.5、§9.7，plan-execution-runtime.md 6.1，待确认第 243、249、250 项）。`cli_source`：`inherit`（默认）
+     * @description 租户管理员（需求文档 §9.5、§9.7，docs/runtime/arch-platform.md）。`cli_source`：`inherit`（默认）
      *     跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
      *     `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
      *     解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
@@ -2952,7 +2952,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -2992,7 +2992,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3026,7 +3026,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3053,7 +3053,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3091,7 +3091,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3116,7 +3116,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -3141,7 +3141,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -3166,7 +3166,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -3190,7 +3190,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -3214,7 +3214,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3245,7 +3245,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3275,7 +3275,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3306,7 +3306,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3331,7 +3331,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3357,7 +3357,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3384,9 +3384,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -3418,7 +3418,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3444,7 +3444,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3470,7 +3470,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3496,7 +3496,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3522,7 +3522,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3548,7 +3548,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3574,7 +3574,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -3605,7 +3605,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3699,7 +3699,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3732,13 +3732,41 @@ export interface paths {
     patch: operations["updateInstance"];
     trace?: never;
   };
+  "/instances:delete-preview": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 预览批量删除实例的影响结果
+     * @description 只读预览最多 100 台实例在当前生效生命周期策略与未完成恢复保护下的实际删除行为（不修改任何状态，不写入任务队列）：
+     *     按实例逐台判定是立即彻底清除（`immediate_purge`）、进入删除宽限期（`grace_period`）、因未完成恢复保护转为 ≥24h 软删（`recovery_protected`）、因未完成恢复阻止清除（`recovery_blocked`）或当前状态/权限不可删除（`ineligible`）。
+     *     调用方无权查看的实例 ID 会被静默跳过，不泄露跨租户或跨项目实例是否存在。
+     *     错误码：`INVALID_ARGUMENT`、`UNAUTHENTICATED`、`NOT_FOUND`。
+     */
+    post: operations["previewDeleteInstances"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/instances/{instance}:start": {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -3764,9 +3792,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -3791,9 +3819,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -3819,9 +3847,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -3847,9 +3875,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -3875,9 +3903,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -3913,9 +3941,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -3942,7 +3970,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3968,7 +3996,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -3993,9 +4021,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -4020,9 +4048,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -4047,9 +4075,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -4079,9 +4107,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -4121,9 +4149,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -4153,9 +4181,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -4184,9 +4212,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -4216,7 +4244,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4248,7 +4276,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4280,7 +4308,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4314,7 +4342,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4344,7 +4372,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4372,7 +4400,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4408,7 +4436,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4435,7 +4463,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4477,7 +4505,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4505,7 +4533,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4534,7 +4562,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -4559,7 +4587,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4584,9 +4612,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -4616,7 +4644,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -4647,7 +4675,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -4682,7 +4710,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4715,7 +4743,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4747,7 +4775,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -4771,7 +4799,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -4780,7 +4808,7 @@ export interface paths {
     /**
      * 内置模型供应商与中转站预设模板列表
      * @description 租户管理员（`model_gateway.manage`）。返回内置的自有供应商与聚合中转站预设模板（官方厂商与常用中转站，按地区/套餐分组给出
-     *     HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125）。新建自有供应商时可一键带入，
+     *     HTTPS 多协议端点、文档与控制台密钥链接，不含本地回环、个人订阅登录或推广追踪参数，D-125a）。新建自有供应商时可一键带入，
      *     管理员仍可自由修改任意端点或手动添加模型。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
      */
@@ -4797,7 +4825,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -4833,7 +4861,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -4861,7 +4889,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -4887,7 +4915,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4933,11 +4961,38 @@ export interface paths {
     patch: operations["updateModelGatewayProvider"];
     trace?: never;
   };
+  "/model-gateway/providers/{provider}/delete-preview": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 预览删除模型网关供应商的级联影响
+     * @description 租户管理员。只读计算删除该模型网关供应商配置或外部连接时的 D-137 级联影响，包括受影响的路由组（解绑后是否因无可用成员或移除手动指定成员而被自动停用、剩余可用成员数、是否清空内容路由决策模型）以及引用该供应商的策略规则（是否因动作清空而被自动停用）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     */
+    get: operations["previewDeleteModelGatewayProvider"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}:test": {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4967,7 +5022,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -4999,7 +5054,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5030,7 +5085,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5062,7 +5117,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5097,7 +5152,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5133,7 +5188,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5171,7 +5226,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5205,7 +5260,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5235,7 +5290,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5268,7 +5323,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5299,7 +5354,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5333,7 +5388,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5361,7 +5416,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5393,7 +5448,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5428,7 +5483,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5461,7 +5516,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5497,7 +5552,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5534,7 +5589,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5560,7 +5615,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5586,7 +5641,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -5613,7 +5668,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5641,7 +5696,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5670,7 +5725,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -5693,7 +5748,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -5721,7 +5776,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5752,7 +5807,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5774,7 +5829,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5796,7 +5851,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5818,7 +5873,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5843,7 +5898,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5865,7 +5920,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -5895,7 +5950,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -5931,9 +5986,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -5957,9 +6012,9 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -5984,7 +6039,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6009,7 +6064,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6033,7 +6088,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6061,7 +6116,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6238,7 +6293,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6264,7 +6319,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6294,7 +6349,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6325,11 +6380,37 @@ export interface paths {
     patch: operations["updateModelRouteGroup"];
     trace?: never;
   };
+  "/model-route-groups/{route_group}/delete-preview": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 预览删除路由组的级联影响
+     * @description 租户管理员。只读计算删除该路由组时的 D-137 级联影响，包括引用该路由组的策略规则（仅剩该路由组条件时将被自动停用）以及绑定该路由组的活跃模型 API Key（同时绑定其他路由组的 Key 将移除该引用；仅绑定该路由组的 Key 将保持 fail-closed 拒绝状态）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`UNAVAILABLE`。
+     */
+    get: operations["previewDeleteModelRouteGroup"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-route-groups/{route_group}:publish": {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6357,7 +6438,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6382,7 +6463,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6408,7 +6489,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6433,7 +6514,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6444,7 +6525,7 @@ export interface paths {
     /**
      * 路由组成员与账户实时健康状态
      * @description 租户管理员（`model_route_group.manage`）。读取已发布路由组当前发布版本中各成员与账户的实时运行态（经 Gateway 内部 mTLS 通道读取当前
-     *     Gateway 实例的租户隔离内存状态，D-125）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
+     *     Gateway 实例的租户隔离内存状态，D-125a）：包括冷却范围/原因/剩余秒数、首内容耗时（TTFT EMA）、输出速率（TPS EMA）、在途并发/排队数、
      *     近 60 秒 RPM、衰减 Token 计数、限流沉底与 drain 游标位置。严格遵守 D-076 红线：仅返回固定枚举与数值元数据，不含上游错误正文、凭据或
      *     会话内容。未发布路由组直接返回空成员列表；Gateway 不可达时返回 `gateway_reachable: false` 并保留静态配置与停用诊断。
      *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
@@ -6462,7 +6543,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6475,7 +6556,7 @@ export interface paths {
     /**
      * 重置路由组成员或账户的运行态冷却
      * @description 租户管理员（`model_route_group.manage`）。清除当前已发布路由组在 Gateway 内存中的冷却记录、连续慢启动计数与限流沉底状态，
-     *     可选重置 `drain` 策略游标（D-125）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
+     *     可选重置 `drain` 策略游标（D-125a）。可通过请求体按 `member_id`、`provider_id`、`account_id`、`backend_model` 或 `protocol` 缩小清理范围（已提供的筛选字段不可为空白）；
      *     筛选条件必须命中该路由组已发布版本的成员与账户（不允许借道清理其他路由组或未引用连接的运行态）。
      *     可选传入 `expected_revision_id` 作为前置条件，若当前发布版本已变更则返回 `409 CONFLICT`。
      *     写派发前与终态关联审计（`resetModelRouteGroupCooldownDispatch` / `resetModelRouteGroupCooldown`）。
@@ -6493,7 +6574,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6526,7 +6607,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6562,7 +6643,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6589,7 +6670,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6620,7 +6701,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6654,7 +6735,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6685,7 +6766,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6711,7 +6792,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6738,7 +6819,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6772,7 +6853,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6804,7 +6885,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6835,7 +6916,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6869,7 +6950,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6896,7 +6977,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -6926,7 +7007,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6961,7 +7042,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -6995,7 +7076,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7024,7 +7105,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7051,7 +7132,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7079,7 +7160,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7106,7 +7187,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7133,7 +7214,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7183,7 +7264,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -7210,7 +7291,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7234,7 +7315,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -7255,7 +7336,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7279,7 +7360,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7311,7 +7392,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7340,7 +7421,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -7365,7 +7446,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7392,7 +7473,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -7417,7 +7498,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7444,7 +7525,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7472,7 +7553,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -7502,7 +7583,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -7527,7 +7608,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -7554,7 +7635,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7586,7 +7667,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -7611,7 +7692,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -7635,7 +7716,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7832,7 +7913,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -7860,7 +7941,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -8405,7 +8486,7 @@ export interface paths {
     /**
      * Agent 制品设置
      * @deprecated
-     * @description 超级管理员（需求文档 §9.7，plan-execution-runtime.md 6.1）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
+     * @description 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
      *     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
      *     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
      *     `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
@@ -8705,7 +8786,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -8888,7 +8969,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -8913,7 +8994,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -8986,7 +9067,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -9042,7 +9123,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9079,7 +9160,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9110,7 +9191,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9141,7 +9222,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9167,7 +9248,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9198,7 +9279,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9224,7 +9305,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9251,7 +9332,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9278,7 +9359,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9304,7 +9385,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9329,7 +9410,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9356,7 +9437,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9384,7 +9465,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9412,7 +9493,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9442,7 +9523,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9471,7 +9552,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -9492,7 +9573,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9516,7 +9597,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9538,7 +9619,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -9558,7 +9639,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -9579,7 +9660,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9603,7 +9684,7 @@ export interface paths {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -9700,7 +9781,7 @@ export interface components {
       items: components["schemas"]["DesktopChannelPolicy"][];
     };
     /**
-     * @description 错误码（大写下划线常量，永不翻译，AGENTS.md §3.3）。前端与 SDK 以此判断错误类型；含义见 docs/runtime/spec-api-errors.md。
+     * @description 错误码（大写下划线常量，永不翻译）。前端与 SDK 以此判断错误类型；含义见 docs/runtime/spec-api-errors.md。
      *     `ErrorBody.error.code` 不限定为该枚举，以便旧客户端兼容新增的错误码。
      * @enum {string}
      */
@@ -11520,7 +11601,7 @@ export interface components {
      *     （M6 A2，D-074），租户启用的条目才会下发到实例；目前只有 `acp:qwen-code`。`ide:code-server`：镜像带有固定版本的
      *     code-server，所有者可以经 `:open-ide` 在浏览器中打开 IDE（M6 C17）。`agent-packages`：镜像中 Claude Code 与 Codex 的
      *     包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
-     *     挂载制品（需求文档 §9.7，plan-execution-runtime.md 6.1；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
+     *     挂载制品（需求文档 §9.7，docs/runtime/arch-platform.md；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
      *     只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
      * @enum {string}
      */
@@ -14279,27 +14360,27 @@ export interface components {
       upstream_base_url: string;
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       /**
-       * @description 自有类型编辑器当前主协议页签（D-124）；空表示按 `upstream_provider` 推断
+       * @description 自有类型编辑器当前主协议页签（D-124a）；空表示按 `upstream_provider` 推断
        * @enum {string}
        */
       base_api?: "" | "chat" | "responses" | "anthropic" | "gemini";
-      /** @description 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124） */
+      /** @description 自有类型的 OpenAI Chat 独立基址（版本化路径，直接拼接 `/chat/completions`，D-124a） */
       chat_base_url?: string;
-      /** @description 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124） */
+      /** @description 自有类型的 OpenAI Responses 独立基址（版本化路径，直接拼接 `/responses`，D-124a） */
       responses_base_url?: string;
-      /** @description 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124） */
+      /** @description 自有类型的 Anthropic Messages 独立基址（根路径，拼接 `/v1/messages`，D-124a） */
       anthropic_base_url?: string;
       /** @description 自有类型的 Google Gemini 独立基址（版本化路径，如 `https://generativelanguage.googleapis.com/v1beta`） */
       gemini_base_url?: string;
-      /** @description 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124） */
+      /** @description 可选的自定义模型列表 URL（覆盖默认 `/models` 或 `/v1/models`，D-124a） */
       models_url?: string;
       /**
-       * @description 自有类型的认证头选择（D-124）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
+       * @description 自有类型的认证头选择（D-124a）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
        * @enum {string}
        */
       auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
       /**
-       * @description 是否允许拉取与定期同步上游模型列表（D-124；为 false 时跳过手动/定时模型同步）
+       * @description 是否允许拉取与定期同步上游模型列表（D-124a；为 false 时跳过手动/定时模型同步）
        * @default true
        */
       fetch_models: boolean;
@@ -15914,30 +15995,30 @@ export interface components {
       upstream_base_url?: string;
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       /**
-       * @description 自有类型主协议页签（D-124）
+       * @description 自有类型主协议页签（D-124a）
        * @enum {string}
        */
       base_api?: "" | "chat" | "responses" | "anthropic" | "gemini";
-      /** @description 自有类型的 OpenAI Chat 独立基址（D-124） */
+      /** @description 自有类型的 OpenAI Chat 独立基址（D-124a） */
       chat_base_url?: string;
-      /** @description 自有类型的 OpenAI Responses 独立基址（D-124） */
+      /** @description 自有类型的 OpenAI Responses 独立基址（D-124a） */
       responses_base_url?: string;
-      /** @description 自有类型的 Anthropic Messages 独立基址（D-124） */
+      /** @description 自有类型的 Anthropic Messages 独立基址（D-124a） */
       anthropic_base_url?: string;
       /** @description 自有类型的 Google Gemini 独立基址 */
       gemini_base_url?: string;
-      /** @description 可选的自定义上游模型列表地址（D-124） */
+      /** @description 可选的自定义上游模型列表地址（D-124a） */
       models_url?: string;
       /**
-       * @description 自有类型的认证头模式（D-124）
+       * @description 自有类型的认证头模式（D-124a）
        * @enum {string}
        */
       auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
-      /** @description 是否允许拉取上游模型列表（默认 true，D-124） */
+      /** @description 是否允许拉取上游模型列表（默认 true，D-124a） */
       fetch_models?: boolean;
-      /** @description 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124） */
+      /** @description 可选：在创建自有供应商的同一事务中同时创建初始 API Key 账户（最多 20 个，仅用于自有类型，D-124a） */
       accounts?: components["schemas"]["CreateModelGatewayAccountRequest"][];
-      /** @description 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500 个，仅用于自有类型，D-124） */
+      /** @description 可选：在创建自有供应商的同一事务中同时登记初始模型目录条目（最多 500 个，仅用于自有类型，D-124a） */
       models?: components["schemas"]["CreateModelCatalogEntryRequest"][];
       backend_version?: string;
       /** @description 外部连接必填 */
@@ -16034,26 +16115,26 @@ export interface components {
       upstream_base_url?: string;
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       /**
-       * @description 自有类型主协议页签（D-124）
+       * @description 自有类型主协议页签（D-124a）
        * @enum {string}
        */
       base_api?: "" | "chat" | "responses" | "anthropic" | "gemini";
-      /** @description 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124） */
+      /** @description 自有类型的 OpenAI Chat 独立基址（设为空串清除，D-124a） */
       chat_base_url?: string;
-      /** @description 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124） */
+      /** @description 自有类型的 OpenAI Responses 独立基址（设为空串清除，D-124a） */
       responses_base_url?: string;
-      /** @description 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124） */
+      /** @description 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124a） */
       anthropic_base_url?: string;
       /** @description 自有类型的 Google Gemini 独立基址（设为空串清除） */
       gemini_base_url?: string;
-      /** @description 自定义上游模型列表地址（设为空串清除，D-124） */
+      /** @description 自定义上游模型列表地址（设为空串清除，D-124a） */
       models_url?: string;
       /**
-       * @description 自有类型的认证头模式（D-124）
+       * @description 自有类型的认证头模式（D-124a）
        * @enum {string}
        */
       auth_header?: "" | "x-api-key" | "bearer" | "api-key" | "both" | "x-goog-api-key";
-      /** @description 是否允许拉取与同步上游模型列表（D-124） */
+      /** @description 是否允许拉取与同步上游模型列表（D-124a） */
       fetch_models?: boolean;
       backend_version?: string;
       inference_base_url?: string;
@@ -16120,7 +16201,7 @@ export interface components {
        */
       single_upstream_account?: boolean;
     };
-    /** @description 预设模板的地区或套餐端点选项（如 Coding Plan / Pay as you go、中国区 / 国际区，D-125）。 */
+    /** @description 预设模板的地区或套餐端点选项（如 Coding Plan / Pay as you go、中国区 / 国际区，D-125a）。 */
     ModelGatewayPresetRegion: {
       id: string;
       name: string;
@@ -16136,7 +16217,7 @@ export interface components {
       keys_url?: string;
       recommended_models?: string[];
     };
-    /** @description 内置自有供应商或聚合中转站预设模板（D-125）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。 */
+    /** @description 内置自有供应商或聚合中转站预设模板（D-125a）；全部端点均经 HTTPS 与非回环红线校验，不含推广参数。 */
     ModelGatewayPreset: {
       id: string;
       name: string;
@@ -16172,11 +16253,11 @@ export interface components {
       regions?: components["schemas"]["ModelGatewayPresetRegion"][];
       recommended_models?: string[];
     };
-    /** @description 内置模型供应商与聚合中转站预设模板列表（D-125）。 */
+    /** @description 内置模型供应商与聚合中转站预设模板列表（D-125a）。 */
     ModelGatewayPresetList: {
       items: components["schemas"]["ModelGatewayPreset"][];
     };
-    /** @description 探测上游支持的协议（可选对已选模型逐个探测，D-124）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。 */
+    /** @description 探测上游支持的协议（可选对已选模型逐个探测，D-124a）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。 */
     DetectModelGatewayProtocolsRequest: {
       /** @description 可选：已保存的自有供应商 ID；省略 `api_key` 或对应地址时复用已保存配置 */
       provider_id?: string;
@@ -16211,7 +16292,7 @@ export interface components {
       models?: string[];
       /** @description 为 true 时按 `models` 逐模型输出各协议的兼容性矩阵 */
       per_model?: boolean;
-      /** @description 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125） */
+      /** @description 可选：默认 true；为 false 时禁止在保存前探测中自动调用上游 `/models`（适用于套餐 `/models` 返回 404 或非套餐模型的预设，D-125a） */
       fetch_models?: boolean;
     };
     ProtocolProbeResult: {
@@ -16243,7 +16324,7 @@ export interface components {
       /** Format: date-time */
       checked_at: string;
     };
-    /** @description 保存前或按当前表单拉取上游模型目录的请求（D-124）。 */
+    /** @description 保存前或按当前表单拉取上游模型目录的请求（D-124a）。 */
     FetchModelGatewayUpstreamModelsRequest: {
       provider_id?: string;
       /** @enum {string} */
@@ -16428,7 +16509,7 @@ export interface components {
       clear_price?: boolean;
     };
     ModelRouteMember: {
-      /** @description 草稿成员行的稳定标识（`mrm_...`），供手动指定成员与内容路由规则稳定引用（D-124） */
+      /** @description 草稿成员行的稳定标识（`mrm_...`），供手动指定成员与内容路由规则稳定引用（D-124a） */
       id?: string;
       provider_id: string;
       /** @description 发布版本中记录的插件；草稿成员省略 */
@@ -16448,12 +16529,12 @@ export interface components {
        */
       weight: number;
       /**
-       * @description 该成员是否启用；停用后留在草稿中但发布时不参与路由（D-124）
+       * @description 该成员是否启用；停用后留在草稿中但发布时不参与路由（D-124a）
        * @default true
        */
       enabled: boolean;
       /**
-       * @description 可选的成员级默认推理强度覆盖（D-124）
+       * @description 可选的成员级默认推理强度覆盖（D-124a）
        * @enum {string}
        */
       reasoning_effort?: "" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -16479,7 +16560,7 @@ export interface components {
        */
       reasoning_effort?: "" | "low" | "medium" | "high" | "xhigh" | "max";
     };
-    /** @description 规则意图路由条目（D-122 / D-124）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。 */
+    /** @description 规则意图路由条目（D-122 / D-124a）：按请求特征纯内存匹配并优先选择指定成员与可选推理强度。 */
     ModelRouteContentRule: {
       /** @description 可选的稳定规则 ID；省略时在规范化保存时自动生成确定性短 ID（`crr_...`）用于 D-133 尝试账本元数据引用 */
       id?: string;
@@ -16490,7 +16571,7 @@ export interface components {
       max_message_chars?: number;
       keywords?: string[];
       target_member_index: number;
-      /** @description 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124） */
+      /** @description 可选的稳定成员 ID 引用（`mrm_...`）；存在时优先于 `target_member_index`，并在发布时编译为快照下标（D-124a） */
       target_member_ref?: string;
       /** @enum {string} */
       reasoning_effort?: "" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -16512,7 +16593,7 @@ export interface components {
       decision_model?: components["schemas"]["ModelRouteDecisionModel"];
     };
     /**
-     * @description 路由模式（D-124，与 Magpie 对齐）：
+     * @description 路由模式（D-124a，与 Magpie 对齐）：
      *     - `order`：按顺序依次尝试
      *     - `weighted`：按成员权重平滑加权轮转
      *     - `rotate`：轮询，每个新回合轮换到下一候选
@@ -16539,12 +16620,12 @@ export interface components {
       | "drain"
       | "manual";
     /**
-     * @description 会话粘连模式（D-124）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
+     * @description 会话粘连模式（D-124a）：`auto`（缓存新鲜时保持）、`session`（整会话保持）、`turn`（仅单轮工具调用内保持）、`off`（每次重新路由）、`strict`（严格固定，不切换到其他候选）
      * @enum {string}
      */
     ModelRouteAffinityMode: "auto" | "session" | "turn" | "off" | "strict";
     /**
-     * @description 限流（429）后顺序处理（D-124）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
+     * @description 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
      * @enum {string}
      */
     ModelRouteSinkMode: "sink" | "keep";
@@ -16559,12 +16640,12 @@ export interface components {
       sink_mode?: components["schemas"]["ModelRouteSinkMode"];
       /**
        * Format: int32
-       * @description 流式请求非末尾候选等待首内容事件的超时秒数（0 表示始终等待，D-124）
+       * @description 流式请求非末尾候选等待首内容事件的超时秒数（0 表示始终等待，D-124a）
        */
       first_token_timeout_sec?: number;
       /**
        * Format: int32
-       * @description 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124）
+       * @description 全部候选临时繁忙时首字节前静默重试的最长秒数（0 表示不重试，D-124a）
        */
       patience_sec?: number;
       /** @description `manual` 模式下选中的成员 ID（`mrm_...`） */
@@ -16588,7 +16669,7 @@ export interface components {
        * @description 最近一次发布对应的草稿版本；未发布时省略
        */
       published_draft_version?: number;
-      /** @description 草稿是否包含尚未发布到线上版本的改动（D-124） */
+      /** @description 草稿是否包含尚未发布到线上版本的改动（D-124a） */
       has_unpublished_changes?: boolean;
       /** @description 草稿成员（按优先级排序）；请求路由只读取发布版本 */
       members: components["schemas"]["ModelRouteMember"][];
@@ -16630,7 +16711,7 @@ export interface components {
       content_routing?: components["schemas"]["ModelRouteContentRouting"];
       /** @enum {string} */
       pii_masking_override?: "inherit" | "force_on" | "bypass";
-      /** @description 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124） */
+      /** @description 为 true 时在同一事务内创建并直接发布首版（校验失败则整体回滚并返回 `INVALID_STATE`，D-124a） */
       publish?: boolean;
     };
     UpdateModelRouteGroupRequest: {
@@ -16662,7 +16743,7 @@ export interface components {
        * @enum {string}
        */
       managed_mode?: "manual" | "auto";
-      /** @description 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124） */
+      /** @description 为 true 时在更新草稿的同一事务内完成发布（需提供 `expected_version` 或由事务锁校验，失败整体回滚，D-124a） */
       publish?: boolean;
     };
     /** @description 按 Agent 协议指定的默认模型名（model_slug），实例模型列表会将命中的模型置顶为默认模型；空串表示清除覆盖 */
@@ -16725,7 +16806,7 @@ export interface components {
       items: components["schemas"]["ModelRouteRevision"][];
       next_page_token?: string;
     };
-    /** @description 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125）。 */
+    /** @description 账户或候选当前生效的内存冷却信息（仅固定枚举与时间计数，不含上游错误正文，D-076 / D-125a）。 */
     ModelRouteCooldown: {
       /**
        * @description 冷却粒度：整个账户、单后端模型或单协议（外部连接 403）
@@ -16754,7 +16835,7 @@ export interface components {
       /** Format: int32 */
       failures: number;
     };
-    /** @description 路由成员下单个账户（或外部连接级推理凭据）的实时运行态与静态状态（D-125）。 */
+    /** @description 路由成员下单个账户（或外部连接级推理凭据）的实时运行态与静态状态（D-125a）。 */
     ModelRouteAccountHealth: {
       /** @description 账户 ID；外部连接级推理凭据为空字符串 */
       account_id: string;
@@ -16814,7 +16895,7 @@ export interface components {
       tps?: number;
       cooldown?: components["schemas"]["ModelRouteCooldown"];
     };
-    /** @description 已发布路由组单个成员的汇总健康状态与账户明细（D-125）。 */
+    /** @description 已发布路由组单个成员的汇总健康状态与账户明细（D-125a）。 */
     ModelRouteMemberHealth: {
       /** Format: int32 */
       member_index: number;
@@ -16853,7 +16934,7 @@ export interface components {
       active_cooldown_until?: string;
       accounts: components["schemas"]["ModelRouteAccountHealth"][];
     };
-    /** @description 路由组实时健康快照（D-125）。 */
+    /** @description 路由组实时健康快照（D-125a）。 */
     ModelRouteGroupHealth: {
       route_group_id: string;
       published: boolean;
@@ -16915,7 +16996,7 @@ export interface components {
       /** @description 为 true 时仅重置该发布版本的 `drain` 游标，不清除任何冷却、沉底或慢启动状态；不得与成员/账户筛选条件同时传入 */
       drain_only?: boolean;
     };
-    /** @description 重置路由组冷却或 Drain 游标的结果统计（D-125）。 */
+    /** @description 重置路由组冷却或 Drain 游标的结果统计（D-125a）。 */
     ResetModelRouteGroupCooldownResponse: {
       route_group_id: string;
       revision_id: string;
@@ -19208,6 +19289,62 @@ export interface components {
       /** Format: int64 */
       latency_ms: number;
     };
+    PreviewDeleteInstancesRequest: {
+      instance_ids: string[];
+      /** @default false */
+      force: boolean;
+    };
+    /** @enum {string} */
+    InstanceDeletePreviewOutcome:
+      | "immediate_purge"
+      | "grace_period"
+      | "recovery_protected"
+      | "recovery_blocked"
+      | "ineligible";
+    InstanceDeletePreviewItem: {
+      instance_id: string;
+      name: string;
+      state: string;
+      outcome: components["schemas"]["InstanceDeletePreviewOutcome"];
+      deletion_grace_hours: number;
+    };
+    InstanceDeletePreviewResponse: {
+      immediate_purge_count: number;
+      grace_period_count: number;
+      recovery_protected_count: number;
+      recovery_blocked_count: number;
+      ineligible_count: number;
+      items: components["schemas"]["InstanceDeletePreviewItem"][];
+    };
+    DeletePreviewRouteGroupImpact: {
+      id: string;
+      name: string;
+      model_slug: string;
+      status: string;
+      published: boolean;
+      will_disable: boolean;
+      remaining_member_count: number;
+      decision_model_cleared: boolean;
+    };
+    DeletePreviewPolicyImpact: {
+      id: string;
+      name: string;
+      enabled: boolean;
+      will_disable: boolean;
+    };
+    ModelGatewayProviderDeletePreview: {
+      provider_id: string;
+      affected_route_groups: components["schemas"]["DeletePreviewRouteGroupImpact"][];
+      affected_policies: components["schemas"]["DeletePreviewPolicyImpact"][];
+    };
+    ModelRouteGroupDeletePreview: {
+      route_group_id: string;
+      status: string;
+      published: boolean;
+      affected_policies: components["schemas"]["DeletePreviewPolicyImpact"][];
+      affected_virtual_keys_count: number;
+      fail_closed_virtual_keys_count: number;
+    };
   };
   responses: {
     /** @description 错误。`code` 为稳定的错误码，`message` 按 Accept-Language 本地化。 */
@@ -19328,7 +19465,7 @@ export interface components {
     LlmUsageRetriedOnly: boolean;
     /** @description 趋势分桶粒度：`day`（默认，只返回 `daily`）或 `hour`（额外返回 `hourly` 按小时分桶，仅当时间范围不超过 14 天时生效） */
     LlmUsageGranularity: "day" | "hour";
-    /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+    /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
     TenantHeader: string;
     /** @description 租户 ID 或 slug */
     TenantPath: string;
@@ -19344,7 +19481,7 @@ export interface components {
     ModelGatewayPluginPath: string;
     ModelRouteGroupPath: string;
     InstancePath: string;
-    /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+    /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
     IdempotencyKey: string;
     /** @description Web 端的 Refresh Token */
     RefreshCookie: string;
@@ -19388,7 +19525,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -19475,7 +19612,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -19510,9 +19647,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -19567,9 +19704,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -19596,9 +19733,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -19642,9 +19779,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -19922,7 +20059,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -19989,7 +20126,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -20064,7 +20201,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -20100,7 +20237,7 @@ export interface operations {
         granularity?: components["parameters"]["LlmUsageGranularity"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -20174,7 +20311,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -20314,7 +20451,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -20344,7 +20481,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -20404,7 +20541,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -20450,7 +20587,7 @@ export interface operations {
         project_id: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -20495,7 +20632,7 @@ export interface operations {
         project_id: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -20589,7 +20726,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -20629,9 +20766,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -20694,9 +20831,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -20724,7 +20861,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -20777,9 +20914,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -20825,7 +20962,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -20853,9 +20990,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -20894,7 +21031,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -20943,7 +21080,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -20984,9 +21121,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21013,9 +21150,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21056,9 +21193,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21107,7 +21244,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -21161,7 +21298,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -21188,9 +21325,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21219,9 +21356,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21250,9 +21387,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21284,7 +21421,7 @@ export interface operations {
         wake?: boolean;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -21314,7 +21451,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21543,7 +21680,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21605,7 +21742,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21667,7 +21804,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21708,7 +21845,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21924,7 +22061,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -21953,7 +22090,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22038,7 +22175,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22080,7 +22217,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22191,7 +22328,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22255,7 +22392,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -22300,9 +22437,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -22354,7 +22491,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -22392,9 +22529,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22445,7 +22582,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -22485,9 +22622,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22514,9 +22651,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22567,9 +22704,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22610,9 +22747,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22653,7 +22790,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -22711,7 +22848,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -22757,9 +22894,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22808,9 +22945,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22838,9 +22975,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22927,7 +23064,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -22987,7 +23124,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23016,7 +23153,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23109,7 +23246,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23333,7 +23470,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23433,7 +23570,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23485,7 +23622,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23528,7 +23665,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23581,7 +23718,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23624,7 +23761,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23676,7 +23813,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23743,7 +23880,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23841,7 +23978,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -23904,9 +24041,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -23989,7 +24126,7 @@ export interface operations {
         include_total?: boolean;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -24035,9 +24172,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -24098,9 +24235,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -24166,9 +24303,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -24224,7 +24361,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -24276,9 +24413,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -24332,7 +24469,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -24369,9 +24506,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -24458,7 +24595,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -24506,7 +24643,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -24564,7 +24701,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -24673,7 +24810,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -24724,7 +24861,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -24775,7 +24912,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -24826,7 +24963,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -24929,7 +25066,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -24989,7 +25126,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -25057,7 +25194,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25139,7 +25276,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25188,7 +25325,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25247,7 +25384,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25296,7 +25433,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25399,7 +25536,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -25422,7 +25559,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25448,7 +25585,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25516,7 +25653,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25645,7 +25782,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25731,7 +25868,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25858,7 +25995,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -25932,7 +26069,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -26111,7 +26248,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -26160,9 +26297,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -26224,7 +26361,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -26271,9 +26408,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -26300,9 +26437,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -26360,9 +26497,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -26423,7 +26560,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -26477,9 +26614,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -26522,9 +26659,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -26552,7 +26689,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -26606,9 +26743,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -26663,7 +26800,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -26695,9 +26832,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -26752,7 +26889,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -26781,9 +26918,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -26838,7 +26975,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -26901,9 +27038,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -26953,9 +27090,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -26984,7 +27121,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -27019,7 +27156,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -27056,9 +27193,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27102,7 +27239,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -27131,7 +27268,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -27166,9 +27303,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27196,9 +27333,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27263,9 +27400,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27330,9 +27467,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27399,7 +27536,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -27445,9 +27582,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -27509,9 +27646,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27571,9 +27708,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27600,7 +27737,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -27671,7 +27808,7 @@ export interface operations {
         q?: components["parameters"]["SearchQuery"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -27728,9 +27865,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -27806,7 +27943,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -27862,9 +27999,9 @@ export interface operations {
         force?: boolean;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27885,9 +28022,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27921,13 +28058,72 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  previewDeleteInstances: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "instance_ids": [
+         *         "ins_01j9z3k6x8q2w5e7r9t1y3u5i7"
+         *       ],
+         *       "force": false
+         *     }
+         */
+        "application/json": components["schemas"]["PreviewDeleteInstancesRequest"];
+      };
+    };
+    responses: {
+      /** @description 批量删除影响预览 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "immediate_purge_count": 1,
+           *       "grace_period_count": 0,
+           *       "recovery_protected_count": 0,
+           *       "recovery_blocked_count": 0,
+           *       "ineligible_count": 0,
+           *       "items": [
+           *         {
+           *           "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "name": "my-backend-dev",
+           *           "state": "running",
+           *           "outcome": "immediate_purge",
+           *           "deletion_grace_hours": 0
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceDeletePreviewResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
   startInstance: {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27949,9 +28145,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27972,9 +28168,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -27995,9 +28191,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28019,9 +28215,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28042,9 +28238,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28161,9 +28357,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28195,9 +28391,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28251,9 +28447,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28307,9 +28503,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28330,9 +28526,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28354,9 +28550,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28379,9 +28575,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28414,9 +28610,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28449,9 +28645,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28483,9 +28679,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28527,7 +28723,7 @@ export interface operations {
         wake?: boolean;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -28565,7 +28761,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -28616,7 +28812,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -28653,9 +28849,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28696,7 +28892,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -28748,7 +28944,7 @@ export interface operations {
         tail?: number;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -28792,7 +28988,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -28838,7 +29034,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -28907,9 +29103,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -28950,7 +29146,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -28985,7 +29181,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -29045,7 +29241,7 @@ export interface operations {
         actor_type?: "user" | "system";
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -29093,7 +29289,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -29133,9 +29329,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -29181,7 +29377,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -29213,9 +29409,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -29257,7 +29453,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -29307,9 +29503,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -29376,7 +29572,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -29423,9 +29619,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -29452,9 +29648,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -29513,9 +29709,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -29556,7 +29752,7 @@ export interface operations {
         provider_hint?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -29599,7 +29795,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -29683,7 +29879,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -29743,9 +29939,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -29816,7 +30012,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -29889,7 +30085,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -29941,7 +30137,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30002,9 +30198,9 @@ export interface operations {
         delete_managed_keys?: boolean;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -30050,9 +30246,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -30119,13 +30315,68 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  previewDeleteModelGatewayProvider: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 供应商删除级联影响预览 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "affected_route_groups": [
+           *         {
+           *           "id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i9",
+           *           "name": "Claude Default",
+           *           "model_slug": "claude-sonnet",
+           *           "status": "published",
+           *           "published": true,
+           *           "will_disable": true,
+           *           "remaining_member_count": 0,
+           *           "decision_model_cleared": false
+           *         }
+           *       ],
+           *       "affected_policies": [
+           *         {
+           *           "id": "mgpol_01j9z3k6x8q2w5e7r9t1y3u5ia",
+           *           "name": "Prefer Primary",
+           *           "enabled": true,
+           *           "will_disable": true
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayProviderDeletePreview"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
   testModelGatewayProvider: {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -30163,7 +30414,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30209,9 +30460,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -30272,7 +30523,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30334,7 +30585,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30400,7 +30651,7 @@ export interface operations {
         token_name?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30472,7 +30723,7 @@ export interface operations {
         to?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30548,9 +30799,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -30605,7 +30856,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30661,7 +30912,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30721,7 +30972,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30780,9 +31031,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -30837,7 +31088,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30888,7 +31139,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -30936,9 +31187,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -30995,7 +31246,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -31039,9 +31290,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31069,9 +31320,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31131,7 +31382,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -31183,9 +31434,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31249,7 +31500,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -31297,9 +31548,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31329,9 +31580,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31390,9 +31641,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31438,7 +31689,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -31485,7 +31736,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -31527,7 +31778,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -31637,9 +31888,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31669,9 +31920,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31703,7 +31954,7 @@ export interface operations {
         q?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -31749,7 +32000,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -31782,9 +32033,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -31845,7 +32096,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -31898,9 +32149,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31928,9 +32179,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -31996,9 +32247,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -32050,9 +32301,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -32121,9 +32372,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -32171,7 +32422,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -32226,7 +32477,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -32285,7 +32536,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -32341,9 +32592,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -32422,7 +32673,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -32470,9 +32721,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -32498,9 +32749,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -32561,9 +32812,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -32609,9 +32860,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -32682,7 +32933,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -32741,7 +32992,7 @@ export interface operations {
         user_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -32767,9 +33018,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -32830,9 +33081,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -32935,7 +33186,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -32964,7 +33215,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -33003,7 +33254,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -33072,7 +33323,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -33107,7 +33358,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -33136,9 +33387,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -33179,7 +33430,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -33236,9 +33487,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -33312,7 +33563,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -33355,9 +33606,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -33385,9 +33636,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -33454,13 +33705,59 @@ export interface operations {
       503: components["responses"]["Error"];
     };
   };
+  previewDeleteModelRouteGroup: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        route_group: components["parameters"]["ModelRouteGroupPath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 路由组删除级联影响预览 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "route_group_id": "mrg_01j9z3k6x8q2w5e7r9t1y3u5i9",
+           *       "status": "published",
+           *       "published": true,
+           *       "affected_policies": [
+           *         {
+           *           "id": "mgpol_01j9z3k6x8q2w5e7r9t1y3u5ia",
+           *           "name": "Route Guard",
+           *           "enabled": true,
+           *           "will_disable": true
+           *         }
+           *       ],
+           *       "affected_virtual_keys_count": 1,
+           *       "fail_closed_virtual_keys_count": 1
+           *     }
+           */
+          "application/json": components["schemas"]["ModelRouteGroupDeletePreview"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
   publishModelRouteGroup: {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -33551,7 +33848,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -33605,7 +33902,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -33645,7 +33942,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -33679,7 +33976,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -33764,9 +34061,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -33821,7 +34118,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -33869,9 +34166,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -33932,7 +34229,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -33976,9 +34273,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -34005,9 +34302,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -34068,7 +34365,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -34117,7 +34414,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -34161,9 +34458,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -34192,7 +34489,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -34233,9 +34530,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -34291,7 +34588,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -34340,9 +34637,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -34410,9 +34707,9 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -34471,9 +34768,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -34549,7 +34846,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -34595,9 +34892,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -34624,9 +34921,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -34683,7 +34980,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -34732,9 +35029,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -34798,7 +35095,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -34860,9 +35157,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -34949,7 +35246,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -35008,9 +35305,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35037,9 +35334,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35109,9 +35406,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35183,7 +35480,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -35234,9 +35531,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -35295,7 +35592,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -35343,9 +35640,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35372,9 +35669,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35438,7 +35735,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -35521,9 +35818,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35619,9 +35916,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35683,7 +35980,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -35723,9 +36020,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35778,9 +36075,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35820,9 +36117,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35859,7 +36156,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -35897,9 +36194,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -35955,7 +36252,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -36001,9 +36298,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -36059,7 +36356,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -36103,9 +36400,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -36131,9 +36428,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -36192,7 +36489,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -36247,9 +36544,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -36323,7 +36620,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -36376,9 +36673,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -36404,9 +36701,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -36471,9 +36768,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -36517,7 +36814,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -36568,9 +36865,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -36634,9 +36931,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -36707,7 +37004,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -36742,7 +37039,7 @@ export interface operations {
         version_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -36782,9 +37079,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -36839,7 +37136,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -36880,9 +37177,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -36941,7 +37238,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -36998,9 +37295,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -37054,7 +37351,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -37099,9 +37396,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -37163,7 +37460,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -37221,9 +37518,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -37294,7 +37591,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -37336,9 +37633,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -37440,7 +37737,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -37518,7 +37815,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -37561,7 +37858,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -37599,7 +37896,7 @@ export interface operations {
         granularity?: components["parameters"]["LlmUsageGranularity"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -37670,7 +37967,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -37747,7 +38044,7 @@ export interface operations {
         project_id?: components["parameters"]["LlmUsageProject"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -37789,7 +38086,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -37852,7 +38149,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -37901,7 +38198,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -37985,7 +38282,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -38061,7 +38358,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -38120,7 +38417,7 @@ export interface operations {
         result?: components["parameters"]["AuditResult"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -38234,7 +38531,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -38531,7 +38828,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -38605,7 +38902,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -38674,7 +38971,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -38716,7 +39013,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -38797,7 +39094,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -38904,7 +39201,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -38985,7 +39282,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -39067,7 +39364,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -39143,7 +39440,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -39214,7 +39511,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -39271,7 +39568,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -39298,7 +39595,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -39390,7 +39687,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -39494,7 +39791,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -39615,7 +39912,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -39693,7 +39990,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -39795,7 +40092,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -39824,7 +40121,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -39963,7 +40260,7 @@ export interface operations {
         last_event_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
         "Last-Event-ID"?: string;
       };
@@ -40000,7 +40297,7 @@ export interface operations {
         level?: components["schemas"]["LifecyclePolicyLevel"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -40043,7 +40340,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -40087,9 +40384,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -40145,9 +40442,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -40182,7 +40479,7 @@ export interface operations {
         instance_class?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -40241,7 +40538,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -40288,9 +40585,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -40350,9 +40647,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -40379,7 +40676,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -40418,9 +40715,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -40489,7 +40786,7 @@ export interface operations {
         include_total?: boolean;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -40516,9 +40813,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -40577,9 +40874,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -40630,9 +40927,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -40694,7 +40991,7 @@ export interface operations {
         until?: components["parameters"]["AuditUntil"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -40794,7 +41091,7 @@ export interface operations {
         project_id?: string;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -40841,9 +41138,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -40914,9 +41211,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -40969,7 +41266,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -41015,9 +41312,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41044,9 +41341,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41107,9 +41404,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41176,9 +41473,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41237,9 +41534,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41287,7 +41584,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -41337,9 +41634,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41403,7 +41700,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -41452,9 +41749,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41504,9 +41801,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41570,7 +41867,7 @@ export interface operations {
         page_token?: components["parameters"]["PageToken"];
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -41628,7 +41925,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -41681,9 +41978,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41742,7 +42039,7 @@ export interface operations {
         layer?: "base" | "added";
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -41817,9 +42114,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41899,9 +42196,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -41973,7 +42270,7 @@ export interface operations {
         follow?: boolean;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
         /** @description SSE 续传位置（与 `after_seq` 等价，请求头优先） */
         "Last-Event-ID"?: string;
@@ -42030,7 +42327,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -42078,9 +42375,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -42144,7 +42441,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -42190,9 +42487,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -42218,9 +42515,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -42277,9 +42574,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -42317,7 +42614,7 @@ export interface operations {
         limit?: number;
       };
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -42358,7 +42655,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path?: never;
@@ -42405,9 +42702,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path?: never;
@@ -42469,7 +42766,7 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
       };
       path: {
@@ -42515,9 +42812,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -42543,9 +42840,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {
@@ -42602,9 +42899,9 @@ export interface operations {
     parameters: {
       query?: never;
       header: {
-        /** @description 当前租户的 ID 或 slug（AGENTS.md §3.3） */
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
-        /** @description 幂等键（AGENTS.md §3.3）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
         "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
       };
       path: {

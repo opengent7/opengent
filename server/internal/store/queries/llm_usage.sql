@@ -338,3 +338,45 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND request_id = sqlc.arg('request_id') 
 DELETE FROM llm_request_payloads t
 WHERE t.tenant_id = sqlc.arg('tenant_id')
   AND t.ctid IN (SELECT sub.ctid FROM llm_request_payloads sub WHERE sub.tenant_id = sqlc.arg('tenant_id') AND sub.expires_at <= sqlc.arg('now') LIMIT 5000);
+
+-- name: ClearTenantLLMRequestPayloadFields :execrows
+UPDATE llm_request_payloads
+SET request_body          = CASE WHEN sqlc.arg('clear_body')::boolean THEN NULL ELSE request_body END,
+    response_body         = CASE WHEN sqlc.arg('clear_body')::boolean THEN NULL ELSE response_body END,
+    truncated             = CASE WHEN sqlc.arg('clear_body')::boolean THEN false ELSE truncated END,
+    pii_records           = CASE WHEN sqlc.arg('clear_pii')::boolean THEN '[]'::jsonb ELSE pii_records END,
+    upstream_error_detail = CASE WHEN sqlc.arg('clear_error')::boolean THEN NULL ELSE upstream_error_detail END
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (
+    (sqlc.arg('clear_body')::boolean AND (request_body IS NOT NULL OR response_body IS NOT NULL OR truncated))
+    OR (sqlc.arg('clear_pii')::boolean AND pii_records <> '[]'::jsonb)
+    OR (sqlc.arg('clear_error')::boolean AND upstream_error_detail IS NOT NULL)
+  );
+
+-- name: DeleteEmptyTenantLLMRequestPayloads :execrows
+DELETE FROM llm_request_payloads
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND request_body IS NULL
+  AND response_body IS NULL
+  AND pii_records = '[]'::jsonb
+  AND upstream_error_detail IS NULL;
+
+-- name: ClearAllLLMRequestPayloadFields :execrows
+-- scope: platform 平台关闭 D-129 留存开关时跨租户同步物理清除已留存明文预览，防止 TTL 内重开开关复活历史正文
+UPDATE llm_request_payloads
+SET request_body          = CASE WHEN sqlc.arg('clear_body')::boolean THEN NULL ELSE request_body END,
+    response_body         = CASE WHEN sqlc.arg('clear_body')::boolean THEN NULL ELSE response_body END,
+    truncated             = CASE WHEN sqlc.arg('clear_body')::boolean THEN false ELSE truncated END,
+    pii_records           = CASE WHEN sqlc.arg('clear_pii')::boolean THEN '[]'::jsonb ELSE pii_records END,
+    upstream_error_detail = CASE WHEN sqlc.arg('clear_error')::boolean THEN NULL ELSE upstream_error_detail END
+WHERE (sqlc.arg('clear_body')::boolean AND (request_body IS NOT NULL OR response_body IS NOT NULL OR truncated))
+   OR (sqlc.arg('clear_pii')::boolean AND pii_records <> '[]'::jsonb)
+   OR (sqlc.arg('clear_error')::boolean AND upstream_error_detail IS NOT NULL);
+
+-- name: DeleteAllEmptyLLMRequestPayloads :execrows
+-- scope: platform 平台关闭 D-129 留存开关时跨租户同步删除已清空的留存空行
+DELETE FROM llm_request_payloads
+WHERE request_body IS NULL
+  AND response_body IS NULL
+  AND pii_records = '[]'::jsonb
+  AND upstream_error_detail IS NULL;

@@ -453,6 +453,11 @@ export const operations = {
       operationId: "openInstancePreview",
     },
     pin: { method: "post", path: "/instances/{instance}:pin", operationId: "pinInstance" },
+    previewDelete: {
+      method: "post",
+      path: "/instances:delete-preview",
+      operationId: "previewDeleteInstances",
+    },
     rebuild: {
       method: "post",
       path: "/instances/{instance}:rebuild",
@@ -851,6 +856,11 @@ export const operations = {
       path: "/model-gateway/catalog-metadata",
       operationId: "lookupModelGatewayCatalogMetadata",
     },
+    previewDeleteProvider: {
+      method: "get",
+      path: "/model-gateway/providers/{provider}/delete-preview",
+      operationId: "previewDeleteModelGatewayProvider",
+    },
     rotateProviderInferenceKey: {
       method: "post",
       path: "/model-gateway/providers/{provider}:rotate-inference-key",
@@ -1084,6 +1094,11 @@ export const operations = {
       method: "get",
       path: "/model-route-groups/{route_group}/revisions",
       operationId: "listModelRouteGroupRevisions",
+    },
+    previewDelete: {
+      method: "get",
+      path: "/model-route-groups/{route_group}/delete-preview",
+      operationId: "previewDeleteModelRouteGroup",
     },
     publish: {
       method: "post",

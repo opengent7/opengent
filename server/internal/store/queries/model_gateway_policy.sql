@@ -12,6 +12,11 @@ WHERE tenant_id = $1 AND enabled = true
 ORDER BY priority ASC, id ASC
 LIMIT 100;
 
+-- name: ListAllModelGatewayPolicies :many
+SELECT * FROM model_gateway_policies
+WHERE tenant_id = $1
+ORDER BY priority ASC, id ASC;
+
 -- name: ListAllModelGatewayPoliciesForUpdate :many
 SELECT * FROM model_gateway_policies
 WHERE tenant_id = $1

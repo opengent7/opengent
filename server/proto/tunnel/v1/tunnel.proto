@@ -1,4 +1,4 @@
-// 节点隧道协议（需求文档 §7.5；设计见 docs/design/plan-api-and-data-model.md 第 3 节）。
+// 节点隧道协议（需求文档 §7.5；架构见 docs/runtime/arch-platform.md，早期设计见 docs/archive/plan-api-and-data-model.md）。
 //
 // 连接方向始终是 Node Agent / Operator → Tunnel Hub（节点只需出站访问平台）：
 //   1. 首次接入：EnrollmentService.Register 用一次性注册令牌换取 mTLS 客户端证书（服务端 TLS，无客户端证书）。
@@ -461,10 +461,10 @@ message EnsureInstance {
   // 镜像的架构（amd64、arm64）：自定义镜像按单一架构构建时填写，K8s 目标据此设置 Pod 的 kubernetes.io/arch
   // nodeSelector（混合架构集群）；为空表示不限制。节点型目标由调度器按架构放置，忽略该字段。
   string arch = 10;
-  // 要只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（PRD §9.7，plan-execution-runtime.md 6.1）。节点在本地
+  // 要只读挂载到 /opt/opengent/agents/{agent}/{version} 的 Agent 制品（PRD §9.7，docs/runtime/arch-platform.md）。节点在本地
   // 缓存中准备（下载、校验 SHA-256、解压），限时内没有准备好的本次跳过，实例使用镜像中的 CLI。旧节点忽略该字段。
   repeated AgentPackage agent_packages = 11;
-  // 节点上还没有缓存时启动等待下载的方式（平台设置 agent_packages.start_wait，待确认第 248 项）：空或 bounded 时最多等待
+  // 节点上还没有缓存时启动等待下载的方式（平台设置 agent_packages.start_wait）：空或 bounded 时最多等待
   // agent_package_wait_seconds（0 表示节点默认 3 分钟）；always 一直等到下载完成（受单个制品的下载上限约束）；never 不等待，
   // 只挂载已缓存的制品。旧节点忽略，按 3 分钟等待。
   string agent_package_wait = 12;

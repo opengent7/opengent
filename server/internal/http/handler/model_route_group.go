@@ -82,6 +82,28 @@ func (a *API) DeleteModelRouteGroup(ctx context.Context, req gen.DeleteModelRout
 	return gen.DeleteModelRouteGroup204Response{}, nil
 }
 
+func (a *API) PreviewDeleteModelRouteGroup(ctx context.Context, req gen.PreviewDeleteModelRouteGroupRequestObject) (gen.PreviewDeleteModelRouteGroupResponseObject, error) {
+	out, err := a.ModelRouteGroups.PreviewDelete(ctx, req.RouteGroup)
+	if err != nil {
+		return nil, err
+	}
+	return gen.PreviewDeleteModelRouteGroup200JSONResponse{
+		RouteGroupId: out.RouteGroupID,
+		Status:       out.Status,
+		Published:    out.Published,
+		AffectedPolicies: mapSlice(out.AffectedPolicies, func(p service.DeletePreviewPolicyImpact) gen.DeletePreviewPolicyImpact {
+			return gen.DeletePreviewPolicyImpact{
+				Id:          p.ID,
+				Name:        p.Name,
+				Enabled:     p.Enabled,
+				WillDisable: p.WillDisable,
+			}
+		}),
+		AffectedVirtualKeysCount:   out.AffectedVirtualKeysCount,
+		FailClosedVirtualKeysCount: out.FailClosedVirtualKeysCount,
+	}, nil
+}
+
 func (a *API) PublishModelRouteGroup(ctx context.Context, req gen.PublishModelRouteGroupRequestObject) (gen.PublishModelRouteGroupResponseObject, error) {
 	if req.Body == nil {
 		return nil, errInvalidBody

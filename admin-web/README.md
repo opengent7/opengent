@@ -1,6 +1,6 @@
 # Admin Web
 
-超级管理员与租户管理员的控制台。技术栈、目录结构、视觉与代码规范见 [`AGENTS.md`](../AGENTS.md) §4–5，本文件只说明怎么运行和怎么加一个页面。
+超级管理员与租户管理员的控制台（React 19 + Vite+ + Base UI + TanStack Router/Query）。工程约定与安全红线见 [`AGENTS.md`](../AGENTS.md)，本文件只说明怎么运行和怎么加一个页面。
 
 ## 运行
 
@@ -17,7 +17,7 @@ pnpm -C admin-web dev        # http://localhost:5180/admin/，/api 代理到 OPE
 | `pnpm -C admin-web e2e`       | Playwright（首次先 `pnpm -C admin-web exec playwright install chromium`；shell 设有代理时加 `NO_PROXY=localhost,127.0.0.1`） |
 | `pnpm -C admin-web fmt`       | `vp fmt`                                                                                                                     |
 
-工具链与本地平台见 [`docs/runtime/ops-local-dev.md`](../docs/runtime/ops-local-dev.md)。
+工具链与本地平台见 [`docs/runtime/dev-local-dev.md`](../docs/runtime/dev-local-dev.md)。
 
 ## 加一个页面
 

@@ -11,7 +11,7 @@ OpenGent 是一个多租户远程 Coding Agent 控制平台。它把成员的 Co
 OpenGent is a multi-tenant control plane for remote coding agents. Members get private, long-running agent instances (Claude Code, Codex and other agents) on execution targets the organization controls, and use them from a web or desktop client; administrators manage tenants, projects, machines, agent runtimes, model providers and instance lifecycles.
 
 - **Isolation:** platform → tenant → project → instance, with PostgreSQL row-level security; instances are private to their owner.
-- **Execution targets:** Docker, SSH hosts, Kubernetes / K3s and sandbox platforms (OpenSandbox, E2B, Daytona, Vercel Sandbox) behind one provider interface and one conformance suite.
+- **Execution targets:** Docker, SSH hosts, Kubernetes / K3s and sandbox platforms (OpenSandbox, E2B, CubeSandbox, SPACE, Daytona, Vercel Sandbox) behind one provider interface and one conformance suite.
 - **Security:** envelope-encrypted secrets that are never readable through the API, model keys kept on the platform side, egress control, mTLS tunnels, append-only audit logs.
 - **APIs and SDKs:** OpenAPI 3 contract with Go, Python and TypeScript SDKs generated from it.
 
@@ -31,9 +31,9 @@ Where to go next: [`CONTRIBUTING.md`](CONTRIBUTING.md) for the change workflow, 
 - **多租户与项目隔离**：平台 → 租户 → 项目 → 实例，实例默认归成员私有。
 - **持久化实例**：Workspace、配置和可恢复状态保存在实例持久卷中，Agent 进程可以停止后恢复。
 - **统一接入**：Gateway 负责 API 入口、实例域名代理、一次性票据和隧道访问控制。
-- **执行目标抽象**：Docker、SSH 主机、Kubernetes / K3s（Operator 或 API 直连）与沙箱平台（OpenSandbox、E2B 协议、Daytona、Vercel Sandbox）实现同一个 Provider 接口，并通过同一组一致性测试。
-- **模型网关**：模型供应商的真实 Key 只留在平台侧，实例经凭据代换或模型网关访问模型。
-- **Runtime 管理**：实例镜像包含 T3 Runtime、Runtime Agent、`og-init` 以及预置的 Claude Code / Codex 工具链。
+- **执行目标抽象**：Docker、SSH 主机、Kubernetes / K3s（Operator 或 API 直连）与沙箱平台（OpenSandbox、E2B、CubeSandbox、SPACE、Daytona、Vercel Sandbox）实现同一个 Provider 接口，并通过同一组一致性测试。
+- **模型网关**：模型供应商的真实 Key 只留在平台侧，实例经凭据代换（`/p/`）或模型网关（`/m/`）访问模型。
+- **Runtime 管理**：实例镜像包含 T3 Runtime、Runtime Agent、`og-init` 以及预置核心 CLI（Claude Code、Codex、OpenCode、Pi、Antigravity），并支持通过 `og-init` 摘要校验应急/长尾安装与声明式 `ManagedPolicy` 管控。
 - **安全边界**：PostgreSQL RLS 租户隔离、成员私有、密钥信封加密、只追加的审计日志、节点 mTLS 隧道、实例出站代理与沙箱约束。
 - **客户端与 SDK**：Admin Web、基于 T3 Code 的成员 Web 与桌面端；Go、Python、TypeScript SDK 由 OpenAPI 生成。
 
@@ -129,7 +129,7 @@ rm /安全路径/node.token
 | `make runtime-image-multiarch` | 构建 amd64 + arm64 Runtime 镜像，`PUSH=1` 推送多架构 index |
 | `make down` | 停止单机部署并保留数据卷 |
 
-本地开发工具链和测试边界见 [`docs/runtime/ops-local-dev.md`](docs/runtime/ops-local-dev.md)。
+本地开发工具链和测试边界见 [`docs/runtime/dev-local-dev.md`](docs/runtime/dev-local-dev.md)；Go 服务端分层与生成目录见 [`server/README.md`](server/README.md)。
 
 ## 文档入口
 
@@ -139,6 +139,7 @@ rm /安全路径/node.token
 - [`server/internal/config/REFERENCE.md`](server/internal/config/REFERENCE.md)：全部组件的配置项、环境变量与默认值（由代码生成）
 - [`docs/runtime/spec-instance-state-machine.md`](docs/runtime/spec-instance-state-machine.md)：实例状态机与异步操作
 - [`docs/runtime/spec-access-control.md`](docs/runtime/spec-access-control.md)：角色、租户隔离与成员私有规则
+- [`docs/runtime/spec-opt-in-switches.md`](docs/runtime/spec-opt-in-switches.md)：D-129 / D-131 / D-134 平台与租户可配置开关总表与两级隐私边界
 - [`docs/runtime/guide-admin-tenant.md`](docs/runtime/guide-admin-tenant.md)、[`docs/runtime/guide-admin-platform.md`](docs/runtime/guide-admin-platform.md)：Admin Web 使用指南
 
 接口以 [`server/api/openapi.yaml`](server/api/openapi.yaml) 为准，隧道协议以 [`server/proto/`](server/proto/) 为准。设计期文档与运行时文档的边界见 `docs/README.md`。
@@ -150,7 +151,7 @@ rm /安全路径/node.token
 - 先修改 OpenAPI 契约，再生成服务端类型和客户端代码。
 - 不要手改生成目录：`server/internal/store/sqlc/`、`server/internal/http/gen/`、`server/proto/gen/` 等。
 - 不要提交 `.env`、证书、私钥、kubeconfig 或其他凭据。
-- 控制面不保存会话正文、提示词或 Workspace 文件的明文。
+- 默认配置下控制面与 `/m/` 模型网关不保存会话正文、提示词或上游原始错误，Workspace 与快照仅在实例侧加密；仅在平台与租户显式开启 D-129 开关后按有界脱敏与短 TTL 生效，任何情况下均严禁明文密钥落盘、入日志或回显（详见 [`docs/runtime/spec-opt-in-switches.md`](docs/runtime/spec-opt-in-switches.md)）。
 
 ## 相关项目
 
