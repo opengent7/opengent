@@ -45,8 +45,8 @@ var (
 		regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})\b`),
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
 		regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
-		// Reject ANY userinfo in http/https URLs (both user:pass@host and bare token@host).
-		regexp.MustCompile(`(?i)https?://[^/\s@]+@`),
+		// Reject ANY URI scheme carrying userinfo (http/https, postgresql/postgres, redis/rediss, mysql, mongodb, amqp, etc.).
+		regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]{1,20}://[^/\s@"'<>]+@`),
 	}
 	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+([^\s"',;}{]+)`)
 	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token)["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{]+))`)
@@ -229,6 +229,7 @@ type FindingState struct {
 	ActiveRefURL     string   `json:"activeRefUrl,omitempty"`
 	OpenRefs         []string `json:"openRefs,omitempty"`
 	MergedRefs       []string `json:"mergedRefs,omitempty"`
+	EverMergedRefs   []string `json:"everMergedRefs,omitempty"`
 	LastTransitionAt string   `json:"lastTransitionAt,omitempty"`
 }
 
@@ -297,6 +298,23 @@ func canonicalThreadID(threadID string) string {
 		return m[1]
 	}
 	return trimmed
+}
+
+// canonicalRefURL normalizes remediation URLs (scheme/host lowercase, trim trailing slash)
+// so trailing-slash variants share one identity across write and replay (P1-B).
+func canonicalRefURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return strings.TrimRight(u, "/")
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = strings.ToLower(parsed.Host)
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	return parsed.String()
 }
 
 func taskKeyFor(projectID, rootThreadID, runID string) string {
@@ -690,6 +708,13 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
 			return LedgerEvent{}, errors.New("task_scored requires task.rootThreadId and task.runId")
 		}
+		// P1-E: task_scored MUST have evidenceComplete == true and live source MUST NOT use reserved runId "legacy".
+		if ev.EvidenceComplete == nil || !*ev.EvidenceComplete {
+			return LedgerEvent{}, errors.New("task_scored requires evidenceComplete=true")
+		}
+		if ev.Source == "live" && strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
+			return LedgerEvent{}, errors.New(`live task_scored must not use reserved runId "legacy"`)
+		}
 		if len(ev.Scores) == 0 {
 			return LedgerEvent{}, errors.New("task_scored requires non-empty scores")
 		}
@@ -698,14 +723,47 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			if sc.Passed != expectedPassed {
 				return LedgerEvent{}, fmt.Errorf("scorer %q passed=%v inconsistent with score=%.4f passingScore=%.4f", slug, sc.Passed, sc.Score, sc.PassingScore)
 			}
+			// Verify label/score consistency when rubric digest matches the current active scorer definition.
+			if loaded != nil {
+				if activeSc, ok := loaded.Scorers[slug]; ok && sc.RubricDigest == activeSc.RubricDigest {
+					var matched *ScorerLabel
+					for i := range activeSc.Labels {
+						if activeSc.Labels[i].Value == sc.Label {
+							matched = &activeSc.Labels[i]
+							break
+						}
+					}
+					if matched == nil || math.Abs(sc.Score-matched.Score) > 1e-6 || math.Abs(sc.PassingScore-activeSc.PassingScore) > 1e-6 {
+						return LedgerEvent{}, fmt.Errorf("scorer %q label/score inconsistent with active rubric %s", slug, activeSc.RubricDigest)
+					}
+				}
+			}
+			if strings.HasPrefix(sc.RubricDigest, "v1-legacy-frozen:") {
+				if spec, ok := frozenV1Scorers[slug]; ok {
+					if _, validLabel := spec.labels[sc.Label]; !validLabel {
+						return LedgerEvent{}, fmt.Errorf("scorer %q has invalid frozen V1 label", slug)
+					}
+				}
+			}
 		}
 	case "evidence_pending":
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
 			return LedgerEvent{}, errors.New("evidence_pending requires task.rootThreadId and task.runId")
 		}
+		if ev.Source == "live" && strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
+			return LedgerEvent{}, errors.New(`live evidence_pending must not use reserved runId "legacy"`)
+		}
 	case "finding_observed", "proposal_created", "pr_opened", "pr_merged", "pr_closed", "verification_completed", "finding_reopened":
 		if ev.Finding == nil {
 			return LedgerEvent{}, fmt.Errorf("%s requires finding payload", ev.Event)
+		}
+		// P1-E: Replay validates remediation refType/refUrl identically to write side!
+		refType := ev.Finding.RefType
+		if refType == "" && ev.Finding.RefURL != "" {
+			refType = classifyRefURL(ev.Finding.RefURL)
+		}
+		if err := validateRefURLForFinding(ev.Event, refType, ev.Finding.RefURL); err != nil {
+			return LedgerEvent{}, err
 		}
 	default:
 		return LedgerEvent{}, fmt.Errorf("unknown ledger event type %q", ev.Event)
@@ -788,11 +846,9 @@ func readLedgerEventsFromRoot(root *os.Root, loaded *LoadedFactory) ([]LedgerEve
 				ev, verr := validateRawLedgerEventLine(loaded, trimmed)
 				if verr != nil {
 					corrupt++
-				} else if prev, dup := seenIDs[ev.EventID]; dup {
-					if !eventsSemanticallyEqual(prev, ev) {
-						// P1-E: Conflicting duplicate eventId on disk is ledger corruption!
-						corrupt++
-					}
+				} else if _, dup := seenIDs[ev.EventID]; dup {
+					// P1-E: Append-only disk ledger MUST NOT contain duplicate eventIds (even with different recordedAt).
+					corrupt++
 				} else {
 					seenIDs[ev.EventID] = ev
 					events = append(events, ev)
@@ -1197,12 +1253,13 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 				if rt == "pr" {
 					evType = "pr_opened"
 				}
-				// P1-D: Enforce strict URL validation on V1 remediation references too!
+				// P1-D & P1-B: Validate and canonicalize V1 remediation reference URLs!
 				if rerr := validateRefURLForFinding(evType, rt, u); rerr != nil {
 					parseErrs = append(parseErrs, fmt.Sprintf("line %d prUrl: %v", lineNum, rerr))
 					continue
 				}
-				addRef("url:"+u, rt, u, ts, tsTime, tKey, effScore, tqScore)
+				canonURL := canonicalRefURL(u)
+				addRef("url:"+canonURL, rt, canonURL, ts, tsTime, tKey, effScore, tqScore)
 			} else {
 				addRef("legacy_no_ref", "legacy", "", ts, tsTime, tKey, effScore, tqScore)
 			}
@@ -1661,10 +1718,32 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			}
 		}
 
-		// P1-A & ReplayDifferentSubset: Idempotent replay writes 0 new events, returns the exact stored event
-		// containing the replayed scorer(s), and passes newTasks=0 so proposalAllowed/triggered stay FALSE!
+		// P1-A & P2-Replay: Idempotent replay writes 0 new events, returns the exact stored event when one event
+		// holds all replayed scorers, or synthesizes the current effective scores anchored on the latest contributing
+		// event when scorers came from separate revisions (never returning stale passed=false!).
 		if allIdentical && !in.Supersede {
-			if matchedReplayEvent != nil {
+			distinctEvents := map[string]LedgerEvent{}
+			var latestContrib LedgerEvent
+			hasLatest := false
+			for _, slug := range sortedKeys(scores) {
+				pe := latestEventByScorer[slug]
+				distinctEvents[pe.EventID] = pe
+				if !hasLatest || pe.RecordedAt >= latestContrib.RecordedAt {
+					latestContrib = pe
+					hasLatest = true
+				}
+			}
+			if len(distinctEvents) == 1 && hasLatest {
+				storedEvent = latestContrib
+			} else if hasLatest {
+				effectiveScores := make(map[string]LedgerScore, len(scores))
+				for _, slug := range sortedKeys(scores) {
+					effectiveScores[slug] = latestByScorer[slug]
+				}
+				combined := latestContrib
+				combined.Scores = effectiveScores
+				storedEvent = combined
+			} else if matchedReplayEvent != nil {
 				storedEvent = *matchedReplayEvent
 			} else if latestTaskEvent != nil {
 				storedEvent = *latestTaskEvent
@@ -1829,6 +1908,7 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 	if err := validateRefURLForFinding(in.Event, findingCopy.RefType, findingCopy.RefURL); err != nil {
 		return nil, nil, err
 	}
+	findingCopy.RefURL = canonicalRefURL(findingCopy.RefURL)
 
 	var storedEvent LedgerEvent
 	var state LedgerStateV2
@@ -1885,16 +1965,16 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 					return fmt.Errorf("category cannot transition to proposal_created from status %q", curStatus)
 				}
 			case "pr_opened":
-				if slices.Contains(fs.MergedRefs, findingCopy.RefURL) {
-					return errors.New("cannot open PR ref that is already merged for this category")
+				if slices.Contains(fs.EverMergedRefs, findingCopy.RefURL) {
+					return errors.New("cannot open PR ref that was already merged for this category")
 				}
 				if len(fs.OpenRefs) > 0 && !slices.Contains(fs.OpenRefs, findingCopy.RefURL) {
 					return errors.New("category already has an active open PR; close or merge it before opening another")
 				}
 			case "pr_merged":
-				// P1-B: Reject duplicate pr_merged on an already-merged ref so recurrences are never swallowed!
-				if findingCopy.RefURL != "" && slices.Contains(fs.MergedRefs, findingCopy.RefURL) {
-					return errors.New("ref is already merged for this category; refusing duplicate pr_merged")
+				// P1-B: Reject duplicate pr_merged on any ever-merged ref (even after reopen or trailing-slash variant)!
+				if findingCopy.RefURL != "" && slices.Contains(fs.EverMergedRefs, findingCopy.RefURL) {
+					return errors.New("ref was already merged for this category; refusing duplicate pr_merged")
 				}
 				if len(fs.OpenRefs) > 0 && findingCopy.RefURL != "" && !slices.Contains(fs.OpenRefs, findingCopy.RefURL) {
 					return errors.New("category has a different active open PR; cannot mark unrelated ref merged")
@@ -2003,12 +2083,13 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		category  string
 	}
 	type refRecord struct {
-		refKey   string
-		refType  string
-		refURL   string
-		status   string // pr_open | merged | closed | reopened
-		mergedAt time.Time
-		covered  map[string]bool
+		refKey     string
+		refType    string
+		refURL     string
+		status     string // pr_open | merged | closed | reopened
+		everMerged bool
+		mergedAt   time.Time
+		covered    map[string]bool
 	}
 	type causeTracker struct {
 		projectID        string
@@ -2188,11 +2269,33 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			if ev.Finding.Category != "" && !slices.Contains(cats, ev.Finding.Category) {
 				cats = append(cats, ev.Finding.Category)
 			}
-			if ev.Finding.RefURL != "" && (ev.Event == "pr_opened" || ev.Event == "pr_merged") {
-				lastImprovementRef = ev.Finding.RefURL
+			canonRefURL := canonicalRefURL(ev.Finding.RefURL)
+			if canonRefURL != "" && (ev.Event == "pr_opened" || ev.Event == "pr_merged") {
+				lastImprovementRef = canonRefURL
 			}
 			for _, cat := range cats {
 				ct := ensureCause(ev.ProjectID, cat)
+				reconcileOpenRef := func(fallbackStatus string) {
+					nextOpen := ""
+					for _, rk := range ct.refOrder {
+						if ct.refs[rk].status == "pr_open" {
+							nextOpen = rk
+						}
+					}
+					if nextOpen != "" {
+						ct.status = "pr_open"
+						ct.activeRefKey = nextOpen
+						ct.activeRefType = ct.refs[nextOpen].refType
+						ct.activeRefURL = ct.refs[nextOpen].refURL
+					} else {
+						ct.status = fallbackStatus
+						if fallbackStatus == "reopened" {
+							ct.activeRefKey = ""
+							ct.activeRefType = ""
+							ct.activeRefURL = ""
+						}
+					}
+				}
 				switch ev.Event {
 				case "finding_observed":
 					if ct.status == "" {
@@ -2207,13 +2310,13 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					}
 
 				case "pr_opened":
-					if ev.Finding.RefURL == "" {
+					if canonRefURL == "" {
 						continue
 					}
-					if existingRef, ok := ct.refs[ev.Finding.RefURL]; ok && existingRef.status == "merged" {
+					if existingRef, ok := ct.refs[canonRefURL]; ok && existingRef.everMerged {
 						continue
 					}
-					rr := ensureRef(ct, ev.Finding.RefURL, ev.Finding.RefType, ev.Finding.RefURL)
+					rr := ensureRef(ct, canonRefURL, ev.Finding.RefType, canonRefURL)
 					rr.status = "pr_open"
 					if len(ev.Finding.TaskKeys) > 0 {
 						for _, tk := range ev.Finding.TaskKeys {
@@ -2234,20 +2337,21 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					ct.lastTransitionAt = ev.RecordedAt
 
 				case "pr_merged":
-					refKey := ev.Finding.RefURL
+					refKey := canonRefURL
 					if refKey == "" {
 						refKey = "legacy:" + ev.EventID
 					}
-					// P1-B: If this exact ref was ALREADY merged, do NOT re-expand coverage or move mergedAt!
-					if existingRef, ok := ct.refs[refKey]; ok && existingRef.status == "merged" {
+					// P1-B: If this canonical ref was EVER merged before (even if later reopened),
+					// never re-expand coverage or move mergedAt!
+					if existingRef, ok := ct.refs[refKey]; ok && existingRef.everMerged {
 						continue
 					}
-					rr := ensureRef(ct, refKey, ev.Finding.RefType, ev.Finding.RefURL)
+					rr := ensureRef(ct, refKey, ev.Finding.RefType, canonRefURL)
 					wasOpen := rr.status == "pr_open"
 					rr.status = "merged"
+					rr.everMerged = true
 					rr.mergedAt = evTime
 					if len(ev.Finding.TaskKeys) > 0 {
-						// Explicit taskKeys freeze coverage to those failing tasks.
 						rr.covered = map[string]bool{}
 						for _, tk := range ev.Finding.TaskKeys {
 							if _, failedNow := ct.activeFailed[tk]; failedNow {
@@ -2255,56 +2359,39 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 							}
 						}
 					} else if !wasOpen {
-						// Direct merge without prior pr_opened: freeze to tasks currently failing right now!
 						for tk := range ct.activeFailed {
 							rr.covered[tk] = true
 						}
 					}
-					ct.status = "monitoring"
 					ct.activeRefKey = rr.refKey
 					ct.activeRefType = rr.refType
 					ct.activeRefURL = rr.refURL
 					ct.lastTransitionAt = ev.RecordedAt
+					// P1-C: If another PR for the same cause is still open, keep status=pr_open & activeRef pointing to it!
+					reconcileOpenRef("monitoring")
 
 				case "pr_closed":
-					rr, ok := ct.refs[ev.Finding.RefURL]
+					rr, ok := ct.refs[canonRefURL]
 					if !ok || rr.status != "pr_open" {
 						continue
 					}
 					rr.status = "closed"
 					rr.covered = map[string]bool{}
 					ct.lastTransitionAt = ev.RecordedAt
-					// Recompute active ref from any remaining open refs (supports multiple V1 PRs!).
-					nextOpen := ""
-					for _, rk := range ct.refOrder {
-						if ct.refs[rk].status == "pr_open" {
-							nextOpen = rk
-						}
-					}
-					if nextOpen != "" {
-						ct.status = "pr_open"
-						ct.activeRefKey = nextOpen
-						ct.activeRefType = ct.refs[nextOpen].refType
-						ct.activeRefURL = ct.refs[nextOpen].refURL
-					} else {
-						ct.status = "reopened"
-						ct.activeRefKey = ""
-						ct.activeRefType = ""
-						ct.activeRefURL = ""
-					}
+					reconcileOpenRef("reopened")
 
 				case "verification_completed":
 					if ct.status != "monitoring" {
 						continue
 					}
-					if ev.Finding.RefURL != "" && ct.activeRefURL != "" && ev.Finding.RefURL != ct.activeRefURL {
+					if canonRefURL != "" && ct.activeRefURL != "" && canonRefURL != ct.activeRefURL {
 						continue
 					}
 					ct.status = "verified"
 					ct.lastTransitionAt = ev.RecordedAt
 
 				case "finding_reopened":
-					targetKey := ev.Finding.RefURL
+					targetKey := canonRefURL
 					if targetKey == "" {
 						targetKey = ct.activeRefKey
 					}
@@ -2316,11 +2403,9 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						rr.status = "reopened"
 						rr.covered = map[string]bool{}
 					}
-					ct.status = "reopened"
-					ct.activeRefKey = ""
-					ct.activeRefType = ""
-					ct.activeRefURL = ""
 					ct.lastTransitionAt = ev.RecordedAt
+					// P1-C: If another PR for the same cause is still open, keep status=pr_open & activeRef pointing to it!
+					reconcileOpenRef("reopened")
 				}
 			}
 		}
@@ -2453,6 +2538,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		coveredUnion := map[string]bool{}
 		var openRefs []string
 		var mergedRefs []string
+		var everMergedRefs []string
 		var latestMergedAt time.Time
 		hasMergedRef := false
 
@@ -2466,6 +2552,9 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			if rr.status == "pr_open" && rr.refURL != "" {
 				openRefs = append(openRefs, rr.refURL)
 			}
+			if rr.everMerged && rr.refURL != "" {
+				everMergedRefs = append(everMergedRefs, rr.refURL)
+			}
 			if rr.status == "merged" {
 				if rr.refURL != "" {
 					mergedRefs = append(mergedRefs, rr.refURL)
@@ -2478,6 +2567,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 		slices.Sort(openRefs)
 		slices.Sort(mergedRefs)
+		slices.Sort(everMergedRefs)
 
 		var unresolvedForCause []string
 		hasPostMergeRecurrence := false
@@ -2491,7 +2581,14 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 		slices.Sort(unresolvedForCause)
 
-		if (ct.status == "monitoring" || ct.status == "verified") && hasPostMergeRecurrence {
+		// Derive final status from all refs: any remaining open PR keeps status=pr_open & suppresses duplicate proposals.
+		if len(openRefs) > 0 {
+			ct.status = "pr_open"
+			if ct.activeRefURL == "" || !slices.Contains(openRefs, ct.activeRefURL) {
+				ct.activeRefURL = openRefs[len(openRefs)-1]
+				ct.activeRefType = "pr"
+			}
+		} else if (ct.status == "monitoring" || ct.status == "verified") && hasPostMergeRecurrence {
 			ct.status = "reopened"
 		}
 
@@ -2505,6 +2602,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			ActiveRefURL:     ct.activeRefURL,
 			OpenRefs:         openRefs,
 			MergedRefs:       mergedRefs,
+			EverMergedRefs:   everMergedRefs,
 			LastTransitionAt: ct.lastTransitionAt,
 		}
 		findings[item.displayKey] = fs

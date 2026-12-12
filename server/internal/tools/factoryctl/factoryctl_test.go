@@ -1710,3 +1710,229 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		}
 	}
 }
+
+func TestRound5FinalRegressions(t *testing.T) {
+	t.Parallel()
+	root := copyFactoryFixture(t)
+	loaded, err := LoadAndValidateFactory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		ts1     = "2026-12-11T17:00:00Z"
+		ts2     = "2026-12-11T18:00:00Z"
+		ts3     = "2026-12-11T18:03:00Z"
+		ts4     = "2026-12-11T18:05:00Z"
+		prA     = "https://github.com/opengent7/opengent/pull/10"
+		prB     = "https://github.com/opengent7/opengent/pull/99"
+		v1Entry = `{"timestamp":"2026-12-11T18:00:00Z","threadId":"first","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":true}`
+	)
+
+	// 1. P2 mutation killer: verification_completed on monitoring PR A must reject unrelated PR B and accept PR A.
+	dirVer := t.TempDir()
+	_, _, err = RecordJudgeScores(loaded, dirVer, JudgeInput{
+		ProjectID: "proj", RootThreadID: "t1", RunID: "r1", Status: "completed", RecordedAt: ts1,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = RecordFindingTransition(loaded, dirVer, FindingInput{
+		ProjectID: "proj", Event: "pr_merged", RecordedAt: ts2,
+		Finding: LedgerFinding{Category: "cause", RefURL: prA},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = RecordFindingTransition(loaded, dirVer, FindingInput{
+		ProjectID: "proj", Event: "verification_completed", RecordedAt: ts3,
+		Finding: LedgerFinding{Category: "cause", RefURL: prB},
+	}); err == nil {
+		t.Fatalf("verification_completed with unrelated PR B must be rejected")
+	}
+	evsBeforeVer, _, _ := readLedgerEvents(dirVer, loaded)
+	if len(evsBeforeVer) != 2 {
+		t.Fatalf("rejected verification_completed must not append event, got %d events", len(evsBeforeVer))
+	}
+	_, stVerOK, err := RecordFindingTransition(loaded, dirVer, FindingInput{
+		ProjectID: "proj", Event: "verification_completed", RecordedAt: ts3,
+		Finding: LedgerFinding{Category: "cause", RefURL: prA},
+	})
+	if err != nil || stVerOK.Findings["cause"].Status != "verified" {
+		t.Fatalf("verification_completed with matching PR A should succeed: err=%v st=%+v", err, stVerOK)
+	}
+
+	// 2. P1-D: Non-HTTP credential URIs (postgresql://, redis://) rejected in score-record & V1 migration before backup!
+	for _, scheme := range []string{"postgresql", "redis", "https"} {
+		marker := "synthetic-uri-marker"
+		uri := scheme + "://review:" + marker + "@example.invalid/sample"
+		if _, _, err := RecordJudgeScores(loaded, t.TempDir(), JudgeInput{
+			ProjectID: "proj", RootThreadID: "u1", RunID: "r1", Status: "completed",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: uri}},
+		}, "rev", "drv", "mdl"); err == nil || strings.Contains(err.Error(), marker) {
+			t.Fatalf("score-record must reject %s credential URI without echo: %v", scheme, err)
+		}
+		mDir := t.TempDir()
+		encReason, _ := json.Marshal(uri)
+		_ = os.WriteFile(filepath.Join(mDir, v1ScoresName), []byte(strings.Replace(v1Entry, `"score":0.4`, `"score":0.4,"reason":`+string(encReason), 1)+"\n"), 0o600)
+		if _, err := MigrateV1Ledger(loaded, mDir, "proj", true); err == nil {
+			t.Fatalf("dry-run migration must reject %s credential URI", scheme)
+		}
+		if _, err := MigrateV1Ledger(loaded, mDir, "proj", false); err == nil {
+			t.Fatalf("real migration must reject %s credential URI", scheme)
+		}
+	}
+
+	// 3. P1-C: Multi-PR on same cause: merging or reopening PR 101 while PR 100 remains open keeps status=pr_open & blocks duplicate proposal!
+	for _, action := range []string{"pr_closed", "pr_merged", "finding_reopened"} {
+		dirMulti := t.TempDir()
+		l0 := strings.TrimSuffix(strings.Replace(v1Entry, "first", "old-0", 1), "}") + `,"prUrl":"` + prA + `0"}`
+		l1 := strings.TrimSuffix(strings.Replace(v1Entry, "first", "old-1", 1), "}") + `,"prUrl":"` + prA + `1"}`
+		_ = os.WriteFile(filepath.Join(dirMulti, v1ScoresName), []byte(l0+"\n"+l1+"\n"), 0o600)
+		if _, err := MigrateV1Ledger(loaded, dirMulti, "proj", false); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordFindingTransition(loaded, dirMulti, FindingInput{
+			ProjectID: "proj", Event: action, RecordedAt: ts3,
+			Finding: LedgerFinding{Category: "cause", RefURL: prA + "1"},
+		}); err != nil {
+			t.Fatalf("action %s on PR 101 failed: %v", action, err)
+		}
+		for _, th := range []string{"four", "five", "six"} {
+			_, _, err = RecordJudgeScores(loaded, dirMulti, JudgeInput{
+				ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: ts3, TaskFinishedAt: ts3,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		evs, corrupt, _ := readLedgerEvents(dirMulti, loaded)
+		three := 3
+		st := ComputeLedgerState(loaded, evs, corrupt, "proj", &three)
+		found := st.Findings["cause"]
+		if found.Status != "pr_open" || found.ActiveRefURL != prA+"0" || !slices.Contains(st.Gate.CoveredByActivePR, "cause") || st.Gate.ProposalAllowed {
+			t.Fatalf("action=%s with PR 100 still open must suppress duplicate proposal: finding=%+v gate=%+v", action, found, st.Gate)
+		}
+	}
+
+	// 4. P1-B: Trailing-slash variant and post-reopen duplicate pr_merged on same PR URL are both rejected!
+	for _, scenario := range []string{"trailing-slash", "reopened"} {
+		dirDup := t.TempDir()
+		_, _, err = RecordJudgeScores(loaded, dirDup, JudgeInput{
+			ProjectID: "proj", RootThreadID: "prior", RunID: "r1", Status: "completed", RecordedAt: ts1,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = RecordFindingTransition(loaded, dirDup, FindingInput{
+			ProjectID: "proj", Event: "pr_merged", RecordedAt: ts2,
+			Finding: LedgerFinding{Category: "cause", RefURL: prA},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		repeated := prA
+		if scenario == "trailing-slash" {
+			repeated = prA + "/"
+		} else {
+			if _, _, err = RecordFindingTransition(loaded, dirDup, FindingInput{
+				ProjectID: "proj", Event: "finding_reopened", RecordedAt: ts3,
+				Finding: LedgerFinding{Category: "cause", RefURL: prA},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, th := range []string{"four", "five", "six"} {
+			_, _, err = RecordJudgeScores(loaded, dirDup, JudgeInput{
+				ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: ts3, TaskFinishedAt: ts3,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, err = RecordFindingTransition(loaded, dirDup, FindingInput{
+			ProjectID: "proj", Event: "pr_merged", RecordedAt: ts4,
+			Finding: LedgerFinding{Category: "cause", RefURL: repeated},
+		}); err == nil {
+			t.Fatalf("duplicate pr_merged (%s) must be rejected", scenario)
+		}
+	}
+
+	// 5. P1-E: Semantic damages on disk (incomplete task_scored, live runId=legacy, score-label mismatch, duplicate-time eventId, invalid finding refUrl) mark corrupt & close gate!
+	for _, damage := range []string{"incomplete", "legacy-live", "score-label", "duplicate-time", "invalid-finding"} {
+		dDir := t.TempDir()
+		for _, th := range []string{"one", "two", "three"} {
+			_, _, err = RecordJudgeScores(loaded, dDir, JudgeInput{
+				ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw, _ := os.ReadFile(filepath.Join(dDir, eventsV2Name))
+		lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+		var last LedgerEvent
+		_ = json.Unmarshal([]byte(lines[2]), &last)
+		switch damage {
+		case "incomplete":
+			*last.EvidenceComplete = false
+		case "legacy-live":
+			last.Task.RunID = "legacy"
+		case "score-label":
+			sc := last.Scores["efficiency"]
+			sc.Label = "highly_efficient"
+			last.Scores["efficiency"] = sc
+		case "duplicate-time":
+			lines = append(lines, lines[2])
+			last.RecordedAt = ts4
+		case "invalid-finding":
+			lines = append(lines, lines[2])
+			last = LedgerEvent{SchemaVersion: 2, Event: "pr_closed", EventID: "evt_1234567890", ProjectID: "proj", RecordedAt: ts3, Source: "live", Finding: &LedgerFinding{Category: "cause", RefType: "pr", RefURL: "invalid"}}
+		}
+		enc, _ := marshalJSONNoEscape(last)
+		lines[len(lines)-1] = string(enc)
+		_ = os.WriteFile(filepath.Join(dDir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+		evs, corrupt, rerr := readLedgerEvents(dDir, loaded)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		one := 1
+		st := ComputeLedgerState(loaded, evs, corrupt, "proj", &one)
+		if corrupt == 0 || st.Gate.ProposalAllowed {
+			t.Fatalf("damage=%s must mark corrupt and close gate: corrupt=%d gate=%+v", damage, corrupt, st.Gate)
+		}
+	}
+
+	// 6. P2: Combined multi-dimension replay after single-dimension supersede returns effective passed=true!
+	dirComb := t.TempDir()
+	_, _, err = RecordJudgeScores(loaded, dirComb, JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: ts1,
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "mostly_inefficient", Category: "cause"},
+			"test-quality": {Label: "well_tested", Category: "pass"},
+		},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = RecordJudgeScores(loaded, dirComb, JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: ts3, Supersede: true,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayEv, stComb, err := RecordJudgeScores(loaded, dirComb, JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: ts4,
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "highly_efficient", Category: "pass"},
+			"test-quality": {Label: "well_tested", Category: "pass"},
+		},
+	}, "rev", "drv", "mdl")
+	if err != nil || stComb.TotalEvents != 2 || !replayEv.Scores["efficiency"].Passed || !replayEv.Scores["test-quality"].Passed {
+		t.Fatalf("combined replay must return current effective passed=true without appending: err=%v totalEvents=%d scores=%+v", err, stComb.TotalEvents, replayEv.Scores)
+	}
+}
