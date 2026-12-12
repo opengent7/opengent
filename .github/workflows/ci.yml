@@ -2,9 +2,15 @@ name: ci
 on:
   push:
     branches: [main]
-    # main 上只改文档的提交不运行 CI。拉取请求不在工作流层过滤：被跳过的工作流不上报检查，设为必需的检查会一直等待；
+    # main 上只改文档的提交不运行 CI（.factory/**/*.md 属于可执行 Factory 规范，不忽略；GitHub Actions 不允许在 paths-ignore 中使用 `!`，改用 paths 顺序匹配）。
+    # 拉取请求不在工作流层过滤：被跳过的工作流不上报检查，设为必需的检查会一直等待；
     # 改由 changes 任务按改动范围跳过任务（跳过的任务算通过），ci-ok 汇总结果，必需检查只设 ci-ok。
-    paths-ignore: ["docs/**", "**/*.md", "LICENSE"]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - '.factory/**'
+      - '!LICENSE'
   pull_request:
 # 同一个拉取请求只跑最新一次推送，旧的直接取消；main 上每个提交单独成组、不取消，保证发版前每个提交都完整跑过。
 concurrency:
@@ -30,6 +36,7 @@ jobs:
       sdk-py: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-py == 'true' }}
       t3: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.t3 == 'true' }}
       e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.e2e == 'true' }}
+      factory: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.factory == 'true' }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'push'
@@ -47,6 +54,7 @@ jobs:
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
             t3: [*ci, "t3code", "runtime/t3/build.Dockerfile", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
+            factory: [*ci, ".factory/**", "server/internal/tools/factoryctl/**"]
             e2e:
               - *ci
               - *js
@@ -434,10 +442,27 @@ jobs:
           name: e2e-live-playwright-report
           path: admin-web/test-results
 
+  # 统一 Software Factory 规范校验（Open Factory Spec v0.1 Schema、图连通性与 factoryctl 单元测试）。
+  factory-check:
+    needs: changes
+    if: needs.changes.outputs.factory == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+      - name: validate .factory spec and factoryctl tests
+        run: |
+          make factory-check
+          cd server && go test -race ./internal/tools/factoryctl/...
+
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
     if: always()
-    needs: [changes, docs, gen, go-lint, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
+    needs: [changes, docs, gen, go-lint, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b, factory-check]
     runs-on: ubuntu-latest
     steps:
       - name: all required jobs passed or were skipped

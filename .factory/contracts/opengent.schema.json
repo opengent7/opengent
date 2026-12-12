@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenGent Factory x-opengent Extensions (v1)",
+  "description": "Strict schema for OpenGent-specific x-opengent extension objects embedded inside Open Factory Spec v0.1 manifests.",
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "factoryExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "timeZone",
+        "skillRoot",
+        "runbooks",
+        "modules",
+        "automations",
+        "scorers",
+        "maxRevisionsPerLeg",
+        "judgeDriver",
+        "selfImprovement"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "timeZone": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "skillRoot": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "runbooks": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/nonEmptyString"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "modules": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "automations": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "scorers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "maxRevisionsPerLeg": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "judgeDriver": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "selfImprovement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ledgerDir",
+            "statuses",
+            "batchSize",
+            "windowSize",
+            "sameCauseMin",
+            "unresolvedTasksMin",
+            "commonCauseMin",
+            "allowedAreas",
+            "forbiddenAreas",
+            "mode",
+            "autoMerge",
+            "owners"
+          ],
+          "properties": {
+            "ledgerDir": {
+              "$ref": "#/$defs/nonEmptyString"
+            },
+            "statuses": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "failed",
+                  "interrupted",
+                  "cancelled",
+                  "rolled_back"
+                ]
+              }
+            },
+            "batchSize": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "windowSize": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 200
+            },
+            "sameCauseMin": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 50
+            },
+            "unresolvedTasksMin": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 200
+            },
+            "commonCauseMin": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 50
+            },
+            "allowedAreas": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/nonEmptyString"
+              }
+            },
+            "forbiddenAreas": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/nonEmptyString"
+              }
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "report-only",
+                "propose-pr"
+              ]
+            },
+            "autoMerge": {
+              "type": "boolean"
+            },
+            "owners": {
+              "$ref": "#/$defs/nonEmptyString"
+            }
+          }
+        }
+      }
+    },
+    "repositoryExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "gitlink": {
+          "$ref": "#/$defs/nonEmptyString"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ]
+        },
+        {
+          "required": [
+            "gitlink"
+          ]
+        }
+      ]
+    },
+    "workerExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role"
+      ],
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "implementation",
+            "research",
+            "review",
+            "design",
+            "test",
+            "general"
+          ]
+        }
+      }
+    },
+    "scorerExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "excludeFromApplicable": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        }
+      }
+    },
+    "automationExtension": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scheduledTaskId": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "selfExcludeMarkers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        }
+      }
+    }
+  }
+}

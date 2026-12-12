@@ -191,6 +191,7 @@ const files = Array.from(
     ...["go", "python", "typescript"].map((l) => `sdk/${l}/README.md`),
     "server/internal/config/REFERENCE.md",
     ...walkMarkdown(".agents/skills"),
+    ...walkMarkdown(".factory"),
     ...walkMarkdown(".github"),
   ].filter(existsSync)),
 ).sort();

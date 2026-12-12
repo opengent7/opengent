@@ -6,7 +6,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt factory-check factory-plan factory-report factory-schedule-plan runtime-image runtime-image-push runtime-image-multiarch
 
 # 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
 SQLC ?= go tool sqlc
@@ -182,15 +182,29 @@ sdk-go: ## Go SDK：vet、golangci-lint（沿用 server 的配置）、单元测
 sdk-python: ## Python SDK：ruff、pyright、pytest（Python 3.10）；设置 OPENGENT_CONTRACT_STATE 时运行契约测试
 	cd sdk/python && uv sync --frozen --python 3.10 && uv run ruff check && uv run ruff format --check && uv run pyright && uv run pytest -q
 
-lint: ## 静态检查：golangci-lint + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性 + 文档链接（装有 actionlint 时一并检查工作流）
+lint: ## 静态检查：golangci-lint + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性 + 文档链接 + Software Factory 规范校验（装有 actionlint 时一并检查工作流）
 	cd $(SERVER_DIR) && go tool golangci-lint run ./...
 	$(WEB) typecheck && pnpm -C admin-web lint && pnpm -C admin-web fmt:check $(NO_PNPM)
 	@if command -v node >/dev/null 2>&1; then node scripts/check-doc-links.mjs; else echo "node 不可用，跳过文档链接检查"; fi
+	$(MAKE) factory-check
 	@if command -v actionlint >/dev/null 2>&1; then actionlint .github/workflows/*.yml; fi
 
 fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
 	$(WEB) fmt $(NO_PNPM)
+
+FACTORY_ARGS ?=
+factory-check: ## 校验统一 Software Factory 规范（.factory/factory.yaml、Open Factory Spec v0.1 Schema、图连通性与扩展契约）
+	cd $(SERVER_DIR) && go run ./internal/tools/factoryctl check --repo .. $(FACTORY_ARGS)
+
+factory-plan: ## 渲染并查看指定入口阶段的 Factory 执行计划（默认 triage；可传 FACTORY_ARGS="--entry measure" 或 "--entry sync"）
+	cd $(SERVER_DIR) && go run ./internal/tools/factoryctl plan --repo .. $(FACTORY_ARGS)
+
+factory-report: ## 汇总 ~/.opengent/factory-self-improvement V2 账本的滚动窗口指标与自动改进门控（可传 FACTORY_ARGS="--format json"）
+	cd $(SERVER_DIR) && go run ./internal/tools/factoryctl report --repo .. $(FACTORY_ARGS)
+
+factory-schedule-plan: ## 比对 .factory/automations 与本地定时任务定义，输出无漂移同步计划（可传 FACTORY_ARGS="--current /path/to/tasks.json"）
+	cd $(SERVER_DIR) && go run ./internal/tools/factoryctl schedule-plan --repo .. $(FACTORY_ARGS)
 
 PR_PREP_ARGS ?=
 pr-prep: ## 提交 PR 前一键快速准备：按改动范围跳过无关镜像构建，仅在 t3code 变更且远端缺失制品时单次构建推送 t3code:<rev>

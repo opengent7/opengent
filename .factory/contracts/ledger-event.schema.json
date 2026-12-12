@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenGent Factory Ledger v2 Event (schemaVersion 2)",
+  "description": "Append-only, secret-free metadata event stored in ~/.opengent/factory-self-improvement/events-v2.jsonl.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "event",
+    "eventId",
+    "recordedAt",
+    "projectId"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 2
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "task_scored",
+        "evidence_pending",
+        "finding_observed",
+        "proposal_created",
+        "pr_opened",
+        "pr_merged",
+        "pr_closed",
+        "verification_completed",
+        "finding_reopened"
+      ]
+    },
+    "eventId": {
+      "type": "string",
+      "minLength": 8
+    },
+    "recordedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "live",
+        "v1_migration"
+      ]
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rootThreadId",
+        "runId",
+        "status"
+      ],
+      "properties": {
+        "rootThreadId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed",
+            "interrupted",
+            "cancelled",
+            "rolled_back",
+            "legacy"
+          ]
+        }
+      }
+    },
+    "factory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "judgeDriver": {
+          "type": "string"
+        },
+        "judgeModel": {
+          "type": "string"
+        }
+      }
+    },
+    "scores": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "rubricDigest",
+          "label",
+          "score",
+          "passingScore",
+          "passed",
+          "applicable",
+          "category"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "rubricDigest": {
+            "type": "string",
+            "minLength": 8
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "passingScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "applicable": {
+            "type": "boolean"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidenceRefs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 600
+          }
+        }
+      }
+    },
+    "signals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "toolFailures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "avoidableRetries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fullSuiteReruns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "userCorrections": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "evidenceComplete": {
+      "type": "boolean"
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "string",
+          "minLength": 1
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "taskKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "refType": {
+          "type": "string",
+          "enum": [
+            "pr",
+            "commit",
+            "issue"
+          ]
+        },
+        "refUrl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 400
+        }
+      }
+    }
+  }
+}

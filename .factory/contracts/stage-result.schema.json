@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenGent Blueprint Stage Result Envelope (v1)",
+  "description": "Structured stage output contracts for triage, implement, review, and deliver handoffs.",
+  "type": "object",
+  "required": [
+    "stage"
+  ],
+  "properties": {
+    "stage": {
+      "type": "string",
+      "enum": [
+        "triage",
+        "spec",
+        "implement",
+        "review",
+        "deliver",
+        "handoff",
+        "measure",
+        "sync"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "triage"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "kind",
+          "repositories",
+          "modules",
+          "risk",
+          "requiresSpec",
+          "delivery",
+          "acceptance"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "question",
+              "bugfix",
+              "feature",
+              "refactor",
+              "self_improvement",
+              "upstream_sync",
+              "ops"
+            ]
+          },
+          "repositories": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "requiresSpec": {
+            "type": "boolean"
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "local",
+              "pr",
+              "merge",
+              "publish",
+              "deploy"
+            ]
+          },
+          "acceptance": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "review"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reviewedRevision",
+          "verdict",
+          "findings"
+        ],
+        "properties": {
+          "reviewedRevision": {
+            "type": "string",
+            "minLength": 7
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "changes_requested",
+              "blocked"
+            ]
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "severity",
+                "category",
+                "evidence",
+                "requiredAction"
+              ],
+              "properties": {
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "blocker",
+                    "should_fix",
+                    "suggestion"
+                  ]
+                },
+                "category": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "evidence": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "requiredAction": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "implement"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "baseRevision",
+          "diffFingerprint",
+          "checks"
+        ],
+        "properties": {
+          "baseRevision": {
+            "type": "string",
+            "minLength": 7
+          },
+          "diffFingerprint": {
+            "type": "string",
+            "minLength": 7
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "status"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "PASS",
+                    "FAIL",
+                    "BLOCKED",
+                    "NOT_RUN",
+                    "SKIPPED"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,166 @@
+package main
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"path"
+	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+//go:embed upstream/schemas/*.schema.json upstream/LICENSE
+var upstreamFS embed.FS
+
+const upstreamBaseURL = "https://open-factory-spec.local/schemas/"
+
+type compiledSchemas struct {
+	factory        *jsonschema.Schema
+	worker         *jsonschema.Schema
+	automation     *jsonschema.Schema
+	scorer         *jsonschema.Schema
+	runner         *jsonschema.Schema
+	webhook        *jsonschema.Schema
+	benchmarkSuite *jsonschema.Schema
+	benchmarkTask  *jsonschema.Schema
+	extFactory     *jsonschema.Schema
+	extRepository  *jsonschema.Schema
+	extWorker      *jsonschema.Schema
+	extScorer      *jsonschema.Schema
+	extAutomation  *jsonschema.Schema
+	stageResult    *jsonschema.Schema
+	ledgerEvent    *jsonschema.Schema
+}
+
+func compileAllSchemas(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte) (*compiledSchemas, error) {
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
+
+	entries, err := upstreamFS.ReadDir("upstream/schemas")
+	if err != nil {
+		return nil, fmt.Errorf("read embedded upstream schemas: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".schema.json") {
+			continue
+		}
+		raw, rerr := upstreamFS.ReadFile(path.Join("upstream/schemas", entry.Name()))
+		if rerr != nil {
+			return nil, fmt.Errorf("read embedded schema %s: %w", entry.Name(), rerr)
+		}
+		doc, derr := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		if derr != nil {
+			return nil, fmt.Errorf("parse embedded schema %s: %w", entry.Name(), derr)
+		}
+		if aerr := c.AddResource(upstreamBaseURL+entry.Name(), doc); aerr != nil {
+			return nil, fmt.Errorf("register embedded schema %s: %w", entry.Name(), aerr)
+		}
+	}
+
+	addContract := func(url string, raw []byte) error {
+		if len(raw) == 0 {
+			return nil
+		}
+		doc, derr := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		if derr != nil {
+			return fmt.Errorf("parse contract schema %s: %w", url, derr)
+		}
+		if aerr := c.AddResource(url, doc); aerr != nil {
+			return fmt.Errorf("register contract schema %s: %w", url, aerr)
+		}
+		return nil
+	}
+
+	const contractBase = "https://opengent.local/factory/contracts/"
+	if err := addContract(contractBase+"opengent.schema.json", opengentSchemaRaw); err != nil {
+		return nil, err
+	}
+	if err := addContract(contractBase+"stage-result.schema.json", stageResultRaw); err != nil {
+		return nil, err
+	}
+	if err := addContract(contractBase+"ledger-event.schema.json", ledgerEventRaw); err != nil {
+		return nil, err
+	}
+
+	compile := func(ref string) (*jsonschema.Schema, error) {
+		s, cerr := c.Compile(ref)
+		if cerr != nil {
+			return nil, fmt.Errorf("compile schema %s: %w", ref, cerr)
+		}
+		return s, nil
+	}
+
+	out := &compiledSchemas{}
+	var cerr error
+	if out.factory, cerr = compile(upstreamBaseURL + "factory.schema.json"); cerr != nil {
+		return nil, cerr
+	}
+	if out.worker, cerr = compile(upstreamBaseURL + "worker.schema.json"); cerr != nil {
+		return nil, cerr
+	}
+	if out.automation, cerr = compile(upstreamBaseURL + "automation.schema.json"); cerr != nil {
+		return nil, cerr
+	}
+	if out.scorer, cerr = compile(upstreamBaseURL + "scorer.schema.json"); cerr != nil {
+		return nil, cerr
+	}
+	if out.runner, cerr = compile(upstreamBaseURL + "runner.schema.json"); cerr != nil {
+		return nil, cerr
+	}
+	if out.webhook, cerr = compile(upstreamBaseURL + "webhook.schema.json"); cerr != nil {
+		return nil, cerr
+	}
+	if out.benchmarkSuite, cerr = compile(upstreamBaseURL + "benchmark-suite.schema.json"); cerr != nil {
+		return nil, cerr
+	}
+	if out.benchmarkTask, cerr = compile(upstreamBaseURL + "benchmark-task.schema.json"); cerr != nil {
+		return nil, cerr
+	}
+
+	if len(opengentSchemaRaw) > 0 {
+		if out.extFactory, cerr = compile(contractBase + "opengent.schema.json#/$defs/factoryExtension"); cerr != nil {
+			return nil, cerr
+		}
+		if out.extRepository, cerr = compile(contractBase + "opengent.schema.json#/$defs/repositoryExtension"); cerr != nil {
+			return nil, cerr
+		}
+		if out.extWorker, cerr = compile(contractBase + "opengent.schema.json#/$defs/workerExtension"); cerr != nil {
+			return nil, cerr
+		}
+		if out.extScorer, cerr = compile(contractBase + "opengent.schema.json#/$defs/scorerExtension"); cerr != nil {
+			return nil, cerr
+		}
+		if out.extAutomation, cerr = compile(contractBase + "opengent.schema.json#/$defs/automationExtension"); cerr != nil {
+			return nil, cerr
+		}
+	}
+	if len(stageResultRaw) > 0 {
+		if out.stageResult, cerr = compile(contractBase + "stage-result.schema.json"); cerr != nil {
+			return nil, cerr
+		}
+	}
+	if len(ledgerEventRaw) > 0 {
+		if out.ledgerEvent, cerr = compile(contractBase + "ledger-event.schema.json"); cerr != nil {
+			return nil, cerr
+		}
+	}
+	return out, nil
+}
+
+// normalizeForJSON converts YAML-decoded maps/values into JSON-compatible Go values
+// accepted by santhosh-tekuri/jsonschema/v6 (specifically map[string]any, []any, float64/json.Number, bool, string, nil).
+func normalizeForJSON(v any) (any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("marshal for schema validation: %w", err)
+	}
+	var out any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode normalized json: %w", err)
+	}
+	return out, nil
+}
