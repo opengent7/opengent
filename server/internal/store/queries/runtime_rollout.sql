@@ -20,10 +20,14 @@ WHERE id = $1 RETURNING *;
 
 -- name: ListRuntimeRolloutCandidates :many
 -- scope: platform Runtime 灰度发布任务在平台作用域扫描各租户候选实例。
-SELECT * FROM agent_instances
-WHERE (tenant_id = $1 OR app_platform_scope())
-  AND runtime_version_id <> $2 AND state IN ('running', 'hibernated', 'stopped')
-  AND id > sqlc.arg('after_id') ORDER BY id LIMIT sqlc.arg('max_rows');
+SELECT i.* FROM agent_instances i
+WHERE (i.tenant_id = $1 OR app_platform_scope())
+  AND i.runtime_version_id <> $2 AND i.state IN ('running', 'hibernated', 'stopped')
+  AND NOT EXISTS (
+    SELECT 1 FROM runtime_verifications rv
+    WHERE rv.instance_id = i.id
+  )
+  AND i.id > sqlc.arg('after_id') ORDER BY i.id LIMIT sqlc.arg('max_rows');
 
 -- name: ListRuntimeRolloutTenants :many
 -- scope: platform Runtime 灰度发布任务跨租户发现受影响的租户集合。
