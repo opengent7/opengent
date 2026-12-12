@@ -160,7 +160,7 @@ RUN mkdir -p /etc/t3code && chown root:root /etc/t3code && chmod 0755 /etc/t3cod
 # 同一 RUN 层内裁剪平台模式无用资产：/opt/t3/client（用户 Web 由 Gateway /opt/opengent/web 提供）、无头 Linux 不可用的 Vulkan 语音库
 # @transcribe-cpp（t3code 平台模式已门控 voiceTranscription=false）与 glibc 镜像中无用的 musl 二进制；保留 @cursor/sdk（D-129 一等 Driver）。
 # ARG 紧贴使用层声明，仅改动 og-init / runtime-agent 时本层同样命中缓存。
-ARG T3_VERSION=0.1.15
+ARG T3_VERSION=0.1.16
 RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
     set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
     archive="$(find /tmp/t3-archive -maxdepth 1 -name "*-$key.tar.gz" | sort | tail -n 1)"; \
