@@ -30,6 +30,7 @@ const INSTANCE: Instance = {
   id: "ins_test",
   project_id: "prj_test",
   owner_id: "usr_owner",
+  target_id: "tgt_1",
   name: "dev-box",
   environment_id: "ea59a095-3a71-56f1-bba3-3f5fb120672c",
   environment_id_status: "confirming",
@@ -54,6 +55,11 @@ function Harness() {
     <>
       <Button onClick={() => open("archive")}>打开归档</Button>
       <Button onClick={() => open("transfer")}>打开转移</Button>
+      <Button onClick={() => open("rebuild")}>打开重建</Button>
+      <Button onClick={() => request("rebuild", INSTANCE, { snapshotId: "snp_1" })}>
+        打开快照重建
+      </Button>
+      <Button onClick={() => open("restore")}>打开恢复</Button>
       {dialog}
     </>
   );
@@ -168,5 +174,138 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     await user.click(screen.getByRole("button", { name: "打开转移" }));
     expect(await screen.findByText("暂无可接收此实例的项目成员")).toBeVisible();
     expect(screen.getByRole("button", { name: "转移所有者" })).toBeDisabled();
+  });
+});
+
+describe("useInstanceActionUI rebuild and restore target selector", () => {
+  const TARGETS = [
+    {
+      id: "tgt_1",
+      name: "docker-a",
+      type: "docker" as const,
+      access_mode: "agent" as const,
+      visibility: "tenant" as const,
+      project_ids: [],
+      min_sandbox_level: "standard" as const,
+      labels: {},
+      status: "ready" as const,
+      nodes_total: 1,
+      nodes_ready: 1,
+      pool: false,
+      created_at: "2026-10-18T08:00:00Z",
+    },
+    {
+      id: "tgt_2",
+      name: "k8s-b",
+      type: "kubernetes" as const,
+      access_mode: "agent" as const,
+      visibility: "projects" as const,
+      project_ids: ["prj_test"],
+      min_sandbox_level: "standard" as const,
+      labels: {},
+      status: "ready" as const,
+      nodes_total: 2,
+      nodes_ready: 2,
+      pool: false,
+      created_at: "2026-10-18T08:00:00Z",
+    },
+    {
+      id: "tgt_down",
+      name: "offline-c",
+      type: "ssh" as const,
+      access_mode: "agent" as const,
+      visibility: "tenant" as const,
+      project_ids: [],
+      min_sandbox_level: "standard" as const,
+      labels: {},
+      status: "not_ready" as const,
+      nodes_total: 1,
+      nodes_ready: 0,
+      pool: false,
+      created_at: "2026-10-18T08:00:00Z",
+    },
+    {
+      id: "tgt_builder",
+      name: "img-builder",
+      type: "docker" as const,
+      access_mode: "agent" as const,
+      visibility: "tenant" as const,
+      project_ids: [],
+      min_sandbox_level: "standard" as const,
+      labels: {},
+      status: "ready" as const,
+      nodes_total: 1,
+      nodes_ready: 1,
+      pool: false,
+      role: "builder" as const,
+      created_at: "2026-10-18T08:00:00Z",
+    },
+  ];
+
+  it("keeps alertdialog role, defaults to keeping current target, and submits explicit cross-target rebuild", async () => {
+    const listTargets = vi.spyOn(api.targets, "list").mockResolvedValue({ items: TARGETS });
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: "打开快照重建" }));
+    const dialog = screen.getByRole("alertdialog", { name: "重建实例？" });
+    await waitFor(() =>
+      expect(listTargets).toHaveBeenCalledWith(
+        expect.objectContaining({ query: { project_id: "prj_test" } }),
+      ),
+    );
+    const select = within(dialog).getByRole("combobox", { name: "执行目标" });
+    expect(select).toHaveTextContent("保持当前执行目标");
+
+    await user.click(within(dialog).getByRole("button", { name: "重建" }));
+    await waitFor(() =>
+      expect(mocks.run).toHaveBeenCalledWith("rebuild", INSTANCE, { snapshotId: "snp_1" }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "打开重建" }));
+    const dialog2 = screen.getByRole("alertdialog", { name: "重建实例？" });
+    const select2 = within(dialog2).getByRole("combobox", { name: "执行目标" });
+    await user.click(select2);
+    expect(
+      await screen.findByRole("option", { name: /docker-a.*Docker 主机.*当前/ }),
+    ).toBeVisible();
+    expect(screen.queryByRole("option", { name: /offline-c/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /img-builder/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /k8s-b.*Kubernetes \/ K3s/ }));
+    await user.click(within(dialog2).getByRole("button", { name: "重建" }));
+    await waitFor(() =>
+      expect(mocks.run).toHaveBeenCalledWith("rebuild", INSTANCE, { targetId: "tgt_2" }),
+    );
+  });
+
+  it("resets target selection when cancelled and supports default and cross-target restore", async () => {
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: TARGETS });
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: "打开恢复" }));
+    const dialog = screen.getByRole("alertdialog", { name: "恢复归档实例？" });
+    const select = within(dialog).getByRole("combobox", { name: "执行目标" });
+    expect(select).toHaveTextContent("使用原目标或自动调度");
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: /k8s-b/ }));
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+
+    await user.click(screen.getByRole("button", { name: "打开恢复" }));
+    const reopened = screen.getByRole("alertdialog", { name: "恢复归档实例？" });
+    expect(within(reopened).getByRole("combobox", { name: "执行目标" })).toHaveTextContent(
+      "使用原目标或自动调度",
+    );
+    await user.click(within(reopened).getByRole("button", { name: "恢复归档" }));
+    await waitFor(() => expect(mocks.run).toHaveBeenCalledWith("restore", INSTANCE, {}));
+
+    await user.click(screen.getByRole("button", { name: "打开恢复" }));
+    const dialog3 = screen.getByRole("alertdialog", { name: "恢复归档实例？" });
+    await user.click(within(dialog3).getByRole("combobox", { name: "执行目标" }));
+    await user.click(await screen.findByRole("option", { name: /k8s-b/ }));
+    await user.click(within(dialog3).getByRole("button", { name: "恢复归档" }));
+    await waitFor(() =>
+      expect(mocks.run).toHaveBeenCalledWith("restore", INSTANCE, { targetId: "tgt_2" }),
+    );
   });
 });

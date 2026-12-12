@@ -45,6 +45,19 @@ export function errorMessage(err: unknown): string {
         return i18n.t("common:errors.details.originChangeSecret");
       }
     }
+    if (err.code === "INVALID_ARGUMENT" && reason) {
+      const envName = detailString(err.details, "env_name");
+      if (reason === "managed_model_env") {
+        return envName
+          ? i18n.t("common:errors.details.managedModelEnvNamed", { env: envName })
+          : i18n.t("common:errors.details.managedModelEnv");
+      }
+      if (reason === "reserved_env_name") {
+        return envName
+          ? i18n.t("common:errors.details.reservedEnvNameNamed", { env: envName })
+          : i18n.t("common:errors.details.reservedEnvName");
+      }
+    }
     if (err.code === "INVALID_STATE" && reason) {
       if (reason === "plugin_in_use") {
         const count = detailNumber(err.details, "providers") ?? 1;

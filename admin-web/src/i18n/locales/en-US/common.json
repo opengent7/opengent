@@ -83,6 +83,10 @@
       "originChangeHeaders": "Changing the target URL origin requires re-entering or clearing encrypted custom headers so existing credentials are not sent to a different host.",
       "originChangeSecret": "Changing the target URL origin requires rotating or clearing the signing secret so existing credentials are not sent to a different host.",
       "pluginInUse": "{count} model gateway provider(s) still reference this plugin. Delete those providers first before uninstalling.",
+      "managedModelEnvNamed": "Environment variable {env} is managed by the platform for model access and cannot be overridden by a secret binding.",
+      "managedModelEnv": "This secret's environment variable is managed by the platform for model access and cannot be overridden by a secret binding.",
+      "reservedEnvNameNamed": "Environment variable {env} is reserved by the platform and cannot be set via a secret binding.",
+      "reservedEnvName": "This secret's environment variable is reserved by the platform and cannot be set via a secret binding.",
       "providerPlugin": {
         "allowlist": "This plugin spec is not in the platform-approved Magpie provider plugin allowlist. Ask a super admin to allowlist it in Platform Settings → Model Gateway.",
         "platform_disabled": "Platform gate allow_provider_plugins (D-129) is off. Ask a super admin to enable it in Platform Settings → Model Gateway.",

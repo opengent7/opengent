@@ -42,7 +42,7 @@
       "7": "7d",
       "30": "30d"
     },
-    "today": "{wakes} wake-ups today · {average}s avg wake ({days}d) · {rate} wake success",
+    "today": "{wakes} wake-ups today · {average}s avg wake ({days}d) · {rate} wake success (running hours & today's wakes rolled up hourly)",
     "hours": "Hours"
   },
   "llmUsage": {

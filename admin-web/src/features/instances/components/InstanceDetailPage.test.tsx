@@ -41,6 +41,9 @@ vi.mock("~/features/shell/context", () => ({
 vi.mock("~/features/instances/components/InstanceCapabilitiesCard", () => ({
   InstanceCapabilitiesCard: () => null,
 }));
+vi.mock("~/features/instances/components/InstanceSecretBindingsCard", () => ({
+  InstanceSecretBindingsCard: () => null,
+}));
 vi.mock("~/features/instances/components/InstanceSnapshotsCard", () => ({
   InstanceSnapshotsCard: () => null,
 }));

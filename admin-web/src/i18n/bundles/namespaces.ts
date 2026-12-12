@@ -1,10 +1,32 @@
-export type LocaleMessages = Record<string, Record<string, unknown>>;
+export const NAMESPACES = [
+  "agents",
+  "apiTokens",
+  "audit",
+  "auth",
+  "breakGlass",
+  "capabilities",
+  "common",
+  "config",
+  "customImages",
+  "dashboard",
+  "gatewaySwitches",
+  "instances",
+  "llmUsage",
+  "machines",
+  "modelGateway",
+  "modelKeys",
+  "nav",
+  "platform",
+  "projects",
+  "sandboxSwitches",
+  "serviceAccounts",
+  "settings",
+  "shell",
+  "status",
+  "usage",
+  "users",
+  "visibilitySwitches",
+] as const;
 
-export function toNamespaces(files: Record<string, Record<string, unknown>>): LocaleMessages {
-  const messages: LocaleMessages = {};
-  for (const [path, content] of Object.entries(files)) {
-    const file = path.slice(path.lastIndexOf("/") + 1);
-    messages[file.replace(/\.json$/, "")] = content;
-  }
-  return messages;
-}
+export type Namespace = (typeof NAMESPACES)[number];
+export type LocaleMessages = Record<Namespace, Record<string, unknown>>;
