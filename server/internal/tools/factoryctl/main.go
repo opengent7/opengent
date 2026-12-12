@@ -52,7 +52,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) (retErr error) {
 	case "validate-result":
 		return runValidateResult(rest, stdin, stdout)
 	default:
-		return fmt.Errorf("unknown subcommand %q", cmd)
+		return fmt.Errorf("unknown subcommand %q", safeDiagValue(cmd))
 	}
 }
 
@@ -83,7 +83,28 @@ func resolveLedgerDir(loaded *LoadedFactory, override string) (string, error) {
 	if raw == "" {
 		raw = "~/.opengent/factory-self-improvement"
 	}
-	return expandHome(raw)
+	if err := validateLedgerDirSafe(raw); err != nil {
+		return "", err
+	}
+	expanded, err := expandHome(raw)
+	if err != nil {
+		return "", err
+	}
+	if err := validateLedgerDirSafe(expanded); err != nil {
+		return "", err
+	}
+	return expanded, nil
+}
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *stringSliceFlag) Set(val string) error {
+	*s = append(*s, val)
+	return nil
 }
 
 func newFlagSet(name string) *flag.FlagSet {
@@ -92,8 +113,33 @@ func newFlagSet(name string) *flag.FlagSet {
 	return fs
 }
 
+func safeFlagNameFromError(msg string) string {
+	// Extract only a strict ASCII flag name (e.g. "-json" or "-new-tasks") without echoing user values.
+	for _, marker := range []string{" for flag -", " for -", "flag provided but not defined: -", "flag needs an argument: -"} {
+		if idx := strings.Index(msg, marker); idx >= 0 {
+			rest := msg[idx+len(marker):]
+			end := 0
+			for end < len(rest) {
+				c := rest[end]
+				if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+					end++
+					continue
+				}
+				break
+			}
+			if end > 0 && end <= 64 {
+				return rest[:end]
+			}
+		}
+	}
+	return ""
+}
+
 func parseFlags(fs *flag.FlagSet, args []string) error {
 	err := fs.Parse(args)
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, flag.ErrHelp) {
 		var buf bytes.Buffer
 		fs.SetOutput(&buf)
@@ -102,8 +148,19 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 		if checkNoSecrets(buf.String()) == nil {
 			_, _ = os.Stderr.Write(buf.Bytes())
 		}
+		return err
 	}
-	return err
+	// P1-04: Never echo raw user flag values (including %q-escaped tabs/newlines) from flag.FlagSet.Parse errors!
+	if name := safeFlagNameFromError(err.Error()); name != "" {
+		if strings.Contains(err.Error(), "not defined") {
+			return fmt.Errorf("unknown flag -%s", name)
+		}
+		if strings.Contains(err.Error(), "needs an argument") {
+			return fmt.Errorf("flag -%s requires an argument", name)
+		}
+		return fmt.Errorf("invalid value for flag -%s", name)
+	}
+	return errors.New("invalid command-line flags")
 }
 
 func runCheck(args []string, stdout io.Writer) error {
@@ -262,6 +319,8 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	projectID := fs.String("project-id", "", "project ID filter")
 	excludeThread := fs.String("exclude-thread", "", "current thread ID to exclude")
 	scoredInCycle := fs.Int("scored-in-cycle", 0, "number of tasks already scored in the current cycle (subtracts from batchSize on mid-cycle backfill)")
+	var excludeAttempts stringSliceFlag
+	fs.Var(&excludeAttempts, "exclude-attempt", "repeatable per-cycle attempted run to skip without dismissing (<threadId>|<runId> or <projectId>|<threadId>|<runId>)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -318,6 +377,27 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 			return fmt.Errorf("conflicting --scored-in-cycle (%d) and threads JSON alreadyScoredInCycle (%d)", *scoredInCycle, list.AlreadyScoredInCycle)
 		}
 		list.AlreadyScoredInCycle = *scoredInCycle
+	}
+	for _, rawAtt := range excludeAttempts {
+		if err := checkNoSecrets(rawAtt); err != nil {
+			return errors.New("--exclude-attempt rejected: matched secret pattern")
+		}
+		parts := strings.Split(strings.TrimSpace(rawAtt), "|")
+		switch len(parts) {
+		case 2:
+			list.AttemptedRuns = append(list.AttemptedRuns, AttemptedRunRef{
+				RootThreadID: strings.TrimSpace(parts[0]),
+				RunID:        strings.TrimSpace(parts[1]),
+			})
+		case 3:
+			list.AttemptedRuns = append(list.AttemptedRuns, AttemptedRunRef{
+				ProjectID:    strings.TrimSpace(parts[0]),
+				RootThreadID: strings.TrimSpace(parts[1]),
+				RunID:        strings.TrimSpace(parts[2]),
+			})
+		default:
+			return errors.New("invalid --exclude-attempt format (expected <threadId>|<runId> or <projectId>|<threadId>|<runId>)")
+		}
 	}
 	events, corrupt, err := readLedgerEvents(dir, loaded)
 	if err != nil {
@@ -506,7 +586,7 @@ func runReport(args []string, stdout io.Writer) error {
 		return writeJSON(stdout, state)
 	}
 	if *format != "md" {
-		return fmt.Errorf("unsupported format %q (expected md or json)", *format)
+		return fmt.Errorf("unsupported format %q (expected md or json)", safeDiagValue(*format))
 	}
 	return renderMarkdownReport(stdout, state)
 }

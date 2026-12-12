@@ -205,6 +205,7 @@ type LedgerStateV2 struct {
 	CorruptLines       int                         `json:"corruptLines"`
 	TotalTasksScored   int                         `json:"totalTasksScored"`
 	EvidencePending    []string                    `json:"evidencePending,omitempty"`
+	DismissedTasks     map[string]string           `json:"dismissedTasks,omitempty"`
 	LegacyCutoffs      map[string]string           `json:"legacyCutoffs,omitempty"`
 	ScoredSnapshots    map[string][]string         `json:"scoredSnapshots"`
 	ScoredThreads      map[string]string           `json:"scoredThreads"`
@@ -565,7 +566,26 @@ func expandHome(p string) (string, error) {
 	return filepath.Clean(p), nil
 }
 
+func validateLedgerDirSafe(dir string) error {
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("ledger directory must not be empty")
+	}
+	if checkNoSecrets(dir) != nil {
+		return errors.New("ledger directory rejected: path matched secret pattern")
+	}
+	cleaned := filepath.Clean(dir)
+	for _, seg := range strings.Split(filepath.ToSlash(cleaned), "/") {
+		if seg != "" && checkNoSecrets(seg) != nil {
+			return errors.New("ledger directory rejected: path component matched secret pattern")
+		}
+	}
+	return nil
+}
+
 func ensureLedgerDir(dir string) error {
+	if err := validateLedgerDirSafe(dir); err != nil {
+		return err
+	}
 	if info, err := os.Lstat(dir); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return fmt.Errorf("ledger dir %s must be a real directory (not a symlink or file)", dir)
@@ -590,6 +610,9 @@ func ensureLedgerDir(dir string) error {
 }
 
 func openLedgerRoot(dir string, create bool) (*os.Root, error) {
+	if err := validateLedgerDirSafe(dir); err != nil {
+		return nil, err
+	}
 	if create {
 		if err := ensureLedgerDir(dir); err != nil {
 			return nil, err
@@ -1067,6 +1090,61 @@ func mayContainSensitiveKeyCore(s, lower string) bool {
 		strings.Contains(lower, "verifier")
 }
 
+func unescapeControlEscapes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	changed := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case 't':
+				b.WriteByte('\t')
+				i++
+				changed = true
+				continue
+			case 'n':
+				b.WriteByte('\n')
+				i++
+				changed = true
+				continue
+			case 'r':
+				b.WriteByte('\r')
+				i++
+				changed = true
+				continue
+			case 'f':
+				b.WriteByte('\f')
+				i++
+				changed = true
+				continue
+			case 'x':
+				if i+3 < len(s) {
+					if v, err := strconv.ParseUint(s[i+2:i+4], 16, 8); err == nil {
+						b.WriteByte(byte(v))
+						i += 3
+						changed = true
+						continue
+					}
+				}
+			case 'u':
+				if i+5 < len(s) {
+					if v, err := strconv.ParseUint(s[i+2:i+6], 16, 16); err == nil {
+						b.WriteRune(rune(uint16(v)))
+						i += 5
+						changed = true
+						continue
+					}
+				}
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
+}
+
 func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 	if s == "" {
 		return nil
@@ -1106,32 +1184,40 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 			}
 		}
 	}
-	// Also unquote Go/slog.TextHandler escaped double-quoted string values (e.g. `cookie="{\"Name\":\"og_pv\",...}"`).
-	if strings.Contains(s, `\"`) {
-		for i := 0; i < len(s); i++ {
-			if s[i] != '"' {
-				continue
-			}
-			j := i + 1
-			hasEsc := false
-			for j < len(s) {
-				if s[j] == '\\' && j+1 < len(s) {
-					hasEsc = true
-					j += 2
+	// Also unquote Go/slog.TextHandler/%q escaped double-quoted string values (e.g. `cookie="{\"Name\":\"og_pv\",...}"` or `"Bearer\tsecret"`),
+	// and unescape control/hex/unicode escapes (e.g. jsonschema single-quoted pointers '/stages/Bearer\tsecret').
+	if strings.Contains(s, `\`) {
+		if strings.Contains(s, `"`) {
+			for i := 0; i < len(s); i++ {
+				if s[i] != '"' {
 					continue
 				}
-				if s[j] == '"' {
-					break
-				}
-				j++
-			}
-			if j < len(s) && s[j] == '"' && hasEsc {
-				if unq, uerr := strconv.Unquote(s[i : j+1]); uerr == nil && unq != "" {
-					if serr := checkNoSecretsDepthBudget(unq, depth+1, budget); serr != nil {
-						return serr
+				j := i + 1
+				hasEsc := false
+				for j < len(s) {
+					if s[j] == '\\' && j+1 < len(s) {
+						hasEsc = true
+						j += 2
+						continue
 					}
+					if s[j] == '"' {
+						break
+					}
+					j++
 				}
-				i = j
+				if j < len(s) && s[j] == '"' && hasEsc {
+					if unq, uerr := strconv.Unquote(s[i : j+1]); uerr == nil && unq != "" {
+						if serr := checkNoSecretsDepthBudget(unq, depth+1, budget); serr != nil {
+							return serr
+						}
+					}
+					i = j
+				}
+			}
+		}
+		if unesc := unescapeControlEscapes(s); unesc != s {
+			if serr := checkNoSecretsDepthBudget(unesc, depth+1, budget); serr != nil {
+				return serr
 			}
 		}
 	}
@@ -1151,7 +1237,7 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 		return errors.New("payload rejected: matched plaintext secret or credential pattern")
 	}
 	lower := strings.ToLower(s)
-	if strings.ContainsAny(s, " \t\r\n") && (!isASCII(s) || strings.Contains(lower, "bearer") || strings.Contains(lower, "basic")) {
+	if strings.ContainsAny(s, " \t\r\n\f") && (!isASCII(s) || strings.Contains(lower, "bearer") || strings.Contains(lower, "basic")) {
 		for _, m := range authSchemeSecretPattern.FindAllStringSubmatch(s, -1) {
 			val := ""
 			for _, g := range m[1:] {
@@ -1207,6 +1293,8 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 
 // checkLogfmtCredentialPairs detects structured text log lines (e.g. slog.TextHandler, including quoted and dotted slog.Group keys)
 // containing both <group.>name=<SENSITIVE_KEY> (or key=...) and <group.>value=<NON_REDACTED> (or raw=...).
+// Inspects BOTH strict slog.TextHandler double-quote grammar (treating literal apostrophes as ordinary chars so they never swallow
+// subsequent fields) AND single-quote-delimited logfmt syntax.
 func checkLogfmtCredentialPairs(s string) error {
 	for _, line := range strings.Split(s, "\n") {
 		lower := strings.ToLower(line)
@@ -1215,117 +1303,144 @@ func checkLogfmtCredentialPairs(s string) error {
 			(!strings.Contains(lower, "value") && !strings.Contains(lower, "raw")) {
 			continue
 		}
-		sensitiveByGroup := map[string]bool{}
-		valsByGroup := map[string][]string{}
-		i := 0
-		n := len(line)
-		for i < n {
-			for i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == ',' || line[i] == ';') {
-				i++
+		if err := checkLogfmtLineMode(line, false); err != nil {
+			return err
+		}
+		if strings.Contains(line, "'") {
+			if err := checkLogfmtLineMode(line, true); err != nil {
+				return err
 			}
-			if i >= n {
-				break
-			}
-			var rawKey string
-			if line[i] == '"' || line[i] == '\'' {
-				q := line[i]
-				kStart := i
-				i++
-				for i < n {
-					if q == '"' && line[i] == '\\' && i+1 < n {
-						i += 2
-						continue
-					}
-					if line[i] == q {
-						i++
-						break
-					}
-					i++
-				}
-				rawQuotedKey := line[kStart:i]
-				if q == '"' {
-					if unq, err := strconv.Unquote(rawQuotedKey); err == nil {
-						rawKey = unq
-					} else {
-						rawKey = strings.Trim(rawQuotedKey, `"`)
-					}
-				} else {
-					rawKey = strings.Trim(rawQuotedKey, `'`)
-				}
-				if i >= n || line[i] != '=' {
-					for i < n && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
-						i++
-					}
+		}
+	}
+	return nil
+}
+
+func checkLogfmtLineMode(line string, allowSingleQuote bool) error {
+	sensitiveByGroup := map[string]bool{}
+	valsByGroup := map[string][]string{}
+	i := 0
+	n := len(line)
+	for i < n {
+		for i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == ',' || line[i] == ';') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		var rawKey string
+		if line[i] == '"' || (allowSingleQuote && line[i] == '\'') {
+			q := line[i]
+			kStart := i
+			i++
+			for i < n {
+				if q == '"' && line[i] == '\\' && i+1 < n {
+					i += 2
 					continue
 				}
-			} else {
-				kStart := i
-				for i < n && line[i] != '=' && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
+				if line[i] == q {
 					i++
+					break
 				}
-				if i >= n || line[i] != '=' {
-					for i < n && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
-						i++
-					}
-					continue
-				}
-				rawKey = strings.Trim(line[kStart:i], `"'`)
-			}
-			groupPrefix := ""
-			leafKey := rawKey
-			if dot := strings.LastIndexByte(rawKey, '.'); dot >= 0 {
-				groupPrefix = strings.ToLower(rawKey[:dot])
-				leafKey = rawKey[dot+1:]
-			}
-			i++ // skip '='
-			var v string
-			if i < n && (line[i] == '"' || line[i] == '\'') {
-				q := line[i]
-				vStart := i
 				i++
-				for i < n {
-					if q == '"' && line[i] == '\\' && i+1 < n {
-						i += 2
-						continue
-					}
-					if line[i] == q {
-						i++
-						break
-					}
-					i++
-				}
-				rawQuoted := line[vStart:i]
-				if q == '"' {
-					if unq, err := strconv.Unquote(rawQuoted); err == nil {
-						v = unq
-					} else {
-						v = strings.Trim(rawQuoted, `"`)
-					}
+			}
+			rawQuotedKey := line[kStart:i]
+			if q == '"' {
+				if unq, err := strconv.Unquote(rawQuotedKey); err == nil {
+					rawKey = unq
 				} else {
-					v = strings.Trim(rawQuoted, `'`)
+					rawKey = strings.Trim(rawQuotedKey, `"`)
 				}
 			} else {
-				vStart := i
+				rawKey = strings.Trim(rawQuotedKey, `'`)
+			}
+			if i >= n || line[i] != '=' {
 				for i < n && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
 					i++
 				}
-				v = line[vStart:i]
+				continue
 			}
-			if strings.EqualFold(leafKey, "name") || strings.EqualFold(leafKey, "key") {
-				if sensitiveKeyNamePattern.MatchString(strings.TrimSpace(v)) {
-					sensitiveByGroup[groupPrefix] = true
+		} else {
+			kStart := i
+			for i < n && line[i] != '=' && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
+				i++
+			}
+			if i >= n || line[i] != '=' {
+				for i < n && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
+					i++
 				}
+				continue
 			}
-			if strings.EqualFold(leafKey, "value") || strings.EqualFold(leafKey, "raw") {
-				valsByGroup[groupPrefix] = append(valsByGroup[groupPrefix], v)
+			rawKey = line[kStart:i]
+			if allowSingleQuote {
+				rawKey = strings.Trim(rawKey, `"'`)
+			} else {
+				rawKey = strings.Trim(rawKey, `"`)
 			}
 		}
-		for grp := range sensitiveByGroup {
-			for _, v := range valsByGroup[grp] {
-				tv := strings.TrimSpace(v)
-				if tv != "" && !safeRedactionValue.MatchString(tv) {
-					return errors.New("payload rejected: structured log credential pair holds non-redacted value")
+		groupPrefix := ""
+		leafKey := rawKey
+		if dot := strings.LastIndexByte(rawKey, '.'); dot >= 0 {
+			groupPrefix = strings.ToLower(rawKey[:dot])
+			leafKey = rawKey[dot+1:]
+		}
+		i++ // skip '='
+		var v string
+		if i < n && (line[i] == '"' || (allowSingleQuote && line[i] == '\'')) {
+			q := line[i]
+			vStart := i
+			i++
+			for i < n {
+				if q == '"' && line[i] == '\\' && i+1 < n {
+					i += 2
+					continue
 				}
+				if line[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			rawQuoted := line[vStart:i]
+			if q == '"' {
+				if unq, err := strconv.Unquote(rawQuoted); err == nil {
+					v = unq
+				} else {
+					v = strings.Trim(rawQuoted, `"`)
+				}
+			} else {
+				v = strings.Trim(rawQuoted, `'`)
+			}
+		} else {
+			vStart := i
+			for i < n && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
+				i++
+			}
+			v = line[vStart:i]
+		}
+		if strings.EqualFold(leafKey, "name") || strings.EqualFold(leafKey, "key") {
+			tv := strings.TrimSpace(v)
+			if !allowSingleQuote && len(tv) >= 2 && tv[0] == '\'' && tv[len(tv)-1] == '\'' {
+				tv = strings.TrimSpace(tv[1 : len(tv)-1])
+			}
+			if sensitiveKeyNamePattern.MatchString(tv) {
+				sensitiveByGroup[groupPrefix] = true
+			}
+		}
+		if strings.EqualFold(leafKey, "value") || strings.EqualFold(leafKey, "raw") {
+			valsByGroup[groupPrefix] = append(valsByGroup[groupPrefix], v)
+		}
+	}
+	for grp := range sensitiveByGroup {
+		for _, v := range valsByGroup[grp] {
+			tv := strings.TrimSpace(v)
+			if !allowSingleQuote && len(tv) >= 2 && tv[0] == '\'' && tv[len(tv)-1] == '\'' {
+				unquoted := strings.TrimSpace(tv[1 : len(tv)-1])
+				if unquoted == "" || safeRedactionValue.MatchString(unquoted) {
+					continue
+				}
+			}
+			if tv != "" && !safeRedactionValue.MatchString(tv) {
+				return errors.New("payload rejected: structured log credential pair holds non-redacted value")
 			}
 		}
 	}
@@ -1522,19 +1637,135 @@ func scanYAMLNodeNoSecrets(node *yaml.Node, underSensitiveKey bool, depth int, b
 	return nil
 }
 
-// checkYAMLCredentialPairs detects YAML mapping entries (both block and flow syntax, e.g. Kubernetes env items)
+func scanYAMLStreamNoSecrets(raw string, depth int, budget *int) (bool, error) {
+	if strings.TrimSpace(raw) == "" {
+		return false, nil
+	}
+	dec := yaml.NewDecoder(strings.NewReader(raw))
+	decodedNonScalar := false
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			return decodedNonScalar, nil
+		}
+		if err != nil {
+			return decodedNonScalar, nil
+		}
+		if err := consumeScanBudget(budget); err != nil {
+			return decodedNonScalar, err
+		}
+		if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 && doc.Content[0].Kind != yaml.ScalarNode {
+			decodedNonScalar = true
+			if serr := scanYAMLNodeNoSecrets(&doc, false, depth+1, budget); serr != nil {
+				return decodedNonScalar, serr
+			}
+		}
+	}
+}
+
+func extractMarkdownFencedBlocks(s string) []string {
+	if !strings.Contains(s, "```") && !strings.Contains(s, "~~~") {
+		return nil
+	}
+	lines := strings.Split(s, "\n")
+	var blocks []string
+	var cur []string
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	for _, rawLine := range lines {
+		trimmed := strings.TrimLeft(rawLine, " \t")
+		if !inFence {
+			if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+				ch := trimmed[0]
+				cnt := 0
+				for cnt < len(trimmed) && trimmed[cnt] == ch {
+					cnt++
+				}
+				if cnt >= 3 {
+					inFence = true
+					fenceChar = ch
+					fenceLen = cnt
+					cur = nil
+				}
+			}
+			continue
+		}
+		closeTrim := strings.TrimSpace(trimmed)
+		if len(closeTrim) >= fenceLen {
+			allMatch := true
+			for i := 0; i < len(closeTrim); i++ {
+				if closeTrim[i] != fenceChar {
+					allMatch = false
+					break
+				}
+			}
+			if allMatch {
+				if len(cur) > 0 {
+					blocks = append(blocks, strings.Join(cur, "\n"))
+				}
+				inFence = false
+				cur = nil
+				continue
+			}
+		}
+		cur = append(cur, rawLine)
+	}
+	if inFence && len(cur) > 0 {
+		blocks = append(blocks, strings.Join(cur, "\n"))
+	}
+	return blocks
+}
+
+// checkYAMLCredentialPairs detects YAML mapping entries (both block and flow syntax, multi-document streams,
+// Markdown-fenced YAML snippets, aliases, and merge keys, e.g. Kubernetes env items)
 // where a sensitive `name:`/`key:` field has a sibling `value:`/`raw:` field holding a non-redacted scalar.
 // Safe references like `valueFrom: { secretKeyRef: ... }` and redacted values like `"[REDACTED]"` are allowed.
 func checkYAMLCredentialPairs(s string, depth int, budget *int) error {
 	if !strings.Contains(s, ":") {
 		return nil
 	}
-	// 1. Bounded YAML 1.2 AST pass (handles both block YAML and flow syntax like `env: [{name: K, value: V}]`).
+	// 1. Bounded multi-document YAML 1.2 AST pass (handles streams, aliases, merges, block & flow syntax).
 	if len(s) <= 32768 && (strings.Contains(s, "{") || strings.Contains(s, "\n")) {
-		var doc yaml.Node
-		if err := yaml.Unmarshal([]byte(s), &doc); err == nil && doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 && doc.Content[0].Kind != yaml.ScalarNode {
-			if serr := scanYAMLNodeNoSecrets(&doc, false, depth+1, budget); serr != nil {
-				return serr
+		decodedFull, serr := scanYAMLStreamNoSecrets(s, depth, budget)
+		if serr != nil {
+			return serr
+		}
+		// Inspect Markdown fenced code blocks (``` / ~~~) with their full YAML anchor & merge context.
+		for _, block := range extractMarkdownFencedBlocks(s) {
+			if _, berr := scanYAMLStreamNoSecrets(block, depth, budget); berr != nil {
+				return berr
+			}
+		}
+		// Inspect subsequent `---` documents even if leading prose prevented decoding from offset 0.
+		if strings.Contains(s, "\n---") {
+			for idx := strings.Index(s, "\n---"); idx >= 0; {
+				seg := s[idx+1:]
+				if _, derr := scanYAMLStreamNoSecrets(seg, depth, budget); derr != nil {
+					return derr
+				}
+				next := strings.Index(seg[3:], "\n---")
+				if next < 0 {
+					break
+				}
+				idx += 4 + next
+			}
+		}
+		// If prose precedes an unfenced YAML snippet (without `---`), try decoding from the first YAML-like line.
+		if !decodedFull && strings.Contains(s, "\n") {
+			offset := 0
+			for lineIdx, ln := range strings.Split(s, "\n") {
+				if lineIdx > 0 {
+					tr := strings.TrimSpace(ln)
+					if tr != "" && !strings.HasPrefix(tr, "#") && (strings.Contains(tr, ":") || strings.HasPrefix(tr, "- ")) {
+						if _, perr := scanYAMLStreamNoSecrets(s[offset:], depth, budget); perr != nil {
+							return perr
+						}
+						break
+					}
+				}
+				offset += len(ln) + 1
 			}
 		}
 		// Also inspect embedded flow mappings `{...}` inside prose where full-string YAML unmarshal fails.
@@ -2265,6 +2496,7 @@ type replayIntegrityState struct {
 	knownRefsByCause  map[replayCauseKey][]string
 	legacyCutoffs     map[string]time.Time
 	liveByThread      map[string][]liveTaskWatermark
+	dismissedTasks    map[string]string
 }
 
 func newReplayIntegrityState() *replayIntegrityState {
@@ -2276,6 +2508,7 @@ func newReplayIntegrityState() *replayIntegrityState {
 		knownRefsByCause:  map[replayCauseKey][]string{},
 		legacyCutoffs:     map[string]time.Time{},
 		liveByThread:      map[string][]liveTaskWatermark{},
+		dismissedTasks:    map[string]string{},
 	}
 }
 
@@ -2301,9 +2534,14 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 		}
 	}
 
+	// Stage all state mutations and commit ONLY after EVERY validation check passes (P2-03).
 	switch ev.Event {
 	case "evidence_pending":
 		if ev.Task != nil {
+			tKey := taskKeyFor(ev.ProjectID, ev.Task.RootThreadID, ev.Task.RunID)
+			if _, dismissed := rs.dismissedTasks[tKey]; dismissed {
+				return fmt.Errorf("evidence_pending for %s conflicts with prior dismissal", tKey)
+			}
 			ck := legacyCutoffKey(ev.ProjectID, ev.Task.RootThreadID)
 			wm := liveTaskWatermark{isPending: true}
 			if strings.TrimSpace(ev.Task.FinishedAt) != "" {
@@ -2320,25 +2558,42 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 			rs.liveByThread[ck] = append(rs.liveByThread[ck], wm)
 		}
 	case "evidence_dismissed":
-		if ev.Task != nil && ev.DismissReason == "covered_by_v1_legacy_cutoff" {
-			ck := legacyCutoffKey(ev.ProjectID, ev.Task.RootThreadID)
-			ft, ferr := parseTimestamp(ev.Task.FinishedAt)
-			if ferr != nil {
-				return errors.New("evidence_dismissed covered_by_v1_legacy_cutoff requires valid task.finishedAt")
+		if ev.Task != nil {
+			tKey := taskKeyFor(ev.ProjectID, ev.Task.RootThreadID, ev.Task.RunID)
+			if len(rs.taskScores[tKey]) > 0 {
+				return fmt.Errorf("evidence_dismissed for %s conflicts with existing scored task", tKey)
 			}
-			cutoff, hasCutoff := rs.legacyCutoffs[ck]
-			if !hasCutoff {
-				return fmt.Errorf("evidence_dismissed for thread %s has no matching V1 legacy cutoff", ck)
+			if prevReason, dismissed := rs.dismissedTasks[tKey]; dismissed && prevReason != ev.DismissReason {
+				return fmt.Errorf("evidence_dismissed for %s contradicts prior reason %q", tKey, prevReason)
 			}
-			if ft.After(cutoff) {
-				return fmt.Errorf("evidence_dismissed for thread %s has finishedAt after V1 legacy cutoff", ck)
+			if ev.DismissReason == "covered_by_v1_legacy_cutoff" {
+				ck := legacyCutoffKey(ev.ProjectID, ev.Task.RootThreadID)
+				ft, ferr := parseTimestamp(ev.Task.FinishedAt)
+				if ferr != nil {
+					return errors.New("evidence_dismissed covered_by_v1_legacy_cutoff requires valid task.finishedAt")
+				}
+				cutoff, hasCutoff := rs.legacyCutoffs[ck]
+				if !hasCutoff {
+					return fmt.Errorf("evidence_dismissed for thread %s has no matching V1 legacy cutoff", ck)
+				}
+				if ft.After(cutoff) {
+					return fmt.Errorf("evidence_dismissed for thread %s has finishedAt after V1 legacy cutoff", ck)
+				}
 			}
+			rs.dismissedTasks[tKey] = ev.DismissReason
 		}
 	case "task_scored":
 		if ev.Task != nil {
 			tKey := taskKeyFor(ev.ProjectID, ev.Task.RootThreadID, ev.Task.RunID)
+			if _, dismissed := rs.dismissedTasks[tKey]; dismissed {
+				return fmt.Errorf("task_scored for %s conflicts with prior terminal dismissal", tKey)
+			}
 			ck := legacyCutoffKey(ev.ProjectID, ev.Task.RootThreadID)
-			// P1-E: Order-independent V1 legacy watermark enforcement across migration & replay!
+			// Phase 1: Validate V1/live watermark WITHOUT mutating rs yet!
+			var stageCutoff bool
+			var stagedCutoffTm time.Time
+			var stageLiveWM bool
+			var stagedLiveWM liveTaskWatermark
 			if ev.Source == "v1_migration" {
 				cutoffTm, _ := parseTimestamp(ev.RecordedAt)
 				if ft, ferr := parseTimestamp(ev.Task.FinishedAt); ferr == nil && ft.After(cutoffTm) {
@@ -2356,7 +2611,8 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 					}
 				}
 				if prev, ok := rs.legacyCutoffs[ck]; !ok || cutoffTm.After(prev) {
-					rs.legacyCutoffs[ck] = cutoffTm
+					stageCutoff = true
+					stagedCutoffTm = cutoffTm
 				}
 			} else {
 				// P1-E: Every live task_scored event on a V1-migrated thread MUST carry its own
@@ -2372,12 +2628,13 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 						return fmt.Errorf("live task_scored %s missing finishedAt or at/before V1 legacy cutoff", tKey)
 					}
 				}
-				rs.liveByThread[ck] = append(rs.liveByThread[ck], wm)
+				stageLiveWM = true
+				stagedLiveWM = wm
 			}
 
+			// Phase 2: Validate EVERY changed AND overlapped scorer dimension against supersedesEventId BEFORE any mutation!
 			curScores := rs.taskScores[tKey]
 			curLatest := rs.latestScorerEvent[tKey]
-			// P1-E: Validate EVERY changed AND overlapped scorer dimension individually against supersedesEventId!
 			var changedSlugs []string
 			var overlapSlugs []string
 			for _, slug := range sortedKeys(ev.Scores) {
@@ -2399,6 +2656,13 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 				}
 			}
 
+			// Phase 3: All validations passed — commit staged mutations atomically!
+			if stageCutoff {
+				rs.legacyCutoffs[ck] = stagedCutoffTm
+			}
+			if stageLiveWM {
+				rs.liveByThread[ck] = append(rs.liveByThread[ck], stagedLiveWM)
+			}
 			if curScores == nil {
 				curScores = map[string]LedgerScore{}
 				rs.taskScores[tKey] = curScores
@@ -2469,18 +2733,19 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 					}
 				}
 			}
-			// P1-B: Reject ambiguous short commit SHA refs on replay across ALL orderings AND retain refined
-			// full commit SHAs observed in verification_completed / finding_reopened (P1-03)!
+			// P1-B & P2-03: Validate ALL categories before mutating knownRefsByCause!
 			canonRef := canonicalRefURL(ev.Finding.RefURL)
 			if canonRef != "" {
 				for _, cat := range cats {
 					ck := replayCauseKey{ev.ProjectID, cat}
-					known := rs.knownRefsByCause[ck]
-					if hasAmbiguousCommitPrefix(known, canonRef) {
+					if hasAmbiguousCommitPrefix(rs.knownRefsByCause[ck], canonRef) {
 						return fmt.Errorf("ambiguous short commit SHA refUrl for category %q matches multiple distinct commits", cat)
 					}
-					if !slices.Contains(known, canonRef) {
-						rs.knownRefsByCause[ck] = append(known, canonRef)
+				}
+				for _, cat := range cats {
+					ck := replayCauseKey{ev.ProjectID, cat}
+					if !slices.Contains(rs.knownRefsByCause[ck], canonRef) {
+						rs.knownRefsByCause[ck] = append(rs.knownRefsByCause[ck], canonRef)
 					}
 				}
 			}
@@ -3128,6 +3393,9 @@ func verifyExistingV1Backup(root *os.Root, backupName string, wantSum [32]byte, 
 }
 
 func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun bool) (*MigrationResult, error) {
+	if err := validateLedgerDirSafe(ledgerDir); err != nil {
+		return nil, err
+	}
 	projectID = strings.TrimSpace(projectID)
 	if err := checkNoSecrets(projectID); err != nil {
 		return nil, errors.New("projectId rejected: matched secret pattern")
@@ -3293,6 +3561,9 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 			}
 		}
 		res.BackupPath = filepath.Join(ledgerDir, backupName)
+		if checkNoSecrets(res.BackupPath) != nil {
+			return errors.New("migration output blocked: backup path matched secret pattern")
+		}
 
 		appended, _, aerr := appendLedgerEventsLocked(root, loaded, events)
 		if aerr != nil {
@@ -3329,25 +3600,34 @@ func scoreValuesEqual(a, b LedgerScore) bool {
 }
 
 func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, factoryRevision, judgeDriver, judgeModel string) (*LedgerEvent, *LedgerStateV2, error) {
+	if err := validateLedgerDirSafe(ledgerDir); err != nil {
+		return nil, nil, err
+	}
 	// P1-D: Scan ALL incoming fields for credentials FIRST so no error path ever echoes a credential!
 	if err := checkJudgeInputNoSecrets(in); err != nil {
 		return nil, nil, err
 	}
-	if strings.TrimSpace(in.ProjectID) == "" {
+	// P2-02: Normalize canonical ID fields before validation, comparisons, and deterministic eventId derivation.
+	in.ProjectID = strings.TrimSpace(in.ProjectID)
+	in.RootThreadID = strings.TrimSpace(in.RootThreadID)
+	in.RunID = strings.TrimSpace(in.RunID)
+	in.Kind = strings.TrimSpace(in.Kind)
+	in.Status = strings.TrimSpace(in.Status)
+	if in.ProjectID == "" {
 		return nil, nil, errors.New("projectId is required")
 	}
-	if strings.TrimSpace(in.RootThreadID) == "" || strings.TrimSpace(in.RunID) == "" {
+	if in.RootThreadID == "" || in.RunID == "" {
 		return nil, nil, errors.New("rootThreadId and runId are required")
 	}
 	// P1-C: Reserve runId "legacy" strictly for V1 migration events!
-	if strings.EqualFold(strings.TrimSpace(in.RunID), "legacy") {
+	if strings.EqualFold(in.RunID, "legacy") {
 		return nil, nil, errors.New(`runId "legacy" is reserved for V1 migration records`)
 	}
-	if embeddedProj := embeddedThreadProject(in.RootThreadID); embeddedProj != "" && embeddedProj != strings.TrimSpace(in.ProjectID) {
+	if embeddedProj := embeddedThreadProject(in.RootThreadID); embeddedProj != "" && embeddedProj != in.ProjectID {
 		return nil, nil, errors.New("rootThreadId project prefix does not match projectId")
 	}
 	canonThread := canonicalThreadID(in.RootThreadID)
-	if strings.TrimSpace(in.Status) == "" {
+	if in.Status == "" {
 		in.Status = "completed"
 	}
 	recordedAt := strings.TrimSpace(in.RecordedAt)
@@ -3412,8 +3692,8 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		tKey := taskKeyFor(in.ProjectID, canonThread, in.RunID)
 
 		if dismissReason != "" {
-			if taskFullyScoredInState(loaded, curState, tKey) {
-				return errors.New("task is already fully scored under all active rubrics; refusing evidence_dismissed")
+			if len(curState.ScoredSnapshots[tKey]) > 0 {
+				return errors.New("task attempt already has recorded scores; refusing evidence_dismissed")
 			}
 			if dismissReason == "covered_by_v1_legacy_cutoff" {
 				cutoffStr, hasCutoff := curState.LegacyCutoffs[legacyCutoffKey(in.ProjectID, canonThread)]
@@ -3430,7 +3710,8 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			}
 			evID := deterministicEventID("live", "evidence_dismissed", in.ProjectID, canonThread, in.RunID)
 			for _, ex := range existing {
-				if ex.Event == "evidence_dismissed" && ex.EventID == evID {
+				if ex.Event == "evidence_dismissed" && ex.Task != nil &&
+					taskKeyFor(ex.ProjectID, canonicalThreadID(ex.Task.RootThreadID), ex.Task.RunID) == tKey {
 					if ex.DismissReason != dismissReason {
 						return fmt.Errorf("task attempt was already dismissed with reason %q (cannot contradict with %q)", ex.DismissReason, dismissReason)
 					}
@@ -3548,6 +3829,10 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &zero)
 			persisted := ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, nil)
 			return writeAtomicJSONLocked(root, ledgerDir, stateV2Name, persisted)
+		}
+
+		if prevDismiss, wasDismissed := curState.DismissedTasks[tKey]; wasDismissed {
+			return fmt.Errorf("task attempt was already dismissed (%s); refusing to score without explicit reversal", prevDismiss)
 		}
 
 		if len(in.Judgments) == 0 {
@@ -3872,10 +4157,15 @@ func validateRefURLForFinding(source, event, refType, refURL string) error {
 }
 
 func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in FindingInput) (*LedgerEvent, *LedgerStateV2, error) {
+	if err := validateLedgerDirSafe(ledgerDir); err != nil {
+		return nil, nil, err
+	}
 	// P1-D: Scan ALL fields FIRST so credentials are NEVER echoed in any error message!
 	if err := checkFindingInputNoSecrets(in); err != nil {
 		return nil, nil, err
 	}
+	in.ProjectID = strings.TrimSpace(in.ProjectID)
+	in.Event = strings.TrimSpace(in.Event)
 	allowed := map[string]bool{
 		"finding_observed": true, "proposal_created": true,
 		"pr_opened": true, "pr_merged": true, "pr_closed": true,
@@ -3884,7 +4174,7 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 	if !allowed[in.Event] {
 		return nil, nil, errors.New("unsupported finding event type")
 	}
-	if strings.TrimSpace(in.ProjectID) == "" {
+	if in.ProjectID == "" {
 		return nil, nil, errors.New("projectId is required")
 	}
 	mergedAtStr := strings.TrimSpace(in.Finding.MergedAt)
@@ -4196,7 +4486,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 	legacyCutoffs := map[string]string{}
 	legacyCutoffTimes := map[string]time.Time{}
 	evidencePending := map[string]bool{}
-	evidenceDismissed := map[string]bool{}
+	evidenceDismissed := map[string]string{}
 	causes := map[causeKey]*causeTracker{}
 
 	requiredSnapsForReplay := []string{}
@@ -4288,7 +4578,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				continue
 			}
 			tKey := taskKeyFor(ev.ProjectID, ev.Task.RootThreadID, ev.Task.RunID)
-			if evidenceDismissed[tKey] {
+			if _, dismissed := evidenceDismissed[tKey]; dismissed {
 				// Dismissal is terminal for a task attempt; ignore stale out-of-order pending supplements.
 				continue
 			}
@@ -4304,7 +4594,9 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			}
 			tKey := taskKeyFor(ev.ProjectID, ev.Task.RootThreadID, ev.Task.RunID)
 			delete(evidencePending, tKey)
-			evidenceDismissed[tKey] = true
+			if _, exists := evidenceDismissed[tKey]; !exists {
+				evidenceDismissed[tKey] = ev.DismissReason
+			}
 
 		case "task_scored":
 			if ev.Task == nil {
@@ -4312,8 +4604,11 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			}
 			canonThread := canonicalThreadID(ev.Task.RootThreadID)
 			tKey := taskKeyFor(ev.ProjectID, canonThread, ev.Task.RunID)
+			if _, dismissed := evidenceDismissed[tKey]; dismissed {
+				// P2-02: Dismissal is terminal for a task attempt absent an explicit reversal.
+				continue
+			}
 			delete(evidencePending, tKey)
-			delete(evidenceDismissed, tKey)
 
 			te, exists := tasksByKey[tKey]
 			prevFailedCats := map[string]bool{}
@@ -4417,7 +4712,10 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					}
 				}
 				if recurred {
-					ct.status = "reopened"
+					// P2-01: Permanently invalidate the previous verification, while keeping the merged ref in
+					// monitoring so automatic recurrence derivation sets status="reopened" while any recurrence
+					// remains active and restores monitoring (requiring a new verification) if retracted.
+					ct.status = "monitoring"
 					ct.hasVerifiedAt = false
 					ct.verifiedTaskKeys = nil
 					continue
@@ -4533,6 +4831,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						}
 					}
 					ct.status = "pr_open"
+					ct.hasVerifiedAt = false
+					ct.verifiedTaskKeys = nil
 					ct.activeRefKey = rr.refKey
 					ct.activeRefType = rr.refType
 					ct.activeRefURL = rr.refURL
@@ -4583,6 +4883,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					ct.activeRefKey = rr.refKey
 					ct.activeRefType = rr.refType
 					ct.activeRefURL = rr.refURL
+					ct.hasVerifiedAt = false
+					ct.verifiedTaskKeys = nil
 					ct.lastTransitionAt = ev.RecordedAt
 					// P1-C: If another PR for the same cause is still open, keep status=pr_open & activeRef pointing to it!
 					reconcileOpenRef("monitoring")
@@ -4696,6 +4998,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						rr.status = "reopened"
 						rr.covered = map[string]bool{}
 					}
+					ct.hasVerifiedAt = false
+					ct.verifiedTaskKeys = nil
 					ct.lastTransitionAt = ev.RecordedAt
 					// P1-C: If another PR for the same cause is still open, keep status=pr_open & activeRef pointing to it!
 					reconcileOpenRef("reopened")
@@ -5027,6 +5331,11 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 	}
 	gate.Triggered = gate.ProposalAllowed
 
+	var dismissedOut map[string]string
+	if len(evidenceDismissed) > 0 {
+		dismissedOut = evidenceDismissed
+	}
+
 	return LedgerStateV2{
 		SchemaVersion:    2,
 		RebuiltAt:        time.Now().UTC().Format(time.RFC3339),
@@ -5035,6 +5344,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		CorruptLines:     corruptLines,
 		TotalTasksScored: len(ordered),
 		EvidencePending:  sortedKeys(evidencePending),
+		DismissedTasks:   dismissedOut,
 		LegacyCutoffs:    legacyCutoffs,
 		ScoredSnapshots:  scoredSnapshots,
 		ScoredThreads:    scoredThreads,
@@ -5191,11 +5501,20 @@ func matchesScheduledTaskMessageID(msgID, taskID string) bool {
 	return strings.HasPrefix(strings.TrimSpace(msgID), "scheduled-task-message:"+taskID+":")
 }
 
+type AttemptedRunRef struct {
+	ProjectID    string `json:"projectId,omitempty"`
+	RootThreadID string `json:"rootThreadId"`
+	RunID        string `json:"runId"`
+}
+
+const maxAttemptedRunsPerCycle = 200
+
 type T3ThreadListInput struct {
 	ProjectID            string             `json:"projectId,omitempty"`
 	CurrentThreadID      string             `json:"currentThreadId,omitempty"`
 	AlreadyScoredInCycle int                `json:"alreadyScoredInCycle,omitempty"`
 	ExcludeThreadIDs     []string           `json:"excludeThreadIds,omitempty"`
+	AttemptedRuns        []AttemptedRunRef  `json:"attemptedRuns,omitempty"`
 	ScheduledTasks       []T3ScheduledTask  `json:"scheduledTasks,omitempty"`
 	Threads              *[]T3ThreadSummary `json:"threads"`
 }
@@ -5240,19 +5559,29 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 	if list.AlreadyScoredInCycle < 0 {
 		return CandidateSelectionResult{}, errors.New("invalid alreadyScoredInCycle: must be >= 0")
 	}
+	if len(list.AttemptedRuns) > maxAttemptedRunsPerCycle {
+		return CandidateSelectionResult{}, fmt.Errorf("attemptedRuns exceeds per-cycle limit (%d)", maxAttemptedRunsPerCycle)
+	}
 	filterProj := strings.TrimSpace(projectIDFilter)
 	envelopeProj := strings.TrimSpace(list.ProjectID)
-	effectiveFilter := filterProj
-	if effectiveFilter == "" {
-		effectiveFilter = envelopeProj
-	}
 	for _, p := range []string{filterProj, envelopeProj} {
 		if err := checkNoSecrets(p); err != nil {
 			return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
 		}
 	}
+	// P2-07: Reject conflicting non-empty CLI filter and envelope projectId BEFORE processing rows or exclusions.
+	if filterProj != "" && envelopeProj != "" && filterProj != envelopeProj {
+		return CandidateSelectionResult{}, fmt.Errorf("conflicting projectId filter (%s) and threads envelope projectId (%s)", safeDiagValue(filterProj), safeDiagValue(envelopeProj))
+	}
+	effectiveFilter := filterProj
+	if effectiveFilter == "" {
+		effectiveFilter = envelopeProj
+	}
 	if excludeThreadID == "" {
 		excludeThreadID = strings.TrimSpace(list.CurrentThreadID)
+	}
+	if err := checkNoSecrets(excludeThreadID); err != nil {
+		return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
 	}
 	threads := *list.Threads
 
@@ -5295,7 +5624,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		project string
 		reason  string
 	}
-	var extraExclusions []scopedThreadExclusion
+	var genericExclusions []scopedThreadExclusion
 	for _, rawEx := range list.ExcludeThreadIDs {
 		trimmed := strings.TrimSpace(rawEx)
 		if trimmed == "" {
@@ -5304,12 +5633,48 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		if err := checkNoSecrets(trimmed); err != nil {
 			return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
 		}
-		extraExclusions = append(extraExclusions, scopedThreadExclusion{
+		genericExclusions = append(genericExclusions, scopedThreadExclusion{
 			canonID: canonicalThreadID(trimmed),
 			project: embeddedThreadProject(trimmed),
 			reason:  "excluded_thread",
 		})
 	}
+	type scopedAttemptExclusion struct {
+		project string
+		canonID string
+		runID   string
+	}
+	var attemptedExclusions []scopedAttemptExclusion
+	for _, att := range list.AttemptedRuns {
+		attProj := strings.TrimSpace(att.ProjectID)
+		attRawThread := strings.TrimSpace(att.RootThreadID)
+		attRun := strings.TrimSpace(att.RunID)
+		for _, field := range []string{attProj, attRawThread, attRun} {
+			if err := checkNoSecrets(field); err != nil {
+				return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
+			}
+		}
+		if attRawThread == "" || attRun == "" {
+			return CandidateSelectionResult{}, errors.New("attemptedRuns entry requires non-empty rootThreadId and runId")
+		}
+		attEmbProj := embeddedThreadProject(attRawThread)
+		if attProj != "" && attEmbProj != "" && attProj != attEmbProj {
+			return CandidateSelectionResult{}, errors.New("attemptedRuns entry has conflicting projectId and qualified rootThreadId prefix")
+		}
+		if attProj == "" {
+			attProj = attEmbProj
+		}
+		if attProj == "" {
+			attProj = effectiveFilter
+		}
+		attemptedExclusions = append(attemptedExclusions, scopedAttemptExclusion{
+			project: attProj,
+			canonID: canonicalThreadID(attRawThread),
+			runID:   attRun,
+		})
+	}
+
+	var boundSelfExclusions []scopedThreadExclusion
 	boundSelfTaskProjects := map[string]bool{}
 	boundSelfTaskGlobal := false
 	for _, st := range list.ScheduledTasks {
@@ -5338,7 +5703,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		} else {
 			boundSelfTaskGlobal = true
 		}
-		extraExclusions = append(extraExclusions, scopedThreadExclusion{
+		boundSelfExclusions = append(boundSelfExclusions, scopedThreadExclusion{
 			canonID: canonicalThreadID(bound),
 			project: boundProj,
 			reason:  "self_improvement_bound_thread",
@@ -5354,9 +5719,30 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		TotalInput:      len(threads),
 		RequiredScorers: requiredScorers,
 	}
+	type pendingTaskEntry struct {
+		tKey    string
+		project string
+		canonID string
+		runID   string
+	}
 	pendingSet := map[string]bool{}
+	pendingRunsByThread := map[string][]pendingTaskEntry{}
 	for _, pk := range state.EvidencePending {
 		pendingSet[pk] = true
+		firstSep := strings.IndexByte(pk, '|')
+		lastSep := strings.LastIndexByte(pk, '|')
+		if firstSep > 0 && lastSep > firstSep && lastSep < len(pk)-1 {
+			pProj := pk[:firstSep]
+			pCanon := pk[firstSep+1 : lastSep]
+			pRun := pk[lastSep+1:]
+			tkThread := pProj + "|" + pCanon
+			pendingRunsByThread[tkThread] = append(pendingRunsByThread[tkThread], pendingTaskEntry{
+				tKey:    pk,
+				project: pProj,
+				canonID: pCanon,
+				runID:   pRun,
+			})
+		}
 	}
 	recordedPendingDismiss := map[string]bool{}
 	recordPendingDismissal := func(tKey, canonID, runID, fin, reason string) {
@@ -5370,6 +5756,20 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			FinishedAt:    fin,
 			DismissReason: reason,
 		})
+	}
+	recordThreadSelfDismissals := func(proj, canonID string) {
+		for _, entry := range pendingRunsByThread[proj+"|"+canonID] {
+			recordPendingDismissal(entry.tKey, entry.canonID, entry.runID, "", "excluded_self_improvement")
+		}
+		if proj == "" {
+			for tkThread, entries := range pendingRunsByThread {
+				if _, c, ok := strings.Cut(tkThread, "|"); ok && c == canonID {
+					for _, entry := range entries {
+						recordPendingDismissal(entry.tKey, entry.canonID, entry.runID, "", "excluded_self_improvement")
+					}
+				}
+			}
+		}
 	}
 
 	// Pass 1: Propagate confirmed self-exclusion signals and enriched metadata across canonical duplicates before selection!
@@ -5436,6 +5836,18 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 				break
 			}
 		}
+	}
+
+	// Reconcile any bound self-improvement thread that already has pending runs in this project.
+	for _, ex := range boundSelfExclusions {
+		if effectiveFilter != "" && ex.project != "" && ex.project != effectiveFilter {
+			continue
+		}
+		targetProj := ex.project
+		if targetProj == "" {
+			targetProj = effectiveFilter
+		}
+		recordThreadSelfDismissals(targetProj, ex.canonID)
 	}
 
 	seenInInput := map[string]bool{}
@@ -5529,6 +5941,46 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			skip("different_project")
 			continue
 		}
+
+		// P2-04: Collect proven thread-wide self-improvement exclusion and run-specific confirmed V1 cutoff
+		// dismissal hints BEFORE generic skips (excludeThreadIds, current_thread, status, attempted_in_cycle).
+		provenSelfReason := ""
+		for _, ex := range boundSelfExclusions {
+			if canonID == ex.canonID && (ex.project == "" || proj == "" || ex.project == proj) {
+				provenSelfReason = ex.reason
+				break
+			}
+		}
+		if provenSelfReason == "" && selfTaskID != "" && rowSchedID == selfTaskID {
+			provenSelfReason = "self_improvement_scheduled_task"
+		}
+		if provenSelfReason == "" && matchesScheduledTaskMessageID(rowFirstMsg, selfTaskID) {
+			provenSelfReason = "self_improvement_scheduled_message"
+		}
+		if provenSelfReason == "" {
+			if propagatedReason, ok := confirmedSelfByThread[threadKey]; ok {
+				provenSelfReason = propagatedReason
+			}
+		}
+		if provenSelfReason == "" {
+			for _, m := range selfMarkers {
+				if m != "" && strings.Contains(th.Title, m) {
+					provenSelfReason = "self_exclude_marker"
+					break
+				}
+			}
+		}
+		if provenSelfReason != "" {
+			recordThreadSelfDismissals(proj, canonID)
+		}
+		if cutoffStr, hasCutoff := state.LegacyCutoffs[legacyCutoffKey(proj, canonID)]; hasCutoff && !usedUpdatedAtFallback && finishedAt != "" {
+			ft, err1 := parseTimestamp(finishedAt)
+			ct, err2 := parseTimestamp(cutoffStr)
+			if err1 == nil && err2 == nil && !ft.After(ct) {
+				recordPendingDismissal(tKey, canonID, runID, finishedAt, "covered_by_v1_legacy_cutoff")
+			}
+		}
+
 		if !allowedStatuses[th.Status] {
 			skip("status_not_terminal:" + th.Status)
 			continue
@@ -5537,45 +5989,19 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			skip("current_thread")
 			continue
 		}
-		excludedByExtra := ""
-		for _, ex := range extraExclusions {
+		if provenSelfReason != "" {
+			skip(provenSelfReason)
+			continue
+		}
+		excludedGeneric := ""
+		for _, ex := range genericExclusions {
 			if canonID == ex.canonID && (ex.project == "" || proj == "" || ex.project == proj) {
-				excludedByExtra = ex.reason
+				excludedGeneric = ex.reason
 				break
 			}
 		}
-		if excludedByExtra != "" {
-			if excludedByExtra == "self_improvement_bound_thread" {
-				recordPendingDismissal(tKey, canonID, runID, finishedAt, "excluded_self_improvement")
-			}
-			skip(excludedByExtra)
-			continue
-		}
-		if selfTaskID != "" && rowSchedID == selfTaskID {
-			recordPendingDismissal(tKey, canonID, runID, finishedAt, "excluded_self_improvement")
-			skip("self_improvement_scheduled_task")
-			continue
-		}
-		if matchesScheduledTaskMessageID(rowFirstMsg, selfTaskID) {
-			recordPendingDismissal(tKey, canonID, runID, finishedAt, "excluded_self_improvement")
-			skip("self_improvement_scheduled_message")
-			continue
-		}
-		if propagatedReason, ok := confirmedSelfByThread[threadKey]; ok {
-			recordPendingDismissal(tKey, canonID, runID, finishedAt, "excluded_self_improvement")
-			skip(propagatedReason)
-			continue
-		}
-		matchedMarker := false
-		for _, m := range selfMarkers {
-			if m != "" && strings.Contains(th.Title, m) {
-				matchedMarker = true
-				break
-			}
-		}
-		if matchedMarker {
-			recordPendingDismissal(tKey, canonID, runID, finishedAt, "excluded_self_improvement")
-			skip("self_exclude_marker")
+		if excludedGeneric != "" {
+			skip(excludedGeneric)
 			continue
 		}
 
@@ -5593,15 +6019,18 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			ft, err1 := parseTimestamp(finishedAt)
 			ct, err2 := parseTimestamp(cutoffStr)
 			if err1 != nil || err2 != nil || !ft.After(ct) {
-				if err1 == nil && err2 == nil && !usedUpdatedAtFallback {
-					recordPendingDismissal(tKey, canonID, runID, finishedAt, "covered_by_v1_legacy_cutoff")
-				}
 				skip("covered_by_v1_legacy_cutoff:" + cutoffStr)
 				continue
 			}
 			if usedUpdatedAtFallback {
 				base.NeedsRunTimestampCheck = true
 			}
+		}
+
+		// P2-02: Terminal dismissals stay skipped even on unenriched listings!
+		if dismissReason, wasDismissed := state.DismissedTasks[tKey]; wasDismissed {
+			skip("dismissed:" + dismissReason)
+			continue
 		}
 
 		existingSnaps := state.ScoredSnapshots[tKey]
@@ -5617,6 +6046,20 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			continue
 		}
 
+		// P2-08: Per-cycle attempted-run exclusion prevents unreadable pending attempts from starving later candidates
+		// without dismissing them or charging the cycle scoring budget.
+		attemptedThisCycle := false
+		for _, att := range attemptedExclusions {
+			if canonID == att.canonID && runID == att.runID && (att.project == "" || proj == "" || att.project == proj) {
+				attemptedThisCycle = true
+				break
+			}
+		}
+		if attemptedThisCycle {
+			skip("attempted_in_cycle")
+			continue
+		}
+
 		if len(res.Selected) >= remainingLimit {
 			res.DeferredCount++
 			skip("deferred_batch_limit")
@@ -5624,6 +6067,16 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 		res.Selected = append(res.Selected, base)
 	}
+
+	slices.SortFunc(res.PendingDismissals, func(a, b PendingDismissalHint) int {
+		if a.RootThreadID != b.RootThreadID {
+			return strings.Compare(a.RootThreadID, b.RootThreadID)
+		}
+		if a.RunID != b.RunID {
+			return strings.Compare(a.RunID, b.RunID)
+		}
+		return strings.Compare(a.DismissReason, b.DismissReason)
+	})
 
 	res.SelectedCount = len(res.Selected)
 	res.SkippedCount = len(res.Skipped)

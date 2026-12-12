@@ -311,7 +311,18 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 
 	var errs []string
 	addErr := func(format string, args ...any) {
-		errs = append(errs, sanitizeSpecDiagnostic(fmt.Sprintf(format, args...)))
+		safeArgs := make([]any, len(args))
+		for i, a := range args {
+			switch v := a.(type) {
+			case string:
+				safeArgs[i] = safeDiagValue(v)
+			case error:
+				safeArgs[i] = sanitizeSpecDiagnostic(v.Error())
+			default:
+				safeArgs[i] = a
+			}
+		}
+		errs = append(errs, sanitizeSpecDiagnostic(fmt.Sprintf(format, safeArgs...)))
 	}
 
 	// 1. Parse & validate factory.yaml (strict single YAML document, no duplicate keys).
@@ -792,6 +803,11 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		ext := manifest.XOpengent
 		if _, tzErr := time.LoadLocation(ext.TimeZone); tzErr != nil {
 			addErr("factory.yaml: invalid x-opengent.timeZone %q: %v", safeDiagValue(ext.TimeZone), sanitizeSpecDiagnostic(tzErr.Error()))
+		}
+		if strings.TrimSpace(ext.SelfImprovement.LedgerDir) != "" {
+			if lerr := validateLedgerDirSafe(ext.SelfImprovement.LedgerDir); lerr != nil {
+				addErr("factory.yaml: x-opengent.selfImprovement.ledgerDir rejected (matched secret pattern)")
+			}
 		}
 		if skillPath, serr := safeJoinContainedReal(absRepo, realRepo, ext.SkillRoot, true); serr != nil {
 			addErr("factory.yaml: invalid x-opengent.skillRoot %q: %v", ext.SkillRoot, serr)
@@ -1360,7 +1376,7 @@ func checkDuplicateYAMLKeys(node *yaml.Node, label string) error {
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			k := node.Content[i].Value
 			if prevLine, dup := seen[k]; dup {
-				return fmt.Errorf("%s: duplicate YAML key %q at line %d (first defined at line %d)", label, k, node.Content[i].Line, prevLine)
+				return fmt.Errorf("%s: duplicate YAML key %q at line %d (first defined at line %d)", label, safeDiagValue(k), node.Content[i].Line, prevLine)
 			}
 			seen[k] = node.Content[i].Line
 		}
