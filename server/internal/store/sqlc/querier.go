@@ -72,6 +72,8 @@ type Querier interface {
 	ClearInstanceRebuildWarning(ctx context.Context, arg ClearInstanceRebuildWarningParams) error
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	ClearModelProviderTests(ctx context.Context, tenantID string) error
+	// 清理已彻底清除（purged）实例对即将删除自定义镜像及其构建的外键引用，避免阻断镜像删除；活跃实例的外键保护保持不变。
+	ClearPurgedCustomImageRefs(ctx context.Context, arg ClearPurgedCustomImageRefsParams) error
 	ClearSupersededImageBuildTags(ctx context.Context, arg ClearSupersededImageBuildTagsParams) error
 	ClearTenantLLMRequestPayloadFields(ctx context.Context, arg ClearTenantLLMRequestPayloadFieldsParams) (int64, error)
 	CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error)
@@ -314,6 +316,8 @@ type Querier interface {
 	FailSnapshot(ctx context.Context, arg FailSnapshotParams) error
 	// scope: platform 定期把超时的 SSH 安装标为失败。
 	FailStaleSSHInstalls(ctx context.Context, before pgtype.Timestamptz) error
+	// 项目镜像未显式指定验证所有者且构建发起人不能作为实例所有者（如平台超管或服务账号）时，挑选该项目中具备建实例权限的活跃人类成员。
+	FindFallbackVerificationOwner(ctx context.Context, arg FindFallbackVerificationOwnerParams) (string, error)
 	FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error)
 	FindModelCatalogEntryForShare(ctx context.Context, arg FindModelCatalogEntryForShareParams) (ModelCatalogEntry, error)
 	// image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。

@@ -397,6 +397,7 @@ type CreateInstanceInput struct {
 	UseStandardImage bool
 	AgentVersions    map[string]string
 	customImage      *instanceCustomImage
+	skipQuota        bool
 }
 
 type instanceCustomImage struct {
@@ -1308,8 +1309,10 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 			return err
 		}
 	}
-	if err := s.checkQuota(ctx, q, project, ownerID, class, true); err != nil {
-		return err
+	if !in.skipQuota || !actor.System {
+		if err := s.checkQuota(ctx, q, project, ownerID, class, true); err != nil {
+			return err
+		}
 	}
 	// 实例的沙箱等级取规格与租户最低等级中较强者（规格在租户提高最低等级前保存时可能更弱）。
 	minLevel, err := tenantMinSandboxLevel(ctx, q, sc.TenantID)

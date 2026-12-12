@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -257,6 +258,85 @@ func (s *RuntimeVerificationService) SweepVerifications(ctx context.Context, now
 	}
 }
 
+var (
+	errBuildNotVerifying          = errors.New("the custom image build is no longer waiting for verification")
+	errVerificationOwnerNotMember = errors.New("verification owner is not an active member of the tenant")
+)
+
+func verificationCreationFailureMessage(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, errBuildNotVerifying):
+		return errBuildNotVerifying.Error()
+	case errors.Is(err, errVerificationOwnerNotMember):
+		return errVerificationOwnerNotMember.Error()
+	}
+	var ae *errs.Error
+	if !errors.As(err, &ae) {
+		return "verification instance creation failed"
+	}
+	switch ae.Code {
+	case errs.CodeQuotaExceeded:
+		scope, _ := ae.Details["scope"].(string)
+		quota, _ := ae.Details["quota"].(string)
+		switch scope {
+		case "member", "project", "tenant":
+			switch quota {
+			case "instances", "running_instances", "cpu_millis", "memory_bytes", "disk_bytes":
+				return fmt.Sprintf("verification instance blocked by %s quota (%s)", scope, quota)
+			}
+			return fmt.Sprintf("verification instance blocked by %s quota", scope)
+		}
+		return "verification instance blocked by instance quota"
+	case errs.CodePermissionDenied:
+		return "verification owner does not have permission to create instances in the verification project"
+	case errs.CodeInvalidArgument:
+		field, _ := ae.Details["field"].(string)
+		switch field {
+		case "owner_id":
+			return "verification owner must be an active member who can create instances in the verification project"
+		case "instance_class":
+			return "verification instance class is not allowed in the verification project"
+		case "target_id":
+			return "verification target is not compatible with the verification instance class"
+		case "verification":
+			switch ae.Message {
+			case "unknown tenant", "tenant must be active", "unknown project in tenant", "tenant_id, project_id and owner_id are required":
+				return "verification configuration invalid: " + ae.Message
+			}
+			return "verification configuration is invalid"
+		}
+		return "verification configuration is invalid"
+	case errs.CodeInvalidState:
+		switch ae.Message {
+		case "the project is archived":
+			return "verification project is archived"
+		case "runtime version is blocked":
+			return "verification runtime version is blocked"
+		case "no default runtime version is configured":
+			return "no default runtime version is configured"
+		}
+		return "verification target or project is not in a valid state"
+	case errs.CodeNotFound:
+		switch ae.Message {
+		case "project not found":
+			return "verification project not found"
+		case "instance class not found":
+			return "verification instance class not found"
+		case "runtime version not found":
+			return "verification runtime version not found"
+		case "target not found":
+			return "verification target not found"
+		}
+		return "verification dependency not found"
+	case errs.CodeConflict:
+		return "verification instance conflict"
+	default:
+		return "verification instance creation failed"
+	}
+}
+
 func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now time.Time) error {
 	var promoted *sqlc.RuntimeVersion
 	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -287,20 +367,24 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 			err = validateVerificationSettings(ctx, nq, cfg)
 			if err == nil {
 				m, memberErr := nq.GetMember(ctx, sqlc.GetMemberParams{TenantID: cfg.TenantID, UserID: cfg.OwnerID})
-				err = memberErr
+				if errors.Is(memberErr, pgx.ErrNoRows) {
+					err = errVerificationOwnerNotMember
+				} else {
+					err = memberErr
+				}
 				if err == nil && v.CustomImageBuildID.Valid {
-					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass}
+					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass, skipQuota: true}
 					var b sqlc.CustomImageBuild
 					b, err = nq.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: v.TenantID, ID: v.CustomImageBuildID.String})
 					if err == nil && (b.Status != domain.BuildVerifying || b.ImageRef == "") {
-						err = errors.New("the build is no longer waiting for verification")
+						err = errBuildNotVerifying
 					}
 					if err == nil {
 						in.customImage = &instanceCustomImage{ImageRef: b.ImageRef, CustomImageID: b.CustomImageID, BuildID: b.ID}
 						err = s.instances.createInTx(ctx, nq, nested, store.Scope{TenantID: cfg.TenantID}, authz.Principal{UserID: cfg.OwnerID, TenantRole: m.Role}, in, cfg.OwnerID, v.RuntimeVersionID, lifecycle.Actor{System: true}, in.Name, "", &op)
 					}
 				} else if err == nil {
-					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass}
+					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass, skipQuota: true}
 					err = s.instances.createInTx(ctx, nq, nested, store.Scope{TenantID: cfg.TenantID}, authz.Principal{UserID: cfg.OwnerID, TenantRole: m.Role}, in, cfg.OwnerID, v.RuntimeVersionID, lifecycle.Actor{System: true}, in.Name, "", &op)
 				}
 			}
@@ -308,8 +392,15 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 				if rollbackErr := nested.Rollback(ctx); rollbackErr != nil {
 					return errors.Join(err, rollbackErr)
 				}
-				// Errors can originate from providers or data access; persist only a fixed message.
-				_, ferr := s.finish(ctx, q, v, report, now, "verification instance creation failed")
+				slog.WarnContext(ctx, "verification instance creation failed",
+					"verification_id", v.ID,
+					"tenant_id", v.TenantID,
+					"runtime_version_id", v.RuntimeVersionID,
+					"custom_image_build_id", v.CustomImageBuildID.String,
+					"error", err,
+				)
+				// Only persist allowlisted safe messages so internal DB or provider errors are never exposed.
+				_, ferr := s.finish(ctx, q, v, report, now, verificationCreationFailureMessage(err))
 				return ferr
 			}
 			if err := nested.Commit(ctx); err != nil {

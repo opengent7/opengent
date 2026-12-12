@@ -168,4 +168,36 @@ func TestRuntimeVerificationGate(t *testing.T) {
 	expect(t, verify(candidate, lp.w.super), http.StatusConflict, "INVALID_STATE")
 	sweep(time.Now().UTC())
 	require.Equal(t, 1, auditCount(t, "runtimeVerificationFinished", failed.ID, "success"))
+
+	// 验证实例豁免成员/项目配额：即使验证所有者实例配额已打满（1/1），平台验证仍能正常拉起并完成自检。
+	expect(t, lp.c.do(http.MethodPut, "/tenants/"+lp.w.slugA+"/members/"+owner+"/quota", map[string]any{"instances": 1, "running_instances": 1}, bearer(lp.w.adminA)), http.StatusOK, "")
+	t.Cleanup(func() {
+		lp.c.do(http.MethodPut, "/tenants/"+lp.w.slugA+"/members/"+owner+"/quota", map[string]any{"instances": nil, "running_instances": nil}, bearer(lp.w.adminA))
+	})
+	filled := lp.c.do(http.MethodPost, "/instances", map[string]any{"project_id": lp.w.p1, "name": uniqueSlug("quota-fill"), "instance_class": "small-1c2g"}, bearer(lp.w.memberA), tenantHeader(lp.w.slugA))
+	expect(t, filled, http.StatusAccepted, "")
+	filledID := filled.body["instance"].(map[string]any)["id"].(string)
+	lp.waitState(t, filledID, "running")
+	// 确认普通成员此刻确实已达配额上限。
+	expect(t, lp.c.do(http.MethodPost, "/instances", map[string]any{"project_id": lp.w.p1, "name": uniqueSlug("quota-over"), "instance_class": "small-1c2g"}, bearer(lp.w.memberA), tenantHeader(lp.w.slugA)), http.StatusUnprocessableEntity, "QUOTA_EXCEEDED")
+	quotaExempt := run(create(), false, false, false)
+	require.Equal(t, "passed", quotaExempt.Status)
+
+	// 验证实例创建失败时透出安全归类原因（例如验证项目已归档）。
+	require.NoError(t, db.WithTenant(ctx, lp.w.tenantA, "", func(q *sqlc.Queries) error {
+		_, err := q.UpdateProjectStatus(ctx, sqlc.UpdateProjectStatusParams{TenantID: lp.w.tenantA, ID: lp.w.p1, Status: "archived"})
+		return err
+	}))
+	t.Cleanup(func() {
+		_ = db.WithTenant(ctx, lp.w.tenantA, "", func(q *sqlc.Queries) error {
+			_, err := q.UpdateProjectStatus(ctx, sqlc.UpdateProjectStatusParams{TenantID: lp.w.tenantA, ID: lp.w.p1, Status: "active"})
+			return err
+		})
+	})
+	archivedCandidate := create()
+	expect(t, verify(archivedCandidate, lp.w.super), http.StatusAccepted, "")
+	sweep(time.Now().UTC())
+	archivedVerif := load(archivedCandidate)
+	require.Equal(t, "failed", archivedVerif.Status)
+	require.Equal(t, "verification project is archived", archivedVerif.Error)
 }

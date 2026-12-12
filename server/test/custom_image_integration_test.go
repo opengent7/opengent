@@ -235,10 +235,10 @@ func TestCustomImages(t *testing.T) {
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, instance_class, cpu_millis, memory_bytes, disk_bytes,
-			    runtime_version_id, image, sandbox_level, custom_image_id, state, desired_state, actual_state)
-			SELECT $1, $2, $3, $4, $1, 'standard-2c4g', 2000, 4294967296, 21474836480, id, image_ref, 'standard', $5,
-			    'stopped', 'stopped', 'stopped'
-			FROM runtime_versions WHERE is_default LIMIT 1`, instanceID, w.tenantA, w.p2, mustUserID(t, c, w.memberA), projImage)
+			    runtime_version_id, image, sandbox_level, custom_image_id, custom_image_build_id, pending_image, state, desired_state, actual_state)
+			SELECT $1, $2, $3, $4, $1, 'standard-2c4g', 2000, 4294967296, 21474836480, id, image_ref, 'standard', $5, $6,
+			    jsonb_build_object('custom_image_id', $5::text), 'stopped', 'stopped', 'stopped'
+			FROM runtime_versions WHERE is_default LIMIT 1`, instanceID, w.tenantA, w.p2, mustUserID(t, c, w.memberA), projImage, projBuild)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -250,13 +250,29 @@ func TestCustomImages(t *testing.T) {
 	if r.body["error"].(map[string]any)["details"].(map[string]any)["instances"] != float64(1) {
 		t.Fatalf("in use: %v", r.body)
 	}
+	// 实例进入 purged 态后，即便保留历史行且原字段与外键仍指向镜像/构建/pending_image，也不应再阻断删除自定义镜像。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM agent_instances WHERE id = $1`, instanceID)
+		if _, err := tx.Exec(ctx, `UPDATE custom_images SET published_revision = 1 WHERE id = $1`, projImage); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'purged' WHERE id = $1`, instanceID)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, do(http.MethodDelete, w.memberA, "/custom-images/"+projImage, nil, hA), http.StatusNoContent, "")
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		var imgRef, bldRef, pendRef *string
+		if err := tx.QueryRow(ctx, `SELECT custom_image_id, custom_image_build_id, pending_image::text FROM agent_instances WHERE id = $1`, instanceID).Scan(&imgRef, &bldRef, &pendRef); err != nil {
+			return err
+		}
+		if imgRef != nil || bldRef != nil || pendRef != nil {
+			t.Fatalf("purged instance custom image refs should be cleared, got image=%v build=%v pending=%v", imgRef, bldRef, pendRef)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	expect(t, do(http.MethodGet, w.memberA, "/custom-images/"+projImage, nil, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, do(http.MethodGet, w.adminA, "/custom-image-builds/"+projBuild, nil, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, do(http.MethodDelete, w.adminA, "/custom-images/"+tenantImage, nil, hA), http.StatusNoContent, "")

@@ -33,9 +33,63 @@ RETURNING *;
 DELETE FROM custom_images WHERE tenant_id = $1 AND id = $2;
 
 -- name: CountCustomImageInstances :one
-SELECT count(*) FROM agent_instances
-WHERE tenant_id = sqlc.arg('tenant_id')
-  AND (custom_image_id = sqlc.arg('custom_image_id')::text OR pending_image ->> 'custom_image_id' = sqlc.arg('custom_image_id')::text);
+SELECT count(*) FROM agent_instances i
+WHERE i.tenant_id = sqlc.arg('tenant_id')
+  AND i.state <> 'purged'
+  AND (i.custom_image_id = sqlc.arg('custom_image_id')::text
+       OR i.pending_image ->> 'custom_image_id' = sqlc.arg('custom_image_id')::text
+       OR i.custom_image_build_id IN (
+           SELECT b.id FROM custom_image_builds b
+           WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.custom_image_id = sqlc.arg('custom_image_id')::text
+       ));
+
+-- name: ClearPurgedCustomImageRefs :exec
+-- 清理已彻底清除（purged）实例对即将删除自定义镜像及其构建的外键引用，避免阻断镜像删除；活跃实例的外键保护保持不变。
+UPDATE agent_instances i
+SET custom_image_id = CASE
+        WHEN i.custom_image_id = sqlc.arg('custom_image_id')::text THEN NULL
+        ELSE i.custom_image_id
+    END,
+    custom_image_build_id = CASE
+        WHEN i.custom_image_id = sqlc.arg('custom_image_id')::text
+             OR i.custom_image_build_id IN (
+                 SELECT b.id FROM custom_image_builds b
+                 WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.custom_image_id = sqlc.arg('custom_image_id')::text
+             )
+        THEN NULL
+        ELSE i.custom_image_build_id
+    END,
+    pending_image = CASE
+        WHEN i.pending_image ->> 'custom_image_id' = sqlc.arg('custom_image_id')::text THEN NULL
+        ELSE i.pending_image
+    END
+WHERE i.tenant_id = sqlc.arg('tenant_id')
+  AND i.state = 'purged'
+  AND (i.custom_image_id = sqlc.arg('custom_image_id')::text
+       OR i.custom_image_build_id IN (
+           SELECT b.id FROM custom_image_builds b
+           WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.custom_image_id = sqlc.arg('custom_image_id')::text
+       )
+       OR i.pending_image ->> 'custom_image_id' = sqlc.arg('custom_image_id')::text);
+
+-- name: FindFallbackVerificationOwner :one
+-- 项目镜像未显式指定验证所有者且构建发起人不能作为实例所有者（如平台超管或服务账号）时，挑选该项目中具备建实例权限的活跃人类成员。
+SELECT m.user_id
+FROM memberships m
+JOIN users u ON u.id = m.user_id
+LEFT JOIN project_members pm
+  ON pm.tenant_id = m.tenant_id AND pm.project_id = sqlc.arg('project_id') AND pm.user_id = m.user_id
+WHERE m.tenant_id = sqlc.arg('tenant_id')
+  AND m.status = 'active'
+  AND u.status = 'active'
+  AND u.kind = 'human'
+  AND NOT starts_with(m.user_id, 'sa_')
+  AND (pm.role IN ('project_admin', 'member') OR m.role = 'tenant_admin')
+ORDER BY
+  CASE WHEN pm.role = 'project_admin' THEN 0 WHEN pm.role = 'member' THEN 1 ELSE 2 END,
+  m.created_at,
+  m.user_id
+LIMIT 1;
 
 -- name: CountTenantProjects :one
 SELECT count(*) FROM projects WHERE tenant_id = $1 AND id = ANY(sqlc.arg('project_ids')::text[]);
