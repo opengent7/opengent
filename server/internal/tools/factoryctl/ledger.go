@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -51,9 +52,10 @@ var (
 		regexp.MustCompile(`(?i)(?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s?#"<>]*@`),
 	}
 	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+(?:"([^"]+)"|'([^']+)'|([^\s"',;}{]+))`)
-	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token)["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{]+))`)
-	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:access_token|api_key|apikey|token|secret|password|passwd|sig|signature|auth)=([^&\s"<>]+)`)
-	sensitiveKeyNamePattern = regexp.MustCompile(`(?i)^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token)$`)
+	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token|og_ticket|og_gw|x[_-]?opengent[_-]?authorization|opengent[_-]?(?:platform|tenant)[_-]?token|__host-[a-z0-9_.-]+|x[_-]?(?:api[_-]?key|auth[_-]?token|access[_-]?token|gitlab[_-]?token|hub[_-]?signature(?:[_-]?256)?)|authorization)["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{&]+))`)
+	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:access[_-]?token|api[_-]?key|apikey|token|secret|password|passwd|sig|signature|auth|og_ticket|og_gw|x[_-]?opengent[_-]?authorization|authorization)=([^&\s"<>]+)`)
+	sensitiveKeyNamePattern = regexp.MustCompile(`(?i)^(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token|og_ticket|og_gw|x[_-]?opengent[_-]?authorization|opengent[_-]?(?:platform|tenant)[_-]?token|__host-[a-z0-9_.-]+|x[_-]?(?:api[_-]?key|auth[_-]?token|access[_-]?token|gitlab[_-]?token|hub[_-]?signature(?:[_-]?256)?)|authorization)$`)
+	sensitiveQueryKeyRegexp = regexp.MustCompile(`(?i)^(?:access[_-]?token|api[_-]?key|apikey|token|secret|secret[_-]?key|client[_-]?secret|refresh[_-]?token|private[_-]?key|password|passwd|sig|signature|auth|authorization|og_ticket|og_gw|x[_-]?opengent[_-]?authorization|opengent[_-]?(?:platform|tenant)[_-]?token|__host-[a-z0-9_.-]+)$`)
 	safeRedactionValue      = regexp.MustCompile(`(?i)^(?:\*{3,}|x{4,}|redacted|\[redacted\]|<redacted>|\\u003credacted\\u003e|<secret>|\\u003csecret\\u003e|<token>|\\u003ctoken\\u003e|\$\{[A-Z0-9_]+\})$`)
 	threadProjectPrefixRe   = regexp.MustCompile(`^thread:project:[^:]+:(.+)$`)
 	pullPathRe              = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/pull/[1-9][0-9]*/?$`)
@@ -302,9 +304,9 @@ func canonicalThreadID(threadID string) string {
 	return trimmed
 }
 
-// canonicalRefURL normalizes remediation URLs (scheme/host lowercase, default :443 stripped,
-// percent-encoded path decoded, query/fragment/trailing-slash stripped, forge path canonicalized)
-// so URL variants share ONE canonical identity across write and replay (P1-B).
+// canonicalRefURL normalizes remediation URLs (scheme/host lowercase, numeric port normalization
+// stripping default :443/:0443, percent-encoded path decoded, query/fragment/trailing-slash stripped,
+// forge path canonicalized) so URL variants share ONE canonical identity across write and replay (P1-B).
 func canonicalRefURL(raw string) string {
 	u := strings.TrimSpace(raw)
 	if u == "" {
@@ -317,8 +319,16 @@ func canonicalRefURL(raw string) string {
 	parsed.Scheme = strings.ToLower(parsed.Scheme)
 	hostname := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
 	port := parsed.Port()
-	if port != "" && (parsed.Scheme != "https" || port != "443") {
-		parsed.Host = net.JoinHostPort(hostname, port)
+	if port != "" {
+		if p, perr := strconv.Atoi(port); perr == nil && p >= 1 && p <= 65535 {
+			if (parsed.Scheme == "https" && p == 443) || (parsed.Scheme == "http" && p == 80) {
+				parsed.Host = hostname
+			} else {
+				parsed.Host = net.JoinHostPort(hostname, strconv.Itoa(p))
+			}
+		} else {
+			parsed.Host = net.JoinHostPort(hostname, port)
+		}
 	} else {
 		parsed.Host = hostname
 	}
@@ -340,6 +350,45 @@ func canonicalRefURL(raw string) string {
 	}
 	parsed.Path = cleanPath
 	return parsed.String()
+}
+
+func splitCommitRefURL(canon string) (prefix, sha string, ok bool) {
+	parsed, err := url.Parse(canon)
+	if err != nil || !commitPathRe.MatchString(parsed.Path) {
+		return "", "", false
+	}
+	idx := strings.LastIndex(canon, "/")
+	if idx <= 0 || idx >= len(canon)-1 {
+		return "", "", false
+	}
+	return canon[:idx+1], strings.ToLower(canon[idx+1:]), true
+}
+
+// sameCanonicalRef treats canonical URL equality AND same-repo Git commit long/short SHA
+// prefix overlap as identical remediation identity across write, migration, and replay (P1-B).
+func sameCanonicalRef(a, b string) bool {
+	ca, cb := canonicalRefURL(a), canonicalRefURL(b)
+	if ca == "" || cb == "" {
+		return ca == cb
+	}
+	if ca == cb {
+		return true
+	}
+	if pA, sA, okA := splitCommitRefURL(ca); okA {
+		if pB, sB, okB := splitCommitRefURL(cb); okB && pA == pB {
+			return strings.HasPrefix(sA, sB) || strings.HasPrefix(sB, sA)
+		}
+	}
+	return false
+}
+
+func containsCanonicalRef(list []string, target string) bool {
+	for _, item := range list {
+		if sameCanonicalRef(item, target) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeFindingCategories(f *LedgerFinding) ([]string, error) {
@@ -504,9 +553,107 @@ func hasURIWithUserinfo(s string) bool {
 	return false
 }
 
+func checkDecodedQueryStringSecrets(rawQuery string, depth int) error {
+	if rawQuery == "" || depth > 4 {
+		return nil
+	}
+	vals, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		// Still inspect any valid key=value pairs split on '&' if ParseQuery hit an invalid escape elsewhere.
+		for _, part := range strings.Split(rawQuery, "&") {
+			k, v, hasEq := strings.Cut(part, "=")
+			if !hasEq {
+				continue
+			}
+			dk, err1 := url.QueryUnescape(k)
+			if err1 != nil {
+				dk = k
+			}
+			dv, err2 := url.QueryUnescape(v)
+			if err2 != nil {
+				dv = v
+			}
+			if sensitiveQueryKeyRegexp.MatchString(strings.TrimSpace(dk)) {
+				tv := strings.TrimSpace(dv)
+				if tv != "" && !safeRedactionValue.MatchString(tv) {
+					return errors.New("payload rejected: matched credential query parameter")
+				}
+			}
+			if serr := checkNoSecretsDepth(dk, depth+1); serr != nil {
+				return serr
+			}
+			if serr := checkNoSecretsDepth(dv, depth+1); serr != nil {
+				return serr
+			}
+		}
+		return nil
+	}
+	for k, list := range vals {
+		sensitive := sensitiveQueryKeyRegexp.MatchString(strings.TrimSpace(k))
+		if serr := checkNoSecretsDepth(k, depth+1); serr != nil {
+			return serr
+		}
+		for _, v := range list {
+			tv := strings.TrimSpace(v)
+			if sensitive && tv != "" && !safeRedactionValue.MatchString(tv) {
+				return errors.New("payload rejected: matched credential query parameter")
+			}
+			if serr := checkNoSecretsDepth(v, depth+1); serr != nil {
+				return serr
+			}
+		}
+	}
+	return nil
+}
+
+func checkURLQuerySecrets(s string, depth int) error {
+	if depth > 4 || (!strings.Contains(s, "?") && !strings.Contains(s, "#")) {
+		return nil
+	}
+	extractSeg := func(start int, stopChars string) string {
+		end := start
+		for end < len(s) {
+			if strings.ContainsRune(stopChars, rune(s[end])) {
+				break
+			}
+			end++
+		}
+		return s[start:end]
+	}
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '?':
+			q := extractSeg(i+1, " \t\r\n#\"'<>)]}")
+			if strings.Contains(q, "=") {
+				if err := checkDecodedQueryStringSecrets(q, depth); err != nil {
+					return err
+				}
+			}
+		case '#':
+			frag := extractSeg(i+1, " \t\r\n\"'<>)]}")
+			if strings.Contains(frag, "=") {
+				if err := checkDecodedQueryStringSecrets(frag, depth); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func checkNoSecretsDepth(s string, depth int) error {
 	if s == "" || depth > 4 {
 		return nil
+	}
+	// If string itself is a valid JSON object/array, decode first so JSON escapes (\u0026, \u0040, etc.)
+	// are properly unescaped before scanning keys, values, URLs, and query parameters (P1-D).
+	trimmed := strings.TrimSpace(s)
+	if (strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) ||
+		(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")) {
+		var nested any
+		if json.Unmarshal([]byte(trimmed), &nested) == nil {
+			return checkDecodedValueNoSecrets(nested, depth+1)
+		}
 	}
 	if hasURIWithUserinfo(s) {
 		return errors.New("payload rejected: matched plaintext secret or credential pattern")
@@ -536,6 +683,9 @@ func checkNoSecretsDepth(s string, depth int) error {
 			}
 		}
 	}
+	if err := checkURLQuerySecrets(s, depth); err != nil {
+		return err
+	}
 	for _, m := range kvSecretPattern.FindAllStringSubmatch(s, -1) {
 		val := ""
 		for _, g := range m[1:] {
@@ -544,19 +694,12 @@ func checkNoSecretsDepth(s string, depth int) error {
 				break
 			}
 		}
+		if strings.EqualFold(val, "Bearer") || strings.EqualFold(val, "Basic") {
+			// Checked above by authSchemeSecretPattern against the actual token following Bearer/Basic.
+			continue
+		}
 		if val != "" && !safeRedactionValue.MatchString(val) {
 			return errors.New("payload rejected: matched plaintext secret assignment")
-		}
-	}
-	// If string itself contains embedded JSON object/array, decode and recursively scan (P1-D).
-	trimmed := strings.TrimSpace(s)
-	if (strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")) ||
-		(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")) {
-		var nested any
-		if json.Unmarshal([]byte(trimmed), &nested) == nil {
-			if err := checkDecodedValueNoSecrets(nested, depth+1); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -792,6 +935,10 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 	if ev.SupersedesEventID != "" && ev.SupersedesEventID == ev.EventID {
 		return LedgerEvent{}, errors.New("supersedesEventId must not equal eventId")
 	}
+	isV1Source := ev.Source == "v1_migration"
+	if isV1Source && ev.SupersedesEventID != "" {
+		return LedgerEvent{}, errors.New("v1_migration events must not set supersedesEventId")
+	}
 	switch ev.Event {
 	case "task_scored":
 		if ev.Finding != nil {
@@ -804,8 +951,19 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		if ev.EvidenceComplete == nil || !*ev.EvidenceComplete {
 			return LedgerEvent{}, errors.New("task_scored requires evidenceComplete=true")
 		}
-		isV1 := ev.Source == "v1_migration"
-		if !isV1 && strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
+		if isV1Source {
+			if ev.Task.RunID != "legacy" || ev.Task.Status != "legacy" || strings.TrimSpace(ev.Task.FinishedAt) == "" {
+				return LedgerEvent{}, errors.New(`v1_migration task_scored requires runId="legacy", status="legacy", and non-empty finishedAt`)
+			}
+			if len(ev.Scores) != len(frozenV1Scorers) {
+				return LedgerEvent{}, fmt.Errorf("v1_migration task_scored must contain all %d frozen V1 scorers", len(frozenV1Scorers))
+			}
+			for reqSlug := range frozenV1Scorers {
+				if _, ok := ev.Scores[reqSlug]; !ok {
+					return LedgerEvent{}, fmt.Errorf("v1_migration task_scored missing required frozen V1 scorer %q", reqSlug)
+				}
+			}
+		} else if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
 			return LedgerEvent{}, errors.New(`non-migration task_scored must not use reserved runId "legacy"`)
 		}
 		if len(ev.Scores) == 0 {
@@ -822,8 +980,8 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			if !sc.Passed && sc.Applicable && strings.TrimSpace(sc.Category) == "pass" {
 				return LedgerEvent{}, fmt.Errorf("scorer %q failing applicable score must not use category \"pass\"", slug)
 			}
-			if isV1 || strings.HasPrefix(sc.RubricDigest, "v1-legacy-frozen:") {
-				if !isV1 {
+			if isV1Source || strings.HasPrefix(sc.RubricDigest, "v1-legacy-frozen:") {
+				if !isV1Source {
 					return LedgerEvent{}, fmt.Errorf("scorer %q uses frozen V1 rubricDigest on non-migration event", slug)
 				}
 				spec, ok := frozenV1Scorers[slug]
@@ -881,6 +1039,12 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			}
 		}
 	case "evidence_pending":
+		if isV1Source {
+			return LedgerEvent{}, errors.New("v1_migration must not emit evidence_pending")
+		}
+		if ev.SupersedesEventID != "" {
+			return LedgerEvent{}, errors.New("evidence_pending must not set supersedesEventId")
+		}
 		if ev.Finding != nil || len(ev.Scores) > 0 {
 			return LedgerEvent{}, errors.New("evidence_pending must not include finding or scores")
 		}
@@ -890,10 +1054,16 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
 			return LedgerEvent{}, errors.New("evidence_pending requires task.rootThreadId and task.runId")
 		}
-		if ev.Source != "v1_migration" && strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
+		if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
 			return LedgerEvent{}, errors.New(`non-migration evidence_pending must not use reserved runId "legacy"`)
 		}
 	case "finding_observed", "proposal_created", "pr_opened", "pr_merged", "pr_closed", "verification_completed", "finding_reopened":
+		if ev.SupersedesEventID != "" {
+			return LedgerEvent{}, fmt.Errorf("%s must not set supersedesEventId", ev.Event)
+		}
+		if isV1Source && ev.Event != "pr_opened" && ev.Event != "pr_merged" {
+			return LedgerEvent{}, fmt.Errorf("v1_migration must not emit %s", ev.Event)
+		}
 		if ev.Task != nil || len(ev.Scores) > 0 {
 			return LedgerEvent{}, fmt.Errorf("%s must not include task or scores", ev.Event)
 		}
@@ -913,15 +1083,29 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 				seen[c] = true
 			}
 		}
+		if isV1Source && len(ev.Finding.TaskKeys) == 0 {
+			return LedgerEvent{}, fmt.Errorf("v1_migration %s requires non-empty finding.taskKeys", ev.Event)
+		}
+		seenTK := make(map[string]bool, len(ev.Finding.TaskKeys))
 		for _, tk := range ev.Finding.TaskKeys {
 			if !strings.HasPrefix(tk, ev.ProjectID+"|") {
 				return LedgerEvent{}, fmt.Errorf("%s finding.taskKeys entry does not match projectId", ev.Event)
 			}
+			if seenTK[tk] {
+				return LedgerEvent{}, fmt.Errorf("%s finding.taskKeys contains duplicate entry", ev.Event)
+			}
+			seenTK[tk] = true
+			if isV1Source && !strings.HasSuffix(tk, "|legacy") {
+				return LedgerEvent{}, fmt.Errorf("v1_migration %s finding.taskKeys must reference legacy tasks", ev.Event)
+			}
 		}
-		// P1-E: Replay validates remediation refType/refUrl identically to write side (including source-gated legacy)!
+		// P1-E: Replay validates remediation refType/refUrl identically to write side (including strict v1_migration rules)!
 		refType := ev.Finding.RefType
 		if refType == "" && ev.Finding.RefURL != "" {
 			refType = classifyRefURL(ev.Finding.RefURL)
+		}
+		if isV1Source && ev.Event == "pr_merged" && refType != "commit" && refType != "legacy" {
+			return LedgerEvent{}, errors.New(`v1_migration pr_merged requires refType in commit|legacy`)
 		}
 		if err := validateRefURLForFinding(ev.Source, ev.Event, refType, ev.Finding.RefURL); err != nil {
 			return LedgerEvent{}, err
@@ -971,6 +1155,122 @@ func readLedgerEvents(dir string, loaded *LoadedFactory) ([]LedgerEvent, int, er
 	return events, corrupt, rerr
 }
 
+type replayCauseKey struct {
+	projectID string
+	category  string
+}
+
+type replayIntegrityState struct {
+	seenIDs       map[string]LedgerEvent
+	taskScores    map[string]map[string]LedgerScore
+	failedByCause map[replayCauseKey]map[string]bool
+}
+
+func newReplayIntegrityState() *replayIntegrityState {
+	return &replayIntegrityState{
+		seenIDs:       map[string]LedgerEvent{},
+		taskScores:    map[string]map[string]LedgerScore{},
+		failedByCause: map[replayCauseKey]map[string]bool{},
+	}
+}
+
+func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
+	if _, dup := rs.seenIDs[ev.EventID]; dup {
+		return fmt.Errorf("duplicate eventId %s", ev.EventID)
+	}
+	if ev.SupersedesEventID != "" {
+		if ev.Event != "task_scored" || ev.Source == "v1_migration" {
+			return errors.New("supersedesEventId is only valid on live task_scored events")
+		}
+		pred, ok := rs.seenIDs[ev.SupersedesEventID]
+		if !ok {
+			return fmt.Errorf("supersedesEventId %s does not reference a prior event", ev.SupersedesEventID)
+		}
+		if pred.Event != "task_scored" || pred.Task == nil || ev.Task == nil {
+			return fmt.Errorf("supersedesEventId %s must reference a prior task_scored event", ev.SupersedesEventID)
+		}
+		predKey := taskKeyFor(pred.ProjectID, pred.Task.RootThreadID, pred.Task.RunID)
+		curKey := taskKeyFor(ev.ProjectID, ev.Task.RootThreadID, ev.Task.RunID)
+		if pred.ProjectID != ev.ProjectID || predKey != curKey {
+			return fmt.Errorf("supersedesEventId %s references a different project or task", ev.SupersedesEventID)
+		}
+	}
+
+	switch ev.Event {
+	case "task_scored":
+		if ev.Task != nil {
+			tKey := taskKeyFor(ev.ProjectID, ev.Task.RootThreadID, ev.Task.RunID)
+			curScores := rs.taskScores[tKey]
+			if curScores == nil {
+				curScores = map[string]LedgerScore{}
+				rs.taskScores[tKey] = curScores
+			}
+			prevFailed := map[string]bool{}
+			for slug, sc := range curScores {
+				if !sc.Passed && sc.Applicable {
+					cat := sc.Category
+					if cat == "" || cat == "pass" {
+						cat = slug + ":" + sc.Label
+					}
+					prevFailed[cat] = true
+				}
+			}
+			for slug, sc := range ev.Scores {
+				curScores[slug] = sc
+			}
+			nextFailed := map[string]bool{}
+			for slug, sc := range curScores {
+				if !sc.Passed && sc.Applicable {
+					cat := sc.Category
+					if cat == "" || cat == "pass" {
+						cat = slug + ":" + sc.Label
+					}
+					nextFailed[cat] = true
+				}
+			}
+			for oldCat := range prevFailed {
+				if !nextFailed[oldCat] {
+					if m := rs.failedByCause[replayCauseKey{ev.ProjectID, oldCat}]; m != nil {
+						delete(m, tKey)
+					}
+				}
+			}
+			for newCat := range nextFailed {
+				ck := replayCauseKey{ev.ProjectID, newCat}
+				if rs.failedByCause[ck] == nil {
+					rs.failedByCause[ck] = map[string]bool{}
+				}
+				rs.failedByCause[ck][tKey] = true
+			}
+		}
+	case "finding_observed", "proposal_created", "pr_opened", "pr_merged", "pr_closed", "verification_completed", "finding_reopened":
+		if ev.Finding != nil && len(ev.Finding.TaskKeys) > 0 {
+			cats, cerr := normalizeFindingCategories(ev.Finding)
+			if cerr != nil {
+				return cerr
+			}
+			for _, tk := range ev.Finding.TaskKeys {
+				if _, scored := rs.taskScores[tk]; !scored {
+					return fmt.Errorf("finding taskKey %s does not reference a previously scored task", tk)
+				}
+				matchedAnyCat := false
+				for _, cat := range cats {
+					if rs.failedByCause[replayCauseKey{ev.ProjectID, cat}][tk] {
+						matchedAnyCat = true
+						break
+					}
+				}
+				if !matchedAnyCat {
+					return fmt.Errorf("finding taskKey %s is not currently failing in any specified category", tk)
+				}
+			}
+		}
+	}
+
+	rs.seenIDs[ev.EventID] = ev
+	return nil
+}
+
 func readLedgerEventsFromRoot(root *os.Root, loaded *LoadedFactory) ([]LedgerEvent, int, bool, error) {
 	if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
 		return nil, 0, false, err
@@ -985,7 +1285,7 @@ func readLedgerEventsFromRoot(root *os.Root, loaded *LoadedFactory) ([]LedgerEve
 	defer func() { _ = f.Close() }()
 
 	var events []LedgerEvent
-	seenIDs := map[string]LedgerEvent{}
+	integrity := newReplayIntegrityState()
 	corrupt := 0
 	endsWithNewline := true
 	reader := bufio.NewReaderSize(f, 64*1024)
@@ -1007,11 +1307,10 @@ func readLedgerEventsFromRoot(root *os.Root, loaded *LoadedFactory) ([]LedgerEve
 				ev, verr := validateRawLedgerEventLine(loaded, trimmed)
 				if verr != nil {
 					corrupt++
-				} else if _, dup := seenIDs[ev.EventID]; dup {
-					// P1-E: Append-only disk ledger MUST NOT contain duplicate eventIds (even with different recordedAt).
+				} else if serr := integrity.applyAndValidate(ev); serr != nil {
+					// P1-E: Enforce append-order duplicate eventId, supersedesEventId predecessor, and finding.taskKeys integrity!
 					corrupt++
 				} else {
-					seenIDs[ev.EventID] = ev
 					events = append(events, ev)
 				}
 			}
@@ -1084,10 +1383,12 @@ func planLedgerAppend(existing []LedgerEvent, corrupt int, endsWithNewline bool,
 		return nil, fmt.Errorf("events-v2.jsonl contains %d corrupt or schema-invalid line(s); refusing to append until repaired", corrupt)
 	}
 
-	existingByID := make(map[string]LedgerEvent, len(existing))
+	integrity := newReplayIntegrityState()
 	merged := append([]LedgerEvent{}, existing...)
 	for _, ev := range existing {
-		existingByID[ev.EventID] = ev
+		if err := integrity.applyAndValidate(ev); err != nil {
+			return nil, fmt.Errorf("existing ledger integrity failure: %w", err)
+		}
 	}
 
 	plan := &appendPlan{}
@@ -1096,14 +1397,16 @@ func planLedgerAppend(existing []LedgerEvent, corrupt int, endsWithNewline bool,
 		if err != nil {
 			return nil, fmt.Errorf("event %s: %w", ev.EventID, err)
 		}
-		if prev, exists := existingByID[ev.EventID]; exists {
+		if prev, exists := integrity.seenIDs[ev.EventID]; exists {
 			if !eventsSemanticallyEqual(prev, ev) {
 				return nil, fmt.Errorf("conflicting event already exists for eventId %s; pass --supersede or resolve conflicting duplicate source records", ev.EventID)
 			}
 			plan.effective = append(plan.effective, prev)
 			continue
 		}
-		existingByID[ev.EventID] = ev
+		if err := integrity.applyAndValidate(ev); err != nil {
+			return nil, fmt.Errorf("event %s: %w", ev.EventID, err)
+		}
 		plan.toWrite = append(plan.toWrite, raw)
 		plan.writtenIDs = append(plan.writtenIDs, ev.EventID)
 		plan.effective = append(plan.effective, ev)
@@ -1291,6 +1594,29 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 	}
 	refGroups := map[string]*refGroup{}
 	addRef := func(groupKey, refType, refURL, ts string, tsTime time.Time, taskKey string, effScore, tqScore LedgerScore) {
+		var failingCats []string
+		if !effScore.Passed && effScore.Applicable && effScore.Category != "" && effScore.Category != "pass" {
+			failingCats = append(failingCats, effScore.Category)
+		}
+		if !tqScore.Passed && tqScore.Applicable && tqScore.Category != "" && tqScore.Category != "pass" {
+			failingCats = append(failingCats, tqScore.Category)
+		}
+		if len(failingCats) == 0 {
+			// Do not attach a passing task to a finding's taskKeys.
+			return
+		}
+		// Deduplicate commit refs sharing long/short SHA prefix within the same V1 file.
+		if refURL != "" {
+			for k, existing := range refGroups {
+				if existing.refURL != "" && sameCanonicalRef(existing.refURL, refURL) {
+					groupKey = k
+					if len(refURL) > len(existing.refURL) {
+						existing.refURL = refURL
+					}
+					break
+				}
+			}
+		}
 		g, exists := refGroups[groupKey]
 		if !exists {
 			g = &refGroup{
@@ -1307,11 +1633,8 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 			g.recordedTm = tsTime
 			g.recordedAt = ts
 		}
-		if !effScore.Passed && effScore.Applicable && effScore.Category != "" && effScore.Category != "pass" {
-			g.categories[effScore.Category] = true
-		}
-		if !tqScore.Passed && tqScore.Applicable && tqScore.Category != "" && tqScore.Category != "pass" {
-			g.categories[tqScore.Category] = true
+		for _, c := range failingCats {
+			g.categories[c] = true
 		}
 		g.taskKeys[taskKey] = true
 	}
@@ -1324,13 +1647,13 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		if line == "" {
 			continue
 		}
-		// P1-D: Scan BOTH raw line AND recursively decoded JSON values (catches nested JSON credentials in reason!).
-		if serr := checkNoSecrets(line); serr != nil {
-			parseErrs = append(parseErrs, fmt.Sprintf("line %d: %v (redact raw V1 record before migrating)", lineNum, serr))
-			continue
-		}
+		// P1-D: Decode JSON first (unescaping \u0026/\u0040/etc.), then recursively scan every key/value!
 		var rawObj any
 		if uerr := json.Unmarshal([]byte(line), &rawObj); uerr != nil {
+			if serr := checkNoSecrets(line); serr != nil {
+				parseErrs = append(parseErrs, fmt.Sprintf("line %d: %v (redact raw V1 record before migrating)", lineNum, serr))
+				continue
+			}
 			parseErrs = append(parseErrs, fmt.Sprintf("line %d: invalid JSON", lineNum))
 			continue
 		}
@@ -1996,13 +2319,22 @@ func validateRefURLForFinding(source, event, refType, refURL string) error {
 		return fmt.Errorf("finding refUrl: %w", err)
 	}
 	u := strings.TrimSpace(refURL)
-	if refType == "legacy" && source != "v1_migration" {
-		return errors.New(`refType "legacy" is reserved for v1_migration events`)
+	if refType == "legacy" {
+		if source != "v1_migration" || event != "pr_merged" || u != "" {
+			return errors.New(`refType "legacy" is only valid on v1_migration pr_merged events with empty refUrl`)
+		}
+		return nil
 	}
 	validateHTTPS := func(pattern *regexp.Regexp, kind string) error {
 		parsed, err := url.Parse(u)
 		if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" || parsed.Hostname() == "" || parsed.Opaque != "" || parsed.User != nil {
 			return fmt.Errorf("%s requires valid credential-free https %s URL", event, kind)
+		}
+		if port := parsed.Port(); port != "" {
+			p, perr := strconv.Atoi(port)
+			if perr != nil || p < 1 || p > 65535 {
+				return fmt.Errorf("%s requires valid port in %s URL", event, kind)
+			}
 		}
 		if pattern != nil {
 			if !pattern.MatchString(parsed.Path) {
@@ -2152,30 +2484,30 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 					return fmt.Errorf("category cannot transition to proposal_created from status %q", curStatus)
 				}
 			case "pr_opened":
-				if slices.Contains(fs.EverMergedRefs, findingCopy.RefURL) {
+				if containsCanonicalRef(fs.EverMergedRefs, findingCopy.RefURL) {
 					return errors.New("cannot open PR ref that was already merged for this category")
 				}
 				if len(fs.OpenRefs) > 0 {
 					return errors.New("category already has an active open PR; close or merge it before opening another")
 				}
 			case "pr_merged":
-				// P1-B: Reject duplicate pr_merged on any ever-merged ref (even after reopen or trailing-slash variant)!
-				if findingCopy.RefURL != "" && slices.Contains(fs.EverMergedRefs, findingCopy.RefURL) {
+				// P1-B: Reject duplicate pr_merged on any ever-merged ref (including :0443 and Git short/long SHA equivalents)!
+				if findingCopy.RefURL != "" && containsCanonicalRef(fs.EverMergedRefs, findingCopy.RefURL) {
 					return errors.New("ref was already merged for this category; refusing duplicate pr_merged")
 				}
-				if len(fs.OpenRefs) > 0 && findingCopy.RefURL != "" && !slices.Contains(fs.OpenRefs, findingCopy.RefURL) {
+				if len(fs.OpenRefs) > 0 && findingCopy.RefURL != "" && !containsCanonicalRef(fs.OpenRefs, findingCopy.RefURL) {
 					return errors.New("category has a different active open PR; cannot mark unrelated ref merged")
 				}
 			case "pr_closed":
 				// P1-C: Allow closing ANY currently open ref for this cause (supports multiple V1 PRs on one cause!).
-				if !slices.Contains(fs.OpenRefs, findingCopy.RefURL) {
+				if !containsCanonicalRef(fs.OpenRefs, findingCopy.RefURL) {
 					return errors.New("refUrl is not an active open PR for this category")
 				}
 			case "verification_completed":
 				if curStatus != "monitoring" {
 					return fmt.Errorf("category cannot record verification_completed from status %q (must be monitoring after pr_merged)", curStatus)
 				}
-				if findingCopy.RefURL != "" && fs.ActiveRefURL != "" && findingCopy.RefURL != fs.ActiveRefURL {
+				if findingCopy.RefURL != "" && fs.ActiveRefURL != "" && !sameCanonicalRef(findingCopy.RefURL, fs.ActiveRefURL) {
 					return errors.New("active monitoring ref does not match verification refUrl")
 				}
 			case "finding_reopened":
@@ -2183,7 +2515,7 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 					return fmt.Errorf("category cannot record finding_reopened from status %q", curStatus)
 				}
 				if findingCopy.RefURL != "" {
-					matchesKnown := slices.Contains(fs.OpenRefs, findingCopy.RefURL) || slices.Contains(fs.MergedRefs, findingCopy.RefURL)
+					matchesKnown := containsCanonicalRef(fs.OpenRefs, findingCopy.RefURL) || containsCanonicalRef(fs.MergedRefs, findingCopy.RefURL)
 					if !matchesKnown {
 						return errors.New("refUrl does not match any active or merged ref for this category")
 					}
@@ -2483,6 +2815,21 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						}
 					}
 				}
+				findMatchingRefKey := func(targetURL string) (string, *refRecord, bool) {
+					if targetURL == "" {
+						return "", nil, false
+					}
+					if rr, ok := ct.refs[targetURL]; ok {
+						return targetURL, rr, true
+					}
+					for _, rk := range ct.refOrder {
+						rr := ct.refs[rk]
+						if rr.refURL != "" && sameCanonicalRef(rr.refURL, targetURL) {
+							return rk, rr, true
+						}
+					}
+					return "", nil, false
+				}
 				switch ev.Event {
 				case "finding_observed":
 					if ct.status == "" {
@@ -2500,7 +2847,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					if canonRefURL == "" {
 						continue
 					}
-					if existingRef, ok := ct.refs[canonRefURL]; ok && (existingRef.everMerged || existingRef.status == "pr_open") {
+					if _, existingRef, ok := findMatchingRefKey(canonRefURL); ok && (existingRef.everMerged || existingRef.status == "pr_open") {
 						continue
 					}
 					rr := ensureRef(ct, canonRefURL, ev.Finding.RefType, canonRefURL)
@@ -2527,11 +2874,13 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					refKey := canonRefURL
 					if refKey == "" {
 						refKey = "legacy:" + ev.EventID
-					}
-					// P1-B: If this canonical ref was EVER merged before (even if later reopened),
-					// never re-expand coverage or move mergedAt!
-					if existingRef, ok := ct.refs[refKey]; ok && existingRef.everMerged {
-						continue
+					} else if matchedKey, existingRef, ok := findMatchingRefKey(canonRefURL); ok {
+						// P1-B: If this canonical ref (or commit SHA prefix equivalent) was EVER merged before,
+						// never create a duplicate ref, re-expand coverage, or move mergedAt!
+						if existingRef.everMerged {
+							continue
+						}
+						refKey = matchedKey
 					}
 					rr := ensureRef(ct, refKey, ev.Finding.RefType, canonRefURL)
 					wasOpen := rr.status == "pr_open"
@@ -2558,7 +2907,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					reconcileOpenRef("monitoring")
 
 				case "pr_closed":
-					rr, ok := ct.refs[canonRefURL]
+					_, rr, ok := findMatchingRefKey(canonRefURL)
 					if !ok || rr.status != "pr_open" {
 						continue
 					}
@@ -2571,22 +2920,27 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					if ct.status != "monitoring" {
 						continue
 					}
-					if canonRefURL != "" && ct.activeRefURL != "" && canonRefURL != ct.activeRefURL {
+					if canonRefURL != "" && ct.activeRefURL != "" && !sameCanonicalRef(canonRefURL, ct.activeRefURL) {
 						continue
 					}
 					ct.status = "verified"
 					ct.lastTransitionAt = ev.RecordedAt
 
 				case "finding_reopened":
-					targetKey := canonRefURL
-					if targetKey == "" {
-						targetKey = ct.activeRefKey
-					}
-					if targetKey != "" {
-						rr, ok := ct.refs[targetKey]
+					var rr *refRecord
+					var ok bool
+					if canonRefURL != "" {
+						_, rr, ok = findMatchingRefKey(canonRefURL)
 						if !ok {
 							continue
 						}
+					} else if ct.activeRefKey != "" {
+						rr, ok = ct.refs[ct.activeRefKey]
+						if !ok {
+							continue
+						}
+					}
+					if rr != nil {
 						rr.status = "reopened"
 						rr.covered = map[string]bool{}
 					}
@@ -3048,14 +3402,31 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			proj = projectIDFilter
 		}
 
+		if err := checkNoSecrets(proj); err != nil {
+			return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
+		}
+		for _, idField := range []string{rawID, canonID, runID, th.Status, finishedAt} {
+			if err := checkNoSecrets(idField); err != nil {
+				return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
+			}
+		}
+		safeTitle := th.Title
+		if checkNoSecrets(safeTitle) != nil {
+			safeTitle = "[REDACTED: contained potential credential]"
+		}
+		safeLink := th.Link
+		if checkNoSecrets(safeLink) != nil {
+			safeLink = "[REDACTED: contained potential credential]"
+		}
+
 		base := CandidateDecision{
 			RootThreadID: canonID,
 			RawThreadID:  rawID,
 			RunID:        runID,
 			Status:       th.Status,
 			FinishedAt:   finishedAt,
-			Title:        th.Title,
-			Link:         th.Link,
+			Title:        safeTitle,
+			Link:         safeLink,
 		}
 
 		skip := func(reason string) {

@@ -212,7 +212,15 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	if err != nil {
 		return err
 	}
-	return writeJSON(stdout, res)
+	encoded, err := marshalJSONIndentNoEscape(res)
+	if err != nil {
+		return err
+	}
+	if err := checkNoSecrets(string(encoded)); err != nil {
+		return errors.New("select-candidates output blocked: potential credential detected")
+	}
+	_, err = stdout.Write(encoded)
+	return err
 }
 
 func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {

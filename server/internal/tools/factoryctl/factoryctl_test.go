@@ -2230,3 +2230,254 @@ func TestRound6FinalRegressions(t *testing.T) {
 		})
 	}
 }
+
+func TestRound7FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		ts1       = "2026-12-11T17:00:00Z"
+		ts2       = "2026-12-11T18:00:00Z"
+		ts3       = "2026-12-11T19:00:00Z"
+		ts4       = "2026-12-11T20:00:00Z"
+		prURL     = "https://github.com/opengent7/opengent/pull/10"
+		commit40  = "https://github.com/opengent7/opengent/commit/950094de1495aef8d9c0b3d4e0b63866a9bc5f80"
+		commit8   = "https://github.com/opengent7/opengent/commit/950094de"
+		v1Fixture = `{"timestamp":"2026-12-11T17:00:00Z","threadId":"original","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
+	)
+
+	// 1. P1-D: OpenGent gateway credentials (og_ticket, og_gw, X-OpenGent-Authorization, __Host-*),
+	// percent-encoded query param names (?%74oken=...), and nested percent-encoded redirect credentials
+	// are blocked across score-record & V1 migration, while REDACTED placeholders remain allowed.
+	marker := "ogt_FixtureFixtureFixtureZ"
+	for _, tc := range []struct {
+		name, text string
+		blocked    bool
+	}{
+		{"benign-url", "https://example.invalid/help?return_to=%2F", false},
+		{"redacted-og-ticket", "https://example.invalid/help?og_ticket=REDACTED&return_to=%2F", false},
+		{"redacted-bearer-header", "Authorization: Bearer REDACTED", false},
+		{"og-ticket-query", "https://example.invalid/_og/preview-session?og_ticket=" + marker + "&return_to=%2F", true},
+		{"og-gw-cookie", "Cookie: og_gw=" + marker, true},
+		{"host-cookie", "Cookie: __Host-og_session=" + marker, true},
+		{"opengent-auth-header", "X-OpenGent-Authorization: " + marker, true},
+		{"percent-encoded-query-key", "https://example.invalid/path?%74oken=" + marker, true},
+		{"percent-encoded-og-ticket", "https://example.invalid/path?%6f%67%5f%74%69%63%6b%65%74=" + marker, true},
+		{"nested-encoded-userinfo", "https://example.invalid/path?return_to=https%3A%2F%2Fdemo%3A" + marker + "%40example.invalid%2F", true},
+	} {
+		t.Run("cred-"+tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			in := JudgeInput{
+				ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause", Summary: tc.text}},
+			}
+			enc, _ := json.Marshal(in)
+			var out bytes.Buffer
+			serr := run([]string{"score-record", "--repo", repoRootForTest(t), "--ledger-dir", dir, "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(enc), &out)
+			if (serr != nil) != tc.blocked {
+				t.Fatalf("score-record blocked=%v got err=%v", tc.blocked, serr)
+			}
+			if bytes.Contains(out.Bytes(), []byte(marker)) || (serr != nil && strings.Contains(serr.Error(), marker)) {
+				t.Fatalf("score-record echoed credential marker")
+			}
+			mDir := t.TempDir()
+			reasonJSON, _ := json.Marshal(tc.text)
+			line := strings.Replace(v1Fixture, `"score":0.4`, `"score":0.4,"reason":`+string(reasonJSON), 1)
+			_ = os.WriteFile(filepath.Join(mDir, v1ScoresName), []byte(line+"\n"), 0o600)
+			_, dryErr := MigrateV1Ledger(loaded, mDir, "proj", true)
+			_, realErr := MigrateV1Ledger(loaded, mDir, "proj", false)
+			if (dryErr != nil) != tc.blocked || (realErr != nil) != tc.blocked {
+				t.Fatalf("v1 migration blocked=%v got dryErr=%v realErr=%v", tc.blocked, dryErr, realErr)
+			}
+			if tc.blocked {
+				backups, _ := filepath.Glob(filepath.Join(mDir, "opengent-scores.v1.backup-*.jsonl"))
+				if len(backups) != 0 {
+					t.Fatalf("blocked v1 migration must not write backup, got %v", backups)
+				}
+			}
+		})
+	}
+
+	// 2. P1-D: select-candidates sanitizes credentials in titles/links for BOTH selected and skipped threads.
+	for _, status := range []string{"completed", "running"} {
+		t.Run("select-sanitize-"+status, func(t *testing.T) {
+			threads := []T3ThreadSummary{{
+				ProjectID: "proj", ThreadID: "cand", LatestRunID: "r1", Status: status,
+				Title: "Inspect https://demo:" + marker + "@example.invalid/",
+				Link:  "[t](https://example.invalid/?og_ticket=" + marker + ")",
+			}}
+			inRaw, _ := json.Marshal(T3ThreadListInput{ProjectID: "proj", Threads: &threads})
+			var out bytes.Buffer
+			err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir()}, bytes.NewReader(inRaw), &out)
+			if err != nil {
+				t.Fatalf("select-candidates should sanitize title/link rather than fail: %v", err)
+			}
+			if bytes.Contains(out.Bytes(), []byte(marker)) {
+				t.Fatalf("select-candidates echoed credential marker in output: %s", out.String())
+			}
+			if !bytes.Contains(out.Bytes(), []byte("[REDACTED: contained potential credential]")) {
+				t.Fatalf("expected redaction placeholder in select-candidates output: %s", out.String())
+			}
+		})
+	}
+
+	// 3. P1-B: Numeric port normalization (:0443 == :443 == default) and long/short Git commit SHA equivalence (both directions).
+	for _, tc := range []struct{ name, first, next string }{
+		{"padded-0443", prURL, "https://github.com:0443/opengent7/opengent/pull/10"},
+		{"long-then-short-commit", commit40, commit8},
+		{"short-then-long-commit", commit8, commit40},
+	} {
+		t.Run("merge-id-"+tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			_, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "prior", RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+				ProjectID: "proj", Event: "pr_merged", RecordedAt: ts2,
+				Finding: LedgerFinding{Categories: []string{"cause"}, RefURL: tc.first},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, th := range []string{"one", "two", "three"} {
+				if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+					ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: ts3,
+					Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+				}, "rev", "drv", "mdl"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+				ProjectID: "proj", Event: "pr_merged", RecordedAt: ts4,
+				Finding: LedgerFinding{Categories: []string{"cause"}, RefURL: tc.next},
+			}); err == nil {
+				t.Fatalf("equivalent duplicate merge (%s) must be rejected", tc.name)
+			}
+			evs, corrupt, _ := readLedgerEvents(dir, loaded)
+			three := 3
+			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &three)
+			if st.Findings["cause"].UnresolvedCount != 3 || !st.Gate.ProposalAllowed {
+				t.Fatalf("equivalent duplicate merge (%s) must preserve 3 unresolved & proposalAllowed=true: %+v", tc.name, st.Gate)
+			}
+		})
+	}
+
+	// 4. P1-E: Append-order referential integrity catches missing/passed finding.taskKeys and missing/cross-task supersedesEventId.
+	for _, badTK := range []string{"proj|one|typo", "proj|passed|r1"} {
+		t.Run("replay-taskkey-"+badTK, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, th := range []string{"one", "two", "three"} {
+				_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
+					ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed", RecordedAt: ts1,
+					Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+				}, "rev", "drv", "mdl")
+			}
+			_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "passed", RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+			}, "rev", "drv", "mdl")
+			if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+				ProjectID: "proj", Event: "pr_merged", RecordedAt: ts2,
+				Finding: LedgerFinding{Categories: []string{"cause"}, RefURL: prURL, TaskKeys: []string{"proj|one|r1"}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name))
+			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+			var last LedgerEvent
+			_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
+			last.Finding.TaskKeys = []string{badTK}
+			enc, _ := marshalJSONNoEscape(last)
+			lines[len(lines)-1] = string(enc)
+			_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			evs, corrupt, _ := readLedgerEvents(dir, loaded)
+			three := 3
+			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &three)
+			if corrupt == 0 || st.Gate.ProposalAllowed {
+				t.Fatalf("invalid replay taskKey %q must mark corrupt & close gate: corrupt=%d gate=%+v", badTK, corrupt, st.Gate)
+			}
+		})
+	}
+	for _, kind := range []string{"missing-predecessor", "cross-task-predecessor"} {
+		t.Run("replay-supersedes-"+kind, func(t *testing.T) {
+			dir := t.TempDir()
+			evOne, _, _ := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "one", RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "two", RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "three", RunID: "r1", Status: "completed", RecordedAt: ts1,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+			}, "rev", "drv", "mdl")
+			_, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: "three", RunID: "r1", Status: "completed", RecordedAt: ts3, Supersede: true,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name))
+			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+			if kind == "missing-predecessor" {
+				lines = append(lines[:2], lines[3:]...)
+			} else {
+				var last LedgerEvent
+				_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
+				last.SupersedesEventID = evOne.EventID
+				enc, _ := marshalJSONNoEscape(last)
+				lines[len(lines)-1] = string(enc)
+			}
+			_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			evs, corrupt, _ := readLedgerEvents(dir, loaded)
+			two := 2
+			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &two)
+			if corrupt == 0 || st.Gate.ProposalAllowed {
+				t.Fatalf("supersedes damage %s must mark corrupt & close gate: corrupt=%d gate=%+v", kind, corrupt, st.Gate)
+			}
+		})
+	}
+
+	// 5. P1-E: Strict v1_migration constraints reject migrated finding_reopened, wrong runId, and missing frozen scorer.
+	for _, kind := range []string{"reopen-instead-of-merge", "wrong-run", "missing-score"} {
+		t.Run("v1-migration-damage-"+kind, func(t *testing.T) {
+			dir := t.TempDir()
+			line := v1Fixture
+			if kind == "reopen-instead-of-merge" {
+				line = strings.Replace(line, `"resolved":false`, `"resolved":true`, 1)
+			}
+			_ = os.WriteFile(filepath.Join(dir, v1ScoresName), []byte(line+"\n"), 0o600)
+			if _, err := MigrateV1Ledger(loaded, dir, "proj", false); err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name))
+			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+			var last LedgerEvent
+			_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
+			switch kind {
+			case "reopen-instead-of-merge":
+				last.Event = "finding_reopened"
+			case "wrong-run":
+				last.Task.RunID = "run"
+			case "missing-score":
+				delete(last.Scores, "efficiency")
+			}
+			enc, _ := marshalJSONNoEscape(last)
+			lines[len(lines)-1] = string(enc)
+			_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			evs, corrupt, _ := readLedgerEvents(dir, loaded)
+			two := 2
+			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &two)
+			if corrupt == 0 || st.Gate.ProposalAllowed {
+				t.Fatalf("v1_migration damage %s must mark corrupt & close gate: corrupt=%d gate=%+v", kind, corrupt, st.Gate)
+			}
+		})
+	}
+}
