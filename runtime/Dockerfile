@@ -1,6 +1,6 @@
 # OpenGent 实例 Runtime 镜像（make runtime-image 或 make runtime-image-multiarch 构建，上下文为 runtime/）。
 # 进程树：tini → og-init（仅留 CAP_SETUID/SETGID）→ runtime-agent（og-runtime:10002）+ T3（agent:10001，只监听 127.0.0.1:3773）。
-# 分层顺序（按变更频率由低到高排列，避免高频 t3code / 平台二进制改动击穿 1.86 GB 的 CLI 层缓存）：
+# 分层顺序（按变更频率由低到高排列，避免高频 t3code / 平台二进制改动击穿核心 CLI 层缓存）：
 #   基础 OS 与 Chrome 依赖 → envd → code-server → 核心 Agent CLI（npm + agy）→ R8 包装脚本与 /etc 配置 → T3 归档 → 平台二进制与元数据。
 # 版本元数据（OCI Labels 与 /opt/opengent/runtime.json）统一由构建脚本注入，直接 docker build 时回退到默认值。
 # 基础镜像按多架构 index digest 固定，升级时同步更新标签与顶部 index digest：
@@ -39,8 +39,8 @@ RUN set -eu; case "$(uname -m)" in \
     echo "${sum}  /tmp/code-server.tar.gz" | sha256sum -c -; \
     mkdir -p /opt/code-server && tar -xzf /tmp/code-server.tar.gz -C /opt/code-server --strip-components=1 --no-same-owner; \
     rm -f /tmp/code-server.tar.gz; /opt/code-server/bin/code-server --version >/dev/null; rm -rf /root/.config /root/.local
-# 核心 Agent CLI 固定版本层（置于高频变更的 T3_VERSION 之前，避免每次 t3code 提交重装并重传 ~1.86 GB 双架构 CLI 层；D-131）。
-# npm 下载可选平台二进制失败时仅告警：安装后实测 --version 确保可执行；使用 BuildKit cache mount 缓存 npm 包。
+# 核心 Agent CLI 固定版本层（置于高频变更的 T3_VERSION 之前，避免每次 t3code 提交重装并重传双架构 CLI 层；D-131）。
+# npm 下载可选平台二进制失败时仅告警：安装后固定单份平台二进制并清理 @opencode/cli 冗余架构/musl 副本（amd64 节省 ~780 MiB、arm64 节省 ~255 MiB，并锁定 x64-baseline 防止无 AVX2 沙箱宿主机 SIGILL），随后实测 --version 确保可执行；使用 BuildKit cache mount 缓存 npm 包。
 ARG TARGETARCH
 ARG CODEX_VERSION=0.162.1
 ARG CLAUDE_CODE_VERSION=2.1.300
@@ -52,6 +52,15 @@ RUN --mount=type=cache,id=runtime-npm-${TARGETARCH},target=/root/.npm \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       "@opencode/cli@${OPENCODE_VERSION}" \
       "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+ && case "$(uname -m)" in \
+      x86_64)  oc_bin="/usr/local/lib/node_modules/@opencode/cli/node_modules/@opencode/cli-linux-x64-baseline/bin/opencode" ;; \
+      aarch64) oc_bin="/usr/local/lib/node_modules/@opencode/cli/node_modules/@opencode/cli-linux-arm64/bin/opencode" ;; \
+      *)       oc_bin="" ;; \
+    esac \
+ && if [ -n "$oc_bin" ] && [ -f "$oc_bin" ]; then \
+      ln -f "$oc_bin" /usr/local/lib/node_modules/@opencode/cli/bin/opencode.exe; \
+    fi \
+ && rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules/@opencode \
  && codex --version && claude --version && opencode --version && pi --version \
  && rm -rf /root/.config /root/.cache /root/.local /root/.claude* /root/.codex /root/.opencode /root/.pi
 # Antigravity（agy）CLI 固定版本层：官方多架构 tar.gz + sha512 校验；默认受 R8 包装脚本禁用个人 OAuth 登录（D-131）。

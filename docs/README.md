@@ -107,7 +107,6 @@ flowchart LR
 | --- | --- | --- |
 | [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.57）；§8.9 为项目托管云主机与 K8s 实例扩缩容规划，§18.2 记录未决问题 #28–#31 |
 | [plan-client-instance-environment.md](design/plan-client-instance-environment.md) | 进行中 | 客户端与平台融合的需求与方案：实例即云端环境、"选 Agent 即开始"、Provider 热生效与休眠缓存只读体验（步骤 4/5/15 与被动 409 已合入） |
-| [plan-runtime-provider-catalog.md](design/plan-runtime-provider-catalog.md) | 进行中 | Runtime 镜像自描述自动登记、核心 CLI 分层预装（`opencode` / `pi` / `antigravity`）、通道收敛与统一声明式 T3 Provider 策略（D-131；Phase 1–4 已沉淀至 `runtime/arch-capabilities.md`，余 Phase 0 真机实测待补录） |
 | [plan-model-gateway-chatgpt.md](design/plan-model-gateway-chatgpt.md) | 草稿（暂缓，D-099） | 模型网关的 ChatGPT 订阅账户（D-096）：设备码登录、令牌加密保存与刷新、Codex 后端推理、额度窗口与条款风险（与 PRD §18.2 #31 联动评估） |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证历史快照：T3 Code 改造可行性、gVisor、出站代理、双模式；部分自研门控后续由原生 `ManagedPolicy` 替代（D-131） |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估历史快照：统一 Provider 接口与实例主动隧道（D-046）；驱动拆分结论后续由 D-128 更新为 6 独立驱动 |
@@ -153,6 +152,7 @@ flowchart LR
 | --- | --- | --- |
 | [plan-api-and-data-model.md](archive/plan-api-and-data-model.md) | 已完成 | 初版平台 API、Gateway 代理、隧道协议与数据模型设计（从 PRD v1.18 拆出；现行契约见 `openapi.yaml`、`server/proto/` 与迁移 SQL） |
 | [plan-execution-runtime.md](archive/plan-execution-runtime.md) | 已完成 | 初版 Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（有效内容已沉淀至 `runtime/arch-platform.md` / `arch-provider.md` / `arch-capabilities.md`） |
+| [plan-runtime-provider-catalog.md](archive/plan-runtime-provider-catalog.md) | 已完成 | Runtime 镜像自描述自动登记、核心 CLI 分层预装（`opencode` / `pi` / `antigravity`）、通道收敛与统一声明式 T3 Provider 策略（D-131；Phase 0–4 全部收口并沉淀至 `runtime/arch-capabilities.md`） |
 | [acceptance-logs-2026-10.md](archive/acceptance-logs-2026-10.md) | 已完成 | 2026-10 公网中继、沙箱免费账号/出站红线及桌面端 macOS x64 / Windows x64 历史真实验收流水记录（从 `ops-sandbox-target.md` 与 `dev-desktop-release.md` 归档迁入） |
 | [prd-opengent-overview.html](archive/prd-opengent-overview.html) | 已废弃 | 早期单文件 HTML 需求概览页（v1.18 历史快照，已归档下线；系统概览见根目录 `README.md` 与 `runtime/arch-platform.md`） |
 | [plan-admin-web-console.md](archive/plan-admin-web-console.md) | 已完成 | Admin Web 控制台布局、租户区 6 组导航与平台/租户双层概览（PRD v1.43） |
@@ -202,3 +202,4 @@ flowchart LR
 | `docs/runtime/ops-t3code-sync.md` | [runtime/dev-t3code-sync.md](runtime/dev-t3code-sync.md) | 2026-12-12 |
 | `docs/runtime/ops-release.md` | [runtime/dev-release.md](runtime/dev-release.md) | 2026-12-12 |
 | `docs/runtime/ops-desktop-release.md` | [runtime/dev-desktop-release.md](runtime/dev-desktop-release.md) | 2026-12-12 |
+| `docs/design/plan-runtime-provider-catalog.md` | [archive/plan-runtime-provider-catalog.md](archive/plan-runtime-provider-catalog.md) | 2026-12-12 |
