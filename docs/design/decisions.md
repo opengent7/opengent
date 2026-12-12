@@ -1,7 +1,7 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；新增 D-140–D-142，补齐 D-009/D-022/D-029/D-095/D-100/D-105/D-124/D-125 修订与消歧标记，清理未入库笔记引用）
+> 最后核对：2026-12-12（基线提交 e86fa68e；新增 D-143 模块化 Runtime CLI 拆层与按需变体基座合成）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
@@ -13,8 +13,19 @@
 | 文档与同步治理 | D-140（常规 T3 同步退出 ADR/PRD）、D-101 / D-142（统一版本号与正式标签重编） |
 | 生命周期与访问 | D-141（被动访问不唤醒返回 409）、D-029 / PRD v1.55（默认零宽限删除）、D-118（实例环境 ID） |
 | 模型网关与隐私 | D-057（凭据代换）、D-076 / D-078 / D-085 / D-122 / D-123 / D-124a / D-125a / D-127 / D-129 / D-133 / D-134 / D-136 / D-137 / D-142 |
-| Runtime 与能力中心 | D-126（远程 MCP Gateway 代理）、D-131（镜像自描述、CLI 预装与统一 `ManagedPolicy`）、D-133（Instructions/Subagents）、D-134（`skill_scan_high_action`） |
+| Runtime 与能力中心 | D-126（远程 MCP Gateway 代理）、D-131（镜像自描述、CLI 预装与统一 `ManagedPolicy`）、D-143（`COPY --link` CLI 拆层与按需变体基座合成）、D-133（Instructions/Subagents）、D-134（`skill_scan_high_action`） |
 | 执行目标与部署 | D-046 / D-128（统一 Provider 与 6 沙箱驱动）、D-081（自定义镜像）、D-087（桌面自签名）、D-114（Compute Fleet 边界）、D-119（PG 18） |
+
+## D-143 Runtime 模块化 CLI 拆层（`COPY --link`）与按需变体基座合成（2026-12-12，有效；补充修订 D-131 / D-081）
+
+- 背景：D-131 在默认 Runtime 镜像中统一预装 5 个核心 Provider CLI（`claude-code`、`codex`、`opencode`、`pi`、`antigravity`），实测 amd64 压缩总计 `1,070.8 MiB`，其中 5 个 CLI 层合计占 `539.6 MiB`（`50.4%`，解压 `1.35 GiB`）。仅使用单一 Provider（例如仅用 Codex）的租户或自定义镜像在节点冷拉取、沙箱模板体积及二进制攻击面上承担了不必要的开销。同时，如改为租户构建期通过 `COPY --from` 或现场 `npm install` 拼装，会与现有单基座 BuildKit 上下文（`--opt context:base=oci-layout://base@<digest>`）、单仓库拉取令牌、`ImageProtectedRoots`（禁止租户层改写 `/opt/opengent/runtime.json`）及 `CheckBaseLayers` / `MaxAddedBytes` / Trivy 新增层校验全面冲突。
+- 决策（经架构对抗审核收敛确认）：
+  1. **`runtime/Dockerfile` 按 Provider 独立 `COPY --link` 拆层**：将 5 个内置 Provider CLI 拆分为独立多阶段构建目标，每层携带独立清单片段 `/opt/opengent/runtime.d/cli/<key>.json` 并以 `COPY --link` 追加在 `base`（0 Provider，`~531 MiB`）之上形成 `full` 变体，写入 `io.opengent.runtime.variant` 与 `io.opengent.runtime.cli_order` 标签。官方每个 Runtime 版本仅发布 `full`（及可选 `base`），不发布 $2^N$ 官方组合，CLI 升级与回滚锚点仍完全跟随 `runtime_versions`（维持 D-131 原则）。
+  2. **控制面通过 OCI Manifest 直接合成变体基座**：新增 `runtime_version_variants` 子表（`(runtime_version_id, variant_key, platform)`），自定义镜像规范升级支持 `version: 2` 及一等字段 `providers`（不填或 `version: 1` 维持 `full` 向后兼容）。构建时控制面通过 `go-containerregistry` `mutate.Append` 从同版本的 `base` + 所选 Provider 层直接合成变体 manifest 写入内置 Registry `platform/` 命名空间并缓存，随后将合成基座作为 `base_image_ref` 交给既有单基座 BuildKit 流水线——层 digest 与标准版逐字节共享去重，`CheckBaseLayers`、存储配额与 Trivy 均按平台基座自然处理，零白名单特例。
+  3. **镜像内零 Provider 兼容与策略取交集**：R8 包装脚本在真实 CLI 缺失时打印双语提示并退出 `127`；`runtime-agent` 与 `og-init` 合并读取 `/opt/opengent/runtime.json` 及 `/opt/opengent/runtime.d/cli/*.json`；`selfcheck` 按镜像声明跳过未包含的可选 CLI；`runtime-agent` 以 `租户启用驱动 ∩ (镜像已装 CLI ∪ 通道 C 就绪覆盖 ∪ 旧版挂载制品)` 生成 `ManagedPolicy`（全空时不写空 `allowedDrivers` 数组）。
+  4. **暂不将 `code-server` 纳入 MVP 可勾选项**：IDE 门控当前按 `runtime_versions.features` 粒度判断，留待后续变体级 `features` 门控落地后再评估。
+- 放弃：租户构建机内 `COPY --from` / 现场 `npm install`；为 Provider 制品建立独立于 `runtime_versions` 的版本与 `auto_rebuild` 生命周期；对计量/Trivy 按层 digest 开特例；官方预发布 $2^N$ 种组合。
+- 影响：修改 `runtime/Dockerfile`、`runtime/bin/*`、`runtime/scripts/write-runtime-manifest.py`、`scripts/build-runtime-multiarch.sh`、`server/internal/{domain,oginit,runtimeagent,registry,service,store}`、`server/api/openapi.yaml`、`admin-web` 自定义镜像编辑器与 `docs/runtime/ops-image-build.md`。
 
 ## D-142 Magpie 订阅插件准入冻结、D-129 开关关闭同步清库与正式标签版本一致契约（2026-12-12，有效；部分修订 D-095 / D-100 / D-129 / D-134）
 

@@ -778,9 +778,48 @@ func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput
 				"scope": "tenant", "quota": "image_build_minutes", "limit": *limit, "used_seconds": used,
 			})
 		}
+		baseImageRef := rv.ImageRef
+		spec, err := domain.ParseCustomImageSpec(rev.Spec)
+		if err != nil {
+			return err
+		}
+		sel, custom, err := spec.SelectedProviders()
+		if err != nil {
+			return errs.New(errs.CodeInvalidState, "the revision has invalid provider selection").
+				WithDetails(map[string]any{"revision": rev.Revision})
+		}
+		if custom {
+			variantKey := domain.RuntimeVariantKey(sel)
+			if variantKey != domain.RuntimeVariantFull {
+				v, verr := q.GetRuntimeVersionVariant(ctx, sqlc.GetRuntimeVersionVariantParams{
+					RuntimeVersionID: rv.ID, VariantKey: variantKey, Platform: settings.Platforms[0],
+				})
+				switch {
+				case verr == nil:
+					baseImageRef = v.ImageRef
+				case errors.Is(verr, pgx.ErrNoRows):
+					missingProvider := len(rv.CliOrder) == 0
+					for _, p := range sel {
+						if !slices.Contains(rv.CliOrder, p) {
+							missingProvider = true
+							break
+						}
+					}
+					if missingProvider {
+						return errs.New(errs.CodeInvalidState, "the selected runtime version does not support modular provider variants").
+							WithDetails(map[string]any{"reason": "runtime_variants_unsupported", "runtime_version_id": rv.ID, "variant": variantKey})
+					}
+					if !s.builds.CanSynthesizeVariants() {
+						return errs.New(errs.CodeBuildServiceUnavailable, "modular runtime variant synthesis is not configured")
+					}
+				default:
+					return verr
+				}
+			}
+		}
 		b, err := q.CreateCustomImageBuild(ctx, sqlc.CreateCustomImageBuildParams{
 			ID: ids.New(ids.CustomImageBuild), TenantID: a.tenantID, ProjectID: img.ProjectID, CustomImageID: id,
-			Revision: rev.Revision, RuntimeVersionID: rv.ID, BaseImageRef: rv.ImageRef, Platform: settings.Platforms[0],
+			Revision: rev.Revision, RuntimeVersionID: rv.ID, BaseImageRef: baseImageRef, Platform: settings.Platforms[0],
 			Trigger: domain.BuildTriggerManual, CreatedBy: text(a.p.UserID),
 		})
 		if isUniqueViolation(err) {

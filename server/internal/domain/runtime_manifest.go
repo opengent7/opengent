@@ -16,6 +16,10 @@ import (
 const (
 	RuntimeManifestSchema = 1
 	RuntimeManifestPath   = "/opt/opengent/runtime.json"
+	RuntimeCLIManifestDir = "/opt/opengent/runtime.d/cli"
+
+	RuntimeVariantBase = "base"
+	RuntimeVariantFull = "full"
 
 	RuntimeLabelPrefix           = "io.opengent.runtime."
 	RuntimeLabelSchema           = RuntimeLabelPrefix + "schema"
@@ -24,8 +28,11 @@ const (
 	RuntimeLabelMinClientVersion = RuntimeLabelPrefix + "min_client_version"
 	RuntimeLabelFeatures         = RuntimeLabelPrefix + "features"
 	RuntimeLabelCLIPrefix        = RuntimeLabelPrefix + "cli."
+	RuntimeLabelVariant          = RuntimeLabelPrefix + "variant"
+	RuntimeLabelCLIOrder         = RuntimeLabelPrefix + "cli_order"
 
 	MaxRuntimeManifestBytes    = 64 << 10
+	MaxRuntimeCLIFragmentBytes = 4 << 10
 	MaxRuntimeManifestFeatures = 32
 	MaxRuntimeManifestCLIs     = 64
 	MaxRuntimeLabelValueBytes  = 4096
@@ -38,15 +45,50 @@ var (
 	ErrRuntimeManifestTooLarge          = errors.New("runtime manifest exceeds size limit")
 )
 
-var runtimeCLIKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var (
+	runtimeCLIKeyPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	runtimeVariantKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]{0,127}$`)
+)
 
-// RuntimeManifest 描述 Runtime 镜像内置版本、支持的能力与预装 CLI（D-131）。
-// 镜像中同时以 OCI Labels 与只读文件 /opt/opengent/runtime.json 携带，二者语义等价。
+// RuntimeCLIFragment 描述单个模块化 Provider CLI 镜像层写入 /opt/opengent/runtime.d/cli/<key>.json 的只读清单片段（D-143）。
+type RuntimeCLIFragment struct {
+	Key     string `json:"key"`
+	Version string `json:"version"`
+}
+
+func ParseRuntimeCLIFragmentJSON(raw []byte) (RuntimeCLIFragment, error) {
+	if len(raw) > MaxRuntimeCLIFragmentBytes {
+		return RuntimeCLIFragment{}, ErrRuntimeManifestTooLarge
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var f RuntimeCLIFragment
+	if err := dec.Decode(&f); err != nil {
+		return RuntimeCLIFragment{}, fmt.Errorf("%w: %w", ErrInvalidRuntimeManifest, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return RuntimeCLIFragment{}, fmt.Errorf("%w: unexpected trailing JSON data", ErrInvalidRuntimeManifest)
+	}
+	key := strings.TrimSpace(f.Key)
+	if !runtimeCLIKeyPattern.MatchString(key) {
+		return RuntimeCLIFragment{}, fmt.Errorf("%w: %q", ErrInvalidRuntimeCLIKey, f.Key)
+	}
+	ver := strings.TrimSpace(f.Version)
+	if err := ValidateVersion(ver); err != nil {
+		return RuntimeCLIFragment{}, fmt.Errorf("%w: cli %q version: %w", ErrInvalidRuntimeManifest, key, err)
+	}
+	return RuntimeCLIFragment{Key: key, Version: ver}, nil
+}
+
+// RuntimeManifest 描述 Runtime 镜像内置版本、支持的能力与预装 CLI（D-131、D-143）。
+// 镜像中同时以 OCI Labels 与只读文件 /opt/opengent/runtime.json（加 /opt/opengent/runtime.d/cli/*.json）携带，语义等价。
 type RuntimeManifest struct {
 	Schema           int               `json:"schema"`
 	Version          string            `json:"version"`
 	T3Version        string            `json:"t3_version"`
 	MinClientVersion string            `json:"min_client_version,omitempty"`
+	Variant          string            `json:"variant,omitempty"`
+	CLIOrder         []string          `json:"cli_order,omitempty"`
 	Features         []string          `json:"features"`
 	CLIs             map[string]string `json:"clis,omitempty"`
 }
@@ -104,11 +146,36 @@ func (m RuntimeManifest) Normalize() (RuntimeManifest, error) {
 			clis[key] = ver
 		}
 	}
+	variant := strings.TrimSpace(m.Variant)
+	if variant != "" && !runtimeVariantKeyPattern.MatchString(variant) {
+		return RuntimeManifest{}, fmt.Errorf("%w: invalid variant %q", ErrInvalidRuntimeManifest, m.Variant)
+	}
+	if len(m.CLIOrder) > MaxRuntimeManifestCLIs {
+		return RuntimeManifest{}, fmt.Errorf("%w: too many cli_order entries (%d)", ErrInvalidRuntimeManifest, len(m.CLIOrder))
+	}
+	var cliOrder []string
+	if len(m.CLIOrder) > 0 {
+		seenOrder := make(map[string]bool, len(m.CLIOrder))
+		cliOrder = make([]string, 0, len(m.CLIOrder))
+		for _, rawKey := range m.CLIOrder {
+			key := strings.TrimSpace(rawKey)
+			if !runtimeCLIKeyPattern.MatchString(key) {
+				return RuntimeManifest{}, fmt.Errorf("%w: %q", ErrInvalidRuntimeCLIKey, rawKey)
+			}
+			if seenOrder[key] {
+				return RuntimeManifest{}, fmt.Errorf("%w: duplicate cli_order key %q", ErrInvalidRuntimeCLIKey, key)
+			}
+			seenOrder[key] = true
+			cliOrder = append(cliOrder, key)
+		}
+	}
 	return RuntimeManifest{
 		Schema:           RuntimeManifestSchema,
 		Version:          version,
 		T3Version:        t3Version,
 		MinClientVersion: minClient,
+		Variant:          variant,
+		CLIOrder:         cliOrder,
 		Features:         features,
 		CLIs:             clis,
 	}, nil
@@ -116,6 +183,9 @@ func (m RuntimeManifest) Normalize() (RuntimeManifest, error) {
 
 func (m RuntimeManifest) Clone() RuntimeManifest {
 	out := m
+	if m.CLIOrder != nil {
+		out.CLIOrder = slices.Clone(m.CLIOrder)
+	}
 	if m.Features != nil {
 		out.Features = slices.Clone(m.Features)
 	}
@@ -173,11 +243,21 @@ func ParseRuntimeManifestLabels(labels map[string]string) (RuntimeManifest, erro
 		}
 		clis[strings.TrimPrefix(k, RuntimeLabelCLIPrefix)] = v
 	}
+	var cliOrder []string
+	if rawOrder := strings.TrimSpace(labels[RuntimeLabelCLIOrder]); rawOrder != "" {
+		for part := range strings.SplitSeq(rawOrder, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				cliOrder = append(cliOrder, p)
+			}
+		}
+	}
 	return (RuntimeManifest{
 		Schema:           schema,
 		Version:          labels[RuntimeLabelVersion],
 		T3Version:        labels[RuntimeLabelT3Version],
 		MinClientVersion: labels[RuntimeLabelMinClientVersion],
+		Variant:          labels[RuntimeLabelVariant],
+		CLIOrder:         cliOrder,
 		Features:         features,
 		CLIs:             clis,
 	}).Normalize()
@@ -196,6 +276,12 @@ func (m RuntimeManifest) Labels() (map[string]string, error) {
 	}
 	if norm.MinClientVersion != "" {
 		out[RuntimeLabelMinClientVersion] = norm.MinClientVersion
+	}
+	if norm.Variant != "" {
+		out[RuntimeLabelVariant] = norm.Variant
+	}
+	if len(norm.CLIOrder) > 0 {
+		out[RuntimeLabelCLIOrder] = strings.Join(norm.CLIOrder, ",")
 	}
 	for k, v := range norm.CLIs {
 		out[RuntimeLabelCLIPrefix+k] = v

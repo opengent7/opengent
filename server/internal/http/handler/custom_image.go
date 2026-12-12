@@ -13,6 +13,13 @@ func specFromDTO(s gen.CustomImageSpec) domain.CustomImageSpec {
 		Version: s.Version, Apt: deref(s.Apt), Npm: deref(s.Npm), Pip: deref(s.Pip),
 		Env: deref(s.Env), PathPrepend: deref(s.PathPrepend), Run: deref(s.Run),
 	}
+	if s.Providers != nil {
+		providers := make([]string, len(*s.Providers))
+		for i, p := range *s.Providers {
+			providers[i] = string(p)
+		}
+		out.Providers = &providers
+	}
 	if s.Files != nil {
 		out.Files = mapSlice(*s.Files, func(f gen.CustomImageFile) domain.CustomImageFile {
 			return domain.CustomImageFile{Path: f.Path, Mode: deref(f.Mode), Content: f.Content}
@@ -28,6 +35,13 @@ func specDTO(s domain.CustomImageSpec) gen.CustomImageSpec {
 		Files: optSlice(mapSlice(s.Files, func(f domain.CustomImageFile) gen.CustomImageFile {
 			return gen.CustomImageFile{Path: f.Path, Mode: optStr(f.Mode), Content: f.Content}
 		})),
+	}
+	if s.Providers != nil {
+		providers := make([]gen.CustomImageSpecProviders, len(*s.Providers))
+		for i, p := range *s.Providers {
+			providers[i] = gen.CustomImageSpecProviders(p)
+		}
+		out.Providers = &providers
 	}
 	if len(s.Env) > 0 {
 		out.Env = ptr(s.Env)

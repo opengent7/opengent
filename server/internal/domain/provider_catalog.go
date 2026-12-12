@@ -277,6 +277,52 @@ func AgentKeyForProvider(driver, acpKey string) string {
 	return ""
 }
 
+// SelectableRuntimeCLIs 返回默认预装在完整版 Runtime 镜像中、可按需勾选的 CLI key 列表（字典序，D-143）。
+func SelectableRuntimeCLIs() []string {
+	var keys []string
+	for _, d := range providerCatalog {
+		if d.PreinstalledByDefault && d.AgentKey != "" && !slices.Contains(keys, d.AgentKey) {
+			keys = append(keys, d.AgentKey)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// NormalizeSelectedRuntimeCLIs 校验并规范化自定义镜像勾选的 Runtime Provider CLI 集合（去重、字典序，空切片返回非 nil []string{}）。
+func NormalizeSelectedRuntimeCLIs(raw []string) ([]string, error) {
+	allowed := SelectableRuntimeCLIs()
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		key := strings.TrimSpace(item)
+		if key == "" || !slices.Contains(allowed, key) {
+			return nil, fmt.Errorf("%w: unsupported runtime provider %q", ErrInvalidRuntimeCLIKey, item)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// RuntimeVariantKey 由已规范化的 CLI key 集合生成稳定变体标识：空集合 -> "base"，全量预装 -> "full"，其余按 '+' 拼接。
+func RuntimeVariantKey(selected []string) string {
+	if len(selected) == 0 {
+		return RuntimeVariantBase
+	}
+	sorted := slices.Clone(selected)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	if slices.Equal(sorted, SelectableRuntimeCLIs()) {
+		return RuntimeVariantFull
+	}
+	return strings.Join(sorted, "+")
+}
+
 func ValidateTenantProviderKey(driver, acpKey string) (ProviderDefinition, error) {
 	def, ok := LookupProviderDefinition(strings.TrimSpace(driver))
 	if !ok {

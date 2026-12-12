@@ -192,11 +192,13 @@ WHERE t.type IN ('docker', 'kubernetes') AND (t.role = 'builder' OR t.build_enab
 ORDER BY n.created_at, n.id;
 
 -- name: ClaimImageBuild :one
--- 派发：排队中的构建进入 preparing 并记录构建机与截止时间；并发派发时后到者得到 no rows。
+-- 派发：排队中的构建进入 preparing 并记录构建机、截止时间与最终变体基座；并发派发时后到者得到 no rows。
 UPDATE custom_image_builds
 SET status = 'preparing', builder_target_id = sqlc.arg('builder_target_id'), builder_node_id = sqlc.arg('builder_node_id'),
     started_at = sqlc.arg('now'), deadline_at = sqlc.arg('deadline_at'), last_report_at = sqlc.arg('now'),
-    image_repository = sqlc.arg('image_repository'), updated_at = now()
+    image_repository = sqlc.arg('image_repository'),
+    base_image_ref = COALESCE(sqlc.narg('base_image_ref'), base_image_ref),
+    updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status = 'queued'
 RETURNING *;
 

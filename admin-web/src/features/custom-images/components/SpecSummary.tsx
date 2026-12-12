@@ -16,11 +16,32 @@ export function SpecSummary({ spec }: SpecSummaryProps) {
   const env = Object.entries(spec.env ?? {});
   const files = spec.files ?? [];
   const run = spec.run ?? [];
+  const hasCustomProviders = spec.providers !== undefined;
   const empty =
-    lists.every((l) => l.items.length === 0) && !env.length && !files.length && !run.length;
+    !hasCustomProviders &&
+    lists.every((l) => l.items.length === 0) &&
+    !env.length &&
+    !files.length &&
+    !run.length;
   if (empty) return <p className="text-sm text-muted-foreground">{t("spec.empty")}</p>;
   return (
     <dl className="grid grid-cols-1 gap-x-6 gap-y-4 text-sm md:grid-cols-[10rem_1fr]">
+      {hasCustomProviders ? (
+        <div className="contents">
+          <dt className="text-muted-foreground">{t("spec.providers")}</dt>
+          <dd className="flex flex-wrap gap-1.5">
+            {(spec.providers ?? []).length === 0 ? (
+              <Badge variant="secondary">{t("spec.providersNoneBadge")}</Badge>
+            ) : (
+              (spec.providers ?? []).map((p) => (
+                <Badge key={p} variant="outline" className="font-mono">
+                  {p}
+                </Badge>
+              ))
+            )}
+          </dd>
+        </div>
+      ) : null}
       {lists
         .filter((l) => l.items.length > 0)
         .map((l) => (

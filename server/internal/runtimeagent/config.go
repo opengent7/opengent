@@ -185,12 +185,34 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			{Driver: domain.ProviderDriverCodex, Protocol: adapter.GatewayResponses},
 		}
 	}
+	cliInstalled := func(driver string) (bool, string) {
+		if req.InstalledCLIs == nil {
+			return true, ""
+		}
+		def, ok := domain.LookupProviderDefinition(driver)
+		if !ok || def.AgentKey == "" {
+			return true, ""
+		}
+		return req.InstalledCLIs[def.AgentKey], def.AgentKey
+	}
+	warnedMissingCLI := map[string]bool{}
+	var policyFallbackDrivers []string
 	seenDrivers := map[string]bool{}
 	for _, dp := range policies {
 		if seenDrivers[dp.Driver] {
 			continue
 		}
 		seenDrivers[dp.Driver] = true
+		if ok, key := cliInstalled(dp.Driver); !ok {
+			if !slices.Contains(policyFallbackDrivers, dp.Driver) {
+				policyFallbackDrivers = append(policyFallbackDrivers, dp.Driver)
+			}
+			if !warnedMissingCLI[dp.Driver] {
+				warnedMissingCLI[dp.Driver] = true
+				out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s skipped: CLI %s is not installed in this runtime image", dp.Driver, key))
+			}
+			continue
+		}
 		switch dp.Driver {
 		case domain.ProviderDriverClaudeAgent:
 			proto := dp.Protocol
@@ -235,6 +257,16 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		csv := domain.FormatPersonalLoginDriversEnv(personalLoginDrivers)
 		out.Env[domain.EnvPersonalLoginDrivers] = csv
 		for _, drv := range personalLoginDrivers {
+			if ok, key := cliInstalled(drv); !ok {
+				if !slices.Contains(policyFallbackDrivers, drv) {
+					policyFallbackDrivers = append(policyFallbackDrivers, drv)
+				}
+				if !warnedMissingCLI[drv] {
+					warnedMissingCLI[drv] = true
+					out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s skipped: CLI %s is not installed in this runtime image", drv, key))
+				}
+				continue
+			}
 			if !slices.Contains(enabledDrivers, drv) {
 				enabledDrivers = append(enabledDrivers, drv)
 			}
@@ -285,8 +317,14 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		out.CapEnvKeys = capKeys
 	}
 	if req.ManagedPolicy {
+		policyDrivers := enabledDrivers
+		if len(policyDrivers) == 0 && len(out.ACPAgents) == 0 && len(policyFallbackDrivers) > 0 {
+			// 交集为空时禁止省略 allowedDrivers（否则 T3 会按 undefined 放开所有内置驱动，包括 Cursor/Kiro 等，违反 R8）；
+			// 回退到租户策略启用的驱动列表保持 fail-closed，缺失的二进制由包装脚本 127 与 R8 拦截兜底（D-143）。
+			policyDrivers = policyFallbackDrivers
+		}
 		doc := domain.BuildManagedPolicyDocument(domain.ManagedPolicyInput{
-			EnabledDrivers: enabledDrivers,
+			EnabledDrivers: policyDrivers,
 			HasACPAgents:   len(out.ACPAgents) > 0,
 			DriverEnv:      managedDriverEnv,
 		})

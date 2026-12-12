@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 )
@@ -61,5 +63,57 @@ func loadRuntimeManifest(path string) (*domain.RuntimeManifest, string, error) {
 			return nil, ManifestErrorInvalid, err
 		}
 	}
+	if err := mergeRuntimeCLIFragments(&manifest, filepath.Join(filepath.Dir(path), "runtime.d", "cli")); err != nil {
+		return nil, ManifestErrorInvalid, err
+	}
 	return &manifest, "", nil
+}
+
+// mergeRuntimeCLIFragments 读取模块化 CLI 镜像层写入的 runtime.d/cli/*.json 片段并合并到 manifest.CLIs（D-143）。
+// 目录不存在时静默跳过，兼容单文件 runtime.json 旧版镜像。
+func mergeRuntimeCLIFragments(manifest *domain.RuntimeManifest, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("read runtime cli fragments dir: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		fp := filepath.Join(dir, entry.Name())
+		f, err := os.Open(fp) //nolint:gosec // 仅读取镜像内固定目录 runtime.d/cli 下的只读清单片段
+		if err != nil {
+			return fmt.Errorf("open cli fragment %s: %w", entry.Name(), err)
+		}
+		info, statErr := f.Stat()
+		if statErr != nil {
+			_ = f.Close()
+			return fmt.Errorf("stat cli fragment %s: %w", entry.Name(), statErr)
+		}
+		if !info.Mode().IsRegular() {
+			_ = f.Close()
+			continue
+		}
+		if info.Size() > domain.MaxRuntimeCLIFragmentBytes {
+			_ = f.Close()
+			return fmt.Errorf("cli fragment %s: %w", entry.Name(), domain.ErrRuntimeManifestTooLarge)
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(f, domain.MaxRuntimeCLIFragmentBytes+1))
+		_ = f.Close()
+		if readErr != nil {
+			return fmt.Errorf("read cli fragment %s: %w", entry.Name(), readErr)
+		}
+		frag, parseErr := domain.ParseRuntimeCLIFragmentJSON(raw)
+		if parseErr != nil {
+			return fmt.Errorf("parse cli fragment %s: %w", entry.Name(), parseErr)
+		}
+		if manifest.CLIs == nil {
+			manifest.CLIs = make(map[string]string, len(entries))
+		}
+		manifest.CLIs[frag.Key] = frag.Version
+	}
+	return nil
 }

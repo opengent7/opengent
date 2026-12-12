@@ -1,8 +1,9 @@
 import { PlusIcon, XIcon } from "lucide-react";
-import { useFieldArray, useFormContext } from "react-hook-form";
+import { useFieldArray, useFormContext, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import {
   Field,
   FieldDescription,
@@ -14,11 +15,23 @@ import {
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
-import type { SpecFormValues } from "~/features/custom-images/schema";
+import {
+  SELECTABLE_RUNTIME_PROVIDERS,
+  type SelectableRuntimeProvider,
+  type SpecFormValues,
+} from "~/features/custom-images/schema";
 
 export type WithSpec = { spec: SpecFormValues };
 
 const LISTS = ["apt", "npm", "pip", "pathPrepend"] as const;
+
+const PROVIDER_LABELS: Record<SelectableRuntimeProvider, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
+  antigravity: "Antigravity",
+};
 
 export function SpecFields() {
   const { t } = useTranslation(["customImages", "common"]);
@@ -27,9 +40,91 @@ export function SpecFields() {
   const env = useFieldArray({ control: form.control, name: "spec.env" });
   const files = useFieldArray({ control: form.control, name: "spec.files" });
   const run = useFieldArray({ control: form.control, name: "spec.run" });
+  const providersMode = useWatch({ control: form.control, name: "spec.providersMode" });
+  const selectedProviders = useWatch({ control: form.control, name: "spec.providers" });
+
+  const setProvidersMode = (mode: "default" | "custom") => {
+    const prevMode = providersMode;
+    form.setValue("spec.providersMode", mode, { shouldDirty: true, shouldValidate: true });
+    if (mode === "default") {
+      form.setValue("spec.providers", [], { shouldDirty: true, shouldValidate: true });
+    } else if (prevMode !== "custom") {
+      // 首次切入自定义模式时默认勾选全部 5 个内置 Provider，避免误触直接提交成 0-Provider 底座。
+      form.setValue("spec.providers", [...SELECTABLE_RUNTIME_PROVIDERS], {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+  };
+
+  const toggleProvider = (provider: SelectableRuntimeProvider, checked: boolean) => {
+    const current = selectedProviders ?? [];
+    const next = checked
+      ? [...new Set([...current, provider])]
+      : current.filter((p) => p !== provider);
+    form.setValue("spec.providersMode", "custom", { shouldDirty: true, shouldValidate: true });
+    form.setValue("spec.providers", next, { shouldDirty: true, shouldValidate: true });
+  };
+
+  const applyProviderPreset = (providers: SelectableRuntimeProvider[]) => {
+    form.setValue("spec.providersMode", "custom", { shouldDirty: true, shouldValidate: true });
+    form.setValue("spec.providers", providers, { shouldDirty: true, shouldValidate: true });
+  };
 
   return (
     <FieldGroup>
+      <FieldSet>
+        <FieldLegend variant="label">{t("customImages:spec.providers")}</FieldLegend>
+        <FieldDescription>{t("customImages:spec.providersHelp")}</FieldDescription>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={providersMode === "default" ? "default" : "outline"}
+            onClick={() => setProvidersMode("default")}
+          >
+            {t("customImages:spec.providersDefault")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={providersMode === "custom" ? "default" : "outline"}
+            onClick={() => setProvidersMode("custom")}
+          >
+            {t("customImages:spec.providersCustom")}
+          </Button>
+          {providersMode === "custom" ? (
+            <Button type="button" size="sm" variant="ghost" onClick={() => applyProviderPreset([])}>
+              {t("customImages:spec.providersPresetBase")}
+            </Button>
+          ) : null}
+        </div>
+        {providersMode === "custom" ? (
+          <div className="mt-2 grid grid-cols-1 gap-2 rounded-lg bg-muted/40 p-3 sm:grid-cols-2">
+            {SELECTABLE_RUNTIME_PROVIDERS.map((provider) => {
+              const checked = (selectedProviders ?? []).includes(provider);
+              const id = `spec-provider-${provider}`;
+              return (
+                <label
+                  key={provider}
+                  htmlFor={id}
+                  className="flex cursor-pointer items-center gap-2 text-sm"
+                >
+                  <Checkbox
+                    id={id}
+                    checked={checked}
+                    onCheckedChange={(v) => toggleProvider(provider, Boolean(v))}
+                  />
+                  <span>{PROVIDER_LABELS[provider]}</span>
+                  <span className="font-mono text-xs text-muted-foreground">{provider}</span>
+                </label>
+              );
+            })}
+          </div>
+        ) : null}
+        <FieldError errors={[errors?.providers?.root, errors?.providers]} />
+      </FieldSet>
+
       {LISTS.map((name) => (
         <Field key={name} data-invalid={Boolean(errors?.[name])}>
           <FieldLabel htmlFor={`spec-${name}`}>{t(`customImages:spec.${name}`)}</FieldLabel>

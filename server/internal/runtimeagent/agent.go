@@ -17,6 +17,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -51,6 +53,8 @@ type Config struct {
 	CredentialServerName string
 	AgentPackagesRoot    string
 	ManifestPath         string
+	// 可选覆盖真实 CLI 二进制探测目录（默认 /usr/local/bin，供单测隔离宿主机二进制）。
+	RealBinDir string
 }
 
 type Agent struct {
@@ -341,6 +345,8 @@ type ConfigRequest struct {
 	AgentPackageSkips    []AgentPackageSkip `json:"-"`
 	// 内存保留型唤醒允许在配置未变且 T3 健康时复用既有热进程并解除排空。
 	AllowWarm bool `json:"allow_warm,omitempty"`
+	// 实例本机解析出的已安装 CLI 集合（镜像清单 ∪ 就绪通道 C 覆盖 ∪ 就绪旧版包）；nil 表示旧版无清单镜像不做过滤（D-143）。
+	InstalledCLIs map[string]bool `json:"-"`
 }
 
 const MaxConfigBytes = 160 << 20
@@ -423,7 +429,6 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
 	root := a.cfg.AgentPackagesRoot
 	if root == "" {
 		root = DefaultAgentPackagesRoot
@@ -434,6 +439,28 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 			a.cfg.Logger.Warn("agent package not available; using the CLI in the image", "agent", st.Key, "version", st.Version, "error", st.Error)
 		}
 	}
+	if a.drain != nil {
+		unlockDrain, err := a.drain.acquireOp(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "cancelled waiting for drain lock"})
+			return
+		}
+		defer unlockDrain()
+	}
+	var cliStatuses []ACPAgentStatus
+	if !skipInstallCalls {
+		// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
+		cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
+	}
+	if installedCLIs := a.resolveInstalledCLIs(cliStatuses, pkgStatuses, skipInstallCalls && req.PreserveCLIOverrides); installedCLIs != nil {
+		req.InstalledCLIs = installedCLIs
+		ex, err = Expand(req)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
 	a.finalizeProcessEnv(ex.Env, pkgEnv, substituted || mcpProxied)
 	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
 	for _, s := range req.Secrets {
@@ -449,19 +476,6 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode capability baseline"})
 		return
-	}
-	if a.drain != nil {
-		unlockDrain, err := a.drain.acquireOp(r.Context())
-		if err != nil {
-			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "cancelled waiting for drain lock"})
-			return
-		}
-		defer unlockDrain()
-	}
-	var cliStatuses []ACPAgentStatus
-	if !skipInstallCalls {
-		// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
-		cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
 	}
 	startReq := oginit.Request{
 		Op:                   oginit.OpStartRuntime,
@@ -521,6 +535,51 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// resolveInstalledCLIs 结合镜像只读清单、已就绪的通道 C / 旧版包覆盖及 /usr/local/bin 真实二进制（支持租户经 spec.npm 在 base 上自装 CLI），
+// 返回本机可用 CLI 集合（D-143）。若为旧版无清单镜像（a.manifest == nil），返回 nil 以保持原有不过滤行为。
+func (a *Agent) resolveInstalledCLIs(cliStatuses []ACPAgentStatus, pkgStatuses []AgentPackageStatus, reusePrevOverrides bool) map[string]bool {
+	if a.manifest == nil {
+		return nil
+	}
+	installed := make(map[string]bool, len(a.manifest.CLIs)+len(cliStatuses)+len(pkgStatuses))
+	for key := range a.manifest.CLIs {
+		installed[key] = true
+	}
+	if reusePrevOverrides {
+		if prev := a.cliOverrides.Load(); prev != nil {
+			for _, st := range *prev {
+				if st.State == ACPReady && st.Key != "" {
+					installed[st.Key] = true
+				}
+			}
+		}
+	}
+	for _, st := range cliStatuses {
+		if st.State == ACPReady && st.Key != "" {
+			installed[st.Key] = true
+		}
+	}
+	for _, st := range pkgStatuses {
+		if st.State == AgentPackageReady && st.Key != "" {
+			installed[st.Key] = true
+		}
+	}
+	realBinDir := a.cfg.RealBinDir
+	if realBinDir == "" {
+		realBinDir = "/usr/local/bin"
+	}
+	for _, def := range domain.ProviderCatalog() {
+		if !def.PreinstalledByDefault || def.AgentKey == "" || def.WrapperPath == "" || installed[def.AgentKey] {
+			continue
+		}
+		candidate := filepath.Join(realBinDir, filepath.Base(def.WrapperPath))
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 { //nolint:gosec // 仅探测固定目录与受控 providerCatalog 二进制名
+			installed[def.AgentKey] = true
+		}
+	}
+	return installed
 }
 
 func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {

@@ -1889,6 +1889,33 @@ func (e CustomImageScanReportScanStatus) Valid() bool {
 	}
 }
 
+// Defines values for CustomImageSpecProviders.
+const (
+	CustomImageSpecProvidersAntigravity CustomImageSpecProviders = "antigravity"
+	CustomImageSpecProvidersClaudeCode  CustomImageSpecProviders = "claude-code"
+	CustomImageSpecProvidersCodex       CustomImageSpecProviders = "codex"
+	CustomImageSpecProvidersOpencode    CustomImageSpecProviders = "opencode"
+	CustomImageSpecProvidersPi          CustomImageSpecProviders = "pi"
+)
+
+// Valid indicates whether the value is a known member of the CustomImageSpecProviders enum.
+func (e CustomImageSpecProviders) Valid() bool {
+	switch e {
+	case CustomImageSpecProvidersAntigravity:
+		return true
+	case CustomImageSpecProvidersClaudeCode:
+		return true
+	case CustomImageSpecProvidersCodex:
+		return true
+	case CustomImageSpecProvidersOpencode:
+		return true
+	case CustomImageSpecProvidersPi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CustomImageVulnerabilityLayer.
 const (
 	CustomImageVulnerabilityLayerAdded CustomImageVulnerabilityLayer = "added"
@@ -13038,15 +13065,17 @@ type CreateCustomImageRequest struct {
 	// ProjectId 指定时为该项目的项目自用镜像
 	ProjectId *string `json:"project_id,omitempty"`
 
-	// Spec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+	// Spec 自定义镜像的结构化规范 v1 / v2（D-081、D-143）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
 	// 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+	// v2 新增可选 `providers` 字段，按需选择预装在模块化 Runtime 基座中的内置 Provider CLI 集合（空数组表示 0 Provider 最小底座 `base`，省略表示默认完整版 `full`）。
 	Spec CustomImageSpec `json:"spec"`
 }
 
 // CreateCustomImageRevisionRequest defines model for CreateCustomImageRevisionRequest.
 type CreateCustomImageRevisionRequest struct {
-	// Spec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+	// Spec 自定义镜像的结构化规范 v1 / v2（D-081、D-143）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
 	// 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+	// v2 新增可选 `providers` 字段，按需选择预装在模块化 Runtime 基座中的内置 Provider CLI 集合（空数组表示 0 Provider 最小底座 `base`，省略表示默认完整版 `full`）。
 	Spec CustomImageSpec `json:"spec"`
 }
 
@@ -14003,8 +14032,9 @@ type CustomImageRevision struct {
 	ReviewedBy   *string    `json:"reviewed_by,omitempty"`
 	Revision     int        `json:"revision"`
 
-	// Spec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+	// Spec 自定义镜像的结构化规范 v1 / v2（D-081、D-143）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
 	// 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+	// v2 新增可选 `providers` 字段，按需选择预装在模块化 Runtime 基座中的内置 Provider CLI 集合（空数组表示 0 Provider 最小底座 `base`，省略表示默认完整版 `full`）。
 	Spec CustomImageSpec `json:"spec"`
 
 	// SpecHash 规范化规范的 SHA-256
@@ -14047,8 +14077,9 @@ type CustomImageScanWaiver struct {
 	Reason string    `json:"reason"`
 }
 
-// CustomImageSpec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+// CustomImageSpec 自定义镜像的结构化规范 v1 / v2（D-081、D-143）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
 // 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+// v2 新增可选 `providers` 字段，按需选择预装在模块化 Runtime 基座中的内置 Provider CLI 集合（空数组表示 0 Provider 最小底座 `base`，省略表示默认完整版 `full`）。
 type CustomImageSpec struct {
 	// Apt Debian 包（可带 =版本），≤ 100 个
 	Apt *[]string `json:"apt,omitempty"`
@@ -14068,12 +14099,19 @@ type CustomImageSpec struct {
 	// Pip pip 包，`name` 或 `name==version`（可带 [extras]），≤ 50 个
 	Pip *[]string `json:"pip,omitempty"`
 
+	// Providers 仅 version=2 允许设置。按需勾选预装在 Runtime 变体基座中的内置 Provider CLI 集合；
+	// 空数组 `[]` 表示 0 Provider 最小底座 `base`，省略则沿用官方完整版 Runtime。
+	Providers *[]CustomImageSpecProviders `json:"providers,omitempty"`
+
 	// Run 构建命令（每条等价于一条以 root 执行的 RUN，bash -eo pipefail），≤ 30 条、每条 ≤ 4 KiB
 	Run *[]string `json:"run,omitempty"`
 
-	// Version 规范版本，目前只有 1
+	// Version 规范版本：1 为基础规范，2 支持按需勾选 Runtime 内置 `providers`
 	Version int `json:"version"`
 }
+
+// CustomImageSpecProviders defines model for CustomImageSpec.Providers.
+type CustomImageSpecProviders string
 
 // CustomImageSpecViolation defines model for CustomImageSpecViolation.
 type CustomImageSpecViolation struct {
@@ -19979,8 +20017,9 @@ type RelaySettingsPlatformEntryChooser string
 
 // RenderCustomImageSpecRequest defines model for RenderCustomImageSpecRequest.
 type RenderCustomImageSpecRequest struct {
-	// Spec 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+	// Spec 自定义镜像的结构化规范 v1 / v2（D-081、D-143）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
 	// 平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+	// v2 新增可选 `providers` 字段，按需选择预装在模块化 Runtime 基座中的内置 Provider CLI 集合（空数组表示 0 Provider 最小底座 `base`，省略表示默认完整版 `full`）。
 	Spec CustomImageSpec `json:"spec"`
 }
 

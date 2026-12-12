@@ -23,6 +23,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/registry"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
@@ -36,7 +37,14 @@ const (
 	imageBuildLogBatch       = 1000
 	imageBuildTagSweepBudget = 2 * time.Minute
 	maxBuildLogPage          = 64
+	maxVariantSynthAttempts  = 5
 )
+
+type variantFailState struct {
+	attempts     int
+	firstAttempt time.Time
+	nextRetry    time.Time
+}
 
 type ImageBuildConfig struct {
 	RequireSandbox                             bool
@@ -55,6 +63,7 @@ type ImageBuildService struct {
 	cfg           ImageBuildConfig
 	nodes         tunnel.NodeControl
 	registry      *RegistryService
+	variants      *RuntimeVariantResolver
 	egress        BuildEgressSource
 	logger        *slog.Logger
 	tagMu         sync.Mutex
@@ -62,6 +71,8 @@ type ImageBuildService struct {
 	tagCycleTop   tagCursor
 	tagPreferTail bool
 	dupAfter      dupTagCursor
+	variantFailMu sync.Mutex
+	variantFails  map[string]variantFailState
 }
 
 func NewImageBuildService(s Store, rec *audit.Recorder, clk clock.Clock, cfg ImageBuildConfig, nodes tunnel.NodeControl,
@@ -73,7 +84,18 @@ func NewImageBuildService(s Store, rec *audit.Recorder, clk clock.Clock, cfg Ima
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &ImageBuildService{store: s, audit: rec, clk: clk, cfg: cfg, nodes: nodes, registry: registry, egress: egress, logger: logger}
+	return &ImageBuildService{
+		store: s, audit: rec, clk: clk, cfg: cfg, nodes: nodes, registry: registry, egress: egress, logger: logger,
+		variantFails: map[string]variantFailState{},
+	}
+}
+
+func (s *ImageBuildService) SetRuntimeVariantResolver(r *RuntimeVariantResolver) {
+	s.variants = r
+}
+
+func (s *ImageBuildService) CanSynthesizeVariants() bool {
+	return s != nil && s.variants != nil
 }
 
 func imageBuildSettings(ctx context.Context, q *sqlc.Queries) (domain.ImageBuildSettings, error) {
@@ -611,11 +633,25 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 				CPUMillis: cpuMillis, MemoryBytes: memoryBytes,
 				RequireSandbox: s.cfg.RequireSandbox, AllowTenantBuilders: s.cfg.AllowTenantBuilders,
 			}
+			// 先确认至少存在一个候选构建机，再按需解析/合成变体基座（每条构建至多合成一次，避免节点重试循环重复合成；D-143）。
+			candidates := slices.Clone(nodes)
+			if _, _, ok := domain.SelectBuilder(candidates, req); !ok {
+				continue
+			}
+			resolvedBaseRef, ready, rerr := s.resolveBuildVariantBase(ctx, b, settings)
+			if rerr != nil {
+				s.logger.WarnContext(ctx, "resolve runtime variant base", "tenant_id", b.TenantID, "build_id", b.ID, "error", rerr)
+				continue
+			}
+			if !ready {
+				continue
+			}
+			// 合成可能耗时，重新采样当前时间以免扣减 BuildDeadline。
+			dispatchNow := s.clk.Now()
 			var (
 				node    domain.BuilderNode
 				started bool
 			)
-			candidates := slices.Clone(nodes)
 			for range len(nodes) {
 				var (
 					runtime string
@@ -625,7 +661,7 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 				if node, runtime, ok = domain.SelectBuilder(candidates, req); !ok {
 					break
 				}
-				if started, err = s.start(ctx, b, node, runtime, settings, now); err == nil {
+				if started, err = s.start(ctx, b, resolvedBaseRef, node, runtime, settings, dispatchNow); err == nil {
 					break
 				}
 				s.logger.WarnContext(ctx, "dispatch image build", "tenant_id", b.TenantID, "build_id", b.ID, "node_id", node.ID, "error", err)
@@ -653,7 +689,122 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 	}
 }
 
-func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, node domain.BuilderNode, runtime string,
+func isPermanentVariantSynthesisError(err error) bool {
+	return errors.Is(err, registry.ErrRuntimeVariantsUnsupported) ||
+		errors.Is(err, domain.ErrInvalidRuntimeManifest) ||
+		errors.Is(err, domain.ErrUnsupportedRuntimeManifestSchema) ||
+		errors.Is(err, domain.ErrInvalidRuntimeCLIKey) ||
+		errors.Is(err, domain.ErrInvalidImageRef) ||
+		errors.Is(err, domain.ErrInvalidCustomImageSpec)
+}
+
+func variantRetryBackoff(attempt int) time.Duration {
+	switch attempt {
+	case 1:
+		return 30 * time.Second
+	case 2:
+		return 2 * time.Minute
+	default:
+		return 5 * time.Minute
+	}
+}
+
+// resolveBuildVariantBase 在数据库事务外解析或按需合成 Spec v2 变体基座（每条构建至多调用一次，带指数退避与重试上限；D-143）。
+// ready=false 表示当前构建处于退避等待或已永久失败终止，无需继续派发。
+func (s *ImageBuildService) resolveBuildVariantBase(ctx context.Context, b sqlc.CustomImageBuild, settings domain.ImageBuildSettings) (baseRef string, ready bool, err error) {
+	if b.Trigger == domain.BuildTriggerRescan {
+		return "", true, nil
+	}
+	checkNow := s.clk.Now()
+	s.variantFailMu.Lock()
+	fs, hasFail := s.variantFails[b.ID]
+	s.variantFailMu.Unlock()
+	if hasFail && checkNow.Before(fs.nextRetry) {
+		return "", false, nil
+	}
+
+	var (
+		revSpec []byte
+		rv      sqlc.RuntimeVersion
+	)
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
+		rev, err := q.GetCustomImageRevision(ctx, sqlc.GetCustomImageRevisionParams{TenantID: b.TenantID, CustomImageID: b.CustomImageID, Revision: b.Revision})
+		if err != nil {
+			return err
+		}
+		revSpec = rev.Spec
+		rv, err = q.GetRuntimeVersionByID(ctx, b.RuntimeVersionID)
+		return err
+	}); err != nil {
+		return "", false, err
+	}
+	spec, err := domain.ParseCustomImageSpec(revSpec)
+	if err != nil {
+		return "", false, err
+	}
+	sel, custom, selErr := spec.SelectedProviders()
+	if selErr != nil {
+		s.failVariantBuild(ctx, b, "the revision has an invalid runtime provider selection", s.clk.Now())
+		return "", false, nil
+	}
+	if !custom {
+		return "", true, nil
+	}
+	variantKey := domain.RuntimeVariantKey(sel)
+	if variantKey == domain.RuntimeVariantFull || b.BaseImageRef != rv.ImageRef {
+		return "", true, nil
+	}
+	var verr error
+	if s.variants == nil {
+		verr = fmt.Errorf("%w: runtime variant resolver is not configured", registry.ErrRuntimeVariantsUnsupported)
+	} else {
+		baseRef, verr = s.variants.ResolveOrSynthesize(ctx, rv, sel, b.Platform)
+	}
+	if verr == nil {
+		s.clearVariantFail(b.ID)
+		return baseRef, true, nil
+	}
+	failNow := s.clk.Now()
+	if isPermanentVariantSynthesisError(verr) {
+		s.failVariantBuild(ctx, b, "the selected runtime version does not support modular provider variants", failNow)
+		return "", false, nil
+	}
+	firstAttempt := fs.firstAttempt
+	if firstAttempt.IsZero() {
+		firstAttempt = failNow
+	}
+	attempt := fs.attempts + 1
+	maxAge := time.Duration(settings.TotalTimeoutMinutes) * time.Minute
+	if attempt >= maxVariantSynthAttempts || failNow.Sub(firstAttempt) >= maxAge {
+		s.failVariantBuild(ctx, b, "failed to prepare modular runtime variant base image after repeated attempts", failNow)
+		return "", false, nil
+	}
+	s.variantFailMu.Lock()
+	if s.variantFails == nil {
+		s.variantFails = map[string]variantFailState{}
+	}
+	s.variantFails[b.ID] = variantFailState{attempts: attempt, firstAttempt: firstAttempt, nextRetry: failNow.Add(variantRetryBackoff(attempt))}
+	s.variantFailMu.Unlock()
+	return "", false, verr
+}
+
+func (s *ImageBuildService) clearVariantFail(buildID string) {
+	s.variantFailMu.Lock()
+	delete(s.variantFails, buildID)
+	s.variantFailMu.Unlock()
+}
+
+func (s *ImageBuildService) failVariantBuild(ctx context.Context, b sqlc.CustomImageBuild, msg string, now time.Time) {
+	s.clearVariantFail(b.ID)
+	_ = s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
+		_, ferr := finishImageBuild(ctx, q, s.audit, b, buildResult{
+			Status: domain.BuildFailed, Code: domain.BuildErrPrepareFailed, Message: msg,
+		}, now)
+		return ferr
+	})
+}
+
+func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, resolvedBaseRef string, node domain.BuilderNode, runtime string,
 	settings domain.ImageBuildSettings, now time.Time,
 ) (bool, error) {
 	var msg *tunnelv1.RunImageBuild
@@ -682,7 +833,9 @@ func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, 
 		}
 		claimed, err := q.ClaimImageBuild(ctx, sqlc.ClaimImageBuildParams{
 			BuilderTargetID: text(node.TargetID), BuilderNodeID: text(node.ID), Now: ts(now),
-			DeadlineAt: ts(settings.BuildDeadline(now)), ImageRepository: repo, TenantID: b.TenantID, ID: b.ID,
+			DeadlineAt: ts(settings.BuildDeadline(now)), ImageRepository: repo,
+			BaseImageRef: pgtype.Text{String: resolvedBaseRef, Valid: resolvedBaseRef != ""},
+			TenantID:     b.TenantID, ID: b.ID,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -691,7 +844,7 @@ func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, 
 			return err
 		}
 		ttl := time.Duration(settings.TotalTimeoutMinutes)*time.Minute + imageBuildCancelGrace
-		baseToken, err := s.registry.BuildPullToken(b.TenantID, b.BaseImageRef, b.ID, ttl)
+		baseToken, err := s.registry.BuildPullToken(b.TenantID, claimed.BaseImageRef, b.ID, ttl)
 		if err != nil {
 			return err
 		}
@@ -789,6 +942,7 @@ func (s *ImageBuildService) purgeLogs(ctx context.Context, cutoff time.Time) err
 }
 
 func (s *ImageBuildService) Cancel(ctx context.Context, nodeID, buildID string) {
+	s.clearVariantFail(buildID)
 	if s != nil {
 		s.sendCancel(ctx, nodeID, buildID, "cancelled")
 	}

@@ -180,6 +180,30 @@ func TestWriteRuntimeManifestScriptRoundTrip(t *testing.T) {
 			t.Fatalf("m.CLIs[%q] = %q, want %q", k, m.CLIs[k], want)
 		}
 	}
+
+	// Zero-CLI base variant manifest (D-143) must also round-trip cleanly.
+	baseOut := filepath.Join(dir, "runtime-base.json")
+	baseCmd := exec.CommandContext(t.Context(), "python3", script,
+		"v0.2.0", "0.1.15", "", "trusted_issuer,ide:code-server,managed_policy",
+	)
+	baseCmd.Env = append(os.Environ(),
+		"OPENGENT_T3_SOURCE_PATH="+srcPath,
+		"OPENGENT_MANIFEST_OUTPUT_PATH="+baseOut,
+	)
+	if out, err := baseCmd.CombinedOutput(); err != nil {
+		t.Fatalf("write-runtime-manifest.py (base) failed: %v\n%s", err, out)
+	}
+	baseRaw, err := os.ReadFile(baseOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseManifest, err := domain.ParseRuntimeManifestJSON(baseRaw)
+	if err != nil {
+		t.Fatalf("ParseRuntimeManifestJSON(base): %v\n%s", err, baseRaw)
+	}
+	if len(baseManifest.CLIs) != 0 {
+		t.Fatalf("expected empty CLIs for base manifest, got %+v", baseManifest.CLIs)
+	}
 }
 
 func TestRuntimeWrappersD129PersonalLoginSwitch(t *testing.T) {
@@ -246,5 +270,90 @@ func TestRuntimeWrappersD129PersonalLoginSwitch(t *testing.T) {
 	// qwen (acpRegistry) NEVER allows personal login regardless of OPENGENT_PERSONAL_LOGIN_DRIVERS.
 	if out, err := runWrapper("qwen", "acpRegistry,qwen-code,claudeAgent,antigravity", "login"); err == nil {
 		t.Fatalf("qwen login must never be allowed under D-129, got success: %s", out)
+	}
+}
+
+func TestRuntimeWrappersMissingBinaryExits127WithNotice(t *testing.T) {
+	binDir := filepath.Join(repoRootFromOGInit(t), "runtime", "bin")
+	home := t.TempDir()
+	cases := []struct {
+		wrapper  string
+		realPath string
+	}{
+		{"claude", "/usr/local/bin/claude"},
+		{"codex", "/usr/local/bin/codex"},
+		{"opencode", "/usr/local/bin/opencode"},
+		{"pi", "/usr/local/bin/pi"},
+		{"agy", "/usr/local/bin/agy"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.wrapper, func(t *testing.T) {
+			if _, err := os.Stat(tc.realPath); err == nil {
+				t.Skipf("host has %s installed; skipping missing-binary test", tc.realPath)
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", filepath.Join(binDir, tc.wrapper), "--version")
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home}
+			out, err := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			if err == nil || !strings.Contains(string(out), "not installed in this runtime image") {
+				t.Fatalf("%s --version: want exit 127 + clear notice, got err=%v out=%s", tc.wrapper, err, out)
+			}
+			if !strings.Contains(string(out), "OpenGent:") {
+				t.Fatalf("%s --version missing OpenGent prefix: %s", tc.wrapper, out)
+			}
+			if ok := execErrorExitCode(err, &exitErr); !ok || exitErr.ExitCode() != 127 {
+				t.Fatalf("%s --version exit code = %v, want 127", err, 127)
+			}
+		})
+	}
+}
+
+func execErrorExitCode(err error, target **exec.ExitError) bool {
+	if ee, ok := err.(*exec.ExitError); ok {
+		*target = ee
+		return true
+	}
+	return false
+}
+
+// TestRuntimeDockerfileModularCLIContract 保障 runtime/Dockerfile 的 COPY --link 拆层顺序与 domain.SelectableRuntimeCLIs 及 cli_order 标签严格一致（D-143）。
+func TestRuntimeDockerfileModularCLIContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRootFromOGInit(t), "runtime", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	_, fullStage, ok := strings.Cut(text, "FROM base AS full")
+	if !ok {
+		t.Fatal("runtime/Dockerfile missing 'FROM base AS full' stage")
+	}
+	var copyKeys []string
+	var cliOrderLabel string
+	for _, line := range strings.Split(fullStage, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "COPY --link --from=cli-") {
+			rest := strings.TrimPrefix(trimmed, "COPY --link --from=cli-")
+			key, _, found := strings.Cut(rest, " ")
+			wantSuffix := "/out-" + key + "/ /"
+			if !found || !strings.HasSuffix(trimmed, wantSuffix) {
+				t.Fatalf("malformed modular CLI COPY line: %q (must end with %q so BuildKit History encodes CLI key)", trimmed, wantSuffix)
+			}
+			copyKeys = append(copyKeys, key)
+		}
+		if strings.Contains(trimmed, `io.opengent.runtime.cli_order="`) {
+			_, after, _ := strings.Cut(trimmed, `io.opengent.runtime.cli_order="`)
+			cliOrderLabel, _, _ = strings.Cut(after, `"`)
+		}
+	}
+	wantOrder := strings.Join(copyKeys, ",")
+	if cliOrderLabel == "" || cliOrderLabel != wantOrder {
+		t.Fatalf("io.opengent.runtime.cli_order = %q, want %q matching COPY --link order", cliOrderLabel, wantOrder)
+	}
+	norm, err := domain.NormalizeSelectedRuntimeCLIs(copyKeys)
+	if err != nil {
+		t.Fatalf("COPY --link keys %v failed domain.NormalizeSelectedRuntimeCLIs: %v", copyKeys, err)
+	}
+	if len(norm) != len(domain.SelectableRuntimeCLIs()) {
+		t.Fatalf("COPY --link keys %v do not cover all selectable CLIs %v", copyKeys, domain.SelectableRuntimeCLIs())
 	}
 }

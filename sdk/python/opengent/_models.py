@@ -523,6 +523,14 @@ class CustomImageScope(_StrEnum):
     PROJECT = "project"
 
 
+class CustomImageSpecProvidersItem(_StrEnum):
+    ANTIGRAVITY = "antigravity"
+    CLAUDE_CODE = "claude-code"
+    CODEX = "codex"
+    OPENCODE = "opencode"
+    PI = "pi"
+
+
 class CustomImageStatus(_StrEnum):
     ACTIVE = "active"
     DEPRECATED = "deprecated"
@@ -4628,6 +4636,7 @@ class CustomImageScanWaiver(_ExtraModel[Any]):
 @define
 class CustomImageSpec(_Model):
     version: int
+    providers: Unset | list[CustomImageSpecProvidersItem] = UNSET
     apt: Unset | list[str] = UNSET
     npm: Unset | list[str] = UNSET
     pip: Unset | list[str] = UNSET
@@ -10201,6 +10210,7 @@ __all__ = [
     "CustomImageScope",
     "CustomImageSpec",
     "CustomImageSpecEnv",
+    "CustomImageSpecProvidersItem",
     "CustomImageSpecViolation",
     "CustomImageStatus",
     "CustomImageVerification",

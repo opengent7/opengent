@@ -104,6 +104,12 @@
     "instances": "Instances"
   },
   "spec": {
+    "providers": "Preinstalled Provider CLIs",
+    "providersHelp": "Defaults to the full Runtime image with all 5 built-in CLIs. Switch to custom selection to trim to a leaner variant base (such as Codex-only or a 0-provider minimal base); requires a modular Runtime version.",
+    "providersDefault": "Default full (all)",
+    "providersCustom": "Custom selection",
+    "providersPresetBase": "Clear (0-provider minimal base)",
+    "providersNoneBadge": "Minimal base (0 providers)",
     "apt": "System packages (apt)",
     "aptPlaceholder": "postgresql-client\nopenjdk-21-jdk-headless",
     "aptHelp": "One Debian package per line, optionally name=version, up to 100. To change sources, write a file under /etc/apt/sources.list.d/.",
@@ -299,6 +305,7 @@
     },
     "reasons": {
       "build_before_approval_disabled": "The tenant image policy requires approval before building. Ask a tenant admin to approve the revision first.",
+      "runtime_variants_unsupported": "The selected Runtime version does not support modular provider variants. Choose a modular Runtime version or switch back to the default full image.",
       "standard_image_choice_disabled": "This project does not let members explicitly choose the platform standard image.",
       "super_admin_read_only": "Super admins have read-only access to custom images in tenant views; custom images and the image policy cannot be changed."
     }

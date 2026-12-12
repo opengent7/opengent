@@ -104,6 +104,12 @@
     "instances": "使用中的实例"
   },
   "spec": {
+    "providers": "内置 Provider CLI",
+    "providersHelp": "默认沿用完整版 Runtime（含全部 5 个内置 CLI）。切换为自定义勾选可按需裁剪为更轻量的变体基座（如仅保留 Codex 或 0 Provider 最小底座），要求使用支持模块化的 Runtime 版本。",
+    "providersDefault": "默认完整版（全部）",
+    "providersCustom": "自定义勾选",
+    "providersPresetBase": "清空（0 Provider 最小底座）",
+    "providersNoneBadge": "0 Provider 最小底座（base）",
     "apt": "系统包（apt）",
     "aptPlaceholder": "postgresql-client\nopenjdk-21-jdk-headless",
     "aptHelp": "每行一个 Debian 包，可写 包名=版本，最多 100 个。换源请用文件写入 /etc/apt/sources.list.d/。",
@@ -299,6 +305,7 @@
     },
     "reasons": {
       "build_before_approval_disabled": "租户镜像策略要求修订批准后才能构建，请先由租户管理员批准该修订。",
+      "runtime_variants_unsupported": "所选 Runtime 版本不支持模块化 Provider 裁剪，请升级到模块化 Runtime 版本或改用默认完整版。",
       "standard_image_choice_disabled": "项目不允许成员显式选择平台标准镜像。",
       "super_admin_read_only": "平台设置为超级管理员在租户视图中只读，不能修改自定义镜像与镜像策略。"
     }

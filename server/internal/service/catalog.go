@@ -379,7 +379,7 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 		out, err = q.CreateRuntimeVersion(ctx, sqlc.CreateRuntimeVersionParams{
 			ID: ids.New(ids.RuntimeVersion), Version: in.Version, ImageRef: in.Image, T3Version: in.T3Version,
 			RuntimeAgentVersion: in.RuntimeAgentVersion, MinClientVersion: in.MinClientVersion, AgentConstraints: constraints,
-			Features: features, InstalledClis: []byte("{}"), ManifestSource: domain.RuntimeManifestSourceManual,
+			Features: features, InstalledClis: []byte("{}"), ManifestSource: domain.RuntimeManifestSourceManual, CliOrder: []string{},
 		})
 		if err != nil {
 			return conflictOr(err, "runtime version already exists")
