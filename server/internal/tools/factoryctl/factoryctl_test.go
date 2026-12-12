@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -3085,6 +3086,164 @@ func TestRound11FinalRegressions(t *testing.T) {
 		var out bytes.Buffer
 		if err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir(), "--project-id", "proj"}, strings.NewReader(rawCand), &out); err == nil {
 			t.Fatalf("select-candidates must reject duplicate/case-folded keys: %s", member)
+		}
+	}
+}
+
+func TestRound12FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. P1-01: OpenGent pairing credentials (pairing_credential, pairing.credential, slog escaped JSON) rejected across all boundaries,
+	// while [REDACTED] controls stay accepted!
+	marker := strings.Repeat("Q7R", 4)
+	asSlog := func(key, val string) string {
+		var buf bytes.Buffer
+		slog.New(slog.NewTextHandler(&buf, nil)).Info("pairing", key, val)
+		return buf.String()
+	}
+	issueJSON := func(val string) string {
+		b, _ := json.Marshal(map[string]any{
+			"ok": true,
+			"pairing": map[string]any{
+				"id":         "p1",
+				"credential": val,
+				"scopes":     []string{},
+				"expiresAt":  "2026-12-12T00:00:00Z",
+			},
+		})
+		return string(b)
+	}
+	for _, okSample := range []string{
+		`{"pairing_credential":"[REDACTED]"}`,
+		issueJSON("[REDACTED]"),
+		asSlog("result", issueJSON("[REDACTED]")),
+	} {
+		if err := checkNoSecrets(okSample); err != nil {
+			t.Fatalf("redacted pairing control must be accepted: %s (%v)", okSample, err)
+		}
+	}
+	for _, tc := range []struct{ name, text string }{
+		{"pairing_credential", `{"pairing_credential":"` + marker + `"}`},
+		{"pairing_response", issueJSON(marker)},
+		{"pairing_slog", asSlog("result", issueJSON(marker))},
+		{"pairing_code", `{"pairing_code":"` + marker + `"}`},
+	} {
+		if err := checkNoSecrets(tc.text); err == nil {
+			t.Fatalf("checkNoSecrets must reject %s", tc.name)
+		}
+		sDir := t.TempDir()
+		if _, _, err := RecordJudgeScores(loaded, sDir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "t1", RunID: "r1", Status: "completed", RecordedAt: "2026-12-11T12:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause", Summary: tc.text}},
+		}, "rev", "drv", "mdl"); err == nil {
+			t.Fatalf("score-record must reject %s", tc.name)
+		}
+		var candOut bytes.Buffer
+		rawCand, _ := json.Marshal(T3ThreadListInput{
+			ProjectID: "proj",
+			Threads:   &[]T3ThreadSummary{{ThreadID: "t1", Title: tc.text, LatestRunID: "r1", Status: "completed"}},
+		})
+		if err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir(), "--project-id", "proj"}, bytes.NewReader(rawCand), &candOut); err != nil {
+			t.Fatalf("select-candidates %s: %v", tc.name, err)
+		}
+		if bytes.Contains(candOut.Bytes(), []byte(marker)) {
+			t.Fatalf("select-candidates leaked %s marker", tc.name)
+		}
+	}
+
+	// 2. P1-02: Delayed overnight scoring of a pre-merge task must NOT falsely reopen a monitoring finding,
+	// whereas a post-merge task MUST reopen and block verification_completed.
+	for _, tc := range []struct {
+		name       string
+		finishedAt string
+		wantStatus string
+		wantVerify bool
+	}{
+		{"pre_merge_deferred", "2026-12-11T11:00:00Z", "monitoring", true},
+		{"post_merge_control", "2026-12-11T13:00:00Z", "reopened", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			rec := func(th, fin, recAt string, pass bool) {
+				eff := JudgeScoreItem{Label: "mostly_inefficient", Category: "cause"}
+				if pass {
+					eff = JudgeScoreItem{Label: "mostly_efficient", Category: "pass"}
+				}
+				if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+					ProjectID: "proj", RootThreadID: th, RunID: "r1", Status: "completed",
+					RecordedAt: recAt, TaskFinishedAt: fin,
+					Judgments: map[string]JudgeScoreItem{
+						"efficiency":   eff,
+						"test-quality": {Label: "well_tested", Category: "pass"},
+					},
+				}, "rev", "drv", "mdl"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec("first", "2026-12-11T10:00:00Z", "2026-12-11T10:00:00Z", false)
+			ref := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/23"}
+			if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "pr_opened", RecordedAt: "2026-12-11T11:00:00Z", Finding: ref}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T12:00:00Z", Finding: ref}); err != nil {
+				t.Fatal(err)
+			}
+			rec("deferred", tc.finishedAt, "2026-12-11T13:00:00Z", false)
+			for i := range 20 {
+				rec(fmt.Sprintf("clean-%d", i), "2026-12-11T13:30:00Z", "2026-12-11T13:40:00Z", true)
+			}
+			evs, corrupt, err := readLedgerEvents(dir, loaded)
+			if err != nil || corrupt != 0 {
+				t.Fatalf("readLedgerEvents: err=%v corrupt=%d", err, corrupt)
+			}
+			nt := 21
+			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &nt)
+			obs := st.Findings["cause"]
+			if obs.Status != tc.wantStatus || obs.UnresolvedCount != 1 {
+				t.Fatalf("want status=%s unresolved=1, got status=%s unresolved=%d", tc.wantStatus, obs.Status, obs.UnresolvedCount)
+			}
+			_, _, verErr := RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: ref})
+			if (verErr == nil) != tc.wantVerify {
+				t.Fatalf("verification_completed wantOK=%v got err=%v", tc.wantVerify, verErr)
+			}
+		})
+	}
+
+	// 3. P2-01: SelectCandidates enforces project scope across envelope projectId AND qualified thread:project:<P>:<id> prefixes.
+	for _, tc := range []struct {
+		name, cliProj, envProj, rowProj, prefix string
+	}{
+		{"envelope_mismatch", "proj", "other", "", ""},
+		{"foreign_qualified_id", "", "proj", "", "thread:project:other:"},
+		{"conflicting_row_and_prefix", "proj", "proj", "proj", "thread:project:other:"},
+	} {
+		rows := []T3ThreadSummary{{ThreadID: tc.prefix + "id-0", ProjectID: tc.rowProj, LatestRunID: "r1", Status: "completed"}}
+		res, err := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: tc.envProj, Threads: &rows}, tc.cliProj, "")
+		if err != nil {
+			t.Fatalf("%s: unexpected err %v", tc.name, err)
+		}
+		if res.SelectedCount != 0 {
+			t.Fatalf("%s: expected 0 selected, got %d (%+v)", tc.name, res.SelectedCount, res.Selected)
+		}
+	}
+	// Also verify direct score-record rejects mismatched thread:project:<other>: prefix!
+	if _, _, err := RecordJudgeScores(loaded, t.TempDir(), JudgeInput{
+		ProjectID: "proj", RootThreadID: "thread:project:other:id-0", RunID: "r1", Status: "completed", RecordedAt: "2026-12-11T12:00:00Z",
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+	}, "rev", "drv", "mdl"); err == nil {
+		t.Fatalf("score-record must reject thread:project:other: under projectId=proj")
+	}
+
+	// 4. P2-02: validate-result rejects duplicate and Unicode-folded duplicate JSON keys.
+	measureDup := `{"stage":"measure","factoryDigest":"` + loaded.Digest + `","gateTriggered":true,"proposalAllowed":true,"newTasksScored":0,"newTasksScored":1}`
+	reviewDup := `{"stage":"review","reviewedRevision":"` + gitHeadSHA(repoRootForTest(t)) + `","verdict":"changes_requested","findings":[{"severity":"blocker","category":"x","evidence":"y","requiredAction":"z"}],"verdict":"approved","findings":[]}`
+	for _, payload := range []string{measureDup, reviewDup} {
+		var out bytes.Buffer
+		if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, strings.NewReader(payload), &out); err == nil {
+			t.Fatalf("validate-result must reject duplicate JSON keys: %s", payload)
 		}
 	}
 }

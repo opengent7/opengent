@@ -56,14 +56,14 @@ var (
 		regexp.MustCompile(`(?i)(?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s?#"<>]*@`),
 	}
 	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+(?:"([^"]+)"|'([^']+)'|([^\s"',;}{]+))`)
-	// Matches exact platform credential names AND compound *_SECRET_ACCESS_KEY / *_API_KEY / *_AUTH_TOKEN / *_SIGNATURE(-256) / X-*-Key / *_PASSWORD / *_TOKEN keys.
-	sensitiveKeyCore        = `(?:og_ticket|og_gw|og_pv|__host-[a-z0-9_.-]+|_authtoken|authorization|proxy[_-]?authorization|x-[a-z0-9-]+-key|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|(?:[a-z0-9_.-]*[_.-])?(?:password|passwd|passphrase|secret|secret[_-]?key|secretkey|secretid|secret[_-]?access[_-]?key|access[_-]?key|management[_-]?key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|security[_-]?token|session[_-]?token|proxy[_-]?token|refresh[_-]?token|id[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|token|signature(?:[_-][a-z0-9]+)?))`
+	// Matches exact platform credential names AND compound *_SECRET_ACCESS_KEY / *_API_KEY / *_AUTH_TOKEN / *_SIGNATURE(-256) / X-*-Key / *_CREDENTIAL / *_PASSWORD / *_TOKEN keys.
+	sensitiveKeyCore        = `(?:og_ticket|og_gw|og_pv|__host-[a-z0-9_.-]+|_authtoken|authorization|proxy[_-]?authorization|x-[a-z0-9-]+-key|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|(?:[a-z0-9_.-]*[_.-])?(?:password|passwd|passphrase|secret|secret[_-]?key|secretkey|secretid|secret[_-]?access[_-]?key|access[_-]?key|management[_-]?key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|security[_-]?token|session[_-]?token|proxy[_-]?token|refresh[_-]?token|id[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|pairing[_-]?credential|pairing[_-]?code|credential|token|signature(?:[_-][a-z0-9]+)?))`
 	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?` + sensitiveKeyCore + `["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{&]+))`)
 	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:` + sensitiveKeyCore + `|key|sig|auth)=([^&\s"<>]+)`)
 	sensitiveKeyNamePattern = regexp.MustCompile(`(?i)^` + sensitiveKeyCore + `$`)
 	sensitiveQueryKeyRegexp = regexp.MustCompile(`(?i)^(?:` + sensitiveKeyCore + `|key|sig|auth)$`)
 	safeRedactionValue      = regexp.MustCompile(`(?i)^(?:\*{3,}|x{4,}|redacted|\[redacted\]|<redacted>|\\u003credacted\\u003e|<secret>|\\u003csecret\\u003e|<token>|\\u003ctoken\\u003e|\$\{[A-Z0-9_]+\})$`)
-	threadProjectPrefixRe   = regexp.MustCompile(`^thread:project:[^:]+:(.+)$`)
+	threadProjectPrefixRe   = regexp.MustCompile(`^thread:project:([^:]+):(.+)$`)
 	pullPathRe              = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/pull/[1-9][0-9]*/?$`)
 	commitPathRe            = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/commit/[0-9a-fA-F]{7,40}/?$`)
 )
@@ -304,10 +304,18 @@ func parseTimestamp(s string) (time.Time, error) {
 
 func canonicalThreadID(threadID string) string {
 	trimmed := strings.TrimSpace(threadID)
-	if m := threadProjectPrefixRe.FindStringSubmatch(trimmed); len(m) == 2 {
-		return m[1]
+	if m := threadProjectPrefixRe.FindStringSubmatch(trimmed); len(m) == 3 {
+		return m[2]
 	}
 	return trimmed
+}
+
+func embeddedThreadProject(threadID string) string {
+	trimmed := strings.TrimSpace(threadID)
+	if m := threadProjectPrefixRe.FindStringSubmatch(trimmed); len(m) == 3 {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
 }
 
 // canonicalRefURL normalizes remediation URLs (scheme/host lowercase, numeric port normalization
@@ -2707,6 +2715,9 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 	if strings.EqualFold(strings.TrimSpace(in.RunID), "legacy") {
 		return nil, nil, errors.New(`runId "legacy" is reserved for V1 migration records`)
 	}
+	if embeddedProj := embeddedThreadProject(in.RootThreadID); embeddedProj != "" && embeddedProj != strings.TrimSpace(in.ProjectID) {
+		return nil, nil, errors.New("rootThreadId project prefix does not match projectId")
+	}
 	canonThread := canonicalThreadID(in.RootThreadID)
 	if strings.TrimSpace(in.Status) == "" {
 		in.Status = "completed"
@@ -3431,17 +3442,18 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				}
 			}
 		}
-		// Add newly failing categories with the timestamp of this failure event (or task finishedAt if initial failure).
+		// Add newly failing categories using the task's actual completion time (finishedAt) when known,
+		// so delayed overnight scoring of a pre-merge task does NOT falsely reopen a monitoring finding.
 		for newCat := range newFailedCats {
 			ct := ensureCause(te.projectID, newCat)
 			if _, alreadyFailed := ct.activeFailed[te.key]; !alreadyFailed {
 				failTime := eventTime
-				if len(prevFailedCats) == 0 && te.hasFinishedAt && te.effectiveTime.After(eventTime) {
-					failTime = te.effectiveTime
-				} else if len(prevFailedCats) == 0 && te.hasFinishedAt && eventTime.Equal(te.effectiveTime) {
+				if te.hasFinishedAt {
 					failTime = te.effectiveTime
 				}
 				ct.activeFailed[te.key] = failTime
+			} else if te.hasFinishedAt {
+				ct.activeFailed[te.key] = te.effectiveTime
 			}
 		}
 	}
@@ -4114,8 +4126,16 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 	if list.Threads == nil {
 		return CandidateSelectionResult{}, errors.New("invalid threads JSON: missing required 'threads' array")
 	}
-	if projectIDFilter == "" {
-		projectIDFilter = strings.TrimSpace(list.ProjectID)
+	filterProj := strings.TrimSpace(projectIDFilter)
+	envelopeProj := strings.TrimSpace(list.ProjectID)
+	effectiveFilter := filterProj
+	if effectiveFilter == "" {
+		effectiveFilter = envelopeProj
+	}
+	for _, p := range []string{filterProj, envelopeProj} {
+		if err := checkNoSecrets(p); err != nil {
+			return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
+		}
 	}
 	if excludeThreadID == "" {
 		excludeThreadID = strings.TrimSpace(list.CurrentThreadID)
@@ -4155,8 +4175,9 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 	}
 
 	excludeCanon := canonicalThreadID(excludeThreadID)
+	excludeProj := embeddedThreadProject(excludeThreadID)
 	res := CandidateSelectionResult{
-		ProjectID:       projectIDFilter,
+		ProjectID:       effectiveFilter,
 		BatchSize:       batchSize,
 		TotalInput:      len(threads),
 		RequiredScorers: requiredScorers,
@@ -4169,6 +4190,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			rawID = strings.TrimSpace(th.ID)
 		}
 		canonID := canonicalThreadID(rawID)
+		embeddedProj := embeddedThreadProject(rawID)
 		runID := strings.TrimSpace(th.LatestRunID)
 		if runID == "" {
 			runID = strings.TrimSpace(th.LastRunID)
@@ -4188,15 +4210,19 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			finishedAt = strings.TrimSpace(th.UpdatedAt)
 			usedUpdatedAtFallback = true
 		}
-		proj := strings.TrimSpace(th.ProjectID)
+		rowProj := strings.TrimSpace(th.ProjectID)
+		proj := rowProj
 		if proj == "" {
-			proj = projectIDFilter
+			proj = embeddedProj
+		}
+		if proj == "" {
+			proj = envelopeProj
+		}
+		if proj == "" {
+			proj = effectiveFilter
 		}
 
-		if err := checkNoSecrets(proj); err != nil {
-			return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
-		}
-		for _, idField := range []string{rawID, canonID, runID, th.Status, finishedAt} {
+		for _, idField := range []string{rowProj, embeddedProj, proj, rawID, canonID, runID, th.Status, finishedAt} {
 			if err := checkNoSecrets(idField); err != nil {
 				return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
 			}
@@ -4225,7 +4251,11 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			res.Skipped = append(res.Skipped, base)
 		}
 
-		if projectIDFilter != "" && th.ProjectID != "" && th.ProjectID != projectIDFilter {
+		if rowProj != "" && embeddedProj != "" && rowProj != embeddedProj {
+			skip("conflicting_thread_project")
+			continue
+		}
+		if effectiveFilter != "" && proj != "" && proj != effectiveFilter {
 			skip("different_project")
 			continue
 		}
@@ -4233,7 +4263,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			skip("status_not_terminal:" + th.Status)
 			continue
 		}
-		if excludeCanon != "" && canonID == excludeCanon {
+		if excludeCanon != "" && canonID == excludeCanon && (excludeProj == "" || proj == "" || excludeProj == proj) {
 			skip("current_thread")
 			continue
 		}

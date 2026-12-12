@@ -210,7 +210,11 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	if err != nil {
 		return err
 	}
-	state := ComputeLedgerState(loaded, events, corrupt, *projectID, nil)
+	effectiveProj := strings.TrimSpace(*projectID)
+	if effectiveProj == "" {
+		effectiveProj = strings.TrimSpace(list.ProjectID)
+	}
+	state := ComputeLedgerState(loaded, events, corrupt, effectiveProj, nil)
 	res, err := SelectCandidates(loaded, state, list, *projectID, *excludeThread)
 	if err != nil {
 		return err
@@ -396,6 +400,9 @@ func runSchedulePlan(args []string, stdout io.Writer) error {
 		if rerr != nil {
 			return fmt.Errorf("read current schedules file: %w", rerr)
 		}
+		if derr := validateJSONNoDuplicateKeys(raw); derr != nil {
+			return fmt.Errorf("parse current schedules JSON: %w", derr)
+		}
 		var parsed T3ScheduledTaskList
 		if uerr := json.Unmarshal(raw, &parsed); uerr != nil {
 			return fmt.Errorf("parse current schedules JSON: %w", uerr)
@@ -424,8 +431,11 @@ func runValidateResult(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := checkNoSecrets(string(raw)); err != nil {
-		return fmt.Errorf("stage result: %w", err)
+	if serr := scanJSONTokensNoSecrets(raw, true, 0); serr != nil {
+		if rawErr := checkNoSecrets(string(raw)); rawErr != nil {
+			return fmt.Errorf("stage result: %w", rawErr)
+		}
+		return fmt.Errorf("stage result: %w", serr)
 	}
 	var obj any
 	if err := json.Unmarshal(raw, &obj); err != nil {
