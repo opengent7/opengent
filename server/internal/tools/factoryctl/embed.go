@@ -164,6 +164,13 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 		}
 		return nil
 	}
+	mustAccept := func(name string, schema *jsonschema.Schema, sample any) error {
+		if err := schema.Validate(sample); err != nil {
+			return fmt.Errorf("contract schema %s is overly restrictive (rejected valid sentinel payload): %w", name, err)
+		}
+		return nil
+	}
+
 	if err := mustReject("opengent.schema.json#factoryExtension", s.extFactory, map[string]any{}); err != nil {
 		return err
 	}
@@ -188,6 +195,14 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 	}); err != nil {
 		return err
 	}
+	if err := mustAccept("stage-result.schema.json (valid review)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"findings":         []any{},
+	}); err != nil {
+		return err
+	}
 	if err := mustReject("ledger-event.schema.json (empty object)", s.ledgerEvent, map[string]any{}); err != nil {
 		return err
 	}
@@ -198,6 +213,34 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 		"recordedAt":    "2026-12-12T00:00:00Z",
 		"projectId":     "proj-1",
 		"unknownField":  true,
+	}); err != nil {
+		return err
+	}
+	if err := mustAccept("ledger-event.schema.json (valid task_scored)", s.ledgerEvent, map[string]any{
+		"schemaVersion": json.Number("2"),
+		"event":         "task_scored",
+		"eventId":       "evt_12345678",
+		"recordedAt":    "2026-12-12T00:00:00Z",
+		"projectId":     "proj-1",
+		"source":        "live",
+		"task": map[string]any{
+			"rootThreadId": "th-1",
+			"runId":        "run-1",
+			"status":       "completed",
+		},
+		"scores": map[string]any{
+			"efficiency": map[string]any{
+				"version":      json.Number("1"),
+				"rubricDigest": "sha256:12345678",
+				"label":        "highly_efficient",
+				"score":        json.Number("1"),
+				"passingScore": json.Number("0.5"),
+				"passed":       true,
+				"applicable":   true,
+				"category":     "pass",
+			},
+		},
+		"evidenceComplete": true,
 	}); err != nil {
 		return err
 	}

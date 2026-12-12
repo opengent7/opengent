@@ -312,7 +312,7 @@ func TestFactoryValidationNegativeCases(t *testing.T) {
 			mutate: func(_ *testing.T, root string) {
 				dir := filepath.Join(root, ".factory", "webhooks")
 				_ = os.MkdirAll(dir, 0o750)
-				_ = os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("displayName: Bad\nverification:\n  type: none\ndeliveryIdHeader: Authorization\n"), 0o600)
+				_ = os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("secretName: webhook_secret\ndeliveryIdHeader: Authorization\n"), 0o600)
 			},
 			wantErr: "must not reference a credential/auth header",
 		},
@@ -1243,12 +1243,19 @@ func TestRound3AdditionalEdgeCases(t *testing.T) {
 		}
 	}
 
-	// 2. Webhook X-Gitlab-Token and invalid benchmark configuration worker must fail.
+	// 2. Webhook X-Gitlab-Token / X-Hub-Signature-256 (with valid schema!) and invalid benchmark configuration worker must fail.
 	rootWh := copyFactoryFixture(t)
 	_ = os.MkdirAll(filepath.Join(rootWh, ".factory", "webhooks"), 0o750)
-	_ = os.WriteFile(filepath.Join(rootWh, ".factory", "webhooks", "gl.yaml"), []byte("displayName: GL\nverification:\n  type: none\ndeliveryIdHeader: X-Gitlab-Token\n"), 0o600)
-	if _, err := LoadAndValidateFactory(rootWh); err == nil {
-		t.Fatalf("expected X-Gitlab-Token deliveryIdHeader to be rejected")
+	whPath := filepath.Join(rootWh, ".factory", "webhooks", "gl.yaml")
+	_ = os.WriteFile(whPath, []byte("secretName: webhook_secret\ndeliveryIdHeader: X-Gitlab-Event-UUID\n"), 0o600)
+	if _, err := LoadAndValidateFactory(rootWh); err != nil {
+		t.Fatalf("valid webhook with safe deliveryIdHeader should pass: %v", err)
+	}
+	for _, badHdr := range []string{"X-Gitlab-Token", "X-Hub-Signature-256"} {
+		_ = os.WriteFile(whPath, []byte("secretName: webhook_secret\ndeliveryIdHeader: "+badHdr+"\n"), 0o600)
+		if _, err := LoadAndValidateFactory(rootWh); err == nil || !strings.Contains(err.Error(), "credential/auth") {
+			t.Fatalf("expected %s deliveryIdHeader to be rejected as credential/auth header, got: %v", badHdr, err)
+		}
 	}
 
 	rootBench := copyFactoryFixture(t)
@@ -1400,5 +1407,306 @@ func TestRound3AdditionalEdgeCases(t *testing.T) {
 	selDup, err := SelectCandidates(loadedM, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj-1", Threads: &dupThreads}, "", "")
 	if err != nil || selDup.SelectedCount != 1 {
 		t.Fatalf("SelectCandidates must deduplicate identical threads across pages, got err=%v res=%+v", err, selDup)
+	}
+}
+
+func TestRound4HardeningRegressions(t *testing.T) {
+	t.Parallel()
+	root := copyFactoryFixture(t)
+	loaded, err := LoadAndValidateFactory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		tsBefore = "2026-12-11T17:00:00Z"
+		tsMerge  = "2026-12-11T18:00:00Z"
+		tsAfter  = "2026-12-11T18:00:00.500Z"
+		prURL    = "https://github.com/opengent7/opengent/pull/10"
+		v1Line   = `{"timestamp":"2026-12-11T18:00:00Z","threadId":"first","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":true}`
+	)
+
+	// 1. Overly restrictive contract schema {"not":{}} rejected; nonexistent gitlink via symlinked ancestor rejected.
+	for _, file := range []string{"stage-result.schema.json", "ledger-event.schema.json"} {
+		r := copyFactoryFixture(t)
+		_ = os.WriteFile(filepath.Join(r, ".factory", "contracts", file), []byte(`{"not":{}}`), 0o600)
+		if _, err := LoadAndValidateFactory(r); err == nil {
+			t.Fatalf("overly restrictive %s must be rejected", file)
+		}
+	}
+	rAnc := copyFactoryFixture(t)
+	fyPath := filepath.Join(rAnc, ".factory", "factory.yaml")
+	fyRaw, _ := os.ReadFile(fyPath)
+	_ = os.WriteFile(fyPath, []byte(strings.Replace(string(fyRaw), "gitlink: t3code", "gitlink: indirect/missing/t3code", 1)), 0o600)
+	_ = os.Symlink(t.TempDir(), filepath.Join(rAnc, "indirect"))
+	if _, err := LoadAndValidateFactory(rAnc); err == nil || !strings.Contains(err.Error(), "ancestor directory") {
+		t.Fatalf("expected ancestor symlink escape rejection, got: %v", err)
+	}
+
+	// 2. Inline stage prompt generates non-empty blueprint reference in schedule-plan.
+	rInline := copyFactoryFixture(t)
+	fyInPath := filepath.Join(rInline, ".factory", "factory.yaml")
+	fyInRaw, _ := os.ReadFile(fyInPath)
+	fyInText := strings.Replace(string(fyInRaw), "prompt:\n        file: stages/measure.md", "prompt: Inline measure instructions", 1)
+	_ = os.WriteFile(fyInPath, []byte(fyInText), 0o600)
+	loadedIn, err := LoadAndValidateFactory(rInline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planIn, err := BuildSchedulePlan(loadedIn, nil, "proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, exp := range planIn.Expected {
+		if exp.Stage == "measure" && !strings.Contains(exp.ThinPrompt, `blueprint stage "measure" in .factory/factory.yaml`) {
+			t.Fatalf("inline stage must render blueprint stage reference, got: %s", exp.ThinPrompt)
+		}
+	}
+
+	// 3. SelectCandidates NeedsRunTimestampCheck flag & live runId="legacy" reserved rejection & pending+supersede rejection.
+	dirW := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dirW, v1ScoresName), []byte(v1Line+"\n"), 0o600)
+	migW, err := MigrateV1Ledger(loaded, dirW, "proj", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candList := []T3ThreadSummary{
+		{ThreadID: "first", LatestRunID: "check", Status: "completed", UpdatedAt: tsAfter},
+		{ThreadID: "first", LatestRunID: "fresh", Status: "completed", CompletedAt: tsAfter, UpdatedAt: tsBefore},
+	}
+	picked, err := SelectCandidates(loaded, migW.State, T3ThreadListInput{ProjectID: "proj", Threads: &candList}, "", "")
+	if err != nil || picked.SelectedCount != 2 || !picked.Selected[0].NeedsRunTimestampCheck || picked.Selected[1].NeedsRunTimestampCheck {
+		t.Fatalf("NeedsRunTimestampCheck mismatch: err=%v picked=%+v", err, picked)
+	}
+	if _, _, err := RecordJudgeScores(loaded, dirW, JudgeInput{
+		ProjectID: "proj", RootThreadID: "first", RunID: "legacy", Status: "completed",
+		RecordedAt: tsAfter, TaskFinishedAt: tsAfter, Supersede: true,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+	}, "rev", "drv", "mdl"); err == nil {
+		t.Fatalf("live score-record must reject reserved runId=legacy")
+	}
+	evFalse := false
+	if _, _, err := RecordJudgeScores(loaded, t.TempDir(), JudgeInput{
+		ProjectID: "proj", RootThreadID: "never", RunID: "r1", Status: "completed",
+		EvidenceComplete: &evFalse, Supersede: true,
+	}, "rev", "drv", "mdl"); err == nil {
+		t.Fatalf("evidence_pending with supersede=true must be rejected")
+	}
+
+	// 4. P1-A: Idempotent replay of 3rd failing task returns triggered=false & persisted proposalAllowed=false.
+	dirReplay := t.TempDir()
+	for _, th := range []string{"one", "two", "three"} {
+		_, _, err = RecordJudgeScores(loaded, dirReplay, JudgeInput{
+			ProjectID: "proj", RootThreadID: th, RunID: "run", Status: "completed", RecordedAt: tsBefore,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, stReplay, err := RecordJudgeScores(loaded, dirReplay, JudgeInput{
+		ProjectID: "proj", RootThreadID: "three", RunID: "run", Status: "completed", RecordedAt: tsBefore,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+	}, "rev", "drv", "mdl")
+	if err != nil || stReplay.Gate.Triggered || stReplay.Gate.ProposalAllowed {
+		t.Fatalf("idempotent replay must not authorize proposal: err=%v gate=%+v", err, stReplay.Gate)
+	}
+	persistedRaw, _ := os.ReadFile(filepath.Join(dirReplay, stateV2Name))
+	var persisted LedgerStateV2
+	if err := json.Unmarshal(persistedRaw, &persisted); err != nil || persisted.Gate.ProposalAllowed {
+		t.Fatalf("persisted state-v2.json must remain default-closed: err=%v gate=%+v", err, persisted.Gate)
+	}
+
+	// 5. P1-B: Implicit merge before pass->fail rescore & duplicate pr_merged must NOT swallow failures;
+	// finding_reopened mismatched ref rejected; legacy no-URL reopen releases coverage; multiple V1 PRs close independently.
+	dirRescore := t.TempDir()
+	_, _, err = RecordJudgeScores(loaded, dirRescore, JudgeInput{
+		ProjectID: "proj", RootThreadID: "prior", RunID: "run", Status: "completed", RecordedAt: tsBefore,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range []string{"one", "two", "three"} {
+		_, _, err = RecordJudgeScores(loaded, dirRescore, JudgeInput{
+			ProjectID: "proj", RootThreadID: th, RunID: "run", Status: "completed", RecordedAt: tsBefore,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err = RecordFindingTransition(loaded, dirRescore, FindingInput{
+		ProjectID: "proj", Event: "pr_opened", RecordedAt: tsBefore,
+		Finding: LedgerFinding{Category: "cause", RefURL: prURL},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = RecordFindingTransition(loaded, dirRescore, FindingInput{
+		ProjectID: "proj", Event: "pr_merged", RecordedAt: tsMerge,
+		Finding: LedgerFinding{Category: "cause", RefURL: prURL},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = RecordFindingTransition(loaded, dirRescore, FindingInput{
+		ProjectID: "proj", Event: "finding_reopened", RecordedAt: tsAfter,
+		Finding: LedgerFinding{Category: "cause", RefURL: prURL + "99"},
+	}); err == nil {
+		t.Fatalf("finding_reopened with mismatched refURL must be rejected")
+	}
+	var stAfterRescore *LedgerStateV2
+	for _, th := range []string{"one", "two", "three"} {
+		_, stAfterRescore, err = RecordJudgeScores(loaded, dirRescore, JudgeInput{
+			ProjectID: "proj", RootThreadID: th, RunID: "run", Status: "completed", RecordedAt: tsAfter, Supersede: true,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stAfterRescore.Findings["cause"].UnresolvedCount != 3 || !stAfterRescore.Gate.ThresholdMet {
+		t.Fatalf("pass->fail rescore after merge must leave 3 unresolved, got %+v", stAfterRescore.Findings["cause"])
+	}
+	if _, _, err = RecordFindingTransition(loaded, dirRescore, FindingInput{
+		ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-12T18:00:00Z",
+		Finding: LedgerFinding{Category: "cause", RefURL: prURL},
+	}); err == nil {
+		t.Fatalf("duplicate pr_merged on already-merged ref must be rejected")
+	}
+
+	// Legacy no-URL reopen releases coverage.
+	_, stLegacyReopen, err := RecordFindingTransition(loaded, dirW, FindingInput{
+		ProjectID: "proj", Event: "finding_reopened", RecordedAt: tsAfter,
+		Finding: LedgerFinding{Category: "cause"},
+	})
+	if err != nil || stLegacyReopen.Findings["cause"].UnresolvedCount != 1 {
+		t.Fatalf("reopening legacy no-URL finding must release coverage: err=%v finding=%+v", err, stLegacyReopen)
+	}
+
+	// Multiple V1 PRs on one cause close independently.
+	dirMultiPR := t.TempDir()
+	l1 := strings.TrimSuffix(strings.Replace(v1Line, "first", "old-0", 1), "}") + `,"prUrl":"` + prURL + `0"}`
+	l2 := strings.TrimSuffix(strings.Replace(v1Line, "first", "old-1", 1), "}") + `,"prUrl":"` + prURL + `1"}`
+	_ = os.WriteFile(filepath.Join(dirMultiPR, v1ScoresName), []byte(l1+"\n"+l2+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loaded, dirMultiPR, "proj", false); err != nil {
+		t.Fatal(err)
+	}
+	_, stClose1, err := RecordFindingTransition(loaded, dirMultiPR, FindingInput{
+		ProjectID: "proj", Event: "pr_closed", RecordedAt: tsAfter,
+		Finding: LedgerFinding{Category: "cause", RefURL: prURL + "0"},
+	})
+	if err != nil || stClose1.Findings["cause"].UnresolvedCount != 1 {
+		t.Fatalf("closing first V1 PR must leave 1 unresolved: err=%v st=%+v", err, stClose1)
+	}
+	_, stClose2, err := RecordFindingTransition(loaded, dirMultiPR, FindingInput{
+		ProjectID: "proj", Event: "pr_closed", RecordedAt: "2026-12-12T18:00:00Z",
+		Finding: LedgerFinding{Category: "cause", RefURL: prURL + "1"},
+	})
+	if err != nil || stClose2.Findings["cause"].UnresolvedCount != 2 {
+		t.Fatalf("closing second V1 PR must succeed leaving 2 unresolved: err=%v st=%+v", err, stClose2)
+	}
+
+	// 6. P1-D, P1-E, P1-F: 64 KiB single-line write limit, backup 0444->0600 tightening, dry-run backup SHA check,
+	// nested JSON secret in V1 reason, single-userinfo V1 URL, non-echo on all input fields, and 5 integrity damages.
+	large := JudgeInput{
+		ProjectID: "proj", RootThreadID: "big", RunID: "r1", Status: "completed",
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+	}
+	entry := large.Judgments["efficiency"]
+	for range 230 {
+		entry.EvidenceRefs = append(entry.EvidenceRefs, strings.Repeat("a", 300))
+	}
+	large.Judgments["efficiency"] = entry
+	if _, _, err := RecordJudgeScores(loaded, t.TempDir(), large, "rev", "drv", "mdl"); err == nil || !strings.Contains(err.Error(), "single-line limit") {
+		t.Fatalf("expected 64 KiB single-line limit rejection, got: %v", err)
+	}
+
+	_ = os.Chmod(migW.BackupPath, 0o444) //nolint:gosec // intentional loose read-only mode fixture
+	if _, err := MigrateV1Ledger(loaded, dirW, "proj", false); err != nil {
+		t.Fatalf("re-migration with 0444 backup should tighten to 0600: %v", err)
+	}
+	if info, err := os.Stat(migW.BackupPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected backup tightened to 0600, got %04o (err=%v)", info.Mode().Perm(), err)
+	}
+	_ = os.WriteFile(migW.BackupPath, []byte(strings.Replace(v1Line, "first", "other", 1)+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loaded, dirW, "proj", true); err == nil {
+		t.Fatalf("dry-run must detect corrupted existing backup SHA-256 mismatch")
+	}
+
+	nestedDir := t.TempDir()
+	encReason, _ := json.Marshal(`{"password":"secret-marker"}`)
+	_ = os.WriteFile(filepath.Join(nestedDir, v1ScoresName), []byte(strings.Replace(v1Line, `"score":0.4`, `"score":0.4,"reason":`+string(encReason), 1)+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loaded, nestedDir, "proj", false); err == nil {
+		t.Fatalf("nested JSON password in V1 reason must be rejected")
+	}
+
+	userinfoDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(userinfoDir, v1ScoresName), []byte(strings.TrimSuffix(v1Line, "}")+`,"prUrl":"https://tok@github.com/org/repo/pull/7"}`+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loaded, userinfoDir, "proj", false); err == nil {
+		t.Fatalf("single-userinfo V1 prUrl must be rejected")
+	}
+
+	// Non-echo check across label/slug/taskKey/refType/category.
+	credMarker := "non-echo-marker"
+	credURL := "https://u:" + credMarker + "@github.com/o/r/pull/1"
+	if _, _, err := RecordJudgeScores(loaded, t.TempDir(), JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed",
+		Judgments: map[string]JudgeScoreItem{credURL: {Label: "well_tested"}},
+	}, "rev", "drv", "mdl"); err == nil || strings.Contains(err.Error(), credMarker) {
+		t.Fatalf("slug secret must reject without echo: %v", err)
+	}
+	if _, _, err := RecordFindingTransition(loaded, t.TempDir(), FindingInput{
+		ProjectID: "proj", Event: "pr_merged",
+		Finding: LedgerFinding{Category: credURL, RefType: "pr", RefURL: prURL},
+	}); err == nil || strings.Contains(err.Error(), credMarker) {
+		t.Fatalf("category secret must reject without echo: %v", err)
+	}
+
+	// 5 ledger integrity damages close proposalAllowed.
+	for _, damage := range []string{"unterminated", "invalidFinishedAt", "conflictingEventID", "inconsistentPassed", "oversizeDigest"} {
+		dDir := t.TempDir()
+		for _, th := range []string{"one", "two", "three"} {
+			_, _, err = RecordJudgeScores(loaded, dDir, JudgeInput{
+				ProjectID: "proj", RootThreadID: th, RunID: "run", Status: "completed", RecordedAt: tsBefore,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}, "rev", "drv", "mdl")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw, _ := os.ReadFile(filepath.Join(dDir, eventsV2Name))
+		lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+		var ev LedgerEvent
+		_ = json.Unmarshal([]byte(lines[2]), &ev)
+		sc := ev.Scores["efficiency"]
+		suffix := "\n"
+		switch damage {
+		case "unterminated":
+			suffix = ""
+		case "invalidFinishedAt":
+			ev.Task.FinishedAt = "not-a-time"
+		case "conflictingEventID":
+			var prev LedgerEvent
+			_ = json.Unmarshal([]byte(lines[0]), &prev)
+			ev.EventID = prev.EventID
+		case "inconsistentPassed":
+			sc.Score = 1
+			sc.Passed = false
+		case "oversizeDigest":
+			sc.RubricDigest = strings.Repeat("z", 1024)
+		}
+		ev.Scores["efficiency"] = sc
+		enc, _ := marshalJSONNoEscape(ev)
+		lines[2] = string(enc)
+		_ = os.WriteFile(filepath.Join(dDir, eventsV2Name), []byte(strings.Join(lines, "\n")+suffix), 0o600)
+		evs, corrupt, rerr := readLedgerEvents(dDir, loaded)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		one := 1
+		stDamaged := ComputeLedgerState(loaded, evs, corrupt, "proj", &one)
+		if stDamaged.Gate.ProposalAllowed || stDamaged.Gate.Triggered {
+			t.Fatalf("damaged ledger (%s) must block proposals: corrupt=%d gate=%+v", damage, corrupt, stDamaged.Gate)
+		}
 	}
 }

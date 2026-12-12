@@ -23,7 +23,7 @@ func isCredentialHeader(hdr string) bool {
 	if lower == "" {
 		return false
 	}
-	for _, kw := range []string{"authorization", "auth", "cookie", "token", "secret", "password", "key"} {
+	for _, kw := range []string{"authorization", "auth", "cookie", "token", "secret", "password", "key", "signature", "hmac"} {
 		if strings.Contains(lower, kw) {
 			return true
 		}
