@@ -955,6 +955,43 @@ sys.exit(1)
 		fx.assertNoStrayBuildFiles(t)
 	})
 
+	t.Run("fetch-t3-runtime-reuses-verified-local-cache", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.seedPublishArchive(t, shortRev, pubVer)
+		cachedFetch := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
+		cachedFetch.Dir = fx.dir
+		cachedFetch.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev)
+		out, err := cachedFetch.CombinedOutput()
+		if err != nil {
+			t.Fatalf("fetch-t3-runtime.sh failed on verified local cache: %v (%s)", err, out)
+		}
+		if !strings.Contains(string(out), "reusing verified local t3") {
+			t.Fatalf("expected fetch local cache hit log, got: %s", out)
+		}
+		if _, err := os.Stat(fx.invokedMarker); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected fetch-t3-runtime.sh cache hit not to invoke docker")
+		}
+		fx.assertNoStrayBuildFiles(t)
+
+		// 设置 T3_FORCE_FETCH=1 时应绕过本地缓存重新拉取。
+		forcedFetch := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
+		forcedFetch.Dir = fx.dir
+		forcedFetch.Env = append(append([]string{}, fx.baseEnv...),
+			"T3_REV="+shortRev,
+			"T3_FORCE_FETCH=1",
+			"MOCK_COMMIT_LABEL="+fullSHA,
+			"MOCK_ARCHIVE_VER="+pubVer,
+		)
+		if out, err := forcedFetch.CombinedOutput(); err != nil {
+			t.Fatalf("fetch-t3-runtime.sh with T3_FORCE_FETCH=1 failed: %v (%s)", err, out)
+		}
+		if _, err := os.Stat(fx.invokedMarker); err != nil {
+			t.Fatalf("expected T3_FORCE_FETCH=1 to invoke docker: %v", err)
+		}
+		fx.assertNoStrayBuildFiles(t)
+	})
+
 	t.Run("publish-skips-when-artifact-already-in-registry", func(t *testing.T) {
 		t.Parallel()
 		fx := newFixture(t)

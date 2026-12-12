@@ -1,8 +1,8 @@
 # 版本与发布
 
 > 状态：有效
-> 最后核对：2026-12-12（优化 `runtime/Dockerfile` 层顺序使 `t3code`/`og-init` 改动复用 1.86 GB CLI 层缓存，补充 `make pr-prep` 与 `make platform-images` 区分日常 PR 与发版构建）。此前 2026-12-10（补齐 Runtime 多架构镜像随发布自动构建、启动引导摘要回填与 `ogctl` 自动登记闭环，D-131）。此前 2026-12-06（D-126：补充 `gateway_v1` 远程 MCP 回滚切流前跨租户检查及 `instance_capability_restart_v1` / `capability_drain_holders` 排空要求）。此前 2026-12-03（基线提交 13de2009；补充 Go SDK 参数演进检查与 v0.1.12 发布说明不兼容变更勘误）。此前 2026-12-02（同步环境 ID 三种 SDK 可选兼容与 `environmentIdApplied` 判定、滚动升级顺序及 `instance_operation_v2` 回滚排空要求）。此前 2026-12-01（增加环境 ID 发布命令）。此前 2026-11-19（发布前检查加入 `make test-race`，`govulncheck` 改为 `make vuln`，D-105）。此前 2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
-> 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、deploy/docker/docker-bake.hcl、deploy/helm/opengent/values.yaml、deploy/compose/.env.example、scripts/pr-prep.sh、scripts/build-image-binaries.sh、scripts/package-charts.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、server/cmd/ogctl/ops_runtime.go、server/internal/service/environment_id_rollout.go、server/internal/lifecycle/queue.go、server/internal/tools/apicompat/main.go、server/internal/tools/gensdk/main.go、sdk/go/resources.gen.go、sdk/go/version.go、sdk/python/pyproject.toml、sdk/typescript/package.json、deploy/helm/*/Chart.yaml
+> 最后核对：2026-12-12（升级全链路按改动增量推送与发布：新增 `scripts/detect-publish-targets.sh` / `scripts/publish-changed.sh` 与 `make publish-plan` / `make publish-changed`，`deploy/docker/Dockerfile` 按组件拆分二进制阶段与独立 `egress-caps`，`scripts/build-image-binaries.sh` 与 `make platform-images` 支持 `TARGETS` 按需编译构建，`.github/workflows/images.yml` 改为 `plan` + 增量构建 + `imagetools create` 零上传复用未改动组件标签，`.github/workflows/ci.yml` 在 `main` 推送与 `e2e` 过滤上同样按改动范围跳过无关任务；同时优化 `runtime/Dockerfile` 层顺序使 `t3code`/`og-init` 改动复用 1.86 GB CLI 层缓存，补充 `make pr-prep`）。此前 2026-12-10（补齐 Runtime 多架构镜像随发布自动构建、启动引导摘要回填与 `ogctl` 自动登记闭环，D-131）。此前 2026-12-06（D-126：补充 `gateway_v1` 远程 MCP 回滚切流前跨租户检查及 `instance_capability_restart_v1` / `capability_drain_holders` 排空要求）。此前 2026-12-03（基线提交 13de2009；补充 Go SDK 参数演进检查与 v0.1.12 发布说明不兼容变更勘误）。此前 2026-12-02（同步环境 ID 三种 SDK 可选兼容与 `environmentIdApplied` 判定、滚动升级顺序及 `instance_operation_v2` 回滚排空要求）。此前 2026-12-01（增加环境 ID 发布命令）。此前 2026-11-19（发布前检查加入 `make test-race`，`govulncheck` 改为 `make vuln`，D-105）。此前 2026-11-13（v0.1.7 已完成发布与发布后 SSH 节点复核；GitHub Actions 当前不可用，按"手动发布"执行）
+> 关联代码：.github/workflows/ci.yml、.github/workflows/images.yml、.github/workflows/charts.yml、deploy/docker/Dockerfile、deploy/docker/docker-bake.hcl、deploy/helm/opengent/values.yaml、deploy/compose/.env.example、scripts/detect-publish-targets.sh、scripts/publish-changed.sh、scripts/pr-prep.sh、scripts/build-image-binaries.sh、scripts/package-charts.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、server/cmd/ogctl/ops_runtime.go、server/internal/service/environment_id_rollout.go、server/internal/lifecycle/queue.go、server/internal/tools/apicompat/main.go、server/internal/tools/gensdk/main.go、sdk/go/resources.gen.go、sdk/go/version.go、sdk/python/pyproject.toml、sdk/typescript/package.json、deploy/helm/*/Chart.yaml
 
 ## 版本号
 
@@ -38,16 +38,31 @@ git tag sdk/go/v0.1.7 <发布提交>
 git push origin v0.1.7 sdk/go/v0.1.7
 ```
 
-`images` 工作流构建并推送两种架构的平台镜像与 Runtime 镜像（标签 `v0.1.7`；配置 `OPENGENT_BASE_URL` / `OPENGENT_PLATFORM_TOKEN` 时同步调用 `ogctl platform runtime register --from-image` 幂等登记），`charts` 工作流打包两个 Chart 并创建 GitHub Release `v0.1.7`。
+`images` 工作流先由 `plan` 任务运行 `scripts/detect-publish-targets.sh` 按相对上一个 `v*` 标签的改动范围推导受影响组件：只重新编译/构建/推送改动过的平台组件镜像，未改动组件经 `docker buildx imagetools create` 服务端零上传复用上一标签（缺失时自动回退构建）；`runtime` 仅在改动了 `runtime/`、`t3code`、`og-init`、`runtime-agent`（或首个标签、或 `workflow_dispatch` 显式指定 `targets=all/runtime`）时构建推送（配置 `OPENGENT_BASE_URL` / `OPENGENT_PLATFORM_TOKEN` 时同步调用 `ogctl platform runtime register --from-image` 幂等登记）；`charts` 工作流打包两个 Chart 并创建 GitHub Release `v0.1.7`。日常推送 `main` 时同样按改动增量发布，0 镜像改动（仅改文档、单测、Helm values、Python/Go SDK 等）直接跳过 `publish` 与 `runtime`。
+
+### 增量推送与按需发布（日常 PR 与手动发布）
+
+日常提 PR 与本地手动发布均基于同一依赖分析脚本 `scripts/detect-publish-targets.sh`（自动解析 Go 包导入图、`//go:embed` 与 `internal/domain` / `internal/config` 文件级符号闭包），只构建与推送本次真正受影响的组件：
+
+```bash
+make pr-prep                                                            # 提 PR 前：展示增量发布计划，仅在 t3code 变更且远端缺失时推 t3code:<rev>（0 平台/Runtime 镜像构建）
+make publish-plan                                                       # 预览相对基线实际受影响的组件及触发文件（可传 BASE=<ref> INCLUDE_UNTRACKED=1）
+make publish-changed DRY_RUN=1                                          # 预览增量发布命令（不执行构建或推送）
+make publish-changed BASE=origin/main PUSH=1 TAG_LATEST=1               # 合并后增量发布：只构建推送受影响组件并更新其 latest（其余组件 0 构建 0 上传）
+make publish-changed BASE=v0.1.15 VERSION=v0.1.16 ALIAS_FROM=v0.1.15 PUSH=1 CHARTS=1  # 增量发版：只重编改动组件，未改动组件秒级零上传别称复用 v0.1.15
+make platform-images TARGETS="gateway" VERSION=v0.1.16 PUSH=1           # 手动定向只重打单个/部分平台组件（如仅改 admin-web 时只推 gateway）
+```
+
+> 常见改动对应发布范围：仅改 `admin-web/` → 仅 `gateway`；仅改 `server/internal/http/` → 仅 `server`；仅改 `server/internal/domain/` 控制面模型或 `internal/service/` → 仅 `server` + `gateway`；仅改 `runtime/` → 仅 `runtime`；仅改 `t3code` → `t3-artifact` + `gateway` + `runtime`；仅改文档、单测、Helm `values.yaml` 或 `sdk/{go,python}` → **0 镜像构建推送**。
 
 ### 手动发布（Actions 不可用时）
 
-在一台能访问镜像仓库的机器上先构建推送 Runtime 镜像并回填 Helm / Compose 启动引导摘要（确保发布提交和 Chart 携带新 Runtime digest），再打标签与推送平台镜像：
+在一台能访问镜像仓库的机器上，优先使用 `make publish-changed` 按改动增量发布；如需全量重建可传 `TARGETS=all` 或按以下步骤分步执行：
 
-1. Runtime 镜像与启动引导回填（D-131）：`make t3-fetch` 拉取当前 `t3code` 提交的双架构归档后，执行 `make runtime-image-multiarch VERSION=v0.1.7 PUSH=1 UPDATE_BOOTSTRAP=1`（需要直接向线上平台登记时追加 `REGISTER=1`，需配置 `OPENGENT_BASE_URL` 与 `OPENGENT_PLATFORM_TOKEN` / `OGCTL_TOKEN_FILE`）；确认 `deploy/helm/opengent/values.yaml` 的 `runtime.bootstrapImageRef` 与 `deploy/compose/.env.example` 已更新为新 digest 后并入发布提交并打标签。
-2. 平台镜像：执行 `make platform-images VERSION=v0.1.7 PUSH=1`（内部先在宿主机交叉编译双架构 Go 二进制，再以当前 `t3code` 提交对应的 `T3_ARTIFACT` 一次 `docker buildx bake --push` 全部 6 个组件并自动关闭 OCI 证明清单）。登录凭据不写入文件。日常功能 PR 只需执行 `make pr-prep` 按需确保 `opengent/t3code:<rev>` 存在，无需在每个 PR 上执行本节的多架构 Runtime 与平台镜像推送。
+1. Runtime 镜像与启动引导回填（D-131，仅当 `make publish-plan` 包含 `runtime` 时需要）：`make t3-fetch`（命中已校验本地缓存时秒级复用）拉取当前 `t3code` 提交的双架构归档后，执行 `make runtime-image-multiarch VERSION=v0.1.7 PUSH=1 UPDATE_BOOTSTRAP=1`（需要直接向线上平台登记时追加 `REGISTER=1`，需配置 `OPENGENT_BASE_URL` 与 `OPENGENT_PLATFORM_TOKEN` / `OGCTL_TOKEN_FILE`）；确认 `deploy/helm/opengent/values.yaml` 的 `runtime.bootstrapImageRef` 与 `deploy/compose/.env.example` 已更新为新 digest 后并入发布提交并打标签。
+2. 平台镜像：增量发版直接执行 `make publish-changed BASE=v<上一版本> VERSION=v0.1.7 ALIAS_FROM=v<上一版本> SKIP_RUNTIME=1 PUSH=1`（仅交叉编译并推送受影响组件，未改动组件经 `imagetools create` 零上传补齐同版本标签）；需全量重建 6 个组件时执行 `make platform-images VERSION=v0.1.7 PUSH=1`（或传 `TARGETS="server gateway"` 定向构建，自动关闭 OCI 证明清单）。登录凭据不写入文件。
 3. Chart：`scripts/package-charts.sh v0.1.7 .build/charts`，`gh release create v0.1.7 --title "OpenGent v0.1.7" --notes-file <发布说明>`，`gh release upload v0.1.7 .build/charts/*`。
-4. 桌面端：按 `ops-desktop-release.md` 构建与签名，上传到发布页或下载地址，再经 `POST /api/v1/desktop-releases` 在平台登记。
+4. 桌面端：仅在 `t3code` 或桌面签名脚本变更时按 `ops-desktop-release.md` 构建与签名，上传到发布页或下载地址，再经 `POST /api/v1/desktop-releases` 在平台登记。
 
 Python 与 TypeScript SDK 发布到 PyPI / npm 只在 CI 中进行（AGENTS.md §7），Actions 不可用时这一步顺延，源码与 Go SDK 标签照常发布。
 

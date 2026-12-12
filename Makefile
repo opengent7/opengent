@@ -6,7 +6,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt runtime-image runtime-image-push runtime-image-multiarch
 
 # 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
 SQLC ?= go tool sqlc
@@ -51,16 +51,42 @@ ogctl: ## 单独构建运维命令行工具 bin/ogctl
 	@mkdir -p bin
 	cd $(SERVER_DIR) && go build -ldflags "$(LDFLAGS)" -o ../bin/ogctl ./cmd/ogctl
 
-image-binaries: ## 交叉编译平台镜像的 Go 可执行文件到 .build/images（IMAGE_ARCHS，默认 amd64 arm64），再以 GO_BINARIES=go-prebuilt 构建镜像
-	VERSION=$(VERSION) ./scripts/build-image-binaries.sh $(IMAGE_ARCHS)
+IMAGE_TARGETS ?=
+image-binaries: ## 交叉编译平台镜像的 Go 可执行文件到 .build/images（IMAGE_ARCHS 默认 amd64 arm64；可传 IMAGE_TARGETS="gateway" 按需编译）
+	VERSION=$(VERSION) ./scripts/build-image-binaries.sh $(if $(IMAGE_TARGETS),--targets "$(IMAGE_TARGETS)") $(IMAGE_ARCHS)
 
 comma := ,
 IMAGE_NAMESPACE ?= registry.cn-hangzhou.aliyuncs.com/opengent
 IMAGE_PLATFORMS ?= linux/amd64,linux/arm64
-platform-images: ## 宿主机交叉编译双架构 Go 二进制并一次 bake 全部平台组件镜像（server/gateway/node/egress/operator/relay）；发版推送加 PUSH=1
-	VERSION=$(VERSION) COMMIT=$(shell git rev-parse HEAD 2>/dev/null || echo none) ./scripts/build-image-binaries.sh $(subst linux/,,$(subst $(comma), ,$(IMAGE_PLATFORMS)))
-	VERSION=$(VERSION) COMMIT=$(shell git rev-parse HEAD 2>/dev/null || echo none) NAMESPACE=$(IMAGE_NAMESPACE) PLATFORMS=$(IMAGE_PLATFORMS) T3_ARTIFACT=$(T3_ARTIFACT) \
-		docker buildx bake -f deploy/docker/docker-bake.hcl $(if $(filter 1,$(PUSH)),--push)
+TARGETS ?=
+platform-images: ## 宿主机交叉编译双架构 Go 二进制并 bake 平台组件镜像（默认全部 6 个；可传 TARGETS="gateway" 或 TARGETS="server gateway" 按需构建；推送加 PUSH=1）
+	VERSION=$(VERSION) COMMIT=$(shell git rev-parse HEAD 2>/dev/null || echo none) ./scripts/build-image-binaries.sh $(if $(TARGETS),--targets "$(TARGETS)") $(subst linux/,,$(subst $(comma), ,$(IMAGE_PLATFORMS)))
+	VERSION=$(VERSION) COMMIT=$(shell git rev-parse HEAD 2>/dev/null || echo none) NAMESPACE=$(IMAGE_NAMESPACE) PLATFORMS=$(IMAGE_PLATFORMS) \
+		T3_ARTIFACT=$(if $(TARGETS),$(if $(filter gateway gateway-plugins,$(subst $(comma), ,$(TARGETS))),$(T3_ARTIFACT),no-t3-artifact),$(T3_ARTIFACT)) \
+		docker buildx bake -f deploy/docker/docker-bake.hcl $(if $(filter 1,$(PUSH)),--push) $(subst $(comma), ,$(TARGETS))
+
+BASE ?=
+HEAD ?= HEAD
+TAG_LATEST ?=
+ALIAS_FROM ?=
+SKIP_RUNTIME ?=
+SKIP_T3 ?=
+CHARTS ?=
+ALLOW_DIRTY ?=
+INCLUDE_UNTRACKED ?=
+publish-plan: ## 预览按改动范围推导的增量发布目标与触发文件（可选 BASE=<ref> TARGETS=... INCLUDE_UNTRACKED=1）
+	./scripts/detect-publish-targets.sh $(if $(BASE),--base "$(BASE)") --head "$(HEAD)" $(if $(TARGETS),--targets "$(TARGETS)") $(if $(filter 1,$(INCLUDE_UNTRACKED)),--include-untracked)
+
+publish-changed: ## 按改动范围增量构建/发布受影响组件（默认仅验证；PUSH=1 推送，TAG_LATEST=1 更新改动组件 latest，ALIAS_FROM=<tag> 服务端零上传别称未改动组件，DRY_RUN=1 预览）
+	IMAGE_NAMESPACE="$(IMAGE_NAMESPACE)" IMAGE_PLATFORMS="$(IMAGE_PLATFORMS)" ./scripts/publish-changed.sh \
+		$(if $(filter-out file default,$(origin VERSION)),--version "$(VERSION)") \
+		$(if $(BASE),--base "$(BASE)") --head "$(HEAD)" $(if $(TARGETS),--targets "$(TARGETS)") \
+		$(if $(filter 1,$(PUSH)),--push) $(if $(filter 1,$(TAG_LATEST)),--tag-latest) \
+		$(if $(ALIAS_FROM),--alias-from "$(ALIAS_FROM)") $(if $(filter 1,$(SKIP_RUNTIME)),--skip-runtime) \
+		$(if $(filter 1,$(SKIP_T3)),--skip-t3) $(if $(filter 1,$(UPDATE_BOOTSTRAP)),--update-bootstrap) \
+		$(if $(filter 1,$(REGISTER)),--register) $(if $(filter 1,$(NO_AUTO_VERIFY)),--no-auto-verify) \
+		$(if $(OGCTL_TOKEN_FILE),--token-file "$(OGCTL_TOKEN_FILE)") $(if $(RUNTIME_BUILDER),--builder "$(RUNTIME_BUILDER)") \
+		$(if $(filter 1,$(CHARTS)),--charts) $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) $(if $(filter 1,$(DRY_RUN)),--dry-run)
 
 gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要 + 配置参考（server/internal/config/REFERENCE.md）生成；有 pnpm 时同时生成 TypeScript SDK（CI 的 sdk-typescript 任务检查一致性）
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
