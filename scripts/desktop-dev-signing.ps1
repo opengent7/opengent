@@ -2,6 +2,7 @@
 # Build creates a self-signed certificate if no transferred PFX/P12 exists.
 # powershell -NoProfile -ExecutionPolicy Bypass -File scripts/desktop-dev-signing.ps1 Build -Arch x64
 # powershell -NoProfile -ExecutionPolicy Bypass -File scripts/desktop-dev-signing.ps1 Build -Arch arm64
+# powershell -NoProfile -ExecutionPolicy Bypass -File scripts/desktop-dev-signing.ps1 Build -Arch x64 -CopyToDir D:\OpenGent-x64
 # No trust-store installation is performed. SmartScreen warnings remain expected.
 [CmdletBinding()]
 param(
@@ -9,7 +10,8 @@ param(
     [string]$Action = 'Build',
     [ValidateSet('x64', 'arm64')]
     [string]$Arch = 'x64',
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    [string]$CopyToDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,27 +29,55 @@ $p12Path = Join-Path $signingDir 'signing.p12'
 $passwordPath = Join-Path $signingDir 'p12-password'
 $certificatePath = Join-Path $signingDir 'signing.cer'
 
+function Set-ExclusiveUserDacl {
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetPath,
+        [Parameter(Mandatory = $true)][Security.Principal.SecurityIdentifier]$Identity,
+        [switch]$IsDirectory
+    )
+    # Read and write only AccessControlSections.Access (DACL). Windows PowerShell 5.1's Set-Acl
+    # and ObjectSecurity.SetOwner touch Owner/SACL sections and fail with SeSecurityPrivilege
+    # in non-elevated OpenSSH password sessions.
+    $item = Get-Item -LiteralPath $TargetPath -Force
+    $dacl = $item.GetAccessControl('Access')
+    $rules = @($dacl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    $alreadyExclusive = $dacl.AreAccessRulesProtected -and $rules.Count -eq 1 -and
+        $rules[0].IdentityReference -eq $Identity -and
+        $rules[0].AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+        (($rules[0].FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl)
+    if ($IsDirectory) {
+        $expectedInherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
+        $alreadyExclusive = $alreadyExclusive -and (($rules[0].InheritanceFlags -band $expectedInherit) -eq $expectedInherit)
+    }
+    if ($alreadyExclusive) {
+        return
+    }
+
+    $dacl.SetAccessRuleProtection($true, $false)
+    foreach ($existingRule in @($dacl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]))) {
+        $null = $dacl.RemoveAccessRuleSpecific($existingRule)
+    }
+    if ($IsDirectory) {
+        $rule = New-Object Security.AccessControl.FileSystemAccessRule(
+            $Identity, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+    } else {
+        $rule = New-Object Security.AccessControl.FileSystemAccessRule(
+            $Identity, 'FullControl', 'Allow')
+    }
+    $dacl.SetAccessRule($rule)
+    $item.SetAccessControl($dacl)
+}
+
 function Protect-SigningDirectory {
     $null = New-Item -ItemType Directory -Path $signingDir -Force
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $acl = New-Object Security.AccessControl.DirectorySecurity
-    $acl.SetOwner($identity)
-    $acl.SetAccessRuleProtection($true, $false)
-    $rule = New-Object Security.AccessControl.FileSystemAccessRule(
-        $identity, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
-    $acl.AddAccessRule($rule)
-    Set-Acl -LiteralPath $signingDir -AclObject $acl
+    Set-ExclusiveUserDacl -TargetPath $signingDir -Identity $identity -IsDirectory
     # Transferred files can carry explicit ACL entries that directory inheritance
     # does not remove. Restrict those containers and passwords as well.
     foreach ($fileName in @('signing.pfx', 'signing.p12', 'p12-password', 'key.pem', 'keychain-password')) {
         $filePath = Join-Path $signingDir $fileName
         if (Test-Path -LiteralPath $filePath) {
-            $fileAcl = New-Object Security.AccessControl.FileSecurity
-            $fileAcl.SetOwner($identity)
-            $fileAcl.SetAccessRuleProtection($true, $false)
-            $fileAcl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-                $identity, 'FullControl', 'Allow')))
-            Set-Acl -LiteralPath $filePath -AclObject $fileAcl
+            Set-ExclusiveUserDacl -TargetPath $filePath -Identity $identity
         }
     }
 }
@@ -107,6 +137,66 @@ $null = Get-Command git -ErrorAction Stop
 # Parse `node -v` instead of `node -p`: Windows PowerShell 5.1 strips inner double quotes from native arguments.
 $nodeVersion = & node -v
 if ($LASTEXITCODE -ne 0 -or ($nodeVersion.TrimStart('v') -split '\.')[0] -ne '26') { throw 'Use Node.js 26 before building.' }
+
+function Test-ValidPython3 {
+    param([string]$Candidate)
+    if ([string]::IsNullOrWhiteSpace($Candidate)) { return $false }
+    if ($Candidate -match '[\\/]Microsoft[\\/]WindowsApps[\\/]') { return $false }
+    if (-not (Test-Path -LiteralPath $Candidate -PathType Leaf)) { return $false }
+    $prevPref = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $null = & $Candidate -c 'import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)' 2>&1
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+}
+
+function Resolve-BuildPython {
+    # Non-interactive SSH sessions often omit NuGet or per-user Python installs from PATH,
+    # or resolve to the Microsoft Store WindowsApps alias stub, causing node-gyp to fail mid-build.
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($env:PYTHON)) {
+        $candidates.Add($env:PYTHON)
+    }
+    foreach ($cmdName in @('python', 'python3')) {
+        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+        if ($null -ne $cmd -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) {
+            $candidates.Add($cmd.Source)
+        }
+    }
+    $userHome = [Environment]::GetFolderPath('UserProfile')
+    $probePatterns = @(
+        (Join-Path $userHome 'tools\Python*\tools\python.exe'),
+        'C:\tools\Python*\tools\python.exe',
+        'C:\Python3*\python.exe'
+    )
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $probePatterns += (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python3*\python.exe')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+        $probePatterns += (Join-Path $env:ProgramFiles 'Python3*\python.exe')
+    }
+    foreach ($pattern in $probePatterns) {
+        $matched = @(Get-ChildItem -Path $pattern -File -ErrorAction SilentlyContinue |
+            Sort-Object -Property FullName -Descending)
+        foreach ($m in $matched) {
+            $candidates.Add($m.FullName)
+        }
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-ValidPython3 -Candidate $candidate) {
+            return [IO.Path]::GetFullPath($candidate)
+        }
+    }
+    throw 'Python 3 executable not found (checked PYTHON, PATH, tools\Python*\tools\python.exe, and standard installs). Install Python 3 or set PYTHON before building.'
+}
+
+$resolvedPython = Resolve-BuildPython
+$resolvedPythonDir = Split-Path -Parent $resolvedPython
 
 function Invoke-GitCapture {
     param([Parameter(Mandatory = $true)][string[]]$GitArgs)
@@ -181,18 +271,27 @@ if (-not $AllowDirty) {
 } else {
     Write-Warning "Building with -AllowDirty: package must NOT be distributed as an official release (t3code=$t3Sha, dirty=$isDirty)."
 }
-Write-Host "==> Packaging OpenGent Windows ($Arch): t3code=$t3Sha dirty=$isDirty opengent=$mainSha"
+Write-Host "==> Packaging OpenGent Windows ($Arch): t3code=$t3Sha dirty=$isDirty opengent=$mainSha python=$resolvedPython"
 
 Initialize-SigningMaterials
 $password = [IO.File]::ReadAllText($passwordPath).Trim()
 if ([string]::IsNullOrEmpty($password)) { throw 'The signing password is empty.' }
 
-# Pass credentials to electron-builder through its environment, not pnpm arguments or stage files.
+$currentPath = [Environment]::GetEnvironmentVariable('PATH', 'Process')
+$augmentedPath = if ([string]::IsNullOrWhiteSpace($currentPath)) {
+    $resolvedPythonDir
+} else {
+    "$resolvedPythonDir;$currentPath"
+}
+
+# Pass credentials and resolved toolchain paths to electron-builder through process environment.
 $values = @{
     CSC_LINK = $pfxPath
     CSC_KEY_PASSWORD = $password
     OPENGENT_REMOTE = '1'
     OPENGENT_WINDOWS_DEV_SIGNING = '1'
+    PYTHON = $resolvedPython
+    PATH = $augmentedPath
     # electron-builder gives these Windows-specific overrides precedence over CSC_*.
     WIN_CSC_LINK = $null
     WIN_CSC_KEY_PASSWORD = $null
@@ -219,6 +318,28 @@ try {
         ) -join "`n"
         [IO.File]::WriteAllText((Join-Path $releaseDir "SOURCE-$Arch.txt"), "$sourceStamp`n", [Text.Encoding]::ASCII)
         [IO.File]::WriteAllText((Join-Path $releaseDir 'SOURCE.txt'), "$sourceStamp`n", [Text.Encoding]::ASCII)
+
+        if (-not [string]::IsNullOrWhiteSpace($CopyToDir)) {
+            $targetDir = [IO.Path]::GetFullPath($CopyToDir)
+            $null = New-Item -ItemType Directory -Path $targetDir -Force
+            $artifactPatterns = @('*.exe', '*.msi', '*.blockmap', 'latest*.yml', 'beta*.yml', 'builder-debug.yml', 'SOURCE*.txt')
+            $copiedCount = 0
+            foreach ($pattern in $artifactPatterns) {
+                foreach ($srcFile in @(Get-ChildItem -Path (Join-Path $releaseDir $pattern) -File -ErrorAction SilentlyContinue)) {
+                    $dstPath = Join-Path $targetDir $srcFile.Name
+                    Copy-Item -LiteralPath $srcFile.FullName -Destination $dstPath -Force
+                    $dstItem = Get-Item -LiteralPath $dstPath -ErrorAction Stop
+                    if ($dstItem.Length -ne $srcFile.Length) {
+                        throw "Artifact size mismatch after copying $($srcFile.Name) to $targetDir (expected $($srcFile.Length), got $($dstItem.Length))."
+                    }
+                    $copiedCount++
+                }
+            }
+            if ($copiedCount -eq 0) {
+                throw "No release artifacts matched in $releaseDir to copy to $targetDir."
+            }
+            Write-Host "==> Copied $copiedCount release artifacts to $targetDir"
+        }
     }
     Write-Host "==> Finished OpenGent Windows ($Arch): t3code=$t3Sha$(if ($isDirty) { '-dirty' } else { '' }) opengent=$mainSha"
 } finally {
