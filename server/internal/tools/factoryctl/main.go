@@ -75,7 +75,20 @@ func defaultRepoRoot() string {
 	return wd
 }
 
-func resolveLedgerDir(loaded *LoadedFactory, override string) (string, error) {
+func flagWasSet(fs *flag.FlagSet, name string) bool {
+	found := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+	return found
+}
+
+func resolveLedgerDir(loaded *LoadedFactory, override string, explicit bool) (string, error) {
+	if explicit && strings.TrimSpace(override) == "" {
+		return "", errors.New("--ledger-dir was provided with an empty value; refusing to fall back to the default ledger")
+	}
 	raw := override
 	if raw == "" && loaded != nil && loaded.Manifest.XOpengent != nil {
 		raw = loaded.Manifest.XOpengent.SelfImprovement.LedgerDir
@@ -113,10 +126,11 @@ func newFlagSet(name string) *flag.FlagSet {
 	return fs
 }
 
-func safeFlagNameFromError(msg string) string {
-	// Extract only a strict ASCII flag name (e.g. "-json" or "-new-tasks") without echoing user values.
-	for _, marker := range []string{" for flag -", " for -", "flag provided but not defined: -", "flag needs an argument: -"} {
-		if idx := strings.Index(msg, marker); idx >= 0 {
+func safeRegisteredFlagNameFromError(fs *flag.FlagSet, msg string) string {
+	// P1-02: Only return a flag name actually registered in fs (using LastIndex so user values
+	// containing " for flag -..." can NEVER spoof a flag name or leak credential bytes).
+	for _, marker := range []string{" for flag -", " for -", "flag needs an argument: -"} {
+		if idx := strings.LastIndex(msg, marker); idx >= 0 {
 			rest := msg[idx+len(marker):]
 			end := 0
 			for end < len(rest) {
@@ -128,7 +142,10 @@ func safeFlagNameFromError(msg string) string {
 				break
 			}
 			if end > 0 && end <= 64 {
-				return rest[:end]
+				cand := rest[:end]
+				if fs.Lookup(cand) != nil {
+					return cand
+				}
 			}
 		}
 	}
@@ -150,12 +167,13 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 		}
 		return err
 	}
-	// P1-04: Never echo raw user flag values (including %q-escaped tabs/newlines) from flag.FlagSet.Parse errors!
-	if name := safeFlagNameFromError(err.Error()); name != "" {
-		if strings.Contains(err.Error(), "not defined") {
-			return fmt.Errorf("unknown flag -%s", name)
-		}
-		if strings.Contains(err.Error(), "needs an argument") {
+	// P1-02/P1-04: Never echo raw user flag values or unregistered unknown flag names from flag.FlagSet.Parse errors!
+	msg := err.Error()
+	if strings.Contains(msg, "flag provided but not defined:") {
+		return errors.New("unknown command-line flag")
+	}
+	if name := safeRegisteredFlagNameFromError(fs, msg); name != "" {
+		if strings.Contains(msg, "needs an argument") {
 			return fmt.Errorf("flag -%s requires an argument", name)
 		}
 		return fmt.Errorf("invalid value for flag -%s", name)
@@ -299,7 +317,7 @@ func runMigrateV1(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	dir, err := resolveLedgerDir(loaded, *ledgerDir)
+	dir, err := resolveLedgerDir(loaded, *ledgerDir, flagWasSet(fs, "ledger-dir"))
 	if err != nil {
 		return err
 	}
@@ -319,25 +337,25 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	projectID := fs.String("project-id", "", "project ID filter")
 	excludeThread := fs.String("exclude-thread", "", "current thread ID to exclude")
 	scoredInCycle := fs.Int("scored-in-cycle", 0, "number of tasks already scored in the current cycle (subtracts from batchSize on mid-cycle backfill)")
+	pendingOffset := fs.Int("pending-offset", 0, "stateless circular rotation offset for retryable evidence_pending candidates (use nextPendingOffset from previous selection)")
 	var excludeAttempts stringSliceFlag
 	fs.Var(&excludeAttempts, "exclude-attempt", "repeatable per-cycle attempted run to skip without dismissing (<threadId>|<runId> or <projectId>|<threadId>|<runId>)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	scoredFlagSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "scored-in-cycle" {
-			scoredFlagSet = true
-		}
-	})
+	scoredFlagSet := flagWasSet(fs, "scored-in-cycle")
+	pendingOffsetFlagSet := flagWasSet(fs, "pending-offset")
 	if *scoredInCycle < 0 {
 		return fmt.Errorf("--scored-in-cycle must be >= 0 (got %d)", *scoredInCycle)
+	}
+	if *pendingOffset < 0 {
+		return fmt.Errorf("--pending-offset must be >= 0 (got %d)", *pendingOffset)
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
 		return err
 	}
-	dir, err := resolveLedgerDir(loaded, *ledgerDir)
+	dir, err := resolveLedgerDir(loaded, *ledgerDir, flagWasSet(fs, "ledger-dir"))
 	if err != nil {
 		return err
 	}
@@ -377,6 +395,15 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 			return fmt.Errorf("conflicting --scored-in-cycle (%d) and threads JSON alreadyScoredInCycle (%d)", *scoredInCycle, list.AlreadyScoredInCycle)
 		}
 		list.AlreadyScoredInCycle = *scoredInCycle
+	}
+	if list.PendingOffset < 0 {
+		return errors.New("invalid pendingOffset in threads JSON: must be >= 0")
+	}
+	if pendingOffsetFlagSet {
+		if list.PendingOffset > 0 && list.PendingOffset != *pendingOffset {
+			return fmt.Errorf("conflicting --pending-offset (%d) and threads JSON pendingOffset (%d)", *pendingOffset, list.PendingOffset)
+		}
+		list.PendingOffset = *pendingOffset
 	}
 	for _, rawAtt := range excludeAttempts {
 		if err := checkNoSecrets(rawAtt); err != nil {
@@ -466,7 +493,7 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	dir, err := resolveLedgerDir(loaded, *ledgerDir)
+	dir, err := resolveLedgerDir(loaded, *ledgerDir, flagWasSet(fs, "ledger-dir"))
 	if err != nil {
 		return err
 	}
@@ -496,9 +523,11 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	return writeJSON(stdout, map[string]any{
-		"event": ev,
-		"gate":  state.Gate,
-		"total": state.TotalTasksScored,
+		"event":         ev,
+		"gate":          state.Gate,
+		"total":         state.TotalTasksScored,
+		"newTaskScored": state.NewTasksDelta > 0,
+		"newTasksDelta": state.NewTasksDelta,
 	})
 }
 
@@ -514,7 +543,7 @@ func runFindingEvent(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	dir, err := resolveLedgerDir(loaded, *ledgerDir)
+	dir, err := resolveLedgerDir(loaded, *ledgerDir, flagWasSet(fs, "ledger-dir"))
 	if err != nil {
 		return err
 	}
@@ -568,7 +597,7 @@ func runReport(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	dir, err := resolveLedgerDir(loaded, *ledgerDir)
+	dir, err := resolveLedgerDir(loaded, *ledgerDir, flagWasSet(fs, "ledger-dir"))
 	if err != nil {
 		return err
 	}
