@@ -334,3 +334,60 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		assert.False(t, strings.Contains(curDef.BlockedReason, "error"))
 	})
 }
+
+func TestRuntimeRolloutSkipsVerificationInstances(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	tenantID, projectID, adminID := seedVerificationFixture(t, db)
+	ctx := t.Context()
+
+	rvOld := ids.New(ids.RuntimeVersion)
+	rvNew := ids.New(ids.RuntimeVersion)
+	instNormal := ids.New(ids.Instance)
+	instVerify := ids.New(ids.Instance)
+	verifID := ids.New(ids.RuntimeVerification)
+
+	err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		for _, rv := range []struct{ id, ver, img string }{
+			{rvOld, "v0.1.0", "registry.example.com/opengent/runtime@sha256:1111111111111111111111111111111111111111111111111111111111111111"},
+			{rvNew, "v0.2.0", "registry.example.com/opengent/runtime@sha256:2222222222222222222222222222222222222222222222222222222222222222"},
+		} {
+			if _, err := tx.Exec(ctx, `INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, status)
+				VALUES ($1, $2, $3, $2, '0.1.0', 'published')`, rv.id, rv.ver, rv.img); err != nil {
+				return err
+			}
+		}
+		for _, inst := range []struct{ id, name string }{
+			{instNormal, "normal-inst"},
+			{instVerify, "verify-" + verifID},
+		} {
+			if _, err := tx.Exec(ctx, `INSERT INTO agent_instances
+				(id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
+				VALUES ($1, $2, $3, $4, $5, 'running', 'running', 'standard', 1000, 1073741824, 10737418240, $6, 'registry.example.com/opengent/runtime@sha256:2222222222222222222222222222222222222222222222222222222222222222')`,
+				inst.id, tenantID, projectID, adminID, inst.name, rvNew); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO runtime_verifications (id, runtime_version_id, status, instance_id, tenant_id, created_by)
+			VALUES ($1, $2, 'running', $3, $4, $5)`, verifID, rvNew, instVerify, tenantID, adminID)
+		return err
+	})
+	require.NoError(t, err)
+
+	var gotIDs []string
+	err = db.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		rows, err := q.ListRuntimeRolloutCandidates(ctx, sqlc.ListRuntimeRolloutCandidatesParams{
+			RuntimeVersionID: rvOld,
+			MaxRows:          50,
+		})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			gotIDs = append(gotIDs, r.ID)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Contains(t, gotIDs, instNormal)
+	assert.NotContains(t, gotIDs, instVerify, "temporary verification instances must never be targeted by runtime rollouts")
+}

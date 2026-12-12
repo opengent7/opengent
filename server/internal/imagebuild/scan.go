@@ -247,13 +247,22 @@ run() {
     fail=1
   fi
 }
+run_optional_cli() {
+  name=$1; key=$2; bin=$3; shift 3
+  resolved=$(command -v "$bin" 2>/dev/null || true)
+  if [ -f "/opt/opengent/runtime.d/cli/$key.json" ] || [ ! -d /opt/opengent/runtime.d/cli ] || [ -x "/usr/local/bin/$bin" ] || { [ -n "$resolved" ] && [ "$resolved" != "/opt/opengent/bin/$bin" ]; }; then
+    run "$name" "$@"
+  else
+    printf '[smoke] skip %s: not installed\n' "$name"
+  fi
+}
 run og-init test -x /opt/opengent/runtime/og-init
 run runtime-agent test -x /opt/opengent/runtime/runtime-agent
 run og-init-selfcheck sh -c 'h=$(mktemp -d) && HOME=$h /opt/opengent/runtime/og-init selfcheck t3 | grep -q "\"name\":\"t3\",\"status\":\"pass\""'
 run t3 t3 --version
 run node node --version
-run codex codex --version
-run claude claude --version
+run_optional_cli codex codex codex codex --version
+run_optional_cli claude claude-code claude claude --version
 run login-shell-path bash -lc 'command -v t3'
 `)
 	names := slices.Clone(envNames)
