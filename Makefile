@@ -194,12 +194,14 @@ fmt: ## 格式化：gofumpt / goimports + vp fmt
 	$(WEB) fmt $(NO_PNPM)
 
 ifneq ($(origin FACTORY_ARGS),undefined)
+override FACTORY_ARGS := $(value FACTORY_ARGS)
 export FACTORY_ARGS
 FACTORY_ARGS_FLAG := --args-from-env FACTORY_ARGS
 else
 FACTORY_ARGS_FLAG :=
 endif
 ifneq ($(origin FACTORY_LEDGER_DIR),undefined)
+override FACTORY_LEDGER_DIR := $(value FACTORY_LEDGER_DIR)
 export FACTORY_LEDGER_DIR
 FACTORY_LEDGER_FLAG := --ledger-dir "$$FACTORY_LEDGER_DIR"
 else

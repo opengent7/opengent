@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -256,10 +257,13 @@ type boolFlagValue interface {
 
 // validateRawFlagTokens inspects EVERY argument token before flag.FlagSet.Parse so:
 //   - stray positional arguments are rejected before --ledger-dir could be skipped,
-//   - omitted values followed by another registered flag (including =form like --ledger-dir=/x or -ledger-dir= and repeated flags)
-//     are rejected immediately without redirecting writes to $HOME,
-//   - stdin sentinel "-" is preserved cleanly.
+//   - omitted values and flag-shaped inline/separate values (e.g. --judge-driver=--ledger-dir or
+//     --judge-driver --ledger-dri=/x) are rejected immediately without redirecting writes to $HOME,
+//   - duplicate singleton flags (e.g. --remaining-budget=0 --remaining-budget=1 or duplicate --ledger-dir
+//     across FACTORY_LEDGER_DIR and FACTORY_ARGS) are rejected while preserving repeatable *stringSliceFlag options,
+//   - stdin sentinel "-" on input/threads flags and negative ints on int flags are preserved cleanly.
 func validateRawFlagTokens(fs *flag.FlagSet, args []string) error {
+	seenSingleton := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		if tok == "--" {
@@ -272,7 +276,7 @@ func validateRawFlagTokens(fs *flag.FlagSet, args []string) error {
 			return errors.New("unexpected positional arguments (all options must be passed as flags)")
 		}
 		namePart := strings.TrimPrefix(strings.TrimPrefix(tok, "-"), "-")
-		flagName, _, hasEq := strings.Cut(namePart, "=")
+		flagName, inlineVal, hasEq := strings.Cut(namePart, "=")
 		if flagName == "" {
 			return errors.New("unknown command-line flag")
 		}
@@ -283,25 +287,54 @@ func validateRawFlagTokens(fs *flag.FlagSet, args []string) error {
 		if f == nil {
 			return errors.New("unknown command-line flag")
 		}
+		_, isRepeatable := f.Value.(*stringSliceFlag)
+		if !isRepeatable {
+			if seenSingleton[flagName] {
+				return fmt.Errorf("duplicate flag -%s is not allowed", flagName)
+			}
+			seenSingleton[flagName] = true
+		}
 		isBool := false
 		if bf, ok := f.Value.(boolFlagValue); ok && bf.IsBoolFlag() {
 			isBool = true
 		}
-		if isBool || hasEq {
+		if isBool {
 			continue
 		}
-		if i+1 >= len(args) {
-			return fmt.Errorf("flag -%s requires an argument", flagName)
-		}
-		next := args[i+1]
-		if next != "-" && strings.HasPrefix(next, "-") {
-			nextPart := strings.TrimPrefix(strings.TrimPrefix(next, "-"), "-")
-			nextName, _, _ := strings.Cut(nextPart, "=")
-			if nextName == "h" || nextName == "help" || (nextName != "" && fs.Lookup(nextName) != nil) {
+		var val string
+		if hasEq {
+			val = inlineVal
+		} else {
+			rem := args[i+1:]
+			if len(rem) == 0 {
 				return fmt.Errorf("flag -%s requires an argument", flagName)
 			}
+			val = rem[0]
+			i++
 		}
-		i++
+		if strings.HasPrefix(val, "-") {
+			if val == "-" && (flagName == "input" || flagName == "threads") {
+				continue
+			}
+			isIntFlag := false
+			if g, ok := f.Value.(flag.Getter); ok {
+				_, isIntFlag = g.Get().(int)
+			}
+			if isIntFlag {
+				if _, perr := strconv.Atoi(val); perr == nil {
+					continue
+				}
+				return fmt.Errorf("invalid value for flag -%s", flagName)
+			}
+			if !hasEq {
+				nextPart := strings.TrimPrefix(strings.TrimPrefix(val, "-"), "-")
+				nextName, _, _ := strings.Cut(nextPart, "=")
+				if nextName == "h" || nextName == "help" || (nextName != "" && fs.Lookup(nextName) != nil) {
+					return fmt.Errorf("flag -%s requires an argument", flagName)
+				}
+			}
+			return fmt.Errorf("invalid flag-shaped value for flag -%s", flagName)
+		}
 	}
 	return nil
 }
@@ -472,6 +505,9 @@ func runMigrateV1(args []string, stdout io.Writer) error {
 	}
 	if err := checkNoSecrets(*projectID); err != nil {
 		return errors.New("project-id rejected: matched secret pattern")
+	}
+	if err := validateIdentityComponent("projectId", *projectID, false); err != nil {
+		return err
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
@@ -647,11 +683,15 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	supersede := fs.Bool("supersede", false, "record an explicit superseding revision for an already-scored task")
 	dismissReason := fs.String("dismiss-reason", "", "dismiss an evidence_pending run without scoring (covered_by_v1_legacy_cutoff|excluded_self_improvement|not_applicable)")
 	remainingBudget := fs.Int("remaining-budget", 0, "optional remaining event write budget for this cycle (rejects multi-event appends exceeding this cap)")
+	cycleBaselineEvents := fs.Int("cycle-baseline-events", 0, "optional ledger task_scored event count captured at cycle start to enforce durable batchSize budget across crashes/retries")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if *remainingBudget < 0 {
 		return fmt.Errorf("--remaining-budget must be >= 0 (got %d)", *remainingBudget)
+	}
+	if *cycleBaselineEvents < 0 {
+		return fmt.Errorf("--cycle-baseline-events must be >= 0 (got %d)", *cycleBaselineEvents)
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
@@ -688,6 +728,13 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 		rb := *remainingBudget
 		in.RemainingBudget = &rb
 	}
+	if flagWasSet(fs, "cycle-baseline-events") {
+		if in.CycleBaselineEvents != nil && *in.CycleBaselineEvents != *cycleBaselineEvents {
+			return fmt.Errorf("conflicting --cycle-baseline-events (%d) and input JSON cycleBaselineEvents (%d)", *cycleBaselineEvents, *in.CycleBaselineEvents)
+		}
+		cb := *cycleBaselineEvents
+		in.CycleBaselineEvents = &cb
+	}
 	rev := gitHeadSHA(loaded.RepoRoot)
 	ev, state, err := RecordJudgeScores(loaded, dir, in, rev, *judgeDriver, *judgeModel)
 	if err != nil {
@@ -698,6 +745,7 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 		"taskKey":             state.LastTaskKey,
 		"gate":                state.Gate,
 		"total":               state.TotalTasksScored,
+		"ledgerScoredEvents":  state.LedgerScoredEvents,
 		"newTaskScored":       state.NewTasksDelta > 0,
 		"newTasksDelta":       state.NewTasksDelta,
 		"effectiveTasksDelta": state.EffectiveTasksDelta,
@@ -767,6 +815,9 @@ func runReport(args []string, stdout io.Writer) error {
 	if err := checkNoSecrets(*projectID); err != nil {
 		return errors.New("project-id rejected: matched secret pattern")
 	}
+	if err := validateIdentityComponent("projectId", *projectID, false); err != nil {
+		return err
+	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
 		return err
@@ -804,6 +855,9 @@ func runSchedulePlan(args []string, stdout io.Writer) error {
 	}
 	if err := checkNoSecrets(*projectID); err != nil {
 		return errors.New("project-id rejected: matched secret pattern")
+	}
+	if err := validateIdentityComponent("projectId", *projectID, false); err != nil {
+		return err
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
