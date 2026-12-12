@@ -75,6 +75,9 @@ func compileAllSchemas(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte)
 		if derr != nil {
 			return fmt.Errorf("parse contract schema %s: %w", url, derr)
 		}
+		if _, isObj := doc.(map[string]any); !isObj {
+			return fmt.Errorf("contract schema %s must be a JSON Schema object (got %T)", url, doc)
+		}
 		if aerr := c.AddResource(url, doc); aerr != nil {
 			return fmt.Errorf("register contract schema %s: %w", url, aerr)
 		}
@@ -148,7 +151,57 @@ func compileAllSchemas(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte)
 	if out.ledgerEvent, cerr = compile(contractBase + "ledger-event.schema.json"); cerr != nil {
 		return nil, cerr
 	}
+	if err := verifyContractSchemaStrength(out); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+func verifyContractSchemaStrength(s *compiledSchemas) error {
+	mustReject := func(name string, schema *jsonschema.Schema, sample any) error {
+		if err := schema.Validate(sample); err == nil {
+			return fmt.Errorf("contract schema %s is too permissive (accepted invalid sentinel payload)", name)
+		}
+		return nil
+	}
+	if err := mustReject("opengent.schema.json#factoryExtension", s.extFactory, map[string]any{}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json", s.stageResult, map[string]any{}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json (empty implement.checks)", s.stageResult, map[string]any{
+		"stage":           "implement",
+		"baseRevision":    "1234567",
+		"diffFingerprint": "1234567",
+		"checks":          []any{},
+	}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json (approved with blocker)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"findings": []any{
+			map[string]any{"severity": "blocker", "category": "c", "evidence": "e", "requiredAction": "a"},
+		},
+	}); err != nil {
+		return err
+	}
+	if err := mustReject("ledger-event.schema.json (empty object)", s.ledgerEvent, map[string]any{}); err != nil {
+		return err
+	}
+	if err := mustReject("ledger-event.schema.json (unknown field)", s.ledgerEvent, map[string]any{
+		"schemaVersion": json.Number("2"),
+		"event":         "task_scored",
+		"eventId":       "evt_12345678",
+		"recordedAt":    "2026-12-12T00:00:00Z",
+		"projectId":     "proj-1",
+		"unknownField":  true,
+	}); err != nil {
+		return err
+	}
+	return nil
 }
 
 // normalizeForJSON converts YAML-decoded maps/values into JSON-compatible Go values

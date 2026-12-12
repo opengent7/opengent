@@ -443,8 +443,8 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 	if res2.AppendedEvents != 0 {
 		t.Fatalf("re-migration after rubric change must append 0 events, got %d", res2.AppendedEvents)
 	}
-	if res2.State.Findings["win_pkg"].Status != "monitoring" || res2.State.Gate.Triggered {
-		t.Fatalf("re-migration must not reopen win_pkg: %+v", res2.State.Findings["win_pkg"])
+	if res2.State.Findings["win_pkg"].Status != "pr_open" || res2.State.Gate.Triggered {
+		t.Fatalf("re-migration must keep win_pkg in pr_open without triggering: %+v", res2.State.Findings["win_pkg"])
 	}
 
 	// P1-01: SelectCandidates AND RecordJudgeScores must block re-scoring the 3 already-resolved V1 runs!
@@ -467,19 +467,52 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 		t.Fatalf("SelectCandidates must reject JSON missing 'threads' array")
 	}
 
-	// Direct RecordJudgeScores on historical V1 thread with old finishedAt must be rejected!
-	if _, _, err := RecordJudgeScores(loadedUpdated, ledgerDir, JudgeInput{
-		ProjectID:      "proj-1",
-		RootThreadID:   "thread:project:proj-1:51474d05-1a48-4e05-be81-759b48dfb793",
-		RunID:          "run:old:1",
-		TaskFinishedAt: "2026-12-11T12:00:00Z",
-		Status:         "completed",
-		Judgments: map[string]JudgeScoreItem{
-			"efficiency":   {Label: "mostly_inefficient", Category: "win_pkg"},
-			"test-quality": {Label: "well_tested", Category: "pass"},
+	// P1-01: Direct RecordJudgeScores on historical V1 thread with old finishedAt must be rejected EVEN WITH --supersede!
+	for _, sup := range []bool{false, true} {
+		if _, _, err := RecordJudgeScores(loadedUpdated, ledgerDir, JudgeInput{
+			ProjectID:      "proj-1",
+			RootThreadID:   "thread:project:proj-1:51474d05-1a48-4e05-be81-759b48dfb793",
+			RunID:          "run:old:1",
+			TaskFinishedAt: "2026-12-11T12:00:00Z",
+			Status:         "completed",
+			Supersede:      sup,
+			Judgments: map[string]JudgeScoreItem{
+				"efficiency":   {Label: "mostly_inefficient", Category: "win_pkg"},
+				"test-quality": {Label: "well_tested", Category: "pass"},
+			},
+		}, "rev1", "antigravity", "gemini-4-neon"); err == nil {
+			t.Fatalf("expected RecordJudgeScores (supersede=%v) to reject historical V1 run <= legacy cutoff", sup)
+		}
+	}
+
+	// P1-04: Bumping scorer version to 2 and re-migrating must succeed with 0 conflicts and 0 new events!
+	effRaw2, _ := os.ReadFile(effPath)
+	_ = os.WriteFile(effPath, []byte(strings.Replace(string(effRaw2), "version: 1", "version: 2", 1)), 0o600)
+	loadedV2Scorer, err := LoadAndValidateFactory(root)
+	if err != nil {
+		t.Fatalf("reload v2 scorer: %v", err)
+	}
+	res3, err := MigrateV1Ledger(loadedV2Scorer, ledgerDir, "", false)
+	if err != nil || res3.AppendedEvents != 0 {
+		t.Fatalf("re-migration after scorer version bump must append 0 events without conflict: err=%v res=%+v", err, res3)
+	}
+
+	// P1-03: V1 PR migrated as pr_open can cleanly close without merge via pr_closed, reopening win_pkg!
+	_, stAfterClose, err := RecordFindingTransition(loadedV2Scorer, ledgerDir, FindingInput{
+		ProjectID:  "proj-1",
+		RecordedAt: "2026-12-12T01:00:00Z",
+		Event:      "pr_closed",
+		Finding: LedgerFinding{
+			Categories: []string{"win_pkg"},
+			RefType:    "pr",
+			RefURL:     "https://github.com/opengent7/opengent/pull/534",
 		},
-	}, "rev1", "antigravity", "gemini-4-neon"); err == nil {
-		t.Fatalf("expected RecordJudgeScores to reject historical V1 run <= legacy cutoff")
+	})
+	if err != nil {
+		t.Fatalf("pr_closed on migrated V1 pr_open failed: %v", err)
+	}
+	if stAfterClose.Findings["win_pkg"].Status != "reopened" || stAfterClose.Findings["win_pkg"].UnresolvedCount != 3 {
+		t.Fatalf("closing migrated V1 PR must reopen 3 tasks, got %+v", stAfterClose.Findings["win_pkg"])
 	}
 }
 
@@ -532,6 +565,24 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 	ev3Replay, _, err := record("t3", "r1", "2026-12-12T03:06:00Z", "mostly_inefficient", "cause_a", false)
 	if err != nil || ev3Replay.EventID != ev3.EventID {
 		t.Fatalf("idempotent replay failed: err=%v id=%q want=%q", err, ev3Replay.EventID, ev3.EventID)
+	}
+
+	// P1-02: Partial scorer subset {efficiency} without --supersede must ALSO be rejected!
+	if _, _, err := RecordJudgeScores(loaded, ledgerDir, JudgeInput{
+		ProjectID:    "proj-1",
+		RecordedAt:   "2026-12-12T03:07:00Z",
+		RootThreadID: "t3",
+		RunID:        "r1",
+		Status:       "completed",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency": {Label: "highly_efficient", Category: "pass", Summary: "partial override attempt"},
+		},
+	}, "rev1", "antigravity", "gemini-4-neon"); err == nil {
+		t.Fatalf("partial scorer subset conflict without --supersede must be rejected")
+	}
+	// P1-01: --supersede on a brand-new never-scored task must be rejected!
+	if _, _, err := record("brand-new-never-scored", "r1", "2026-12-12T03:08:00Z", "highly_efficient", "pass", true); err == nil {
+		t.Fatalf("--supersede without prior task_scored event must be rejected")
 	}
 
 	// 3. P1-02: Superseding all 3 failed tasks to passing clears allFailedTasks and stops gate!
@@ -650,6 +701,72 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 	if st.Findings["cause_b"].UnresolvedCount != 1 {
 		t.Fatalf("closing PR #11 must preserve PR #10 coverage of f1..f3 leaving exactly 1 unresolved (f4), got %+v", st.Findings["cause_b"])
 	}
+
+	// 5. P1-03: Implicit pr_opened (no taskKeys) must NEVER swallow future post-merge failures,
+	// and fractional-second timestamp 18:00:00.500Z after 18:00:00Z must properly reopen!
+	_, _, err = record("c1", "r1", "2026-12-12T17:00:00Z", "mostly_inefficient", "cause_future", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = RecordFindingTransition(loaded, ledgerDir, FindingInput{
+		ProjectID:  "proj-1",
+		RecordedAt: "2026-12-12T17:30:00Z",
+		Event:      "pr_opened",
+		Finding: LedgerFinding{
+			Categories: []string{"cause_future"},
+			RefType:    "pr",
+			RefURL:     "https://github.com/opengent7/opengent/pull/55",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = RecordFindingTransition(loaded, ledgerDir, FindingInput{
+		ProjectID:  "proj-1",
+		RecordedAt: "2026-12-12T18:00:00Z",
+		Event:      "pr_merged",
+		Finding: LedgerFinding{
+			Categories: []string{"cause_future"},
+			TaskKeys:   []string{"proj-1|c1|r1"},
+			RefType:    "pr",
+			RefURL:     "https://github.com/opengent7/opengent/pull/55",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, st, err = record("c2", "r1", "2026-12-12T18:00:00.500Z", "mostly_inefficient", "cause_future", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Findings["cause_future"].Status != "reopened" || st.Findings["cause_future"].UnresolvedCount != 1 {
+		t.Fatalf("18:00:00.500Z failure after 18:00:00Z merge must reopen with 1 unresolved, got %+v", st.Findings["cause_future"])
+	}
+	_, _, err = record("c3", "r1", "2026-12-12T18:05:00Z", "mostly_inefficient", "cause_future", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, st, err = record("c4", "r1", "2026-12-12T18:10:00Z", "mostly_inefficient", "cause_future", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Findings["cause_future"].UnresolvedCount != 3 || !st.Gate.Triggered {
+		t.Fatalf("implicit pr_opened must not swallow 3 post-merge failures: finding=%+v gate=%+v", st.Findings["cause_future"], st.Gate)
+	}
+	// Non-existent taskKey and unrelated refUrl on finding_reopened must be rejected!
+	if _, _, err := RecordFindingTransition(loaded, ledgerDir, FindingInput{
+		ProjectID:  "proj-1",
+		RecordedAt: "2026-12-12T18:15:00Z",
+		Event:      "pr_opened",
+		Finding: LedgerFinding{
+			Categories: []string{"cause_future"},
+			TaskKeys:   []string{"proj-1|does-not-exist|r1"},
+			RefType:    "pr",
+			RefURL:     "https://github.com/opengent7/opengent/pull/56",
+		},
+	}); err == nil {
+		t.Fatalf("pr_opened with non-existent taskKey must be rejected")
+	}
 }
 
 func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
@@ -714,12 +831,14 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 		t.Fatalf("expected lock file tightened to 0600, got %o (err=%v)", info.Mode().Perm(), err)
 	}
 
-	// 5. P1-06: Secret detector catches bare Bearer, quoted JSON key, fine-grained GH PAT, query param, PKCS#8, JWT; allows safe redacted text & normal refs.
+	// 5. P1-06: Secret detector catches short Bearer/Basic, quoted JSON password, query param, fine-grained PAT, PKCS#8, JWT; allows safe redacted text & normal refs.
 	mustReject := []string{
-		"Authorization header had Bearer eyJhbGciOiJIUzI1NiJ9_tokenvalue",
+		"Authorization header had Bearer abc",
+		"Basic dXNlcjpw",
+		`{"password": "abc"}`,
 		`{"api_key": "supersecretvalue123"}`,
 		"leaked github_pat_11ABCDEFGH0123456789_abcdefghijklmnop",
-		"https://example.com/api?access_token=abcdef123456",
+		"https://example.com/api?token=xyz",
 		"-----BEGIN PRIVATE KEY-----",
 		"-----BEGIN ENCRYPTED PRIVATE KEY-----",
 		"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
@@ -731,6 +850,7 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 	}
 	mustAllow := []string{
 		"secret: REDACTED",
+		"secret: <REDACTED>",
 		"token: <REDACTED>",
 		"password: ***",
 		"Commit 462ab1070978989cb6e55a540876359e40b1c986 merged at https://github.com/opengent7/opengent/pull/534",
@@ -740,6 +860,53 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 		if err := checkNoSecrets(sample); err != nil {
 			t.Errorf("checkNoSecrets falsely rejected %q: %v", sample, err)
 		}
+	}
+
+	// 6. P1-06 end-to-end: writing "secret: <REDACTED>" in Summary must succeed without HTML-escape false positive,
+	// and error on credentialed invalid PR URL must NOT echo the credential!
+	okDir := filepath.Join(t.TempDir(), "redacted-ok")
+	if _, _, err := RecordJudgeScores(loaded, okDir, JudgeInput{
+		ProjectID:    "proj-1",
+		RootThreadID: "th-ok",
+		RunID:        "r1",
+		Status:       "completed",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency": {Label: "highly_efficient", Category: "pass", Summary: "Verified logs only contained secret: <REDACTED>"},
+		},
+	}, "rev", "antigravity", "gemini-4-neon"); err != nil {
+		t.Fatalf("end-to-end RecordJudgeScores falsely rejected <REDACTED>: %v", err)
+	}
+	if _, _, err := RecordFindingTransition(loaded, okDir, FindingInput{
+		ProjectID: "proj-1",
+		Event:     "pr_opened",
+		Finding: LedgerFinding{
+			Categories: []string{"cat1"},
+			RefType:    "pr",
+			RefURL:     "https://user:mytopsecret999@github.com/opengent7/opengent/pull/1",
+		},
+	}); err == nil || strings.Contains(err.Error(), "mytopsecret999") {
+		t.Fatalf("credentialed URL must fail WITHOUT echoing password, got: %v", err)
+	}
+
+	// 7. P1-05: Raw JSON line missing required `passed` field must be counted as corrupt (NOT zero-filled false!),
+	// and oversized `kind` must be rejected on write!
+	missingFieldDir := filepath.Join(t.TempDir(), "missing-passed")
+	_ = os.MkdirAll(missingFieldDir, 0o700)
+	badScoreLine := `{"schemaVersion":2,"event":"task_scored","eventId":"evt_111111111111111111111111","recordedAt":"2026-12-12T00:00:00Z","projectId":"proj-1","source":"live","task":{"rootThreadId":"th1","runId":"r1","status":"completed"},"scores":{"efficiency":{"version":1,"rubricDigest":"sha256:12345678","label":"highly_efficient","score":1,"passingScore":0.5,"applicable":true,"category":"pass"}},"evidenceComplete":true}` + "\n"
+	_ = os.WriteFile(filepath.Join(missingFieldDir, eventsV2Name), []byte(badScoreLine), 0o600)
+	evs2, corrupt2, err := readLedgerEvents(missingFieldDir, loaded)
+	if err != nil || len(evs2) != 0 || corrupt2 != 1 {
+		t.Fatalf("line missing required 'passed' field must be counted corrupt, got evs=%d corrupt=%d err=%v", len(evs2), corrupt2, err)
+	}
+	if _, _, err := RecordJudgeScores(loaded, okDir, JudgeInput{
+		ProjectID:    "proj-1",
+		RootThreadID: "th-huge",
+		RunID:        "r1",
+		Kind:         strings.Repeat("x", 1000),
+		Status:       "completed",
+		Judgments:    map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+	}, "rev", "antigravity", "gemini-4-neon"); err == nil {
+		t.Fatalf("oversized task.kind must be rejected")
 	}
 }
 
@@ -803,7 +970,7 @@ func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.
 		t.Fatalf("scoring run-2 must not clear evidence_pending on run-1, got %v", stAfterRun2.EvidencePending)
 	}
 
-	// 3. P1-08: mode=report-only AND newTasks=0 keep ThresholdMet=true but ProposalAllowed=false / Triggered=false.
+	// 3. P1-08 & P1-05: Unset newTasks (nil), newTasks=0, report-only, AND corruptLines>0 MUST all block ProposalAllowed!
 	_, _, err = RecordJudgeScores(loaded, ledgerDir, JudgeInput{
 		ProjectID:    "proj-a",
 		RootThreadID: "a3",
@@ -815,6 +982,15 @@ func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.
 		t.Fatal(err)
 	}
 	allEvs, corrupt, _ = readLedgerEvents(ledgerDir, loaded)
+	stNil := ComputeLedgerState(loaded, allEvs, corrupt, "proj-a", nil)
+	if !stNil.Gate.ThresholdMet || stNil.Gate.ProposalAllowed || stNil.Gate.Triggered {
+		t.Fatalf("omitted newTasksInCycle must default-close ProposalAllowed: %+v", stNil.Gate)
+	}
+	one := 1
+	stCorrupt := ComputeLedgerState(loaded, allEvs, 1, "proj-a", &one)
+	if stCorrupt.Gate.ProposalAllowed || stCorrupt.Gate.Triggered {
+		t.Fatalf("corruptLines > 0 must block ProposalAllowed even with newTasks=1: %+v", stCorrupt.Gate)
+	}
 	zero := 0
 	stZero := ComputeLedgerState(loaded, allEvs, corrupt, "proj-a", &zero)
 	if !stZero.Gate.ThresholdMet || stZero.Gate.ProposalAllowed || stZero.Gate.Triggered {
@@ -824,26 +1000,32 @@ func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.
 	extCopy := *loaded.Manifest.XOpengent
 	extCopy.SelfImprovement.Mode = "report-only"
 	loadedReportOnly.Manifest.XOpengent = &extCopy
-	one := 1
 	stRO := ComputeLedgerState(&loadedReportOnly, allEvs, corrupt, "proj-a", &one)
 	if !stRO.Gate.ThresholdMet || stRO.Gate.ProposalAllowed || stRO.Gate.Triggered || stRO.Gate.BlockedReason == "" {
 		t.Fatalf("mode=report-only must block ProposalAllowed: %+v", stRO.Gate)
 	}
 
-	// 4. P2-03: 40-task window where latest 20 are all insufficient_evidence renders N/A instead of 0.0% / -100.0pp!
+	// 4. P2-03: 40-task window ingested NEWEST-FIRST sorts chronologically by finishedAt (never inverted!),
+	// and zero applicable samples in latest 20 renders N/A instead of 0.0% / -100.0pp!
 	winDir := filepath.Join(t.TempDir(), "win-na")
-	for i := 0; i < 40; i++ {
+	baseDay := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i := 39; i >= 0; i-- {
 		tq := "well_tested"
+		eff := "mostly_inefficient"
 		if i >= 20 {
 			tq = "insufficient_evidence"
+			eff = "highly_efficient"
 		}
+		taskTime := baseDay.Add(time.Duration(i) * time.Hour).Format(time.RFC3339)
 		_, _, err = RecordJudgeScores(loaded, winDir, JudgeInput{
-			ProjectID:    "proj-w",
-			RootThreadID: "wt-" + string(rune('A'+i/26)) + string(rune('a'+i%26)),
-			RunID:        "r1",
-			Status:       "completed",
+			ProjectID:      "proj-w",
+			RecordedAt:     "2026-12-12T00:00:00Z",
+			TaskFinishedAt: taskTime,
+			RootThreadID:   "wt-" + string(rune('A'+i/26)) + string(rune('a'+i%26)),
+			RunID:          "r1",
+			Status:         "completed",
 			Judgments: map[string]JudgeScoreItem{
-				"efficiency":   {Label: "highly_efficient", Category: "pass"},
+				"efficiency":   {Label: eff, Category: "cat_" + string(rune('a'+i%26))},
 				"test-quality": {Label: tq, Category: ""},
 			},
 		}, "rev", "antigravity", "gemini-4-neon")
@@ -855,6 +1037,10 @@ func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.
 	winState := ComputeLedgerState(loaded, winEvs, winCorrupt, "proj-w", nil)
 	if winState.Windows.InsufficientSamples || winState.Windows.Latest["test-quality"].HasApplicable {
 		t.Fatalf("expected full 40-task window with HasApplicable=false in latest, got %+v", winState.Windows)
+	}
+	if winState.Windows.Latest["efficiency"].ApplicablePassRate != 1.0 || winState.Windows.Previous["efficiency"].ApplicablePassRate != 0.0 {
+		t.Fatalf("newest-first ingestion must sort chronologically (prev=0%%, latest=100%%), got prev=%.2f latest=%.2f",
+			winState.Windows.Previous["efficiency"].ApplicablePassRate, winState.Windows.Latest["efficiency"].ApplicablePassRate)
 	}
 	var md bytes.Buffer
 	if err := renderMarkdownReport(&md, winState); err != nil {
@@ -1015,15 +1201,204 @@ func TestCLISubcommandsAndValidateResult(t *testing.T) {
 		t.Fatalf("unexpected plan output: %s", out.String())
 	}
 
-	// P2-04: validate-result accepts valid measure/deliver results and rejects missing required fields.
+	// P2-04: validate-result enforces cross-field invariants (rejects empty checks, approved+blocker, measure newTasks=0 + proposalAllowed=true).
 	out.Reset()
 	validMeasure := `{"stage":"measure","factoryDigest":"sha256:abcdef12","newTasksScored":2,"gateTriggered":false,"proposalAllowed":false}`
 	if err := run([]string{"validate-result", "--repo", root, "--input", "-"}, strings.NewReader(validMeasure), &out); err != nil {
 		t.Fatalf("validate-result failed on valid measure result: %v", err)
 	}
+	for _, bad := range []string{
+		`{"stage":"measure","newTasksScored":2}`,
+		`{"stage":"measure","factoryDigest":"sha256:abcdef12","newTasksScored":0,"gateTriggered":true,"proposalAllowed":true}`,
+		`{"stage":"implement","baseRevision":"1234567","diffFingerprint":"1234567","checks":[]}`,
+		`{"stage":"review","reviewedRevision":"1234567","verdict":"approved","findings":[{"severity":"blocker","category":"sec","evidence":"x","requiredAction":"fix"}]}`,
+	} {
+		out.Reset()
+		if err := run([]string{"validate-result", "--repo", root, "--input", "-"}, strings.NewReader(bad), &out); err == nil {
+			t.Fatalf("validate-result must reject %s", bad)
+		}
+	}
+	// P1-08: negative --new-tasks on CLI must return error!
 	out.Reset()
-	invalidMeasure := `{"stage":"measure","newTasksScored":2}`
-	if err := run([]string{"validate-result", "--repo", root, "--input", "-"}, strings.NewReader(invalidMeasure), &out); err == nil {
-		t.Fatalf("validate-result should reject incomplete measure stage result")
+	if err := run([]string{"report", "--repo", root, "--ledger-dir", t.TempDir(), "--new-tasks", "-2"}, strings.NewReader(""), &out); err == nil {
+		t.Fatalf("report with --new-tasks -2 must return error")
+	}
+}
+
+func TestRound3AdditionalEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	// 1. Permissive contract schemas ({} or true) must be rejected by LoadAndValidateFactory.
+	for _, tc := range []struct {
+		file    string
+		content string
+	}{
+		{"stage-result.schema.json", "{}"},
+		{"ledger-event.schema.json", "true"},
+	} {
+		root := copyFactoryFixture(t)
+		_ = os.WriteFile(filepath.Join(root, ".factory", "contracts", tc.file), []byte(tc.content), 0o600)
+		if _, err := LoadAndValidateFactory(root); err == nil {
+			t.Fatalf("expected permissive %s (%s) to be rejected", tc.file, tc.content)
+		}
+	}
+
+	// 2. Webhook X-Gitlab-Token and invalid benchmark configuration worker must fail.
+	rootWh := copyFactoryFixture(t)
+	_ = os.MkdirAll(filepath.Join(rootWh, ".factory", "webhooks"), 0o750)
+	_ = os.WriteFile(filepath.Join(rootWh, ".factory", "webhooks", "gl.yaml"), []byte("displayName: GL\nverification:\n  type: none\ndeliveryIdHeader: X-Gitlab-Token\n"), 0o600)
+	if _, err := LoadAndValidateFactory(rootWh); err == nil {
+		t.Fatalf("expected X-Gitlab-Token deliveryIdHeader to be rejected")
+	}
+
+	rootBench := copyFactoryFixture(t)
+	_ = os.MkdirAll(filepath.Join(rootBench, ".factory", "benchmarks", "s1"), 0o750)
+	_ = os.WriteFile(filepath.Join(rootBench, ".factory", "benchmarks", "s1", "suite.yaml"),
+		[]byte("name: S1\nworker: builder\nconfigurations:\n  - name: c1\n    workers:\n      - worker: ghost_worker\n        model: gpt-5\n"), 0o600)
+	if _, err := LoadAndValidateFactory(rootBench); err == nil {
+		t.Fatalf("expected unknown configurations[].workers[].worker to be rejected")
+	}
+
+	// 3. Rubric rollback A -> B -> A: ScoredSnapshots reflects effective B only, and re-scoring A succeeds cleanly!
+	rootRB := copyFactoryFixture(t)
+	loadedA, err := LoadAndValidateFactory(rootRB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbDir := filepath.Join(t.TempDir(), "rollback")
+	_, _, err = RecordJudgeScores(loadedA, rbDir, JudgeInput{
+		ProjectID: "proj-rb", RootThreadID: "th1", RunID: "r1", Status: "completed",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "highly_efficient", Category: "pass"},
+			"test-quality": {Label: "well_tested", Category: "pass"},
+		},
+	}, "revA", "antigravity", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	effPath := filepath.Join(rootRB, ".factory", "scorers", "efficiency", "scorer.md")
+	origEff, _ := os.ReadFile(effPath)
+	_ = os.WriteFile(effPath, append(origEff, []byte("\n<!-- rubric B -->\n")...), 0o600)
+	loadedB, err := LoadAndValidateFactory(rootRB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stB, err := RecordJudgeScores(loadedB, rbDir, JudgeInput{
+		ProjectID: "proj-rb", RootThreadID: "th1", RunID: "r1", Status: "completed",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "mostly_inefficient", Category: "cat_b"},
+			"test-quality": {Label: "well_tested", Category: "pass"},
+		},
+	}, "revB", "antigravity", "gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Roll back to rubric A: SelectCandidates MUST re-select th1 because effective snapshot is B, not A!
+	threadsRB := []T3ThreadSummary{{ThreadID: "th1", ProjectID: "proj-rb", Status: "completed", LatestRunID: "r1"}}
+	selRB, err := SelectCandidates(loadedA, *stB, T3ThreadListInput{ProjectID: "proj-rb", Threads: &threadsRB}, "", "")
+	if err != nil || selRB.SelectedCount != 1 {
+		t.Fatalf("rubric rollback A->B->A must re-select task whose effective digest is B: err=%v res=%+v", err, selRB)
+	}
+	evBackA, stBackA, err := RecordJudgeScores(loadedA, rbDir, JudgeInput{
+		ProjectID: "proj-rb", RootThreadID: "th1", RunID: "r1", Status: "completed",
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "highly_efficient", Category: "pass"},
+			"test-quality": {Label: "well_tested", Category: "pass"},
+		},
+	}, "revA2", "antigravity", "gemini-4-neon")
+	if err != nil || evBackA.SupersedesEventID == "" || stBackA.Metrics["efficiency"].RawPassed != 1 {
+		t.Fatalf("rubric rollback re-scoring A failed: err=%v ev=%+v metrics=%+v", err, evBackA, stBackA.Metrics)
+	}
+
+	// 4. V1 migration strictness: missing state.json without --project-id, missing score, blank failed category,
+	// secret in V1 reason before backup, truncated backup detection, and duplicate conflicting V1 thread in dry-run!
+	rootM := copyFactoryFixture(t)
+	loadedM, err := LoadAndValidateFactory(rootM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noProjDir := filepath.Join(t.TempDir(), "v1-noproj")
+	_ = os.MkdirAll(noProjDir, 0o700)
+	_ = os.WriteFile(filepath.Join(noProjDir, v1ScoresName),
+		[]byte(`{"timestamp":"2026-12-11T16:33:00Z","threadId":"th1","efficiency":{"label":"highly_efficient","score":1.0,"category":"pass"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"},"resolved":false}`+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loadedM, noProjDir, "", false); err == nil {
+		t.Fatalf("missing state.json without --project-id must fail instead of falling back to 'opengent'")
+	}
+
+	missScoreDir := filepath.Join(t.TempDir(), "v1-miss-score")
+	_ = os.MkdirAll(missScoreDir, 0o700)
+	_ = os.WriteFile(filepath.Join(missScoreDir, v1ScoresName),
+		[]byte(`{"timestamp":"2026-12-11T16:33:00Z","threadId":"th1","efficiency":{"label":"highly_efficient","category":"pass"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"},"resolved":false}`+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loadedM, missScoreDir, "proj-1", true); err == nil {
+		t.Fatalf("V1 record missing 'score' must fail instead of decoding as 0.0")
+	}
+
+	secretV1Dir := filepath.Join(t.TempDir(), "v1-secret-reason")
+	_ = os.MkdirAll(secretV1Dir, 0o700)
+	_ = os.WriteFile(filepath.Join(secretV1Dir, v1ScoresName),
+		[]byte(`{"timestamp":"2026-12-11T16:33:00Z","threadId":"th1","efficiency":{"label":"highly_efficient","score":1.0,"category":"pass","reason":"leaked Bearer abc"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"},"resolved":false}`+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loadedM, secretV1Dir, "proj-1", false); err == nil {
+		t.Fatalf("V1 record with secret in reason must fail before creating backup")
+	}
+	entries, _ := os.ReadDir(secretV1Dir)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "backup") {
+			t.Fatalf("secret-containing V1 migration must NOT write backup file %s", e.Name())
+		}
+	}
+
+	blankCatDir := filepath.Join(t.TempDir(), "v1-blank-cat")
+	_ = os.MkdirAll(blankCatDir, 0o700)
+	_ = os.WriteFile(filepath.Join(blankCatDir, v1ScoresName),
+		[]byte(`{"timestamp":"2026-12-11T16:33:00Z","threadId":"th1","efficiency":{"label":"mostly_inefficient","score":0.4,"category":""},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/pull/77"}`+"\n"), 0o600)
+	bcRes, err := MigrateV1Ledger(loadedM, blankCatDir, "proj-1", false)
+	if err != nil || bcRes.State.Findings["efficiency:mostly_inefficient"].Status != "pr_open" || bcRes.State.Gate.UnresolvedUniqueTasks != 0 {
+		t.Fatalf("failed resolved V1 task with blank category must synthesize fallback category and cover it: err=%v res=%+v", err, bcRes)
+	}
+	// Truncate backup file to 0 bytes -> re-migration must detect SHA-256 mismatch!
+	_ = os.WriteFile(bcRes.BackupPath, nil, 0o600)
+	if _, err := MigrateV1Ledger(loadedM, blankCatDir, "proj-1", false); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+		t.Fatalf("truncated V1 backup must fail SHA-256 verification, got: %v", err)
+	}
+
+	// 5. Cron @every, schedule weekday=8 drift, missing projectId drift, and cross-page duplicate thread dedupe.
+	if err := validateStandardCron("@every 1h"); err != nil {
+		t.Fatalf("@every 1h must pass validateStandardCron: %v", err)
+	}
+	shanghaiLoc, _ := time.LoadLocation("Asia/Shanghai")
+	if _, _, err := utcCronToLocalFixedTime("@every 1h", shanghaiLoc); err == nil {
+		t.Fatalf("@every 1h must fail fixed_time mapping cleanly")
+	}
+	planBase, err := BuildSchedulePlan(loadedM, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	badLive := []T3ScheduledTask{
+		{
+			ScheduledTaskID: planBase.Expected[0].ScheduledTaskID,
+			Title:           planBase.Expected[0].DisplayName,
+			Prompt:          planBase.Expected[0].ThinPrompt,
+			Enabled:         true,
+		},
+	}
+	badLive[0].Schedule.Type = "fixed_time"
+	badLive[0].Schedule.TimeOfDay = planBase.Expected[0].LocalTimeOfDay
+	badLive[0].Schedule.Weekdays = []int{8}
+	diffBad, err := BuildSchedulePlan(loadedM, &T3ScheduledTaskList{Tasks: &badLive}, "proj-expected")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joinedDiff := strings.Join(diffBad.Diffs[0].Differences, "; ")
+	if !strings.Contains(joinedDiff, "projectId:") || !strings.Contains(joinedDiff, "out of valid range") {
+		t.Fatalf("expected missing projectId and invalid weekday 8 drift, got: %s", joinedDiff)
+	}
+
+	dupThreads := []T3ThreadSummary{
+		{ThreadID: "t-dup", ProjectID: "proj-1", Status: "completed", LatestRunID: "r1"},
+		{ThreadID: "thread:project:proj-1:t-dup", ProjectID: "proj-1", Status: "completed", LatestRunID: "r1"},
+	}
+	selDup, err := SelectCandidates(loadedM, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj-1", Threads: &dupThreads}, "", "")
+	if err != nil || selDup.SelectedCount != 1 {
+		t.Fatalf("SelectCandidates must deduplicate identical threads across pages, got err=%v res=%+v", err, selDup)
 	}
 }

@@ -163,7 +163,7 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 			}
 
 			var diffs []string
-			if projectIDFilter != "" && actual.ProjectID != "" && actual.ProjectID != projectIDFilter {
+			if projectIDFilter != "" && actual.ProjectID != projectIDFilter {
 				diffs = append(diffs, fmt.Sprintf("projectId: actual=%q expected=%q", actual.ProjectID, projectIDFilter))
 			}
 			if strings.TrimSpace(actual.Title) != strings.TrimSpace(exp.DisplayName) {
@@ -178,8 +178,10 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 			if actual.Schedule.TimeOfDay != exp.LocalTimeOfDay {
 				diffs = append(diffs, fmt.Sprintf("schedule.timeOfDay: actual=%q expected=%q", actual.Schedule.TimeOfDay, exp.LocalTimeOfDay))
 			}
-			actualDays := normalizeWeekdays(actual.Schedule.Weekdays)
-			if !slices.Equal(actualDays, exp.LocalWeekdays) {
+			actualDays, wdErr := validateAndNormalizeWeekdays(actual.Schedule.Weekdays)
+			if wdErr != nil {
+				diffs = append(diffs, fmt.Sprintf("schedule.weekdays: %v", wdErr))
+			} else if !slices.Equal(actualDays, exp.LocalWeekdays) {
 				diffs = append(diffs, fmt.Sprintf("schedule.weekdays: actual=%v expected=%v", actualDays, exp.LocalWeekdays))
 			}
 			if strings.TrimSpace(actual.Prompt) != strings.TrimSpace(exp.ThinPrompt) {
@@ -201,10 +203,12 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 }
 
 func renderThinPrompt(loaded *LoadedFactory, slug string, auto *AutomationDef) string {
-	stagePrompt := ""
+	stageRef := ""
 	if auto.Stage != "" {
 		if info, ok := loaded.BlueprintAll[auto.Stage]; ok && info.PromptFile != "" {
-			stagePrompt = ".factory/" + info.PromptFile
+			stageRef = ".factory/" + info.PromptFile
+		} else {
+			stageRef = fmt.Sprintf("blueprint stage %q in .factory/factory.yaml", auto.Stage)
 		}
 	}
 	if slug == "self-improvement" && auto.Stage == "measure" {
@@ -217,7 +221,7 @@ func renderThinPrompt(loaded *LoadedFactory, slug string, auto *AutomationDef) s
 2. 先执行 make factory-check 校验规范完整性；
 3. 严格按 %s 与统一 Blueprint 推进增量评分、PR/Commit 状态对账、V2 账本更新（通过 factoryctl）与防过拟合门禁判定；
 4. 仅使用当前已授权的工具与操作范围，严禁记录任何明文密钥/Token；规范缺失、校验失败或环境不满足时直接报告 BLOCKED，不得自行推断规则、阈值或发布授权。
-`, auto.Stage, stagePrompt))
+`, auto.Stage, stageRef))
 	}
 	if slug == "t3-sync" && auto.Stage == "sync" {
 		syncRunbook := "docs/runtime/dev-t3code-sync.md"
@@ -231,16 +235,24 @@ func renderThinPrompt(loaded *LoadedFactory, slug string, auto *AutomationDef) s
 2. 严格按 %s、.factory/stages/deliver.md 与统一 Blueprint 推进上游同步、跨仓边界审计、先发双架构 t3-runtime 制品再提主仓 PR 及本地门禁校验；
 3. 保留主工作区已有未提交改动（使用独立临时 worktree 操作，完成后按 .factory/stages/handoff.md 清理）；
 4. 只执行本自动化原有授权范围内的交付操作，遇到跨仓契约风险、门禁失败或缺少授权时报告 BLOCKED。
-`, auto.Stage, syncRunbook, stagePrompt))
+`, auto.Stage, syncRunbook, stageRef))
 	}
-	if stagePrompt != "" {
-		return fmt.Sprintf("Execute OpenGent Factory automation %q via .factory/factory.yaml, .factory/automations/%s/automation.md, and %s (stage: %s).", slug, slug, stagePrompt, auto.Stage)
+	if auto.Stage != "" {
+		return fmt.Sprintf("Execute OpenGent Factory automation %q via .factory/factory.yaml, .factory/automations/%s/automation.md, and %s (stage: %s).", slug, slug, stageRef, auto.Stage)
 	}
 	return fmt.Sprintf("Execute OpenGent Factory automation %q via .factory/factory.yaml and .factory/automations/%s/automation.md (worker: %s).", slug, slug, auto.Worker)
 }
 
 func validateStandardCron(expr string) error {
 	trimmed := strings.TrimSpace(expr)
+	if strings.HasPrefix(trimmed, "@every ") {
+		durStr := strings.TrimSpace(strings.TrimPrefix(trimmed, "@every "))
+		d, err := time.ParseDuration(durStr)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("invalid @every duration %q", durStr)
+		}
+		return nil
+	}
 	switch trimmed {
 	case "@yearly", "@annually", "@monthly", "@weekly", "@daily", "@midnight", "@hourly":
 		return nil
@@ -308,22 +320,25 @@ func validateCronField(field string, minVal, maxVal int) error {
 	return nil
 }
 
-func normalizeWeekdays(days []int) []int {
+func validateAndNormalizeWeekdays(days []int) ([]int, error) {
 	if len(days) == 0 {
-		return nil
+		return nil, nil
 	}
 	var out []int
 	for _, d := range days {
-		norm := ((d % 7) + 7) % 7
+		if d < 0 || d > 7 {
+			return nil, fmt.Errorf("weekday %d out of valid range [0..7]", d)
+		}
+		norm := d % 7
 		if !slices.Contains(out, norm) {
 			out = append(out, norm)
 		}
 	}
 	slices.Sort(out)
 	if len(out) == 7 {
-		return nil
+		return nil, nil
 	}
-	return out
+	return out, nil
 }
 
 func utcCronToLocalFixedTime(expr string, loc *time.Location) (string, []int, error) {
@@ -331,6 +346,9 @@ func utcCronToLocalFixedTime(expr string, loc *time.Location) (string, []int, er
 		return "", nil, err
 	}
 	trimmed := strings.TrimSpace(expr)
+	if strings.HasPrefix(trimmed, "@every ") {
+		return "", nil, fmt.Errorf("interval expression %q is not expressible as a T3 fixed_time schedule", trimmed)
+	}
 	switch trimmed {
 	case "@daily", "@midnight":
 		trimmed = "0 0 * * *"
@@ -382,5 +400,9 @@ func utcCronToLocalFixedTime(expr string, loc *time.Location) (string, []int, er
 		shifted := ((d % 7) + dayShift + 7) % 7
 		days = append(days, shifted)
 	}
-	return localTime, normalizeWeekdays(days), nil
+	norm, err := validateAndNormalizeWeekdays(days)
+	if err != nil {
+		return "", nil, err
+	}
+	return localTime, norm, nil
 }

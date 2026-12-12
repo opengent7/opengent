@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,24 +30,66 @@ const (
 	v1ScoresName   = "opengent-scores.jsonl"
 	v1StateName    = "state.json"
 
-	maxSummaryLen     = 600
-	maxEvidenceRefLen = 300
-	maxFindingNoteLen = 400
+	maxIDLen           = 256
+	maxKindLen         = 64
+	maxURLLen          = 512
+	maxSummaryLen      = 600
+	maxEvidenceRefLen  = 300
+	maxFindingNoteLen  = 400
+	maxLedgerLineBytes = 64 * 1024
+	maxReadLineBytes   = 16 * 1024 * 1024
 )
 
 var (
 	hardSecretPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}`),
 		regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})\b`),
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
 		regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`),
 		regexp.MustCompile(`(?i)https?://[^/\s:@]+:[^/\s@]+@`),
 	}
-	kvSecretPattern        = regexp.MustCompile(`(?i)(?:["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token)["']?)\s*[:=]\s*["']?([^\s"',;}{]{6,})["']?`)
-	queryParamSecretRegexp = regexp.MustCompile(`(?i)[?&](?:access_token|api_key|apikey|token|secret|password|sig|signature|auth)=([^&\s"'<>]{6,})`)
-	safeRedactionValue     = regexp.MustCompile(`(?i)^(?:\*{3,}|x{4,}|redacted|\[redacted\]|<redacted>|<secret>|<token>|\$\{[A-Z0-9_]+\})$`)
-	threadProjectPrefixRe  = regexp.MustCompile(`^thread:project:[^:]+:(.+)$`)
+	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+([^\s"',;}{]+)`)
+	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key|client[_-]?secret|password|passwd|private[_-]?key|secret|token)["']?)\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;}{]+))`)
+	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:access_token|api_key|apikey|token|secret|password|passwd|sig|signature|auth)=([^&\s"'<>]+)`)
+	safeRedactionValue      = regexp.MustCompile(`(?i)^(?:\*{3,}|x{4,}|redacted|\[redacted\]|<redacted>|\\u003credacted\\u003e|<secret>|\\u003csecret\\u003e|<token>|\\u003ctoken\\u003e|\$\{[A-Z0-9_]+\})$`)
+	threadProjectPrefixRe   = regexp.MustCompile(`^thread:project:[^:]+:(.+)$`)
+	pullPathRe              = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/pull/[0-9]+/?$`)
+	commitPathRe            = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/commit/[0-9a-fA-F]{7,40}/?$`)
 )
+
+// Frozen V1 historical scorer definitions (decoupled from future .factory/scorers/*/scorer.md edits).
+type frozenV1Spec struct {
+	slug                  string
+	version               int
+	passingScore          float64
+	labels                map[string]float64
+	excludeFromApplicable []string
+}
+
+var frozenV1Scorers = map[string]frozenV1Spec{
+	"efficiency": {
+		slug:         "efficiency",
+		version:      1,
+		passingScore: 0.5,
+		labels: map[string]float64{
+			"highly_efficient":   1.0,
+			"mostly_efficient":   0.8,
+			"mostly_inefficient": 0.4,
+			"highly_inefficient": 0.2,
+		},
+	},
+	"test-quality": {
+		slug:         "test-quality",
+		version:      1,
+		passingScore: 0.5,
+		labels: map[string]float64{
+			"well_tested":                 1.0,
+			"insufficient_evidence":       0.5,
+			"surplus_tests":               0.4,
+			"missing_or_partial_coverage": 0.2,
+		},
+		excludeFromApplicable: []string{"insufficient_evidence"},
+	},
+}
 
 type LedgerEvent struct {
 	SchemaVersion     int                    `json:"schemaVersion"`
@@ -212,10 +256,35 @@ type v1ScoreRecord struct {
 }
 
 type v1Dim struct {
-	Label    string  `json:"label"`
-	Score    float64 `json:"score"`
-	Category string  `json:"category"`
-	Reason   string  `json:"reason"`
+	Label    string   `json:"label"`
+	Score    *float64 `json:"score"`
+	Category string   `json:"category"`
+	Reason   string   `json:"reason"`
+}
+
+func marshalJSONNoEscape(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+func marshalJSONIndentNoEscape(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func parseTimestamp(s string) (time.Time, error) {
+	return time.Parse(time.RFC3339Nano, strings.TrimSpace(s))
 }
 
 func canonicalThreadID(threadID string) string {
@@ -339,13 +408,31 @@ func checkNoSecrets(s string) error {
 			return errors.New("payload rejected: matched plaintext secret or credential pattern")
 		}
 	}
+	for _, m := range authSchemeSecretPattern.FindAllStringSubmatch(s, -1) {
+		if len(m) >= 2 {
+			val := strings.TrimSpace(m[1])
+			if val != "" && !safeRedactionValue.MatchString(val) {
+				return errors.New("payload rejected: matched plaintext authorization scheme token")
+			}
+		}
+	}
 	for _, m := range queryParamSecretRegexp.FindAllStringSubmatch(s, -1) {
-		if len(m) >= 2 && !safeRedactionValue.MatchString(strings.TrimSpace(m[1])) {
-			return errors.New("payload rejected: matched credential query parameter")
+		if len(m) >= 2 {
+			val := strings.TrimSpace(m[1])
+			if val != "" && !safeRedactionValue.MatchString(val) {
+				return errors.New("payload rejected: matched credential query parameter")
+			}
 		}
 	}
 	for _, m := range kvSecretPattern.FindAllStringSubmatch(s, -1) {
-		if len(m) >= 2 && !safeRedactionValue.MatchString(strings.TrimSpace(m[1])) {
+		val := ""
+		for _, g := range m[1:] {
+			if g != "" {
+				val = strings.TrimSpace(g)
+				break
+			}
+		}
+		if val != "" && !safeRedactionValue.MatchString(val) {
 			return errors.New("payload rejected: matched plaintext secret assignment")
 		}
 	}
@@ -353,94 +440,176 @@ func checkNoSecrets(s string) error {
 }
 
 func checkEventNoSecretsAndBounds(ev LedgerEvent) error {
-	fields := []string{ev.ProjectID, ev.EventID, ev.SupersedesEventID}
+	checkLen := func(name, val string, maxLen int) error {
+		if len(val) > maxLen {
+			return fmt.Errorf("%s exceeds max length %d", name, maxLen)
+		}
+		return checkNoSecrets(val)
+	}
+
+	if err := checkLen("projectId", ev.ProjectID, maxIDLen); err != nil {
+		return err
+	}
+	if err := checkLen("eventId", ev.EventID, maxIDLen); err != nil {
+		return err
+	}
+	if err := checkLen("supersedesEventId", ev.SupersedesEventID, maxIDLen); err != nil {
+		return err
+	}
 	if ev.Task != nil {
-		fields = append(fields, ev.Task.RootThreadID, ev.Task.RunID, ev.Task.Kind, ev.Task.Status)
-	}
-	if ev.Factory != nil {
-		fields = append(fields, ev.Factory.Revision, ev.Factory.Digest, ev.Factory.JudgeDriver, ev.Factory.JudgeModel)
-	}
-	for slug, sc := range ev.Scores {
-		if len(sc.Summary) > maxSummaryLen {
-			return fmt.Errorf("scorer %s summary exceeds max length %d", slug, maxSummaryLen)
+		if err := checkLen("task.rootThreadId", ev.Task.RootThreadID, maxIDLen); err != nil {
+			return err
 		}
-		fields = append(fields, sc.Label, sc.Category, sc.Summary)
-		for _, ref := range sc.EvidenceRefs {
-			if len(ref) > maxEvidenceRefLen {
-				return fmt.Errorf("scorer %s evidenceRef exceeds max length %d", slug, maxEvidenceRefLen)
-			}
-			fields = append(fields, ref)
+		if err := checkLen("task.runId", ev.Task.RunID, maxIDLen); err != nil {
+			return err
 		}
-	}
-	if ev.Finding != nil {
-		if len(ev.Finding.Note) > maxFindingNoteLen {
-			return fmt.Errorf("finding note exceeds max length %d", maxFindingNoteLen)
+		if err := checkLen("task.kind", ev.Task.Kind, maxKindLen); err != nil {
+			return err
 		}
-		fields = append(fields, ev.Finding.Category, ev.Finding.RefType, ev.Finding.RefURL, ev.Finding.Note)
-		fields = append(fields, ev.Finding.Categories...)
-		fields = append(fields, ev.Finding.TaskKeys...)
-	}
-	for _, f := range fields {
-		if err := checkNoSecrets(f); err != nil {
+		if err := checkLen("task.status", ev.Task.Status, maxKindLen); err != nil {
 			return err
 		}
 	}
-	raw, err := json.Marshal(ev)
+	if ev.Factory != nil {
+		if err := checkLen("factory.revision", ev.Factory.Revision, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("factory.digest", ev.Factory.Digest, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("factory.judgeDriver", ev.Factory.JudgeDriver, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("factory.judgeModel", ev.Factory.JudgeModel, maxIDLen); err != nil {
+			return err
+		}
+	}
+	for slug, sc := range ev.Scores {
+		if err := checkLen("scorer."+slug+".label", sc.Label, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("scorer."+slug+".category", sc.Category, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("scorer."+slug+".summary", sc.Summary, maxSummaryLen); err != nil {
+			return err
+		}
+		for _, ref := range sc.EvidenceRefs {
+			if err := checkLen("scorer."+slug+".evidenceRef", ref, maxEvidenceRefLen); err != nil {
+				return err
+			}
+		}
+	}
+	if ev.Finding != nil {
+		if err := checkLen("finding.category", ev.Finding.Category, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("finding.refType", ev.Finding.RefType, maxKindLen); err != nil {
+			return err
+		}
+		if err := checkLen("finding.refUrl", ev.Finding.RefURL, maxURLLen); err != nil {
+			return err
+		}
+		if err := checkLen("finding.note", ev.Finding.Note, maxFindingNoteLen); err != nil {
+			return err
+		}
+		for _, c := range ev.Finding.Categories {
+			if err := checkLen("finding.categories[]", c, maxIDLen); err != nil {
+				return err
+			}
+		}
+		for _, tk := range ev.Finding.TaskKeys {
+			if err := checkLen("finding.taskKeys[]", tk, maxURLLen); err != nil {
+				return err
+			}
+		}
+	}
+
+	raw, err := marshalJSONNoEscape(ev)
 	if err != nil {
 		return err
+	}
+	if len(raw) > maxLedgerLineBytes {
+		return fmt.Errorf("serialized event size %d bytes exceeds max single-line limit %d bytes", len(raw), maxLedgerLineBytes)
 	}
 	return checkNoSecrets(string(raw))
 }
 
-func validateLedgerEventContract(loaded *LoadedFactory, ev LedgerEvent) error {
+// validateRawLedgerEventLine validates RAW JSON bytes against ledger-event.schema.json FIRST
+// (preventing Go struct decoding from stripping unknown fields or zero-filling omitted required fields),
+// then decodes into LedgerEvent and checks semantic & secret invariants.
+func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEvent, error) {
+	if len(rawLine) > maxLedgerLineBytes {
+		return LedgerEvent{}, fmt.Errorf("ledger line size %d exceeds max %d bytes", len(rawLine), maxLedgerLineBytes)
+	}
+	var rawObj any
+	dec := json.NewDecoder(bytes.NewReader(rawLine))
+	dec.UseNumber()
+	if err := dec.Decode(&rawObj); err != nil {
+		return LedgerEvent{}, fmt.Errorf("invalid JSON: %w", err)
+	}
+	if _, isMap := rawObj.(map[string]any); !isMap {
+		return LedgerEvent{}, errors.New("ledger line must be a JSON object")
+	}
+	if loaded != nil && loaded.Schemas != nil && loaded.Schemas.ledgerEvent != nil {
+		if err := loaded.Schemas.ledgerEvent.Validate(rawObj); err != nil {
+			return LedgerEvent{}, fmt.Errorf("ledger-event schema validation failed: %w", err)
+		}
+	}
+
+	var ev LedgerEvent
+	if err := json.Unmarshal(rawLine, &ev); err != nil {
+		return LedgerEvent{}, err
+	}
 	if ev.SchemaVersion != 2 {
-		return fmt.Errorf("unsupported schemaVersion %d", ev.SchemaVersion)
+		return LedgerEvent{}, fmt.Errorf("unsupported schemaVersion %d", ev.SchemaVersion)
 	}
 	if strings.TrimSpace(ev.EventID) == "" || len(ev.EventID) < 8 {
-		return errors.New("missing or too-short eventId")
+		return LedgerEvent{}, errors.New("missing or too-short eventId")
 	}
 	if strings.TrimSpace(ev.ProjectID) == "" {
-		return errors.New("missing projectId")
+		return LedgerEvent{}, errors.New("missing projectId")
 	}
-	if _, err := time.Parse(time.RFC3339, ev.RecordedAt); err != nil {
-		return fmt.Errorf("invalid recordedAt %q: %w", ev.RecordedAt, err)
+	if _, err := parseTimestamp(ev.RecordedAt); err != nil {
+		return LedgerEvent{}, errors.New("invalid recordedAt timestamp")
 	}
 	switch ev.Event {
 	case "task_scored":
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
-			return errors.New("task_scored requires task.rootThreadId and task.runId")
+			return LedgerEvent{}, errors.New("task_scored requires task.rootThreadId and task.runId")
 		}
 		if len(ev.Scores) == 0 {
-			return errors.New("task_scored requires non-empty scores")
+			return LedgerEvent{}, errors.New("task_scored requires non-empty scores")
 		}
 	case "evidence_pending":
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
-			return errors.New("evidence_pending requires task.rootThreadId and task.runId")
+			return LedgerEvent{}, errors.New("evidence_pending requires task.rootThreadId and task.runId")
 		}
 	case "finding_observed", "proposal_created", "pr_opened", "pr_merged", "pr_closed", "verification_completed", "finding_reopened":
 		if ev.Finding == nil {
-			return fmt.Errorf("%s requires finding payload", ev.Event)
+			return LedgerEvent{}, fmt.Errorf("%s requires finding payload", ev.Event)
 		}
 	default:
-		return fmt.Errorf("unknown ledger event type %q", ev.Event)
+		return LedgerEvent{}, fmt.Errorf("unknown ledger event type %q", ev.Event)
 	}
 	if err := checkEventNoSecretsAndBounds(ev); err != nil {
-		return err
+		return LedgerEvent{}, err
 	}
-	if loaded != nil && loaded.Schemas != nil && loaded.Schemas.ledgerEvent != nil {
-		raw, err := json.Marshal(ev)
-		if err != nil {
-			return err
-		}
-		var obj any
-		if err := json.Unmarshal(raw, &obj); err != nil {
-			return err
-		}
-		if err := validateAgainstSchema(loaded.Schemas.ledgerEvent, obj, "ledger-event"); err != nil {
-			return err
-		}
+	return ev, nil
+}
+
+func validateLedgerEventStruct(loaded *LoadedFactory, ev LedgerEvent) ([]byte, error) {
+	if err := checkEventNoSecretsAndBounds(ev); err != nil {
+		return nil, err
 	}
-	return nil
+	raw, err := marshalJSONNoEscape(ev)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := validateRawLedgerEventLine(loaded, raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 func deterministicEventID(parts ...string) string {
@@ -478,36 +647,67 @@ func readLedgerEventsFromRoot(root *os.Root, loaded *LoadedFactory) ([]LedgerEve
 	}
 	defer func() { _ = f.Close() }()
 
-	raw, err := readAllFile(f)
-	if err != nil {
-		return nil, 0, false, fmt.Errorf("read %s: %w", eventsV2Name, err)
-	}
-	endsWithNewline := len(raw) == 0 || raw[len(raw)-1] == '\n'
-
+	// Stream lines with bufio.Reader so even oversized corrupt lines are counted instead of crashing Scanner.
 	var events []LedgerEvent
 	corrupt := 0
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	endsWithNewline := true
+	reader := bufio.NewReaderSize(f, 64*1024)
+	sawAnyBytes := false
+
+	for {
+		lineBytes, rerr := readBoundedLine(reader, maxReadLineBytes)
+		if len(lineBytes) > 0 {
+			sawAnyBytes = true
+			hasNL := lineBytes[len(lineBytes)-1] == '\n'
+			if errors.Is(rerr, io.EOF) && !hasNL {
+				endsWithNewline = false
+			}
+			trimmed := bytes.TrimSpace(lineBytes)
+			if len(trimmed) > 0 {
+				ev, verr := validateRawLedgerEventLine(loaded, trimmed)
+				if verr != nil {
+					corrupt++
+				} else {
+					events = append(events, ev)
+				}
+			}
 		}
-		var ev LedgerEvent
-		if uerr := json.Unmarshal([]byte(line), &ev); uerr != nil {
-			corrupt++
-			continue
+		if errors.Is(rerr, io.EOF) {
+			break
 		}
-		if verr := validateLedgerEventContract(loaded, ev); verr != nil {
-			corrupt++
-			continue
+		if rerr != nil {
+			if errors.Is(rerr, errLineTooLong) {
+				corrupt++
+				continue
+			}
+			return nil, corrupt, endsWithNewline, fmt.Errorf("read %s: %w", eventsV2Name, rerr)
 		}
-		events = append(events, ev)
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, corrupt, endsWithNewline, fmt.Errorf("scan %s: %w", eventsV2Name, err)
+	if !sawAnyBytes {
+		endsWithNewline = true
 	}
 	return events, corrupt, endsWithNewline, nil
+}
+
+var errLineTooLong = errors.New("line exceeds maximum reader size")
+
+func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > limit {
+			// Drain remainder of oversized line until '\n' or EOF.
+			for errors.Is(err, bufio.ErrBufferFull) {
+				_, err = r.ReadSlice('\n')
+			}
+			return nil, errLineTooLong
+		}
+		buf = append(buf, frag...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return buf, err
+	}
 }
 
 func readAllFile(f *os.File) ([]byte, error) {
@@ -520,10 +720,56 @@ func eventsSemanticallyEqual(a, b LedgerEvent) bool {
 	norm := func(e LedgerEvent) string {
 		e.RecordedAt = ""
 		e.Factory = nil
-		raw, _ := json.Marshal(e)
+		raw, _ := marshalJSONNoEscape(e)
 		return string(raw)
 	}
 	return norm(a) == norm(b)
+}
+
+type appendPlan struct {
+	toWrite    [][]byte
+	writtenIDs []string
+	effective  []LedgerEvent
+	merged     []LedgerEvent
+}
+
+// planLedgerAppend is shared by BOTH dry-run and real writes so validation, tail-line integrity,
+// corrupt-ledger refusal, and intra-batch/cross-batch conflict detection are 100% identical (P1-04, P1-05).
+func planLedgerAppend(existing []LedgerEvent, corrupt int, endsWithNewline bool, loaded *LoadedFactory, newEvents []LedgerEvent) (*appendPlan, error) {
+	if !endsWithNewline {
+		return nil, errors.New("events-v2.jsonl has an unterminated last line (possible truncated write); refusing to append to prevent silent event loss—quarantine or repair the trailing line first")
+	}
+	if corrupt > 0 {
+		return nil, fmt.Errorf("events-v2.jsonl contains %d corrupt or schema-invalid line(s); refusing to append until repaired", corrupt)
+	}
+
+	existingByID := make(map[string]LedgerEvent, len(existing))
+	merged := append([]LedgerEvent{}, existing...)
+	for _, ev := range existing {
+		existingByID[ev.EventID] = ev
+	}
+
+	plan := &appendPlan{}
+	for _, ev := range newEvents {
+		raw, err := validateLedgerEventStruct(loaded, ev)
+		if err != nil {
+			return nil, fmt.Errorf("event %s: %w", ev.EventID, err)
+		}
+		if prev, exists := existingByID[ev.EventID]; exists {
+			if !eventsSemanticallyEqual(prev, ev) {
+				return nil, fmt.Errorf("conflicting event already exists for eventId %s; pass --supersede or resolve conflicting duplicate source records", ev.EventID)
+			}
+			plan.effective = append(plan.effective, prev)
+			continue
+		}
+		existingByID[ev.EventID] = ev
+		plan.toWrite = append(plan.toWrite, raw)
+		plan.writtenIDs = append(plan.writtenIDs, ev.EventID)
+		plan.effective = append(plan.effective, ev)
+		merged = append(merged, ev)
+	}
+	plan.merged = merged
+	return plan, nil
 }
 
 func appendLedgerEventsLocked(root *os.Root, loaded *LoadedFactory, newEvents []LedgerEvent) (int, []LedgerEvent, error) {
@@ -531,43 +777,12 @@ func appendLedgerEventsLocked(root *os.Root, loaded *LoadedFactory, newEvents []
 	if err != nil {
 		return 0, nil, err
 	}
-	if !endsWithNewline {
-		return 0, nil, errors.New("events-v2.jsonl has an unterminated last line (possible truncated write); refusing to append to prevent silent event loss—quarantine or repair the trailing line first")
+	plan, err := planLedgerAppend(existing, corrupt, endsWithNewline, loaded, newEvents)
+	if err != nil {
+		return 0, nil, err
 	}
-	if corrupt > 0 {
-		return 0, nil, fmt.Errorf("events-v2.jsonl contains %d corrupt or schema-invalid line(s); refusing to append until repaired", corrupt)
-	}
-
-	existingByID := make(map[string]LedgerEvent, len(existing))
-	for _, ev := range existing {
-		existingByID[ev.EventID] = ev
-	}
-
-	var toWrite [][]byte
-	var effective []LedgerEvent
-	var writtenIDs []string
-	for _, ev := range newEvents {
-		if err := validateLedgerEventContract(loaded, ev); err != nil {
-			return 0, nil, fmt.Errorf("event %s: %w", ev.EventID, err)
-		}
-		if prev, exists := existingByID[ev.EventID]; exists {
-			if !eventsSemanticallyEqual(prev, ev) {
-				return 0, nil, fmt.Errorf("conflicting event already exists for eventId %s (same task and rubric); set supersede=true or bump rubric version to record a revision", ev.EventID)
-			}
-			effective = append(effective, prev)
-			continue
-		}
-		raw, merr := json.Marshal(ev)
-		if merr != nil {
-			return 0, nil, fmt.Errorf("marshal event %s: %w", ev.EventID, merr)
-		}
-		existingByID[ev.EventID] = ev
-		toWrite = append(toWrite, raw)
-		writtenIDs = append(writtenIDs, ev.EventID)
-		effective = append(effective, ev)
-	}
-	if len(toWrite) == 0 {
-		return 0, effective, nil
+	if len(plan.toWrite) == 0 {
+		return 0, plan.effective, nil
 	}
 
 	if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
@@ -581,7 +796,7 @@ func appendLedgerEventsLocked(root *os.Root, loaded *LoadedFactory, newEvents []
 		_ = f.Close()
 		return 0, nil, err
 	}
-	for _, line := range toWrite {
+	for _, line := range plan.toWrite {
 		if _, werr := f.Write(append(line, '\n')); werr != nil {
 			_ = f.Close()
 			return 0, nil, werr
@@ -607,12 +822,12 @@ func appendLedgerEventsLocked(root *os.Root, loaded *LoadedFactory, newEvents []
 	for _, ev := range after {
 		afterSet[ev.EventID] = true
 	}
-	for _, id := range writtenIDs {
+	for _, id := range plan.writtenIDs {
 		if !afterSet[id] {
 			return 0, nil, fmt.Errorf("post-append verification failed: event %s missing after write", id)
 		}
 	}
-	return len(toWrite), effective, nil
+	return len(plan.toWrite), plan.effective, nil
 }
 
 func randomHex8() string {
@@ -625,11 +840,10 @@ func writeAtomicJSONLocked(root *os.Root, dir, name string, v any) error {
 	if err := ensureNotSymlinkInRoot(root, name); err != nil {
 		return err
 	}
-	raw, err := json.MarshalIndent(v, "", "  ")
+	raw, err := marshalJSONIndentNoEscape(v)
 	if err != nil {
 		return err
 	}
-	raw = append(raw, '\n')
 	tmpName := fmt.Sprintf("%s.tmp.%d.%s", name, os.Getpid(), randomHex8())
 	f, err := root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, ledgerFilePerm)
 	if err != nil {
@@ -677,13 +891,52 @@ type MigrationResult struct {
 	State          LedgerStateV2 `json:"state"`
 }
 
-func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID string) ([]LedgerEvent, int, []string, error) {
-	effScorer := loaded.Scorers["efficiency"]
-	tqScorer := loaded.Scorers["test-quality"]
-	if effScorer == nil || tqScorer == nil {
-		return nil, 0, nil, errors.New("factory must define both 'efficiency' and 'test-quality' scorers for v1 migration")
+func buildFrozenV1Score(slug string, dim v1Dim) (LedgerScore, string, error) {
+	spec, ok := frozenV1Scorers[slug]
+	if !ok {
+		return LedgerScore{}, "", fmt.Errorf("unknown frozen V1 scorer %q", slug)
 	}
+	expectedScore, ok := spec.labels[dim.Label]
+	if !ok {
+		return LedgerScore{}, "", fmt.Errorf("label %q is not a valid frozen V1 label for scorer %q", dim.Label, slug)
+	}
+	if dim.Score == nil {
+		return LedgerScore{}, "", fmt.Errorf("missing required V1 score field for scorer %q", slug)
+	}
+	score := *dim.Score
+	if score < 0 || score > 1 {
+		return LedgerScore{}, "", fmt.Errorf("historical score %.3f out of range [0,1]", score)
+	}
+	warning := ""
+	if math.Abs(score-expectedScore) > 1e-6 {
+		warning = fmt.Sprintf("%s historical score %.2f differs from frozen V1 label %q score %.2f; preserving historical score", slug, score, dim.Label, expectedScore)
+	}
+	applicable := !slices.Contains(spec.excludeFromApplicable, dim.Label)
+	passed := score >= spec.passingScore
+	cat := strings.TrimSpace(dim.Category)
+	if cat == "" || (!passed && applicable && cat == "pass") {
+		switch {
+		case !applicable:
+			cat = "exempt_non_code"
+		case passed:
+			cat = "pass"
+		default:
+			cat = slug + ":" + dim.Label
+		}
+	}
+	return LedgerScore{
+		Version:      spec.version,
+		RubricDigest: "v1-legacy-frozen:" + slug,
+		Label:        dim.Label,
+		Score:        score,
+		PassingScore: spec.passingScore,
+		Passed:       passed,
+		Applicable:   applicable,
+		Category:     cat,
+	}, warning, nil
+}
 
+func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID string) ([]LedgerEvent, int, []string, error) {
 	var events []LedgerEvent
 	var warnings []string
 	var parseErrs []string
@@ -694,9 +947,10 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		categories map[string]bool
 		taskKeys   map[string]bool
 		recordedAt string
+		recordedTm time.Time
 	}
 	refGroups := map[string]*refGroup{}
-	addRef := func(groupKey, refType, refURL, ts, taskKey string, effScore, tqScore LedgerScore) {
+	addRef := func(groupKey, refType, refURL, ts string, tsTime time.Time, taskKey string, effScore, tqScore LedgerScore) {
 		g, exists := refGroups[groupKey]
 		if !exists {
 			g = &refGroup{
@@ -705,10 +959,12 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 				categories: map[string]bool{},
 				taskKeys:   map[string]bool{},
 				recordedAt: ts,
+				recordedTm: tsTime,
 			}
 			refGroups[groupKey] = g
 		}
-		if ts > g.recordedAt {
+		if tsTime.After(g.recordedTm) {
+			g.recordedTm = tsTime
 			g.recordedAt = ts
 		}
 		if !effScore.Passed && effScore.Applicable && effScore.Category != "" && effScore.Category != "pass" {
@@ -728,6 +984,11 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		if line == "" {
 			continue
 		}
+		// Reject plaintext secrets anywhere in raw V1 line BEFORE backup or event emission (P1-06).
+		if serr := checkNoSecrets(line); serr != nil {
+			parseErrs = append(parseErrs, fmt.Sprintf("line %d: %v (redact raw V1 record before migrating)", lineNum, serr))
+			continue
+		}
 		var rec v1ScoreRecord
 		if uerr := json.Unmarshal([]byte(line), &rec); uerr != nil {
 			parseErrs = append(parseErrs, fmt.Sprintf("line %d: %v", lineNum, uerr))
@@ -739,7 +1000,7 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		}
 		sourceCount++
 
-		effScore, w1, err := buildFrozenV1Score(effScorer, rec.Efficiency)
+		effScore, w1, err := buildFrozenV1Score("efficiency", rec.Efficiency)
 		if err != nil {
 			parseErrs = append(parseErrs, fmt.Sprintf("line %d (%s) efficiency: %v", lineNum, rec.ThreadID, err))
 			continue
@@ -747,7 +1008,7 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		if w1 != "" {
 			warnings = append(warnings, fmt.Sprintf("line %d (%s): %s", lineNum, rec.ThreadID, w1))
 		}
-		tqScore, w2, err := buildFrozenV1Score(tqScorer, rec.TestQuality)
+		tqScore, w2, err := buildFrozenV1Score("test-quality", rec.TestQuality)
 		if err != nil {
 			parseErrs = append(parseErrs, fmt.Sprintf("line %d (%s) test-quality: %v", lineNum, rec.ThreadID, err))
 			continue
@@ -757,8 +1018,9 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		}
 
 		ts := strings.TrimSpace(rec.Timestamp)
-		if _, perr := time.Parse(time.RFC3339, ts); perr != nil {
-			parseErrs = append(parseErrs, fmt.Sprintf("line %d (%s): invalid RFC3339 timestamp %q", lineNum, rec.ThreadID, rec.Timestamp))
+		tsTime, perr := parseTimestamp(ts)
+		if perr != nil {
+			parseErrs = append(parseErrs, fmt.Sprintf("line %d (%s): invalid RFC3339 timestamp", lineNum, rec.ThreadID))
 			continue
 		}
 		evComplete := true
@@ -766,7 +1028,7 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		canonThread := canonicalThreadID(rec.ThreadID)
 		tKey := taskKeyFor(projectID, canonThread, runID)
 
-		// Frozen historical eventId: independent of future scorer.md rubric changes.
+		// Frozen historical eventId: strictly independent of current scorer.md version or rubric!
 		ev := LedgerEvent{
 			SchemaVersion: 2,
 			Event:         "task_scored",
@@ -789,7 +1051,7 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 			},
 			EvidenceComplete: &evComplete,
 		}
-		if verr := validateLedgerEventContract(loaded, ev); verr != nil {
+		if _, verr := validateLedgerEventStruct(loaded, ev); verr != nil {
 			parseErrs = append(parseErrs, fmt.Sprintf("line %d (%s): %v", lineNum, rec.ThreadID, verr))
 			continue
 		}
@@ -798,13 +1060,10 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		if rec.Resolved {
 			u := strings.TrimSpace(rec.PRURL)
 			if u != "" {
-				if serr := checkNoSecrets(u); serr != nil {
-					parseErrs = append(parseErrs, fmt.Sprintf("line %d (%s) prUrl: %v", lineNum, rec.ThreadID, serr))
-					continue
-				}
-				addRef("url:"+u, classifyRefURL(u), u, ts, tKey, effScore, tqScore)
+				rt := classifyRefURL(u)
+				addRef("url:"+u, rt, u, ts, tsTime, tKey, effScore, tqScore)
 			} else {
-				addRef("legacy_no_ref", "legacy", "", ts, tKey, effScore, tqScore)
+				addRef("legacy_no_ref", "legacy", "", ts, tsTime, tKey, effScore, tqScore)
 			}
 		}
 	}
@@ -820,10 +1079,15 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		if len(cats) == 0 {
 			continue
 		}
-		note := "migrated historical remediation PR"
+		// Historical V1 PR URLs were marked resolved at PR creation time, so migrate PR refs as `pr_opened`
+		// (pending live reconciliation via pull_request_read -> pr_merged / pr_closed), while landed commits
+		// and legacy records migrate directly as `pr_merged` (monitoring).
+		evType := "pr_merged"
+		note := "migrated historical remediation commit"
 		switch entry.refType {
-		case "commit":
-			note = "migrated historical remediation commit"
+		case "pr":
+			evType = "pr_opened"
+			note = "migrated V1 PR pending live merge/close reconciliation"
 		case "legacy":
 			note = "migrated historical resolved task without external ref"
 		case "issue":
@@ -831,8 +1095,8 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		}
 		ev := LedgerEvent{
 			SchemaVersion: 2,
-			Event:         "pr_merged",
-			EventID:       deterministicEventID("v1_migration", "pr_merged", projectID, gKey, strings.Join(cats, ",")),
+			Event:         evType,
+			EventID:       deterministicEventID("v1_migration", evType, projectID, gKey, strings.Join(cats, ",")),
 			RecordedAt:    entry.recordedAt,
 			ProjectID:     projectID,
 			Source:        "v1_migration",
@@ -844,7 +1108,7 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 				Note:       note,
 			},
 		}
-		if verr := validateLedgerEventContract(loaded, ev); verr != nil {
+		if _, verr := validateLedgerEventStruct(loaded, ev); verr != nil {
 			return nil, sourceCount, warnings, fmt.Errorf("migrated finding event %s: %w", gKey, verr)
 		}
 		events = append(events, ev)
@@ -852,51 +1116,7 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 	return events, sourceCount, warnings, nil
 }
 
-func buildFrozenV1Score(sc *ScorerDef, dim v1Dim) (LedgerScore, string, error) {
-	var matched *ScorerLabel
-	for i := range sc.Labels {
-		if sc.Labels[i].Value == dim.Label {
-			matched = &sc.Labels[i]
-			break
-		}
-	}
-	if matched == nil {
-		return LedgerScore{}, "", fmt.Errorf("label %q is not defined in scorer %q", dim.Label, sc.Slug)
-	}
-	score := dim.Score
-	if score < 0 || score > 1 {
-		return LedgerScore{}, "", fmt.Errorf("historical score %.3f out of range [0,1]", score)
-	}
-	warning := ""
-	if math.Abs(score-matched.Score) > 1e-6 {
-		warning = fmt.Sprintf("%s historical score %.2f differs from current label %q score %.2f; preserving historical score", sc.Slug, score, matched.Value, matched.Score)
-	}
-	applicable := true
-	version := 1
-	if sc.XOpengent != nil {
-		if sc.XOpengent.Version > 0 {
-			version = sc.XOpengent.Version
-		}
-		if slices.Contains(sc.XOpengent.ExcludeFromApplicable, matched.Value) {
-			applicable = false
-		}
-	}
-	passed := score >= sc.PassingScore
-	cat := fallbackCategory(dim.Category, matched.Value)
-	return LedgerScore{
-		Version:      version,
-		RubricDigest: "v1-legacy-frozen:" + sc.Slug,
-		Label:        matched.Value,
-		Score:        score,
-		PassingScore: sc.PassingScore,
-		Passed:       passed,
-		Applicable:   applicable,
-		Category:     cat,
-	}, warning, nil
-}
-
 func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun bool) (*MigrationResult, error) {
-	// Fresh machine / no V1 ledger: succeed cleanly as no-op!
 	var rawV1 []byte
 	var v1StateRaw []byte
 	v1Found := false
@@ -926,11 +1146,20 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 			return ferr
 		}
 		v1Found = true
-		if err := ensureNotSymlinkInRoot(root, v1StateName); err == nil {
-			if sf, serr := root.Open(v1StateName); serr == nil {
-				v1StateRaw, _ = readAllFile(sf)
-				_ = sf.Close()
+
+		// P1-06: If state.json exists, it MUST be a regular non-symlink file (never silently ignore symlink errors!).
+		if err := ensureNotSymlinkInRoot(root, v1StateName); err != nil {
+			return fmt.Errorf("v1 state.json security check: %w", err)
+		}
+		sf, serr := root.Open(v1StateName)
+		if serr == nil {
+			v1StateRaw, serr = readAllFile(sf)
+			_ = sf.Close()
+			if serr != nil {
+				return fmt.Errorf("read v1 state.json: %w", serr)
 			}
+		} else if !errors.Is(serr, os.ErrNotExist) {
+			return fmt.Errorf("open v1 state.json: %w", serr)
 		}
 		return nil
 	}
@@ -959,12 +1188,13 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 		var st struct {
 			ProjectID string `json:"projectId"`
 		}
-		if json.Unmarshal(v1StateRaw, &st) == nil && st.ProjectID != "" {
-			projectID = st.ProjectID
+		if err := json.Unmarshal(v1StateRaw, &st); err != nil {
+			return nil, fmt.Errorf("parse v1 state.json: %w (pass --project-id explicitly)", err)
 		}
+		projectID = strings.TrimSpace(st.ProjectID)
 	}
 	if projectID == "" {
-		projectID = "opengent"
+		return nil, errors.New("cannot infer projectId (v1 state.json missing or lacks projectId); pass --project-id explicitly")
 	}
 
 	events, sourceCount, warnings, err := prepareV1MigrationEvents(loaded, rawV1, projectID)
@@ -981,16 +1211,33 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 	}
 
 	if dryRun {
-		existing, corrupt, rerr := readLedgerEvents(ledgerDir, loaded)
+		root, rerr := openLedgerRoot(ledgerDir, false)
 		if rerr != nil {
 			return nil, rerr
 		}
-		merged := mergeEventsByID(existing, events)
-		res.State = ComputeLedgerState(loaded, merged, corrupt, projectID, nil)
+		defer func() { _ = root.Close() }()
+		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
+		if rerr != nil {
+			return nil, rerr
+		}
+		plan, perr := planLedgerAppend(existing, corrupt, endsWithNL, loaded, events)
+		if perr != nil {
+			return nil, perr
+		}
+		res.State = ComputeLedgerState(loaded, plan.merged, corrupt, projectID, nil)
 		return res, nil
 	}
 
 	err = withLedgerLock(ledgerDir, func(root *os.Root) error {
+		// Validate append plan BEFORE writing backup so a conflicting/corrupt ledger fails atomically.
+		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
+		if rerr != nil {
+			return rerr
+		}
+		if _, perr := planLedgerAppend(existing, corrupt, endsWithNL, loaded, events); perr != nil {
+			return perr
+		}
+
 		sum := sha256.Sum256(rawV1)
 		res.BackupSHA256 = "sha256:" + hex.EncodeToString(sum[:])
 		backupName := fmt.Sprintf("opengent-scores.v1.backup-%s.jsonl", hex.EncodeToString(sum[:4]))
@@ -1015,7 +1262,26 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 			if cerr != nil {
 				return fmt.Errorf("close v1 backup: %w", cerr)
 			}
-		} else if !errors.Is(berr, os.ErrExist) {
+		} else if errors.Is(berr, os.ErrExist) {
+			// P1-04: Verify full SHA-256 and permissions of pre-existing backup before reusing it!
+			ef, eerr := root.Open(backupName)
+			if eerr != nil {
+				return fmt.Errorf("open existing v1 backup: %w", eerr)
+			}
+			existingRaw, rerr2 := readAllFile(ef)
+			_ = ef.Close()
+			if rerr2 != nil {
+				return fmt.Errorf("read existing v1 backup: %w", rerr2)
+			}
+			existingSum := sha256.Sum256(existingRaw)
+			if existingSum != sum {
+				return fmt.Errorf("existing v1 backup %s SHA-256 mismatch (possibly truncated or corrupted)", backupName)
+			}
+			if chmodF, cerr := root.OpenFile(backupName, os.O_RDWR, ledgerFilePerm); cerr == nil {
+				_ = chmodF.Chmod(ledgerFilePerm)
+				_ = chmodF.Close()
+			}
+		} else {
 			return fmt.Errorf("create v1 backup: %w", berr)
 		}
 		res.BackupPath = filepath.Join(ledgerDir, backupName)
@@ -1026,11 +1292,11 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 		}
 		res.AppendedEvents = appended
 
-		allEvents, corrupt, _, rerr := readLedgerEventsFromRoot(root, loaded)
-		if rerr != nil {
-			return rerr
+		allEvents, afterCorrupt, _, rerr2 := readLedgerEventsFromRoot(root, loaded)
+		if rerr2 != nil {
+			return rerr2
 		}
-		state := ComputeLedgerState(loaded, allEvents, corrupt, projectID, nil)
+		state := ComputeLedgerState(loaded, allEvents, afterCorrupt, projectID, nil)
 		if werr := writeAtomicJSONLocked(root, ledgerDir, stateV2Name, state); werr != nil {
 			return werr
 		}
@@ -1041,6 +1307,17 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 		return nil, err
 	}
 	return res, nil
+}
+
+func scoreValuesEqual(a, b LedgerScore) bool {
+	return a.RubricDigest == b.RubricDigest &&
+		a.Label == b.Label &&
+		math.Abs(a.Score-b.Score) < 1e-9 &&
+		a.Passed == b.Passed &&
+		a.Applicable == b.Applicable &&
+		a.Category == b.Category &&
+		a.Summary == b.Summary &&
+		slices.Equal(a.EvidenceRefs, b.EvidenceRefs)
 }
 
 func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, factoryRevision, judgeDriver, judgeModel string) (*LedgerEvent, *LedgerStateV2, error) {
@@ -1058,15 +1335,15 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 	if recordedAt == "" {
 		recordedAt = time.Now().UTC().Format(time.RFC3339)
 	}
-	if _, err := time.Parse(time.RFC3339, recordedAt); err != nil {
-		return nil, nil, fmt.Errorf("invalid recordedAt %q: %w", recordedAt, err)
+	if _, err := parseTimestamp(recordedAt); err != nil {
+		return nil, nil, errors.New("invalid recordedAt timestamp (expected RFC3339)")
 	}
 	var finishedAtTime time.Time
 	finishedAtStr := strings.TrimSpace(in.TaskFinishedAt)
 	if finishedAtStr != "" {
-		t, err := time.Parse(time.RFC3339, finishedAtStr)
+		t, err := parseTimestamp(finishedAtStr)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid taskFinishedAt %q: %w", finishedAtStr, err)
+			return nil, nil, errors.New("invalid taskFinishedAt timestamp (expected RFC3339)")
 		}
 		finishedAtTime = t
 	}
@@ -1080,22 +1357,30 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 	var state LedgerStateV2
 
 	err := withLedgerLock(ledgerDir, func(root *os.Root) error {
-		existing, corrupt, _, rerr := readLedgerEventsFromRoot(root, loaded)
+		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
 		if rerr != nil {
 			return rerr
 		}
+		if !endsWithNL {
+			return errors.New("events-v2.jsonl has an unterminated last line; refusing write until repaired")
+		}
+		if corrupt > 0 {
+			return fmt.Errorf("events-v2.jsonl contains %d corrupt line(s); refusing write until repaired", corrupt)
+		}
 		curState := ComputeLedgerState(loaded, existing, corrupt, in.ProjectID, nil)
 
-		// Enforce V1 legacy cutoff watermark to prevent re-scoring already-migrated historical runs (P1-01).
-		if cutoffStr, hasCutoff := curState.LegacyCutoffs[legacyCutoffKey(in.ProjectID, canonThread)]; hasCutoff && !in.Supersede {
+		// P1-01: Unconditionally enforce V1 legacy cutoff watermark (even when --supersede is set!).
+		if cutoffStr, hasCutoff := curState.LegacyCutoffs[legacyCutoffKey(in.ProjectID, canonThread)]; hasCutoff {
 			if finishedAtStr == "" {
 				return fmt.Errorf("thread %s was migrated from V1 (legacy cutoff %s); provide taskFinishedAt strictly after cutoff to score a newer run", canonThread, cutoffStr)
 			}
-			cutoffTime, cerr := time.Parse(time.RFC3339, cutoffStr)
+			cutoffTime, cerr := parseTimestamp(cutoffStr)
 			if cerr == nil && !finishedAtTime.After(cutoffTime) {
 				return fmt.Errorf("thread %s run %s finishedAt (%s) is at or before V1 legacy cutoff (%s); refusing to double-score historical V1 task", canonThread, in.RunID, finishedAtStr, cutoffStr)
 			}
 		}
+
+		tKey := taskKeyFor(in.ProjectID, canonThread, in.RunID)
 
 		if !evComplete {
 			ev := LedgerEvent{
@@ -1123,7 +1408,8 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			if rerr2 != nil {
 				return rerr2
 			}
-			state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, nil)
+			zero := 0
+			state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &zero)
 			return writeAtomicJSONLocked(root, ledgerDir, stateV2Name, state)
 		}
 
@@ -1146,6 +1432,54 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			digestParts = append(digestParts, slug+"="+scored.RubricDigest)
 		}
 
+		// Inspect existing task_scored events for this exact task key for per-scorer conflict detection,
+		// strict --supersede prerequisite check, and rubric rollback handling (P1-01, P1-02).
+		latestByScorer := map[string]LedgerScore{}
+		var latestTaskEvent *LedgerEvent
+		priorEventCount := 0
+		existingIDs := map[string]bool{}
+		for i := range existing {
+			ex := existing[i]
+			existingIDs[ex.EventID] = true
+			if ex.Event == "task_scored" && ex.Task != nil && taskKeyFor(ex.ProjectID, ex.Task.RootThreadID, ex.Task.RunID) == tKey {
+				priorEventCount++
+				evCopy := ex
+				latestTaskEvent = &evCopy
+				for slug, sc := range ex.Scores {
+					latestByScorer[slug] = sc
+				}
+			}
+		}
+
+		if in.Supersede && latestTaskEvent == nil {
+			return fmt.Errorf("--supersede requires an existing task_scored event for task %s", tKey)
+		}
+
+		allIdentical := len(scores) > 0
+		for slug, incoming := range scores {
+			prev, hasPrev := latestByScorer[slug]
+			if !hasPrev {
+				allIdentical = false
+				continue
+			}
+			if prev.RubricDigest == incoming.RubricDigest {
+				if !scoreValuesEqual(prev, incoming) {
+					allIdentical = false
+					if !in.Supersede {
+						return fmt.Errorf("conflicting score for task %s scorer %q under same rubricDigest %s; pass --supersede to record an explicit revision", tKey, slug, incoming.RubricDigest)
+					}
+				}
+			} else {
+				allIdentical = false
+			}
+		}
+		if allIdentical && !in.Supersede && latestTaskEvent != nil {
+			storedEvent = *latestTaskEvent
+			one := 1
+			state = ComputeLedgerState(loaded, existing, corrupt, in.ProjectID, &one)
+			return writeAtomicJSONLocked(root, ledgerDir, stateV2Name, state)
+		}
+
 		if judgeDriver == "" && loaded.Manifest.XOpengent != nil {
 			judgeDriver = loaded.Manifest.XOpengent.JudgeDriver
 		}
@@ -1156,17 +1490,12 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		baseEventID := deterministicEventID("live", "task_scored", in.ProjectID, canonThread, in.RunID, strings.Join(digestParts, ","))
 		eventID := baseEventID
 		supersedesID := ""
-		if in.Supersede {
-			// Find latest existing task_scored event for this task key to chain supersedesEventId.
-			tKey := taskKeyFor(in.ProjectID, canonThread, in.RunID)
-			revNum := 1
-			for _, ex := range existing {
-				if ex.Event == "task_scored" && ex.Task != nil && taskKeyFor(ex.ProjectID, ex.Task.RootThreadID, ex.Task.RunID) == tKey {
-					supersedesID = ex.EventID
-					revNum++
-				}
+		if in.Supersede || existingIDs[baseEventID] {
+			// Either explicit --supersede OR rubric rollback A -> B -> A where baseEventID for A already existed earlier.
+			if latestTaskEvent != nil {
+				supersedesID = latestTaskEvent.EventID
 			}
-			eventID = deterministicEventID("live", "task_scored_supersede", in.ProjectID, canonThread, in.RunID, strings.Join(digestParts, ","), fmt.Sprintf("rev-%d", revNum))
+			eventID = deterministicEventID("live", "task_scored_rev", in.ProjectID, canonThread, in.RunID, strings.Join(digestParts, ","), fmt.Sprintf("rev-%d", priorEventCount+1))
 		}
 
 		ev := LedgerEvent{
@@ -1204,7 +1533,8 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		if rerr2 != nil {
 			return rerr2
 		}
-		state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, nil)
+		one := 1
+		state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &one)
 		return writeAtomicJSONLocked(root, ledgerDir, stateV2Name, state)
 	})
 	if err != nil {
@@ -1214,29 +1544,45 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 }
 
 func validateRefURLForFinding(event, refType, refURL string) error {
+	// Always run secret scan BEFORE parsing/formatting so raw credentials are never echoed (P1-06).
+	if err := checkNoSecrets(refURL); err != nil {
+		return fmt.Errorf("finding refUrl: %w", err)
+	}
 	u := strings.TrimSpace(refURL)
+	validateHTTPS := func(pattern *regexp.Regexp, kind string) error {
+		parsed, err := url.Parse(u)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+			return fmt.Errorf("%s requires valid credential-free https %s URL", event, kind)
+		}
+		if !pattern.MatchString(parsed.Path) {
+			return fmt.Errorf("%s requires valid %s URL path", event, kind)
+		}
+		return nil
+	}
+
 	switch event {
 	case "pr_opened", "pr_closed":
 		if refType != "pr" {
 			return fmt.Errorf("%s requires refType=\"pr\" (got %q)", event, refType)
 		}
-		if !strings.HasPrefix(u, "https://") || !strings.Contains(u, "/pull/") {
-			return fmt.Errorf("%s requires valid https PR URL containing '/pull/' (got %q)", event, refURL)
-		}
+		return validateHTTPS(pullPathRe, "PR")
 	case "pr_merged":
 		switch refType {
 		case "pr":
-			if !strings.HasPrefix(u, "https://") || !strings.Contains(u, "/pull/") {
-				return fmt.Errorf("pr_merged with refType=pr requires valid https PR URL (got %q)", refURL)
-			}
+			return validateHTTPS(pullPathRe, "PR")
 		case "commit":
-			if !strings.HasPrefix(u, "https://") || !strings.Contains(u, "/commit/") {
-				return fmt.Errorf("pr_merged with refType=commit requires valid https commit URL (got %q)", refURL)
-			}
+			return validateHTTPS(commitPathRe, "commit")
 		case "legacy":
-			// Allowed without external URL.
+			return nil
 		default:
 			return fmt.Errorf("pr_merged requires refType in pr|commit|legacy (got %q)", refType)
+		}
+	case "finding_reopened", "verification_completed":
+		if u != "" {
+			if refType == "commit" {
+				return validateHTTPS(commitPathRe, "commit")
+			}
+			return validateHTTPS(pullPathRe, "PR")
 		}
 	}
 	return nil
@@ -1254,12 +1600,18 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 	if strings.TrimSpace(in.ProjectID) == "" {
 		return nil, nil, errors.New("projectId is required")
 	}
+	if err := checkNoSecrets(in.Finding.Note); err != nil {
+		return nil, nil, fmt.Errorf("finding note: %w", err)
+	}
+	if err := checkNoSecrets(in.Finding.RefURL); err != nil {
+		return nil, nil, fmt.Errorf("finding refUrl: %w", err)
+	}
 	ts := strings.TrimSpace(in.RecordedAt)
 	if ts == "" {
 		ts = time.Now().UTC().Format(time.RFC3339)
 	}
-	if _, err := time.Parse(time.RFC3339, ts); err != nil {
-		return nil, nil, fmt.Errorf("invalid recordedAt %q: %w", ts, err)
+	if _, err := parseTimestamp(ts); err != nil {
+		return nil, nil, errors.New("invalid recordedAt timestamp (expected RFC3339)")
 	}
 	cats := append([]string{}, in.Finding.Categories...)
 	if in.Finding.Category != "" && !slices.Contains(cats, in.Finding.Category) {
@@ -1281,11 +1633,42 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 	var storedEvent LedgerEvent
 	var state LedgerStateV2
 	err := withLedgerLock(ledgerDir, func(root *os.Root) error {
-		existing, corrupt, _, rerr := readLedgerEventsFromRoot(root, loaded)
+		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
 		if rerr != nil {
 			return rerr
 		}
+		if !endsWithNL {
+			return errors.New("events-v2.jsonl has an unterminated last line; refusing write until repaired")
+		}
+		if corrupt > 0 {
+			return fmt.Errorf("events-v2.jsonl contains %d corrupt line(s); refusing write until repaired", corrupt)
+		}
 		curState := ComputeLedgerState(loaded, existing, corrupt, in.ProjectID, nil)
+
+		// Build set of valid failed taskKeys per category for strict existence & ownership validation (P1-03).
+		validTaskKeysByCat := map[string]map[string]bool{}
+		for cat, fs := range curState.Findings {
+			s := map[string]bool{}
+			for _, tk := range fs.UniqueTaskKeys {
+				s[tk] = true
+			}
+			validTaskKeysByCat[cat] = s
+		}
+		for _, tk := range findingCopy.TaskKeys {
+			if !strings.HasPrefix(tk, in.ProjectID+"|") {
+				return fmt.Errorf("taskKey %q does not belong to projectId %q", tk, in.ProjectID)
+			}
+			matchedAnyCat := false
+			for _, cat := range cats {
+				if validTaskKeysByCat[cat][tk] {
+					matchedAnyCat = true
+					break
+				}
+			}
+			if !matchedAnyCat {
+				return fmt.Errorf("taskKey %q is not an existing failed task for project %q and categories %v", tk, in.ProjectID, cats)
+			}
+		}
 
 		// Validate state transition legality for every target category BEFORE writing (P1-03).
 		for _, cat := range cats {
@@ -1305,35 +1688,32 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 				}
 			case "pr_opened":
 				if curStatus == "pr_open" && fs.ActiveRefURL != "" && fs.ActiveRefURL != findingCopy.RefURL {
-					return fmt.Errorf("category %q already has an active open PR %s; close or merge it before opening %s", cat, fs.ActiveRefURL, findingCopy.RefURL)
+					return fmt.Errorf("category %q already has an active open PR; close or merge it before opening another", cat)
 				}
 			case "pr_merged":
 				if curStatus == "pr_open" && fs.ActiveRefURL != "" && fs.ActiveRefURL != findingCopy.RefURL {
-					return fmt.Errorf("category %q has active open PR %s, cannot mark unrelated %s merged", cat, fs.ActiveRefURL, findingCopy.RefURL)
+					return fmt.Errorf("category %q has a different active open PR; cannot mark unrelated ref merged", cat)
 				}
 			case "pr_closed":
 				if curStatus != "pr_open" {
 					return fmt.Errorf("category %q cannot record pr_closed from status %q (must be pr_open)", cat, curStatus)
 				}
 				if fs.ActiveRefURL != findingCopy.RefURL {
-					return fmt.Errorf("category %q active open PR is %q, refusing pr_closed for unrelated ref %q", cat, fs.ActiveRefURL, findingCopy.RefURL)
+					return fmt.Errorf("category %q active open PR does not match refUrl for pr_closed", cat)
 				}
 			case "verification_completed":
 				if curStatus != "monitoring" {
 					return fmt.Errorf("category %q cannot record verification_completed from status %q (must be monitoring after pr_merged)", cat, curStatus)
 				}
 				if findingCopy.RefURL != "" && fs.ActiveRefURL != "" && findingCopy.RefURL != fs.ActiveRefURL {
-					return fmt.Errorf("category %q active monitoring ref is %q, cannot verify unrelated %q", cat, fs.ActiveRefURL, findingCopy.RefURL)
+					return fmt.Errorf("category %q active monitoring ref does not match verification refUrl", cat)
 				}
 			case "finding_reopened":
 				if curStatus != "monitoring" && curStatus != "verified" && curStatus != "pr_open" {
 					return fmt.Errorf("category %q cannot record finding_reopened from status %q", cat, curStatus)
 				}
-			}
-			// Verify any explicitly named taskKeys belong to this project.
-			for _, tk := range findingCopy.TaskKeys {
-				if !strings.HasPrefix(tk, in.ProjectID+"|") {
-					return fmt.Errorf("taskKey %q does not belong to projectId %q", tk, in.ProjectID)
+				if findingCopy.RefURL != "" && fs.ActiveRefURL != "" && findingCopy.RefURL != fs.ActiveRefURL {
+					return fmt.Errorf("category %q active ref does not match refUrl for finding_reopened", cat)
 				}
 			}
 		}
@@ -1400,24 +1780,26 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 	}
 
 	type taskEntry struct {
-		key          string
-		projectID    string
-		rootThreadID string
-		runID        string
-		recordedAt   string
-		finishedAt   string
-		scores       map[string]LedgerScore
+		key           string
+		projectID     string
+		rootThreadID  string
+		runID         string
+		appendOrder   int
+		recordedAt    string
+		finishedAt    string
+		effectiveTime time.Time
+		scores        map[string]LedgerScore
 	}
 
-	// Pass 1: Replay task_scored & evidence_pending to establish final effective scores per logical task.
+	// Pass 1: Establish final effective scores per logical task, legacyCutoffs (time.Time), and evidencePending.
 	tasksByKey := map[string]*taskEntry{}
 	taskOrder := []string{}
-	scoredSnapshots := map[string][]string{}
 	scoredThreads := map[string]string{}
 	legacyCutoffs := map[string]string{}
+	legacyCutoffTimes := map[string]time.Time{}
 	evidencePending := map[string]bool{}
 
-	for _, ev := range filtered {
+	for idx, ev := range filtered {
 		switch ev.Event {
 		case "evidence_pending":
 			if ev.Task == nil {
@@ -1433,16 +1815,26 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			tKey := taskKeyFor(ev.ProjectID, canonThread, ev.Task.RunID)
 			delete(evidencePending, tKey)
 
+			recTime, _ := parseTimestamp(ev.RecordedAt)
+			effTime := recTime
+			if ev.Task.FinishedAt != "" {
+				if ft, err := parseTimestamp(ev.Task.FinishedAt); err == nil {
+					effTime = ft
+				}
+			}
+
 			te, exists := tasksByKey[tKey]
 			if !exists {
 				te = &taskEntry{
-					key:          tKey,
-					projectID:    ev.ProjectID,
-					rootThreadID: canonThread,
-					runID:        ev.Task.RunID,
-					recordedAt:   ev.RecordedAt,
-					finishedAt:   ev.Task.FinishedAt,
-					scores:       map[string]LedgerScore{},
+					key:           tKey,
+					projectID:     ev.ProjectID,
+					rootThreadID:  canonThread,
+					runID:         ev.Task.RunID,
+					appendOrder:   idx,
+					recordedAt:    ev.RecordedAt,
+					finishedAt:    ev.Task.FinishedAt,
+					effectiveTime: effTime,
+					scores:        map[string]LedgerScore{},
 				}
 				tasksByKey[tKey] = te
 				taskOrder = append(taskOrder, tKey)
@@ -1451,63 +1843,42 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				if ev.Task.FinishedAt != "" {
 					te.finishedAt = ev.Task.FinishedAt
 				}
+				te.effectiveTime = effTime
 			}
 			scoredThreads[canonThread] = ev.Task.RunID
 			if ev.Source == "v1_migration" {
 				ck := legacyCutoffKey(ev.ProjectID, canonThread)
-				if prev, ok := legacyCutoffs[ck]; !ok || ev.RecordedAt > prev {
+				if prevT, ok := legacyCutoffTimes[ck]; !ok || recTime.After(prevT) {
+					legacyCutoffTimes[ck] = recTime
 					legacyCutoffs[ck] = ev.RecordedAt
 				}
 			}
 			for _, slug := range sortedKeys(ev.Scores) {
-				sc := ev.Scores[slug]
-				te.scores[slug] = sc
-				snapTag := slug + ":" + sc.RubricDigest
-				if !slices.Contains(scoredSnapshots[tKey], snapTag) {
-					scoredSnapshots[tKey] = append(scoredSnapshots[tKey], snapTag)
-				}
+				te.scores[slug] = ev.Scores[slug]
 			}
 		}
 	}
-	for k := range scoredSnapshots {
-		slices.Sort(scoredSnapshots[k])
+
+	// Build ScoredSnapshots strictly from CURRENT EFFECTIVE scores so rubric rollbacks A->B->A re-select properly (P1-02).
+	scoredSnapshots := make(map[string][]string, len(tasksByKey))
+	for _, tKey := range taskOrder {
+		te := tasksByKey[tKey]
+		snaps := make([]string, 0, len(te.scores))
+		for _, slug := range sortedKeys(te.scores) {
+			snaps = append(snaps, slug+":"+te.scores[slug].RubricDigest)
+		}
+		slices.Sort(snaps)
+		scoredSnapshots[tKey] = snaps
 	}
 
-	// Pass 2: Build causes strictly from final effective scores, scoped by (projectId, category),
-	// then replay finding lifecycle transitions with per-ref coverage tracking.
+	// Pass 2: Build effective failed tasks per (projectId, category) AND replay finding events in strict
+	// append order so implicit pr_opened / pr_merged NEVER swallow future tasks (P1-03).
 	type causeKey struct {
 		projectID string
 		category  string
 	}
-	type causeTracker struct {
-		projectID        string
-		category         string
-		status           string
-		activeRefType    string
-		activeRefURL     string
-		monitoringSince  string
-		failedTasks      map[string]string          // taskKey -> effective recordedAt
-		coveredByRef     map[string]map[string]bool // refKey -> set of taskKeys
-		lastTransitionAt string
-	}
-	causes := map[causeKey]*causeTracker{}
-	ensureCause := func(proj, cat string) *causeTracker {
-		ck := causeKey{projectID: proj, category: cat}
-		c, ok := causes[ck]
-		if !ok {
-			c = &causeTracker{
-				projectID:    proj,
-				category:     cat,
-				status:       "observed",
-				failedTasks:  map[string]string{},
-				coveredByRef: map[string]map[string]bool{},
-			}
-			causes[ck] = c
-		}
-		return c
-	}
-
-	// Populate failed tasks from final effective scores only (re-scored passing tasks are NOT included).
+	effectiveFailed := map[causeKey]map[string]time.Time{}
+	taskCauses := map[string][]causeKey{}
 	for _, tKey := range taskOrder {
 		te := tasksByKey[tKey]
 		for _, slug := range sortedKeys(te.scores) {
@@ -1517,14 +1888,68 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				if cat == "" || cat == "pass" {
 					cat = slug + ":" + sc.Label
 				}
-				ct := ensureCause(te.projectID, cat)
-				ct.failedTasks[tKey] = te.recordedAt
+				ck := causeKey{projectID: te.projectID, category: cat}
+				if effectiveFailed[ck] == nil {
+					effectiveFailed[ck] = map[string]time.Time{}
+				}
+				if _, already := effectiveFailed[ck][tKey]; !already {
+					effectiveFailed[ck][tKey] = te.effectiveTime
+					taskCauses[tKey] = append(taskCauses[tKey], ck)
+				}
 			}
 		}
 	}
 
+	type causeTracker struct {
+		projectID        string
+		category         string
+		status           string
+		activeRefType    string
+		activeRefURL     string
+		monitoringSince  time.Time
+		hasMonitoring    bool
+		failedTasks      map[string]time.Time       // final effective failed tasks for this cause
+		seenFailedSoFar  map[string]bool            // tasks observed up to current event index
+		coveredByRef     map[string]map[string]bool // refKey -> set of taskKeys covered at event time
+		lastTransitionAt string
+	}
+	causes := map[causeKey]*causeTracker{}
+	ensureCause := func(proj, cat string) *causeTracker {
+		ck := causeKey{projectID: proj, category: cat}
+		c, ok := causes[ck]
+		if !ok {
+			ft := map[string]time.Time{}
+			for tk, tm := range effectiveFailed[ck] {
+				ft[tk] = tm
+			}
+			c = &causeTracker{
+				projectID:       proj,
+				category:        cat,
+				status:          "observed",
+				failedTasks:     ft,
+				seenFailedSoFar: map[string]bool{},
+				coveredByRef:    map[string]map[string]bool{},
+			}
+			causes[ck] = c
+		}
+		return c
+	}
+	// Ensure every effective failed cause exists even before any finding events.
+	for ck := range effectiveFailed {
+		ensureCause(ck.projectID, ck.category)
+	}
+
 	lastImprovementRef := ""
 	for _, ev := range filtered {
+		evTime, _ := parseTimestamp(ev.RecordedAt)
+		if ev.Event == "task_scored" && ev.Task != nil {
+			tKey := taskKeyFor(ev.ProjectID, ev.Task.RootThreadID, ev.Task.RunID)
+			for _, ck := range taskCauses[tKey] {
+				ct := ensureCause(ck.projectID, ck.category)
+				ct.seenFailedSoFar[tKey] = true
+			}
+			continue
+		}
 		if ev.Finding == nil {
 			continue
 		}
@@ -1576,7 +2001,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						}
 					}
 				} else {
-					for tk := range ct.failedTasks {
+					// Freeze coverage STRICTLY to failed tasks already observed at or before this event!
+					for tk := range ct.seenFailedSoFar {
 						cov[tk] = true
 					}
 				}
@@ -1591,7 +2017,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				ct.status = "monitoring"
 				ct.activeRefType = ev.Finding.RefType
 				ct.activeRefURL = ev.Finding.RefURL
-				ct.monitoringSince = ev.RecordedAt
+				ct.monitoringSince = evTime
+				ct.hasMonitoring = true
 				ct.lastTransitionAt = ev.RecordedAt
 				cov := ct.coveredByRef[refKey]
 				if cov == nil {
@@ -1605,14 +2032,11 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						}
 					}
 				} else {
-					for tk, recAt := range ct.failedTasks {
-						if recAt <= ev.RecordedAt {
-							cov[tk] = true
-						}
+					for tk := range ct.seenFailedSoFar {
+						cov[tk] = true
 					}
 				}
 			case "pr_closed":
-				// Only close if matching the currently active open PR; remove ONLY that PR's coverage.
 				if ct.status != "pr_open" || ct.activeRefURL != ev.Finding.RefURL {
 					continue
 				}
@@ -1631,24 +2055,45 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				ct.status = "verified"
 				ct.lastTransitionAt = ev.RecordedAt
 			case "finding_reopened":
-				if ct.status == "monitoring" || ct.status == "verified" || ct.status == "pr_open" {
-					if ct.status == "pr_open" && ct.activeRefURL != "" {
-						delete(ct.coveredByRef, ct.activeRefURL)
-					}
-					ct.status = "reopened"
-					ct.activeRefType = ""
-					ct.activeRefURL = ""
-					ct.lastTransitionAt = ev.RecordedAt
+				if ct.status != "monitoring" && ct.status != "verified" && ct.status != "pr_open" {
+					continue
 				}
+				if ev.Finding.RefURL != "" && ct.activeRefURL != "" && ev.Finding.RefURL != ct.activeRefURL {
+					continue
+				}
+				// Release coverage of the reopened ref if explicitly referenced or currently active!
+				targetRef := ev.Finding.RefURL
+				if targetRef == "" {
+					targetRef = ct.activeRefURL
+				}
+				if targetRef != "" {
+					delete(ct.coveredByRef, targetRef)
+				}
+				ct.status = "reopened"
+				ct.activeRefType = ""
+				ct.activeRefURL = ""
+				ct.hasMonitoring = false
+				ct.lastTransitionAt = ev.RecordedAt
 			}
 		}
 	}
 
-	// Build ordered task list for overall & non-overlapping window metrics.
+	// P2-03: Sort tasks chronologically by effectiveTime (finishedAt fallback recordedAt, tie-break appendOrder)
+	// so newest-first ingestion NEVER inverts Previous vs Latest trend windows!
 	ordered := make([]*taskEntry, 0, len(taskOrder))
 	for _, k := range taskOrder {
 		ordered = append(ordered, tasksByKey[k])
 	}
+	slices.SortStableFunc(ordered, func(a, b *taskEntry) int {
+		if a.effectiveTime.Before(b.effectiveTime) {
+			return -1
+		}
+		if a.effectiveTime.After(b.effectiveTime) {
+			return 1
+		}
+		return a.appendOrder - b.appendOrder
+	})
+
 	aggregateMetrics := func(slice []*taskEntry) map[string]ScorerMetrics {
 		type acc struct {
 			total, rawPass, appTotal, appPass int
@@ -1715,7 +2160,6 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		latestSlice = ordered
 	}
 
-	// Deterministic cause ordering & per-project isolated gate evaluation (P2-03).
 	type sortedCause struct {
 		displayKey string
 		ct         *causeTracker
@@ -1753,17 +2197,17 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 
 		var unresolvedForCause []string
 		hasPostMergeRecurrence := false
-		for tk, recAt := range ct.failedTasks {
+		for tk, taskTm := range ct.failedTasks {
 			if !coveredUnion[tk] {
 				unresolvedForCause = append(unresolvedForCause, tk)
-				if ct.monitoringSince != "" && recAt > ct.monitoringSince {
+				if ct.hasMonitoring && taskTm.After(ct.monitoringSince) {
 					hasPostMergeRecurrence = true
 				}
 			}
 		}
 		slices.Sort(unresolvedForCause)
 
-		// Any uncovered failure recorded strictly AFTER pr_merged reopens monitoring/verified!
+		// Any uncovered failure strictly AFTER pr_merged (parsed time.Time!) reopens monitoring/verified!
 		if (ct.status == "monitoring" || ct.status == "verified") && hasPostMergeRecurrence {
 			ct.status = "reopened"
 		}
@@ -1806,7 +2250,6 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 	}
 
-	// Count total unique unresolved tasks across projects AND check volume gate per-project (no cross-project merging!).
 	totalUnresolvedUnique := 0
 	var volumeEligible []string
 	for _, proj := range sortedKeys(unresolvedUniqueByProject) {
@@ -1841,7 +2284,6 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		gate.TriggerReason = "below_threshold"
 	}
 
-	// Ensure observationPool is strictly disjoint from EligibleCategories (P2-03).
 	eligibleSet := map[string]bool{}
 	for _, c := range gate.EligibleCategories {
 		eligibleSet[c] = true
@@ -1852,18 +2294,28 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 	}
 
-	// Separate authorization decision from pure mathematical threshold (P1-08).
-	if gate.ThresholdMet {
-		switch {
-		case cfg.Mode != "propose-pr":
-			gate.ProposalAllowed = false
-			gate.BlockedReason = fmt.Sprintf("self-improvement mode is %q (reporting only)", cfg.Mode)
-		case newTasksInCycle != nil && *newTasksInCycle <= 0:
-			gate.ProposalAllowed = false
-			gate.BlockedReason = "no new tasks scored in this cycle"
-		default:
-			gate.ProposalAllowed = true
-		}
+	// Default-closed proposal authorization (P1-05, P1-08): requires healthy ledger, concrete project,
+	// propose-pr mode, threshold met, AND explicit positive newTasksInCycle > 0!
+	switch {
+	case corruptLines > 0:
+		gate.ProposalAllowed = false
+		gate.BlockedReason = fmt.Sprintf("ledger has %d corrupt line(s); repair before authorizing proposals", corruptLines)
+	case !gate.ThresholdMet:
+		gate.ProposalAllowed = false
+	case projectID == "":
+		gate.ProposalAllowed = false
+		gate.BlockedReason = "project scope is ambiguous (pass --project-id to authorize proposals)"
+	case cfg.Mode != "propose-pr":
+		gate.ProposalAllowed = false
+		gate.BlockedReason = fmt.Sprintf("self-improvement mode is %q (reporting only)", cfg.Mode)
+	case newTasksInCycle == nil:
+		gate.ProposalAllowed = false
+		gate.BlockedReason = "new tasks count for current cycle not provided (pass --new-tasks <N> with N > 0 to evaluate proposal authorization)"
+	case *newTasksInCycle <= 0:
+		gate.ProposalAllowed = false
+		gate.BlockedReason = "no new tasks scored in this cycle"
+	default:
+		gate.ProposalAllowed = true
 	}
 	gate.Triggered = gate.ProposalAllowed
 
@@ -1892,20 +2344,22 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 	}
 }
 
-// Candidate selection from raw T3 thread_list output (P1-01 & P1-09).
+// Candidate selection from merged T3 thread_list output (P1-01, P1-09).
 type T3ThreadSummary struct {
-	ThreadID        string `json:"threadId"`
-	ID              string `json:"id"`
-	ProjectID       string `json:"projectId"`
-	Title           string `json:"title"`
-	Status          string `json:"status"`
-	LatestRunID     string `json:"latestRunId"`
-	LastRunID       string `json:"lastRunId"`
-	UpdatedAt       string `json:"updatedAt"`
-	LastCompletedAt string `json:"lastCompletedAt"`
-	CreatedAt       string `json:"createdAt"`
-	Link            string `json:"link"`
-	ScheduledTaskID string `json:"scheduledTaskId"`
+	ThreadID           string `json:"threadId"`
+	ID                 string `json:"id"`
+	ProjectID          string `json:"projectId"`
+	Title              string `json:"title"`
+	Status             string `json:"status"`
+	LatestRunID        string `json:"latestRunId"`
+	LastRunID          string `json:"lastRunId"`
+	LastRunCompletedAt string `json:"lastRunCompletedAt"`
+	CompletedAt        string `json:"completedAt"`
+	LastCompletedAt    string `json:"lastCompletedAt"`
+	UpdatedAt          string `json:"updatedAt"`
+	CreatedAt          string `json:"createdAt"`
+	Link               string `json:"link"`
+	ScheduledTaskID    string `json:"scheduledTaskId"`
 }
 
 type T3ThreadListInput struct {
@@ -1915,14 +2369,15 @@ type T3ThreadListInput struct {
 }
 
 type CandidateDecision struct {
-	RootThreadID string `json:"rootThreadId"`
-	RawThreadID  string `json:"rawThreadId"`
-	RunID        string `json:"runId"`
-	Status       string `json:"status"`
-	FinishedAt   string `json:"finishedAt,omitempty"`
-	Title        string `json:"title,omitempty"`
-	Link         string `json:"link,omitempty"`
-	Reason       string `json:"reason,omitempty"`
+	RootThreadID           string `json:"rootThreadId"`
+	RawThreadID            string `json:"rawThreadId"`
+	RunID                  string `json:"runId"`
+	Status                 string `json:"status"`
+	FinishedAt             string `json:"finishedAt,omitempty"`
+	NeedsRunTimestampCheck bool   `json:"needsRunTimestampCheck,omitempty"`
+	Title                  string `json:"title,omitempty"`
+	Link                   string `json:"link,omitempty"`
+	Reason                 string `json:"reason,omitempty"`
 }
 
 type CandidateSelectionResult struct {
@@ -1989,6 +2444,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		RequiredScorers: requiredScorers,
 	}
 
+	seenInInput := map[string]bool{}
 	for _, th := range threads {
 		rawID := strings.TrimSpace(th.ThreadID)
 		if rawID == "" {
@@ -2002,9 +2458,18 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		if runID == "" {
 			runID = "latest"
 		}
-		finishedAt := strings.TrimSpace(th.LastCompletedAt)
+		// Prefer explicit run completion timestamps over updatedAt (P1-01).
+		finishedAt := strings.TrimSpace(th.LastRunCompletedAt)
+		usedUpdatedAtFallback := false
+		if finishedAt == "" {
+			finishedAt = strings.TrimSpace(th.CompletedAt)
+		}
+		if finishedAt == "" {
+			finishedAt = strings.TrimSpace(th.LastCompletedAt)
+		}
 		if finishedAt == "" {
 			finishedAt = strings.TrimSpace(th.UpdatedAt)
+			usedUpdatedAtFallback = true
 		}
 		proj := strings.TrimSpace(th.ProjectID)
 		if proj == "" {
@@ -2054,22 +2519,32 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			continue
 		}
 
-		// Check V1 legacy watermark cutoff (prevents re-scoring historical V1 tasks!).
+		tKey := taskKeyFor(proj, canonID, runID)
+		if seenInInput[tKey] {
+			skip("duplicate_in_input")
+			continue
+		}
+		seenInInput[tKey] = true
+
+		// Check V1 legacy watermark cutoff (parsed time.Time!).
 		if cutoffStr, hasCutoff := state.LegacyCutoffs[legacyCutoffKey(proj, canonID)]; hasCutoff {
 			if finishedAt == "" {
 				skip("covered_by_v1_legacy_no_timestamp")
 				continue
 			}
-			ft, err1 := time.Parse(time.RFC3339, finishedAt)
-			ct, err2 := time.Parse(time.RFC3339, cutoffStr)
+			ft, err1 := parseTimestamp(finishedAt)
+			ct, err2 := parseTimestamp(cutoffStr)
 			if err1 != nil || err2 != nil || !ft.After(ct) {
 				skip("covered_by_v1_legacy_cutoff:" + cutoffStr)
 				continue
 			}
+			// Flag threads whose cutoff comparison fell back to updatedAt so judge verifies recentRuns[].completedAt!
+			if usedUpdatedAtFallback {
+				base.NeedsRunTimestampCheck = true
+			}
 		}
 
-		// Check if current (projectId, canonicalRootThreadId, runId) already has all active scorer rubric digests.
-		tKey := taskKeyFor(proj, canonID, runID)
+		// Check if current effective scores already cover all active scorer rubric digests.
 		existingSnaps := state.ScoredSnapshots[tKey]
 		allScored := len(requiredSnaps) > 0
 		for _, req := range requiredSnaps {
@@ -2134,12 +2609,13 @@ func buildValidatedScore(sc *ScorerDef, item JudgeScoreItem) (LedgerScore, error
 	}
 	passed := matched.Score >= sc.PassingScore
 	cat := strings.TrimSpace(item.Category)
-	if cat == "" {
-		if !applicable {
+	if cat == "" || (!passed && applicable && cat == "pass") {
+		switch {
+		case !applicable:
 			cat = "exempt_non_code"
-		} else if passed {
+		case passed:
 			cat = "pass"
-		} else {
+		default:
 			cat = sc.Slug + ":" + matched.Value
 		}
 	}
@@ -2157,16 +2633,6 @@ func buildValidatedScore(sc *ScorerDef, item JudgeScoreItem) (LedgerScore, error
 	}, nil
 }
 
-func fallbackCategory(cat, label string) string {
-	if strings.TrimSpace(cat) != "" {
-		return cat
-	}
-	if label == "insufficient_evidence" {
-		return "exempt_non_code"
-	}
-	return "pass"
-}
-
 func classifyRefURL(u string) string {
 	if strings.Contains(u, "/pull/") {
 		return "pr"
@@ -2175,22 +2641,6 @@ func classifyRefURL(u string) string {
 		return "commit"
 	}
 	return "issue"
-}
-
-func mergeEventsByID(base, added []LedgerEvent) []LedgerEvent {
-	seen := make(map[string]bool, len(base))
-	out := make([]LedgerEvent, 0, len(base)+len(added))
-	for _, e := range base {
-		seen[e.EventID] = true
-		out = append(out, e)
-	}
-	for _, e := range added {
-		if !seen[e.EventID] {
-			seen[e.EventID] = true
-			out = append(out, e)
-		}
-	}
-	return out
 }
 
 func sortedKeys[V any](m map[string]V) []string {

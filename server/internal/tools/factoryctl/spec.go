@@ -18,14 +18,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var forbiddenDeliveryIDHeaders = map[string]bool{
-	"authorization":            true,
-	"proxy-authorization":      true,
-	"cookie":                   true,
-	"set-cookie":               true,
-	"x-api-key":                true,
-	"x-auth-token":             true,
-	"x-opengent-authorization": true,
+func isCredentialHeader(hdr string) bool {
+	lower := strings.ToLower(strings.TrimSpace(hdr))
+	if lower == "" {
+		return false
+	}
+	for _, kw := range []string{"authorization", "auth", "cookie", "token", "secret", "password", "key"} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 type LoadedFactory struct {
@@ -437,7 +440,7 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	// Validate webhook security invariants (deliveryIdHeader must not be a credential header).
 	for whName, wh := range loaded.Webhooks {
 		if hdr, ok := wh["deliveryIdHeader"].(string); ok {
-			if forbiddenDeliveryIDHeaders[strings.ToLower(strings.TrimSpace(hdr))] {
+			if isCredentialHeader(hdr) {
 				addErr("webhooks/%s.yaml: deliveryIdHeader %q must not reference a credential/auth header", whName, hdr)
 			}
 		}
@@ -865,6 +868,27 @@ func validateBenchmarks(loaded *LoadedFactory, factoryDir string, addErr func(st
 				addErr("benchmarks/%s/suite.yaml: targets unknown blueprint stage %q", slug, st)
 			}
 		}
+		if cfgs, ok := sm["configurations"].([]any); ok {
+			for ci, cRaw := range cfgs {
+				cm, ok := cRaw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if workersRaw, ok := cm["workers"].([]any); ok {
+					for wi, wRaw := range workersRaw {
+						wm, ok := wRaw.(map[string]any)
+						if !ok {
+							continue
+						}
+						if wSlug, ok := wm["worker"].(string); ok && wSlug != "" {
+							if _, exists := loaded.Workers[wSlug]; !exists {
+								addErr("benchmarks/%s/suite.yaml: configurations[%d].workers[%d] references unknown worker %q", slug, ci, wi, wSlug)
+							}
+						}
+					}
+				}
+			}
+		}
 		if tasksRaw, ok := sm["tasks"].([]any); ok {
 			for _, tItem := range tasksRaw {
 				tSlug, ok := tItem.(string)
@@ -1156,6 +1180,29 @@ func safeJoinContainedReal(baseDir, realBaseDir, rel string, mustExist bool) (st
 	info, lerr := os.Lstat(cleaned)
 	if lerr != nil {
 		if !mustExist && errors.Is(lerr, os.ErrNotExist) {
+			// Verify nearest existing ancestor does not symlink outside realBaseDir.
+			cur := filepath.Dir(cleaned)
+			for {
+				if _, aerr := os.Lstat(cur); aerr == nil {
+					resolvedAnc, rerr := filepath.EvalSymlinks(cur)
+					if rerr != nil {
+						return "", rerr
+					}
+					relAnc, err := filepath.Rel(realBaseDir, resolvedAnc)
+					if err != nil {
+						return "", err
+					}
+					if relAnc == ".." || strings.HasPrefix(relAnc, ".."+string(os.PathSeparator)) {
+						return "", fmt.Errorf("ancestor directory of %q escapes repository root %s via symlink", rel, realBaseDir)
+					}
+					break
+				}
+				parent := filepath.Dir(cur)
+				if parent == cur {
+					break
+				}
+				cur = parent
+			}
 			return cleaned, nil
 		}
 		return "", lerr

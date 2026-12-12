@@ -296,10 +296,19 @@ func runReport(args []string, stdout io.Writer) error {
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
 	projectID := fs.String("project-id", "", "optional project ID filter")
-	newTasks := fs.Int("new-tasks", -1, "number of new tasks scored in this cycle (-1 = unset)")
+	newTasks := fs.Int("new-tasks", 0, "number of new tasks scored in this cycle (must be >= 0; required > 0 to authorize proposals)")
 	format := fs.String("format", "md", "output format: md or json")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	newTasksProvided := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "new-tasks" {
+			newTasksProvided = true
+		}
+	})
+	if newTasksProvided && *newTasks < 0 {
+		return fmt.Errorf("--new-tasks must be >= 0 (got %d)", *newTasks)
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
@@ -314,7 +323,7 @@ func runReport(args []string, stdout io.Writer) error {
 		return err
 	}
 	var newTasksPtr *int
-	if *newTasks >= 0 {
+	if newTasksProvided {
 		v := *newTasks
 		newTasksPtr = &v
 	}
@@ -469,6 +478,7 @@ func gitHeadSHA(repoRoot string) string {
 
 func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
 }

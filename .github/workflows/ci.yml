@@ -10,6 +10,11 @@ on:
       - '!docs/**'
       - '!**/*.md'
       - '.factory/**'
+      - '.agents/skills/**'
+      - 'docs/runtime/dev-local-dev.md'
+      - 'docs/runtime/dev-t3code-sync.md'
+      - 'docs/runtime/dev-release.md'
+      - 'docs/runtime/dev-desktop-release.md'
       - '!LICENSE'
   pull_request:
 # 同一个拉取请求只跑最新一次推送，旧的直接取消；main 上每个提交单独成组、不取消，保证发版前每个提交都完整跑过。
