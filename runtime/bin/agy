@@ -38,6 +38,11 @@ if [ "$personal_login_allowed" != 1 ]; then
     fi
   done
 fi
+if [ ! -x "$real" ]; then
+  echo "OpenGent: Antigravity CLI is not installed in this runtime image." >&2
+  echo "OpenGent：此 Runtime 镜像未内置 Antigravity CLI。" >&2
+  exit 127
+fi
 AGY_CLI_DISABLE_AUTO_UPDATE=true
 export AGY_CLI_DISABLE_AUTO_UPDATE
 exec "$real" "$@"

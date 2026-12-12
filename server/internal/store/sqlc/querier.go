@@ -45,7 +45,7 @@ type Querier interface {
 	ClaimCapabilityDrainHolderForRelease(ctx context.Context, arg ClaimCapabilityDrainHolderForReleaseParams) (int64, error)
 	// 在实例行锁事务内原子将排空持有者所有权移交给自动能力重启操作，与 ClaimCapabilityDrainHolderForRelease 互斥（D-126）。
 	ClaimCapabilityDrainHolderForRestart(ctx context.Context, arg ClaimCapabilityDrainHolderForRestartParams) (int64, error)
-	// 派发：排队中的构建进入 preparing 并记录构建机与截止时间；并发派发时后到者得到 no rows。
+	// 派发：排队中的构建进入 preparing 并记录构建机、截止时间与最终变体基座；并发派发时后到者得到 no rows。
 	ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams) (CustomImageBuild, error)
 	ClaimInstancePlatformEntry(ctx context.Context, arg ClaimInstancePlatformEntryParams) (string, error)
 	ClaimInstanceSandboxImage(ctx context.Context, arg ClaimInstanceSandboxImageParams) error
@@ -490,6 +490,7 @@ type Querier interface {
 	GetRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error)
 	GetRuntimeVersionByImageRef(ctx context.Context, imageRef string) (RuntimeVersion, error)
 	GetRuntimeVersionFeatures(ctx context.Context, id string) ([]string, error)
+	GetRuntimeVersionVariant(ctx context.Context, arg GetRuntimeVersionVariantParams) (RuntimeVersionVariant, error)
 	GetSSHInstall(ctx context.Context, arg GetSSHInstallParams) (TargetSshInstall, error)
 	// scope: public 登录页按已验证邮箱域名发现租户 SSO 入口。
 	// The domain is globally unique once verified; return no private tenant configuration.
@@ -803,6 +804,7 @@ type Querier interface {
 	ListRuntimeRolloutTenants(ctx context.Context, arg ListRuntimeRolloutTenantsParams) ([]string, error)
 	ListRuntimeRollouts(ctx context.Context, arg ListRuntimeRolloutsParams) ([]RuntimeRollout, error)
 	ListRuntimeVerifications(ctx context.Context, arg ListRuntimeVerificationsParams) ([]RuntimeVerification, error)
+	ListRuntimeVersionVariants(ctx context.Context, runtimeVersionID string) ([]RuntimeVersionVariant, error)
 	ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error)
 	ListSandboxTemplates(ctx context.Context, arg ListSandboxTemplatesParams) ([]SandboxTemplate, error)
 	ListSandboxTemplatesByTargets(ctx context.Context, arg ListSandboxTemplatesByTargetsParams) ([]SandboxTemplate, error)
@@ -1331,6 +1333,7 @@ type Querier interface {
 	UpsertProjectLLMBudget(ctx context.Context, arg UpsertProjectLLMBudgetParams) (ProjectLlmBudget, error)
 	// SPKI 变化时作废已有批准并重置为 pending（request_count = 1），供调用方记新申请审计。
 	UpsertRelayCertRenewal(ctx context.Context, arg UpsertRelayCertRenewalParams) (RelayCertRenewal, error)
+	UpsertRuntimeVersionVariant(ctx context.Context, arg UpsertRuntimeVersionVariantParams) (RuntimeVersionVariant, error)
 	UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error
 	UpsertTargetK8sCredential(ctx context.Context, arg UpsertTargetK8sCredentialParams) (TargetK8sCredential, error)

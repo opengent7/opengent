@@ -180,3 +180,61 @@ func TestRuntimeManifestParseJSONAndLabelsEdgeCases(t *testing.T) {
 		t.Fatalf("oversized label err = %v, want %v", err, ErrInvalidRuntimeManifest)
 	}
 }
+
+func TestRuntimeManifestVariantCLIOrderAndFragment(t *testing.T) {
+	m, err := ParseRuntimeManifestLabels(map[string]string{
+		RuntimeLabelSchema:              "1",
+		RuntimeLabelVersion:             "v0.2.0",
+		RuntimeLabelT3Version:           "0.1.15",
+		RuntimeLabelVariant:             "full",
+		RuntimeLabelCLIOrder:            "claude-code,codex,opencode,pi,antigravity",
+		RuntimeLabelFeatures:            RuntimeFeatureManagedPolicy,
+		RuntimeLabelCLIPrefix + "codex": "0.162.1",
+	})
+	if err != nil {
+		t.Fatalf("ParseRuntimeManifestLabels: %v", err)
+	}
+	if m.Variant != RuntimeVariantFull {
+		t.Fatalf("Variant = %q, want %q", m.Variant, RuntimeVariantFull)
+	}
+	wantOrder := []string{"claude-code", "codex", "opencode", "pi", "antigravity"}
+	if !slices.Equal(m.CLIOrder, wantOrder) {
+		t.Fatalf("CLIOrder = %v, want %v", m.CLIOrder, wantOrder)
+	}
+	labels, err := m.Labels()
+	if err != nil {
+		t.Fatalf("Labels: %v", err)
+	}
+	if labels[RuntimeLabelVariant] != RuntimeVariantFull || labels[RuntimeLabelCLIOrder] != strings.Join(wantOrder, ",") {
+		t.Fatalf("unexpected variant labels: %+v", labels)
+	}
+
+	frag, err := ParseRuntimeCLIFragmentJSON([]byte(`{"key":"codex","version":"0.162.1"}`))
+	if err != nil {
+		t.Fatalf("ParseRuntimeCLIFragmentJSON: %v", err)
+	}
+	if frag.Key != "codex" || frag.Version != "0.162.1" {
+		t.Fatalf("unexpected fragment: %+v", frag)
+	}
+	if _, err := ParseRuntimeCLIFragmentJSON([]byte(`{"key":"Bad_Key","version":"1.0.0"}`)); !errors.Is(err, ErrInvalidRuntimeCLIKey) {
+		t.Fatalf("invalid fragment key err = %v, want %v", err, ErrInvalidRuntimeCLIKey)
+	}
+
+	norm, err := NormalizeSelectedRuntimeCLIs([]string{"codex", "claude-code", "codex"})
+	if err != nil {
+		t.Fatalf("NormalizeSelectedRuntimeCLIs: %v", err)
+	}
+	if !slices.Equal(norm, []string{"claude-code", "codex"}) || RuntimeVariantKey(norm) != "claude-code+codex" {
+		t.Fatalf("normalized = %v, variant = %q", norm, RuntimeVariantKey(norm))
+	}
+	empty, err := NormalizeSelectedRuntimeCLIs([]string{})
+	if err != nil || empty == nil || len(empty) != 0 || RuntimeVariantKey(empty) != RuntimeVariantBase {
+		t.Fatalf("empty normalized = %#v err=%v variant=%q", empty, err, RuntimeVariantKey(empty))
+	}
+	if RuntimeVariantKey(SelectableRuntimeCLIs()) != RuntimeVariantFull {
+		t.Fatalf("full variant key = %q, want %q", RuntimeVariantKey(SelectableRuntimeCLIs()), RuntimeVariantFull)
+	}
+	if _, err := NormalizeSelectedRuntimeCLIs([]string{"unknown-cli"}); !errors.Is(err, ErrInvalidRuntimeCLIKey) {
+		t.Fatalf("unknown provider err = %v, want %v", err, ErrInvalidRuntimeCLIKey)
+	}
+}

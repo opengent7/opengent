@@ -47,8 +47,27 @@ SELECT * FROM runtime_versions WHERE image_ref = $1 ORDER BY created_at ASC, id 
 SELECT * FROM runtime_versions WHERE is_default;
 
 -- name: CreateRuntimeVersion :one
-INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, installed_clis, manifest_source)
-VALUES ($1, $2, $3, $4, $5, $6, $7, sqlc.arg('features')::text[], sqlc.arg('installed_clis')::jsonb, sqlc.arg('manifest_source'))
+INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, installed_clis, manifest_source, cli_order)
+VALUES ($1, $2, $3, $4, $5, $6, $7, sqlc.arg('features')::text[], sqlc.arg('installed_clis')::jsonb, sqlc.arg('manifest_source'), COALESCE(sqlc.arg('cli_order')::text[], '{}'::text[]))
+RETURNING *;
+
+-- name: GetRuntimeVersionVariant :one
+SELECT * FROM runtime_version_variants
+WHERE runtime_version_id = $1 AND variant_key = $2 AND platform = $3;
+
+-- name: ListRuntimeVersionVariants :many
+SELECT * FROM runtime_version_variants
+WHERE runtime_version_id = $1
+ORDER BY variant_key, platform;
+
+-- name: UpsertRuntimeVersionVariant :one
+INSERT INTO runtime_version_variants (runtime_version_id, variant_key, platform, image_ref, installed_clis, features)
+VALUES ($1, $2, $3, $4, sqlc.arg('installed_clis')::jsonb, COALESCE(sqlc.arg('features')::text[], '{}'::text[]))
+ON CONFLICT (runtime_version_id, variant_key, platform) DO UPDATE
+SET image_ref = EXCLUDED.image_ref,
+    installed_clis = EXCLUDED.installed_clis,
+    features = EXCLUDED.features,
+    updated_at = now()
 RETURNING *;
 
 -- name: UpdateRuntimeVersionStatus :one

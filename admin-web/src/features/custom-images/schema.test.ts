@@ -55,6 +55,16 @@ describe("toSpec / fromSpec", () => {
     };
     expect(toSpec(fromSpec(spec))).toEqual(spec);
   });
+
+  it("emits spec v2 with sorted providers when customized, including empty 0-provider base", () => {
+    expect(toSpec(form({ providersMode: "custom", providers: ["codex", "claude-code"] }))).toEqual({
+      version: 2,
+      providers: ["claude-code", "codex"],
+    });
+    const baseSpec = { version: 2, providers: [] as ("codex" | "claude-code")[] };
+    expect(toSpec(fromSpec(baseSpec))).toEqual({ version: 2, providers: [] });
+    expect(toSpec(fromSpec({ version: 2 }))).toEqual({ version: 2 });
+  });
 });
 
 describe("specFormSchema", () => {

@@ -1662,6 +1662,18 @@ type RuntimeVersion struct {
 	Features            []string
 	InstalledClis       []byte
 	ManifestSource      string
+	CliOrder            []string
+}
+
+type RuntimeVersionVariant struct {
+	RuntimeVersionID string
+	VariantKey       string
+	Platform         string
+	ImageRef         string
+	InstalledClis    []byte
+	Features         []string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type SandboxTemplate struct {

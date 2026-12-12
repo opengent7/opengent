@@ -157,3 +157,37 @@ func TestStatusDegradesOnInvalidManifest(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusMergesRuntimeDCLIFragments(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "runtime.json")
+	content := `{
+  "schema": 1,
+  "version": "v0.2.0",
+  "t3_version": "0.1.15-og-11aa99c1fb",
+  "features": ["trusted_issuer", "managed_policy"],
+  "clis": {}
+}`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fragDir := filepath.Join(dir, "runtime.d", "cli")
+	if err := os.MkdirAll(fragDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fragDir, "codex.json"), []byte(`{"key":"codex","version":"0.162.1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fragDir, "ignore.txt"), []byte(`not json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := testStatusWithManifestPath(t, path)
+	if got.ManifestError != "" || got.Manifest == nil {
+		t.Fatalf("unexpected manifest status: manifest=%+v err=%q", got.Manifest, got.ManifestError)
+	}
+	wantCLIs := map[string]string{"codex": "0.162.1"}
+	if !maps.Equal(got.Manifest.CLIs, wantCLIs) {
+		t.Fatalf("clis = %v, want %v", got.Manifest.CLIs, wantCLIs)
+	}
+}

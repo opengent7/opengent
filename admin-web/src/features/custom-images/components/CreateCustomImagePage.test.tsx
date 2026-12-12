@@ -181,3 +181,25 @@ it("creates a project image for a project admin and shows IMAGE_SPEC_INVALID det
   expect(screen.getByText("files[0].path")).toBeVisible();
   expect(screen.getByText("protected path")).toBeVisible();
 });
+
+it("creates a spec v2 custom image when selecting specific Runtime providers", async () => {
+  const user = userEvent.setup();
+  const create = vi.spyOn(api.customImages, "create").mockResolvedValue(IMAGE);
+  setup();
+
+  await user.type(screen.getByLabelText("名称"), "Runtime Codex");
+  await user.type(screen.getByLabelText("Key"), "runtime-codex");
+  await user.click(screen.getByRole("button", { name: "自定义勾选" }));
+  await user.click(screen.getByRole("button", { name: "清空（0 Provider 最小底座）" }));
+  await user.click(screen.getByRole("checkbox", { name: /Codex/ }));
+  await user.click(screen.getByRole("button", { name: "创建" }));
+
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        key: "runtime-codex",
+        spec: { version: 2, providers: ["codex"] },
+      }),
+    }),
+  );
+});

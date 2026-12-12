@@ -77,8 +77,10 @@ const claimImageBuild = `-- name: ClaimImageBuild :one
 UPDATE custom_image_builds
 SET status = 'preparing', builder_target_id = $1, builder_node_id = $2,
     started_at = $3, deadline_at = $4, last_report_at = $3,
-    image_repository = $5, updated_at = now()
-WHERE tenant_id = $6 AND id = $7 AND status = 'queued'
+    image_repository = $5,
+    base_image_ref = COALESCE($6, base_image_ref),
+    updated_at = now()
+WHERE tenant_id = $7 AND id = $8 AND status = 'queued'
 RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
 `
 
@@ -88,11 +90,12 @@ type ClaimImageBuildParams struct {
 	Now             pgtype.Timestamptz
 	DeadlineAt      pgtype.Timestamptz
 	ImageRepository string
+	BaseImageRef    pgtype.Text
 	TenantID        string
 	ID              string
 }
 
-// 派发：排队中的构建进入 preparing 并记录构建机与截止时间；并发派发时后到者得到 no rows。
+// 派发：排队中的构建进入 preparing 并记录构建机、截止时间与最终变体基座；并发派发时后到者得到 no rows。
 func (q *Queries) ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams) (CustomImageBuild, error) {
 	row := q.db.QueryRow(ctx, claimImageBuild,
 		arg.BuilderTargetID,
@@ -100,6 +103,7 @@ func (q *Queries) ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams
 		arg.Now,
 		arg.DeadlineAt,
 		arg.ImageRepository,
+		arg.BaseImageRef,
 		arg.TenantID,
 		arg.ID,
 	)
@@ -1297,7 +1301,7 @@ func (q *Queries) GetPublishableBuild(ctx context.Context, arg GetPublishableBui
 }
 
 const getPublishedRuntimeVersion = `-- name: GetPublishedRuntimeVersion :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source FROM runtime_versions WHERE (id = $1 OR version = $1) AND status = 'published'
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order FROM runtime_versions WHERE (id = $1 OR version = $1) AND status = 'published'
 `
 
 func (q *Queries) GetPublishedRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error) {
@@ -1319,6 +1323,7 @@ func (q *Queries) GetPublishedRuntimeVersion(ctx context.Context, id string) (Ru
 		&i.Features,
 		&i.InstalledClis,
 		&i.ManifestSource,
+		&i.CliOrder,
 	)
 	return i, err
 }

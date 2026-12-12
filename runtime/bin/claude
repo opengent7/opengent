@@ -27,4 +27,9 @@ if [ "$personal_login_allowed" != 1 ]; then
       ;;
   esac
 fi
+if [ ! -x "$real" ]; then
+  echo "OpenGent: Claude Code CLI is not installed in this runtime image." >&2
+  echo "OpenGent：此 Runtime 镜像未内置 Claude Code CLI。" >&2
+  exit 127
+fi
 exec "$real" "$@"

@@ -18082,15 +18082,21 @@ export interface components {
       content: string;
     };
     /**
-     * @description 自定义镜像的结构化规范 v1（D-081）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
+     * @description 自定义镜像的结构化规范 v1 / v2（D-081、D-143）。平台按固定顺序渲染 Dockerfile：files → 环境变量脚本 → apt → npm → pip → run →
      *     平台封口（USER / ENTRYPOINT）。`env` 与 `path_prepend` 写入 `/etc/profile.d/50-opengent-image.sh`（登录 shell 可见）。
+     *     v2 新增可选 `providers` 字段，按需选择预装在模块化 Runtime 基座中的内置 Provider CLI 集合（空数组表示 0 Provider 最小底座 `base`，省略表示默认完整版 `full`）。
      */
     CustomImageSpec: {
       /**
-       * @description 规范版本，目前只有 1
+       * @description 规范版本：1 为基础规范，2 支持按需勾选 Runtime 内置 `providers`
        * @example 1
        */
       version: number;
+      /**
+       * @description 仅 version=2 允许设置。按需勾选预装在 Runtime 变体基座中的内置 Provider CLI 集合；
+       *     空数组 `[]` 表示 0 Provider 最小底座 `base`，省略则沿用官方完整版 Runtime。
+       */
+      providers?: ("antigravity" | "claude-code" | "codex" | "opencode" | "pi")[];
       /** @description Debian 包（可带 =版本），≤ 100 个 */
       apt?: string[];
       /** @description 全局 npm 包，`name@version` 或 `@scope/name@version`，≤ 50 个 */

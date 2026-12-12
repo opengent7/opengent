@@ -9,6 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,9 +21,10 @@ import (
 )
 
 type recordingInit struct {
-	status    oginit.Status
-	statusErr error
-	requests  []oginit.Request
+	status     oginit.Status
+	statusErr  error
+	cliResults []oginit.ACPInstallResult
+	requests   []oginit.Request
 }
 
 func (r *recordingInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
@@ -31,6 +35,9 @@ func (r *recordingInit) Do(_ context.Context, req oginit.Request) (*oginit.Respo
 		}
 		st := r.status
 		return &oginit.Response{OK: true, Status: &st}, nil
+	}
+	if req.Op == oginit.OpInstallCLI {
+		return &oginit.Response{OK: true, CLI: r.cliResults}, nil
 	}
 	return &oginit.Response{OK: true}, nil
 }
@@ -233,5 +240,126 @@ func TestPutConfigManagedPolicyFailClosedOnStatusErrorOrManifestMismatch(t *test
 		if r.Op == oginit.OpStartRuntime {
 			t.Fatal("OpStartRuntime must not be called when manifest declares managed_policy but og-init disagrees")
 		}
+	}
+}
+
+func TestExpandAndPutConfigIntersectWithInstalledCLIs(t *testing.T) {
+	// 1. Expand intersects enabled gateway + personal-login drivers with InstalledCLIs.
+	req := ConfigRequest{
+		ManagedPolicy:        true,
+		DriverPolicyEnforced: true,
+		DriverPolicies: []adapter.DriverPolicy{
+			{Driver: domain.ProviderDriverClaudeAgent, Protocol: adapter.GatewayAnthropic},
+			{Driver: domain.ProviderDriverCodex, Protocol: adapter.GatewayResponses},
+		},
+		PersonalLoginDrivers: []string{domain.ProviderDriverAntigravity, domain.ProviderDriverCodex},
+		ModelProviders: []adapter.ModelProvider{
+			{Type: "anthropic", Gateway: adapter.GatewayAnthropic, BaseURL: "http://127.0.0.1:7447/m/anthropic", APIKey: "tok", Models: []adapter.Model{{Slug: "claude-sonnet-4", Name: "Claude Sonnet 4"}}},
+			{Type: "openai", Gateway: adapter.GatewayResponses, BaseURL: "http://127.0.0.1:7447/m/responses", APIKey: "tok", Models: []adapter.Model{{Slug: "gpt-5", Name: "GPT-5"}}},
+		},
+		InstalledCLIs: map[string]bool{"codex": true},
+	}
+	ex, err := Expand(req)
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+	var doc domain.ManagedPolicyDocument
+	if err := json.Unmarshal(ex.ManagedPolicy, &doc); err != nil {
+		t.Fatalf("unmarshal policy: %v", err)
+	}
+	if doc.Limits == nil || doc.Limits.Providers == nil {
+		t.Fatalf("expected Providers in ManagedPolicy, got %s", ex.ManagedPolicy)
+	}
+	if len(doc.Limits.Providers.AllowedDrivers) != 1 || doc.Limits.Providers.AllowedDrivers[0] != domain.ProviderDriverCodex {
+		t.Fatalf("AllowedDrivers = %v, want [codex]", doc.Limits.Providers.AllowedDrivers)
+	}
+	if _, hasClaude := doc.Limits.Providers.Instances[domain.ProviderDriverClaudeAgent]; hasClaude {
+		t.Fatalf("uninstalled claudeAgent must not be pinned in ManagedPolicy instances: %s", ex.ManagedPolicy)
+	}
+	if len(ex.Warnings) < 2 {
+		t.Fatalf("expected missing-CLI warnings for claudeAgent and antigravity, got %v", ex.Warnings)
+	}
+
+	// 2. Empty intersection on 0-CLI base must stay fail-closed (keep tenant-allowed drivers, NEVER omit allowedDrivers to open Cursor/Kiro/etc.).
+	req.InstalledCLIs = map[string]bool{}
+	exBase, err := Expand(req)
+	if err != nil {
+		t.Fatalf("Expand(base): %v", err)
+	}
+	var baseDoc domain.ManagedPolicyDocument
+	if err := json.Unmarshal(exBase.ManagedPolicy, &baseDoc); err != nil {
+		t.Fatalf("unmarshal base policy: %v", err)
+	}
+	if baseDoc.Limits == nil || baseDoc.Limits.Providers == nil {
+		t.Fatalf("0-CLI base with enabled tenant drivers must keep Limits.Providers fail-closed, got %s", exBase.ManagedPolicy)
+	}
+	wantFallback := []string{domain.ProviderDriverAntigravity, domain.ProviderDriverClaudeAgent, domain.ProviderDriverCodex}
+	if !slices.Equal(baseDoc.Limits.Providers.AllowedDrivers, wantFallback) {
+		t.Fatalf("fallback AllowedDrivers = %v, want %v", baseDoc.Limits.Providers.AllowedDrivers, wantFallback)
+	}
+
+	// 3. putConfig unions manifest.CLIs with ready Channel C CLI overrides and tenant-installed /usr/local/bin binaries.
+	realBinDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(realBinDir, "claude"), []byte("#!/bin/sh\necho 2.1.300\n"), 0o755); err != nil { //nolint:gosec // 测试用临时可执行文件
+		t.Fatal(err)
+	}
+	init := &recordingInit{
+		status: oginit.Status{ManagedPolicy: true},
+		cliResults: []oginit.ACPInstallResult{
+			{Key: "codex", Version: "0.163.0", OK: true},
+		},
+	}
+	a := &Agent{
+		cfg: Config{
+			Init:               init,
+			Logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+			CredentialEndpoint: "credentials.test:443",
+			RealBinDir:         realBinDir,
+		},
+		manifest: &domain.RuntimeManifest{Schema: 1, Version: "v0.2.0", T3Version: "0.1.15", Features: []string{domain.RuntimeFeatureManagedPolicy}, CLIs: map[string]string{}},
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lis.Close() })
+	a.mdl = lis
+	a.SetIdentity(&Identity{dir: t.TempDir()})
+	body, _ := json.Marshal(ConfigRequest{
+		DriverPolicyEnforced: true,
+		DriverPolicies: []adapter.DriverPolicy{
+			{Driver: domain.ProviderDriverClaudeAgent, Protocol: adapter.GatewayAnthropic},
+			{Driver: domain.ProviderDriverCodex, Protocol: adapter.GatewayResponses},
+			{Driver: domain.ProviderDriverOpenCode, Protocol: adapter.GatewayAnthropic},
+		},
+		ModelProviders: []adapter.ModelProvider{
+			{Type: "anthropic", Gateway: adapter.GatewayAnthropic, BaseURL: "http://127.0.0.1:7447/m/anthropic", APIKey: "tok", Models: []adapter.Model{{Slug: "claude-sonnet-4", Name: "Claude Sonnet 4"}}},
+			{Type: "openai", Gateway: adapter.GatewayResponses, BaseURL: "http://127.0.0.1:7447/m/responses", APIKey: "tok", Models: []adapter.Model{{Slug: "gpt-5", Name: "GPT-5"}}},
+		},
+		CLIOverrides: []adapter.CLIOverride{{
+			Driver: domain.ProviderDriverCodex, Key: "codex", Version: "0.163.0", Bin: "codex",
+			Package: adapter.ACPPackage{
+				Binary: map[string]adapter.ACPBinaryArtifact{
+					binaryPlatform(): {URL: "https://example.com/codex.tgz", SHA256: strings.Repeat("a", 64), Command: "bin/codex"},
+				},
+			},
+		}},
+	})
+	rec := httptest.NewRecorder()
+	a.putConfig(rec, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK && rec.Code != http.StatusNoContent {
+		t.Fatalf("putConfig status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var startPolicy domain.ManagedPolicyDocument
+	for _, r := range init.requests {
+		if r.Op == oginit.OpStartRuntime {
+			if err := json.Unmarshal(r.ManagedPolicy, &startPolicy); err != nil {
+				t.Fatalf("unmarshal start policy: %v", err)
+			}
+		}
+	}
+	wantCombined := []string{domain.ProviderDriverClaudeAgent, domain.ProviderDriverCodex}
+	if startPolicy.Limits == nil || startPolicy.Limits.Providers == nil || !slices.Equal(startPolicy.Limits.Providers.AllowedDrivers, wantCombined) {
+		t.Fatalf("putConfig with tenant-installed claude + Channel C codex should enable %v (excluding opencode), got %+v", wantCombined, startPolicy.Limits)
 	}
 }

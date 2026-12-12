@@ -61,9 +61,9 @@ func (q *Queries) CreateAgentVersion(ctx context.Context, arg CreateAgentVersion
 }
 
 const createRuntimeVersion = `-- name: CreateRuntimeVersion :one
-INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, installed_clis, manifest_source)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9::jsonb, $10)
-RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source
+INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, installed_clis, manifest_source, cli_order)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9::jsonb, $10, COALESCE($11::text[], '{}'::text[]))
+RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order
 `
 
 type CreateRuntimeVersionParams struct {
@@ -77,6 +77,7 @@ type CreateRuntimeVersionParams struct {
 	Features            []string
 	InstalledClis       []byte
 	ManifestSource      string
+	CliOrder            []string
 }
 
 func (q *Queries) CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVersionParams) (RuntimeVersion, error) {
@@ -91,6 +92,7 @@ func (q *Queries) CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVer
 		arg.Features,
 		arg.InstalledClis,
 		arg.ManifestSource,
+		arg.CliOrder,
 	)
 	var i RuntimeVersion
 	err := row.Scan(
@@ -109,6 +111,7 @@ func (q *Queries) CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVer
 		&i.Features,
 		&i.InstalledClis,
 		&i.ManifestSource,
+		&i.CliOrder,
 	)
 	return i, err
 }
@@ -169,7 +172,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, arg GetAgentVersionParams
 }
 
 const getDefaultRuntimeVersion = `-- name: GetDefaultRuntimeVersion :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source FROM runtime_versions WHERE is_default
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order FROM runtime_versions WHERE is_default
 `
 
 func (q *Queries) GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error) {
@@ -191,12 +194,13 @@ func (q *Queries) GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion,
 		&i.Features,
 		&i.InstalledClis,
 		&i.ManifestSource,
+		&i.CliOrder,
 	)
 	return i, err
 }
 
 const getRuntimeVersion = `-- name: GetRuntimeVersion :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source FROM runtime_versions WHERE version = $1 OR id = $1 FOR UPDATE
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order FROM runtime_versions WHERE version = $1 OR id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error) {
@@ -218,12 +222,13 @@ func (q *Queries) GetRuntimeVersion(ctx context.Context, version string) (Runtim
 		&i.Features,
 		&i.InstalledClis,
 		&i.ManifestSource,
+		&i.CliOrder,
 	)
 	return i, err
 }
 
 const getRuntimeVersionByImageRef = `-- name: GetRuntimeVersionByImageRef :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source FROM runtime_versions WHERE image_ref = $1 ORDER BY created_at ASC, id ASC LIMIT 1
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order FROM runtime_versions WHERE image_ref = $1 ORDER BY created_at ASC, id ASC LIMIT 1
 `
 
 func (q *Queries) GetRuntimeVersionByImageRef(ctx context.Context, imageRef string) (RuntimeVersion, error) {
@@ -245,6 +250,7 @@ func (q *Queries) GetRuntimeVersionByImageRef(ctx context.Context, imageRef stri
 		&i.Features,
 		&i.InstalledClis,
 		&i.ManifestSource,
+		&i.CliOrder,
 	)
 	return i, err
 }
@@ -258,6 +264,33 @@ func (q *Queries) GetRuntimeVersionFeatures(ctx context.Context, id string) ([]s
 	var features []string
 	err := row.Scan(&features)
 	return features, err
+}
+
+const getRuntimeVersionVariant = `-- name: GetRuntimeVersionVariant :one
+SELECT runtime_version_id, variant_key, platform, image_ref, installed_clis, features, created_at, updated_at FROM runtime_version_variants
+WHERE runtime_version_id = $1 AND variant_key = $2 AND platform = $3
+`
+
+type GetRuntimeVersionVariantParams struct {
+	RuntimeVersionID string
+	VariantKey       string
+	Platform         string
+}
+
+func (q *Queries) GetRuntimeVersionVariant(ctx context.Context, arg GetRuntimeVersionVariantParams) (RuntimeVersionVariant, error) {
+	row := q.db.QueryRow(ctx, getRuntimeVersionVariant, arg.RuntimeVersionID, arg.VariantKey, arg.Platform)
+	var i RuntimeVersionVariant
+	err := row.Scan(
+		&i.RuntimeVersionID,
+		&i.VariantKey,
+		&i.Platform,
+		&i.ImageRef,
+		&i.InstalledClis,
+		&i.Features,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const getTenantAgent = `-- name: GetTenantAgent :one
@@ -398,8 +431,43 @@ func (q *Queries) ListAllAgentVersions(ctx context.Context) ([]AgentVersion, err
 	return items, nil
 }
 
+const listRuntimeVersionVariants = `-- name: ListRuntimeVersionVariants :many
+SELECT runtime_version_id, variant_key, platform, image_ref, installed_clis, features, created_at, updated_at FROM runtime_version_variants
+WHERE runtime_version_id = $1
+ORDER BY variant_key, platform
+`
+
+func (q *Queries) ListRuntimeVersionVariants(ctx context.Context, runtimeVersionID string) ([]RuntimeVersionVariant, error) {
+	rows, err := q.db.Query(ctx, listRuntimeVersionVariants, runtimeVersionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RuntimeVersionVariant{}
+	for rows.Next() {
+		var i RuntimeVersionVariant
+		if err := rows.Scan(
+			&i.RuntimeVersionID,
+			&i.VariantKey,
+			&i.Platform,
+			&i.ImageRef,
+			&i.InstalledClis,
+			&i.Features,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeVersions = `-- name: ListRuntimeVersions :many
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source FROM runtime_versions ORDER BY created_at DESC, id DESC
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order FROM runtime_versions ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error) {
@@ -427,6 +495,7 @@ func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, er
 			&i.Features,
 			&i.InstalledClis,
 			&i.ManifestSource,
+			&i.CliOrder,
 		); err != nil {
 			return nil, err
 		}
@@ -506,7 +575,7 @@ func (q *Queries) LockRuntimeImageRef(ctx context.Context, imageRef string) erro
 }
 
 const setDefaultRuntimeVersion = `-- name: SetDefaultRuntimeVersion :one
-UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source
+UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order
 `
 
 func (q *Queries) SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error) {
@@ -528,6 +597,7 @@ func (q *Queries) SetDefaultRuntimeVersion(ctx context.Context, id string) (Runt
 		&i.Features,
 		&i.InstalledClis,
 		&i.ManifestSource,
+		&i.CliOrder,
 	)
 	return i, err
 }
@@ -612,7 +682,7 @@ func (q *Queries) UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentV
 }
 
 const updateRuntimeVersionStatus = `-- name: UpdateRuntimeVersionStatus :one
-UPDATE runtime_versions SET status = $2, blocked_reason = $3, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source
+UPDATE runtime_versions SET status = $2, blocked_reason = $3, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order
 `
 
 type UpdateRuntimeVersionStatusParams struct {
@@ -640,6 +710,50 @@ func (q *Queries) UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRunt
 		&i.Features,
 		&i.InstalledClis,
 		&i.ManifestSource,
+		&i.CliOrder,
+	)
+	return i, err
+}
+
+const upsertRuntimeVersionVariant = `-- name: UpsertRuntimeVersionVariant :one
+INSERT INTO runtime_version_variants (runtime_version_id, variant_key, platform, image_ref, installed_clis, features)
+VALUES ($1, $2, $3, $4, $5::jsonb, COALESCE($6::text[], '{}'::text[]))
+ON CONFLICT (runtime_version_id, variant_key, platform) DO UPDATE
+SET image_ref = EXCLUDED.image_ref,
+    installed_clis = EXCLUDED.installed_clis,
+    features = EXCLUDED.features,
+    updated_at = now()
+RETURNING runtime_version_id, variant_key, platform, image_ref, installed_clis, features, created_at, updated_at
+`
+
+type UpsertRuntimeVersionVariantParams struct {
+	RuntimeVersionID string
+	VariantKey       string
+	Platform         string
+	ImageRef         string
+	InstalledClis    []byte
+	Features         []string
+}
+
+func (q *Queries) UpsertRuntimeVersionVariant(ctx context.Context, arg UpsertRuntimeVersionVariantParams) (RuntimeVersionVariant, error) {
+	row := q.db.QueryRow(ctx, upsertRuntimeVersionVariant,
+		arg.RuntimeVersionID,
+		arg.VariantKey,
+		arg.Platform,
+		arg.ImageRef,
+		arg.InstalledClis,
+		arg.Features,
+	)
+	var i RuntimeVersionVariant
+	err := row.Scan(
+		&i.RuntimeVersionID,
+		&i.VariantKey,
+		&i.Platform,
+		&i.ImageRef,
+		&i.InstalledClis,
+		&i.Features,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

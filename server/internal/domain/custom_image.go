@@ -225,10 +225,15 @@ func (s ImageBuildSettings) Validate() error {
 	return s.validateSwitches()
 }
 
-const CustomImageSpecVersion = 1
+const (
+	CustomImageSpecVersion   = 1
+	CustomImageSpecVersionV2 = 2
+)
 
 type CustomImageSpec struct {
-	Version     int               `json:"version"`
+	Version int `json:"version"`
+	// 仅 version=2 允许设置；nil 表示默认完整版 Runtime，非 nil 空切片表示 0 Provider 最小底座 base（D-143）。
+	Providers   *[]string         `json:"providers,omitempty"`
 	Apt         []string          `json:"apt,omitempty"`
 	Npm         []string          `json:"npm,omitempty"`
 	Pip         []string          `json:"pip,omitempty"`
@@ -236,6 +241,28 @@ type CustomImageSpec struct {
 	PathPrepend []string          `json:"path_prepend,omitempty"`
 	Files       []CustomImageFile `json:"files,omitempty"`
 	Run         []string          `json:"run,omitempty"`
+}
+
+// SelectedProviders 返回规范化后的内置 Provider CLI 集合；ok=false 表示未自定义（使用默认完整版）。
+// 若持久化规范中的 providers 含非法条目则返回错误，避免静默降级为 0-Provider 底座（D-143）。
+func (s CustomImageSpec) SelectedProviders() ([]string, bool, error) {
+	if s.Providers == nil {
+		return nil, false, nil
+	}
+	norm, err := NormalizeSelectedRuntimeCLIs(*s.Providers)
+	if err != nil {
+		return nil, true, err
+	}
+	return norm, true, nil
+}
+
+// VariantKey 返回该规范对应的 Runtime 变体键；未自定义 providers 或非法时返回空串。
+func (s CustomImageSpec) VariantKey() string {
+	sel, ok, err := s.SelectedProviders()
+	if !ok || err != nil {
+		return ""
+	}
+	return RuntimeVariantKey(sel)
 }
 
 type CustomImageFile struct {
@@ -351,6 +378,17 @@ func ParseCustomImageSpec(raw []byte) (CustomImageSpec, error) {
 
 func (s CustomImageSpec) Normalize() CustomImageSpec {
 	out := s
+	if s.Providers != nil {
+		if norm, err := NormalizeSelectedRuntimeCLIs(*s.Providers); err == nil {
+			out.Providers = &norm
+		} else {
+			cp := slices.Clone(*s.Providers)
+			if cp == nil {
+				cp = []string{}
+			}
+			out.Providers = &cp
+		}
+	}
 	out.Apt, out.Npm, out.Pip = slices.Clone(s.Apt), slices.Clone(s.Npm), slices.Clone(s.Pip)
 	out.PathPrepend, out.Run = slices.Clone(s.PathPrepend), slices.Clone(s.Run)
 	out.Files = slices.Clone(s.Files)
@@ -389,8 +427,27 @@ func (s CustomImageSpec) ValidateScope(secretScope string) []SpecViolation {
 	add := func(field, format string, args ...any) {
 		v = append(v, SpecViolation{Field: field, Message: fmt.Sprintf(format, args...)})
 	}
-	if s.Version != CustomImageSpecVersion {
-		add("version", "must be %d", CustomImageSpecVersion)
+	if s.Version != CustomImageSpecVersion && s.Version != CustomImageSpecVersionV2 {
+		add("version", "must be %d or %d", CustomImageSpecVersion, CustomImageSpecVersionV2)
+	}
+	if s.Providers != nil {
+		if s.Version == CustomImageSpecVersion {
+			add("providers", "providers selection requires spec version %d", CustomImageSpecVersionV2)
+		} else {
+			allowed := SelectableRuntimeCLIs()
+			seen := map[string]bool{}
+			for i, raw := range *s.Providers {
+				f := fmt.Sprintf("providers[%d]", i)
+				p := strings.TrimSpace(raw)
+				switch {
+				case p == "" || !slices.Contains(allowed, p):
+					add(f, "must be one of %s", strings.Join(allowed, ", "))
+				case seen[p]:
+					add(f, "duplicate entry")
+				}
+				seen[p] = true
+			}
+		}
 	}
 	checkPackages := func(field string, list []string, limit int, pattern *regexp.Regexp, rule string) {
 		if len(list) > limit {

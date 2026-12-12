@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 用 buildx 构建多架构 Runtime 镜像（make runtime-image-multiarch 调用；双架构二进制由 make 交叉编译到 runtime/.build/linux-<arch>/）。
 #
-#   scripts/build-runtime-multiarch.sh --image REPO:TAG [--runtime-version VER] [--platforms linux/amd64,linux/arm64] [--builder NAME] [--push] [--update-bootstrap] [--register] [--no-auto-verify] [--token-file FILE] [--dry-run]
+#   scripts/build-runtime-multiarch.sh --image REPO:TAG [--target full|base] [--runtime-version VER] [--platforms linux/amd64,linux/arm64] [--builder NAME] [--push] [--update-bootstrap] [--register] [--no-auto-verify] [--token-file FILE] [--dry-run]
 #
 # 默认只构建验证；--push 推送多架构 index 并输出 REPO@sha256:<digest>；--dry-run 仅校验并打印命令。
 # --update-bootstrap（需 --push）同步回填 Helm values.yaml 与 Compose .env.example 中的启动引导摘要；
@@ -12,10 +12,11 @@ cd "$(dirname "$0")/.."
 # shellcheck source=scripts/t3-version.sh
 . scripts/t3-version.sh
 
-IMAGE="" RUNTIME_VERSION="${RUNTIME_VERSION:-}" PLATFORMS="linux/amd64,linux/arm64" BUILDER="${BUILDX_BUILDER:-}" PUSH=0 DRY_RUN=0 UPDATE_BOOTSTRAP=0 REGISTER=0 NO_AUTO_VERIFY=0 TOKEN_FILE=""
+IMAGE="" TARGET="${RUNTIME_TARGET:-full}" RUNTIME_VERSION="${RUNTIME_VERSION:-}" PLATFORMS="linux/amd64,linux/arm64" BUILDER="${BUILDX_BUILDER:-}" PUSH=0 DRY_RUN=0 UPDATE_BOOTSTRAP=0 REGISTER=0 NO_AUTO_VERIFY=0 TOKEN_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) IMAGE=$2; shift 2 ;;
+    --target) TARGET=$2; shift 2 ;;
     --runtime-version) RUNTIME_VERSION=$2; shift 2 ;;
     --platforms) PLATFORMS=$2; shift 2 ;;
     --builder) BUILDER=$2; shift 2 ;;
@@ -30,6 +31,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$IMAGE" ] || { echo "--image is required" >&2; exit 2; }
+case "$TARGET" in full|base) ;; *) echo "--target must be full or base (got: $TARGET)" >&2; exit 2 ;; esac
+if [ "$TARGET" = "base" ] && { [ "$UPDATE_BOOTSTRAP" = 1 ] || [ "$REGISTER" = 1 ]; }; then
+  echo "--target base cannot be combined with --update-bootstrap or --register (only full images may be registered as official Runtime versions)" >&2
+  exit 2
+fi
 case "$IMAGE" in *@*) echo "--image must be REPO:TAG (the digest is printed after the push)" >&2; exit 2 ;; esac
 case "${IMAGE##*/}" in *:*) ;; *) echo "--image must include a tag (REPO:TAG)" >&2; exit 2 ;; esac
 if [ "$UPDATE_BOOTSTRAP" = 1 ] && [ "$PUSH" != 1 ]; then
@@ -281,6 +287,7 @@ fi
 
 # 阿里云镜像仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。
 cmd=(docker buildx build ${builder_args[@]+"${builder_args[@]}"} --platform "$PLATFORMS" --provenance=false --sbom=false
+  --target "$TARGET"
   --metadata-file "$work/metadata.json" -f "$context_dir/Dockerfile" -t "$IMAGE"
   --build-arg "T3_VERSION=$t3_manifest_version"
   --build-arg "RUNTIME_VERSION=$RUNTIME_VERSION"

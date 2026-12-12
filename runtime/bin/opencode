@@ -33,6 +33,11 @@ if [ "$personal_login_allowed" != 1 ]; then
     fi
   done
 fi
+if [ ! -x "$real" ]; then
+  echo "OpenGent: OpenCode CLI is not installed in this runtime image." >&2
+  echo "OpenGent：此 Runtime 镜像未内置 OpenCode CLI。" >&2
+  exit 127
+fi
 OPENCODE_DISABLE_AUTOUPDATE=true
 export OPENCODE_DISABLE_AUTOUPDATE
 exec "$real" "$@"

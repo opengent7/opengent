@@ -26,7 +26,22 @@ export const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
 export const IMAGE_PATH_RE = /^(\/[A-Za-z0-9._@+=,-]+)+$/;
 export const FILE_MODE_RE = /^0?[0-7]{3}$/;
 
+export const SELECTABLE_RUNTIME_PROVIDERS = [
+  "claude-code",
+  "codex",
+  "opencode",
+  "pi",
+  "antigravity",
+] as const;
+
+export type SelectableRuntimeProvider = (typeof SELECTABLE_RUNTIME_PROVIDERS)[number];
+
+export type ProvidersMode = "default" | "custom";
+
 export type SpecFormValues = {
+  baseVersion: 1 | 2;
+  providersMode: ProvidersMode;
+  providers: SelectableRuntimeProvider[];
   apt: string;
   npm: string;
   pip: string;
@@ -37,6 +52,9 @@ export type SpecFormValues = {
 };
 
 export const EMPTY_SPEC_FORM: SpecFormValues = {
+  baseVersion: 1,
+  providersMode: "default",
+  providers: [],
   apt: "",
   npm: "",
   pip: "",
@@ -76,6 +94,9 @@ function checkList(
 export function specFormSchema() {
   return z
     .object({
+      baseVersion: z.union([z.literal(1), z.literal(2)]),
+      providersMode: z.enum(["default", "custom"]),
+      providers: z.array(z.enum(SELECTABLE_RUNTIME_PROVIDERS)),
       apt: z.string(),
       npm: z.string(),
       pip: z.string(),
@@ -149,7 +170,13 @@ export function specFormSchema() {
 }
 
 export function toSpec(v: SpecFormValues): CustomImageSpec {
-  const spec: CustomImageSpec = { version: 1 };
+  const customProviders = v.providersMode === "custom";
+  const spec: CustomImageSpec = customProviders
+    ? {
+        version: 2,
+        providers: [...new Set(v.providers)].toSorted(),
+      }
+    : { version: v.baseVersion };
   const apt = lines(v.apt);
   const npm = lines(v.npm);
   const pip = lines(v.pip);
@@ -173,9 +200,17 @@ export function toSpec(v: SpecFormValues): CustomImageSpec {
   return spec;
 }
 
+const SELECTABLE_SET = new Set<string>(SELECTABLE_RUNTIME_PROVIDERS);
+
 export function fromSpec(spec: CustomImageSpec | undefined): SpecFormValues {
   if (!spec) return EMPTY_SPEC_FORM;
+  const hasCustomProviders = spec.providers !== undefined;
   return {
+    baseVersion: spec.version === 2 ? 2 : 1,
+    providersMode: hasCustomProviders ? "custom" : "default",
+    providers: hasCustomProviders
+      ? (spec.providers ?? []).filter((p): p is SelectableRuntimeProvider => SELECTABLE_SET.has(p))
+      : [],
     apt: (spec.apt ?? []).join("\n"),
     npm: (spec.npm ?? []).join("\n"),
     pip: (spec.pip ?? []).join("\n"),

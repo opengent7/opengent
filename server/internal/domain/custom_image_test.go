@@ -40,7 +40,7 @@ func TestCustomImageSpecValidate(t *testing.T) {
 		mutate func(s *CustomImageSpec)
 		field  string
 	}{
-		{"version", func(s *CustomImageSpec) { s.Version = 2 }, "version"},
+		{"version", func(s *CustomImageSpec) { s.Version = 3 }, "version"},
 		{"apt uppercase", func(s *CustomImageSpec) { s.Apt = []string{"Postgres"} }, "apt[0]"},
 		{"apt option", func(s *CustomImageSpec) { s.Apt = []string{"--allow-unauthenticated"} }, "apt[0]"},
 		{"apt shell", func(s *CustomImageSpec) { s.Apt = []string{"git;rm -rf /"} }, "apt[0]"},
@@ -417,5 +417,56 @@ func TestQuotasImageFields(t *testing.T) {
 	five := int64(5)
 	if got := q.Overlay(Quotas{CustomImages: &five}); *got.CustomImages != 5 || *got.ImageStorageGiB != 20 {
 		t.Fatalf("overlay: %+v", got)
+	}
+}
+
+func TestCustomImageSpecV2Providers(t *testing.T) {
+	// v1 rejects providers field.
+	v1Bad := CustomImageSpec{Version: 1, Providers: &[]string{"codex"}}
+	if vs := v1Bad.Validate(); len(vs) == 0 || vs[0].Field != "providers" {
+		t.Fatalf("v1 with providers: want providers violation, got %+v", vs)
+	}
+
+	// v2 with empty providers [] means 0-provider base; distinct from nil (full).
+	emptyProviders := []string{}
+	v2Base := CustomImageSpec{Version: 2, Providers: &emptyProviders}
+	if vs := v2Base.Validate(); len(vs) != 0 {
+		t.Fatalf("v2 base violations: %+v", vs)
+	}
+	if v2Base.VariantKey() != RuntimeVariantBase {
+		t.Fatalf("v2Base.VariantKey() = %q, want %q", v2Base.VariantKey(), RuntimeVariantBase)
+	}
+	v2FullDefault := CustomImageSpec{Version: 2}
+	if v2FullDefault.VariantKey() != "" {
+		t.Fatalf("v2FullDefault.VariantKey() = %q, want empty", v2FullDefault.VariantKey())
+	}
+	if v2Base.Hash() == v2FullDefault.Hash() {
+		t.Fatal("v2 empty providers [] must hash differently from omitted providers")
+	}
+
+	// v2 with unordered providers normalizes deterministically and renders FROM base.
+	p1 := []string{"codex", "claude-code"}
+	p2 := []string{"claude-code", "codex"}
+	s1 := CustomImageSpec{Version: 2, Providers: &p1}
+	s2 := CustomImageSpec{Version: 2, Providers: &p2}
+	if s1.Hash() != s2.Hash() || s1.VariantKey() != "claude-code+codex" {
+		t.Fatalf("normalized hash/variant mismatch: %s vs %s (%q)", s1.Hash(), s2.Hash(), s1.VariantKey())
+	}
+	back, err := ParseCustomImageSpec(v2Base.CanonicalJSON())
+	if err != nil || back.Providers == nil || len(*back.Providers) != 0 {
+		t.Fatalf("round trip v2 base: err=%v providers=%#v", err, back.Providers)
+	}
+	rendered, vs, err := RenderCustomImage(s1)
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("render v2: %v %+v", err, vs)
+	}
+	if !strings.Contains(rendered.Dockerfile, "custom image spec v2") || !strings.Contains(rendered.Dockerfile, "\nFROM base\n") {
+		t.Fatalf("unexpected v2 dockerfile:\n%s", rendered.Dockerfile)
+	}
+
+	// Rejects unknown or duplicate providers.
+	bad := []string{"codex", "unknown", "codex"}
+	if vs := (CustomImageSpec{Version: 2, Providers: &bad}).Validate(); len(vs) != 2 {
+		t.Fatalf("bad providers violations = %+v, want 2", vs)
 	}
 }

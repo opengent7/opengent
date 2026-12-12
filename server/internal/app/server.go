@@ -742,6 +742,21 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			ScanDBRepositories:     config.Repositories(cfg.ImageBuild.TrivyDBRepository),
 			ScanJavaDBRepositories: config.Repositories(cfg.ImageBuild.TrivyJavaDBRepository),
 		}, lc.Nodes, registrySvc, egressSvc, logger.With("component", "image-build"))
+		if variantRepo := registrySvc.PlatformVariantRepository(); variantRepo != "" && regSigner != nil {
+			inspectOpts := registry.InspectOptions{
+				InsecureRegistries:   cfg.Runtime.InsecureRegistries,
+				PrivateRegistries:    cfg.Runtime.PrivateRegistries,
+				PlatformRegistryHost: cfg.Registry.Host,
+				PlatformRegistryURL:  cfg.Registry.URL,
+				PlatformSigner:       regSigner,
+			}
+			builds.SetRuntimeVariantResolver(service.NewRuntimeVariantResolver(db, func(ctx context.Context, fullImageRef, platform string, selectedCLIs []string) (registry.SynthesizedVariant, error) {
+				return registry.SynthesizeRuntimeVariant(ctx, fullImageRef, platform, selectedCLIs, registry.SynthesizeOptions{
+					InspectOptions:   inspectOpts,
+					TargetRepository: variantRepo,
+				})
+			}, logger.With("component", "runtime-variants")))
+		}
 		customImages.SetBuilds(builds, lc.Queue.EnqueueImageBuildSweepNow)
 		runtimeRollouts.SetImageBuilds(true, lc.Queue.EnqueueImageBuildSweepNow)
 		instances.SetImageBuilds(true, lc.Queue.EnqueueImageBuildSweepNow)

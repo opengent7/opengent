@@ -1,10 +1,17 @@
 # 自定义镜像构建机运维
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；更新 6 沙箱驱动中 5 个支持自定义镜像，消除 `AGENTS.md §` 与旧待确认编号）
-> 关联代码：`server/internal/service/`、`server/internal/domain/`、`server/internal/nodeagent/`、`server/internal/provider/`、`server/internal/imagebuild/`、`server/internal/operator/`
+> 最后核对：2026-12-12（基线提交 feat/modular-runtime-variants；补充 D-143 模块化 Runtime Provider 变体基座按需合成与 Spec v2 `providers` 说明）
+> 关联代码：`server/internal/service/`、`server/internal/domain/`、`server/internal/registry/`、`server/internal/nodeagent/`、`server/internal/provider/`、`server/internal/imagebuild/`、`server/internal/operator/`
 
-自定义镜像（PRD §9.6，D-081）的构建在**构建机**上进行：超级管理员登记的 Docker 机器（运行普通的 Node Agent）或 K8s / K3s 集群（Operator 模式 A 或 API 直连模式 B，见下文"K8s / K3s 构建机"），不运行实例。方案见 `docs/archive/plan-custom-images.md` 第四节；本文是部署与排障。
+自定义镜像（PRD §9.6，D-081、D-143）的构建在**构建机**上进行：超级管理员登记的 Docker 机器（运行普通的 Node Agent）或 K8s / K3s 集群（Operator 模式 A 或 API 直连模式 B，见下文"K8s / K3s 构建机"），不运行实例。方案见 `docs/archive/plan-custom-images.md` 第四节与 `docs/design/decisions.md` D-143；本文是部署与排障。
+
+### 模块化 Runtime Provider 变体基座（D-143）
+
+- 自定义镜像规范 `version: 2` 新增可选字段 `providers`（枚举子集 `antigravity`、`claude-code`、`codex`、`opencode`、`pi`；空数组 `[]` 表示 0 Provider 最小底座 `base`，省略或 `version: 1` 表示默认完整版 `full`）。
+- 要求目标 Runtime 版本基于模块化 `runtime/Dockerfile` 构建（带 `io.opengent.runtime.cli_order` 标签，5 个内置 CLI 通过 `COPY --link` 拆层并各自写入 `/opt/opengent/runtime.d/cli/<key>.json`）；对早于模块化拆层的旧版 Runtime 发起自定义 `providers` 构建时，`:build` 直接返回 `409 INVALID_STATE`（`details.reason = "runtime_variants_unsupported"`）。
+- 控制面在派发构建前通过 `go-containerregistry` 从 `full` 镜像无重压缩合成目标架构的变体基座并推送到平台内置仓库 `<namespace>/platform/runtime-variants`，在 `runtime_version_variants` 表按 `(runtime_version_id, variant_key, platform)` 缓存复用，后续构建直接命中缓存并作为完整平台基座进入构建、校验、Trivy 扫描与配额计量（不占用租户配额，不触发基础层扫描阻断，且与标准版逐字节共享层 digest）。
+- 升级注意：提交 Spec v2（含 `providers`）前须先将 `server`、`gateway`、`node` 与 `operator` 同步升级到支持 Spec v2 的版本，否则旧版构建机重新渲染规范时会因未知字段拒绝。
 
 ## 前提
 

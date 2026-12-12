@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -248,6 +249,10 @@ func (s *CatalogService) persistRegisteredRuntime(
 			}
 		}
 
+		cliOrder := manifest.CLIOrder
+		if cliOrder == nil {
+			cliOrder = []string{}
+		}
 		var err error
 		row, err = q.CreateRuntimeVersion(ctx, sqlc.CreateRuntimeVersionParams{
 			ID:                  ids.New(ids.RuntimeVersion),
@@ -260,6 +265,7 @@ func (s *CatalogService) persistRegisteredRuntime(
 			Features:            manifest.Features,
 			InstalledClis:       clisRaw,
 			ManifestSource:      source,
+			CliOrder:            cliOrder,
 		})
 		if err != nil {
 			return conflictOr(err, "runtime version already exists with a different image digest")
@@ -356,5 +362,47 @@ func readManifestFile(path string) (domain.RuntimeManifest, error) {
 	if err != nil {
 		return domain.RuntimeManifest{}, err
 	}
-	return domain.ParseRuntimeManifestJSON(raw)
+	m, err := domain.ParseRuntimeManifestJSON(raw)
+	if err != nil {
+		return domain.RuntimeManifest{}, err
+	}
+	fragDir := filepath.Join(filepath.Dir(path), "runtime.d", "cli")
+	if entries, rerr := os.ReadDir(fragDir); rerr == nil {
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			ff, oerr := os.Open(filepath.Join(fragDir, e.Name())) //nolint:gosec // 同目录离线清单片段
+			if oerr != nil {
+				return domain.RuntimeManifest{}, oerr
+			}
+			finfo, serr := ff.Stat()
+			if serr != nil {
+				_ = ff.Close()
+				return domain.RuntimeManifest{}, serr
+			}
+			if !finfo.Mode().IsRegular() {
+				_ = ff.Close()
+				continue
+			}
+			if finfo.Size() > domain.MaxRuntimeCLIFragmentBytes {
+				_ = ff.Close()
+				return domain.RuntimeManifest{}, domain.ErrRuntimeManifestTooLarge
+			}
+			fraw, rdErr := io.ReadAll(io.LimitReader(ff, domain.MaxRuntimeCLIFragmentBytes+1))
+			_ = ff.Close()
+			if rdErr != nil {
+				return domain.RuntimeManifest{}, rdErr
+			}
+			frag, pErr := domain.ParseRuntimeCLIFragmentJSON(fraw)
+			if pErr != nil {
+				return domain.RuntimeManifest{}, pErr
+			}
+			if m.CLIs == nil {
+				m.CLIs = make(map[string]string, len(entries))
+			}
+			m.CLIs[frag.Key] = frag.Version
+		}
+	}
+	return m, nil
 }

@@ -501,3 +501,10 @@ func (s *RegistryService) BuildPullToken(tenantID, imageRef, buildID string, ttl
 }
 
 func (s *RegistryService) Host() string { return s.cfg.Host }
+
+func (s *RegistryService) PlatformVariantRepository() string {
+	if !s.Enabled() {
+		return ""
+	}
+	return s.cfg.Namespace + "/" + domain.RegistryPlatformDir + "/runtime-variants"
+}
