@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -2832,5 +2833,156 @@ func TestRound9FinalRegressions(t *testing.T) {
 	opsUsed := maxSecretScanOps - budget
 	if opsUsed > 64 {
 		t.Fatalf("nested query depth-12 used %d scan ops (expected linear <= 64, not exponential 2^12)", opsUsed)
+	}
+}
+
+func TestRound10FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		tsBefore = "2026-12-11T10:00:00Z"
+		tsMiddle = "2026-12-11T11:00:00Z"
+		tsAfter  = "2026-12-11T13:00:00Z"
+		tsEnd    = "2026-12-11T14:00:00Z"
+		v1Base   = `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
+	)
+
+	// 1. P1-01: Global merged select-candidates with 50+ rows succeeds without exhausting per-candidate scan budget.
+	rows := make([]T3ThreadSummary, 60)
+	for i := range rows {
+		rows[i] = T3ThreadSummary{
+			ThreadID: fmt.Sprintf("cand-%d", i), Status: "completed", LatestRunID: "r1",
+			UpdatedAt: tsAfter, Title: "routine change", Link: fmt.Sprintf("https://example.invalid/t/%d", i),
+		}
+	}
+	inRaw, _ := json.Marshal(T3ThreadListInput{ProjectID: "proj", Threads: &rows})
+	var selOut bytes.Buffer
+	if err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir()}, bytes.NewReader(inRaw), &selOut); err != nil {
+		t.Fatalf("select-candidates with 60 rows must succeed: %v", err)
+	}
+	var selRes CandidateSelectionResult
+	if err := json.Unmarshal(selOut.Bytes(), &selRes); err != nil || selRes.SelectedCount != 20 || selRes.DeferredCount != 40 {
+		t.Fatalf("unexpected 60-row selection result: err=%v res=%+v", err, selRes)
+	}
+
+	// 2. P1-02: X-Hub-Signature-256, SPA hash-route query, ?key=, and log-prefixed JSON Cookie/Env objects are blocked.
+	marker := strings.Repeat("a1", 32)
+	for _, tc := range []struct{ name, text string }{
+		{"hub-sig", "X-Hub-Signature-256: sha256=" + marker},
+		{"hub-sig-json", `{"X-Hub-Signature-256":["sha256=` + marker + `"]}`},
+		{"hash-route-query", "https://example.invalid/#/callback?%74oken=" + marker},
+		{"provider-key-query", "https://example.invalid/endpoint?key=" + marker},
+		{"prefixed-cookie-json", `debug: {"Name":"og_pv","Value":"` + marker + `","Path":"/"}`},
+		{"prefixed-env-json", `config: {"name":"ANTHROPIC_AUTH_TOKEN","value":"` + marker + `"}`},
+	} {
+		t.Run("r10-cred-"+tc.name, func(t *testing.T) {
+			if checkNoSecrets(tc.text) == nil {
+				t.Fatalf("checkNoSecrets must reject %s", tc.name)
+			}
+		})
+	}
+
+	// 3. P1-03: Prior short SHA followed by V1 migration with two distinct full SHAs sharing that prefix must fail.
+	shortDir := t.TempDir()
+	shortRef := "https://example.invalid/owner/repo/commit/1234567"
+	refA := shortRef + strings.Repeat("a", 33)
+	refB := shortRef + strings.Repeat("b", 33)
+	_, _, _ = RecordJudgeScores(loaded, shortDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "recent", RunID: "r1", Status: "completed", RecordedAt: tsAfter,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+	}, "rev", "drv", "mdl")
+	if _, _, err := RecordFindingTransition(loaded, shortDir, FindingInput{
+		ProjectID: "proj", RecordedAt: tsEnd, Event: "pr_merged",
+		Finding: LedgerFinding{Category: "cause", RefURL: shortRef, RefType: "commit"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mkV1 := func(th, u string) string {
+		s := strings.Replace(v1Base, `"threadId":"old"`, `"threadId":"`+th+`"`, 1)
+		return strings.Replace(s, `"resolved":false`, `"resolved":true,"prUrl":"`+u+`"`, 1)
+	}
+	_ = os.WriteFile(filepath.Join(shortDir, v1ScoresName), []byte(mkV1("o1", refA)+"\n"+mkV1("o2", refB)+"\n"), 0o600)
+	if _, derr := MigrateV1Ledger(loaded, shortDir, "proj", true); derr == nil {
+		t.Fatalf("prior short SHA + two full SHAs sharing prefix must fail dry-run")
+	}
+	if _, merr := MigrateV1Ledger(loaded, shortDir, "proj", false); merr == nil {
+		t.Fatalf("prior short SHA + two full SHAs sharing prefix must fail migration")
+	}
+
+	// 4. P1-04: Case-insensitive duplicate projectId/projectID in V1 state.json must be rejected.
+	caseDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(caseDir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(caseDir, v1StateName), []byte(`{"projectId":"proj","projectID":"different"}`), 0o600)
+	if _, derr := MigrateV1Ledger(loaded, caseDir, "", true); derr == nil {
+		t.Fatalf("case-folded duplicate projectId/projectID must fail dry-run")
+	}
+	if _, merr := MigrateV1Ledger(loaded, caseDir, "", false); merr == nil {
+		t.Fatalf("case-folded duplicate projectId/projectID must fail migration")
+	}
+
+	// 5. P1-05: Deleting finishedAt on a live revision of a V1-migrated thread must mark corrupt on replay.
+	revDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(revDir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loaded, revDir, "proj", false); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = RecordJudgeScores(loaded, revDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "old", RunID: "r1", Status: "completed", RecordedAt: tsAfter, TaskFinishedAt: tsAfter,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = RecordJudgeScores(loaded, revDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "old", RunID: "r1", Status: "completed", RecordedAt: tsEnd, TaskFinishedAt: tsAfter, Supersede: true,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawRev, _ := os.ReadFile(filepath.Join(revDir, eventsV2Name))
+	revLines := strings.Split(strings.TrimSuffix(string(rawRev), "\n"), "\n")
+	var lastRev LedgerEvent
+	_ = json.Unmarshal([]byte(revLines[len(revLines)-1]), &lastRev)
+	lastRev.Task.FinishedAt = ""
+	encRev, _ := marshalJSONNoEscape(lastRev)
+	revLines[len(revLines)-1] = string(encRev)
+	_ = os.WriteFile(filepath.Join(revDir, eventsV2Name), []byte(strings.Join(revLines, "\n")+"\n"), 0o600)
+	if _, corruptRev, _ := readLedgerEvents(revDir, loaded); corruptRev == 0 {
+		t.Fatalf("live revision of V1 thread with missing finishedAt must mark corrupt on replay")
+	}
+
+	// 6. P1-06: Injecting an unchanged scorer from a different predecessor into a revision event must mark corrupt.
+	mixDir := t.TempDir()
+	effEv, _, _ := RecordJudgeScores(loaded, mixDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: tsBefore,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+	}, "rev", "drv", "mdl")
+	_, _, _ = RecordJudgeScores(loaded, mixDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: tsMiddle,
+		Judgments: map[string]JudgeScoreItem{"test-quality": {Label: "well_tested", Category: "pass"}},
+	}, "rev", "drv", "mdl")
+	_, _, err = RecordJudgeScores(loaded, mixDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: tsEnd, Supersede: true,
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "highly_efficient", Category: "pass"},
+			"test-quality": {Label: "missing_or_partial_coverage", Category: "cause"},
+		},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawMix, _ := os.ReadFile(filepath.Join(mixDir, eventsV2Name))
+	mixLines := strings.Split(strings.TrimSuffix(string(rawMix), "\n"), "\n")
+	var lastMix LedgerEvent
+	_ = json.Unmarshal([]byte(mixLines[len(mixLines)-1]), &lastMix)
+	lastMix.Scores["efficiency"] = effEv.Scores["efficiency"]
+	encMix, _ := marshalJSONNoEscape(lastMix)
+	mixLines[len(mixLines)-1] = string(encMix)
+	_ = os.WriteFile(filepath.Join(mixDir, eventsV2Name), []byte(strings.Join(mixLines, "\n")+"\n"), 0o600)
+	if _, corruptMix, _ := readLedgerEvents(mixDir, loaded); corruptMix == 0 {
+		t.Fatalf("unchanged overlapped scorer pointing to different predecessor must mark corrupt")
 	}
 }

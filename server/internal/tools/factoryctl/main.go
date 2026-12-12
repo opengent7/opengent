@@ -212,12 +212,30 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	if err != nil {
 		return err
 	}
+	// P1-01: Check each candidate independently with its own scan budget so global paginated
+	// thread lists (50+ threads) never exhaust a single shared 512-op scan budget!
+	if err := checkNoSecrets(res.ProjectID); err != nil {
+		return errors.New("select-candidates output blocked: potential credential detected")
+	}
+	for _, s := range res.RequiredScorers {
+		if err := checkNoSecrets(s); err != nil {
+			return errors.New("select-candidates output blocked: potential credential detected")
+		}
+	}
+	for _, group := range [][]CandidateDecision{res.Selected, res.Skipped} {
+		for _, item := range group {
+			itemRaw, merr := marshalJSONNoEscape(item)
+			if merr != nil {
+				return merr
+			}
+			if err := checkNoSecrets(string(itemRaw)); err != nil {
+				return errors.New("select-candidates output blocked: potential credential detected")
+			}
+		}
+	}
 	encoded, err := marshalJSONIndentNoEscape(res)
 	if err != nil {
 		return err
-	}
-	if err := checkNoSecrets(string(encoded)); err != nil {
-		return errors.New("select-candidates output blocked: potential credential detected")
 	}
 	_, err = stdout.Write(encoded)
 	return err
