@@ -136,7 +136,7 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 					stagePrompt = info.PromptFile
 				}
 			}
-			out.Expected = append(out.Expected, ExpectedScheduleEntry{
+			entry := ExpectedScheduleEntry{
 				Automation:      slug,
 				DisplayName:     display,
 				Enabled:         auto.IsEnabled(),
@@ -148,7 +148,13 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 				LocalTimeOfDay:  localTime,
 				LocalWeekdays:   localDays,
 				ThinPrompt:      renderThinPrompt(loaded, slug, auto),
-			})
+			}
+			for _, field := range []string{entry.Automation, entry.DisplayName, entry.Stage, entry.StagePromptFile, entry.ScheduledTaskID, entry.ThinPrompt} {
+				if err := checkNoSecrets(field); err != nil {
+					return nil, errors.New("expected schedule plan rejected: matched secret pattern")
+				}
+			}
+			out.Expected = append(out.Expected, entry)
 		}
 	}
 
@@ -226,7 +232,7 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 			}
 			status := "in_sync"
 			if actual.promptOmitted {
-				diffs = append(diffs, "prompt: omitted from schedule summary; fetch full task via get_scheduled_task(scheduledTaskId) before determining sync/drift")
+				diffs = append(diffs, "prompt: omitted from schedule summary; fetch full task via list_scheduled_tasks({scheduledTaskId}) and merge before determining sync/drift")
 				status = "incomplete"
 			} else {
 				if strings.TrimSpace(actual.Prompt) != strings.TrimSpace(exp.ThinPrompt) {

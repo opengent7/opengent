@@ -237,6 +237,7 @@ type FindingState struct {
 	Status           string   `json:"status"` // observed | proposed | pr_open | monitoring | verified | reopened
 	UniqueTaskKeys   []string `json:"uniqueTaskKeys"`
 	UnresolvedCount  int      `json:"unresolvedCount"`
+	PostMergeTasks   int      `json:"postMergeTasks,omitempty"`
 	ActiveRefType    string   `json:"activeRefType,omitempty"`
 	ActiveRefURL     string   `json:"activeRefUrl,omitempty"`
 	OpenRefs         []string `json:"openRefs,omitempty"`
@@ -1134,6 +1135,12 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 	if err := checkURLQuerySecrets(s, depth, budget); err != nil {
 		return err
 	}
+	if err := checkLogfmtCredentialPairs(s); err != nil {
+		return err
+	}
+	if err := checkYAMLCredentialPairs(s); err != nil {
+		return err
+	}
 	for _, m := range kvSecretPattern.FindAllStringSubmatch(s, -1) {
 		val := ""
 		for _, g := range m[1:] {
@@ -1149,6 +1156,244 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 		if val != "" && !safeRedactionValue.MatchString(val) {
 			return errors.New("payload rejected: matched plaintext secret assignment")
 		}
+	}
+	return nil
+}
+
+// checkLogfmtCredentialPairs detects structured text log lines (e.g. slog.TextHandler)
+// containing both name=<SENSITIVE_KEY> (or key=...) and value=<NON_REDACTED> (or raw=...).
+func checkLogfmtCredentialPairs(s string) error {
+	for _, line := range strings.Split(s, "\n") {
+		lower := strings.ToLower(line)
+		if (!strings.Contains(lower, "name=") && !strings.Contains(lower, "key=")) ||
+			(!strings.Contains(lower, "value=") && !strings.Contains(lower, "raw=")) {
+			continue
+		}
+		hasSensitiveName := false
+		var vals []string
+		i := 0
+		n := len(line)
+		for i < n {
+			for i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == ',' || line[i] == ';') {
+				i++
+			}
+			if i >= n {
+				break
+			}
+			kStart := i
+			for i < n && line[i] != '=' && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
+				i++
+			}
+			if i >= n || line[i] != '=' {
+				for i < n && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
+					i++
+				}
+				continue
+			}
+			k := strings.Trim(line[kStart:i], `"'`)
+			i++ // skip '='
+			var v string
+			if i < n && (line[i] == '"' || line[i] == '\'') {
+				q := line[i]
+				vStart := i
+				i++
+				for i < n {
+					if q == '"' && line[i] == '\\' && i+1 < n {
+						i += 2
+						continue
+					}
+					if line[i] == q {
+						i++
+						break
+					}
+					i++
+				}
+				rawQuoted := line[vStart:i]
+				if q == '"' {
+					if unq, err := strconv.Unquote(rawQuoted); err == nil {
+						v = unq
+					} else {
+						v = strings.Trim(rawQuoted, `"`)
+					}
+				} else {
+					v = strings.Trim(rawQuoted, `'`)
+				}
+			} else {
+				vStart := i
+				for i < n && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
+					i++
+				}
+				v = line[vStart:i]
+			}
+			if strings.EqualFold(k, "name") || strings.EqualFold(k, "key") {
+				if sensitiveKeyNamePattern.MatchString(strings.TrimSpace(v)) {
+					hasSensitiveName = true
+				}
+			}
+			if strings.EqualFold(k, "value") || strings.EqualFold(k, "raw") {
+				vals = append(vals, v)
+			}
+		}
+		if hasSensitiveName {
+			for _, v := range vals {
+				tv := strings.TrimSpace(v)
+				if tv != "" && !safeRedactionValue.MatchString(tv) {
+					return errors.New("payload rejected: structured log credential pair holds non-redacted value")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func parseYAMLScalarValue(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	if v[0] == '"' {
+		for i := 1; i < len(v); i++ {
+			if v[i] == '\\' && i+1 < len(v) {
+				i++
+				continue
+			}
+			if v[i] == '"' {
+				if unq, err := strconv.Unquote(v[:i+1]); err == nil {
+					return unq
+				}
+				return v[1:i]
+			}
+		}
+		return strings.Trim(v, `"`)
+	}
+	if v[0] == '\'' {
+		var b strings.Builder
+		for i := 1; i < len(v); i++ {
+			if v[i] == '\'' {
+				if i+1 < len(v) && v[i+1] == '\'' {
+					b.WriteByte('\'')
+					i++
+					continue
+				}
+				return b.String()
+			}
+			b.WriteByte(v[i])
+		}
+		return b.String()
+	}
+	if idx := strings.Index(v, " #"); idx >= 0 {
+		v = strings.TrimSpace(v[:idx])
+	}
+	if idx := strings.Index(v, "\t#"); idx >= 0 {
+		v = strings.TrimSpace(v[:idx])
+	}
+	return v
+}
+
+// checkYAMLCredentialPairs detects YAML mapping entries (e.g. Kubernetes env items)
+// where a sensitive `name:`/`key:` field has a sibling `value:`/`raw:` field holding a non-redacted scalar.
+// Safe references like `valueFrom: { secretKeyRef: ... }` and redacted values like `"[REDACTED]"` are allowed.
+func checkYAMLCredentialPairs(s string) error {
+	if !strings.Contains(s, ":") {
+		return nil
+	}
+	type yamlBlock struct {
+		indent           int
+		hasSensitiveName bool
+		values           []string
+	}
+	var stack []yamlBlock
+	flushBlock := func(b yamlBlock) error {
+		if b.hasSensitiveName {
+			for _, v := range b.values {
+				tv := strings.TrimSpace(v)
+				if tv != "" && !safeRedactionValue.MatchString(tv) {
+					return errors.New("payload rejected: YAML credential pair holds non-redacted value")
+				}
+			}
+		}
+		return nil
+	}
+	for _, rawLine := range strings.Split(s, "\n") {
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if trimmed == "---" || trimmed == "..." {
+			for len(stack) > 0 {
+				if err := flushBlock(stack[len(stack)-1]); err != nil {
+					return err
+				}
+				stack = stack[:len(stack)-1]
+			}
+			continue
+		}
+		indent := 0
+		pos := 0
+		for pos < len(rawLine) && (rawLine[pos] == ' ' || rawLine[pos] == '\t') {
+			if rawLine[pos] == '\t' {
+				indent += 2
+			} else {
+				indent++
+			}
+			pos++
+		}
+		isListItem := false
+		if pos < len(rawLine) && rawLine[pos] == '-' && (pos+1 == len(rawLine) || rawLine[pos+1] == ' ' || rawLine[pos+1] == '\t') {
+			isListItem = true
+			pos++
+			indent++
+			for pos < len(rawLine) && (rawLine[pos] == ' ' || rawLine[pos] == '\t') {
+				if rawLine[pos] == '\t' {
+					indent += 2
+				} else {
+					indent++
+				}
+				pos++
+			}
+		}
+		rest := strings.TrimSpace(rawLine[pos:])
+		colonIdx := strings.IndexByte(rest, ':')
+		if colonIdx <= 0 {
+			continue
+		}
+		if colonIdx+1 < len(rest) && rest[colonIdx+1] != ' ' && rest[colonIdx+1] != '\t' {
+			continue
+		}
+		key := strings.Trim(strings.TrimSpace(rest[:colonIdx]), `"'`)
+		val := parseYAMLScalarValue(rest[colonIdx+1:])
+
+		for len(stack) > 0 {
+			top := stack[len(stack)-1]
+			if top.indent > indent || (isListItem && top.indent >= indent) {
+				if err := flushBlock(top); err != nil {
+					return err
+				}
+				stack = stack[:len(stack)-1]
+			} else {
+				break
+			}
+		}
+		if len(stack) == 0 || stack[len(stack)-1].indent < indent {
+			stack = append(stack, yamlBlock{indent: indent})
+		}
+		cur := &stack[len(stack)-1]
+		if strings.EqualFold(key, "name") || strings.EqualFold(key, "key") {
+			if val != "" && sensitiveKeyNamePattern.MatchString(strings.TrimSpace(val)) {
+				cur.hasSensitiveName = true
+			}
+		}
+		if strings.EqualFold(key, "value") || strings.EqualFold(key, "raw") {
+			if val != "" {
+				cur.values = append(cur.values, val)
+			}
+		}
+	}
+	for len(stack) > 0 {
+		if err := flushBlock(stack[len(stack)-1]); err != nil {
+			return err
+		}
+		stack = stack[:len(stack)-1]
 	}
 	return nil
 }
@@ -1682,8 +1927,9 @@ type replayCauseKey struct {
 }
 
 type liveTaskWatermark struct {
-	hasFin  bool
-	finTime time.Time
+	hasFin    bool
+	finTime   time.Time
+	isPending bool
 }
 
 type replayIntegrityState struct {
@@ -1734,16 +1980,17 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 	case "evidence_pending":
 		if ev.Task != nil {
 			ck := legacyCutoffKey(ev.ProjectID, ev.Task.RootThreadID)
-			wm := liveTaskWatermark{}
+			wm := liveTaskWatermark{isPending: true}
 			if strings.TrimSpace(ev.Task.FinishedAt) != "" {
 				if ft, err := parseTimestamp(ev.Task.FinishedAt); err == nil {
-					wm = liveTaskWatermark{hasFin: true, finTime: ft}
+					wm.hasFin = true
+					wm.finTime = ft
 				}
 			}
-			if cutoff, hasCutoff := rs.legacyCutoffs[ck]; hasCutoff {
-				if !wm.hasFin || !wm.finTime.After(cutoff) {
-					return fmt.Errorf("live evidence_pending for thread %s missing or at/before V1 legacy cutoff", ck)
-				}
+			// evidence_pending without finishedAt is allowed (deferring until completedAt is confirmed),
+			// but an explicit finishedAt at/before V1 cutoff is still rejected as a historical run.
+			if cutoff, hasCutoff := rs.legacyCutoffs[ck]; hasCutoff && wm.hasFin && !wm.finTime.After(cutoff) {
+				return fmt.Errorf("live evidence_pending for thread %s has finishedAt at/before V1 legacy cutoff", ck)
 			}
 			rs.liveByThread[ck] = append(rs.liveByThread[ck], wm)
 		}
@@ -1758,6 +2005,12 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 					cutoffTm = ft
 				}
 				for _, priorLive := range rs.liveByThread[ck] {
+					if priorLive.isPending {
+						if priorLive.hasFin && !priorLive.finTime.After(cutoffTm) {
+							return fmt.Errorf("v1_migration cutoff for %s conflicts with existing live evidence_pending (<= cutoff finishedAt)", ck)
+						}
+						continue
+					}
 					if !priorLive.hasFin || !priorLive.finTime.After(cutoffTm) {
 						return fmt.Errorf("v1_migration cutoff for %s conflicts with existing live task (missing or <= cutoff finishedAt)", ck)
 					}
@@ -2799,24 +3052,50 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		}
 		curState := ComputeLedgerState(loaded, existing, corrupt, in.ProjectID, nil)
 
-		// Unconditionally enforce V1 legacy cutoff watermark.
+		// Unconditionally enforce V1 legacy cutoff watermark:
+		// - task_scored ALWAYS requires taskFinishedAt strictly after cutoff;
+		// - evidence_pending allows empty taskFinishedAt (when completedAt cannot be confirmed yet),
+		//   while still rejecting any explicit taskFinishedAt <= cutoff.
 		if cutoffStr, hasCutoff := curState.LegacyCutoffs[legacyCutoffKey(in.ProjectID, canonThread)]; hasCutoff {
 			if finishedAtStr == "" {
-				return fmt.Errorf("thread %s was migrated from V1 (legacy cutoff %s); provide taskFinishedAt strictly after cutoff to score a newer run", canonThread, cutoffStr)
-			}
-			cutoffTime, cerr := parseTimestamp(cutoffStr)
-			if cerr == nil && !finishedAtTime.After(cutoffTime) {
-				return fmt.Errorf("thread %s run %s finishedAt (%s) is at or before V1 legacy cutoff (%s); refusing to double-score historical V1 task", canonThread, in.RunID, finishedAtStr, cutoffStr)
+				if evComplete {
+					return fmt.Errorf("thread %s was migrated from V1 (legacy cutoff %s); provide taskFinishedAt strictly after cutoff to score a newer run", canonThread, cutoffStr)
+				}
+			} else {
+				cutoffTime, cerr := parseTimestamp(cutoffStr)
+				if cerr == nil && !finishedAtTime.After(cutoffTime) {
+					return fmt.Errorf("thread %s run %s finishedAt (%s) is at or before V1 legacy cutoff (%s); refusing to double-score historical V1 task", canonThread, in.RunID, finishedAtStr, cutoffStr)
+				}
 			}
 		}
 
 		tKey := taskKeyFor(in.ProjectID, canonThread, in.RunID)
 
 		if !evComplete {
+			var priorPending []LedgerEvent
+			for _, ex := range existing {
+				if ex.Event == "evidence_pending" && ex.Task != nil &&
+					taskKeyFor(ex.ProjectID, canonicalThreadID(ex.Task.RootThreadID), ex.Task.RunID) == tKey {
+					priorPending = append(priorPending, ex)
+				}
+			}
+			for _, prev := range priorPending {
+				if prev.Task != nil && prev.Task.FinishedAt == finishedAtStr && prev.Task.Status == in.Status && prev.Task.Kind == in.Kind {
+					storedEvent = prev
+					zero := 0
+					state = ComputeLedgerState(loaded, existing, corrupt, in.ProjectID, &zero)
+					return nil
+				}
+			}
+			evID := deterministicEventID("live", "evidence_pending", in.ProjectID, canonThread, in.RunID)
+			if len(priorPending) > 0 {
+				// Supplementary retry with refined metadata (e.g. discovered taskFinishedAt while still awaiting full transcript).
+				evID = deterministicEventID("live", "evidence_pending", in.ProjectID, canonThread, in.RunID, finishedAtStr, in.Status, in.Kind)
+			}
 			ev := LedgerEvent{
 				SchemaVersion: 2,
 				Event:         "evidence_pending",
-				EventID:       deterministicEventID("live", "evidence_pending", in.ProjectID, canonThread, in.RunID),
+				EventID:       evID,
 				RecordedAt:    recordedAt,
 				ProjectID:     in.ProjectID,
 				Source:        "live",
@@ -3268,6 +3547,19 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 				return errors.New("taskKey is not an existing failed task for the specified project and categories")
 			}
 		}
+		if in.Event == "pr_merged" && len(findingCopy.TaskKeys) > 0 {
+			effectiveMergeStr := findingCopy.MergedAt
+			if effectiveMergeStr == "" {
+				effectiveMergeStr = ts
+			}
+			mergeInstant, _ := parseTimestamp(effectiveMergeStr)
+			effTimes := computeTaskEffectiveTimes(existing, in.ProjectID)
+			for _, tk := range findingCopy.TaskKeys {
+				if ft, ok := effTimes[tk]; ok && ft.After(mergeInstant) {
+					return errors.New("pr_merged finding.taskKeys cannot include tasks completed after mergedAt")
+				}
+			}
+		}
 
 		for _, cat := range cats {
 			fs, exists := curState.Findings[cat]
@@ -3326,6 +3618,13 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 				}
 				if findingCopy.RefURL != "" && fs.ActiveRefURL != "" && !sameCanonicalRef(findingCopy.RefURL, fs.ActiveRefURL) {
 					return errors.New("active monitoring ref does not match verification refUrl")
+				}
+				windowSize := curState.Windows.WindowSize
+				if windowSize <= 0 {
+					windowSize = 20
+				}
+				if fs.PostMergeTasks < windowSize {
+					return fmt.Errorf("category cannot record verification_completed before completing full post-merge observation window (%d/%d tasks)", fs.PostMergeTasks, windowSize)
 				}
 			case "finding_reopened":
 				if curStatus != "monitoring" && curStatus != "verified" && curStatus != "pr_open" {
@@ -3743,7 +4042,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					if len(ev.Finding.TaskKeys) > 0 {
 						rr.covered = map[string]bool{}
 						for _, tk := range ev.Finding.TaskKeys {
-							if _, failedNow := ct.activeFailed[tk]; failedNow {
+							if failTm, failedNow := ct.activeFailed[tk]; failedNow && !failTm.After(mergedAt) {
 								rr.covered[tk] = true
 							}
 						}
@@ -3960,6 +4259,12 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			rr := ct.refs[rk]
 			if rr.status == "pr_open" || rr.status == "merged" {
 				for tk := range rr.covered {
+					if rr.status == "merged" {
+						if failTm, ok := ct.activeFailed[tk]; ok && failTm.After(rr.mergedAt) {
+							// A merged ref can NEVER cover a task whose final effective completion time is after mergedAt!
+							continue
+						}
+					}
 					coveredUnion[tk] = true
 				}
 			}
@@ -3995,6 +4300,15 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 		slices.Sort(unresolvedForCause)
 
+		postMergeTasks := 0
+		if hasMergedRef {
+			for _, te := range ordered {
+				if te.projectID == ct.projectID && te.effectiveTime.After(latestMergedAt) {
+					postMergeTasks++
+				}
+			}
+		}
+
 		// Derive final status from all refs: any remaining open PR keeps status=pr_open & suppresses duplicate proposals.
 		if len(openRefs) > 0 {
 			ct.status = "pr_open"
@@ -4004,6 +4318,9 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			}
 		} else if (ct.status == "monitoring" || ct.status == "verified") && hasPostMergeRecurrence {
 			ct.status = "reopened"
+		} else if ct.status == "verified" && (!hasMergedRef || postMergeTasks < wSize) {
+			// Replay guard: never treat a premature verification_completed as verified before a full post-merge window!
+			ct.status = "monitoring"
 		}
 
 		fs := FindingState{
@@ -4012,6 +4329,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			Status:           ct.status,
 			UniqueTaskKeys:   sortedKeys(ct.activeFailed),
 			UnresolvedCount:  len(unresolvedForCause),
+			PostMergeTasks:   postMergeTasks,
 			ActiveRefType:    ct.activeRefType,
 			ActiveRefURL:     ct.activeRefURL,
 			OpenRefs:         openRefs,
@@ -4160,6 +4478,59 @@ type T3ThreadSummary struct {
 	CreatedAt          string `json:"createdAt"`
 	Link               string `json:"link"`
 	ScheduledTaskID    string `json:"scheduledTaskId"`
+	FirstMessageID     string `json:"firstMessageId,omitempty"`
+}
+
+func computeTaskEffectiveTimes(events []LedgerEvent, projectID string) map[string]time.Time {
+	type track struct {
+		hasFin bool
+		eff    time.Time
+	}
+	tracks := map[string]*track{}
+	for _, ev := range events {
+		if ev.Event != "task_scored" || ev.Task == nil {
+			continue
+		}
+		if projectID != "" && ev.ProjectID != projectID {
+			continue
+		}
+		evTime, _ := parseTimestamp(ev.RecordedAt)
+		canonThread := canonicalThreadID(ev.Task.RootThreadID)
+		tKey := taskKeyFor(ev.ProjectID, canonThread, ev.Task.RunID)
+		tr, exists := tracks[tKey]
+		if !exists {
+			eff := evTime
+			hasFin := false
+			if ev.Task.FinishedAt != "" {
+				if ft, err := parseTimestamp(ev.Task.FinishedAt); err == nil {
+					eff = ft
+					hasFin = true
+				}
+			}
+			tracks[tKey] = &track{hasFin: hasFin, eff: eff}
+		} else {
+			if ev.Task.FinishedAt != "" {
+				if ft, err := parseTimestamp(ev.Task.FinishedAt); err == nil {
+					tr.hasFin = true
+					tr.eff = ft
+				}
+			} else if !tr.hasFin {
+				tr.eff = evTime
+			}
+		}
+	}
+	out := make(map[string]time.Time, len(tracks))
+	for k, tr := range tracks {
+		out[k] = tr.eff
+	}
+	return out
+}
+
+func matchesScheduledTaskMessageID(msgID, taskID string) bool {
+	if taskID == "" {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(msgID), "scheduled-task-message:"+taskID+":")
 }
 
 type T3ThreadListInput struct {
@@ -4171,15 +4542,16 @@ type T3ThreadListInput struct {
 }
 
 type CandidateDecision struct {
-	RootThreadID           string `json:"rootThreadId"`
-	RawThreadID            string `json:"rawThreadId"`
-	RunID                  string `json:"runId"`
-	Status                 string `json:"status"`
-	FinishedAt             string `json:"finishedAt,omitempty"`
-	NeedsRunTimestampCheck bool   `json:"needsRunTimestampCheck,omitempty"`
-	Title                  string `json:"title,omitempty"`
-	Link                   string `json:"link,omitempty"`
-	Reason                 string `json:"reason,omitempty"`
+	RootThreadID             string `json:"rootThreadId"`
+	RawThreadID              string `json:"rawThreadId"`
+	RunID                    string `json:"runId"`
+	Status                   string `json:"status"`
+	FinishedAt               string `json:"finishedAt,omitempty"`
+	NeedsRunTimestampCheck   bool   `json:"needsRunTimestampCheck,omitempty"`
+	NeedsScheduleOriginCheck bool   `json:"needsScheduleOriginCheck,omitempty"`
+	Title                    string `json:"title,omitempty"`
+	Link                     string `json:"link,omitempty"`
+	Reason                   string `json:"reason,omitempty"`
 }
 
 type CandidateSelectionResult struct {
@@ -4268,6 +4640,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			reason:  "excluded_thread",
 		})
 	}
+	hasBoundSelfTask := false
 	for _, st := range list.ScheduledTasks {
 		for _, field := range []string{st.ScheduledTaskID, st.ProjectID, st.BoundThreadID} {
 			if err := checkNoSecrets(field); err != nil {
@@ -4289,6 +4662,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		if boundProj == "" {
 			boundProj = boundEmbProj
 		}
+		hasBoundSelfTask = true
 		extraExclusions = append(extraExclusions, scopedThreadExclusion{
 			canonID: canonicalThreadID(bound),
 			project: boundProj,
@@ -4341,7 +4715,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			proj = effectiveFilter
 		}
 
-		for _, idField := range []string{rowProj, embeddedProj, proj, rawID, canonID, runID, th.Status, finishedAt} {
+		for _, idField := range []string{rowProj, embeddedProj, proj, rawID, canonID, runID, th.Status, finishedAt, th.ScheduledTaskID, th.FirstMessageID} {
 			if err := checkNoSecrets(idField); err != nil {
 				return CandidateSelectionResult{}, errors.New("candidate metadata rejected: matched secret pattern")
 			}
@@ -4355,15 +4729,18 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			safeLink = "[REDACTED: contained potential credential]"
 		}
 
+		needsOriginCheck := selfTaskID != "" && !hasBoundSelfTask &&
+			strings.TrimSpace(th.ScheduledTaskID) == "" && strings.TrimSpace(th.FirstMessageID) == ""
 		base := CandidateDecision{
-			RootThreadID:           canonID,
-			RawThreadID:            rawID,
-			RunID:                  runID,
-			Status:                 th.Status,
-			FinishedAt:             finishedAt,
-			NeedsRunTimestampCheck: usedUpdatedAtFallback,
-			Title:                  safeTitle,
-			Link:                   safeLink,
+			RootThreadID:             canonID,
+			RawThreadID:              rawID,
+			RunID:                    runID,
+			Status:                   th.Status,
+			FinishedAt:               finishedAt,
+			NeedsRunTimestampCheck:   usedUpdatedAtFallback,
+			NeedsScheduleOriginCheck: needsOriginCheck,
+			Title:                    safeTitle,
+			Link:                     safeLink,
 		}
 
 		skip := func(reason string) {
@@ -4400,6 +4777,10 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 		if selfTaskID != "" && th.ScheduledTaskID == selfTaskID {
 			skip("self_improvement_scheduled_task")
+			continue
+		}
+		if matchesScheduledTaskMessageID(th.FirstMessageID, selfTaskID) {
+			skip("self_improvement_scheduled_message")
 			continue
 		}
 		matchedMarker := false

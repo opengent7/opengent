@@ -409,7 +409,7 @@ func runReport(args []string, stdout io.Writer) error {
 func runSchedulePlan(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("schedule-plan", flag.ContinueOnError)
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
-	currentPath := fs.String("current", "", "optional JSON file exported from T3 scheduled tasks (enrich prompt via get_scheduled_task because list_scheduled_tasks omits prompt)")
+	currentPath := fs.String("current", "", "optional JSON file exported from T3 scheduled tasks (enrich prompt via list_scheduled_tasks({scheduledTaskId}) when default summary omits prompt)")
 	projectID := fs.String("project-id", "", "optional expected T3 projectId")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -439,6 +439,15 @@ func runSchedulePlan(args []string, stdout io.Writer) error {
 	plan, err := BuildSchedulePlan(loaded, current, *projectID)
 	if err != nil {
 		return err
+	}
+	for _, item := range plan.Expected {
+		itemRaw, merr := marshalJSONNoEscape(item)
+		if merr != nil {
+			return merr
+		}
+		if err := checkNoSecrets(string(itemRaw)); err != nil {
+			return errors.New("schedule-plan output blocked: potential credential detected")
+		}
 	}
 	for _, item := range plan.Diffs {
 		itemRaw, merr := marshalJSONNoEscape(item)
