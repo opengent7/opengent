@@ -4965,3 +4965,378 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}
 	}
 }
+
+func TestRound19FinalRegressions(t *testing.T) {
+	repo := repoRootForTest(t)
+	loaded, err := LoadAndValidateFactory(repo)
+	if err != nil {
+		t.Fatalf("load repo: %v", err)
+	}
+	marker := "R19SYNTHMARKER777888999"
+	signKey := "OPENGENT_AUTH__SIGNING_KEY"
+
+	// 1. P1-01: Leading prose containing a colon ("Build failed at 10:30 UTC.") before YAML alias/merge + trailing prose.
+	for name, payload := range map[string]string{
+		"colon_prose_alias":          "Build failed at 10:30 UTC.\nref: &k " + signKey + "\nenv:\n  - name: *k\n    value: " + marker + "\nAfter prose.\n",
+		"colon_prose_both_sides":     "Build failed at 10:30 UTC.\nbase: &b\n  name: " + signKey + "\nenv:\n  - <<: *b\n    value: " + marker + "\nDone at 10:45 UTC.\n",
+		"colon_prose_no_trail_alias": "Build failed at 10:30 UTC.\nref: &k " + signKey + "\nenv:\n  - name: *k\n    value: " + marker + "\n",
+	} {
+		dir := t.TempDir()
+		rawScore, _ := json.Marshal(JudgeInput{
+			ProjectID: "proj", RootThreadID: "t-p101", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{
+				"efficiency": {Label: "mostly_efficient", Category: "pass", Summary: payload},
+			},
+		})
+		var out bytes.Buffer
+		if err := run([]string{"score-record", "--repo", repo, "--ledger-dir", dir, "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(rawScore), &out); err == nil ||
+			bytes.Contains(out.Bytes(), []byte(marker)) || strings.Contains(err.Error(), marker) {
+			t.Fatalf("P1-01/%s leaked marker or accepted: err=%v out=%s", name, err, out.String())
+		}
+		if rawEv, _ := os.ReadFile(filepath.Join(dir, eventsV2Name)); bytes.Contains(rawEv, []byte(marker)) {
+			t.Fatalf("P1-01/%s persisted marker in events-v2.jsonl", name)
+		}
+	}
+
+	// 2. P1-03 & P2-07: Make -n / Bash syntax error must NEVER expose FACTORY_LEDGER_DIR;
+	// stray positional args or omitted flag values must NEVER redirect writes to $HOME!
+	{
+		isoHome := t.TempDir()
+		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
+		goCacheOut, _ := exec.Command("go", "env", "GOCACHE").Output()
+		baseEnv := append(os.Environ(),
+			"HOME="+isoHome,
+			"GOPATH="+strings.TrimSpace(string(goPathOut)),
+			"GOCACHE="+strings.TrimSpace(string(goCacheOut)),
+		)
+		secretDir := "/tmp/" + signKey + "=" + marker
+		for _, target := range []string{"factory-migrate", "factory-report"} {
+			// make -n must NOT print secretDir!
+			mkDry := exec.Command("make", "-n", "-C", repo, target, "FACTORY_LEDGER_DIR="+secretDir)
+			mkDry.Env = baseEnv
+			outDry, _ := mkDry.CombinedOutput()
+			if bytes.Contains(outDry, []byte(marker)) {
+				t.Fatalf("P1-03: make -n %s leaked FACTORY_LEDGER_DIR: %s", target, string(outDry))
+			}
+			// Syntax error in FACTORY_ARGS must NOT echo secretDir!
+			mkSyn := exec.Command("make", "-C", repo, target, "FACTORY_LEDGER_DIR="+secretDir, "FACTORY_ARGS=--project-id ui (test)")
+			mkSyn.Env = baseEnv
+			outSyn, errSyn := mkSyn.CombinedOutput()
+			if errSyn == nil || bytes.Contains(outSyn, []byte(marker)) {
+				t.Fatalf("P1-03: make %s with shell syntax error leaked FACTORY_LEDGER_DIR: err=%v out=%s", target, errSyn, string(outSyn))
+			}
+		}
+
+		// P2-07: Stray positional argument or omitted --judge-driver value must reject BEFORE resolving ledger (never touch $HOME)!
+		bin := filepath.Join(t.TempDir(), "factoryctl-r19-bin")
+		if out, berr := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); berr != nil {
+			t.Fatalf("build subprocess binary: %v\n%s", berr, string(out))
+		}
+		rawScore, _ := json.Marshal(JudgeInput{
+			ProjectID: "proj", RootThreadID: "t-pos", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+		})
+		rehDir := t.TempDir()
+		for _, args := range [][]string{
+			{"score-record", "stray-positional", "--repo", repo, "--ledger-dir", rehDir, "--judge-driver", "drv", "--judge-model", "mdl"},
+			{"score-record", "--repo", repo, "--judge-driver", "--ledger-dir", rehDir, "--judge-model", "mdl"},
+			{"score-record", "--repo", repo, "--judge-driver", "--ledger-dir", "", "--judge-model", "mdl"},
+		} {
+			cmd := exec.Command(bin, args...)
+			cmd.Stdin = bytes.NewReader(rawScore)
+			cmd.Env = baseEnv
+			if out, err := cmd.CombinedOutput(); err == nil {
+				t.Fatalf("P2-07: expected failure for %v, got success: %s", args, string(out))
+			}
+		}
+		if _, statErr := os.Stat(filepath.Join(isoHome, ".opengent", "factory-self-improvement")); !os.IsNotExist(statErr) {
+			t.Fatalf("P2-07: unparsed flags silently created/wrote to default $HOME ledger!")
+		}
+	}
+
+	// 3. P2-02a: Rubric rollback (A -> B -> pending + dismiss -> restore A) keeps corruptLines=0,
+	// preserves dismissal, and allows writes to another project!
+	{
+		dir := t.TempDir()
+		rootB := copyFactoryFixture(t)
+		effPath := filepath.Join(rootB, ".factory", "scorers", "efficiency", "scorer.md")
+		origEff, _ := os.ReadFile(effPath)
+		_ = os.WriteFile(effPath, append(origEff, []byte("\n<!-- rubric B -->\n")...), 0o600)
+		loadedB, err := LoadAndValidateFactory(rootB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Fully score under rubric A.
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj-A", RootThreadID: "t-roll", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{
+				"efficiency":   {Label: "mostly_efficient", Category: "pass"},
+				"test-quality": {Label: "well_tested", Category: "pass"},
+			},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		// Under rubric B, record pending + dismissal.
+		evFalse := false
+		if _, _, err := RecordJudgeScores(loadedB, dir, JudgeInput{
+			ProjectID: "proj-A", RootThreadID: "t-roll", RunID: "r1", Status: "completed", EvidenceComplete: &evFalse,
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordJudgeScores(loadedB, dir, JudgeInput{
+			ProjectID: "proj-A", RootThreadID: "t-roll", RunID: "r1", Status: "completed", DismissReason: "not_applicable",
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		// Restore rubric A (loaded): replay MUST stay corrupt=0, dismissal intact, and another project can write!
+		evs, corr, rerr := readLedgerEvents(dir, loaded)
+		if rerr != nil || corr != 0 || len(evs) != 3 {
+			t.Fatalf("P2-02a rubric rollback corrupted valid history: err=%v corr=%d evs=%d", rerr, corr, len(evs))
+		}
+		stA := ComputeLedgerState(loaded, evs, corr, "proj-A", nil)
+		if stA.DismissedTasks[taskKeyFor("proj-A", "t-roll", "r1")] != "not_applicable" {
+			t.Fatalf("P2-02a dismissal lost after rubric rollback: %+v", stA.DismissedTasks)
+		}
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj-B", RootThreadID: "t-other", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T11:00:00Z", TaskFinishedAt: "2026-12-11T11:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatalf("P2-02a rubric rollback blocked writes to another project: %v", err)
+		}
+	}
+
+	// 4. P2-02b: Dismissed partial scores MUST be excluded from effective failures, metrics, gate, and verification windows!
+	{
+		dir := t.TempDir()
+		for i := range 3 {
+			tid := fmt.Sprintf("part-fail-%d", i)
+			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: tid, RunID: "r1", Status: "completed",
+				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "bad_cause"}},
+			}, "rev", "drv", "mdl"); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: tid, RunID: "r1", Status: "completed", DismissReason: "excluded_self_improvement",
+			}, "rev", "drv", "mdl"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// One fresh passing task MUST see 0 unresolved failures and proposalAllowed=false!
+		_, stGate, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "fresh-pass", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T11:00:00Z", TaskFinishedAt: "2026-12-11T11:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stGate.TotalTasksScored != 1 || stGate.Gate.UnresolvedUniqueTasks != 0 || stGate.Gate.ProposalAllowed {
+			t.Fatalf("P2-02b dismissed partial failures leaked into gate/metrics: total=%d gate=%+v", stGate.TotalTasksScored, stGate.Gate)
+		}
+
+		// Verification window check: 19 real post-merge tasks + 1 dismissed partial task MUST NOT satisfy 20-task window!
+		dirVer := t.TempDir()
+		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
+			ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+		}, "rev", "drv", "mdl")
+		ref := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/99", MergedAt: "2026-12-11T12:00:00Z"}
+		_, _, _ = RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T12:00:00Z", Finding: ref})
+		for i := range 19 {
+			_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
+				ProjectID: "proj", RootThreadID: fmt.Sprintf("pm-%d", i), RunID: "r1", Status: "completed",
+				RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+			}, "rev", "drv", "mdl")
+		}
+		// 20th task is partially scored then dismissed!
+		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
+			ProjectID: "proj", RootThreadID: "pm-dismissed", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T13:30:00Z", TaskFinishedAt: "2026-12-11T13:30:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl")
+		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
+			ProjectID: "proj", RootThreadID: "pm-dismissed", RunID: "r1", Status: "completed", DismissReason: "excluded_self_improvement",
+		}, "rev", "drv", "mdl")
+		verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: ref.RefURL}
+		if _, _, err := RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: verRef}); err == nil {
+			t.Fatalf("P2-02b dismissed partial task must NOT count toward 20-task verification window")
+		}
+	}
+
+	// 5. P2-03: Legacy finding event with space-padded projectId (" proj ") and canonical taskKey ("proj|t1|r1") replays cleanly!
+	{
+		dir := t.TempDir()
+		evTrue := true
+		scoreEv := LedgerEvent{
+			SchemaVersion: 2, Event: "task_scored", EventID: "evt-pad-score",
+			RecordedAt: "2026-12-11T10:00:00Z", ProjectID: " proj ", Source: "live",
+			Task:             &LedgerTaskRef{RootThreadID: "t1", RunID: "r1", Status: "completed", FinishedAt: "2026-12-11T10:00:00Z"},
+			EvidenceComplete: &evTrue,
+			Factory:          &LedgerFactoryMeta{Revision: "rev", Digest: loaded.Digest, JudgeDriver: "drv", JudgeModel: "mdl"},
+			Scores: map[string]LedgerScore{
+				"efficiency": {Version: 1, RubricDigest: loaded.Scorers["efficiency"].RubricDigest, Label: "mostly_inefficient", Score: 0.4, PassingScore: 0.5, Passed: false, Applicable: true, Category: "cause", Summary: "fail"},
+			},
+		}
+		prOpenEv := LedgerEvent{
+			SchemaVersion: 2, Event: "pr_opened", EventID: "evt-pad-pr-open",
+			RecordedAt: "2026-12-11T11:00:00Z", ProjectID: " proj ", Source: "live",
+			Finding: &LedgerFinding{
+				Categories: []string{"cause"},
+				TaskKeys:   []string{"proj|t1|r1"},
+				RefType:    "pr",
+				RefURL:     "https://example.invalid/org/repo/pull/101",
+			},
+		}
+		var buf bytes.Buffer
+		for _, e := range []LedgerEvent{scoreEv, prOpenEv} {
+			b, _ := marshalJSONNoEscape(e)
+			buf.Write(b)
+			buf.WriteByte('\n')
+		}
+		_ = os.WriteFile(filepath.Join(dir, eventsV2Name), buf.Bytes(), 0o600)
+		evs, corr, rerr := readLedgerEvents(dir, loaded)
+		if rerr != nil || corr != 0 || len(evs) != 2 {
+			t.Fatalf("P2-03 padded projectId finding event failed replay: err=%v corr=%d evs=%d", rerr, corr, len(evs))
+		}
+		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
+		if st.Findings["cause"].Status != "pr_open" {
+			t.Fatalf("P2-03 expected pr_open, got %+v", st.Findings["cause"])
+		}
+	}
+
+	// 6. P2-04: Unscoped binding with pending runs in projects A & B AND scoped rows supplied for BOTH projects -> 0 hints!
+	{
+		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
+		st := LedgerStateV2{
+			EvidencePending: []string{
+				taskKeyFor("proj-A", "shared-bare", "r1"),
+				taskKeyFor("proj-B", "shared-bare", "r1"),
+			},
+		}
+		rows := []T3ThreadSummary{
+			{ThreadID: "shared-bare", ProjectID: "proj-A", LatestRunID: "r1", Status: "completed"},
+			{ThreadID: "shared-bare", ProjectID: "proj-B", LatestRunID: "r1", Status: "completed"},
+		}
+		sel, err := SelectCandidates(loaded, st, T3ThreadListInput{
+			ScheduledTasks: []T3ScheduledTask{{ScheduledTaskID: selfTaskID, ProjectID: "", BoundThreadID: "shared-bare"}},
+			Threads:        &rows,
+		}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sel.PendingDismissals) != 0 {
+			t.Fatalf("P2-04 unscoped binding must NOT dismiss ambiguous multi-project rows: %+v", sel.PendingDismissals)
+		}
+	}
+
+	// 7. P2-06: 19 rubric rescores yield scoredOpsDelta=1, newTasksDelta=0; backfill with --scored-in-cycle 19 caps at 1 remaining!
+	{
+		dir := t.TempDir()
+		rootB := copyFactoryFixture(t)
+		effPath := filepath.Join(rootB, ".factory", "scorers", "efficiency", "scorer.md")
+		origEff, _ := os.ReadFile(effPath)
+		_ = os.WriteFile(effPath, append(origEff, []byte("\n<!-- rubric bump R19 -->\n")...), 0o600)
+		var rows []T3ThreadSummary
+		for i := range 25 {
+			tid := fmt.Sprintf("rs-%02d", i)
+			rows = append(rows, T3ThreadSummary{ThreadID: tid, ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
+			if i < 19 {
+				_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
+					ProjectID: "proj", RootThreadID: tid, RunID: "r1", Status: "completed",
+					RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+					Judgments: map[string]JudgeScoreItem{
+						"efficiency":   {Label: "mostly_efficient", Category: "pass"},
+						"test-quality": {Label: "well_tested", Category: "pass"},
+					},
+				}, "rev", "drv", "mdl")
+			}
+		}
+		scoredOps := 0
+		newTasks := 0
+		for i := range 19 {
+			rawRe, _ := json.Marshal(JudgeInput{
+				ProjectID: "proj", RootThreadID: fmt.Sprintf("rs-%02d", i), RunID: "r1", Status: "completed", Supersede: true,
+				RecordedAt: "2026-12-11T12:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+				Judgments: map[string]JudgeScoreItem{
+					"efficiency":   {Label: "mostly_efficient", Category: "pass"},
+					"test-quality": {Label: "well_tested", Category: "pass"},
+				},
+			})
+			var out bytes.Buffer
+			if err := run([]string{"score-record", "--repo", rootB, "--ledger-dir", dir, "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(rawRe), &out); err != nil {
+				t.Fatal(err)
+			}
+			var parsed struct {
+				ScoredOpsDelta int `json:"scoredOpsDelta"`
+				NewTasksDelta  int `json:"newTasksDelta"`
+			}
+			_ = json.Unmarshal(out.Bytes(), &parsed)
+			scoredOps += parsed.ScoredOpsDelta
+			newTasks += parsed.NewTasksDelta
+		}
+		if scoredOps != 19 || newTasks != 0 {
+			t.Fatalf("P2-06 expected scoredOps=19 newTasks=0 after 19 rescores, got scoredOps=%d newTasks=%d", scoredOps, newTasks)
+		}
+		rawList, _ := json.Marshal(T3ThreadListInput{ProjectID: "proj", Threads: &rows})
+		var selOut bytes.Buffer
+		if err := run([]string{"select-candidates", "--repo", rootB, "--ledger-dir", dir, "--project-id", "proj", "--scored-in-cycle", fmt.Sprint(scoredOps), "--exclude-attempt", "rs-19|r1"}, bytes.NewReader(rawList), &selOut); err != nil {
+			t.Fatal(err)
+		}
+		var selRes CandidateSelectionResult
+		_ = json.Unmarshal(selOut.Bytes(), &selRes)
+		if selRes.SelectedCount != 1 {
+			t.Fatalf("P2-06 backfill after 19 rescores must select at most 1 remaining (batchSize=20), got %d", selRes.SelectedCount)
+		}
+	}
+
+	// 8. P2-08: 220 pending runs, 2 passes per cycle, accumulating attemptedRuns within each cycle
+	// AND carrying nextPendingOffset across cycles -> visits ALL 220 of 220 pending runs without skipping chunks!
+	{
+		var pendingKeys []string
+		var rows []T3ThreadSummary
+		for i := range 220 {
+			tid := fmt.Sprintf("p220-%03d", i)
+			pendingKeys = append(pendingKeys, taskKeyFor("proj", tid, "r1"))
+			rows = append(rows, T3ThreadSummary{ThreadID: tid, ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T15:00:00Z"})
+		}
+		st := LedgerStateV2{EvidencePending: pendingKeys}
+		visited := map[string]bool{}
+		offset := 0
+		for cycle := range 6 {
+			var attempted []AttemptedRunRef
+			for pass := range 2 {
+				if len(visited) == 220 {
+					break
+				}
+				sel, err := SelectCandidates(loaded, st, T3ThreadListInput{
+					ProjectID:     "proj",
+					PendingOffset: offset,
+					AttemptedRuns: attempted,
+					Threads:       &rows,
+				}, "proj", "")
+				if err != nil {
+					t.Fatalf("P2-08 cycle %d pass %d failed: %v", cycle, pass, err)
+				}
+				if sel.SelectedCount != 20 {
+					t.Fatalf("P2-08 cycle %d pass %d expected 20 selected, got %d", cycle, pass, sel.SelectedCount)
+				}
+				for _, c := range sel.Selected {
+					visited[c.RootThreadID] = true
+					attempted = append(attempted, AttemptedRunRef{ProjectID: "proj", RootThreadID: c.RootThreadID, RunID: c.RunID})
+				}
+				offset = sel.NextPendingOffset
+			}
+		}
+		if len(visited) != 220 || offset != 0 {
+			t.Fatalf("P2-08 2-pass-per-cycle with attemptedRuns missed candidates: visited=%d/220 finalOffset=%d", len(visited), offset)
+		}
+	}
+}

@@ -194,7 +194,12 @@ fmt: ## 格式化：gofumpt / goimports + vp fmt
 	$(WEB) fmt $(NO_PNPM)
 
 FACTORY_ARGS ?=
-FACTORY_LEDGER_FLAG = $(if $(filter undefined,$(origin FACTORY_LEDGER_DIR)),,--ledger-dir "$(FACTORY_LEDGER_DIR)")
+ifneq ($(origin FACTORY_LEDGER_DIR),undefined)
+export FACTORY_LEDGER_DIR
+FACTORY_LEDGER_FLAG := --ledger-dir "$$FACTORY_LEDGER_DIR"
+else
+FACTORY_LEDGER_FLAG :=
+endif
 factory-check: ## 校验统一 Software Factory 规范（.factory/factory.yaml、Open Factory Spec v0.1 Schema、图连通性与扩展契约）
 	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl check --repo .. $(FACTORY_ARGS)
 

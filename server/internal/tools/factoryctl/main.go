@@ -155,7 +155,25 @@ func safeRegisteredFlagNameFromError(fs *flag.FlagSet, msg string) string {
 func parseFlags(fs *flag.FlagSet, args []string) error {
 	err := fs.Parse(args)
 	if err == nil {
-		return nil
+		// P2-07: Reject unexpected positional arguments AND flag values that consumed another registered flag
+		// (e.g. `score-record stray --ledger-dir /x` or `--judge-driver --ledger-dir /x`) so --ledger-dir is never silently skipped!
+		if fs.NArg() > 0 {
+			return errors.New("unexpected positional arguments (all options must be passed as flags)")
+		}
+		var consumedErr error
+		fs.Visit(func(f *flag.Flag) {
+			if consumedErr != nil {
+				return
+			}
+			val := f.Value.String()
+			if strings.HasPrefix(val, "-") {
+				cand := strings.TrimPrefix(strings.TrimPrefix(val, "-"), "-")
+				if cand != "" && fs.Lookup(cand) != nil {
+					consumedErr = fmt.Errorf("flag -%s requires an argument", f.Name)
+				}
+			}
+		})
+		return consumedErr
 	}
 	if errors.Is(err, flag.ErrHelp) {
 		var buf bytes.Buffer
@@ -523,11 +541,12 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	return writeJSON(stdout, map[string]any{
-		"event":         ev,
-		"gate":          state.Gate,
-		"total":         state.TotalTasksScored,
-		"newTaskScored": state.NewTasksDelta > 0,
-		"newTasksDelta": state.NewTasksDelta,
+		"event":          ev,
+		"gate":           state.Gate,
+		"total":          state.TotalTasksScored,
+		"newTaskScored":  state.NewTasksDelta > 0,
+		"newTasksDelta":  state.NewTasksDelta,
+		"scoredOpsDelta": state.ScoredOpsDelta,
 	})
 }
 
