@@ -1254,7 +1254,7 @@ Runtime Version（rt-1.3.0）
 
 内置预设（P0）：Claude Code、Codex、OpenCode、Cursor CLI。P1：Grok Build、Antigravity（Antigravity 不需要 CLI，由 Runtime 设置启用）。P2：Gemini CLI、Qwen Code、Droid、Pi 等，需要新增 T3 Provider 适配器（可移植 Synara 的适配器或实现通用 ACP 适配器），新增 Provider 属于 Runtime 版本变更。
 
-> **2026-12-08 演进（见决策 D-131 与 [plan-runtime-provider-catalog.md](plan-runtime-provider-catalog.md)）**：Agent 目录统一收口为按 T3 Code `ProviderDriverKind` 管理的声明式 Provider 策略（代码常量承载能力矩阵，远端实例与桌面本地模式 D-098 共用改写规则、仅凭据绑定层分叉，远端接入 T3 原生 `ManagedPolicy`）；核心镜像首批扩展预装 `opencode`、`pi` 与 `antigravity`（`agy` CLI，其 OAuth/非网关认证模式受 D-129 开关与出站预设管控），原仅支持 Docker/SSH 的 `agent-packages` 制品通道两步废弃，改由 `og-init` 摘要校验启动期安装承担全目标长尾与 CVE 应急覆盖；支持成员自助发起 Provider 启用申请与管理员审批联动。
+> **2026-12-08 演进（见决策 D-131 与 [plan-runtime-provider-catalog.md](../archive/plan-runtime-provider-catalog.md)）**：Agent 目录统一收口为按 T3 Code `ProviderDriverKind` 管理的声明式 Provider 策略（代码常量承载能力矩阵，远端实例与桌面本地模式 D-098 共用改写规则、仅凭据绑定层分叉，远端接入 T3 原生 `ManagedPolicy`）；核心镜像首批扩展预装 `opencode`、`pi` 与 `antigravity`（`agy` CLI，其 OAuth/非网关认证模式受 D-129 开关与出站预设管控），原仅支持 Docker/SSH 的 `agent-packages` 制品通道两步废弃，改由 `og-init` 摘要校验启动期安装承担全目标长尾与 CVE 应急覆盖；支持成员自助发起 Provider 启用申请与管理员审批联动。
 
 **约束**：T3 只控制"已安装并已认证"的 Provider，且要求其 CLI 在非交互登录 shell 的 `PATH` 中可见。平台因此负责安装 CLI、配置 PATH、注入密钥或引导登录。
 

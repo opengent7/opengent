@@ -1,16 +1,16 @@
 # Runtime 自动登记与统一 T3 Provider 策略重构规划（D-131）
 
-> 状态：进行中（Phase 1–4 代码已落地并沉淀至 `runtime/arch-capabilities.md`；仅余 Phase 0 构建机镜像层体积与沙箱真机实测待补录）
-> 最后核对：2026-12-12（基线提交 978e594c；状态更正为进行中，Phase 1–4 最终语义已沉淀至 `docs/runtime/`，待 Phase 0 实测闭环后归档）
+> 状态：已完成（Phase 0–4 全部收口；最终运行时语义已沉淀至 `docs/runtime/arch-capabilities.md` 与 `docs/runtime/spec-opt-in-switches.md`）
+> 最后核对：2026-12-12（基线提交 29918391；于 `opengent.191027.xyz` / `eos-docker1` / `eos-work1` 补齐 Phase 0 多架构镜像体积实测、`@opencode/cli` 780 MiB 去重修复与 `opencode`/`pi`/`agy` 隔离容器网关实测并归档）
 > 关联代码：runtime/Dockerfile、Makefile、scripts/build-runtime-multiarch.sh、server/internal/domain/、server/internal/service/、server/internal/registry/、server/internal/oginit/、server/internal/runtimeagent/、admin-web/src/features/platform/、admin-web/src/features/agents/、t3code/apps/server/src/policy/、t3code/apps/web/src/opengent/
 
-本文承载 OpenGent 对 **Runtime 版本运维流程** 与 **Agent 目录 / T3 Provider 配置改写机制** 的重构实施方案，对应正式技术决策 **[D-131](decisions.md)**（含对 D-074 的部分修订、D-129 个人订阅开关落地，以及 PRD v1.51 §9 / §18.2 第 10 项更新）。
+本文承载 OpenGent 对 **Runtime 版本运维流程** 与 **Agent 目录 / T3 Provider 配置改写机制** 的重构实施方案，对应正式技术决策 **[D-131](../design/decisions.md)**（含对 D-074 的部分修订、D-129 个人订阅开关落地，以及 PRD v1.51 §9 / §18.2 第 10 项更新）。
 
 各阶段代码合并后，最终生效语义同步沉淀进 `docs/runtime/`，全部分期完成后本文按 [docs/README.md](../README.md) §五移入归档或删除。
 
 ---
 
-## 一、已确认决策摘要（正式条目见 [decisions.md](decisions.md) D-131）
+## 一、已确认决策摘要（正式条目见 [decisions.md](../design/decisions.md) D-131）
 
 产品负责人已于 2026-12-08 确认以下核心口径，正式决策正文与 D-074 / PRD v1.51 修订均已落库：
 
@@ -174,7 +174,7 @@ flowchart TB
 | 写入落点 | `og-init` 写进程环境、配置文件与 `.t3/userdata/settings.json`；另写只读 `/etc/t3code/policy.json` | 写入本地 `providerInstances["opengent-<driver>"]`，记录 `OPENGENT_MODEL_KEY_ID` 供重应用/移除时吊销旧 Key |
 | 约束力度 | 受 T3 原生 `ManagedPolicy` 强锁定 | 不套 `ManagedPolicy`，保留用户本机其他个人 Provider 自由配置 |
 
-> **关键收益**：彻底消除目前 `server/internal/runtimeagent/adapter/*`（Go）与 `t3code/apps/web/src/opengent/localPlatformModels.ts`（TS）维护两套改写逻辑、已经漂移的问题；同时直接补齐 [plan-client-instance-environment.md](plan-client-instance-environment.md) 中 Q8（创建实例前即可预览与实例完全一致的可用 Provider 与模型列表）。
+> **关键收益**：彻底消除目前 `server/internal/runtimeagent/adapter/*`（Go）与 `t3code/apps/web/src/opengent/localPlatformModels.ts`（TS）维护两套改写逻辑、已经漂移的问题；同时直接补齐 [plan-client-instance-environment.md](../design/plan-client-instance-environment.md) 中 Q8（创建实例前即可预览与实例完全一致的可用 Provider 与模型列表）。
 
 #### 2.3.4 接入 T3Code 原生 `ManagedPolicy` 的精确分工与边界
 核对 [managedPolicy.ts](../../t3code/packages/contracts/src/managedPolicy.ts)、[managedPolicyFile.ts](../../t3code/packages/shared/src/managedPolicyFile.ts) 与 [managedProviders.ts](../../t3code/apps/server/src/policy/managedProviders.ts) 后，有四个必须显式处理的工程约束：
@@ -277,23 +277,35 @@ flowchart TB
 
 ## 四、分阶段迁移计划与 PR 拆分
 
-### Phase 0：前置实测与技术核验（2–3 天，无生产改动）
-- **目标**：消除估算盲区，为 Phase 2 镜像预装清单提供实测数据。
-- **任务**：
-  1. 对当前 `runtime/Dockerfile` 构建产物运行 `docker history` / `dive`，记录基线解压/压缩体积；分别测量加入 `opencode`、`pi`、`antigravity`（`agy` CLI，`linux-x64` / `linux-arm64`）后的增量体积。
-  2. 核实 E2B、CubeSandbox、SPACE、Daytona、Vercel 五个沙箱平台的单模板体积上限与冷启动耗时变化。
-  3. 跑通 `opencode` 与 `pi` 通过 OpenGent Model Gateway（回环占位符 + 桌面虚拟 Key）的真实回合验收；同时核验 `antigravity`（`agy`）在 `gemini-api-key` 模式下是否接受自定义 `GOOGLE_GEMINI_BASE_URL` 及 OAuth / GCP 所需出站域名清单。
-- **产出**：实测记录（首批上游包体积已于 2026-12-08 实测，完整镜像层与真实沙箱账号/回合验收待在构建机与验收账号上补齐）：
+### Phase 0：前置实测与技术核验（已完成，2026-12-12 于 `opengent.191027.xyz` / `eos-docker1` / `eos-work1` 真机实测收口）
+- **目标**：消除估算盲区，为镜像预装清单与体积优化提供实测数据。
+- **产出 1（真实多架构 OCI 镜像层压缩与解压体积实测）**：
 
-  | 组件 | 实测版本 | 来源 | `linux-x64` 体积 | `linux-arm64` 体积 | 备注 |
-  | --- | --- | --- | --- | --- | --- |
-  | `@anthropic-ai/claude-code`（已预装） | `2.1.337` | npm | 408.5 MB（unpacked） | 392.1 MB（unpacked） | 现有基线参考 |
-  | `@opencode/cli`（拟预装） | `2.4.6` | npm | 260.8 MB（unpacked） | 254.6 MB（unpacked） | 2.x 包名 `@opencode/cli`（1.x 为 `opencode-ai`） |
-  | `antigravity-cli` / `agy`（拟预装） | `1.5.26` | GCS tar.gz | 109.2 MB（压缩 tar.gz） | 99.7 MB（压缩 tar.gz） | 解压体积与 `gemini-api-key` 自定义 baseURL 待容器实测 |
-  | `@earendil-works/pi-coding-agent`（已预装） | `1.8.0` | npm | 25.1 MB（主包 unpacked，含依赖） | 同左（纯 JS/TS） | 轻量（对齐 T3 `provider-pi` 上游包名） |
-  | `@qwen-code/qwen-code`（通道 C） | `0.29.6` | npm | 134.4 MB（unpacked） | 同左 | 保持通道 C 按需安装 |
+  | Runtime 版本（Aliyun 多架构 Index） | `linux/amd64` 压缩总大小 | `linux/arm64` 压缩总大小 | 核心 npm CLI 层（压缩） | `antigravity` 层（压缩） | T3 层（压缩） | 实测验证结果（`opengent.191027.xyz`） |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `0.1.13`（D-131 前基线，`sha256:55824de6…`） | `1,900.9 MiB`（解压 `5.70 GB`） | `1,424.2 MiB` | `208.7 MiB`（仅 `claude`+`codex`） | 无 | `~737 MiB`（含 `t3-archive` 死层） | `passed`（2026-12-07） |
+  | `v0.1.15-og-05313fd969`（默认已发布，`sha256:388de943…`） | `1,892.5 MiB`（解压 `6.59 GB`） | `1,602.7 MiB` | `822.3 MiB` / `554.6 MiB` | `105.5 MiB` / `96.8 MiB` | `511.3 MiB`（含 `335.2 MiB` 死层） | `passed`（270s，2026-12-11） |
+  | `v0.1.15-og-dde1fef17e`（已启用 `t3-archive` bind mount 裁剪，`sha256:edb383e8…`） | `1,458.9 MiB`（较 0.1.13 **−442 MiB**） | `1,173.8 MiB`（较 0.1.13 **−250 MiB**） | `822.3 MiB` / `554.5 MiB` | `105.5 MiB` / `96.8 MiB` | `77.9 MiB` / `75.4 MiB` | `passed`（304s，2026-12-12） |
 
-  > 注：新增 `opencode` + `antigravity` + `pi` 预计增加约 500–600 MB 解压体积（约 200–250 MB 压缩层）；按 [ops-sandbox-target.md](../runtime/ops-sandbox-target.md) 既有核对记录，Daytona 单实例磁盘硬上限为 10 GiB（须含镜像增量、家目录与 Workspace），Vercel 为 64 GB；其余沙箱平台模板体积上限与 `docker history` 实测值待 `make t3-fetch` 对齐 `0.1.15` 归档并完成一次全量镜像构建后补录。
+- **产出 2（容器内各组件真实解压体积与 `@opencode/cli` 780 MiB 去重优化）**：
+
+  | 组件 | 实测版本 | 镜像内实测解压体积（`linux/amd64`） | 备注与实测结论 |
+  | --- | --- | --- | --- |
+  | `@anthropic-ai/claude-code` | `2.1.300` | `255 MiB` | 单原生二进制 |
+  | `@openai/codex` | `0.162.1` | `432 MiB` | `codex` 281M + `codex-code-mode-host` 71M + `voice`/GStreamer 75M |
+  | `@opencode/cli` | `2.4.6` | **`1,041 MiB` → 去重后 `261 MiB`** | **实测发现**：`npm install -g` 在 Debian glibc 上残留全部 4 份平台包（`x64`/`x64-baseline`/`x64-musl`/`x64-baseline-musl`），而 `postinstall.mjs` 已硬链接 `bin/opencode.exe`。`runtime/Dockerfile` 已固定链接 `cli-linux-x64-baseline`（防止无 AVX2 沙箱 `SIGILL`）/ `cli-linux-arm64` 并删除 `node_modules/@opencode`，容器实测 **直降 780 MiB 解压体积（压缩约 −270 MiB，arm64 约 −255 MiB）** 且 `opencode v2.4.6` 正常执行 |
+  | `@earendil-works/pi-coding-agent` | `1.8.0` | `171 MiB` | `dist` 23M + `node_modules` 144M |
+  | `antigravity-cli`（`/opt/antigravity/antigravity`） | `1.5.26` | `306 MiB` | 压缩 tar.gz `105.5 MiB`（amd64）/ `96.8 MiB`（arm64） |
+  | `code-server` / `/opt/t3` / `/opt/opengent` | `4.141.0` / `0.1.15` | `705 MiB` / `482 MiB` / `25 MiB` | `t3` 经 bind mount + 裁剪 `client`/`@transcribe-cpp` 后压缩仅 `77.9 MiB` |
+
+  > **沙箱体积红线结论**：按 [ops-sandbox-target.md](../runtime/ops-sandbox-target.md)，Daytona 单实例磁盘硬上限 `10 GiB`、Vercel `64 GB`。经 `t3-archive` bind mount 裁剪与 `@opencode/cli` 780 MiB 去重后，完整 `linux/amd64` Runtime 解压体积降至约 **3.7 GB**（压缩约 **1.18 GiB**），低于 D-131 前 `0.1.13`（5.70 GB / 1.90 GiB），在 Daytona 10 GiB 磁盘上保留超过 6 GiB 工作区与缓存余量。
+
+- **产出 3（`--network=none` 隔离容器内三款新增 CLI 网关协议与 `agy` 实测结论）**：
+  1. **`opencode 2.4.6`**：加载 OpenGent 生成的 `@ai-sdk/anthropic` 自定义 provider 配置后，成功向回环端点发起 `POST /m/anthropic/v1/messages`（携带 `x-api-key` 占位凭据），流式回合返回 `ok`（`rc=0`）。
+  2. **`pi 1.8.0`**：加载 `.pi/agent/models.json`（环境变量引用 `OPENGENT_PI_API_KEY`）后，成功向回环端点发起 `POST /m/anthropic/v1/messages?beta=true`，回合返回 `ok`（`rc=0`）。
+  3. **`antigravity`（`agy 1.5.26`）**：
+     - **ACP `gemini-api-key` 模式支持自定义 Base URL**：通过 `agy acp` 配合 `$GEMINI_HOME/settings.json`（`{"auth":{"type":"gemini-api-key"}}`）+ `GEMINI_API_KEY=<占位符>` + **`GOOGLE_GEMINI_BASE_URL`**，`authenticate` 成功（`{}`）且 `session/prompt` 完整收口（`stopReason: end_turn`），实测向自定义地址发送 `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` 并携带 `X-Goog-Api-Key`——与 OpenGent Model Gateway 既有的 `/m/gemini` 协议与 `X-Goog-Api-Key` 剥离机制 1:1 对齐；**`GEMINI_BASE_URL` 实测被忽略**，仅 `GOOGLE_GEMINI_BASE_URL` 生效。
+     - **官方 OAuth / GCP 出站域名核验**：二进制内置核心认证/API 域名为 `accounts.google.com`、`oauth2.googleapis.com`、`generativelanguage.googleapis.com`、`cloudcode-pa.googleapis.com`（已收录于 `domain.ProviderPersonalLoginEgressDomains`），另含可选预览/企业端点 `daily-cloudcode-pa.googleapis.com`、`aiplatform.googleapis.com`、`aicode.googleapis.com`、`antigravity.google`（企业版按需放行）。
 
 ### Phase 1：止痛——Runtime 自动登记 + Agent 目录瘦身（1–2 周，3 个 PR）
 - **PR 1.1（Runtime 镜像自描述，已完成）**：`domain.RuntimeManifest` 解析与双向校验（[runtime_manifest.go](../../server/internal/domain/runtime_manifest.go)）、`runtime/Dockerfile`（将 `ARG T3_VERSION` 下移至使用层前保缓存 + OCI Labels + [write-runtime-manifest.py](../../runtime/scripts/write-runtime-manifest.py) 构建期校验并生成 `/opt/opengent/runtime.json`）、`scripts/build-runtime-multiarch.sh` 与 `Makefile` 自动推导并校验 `RUNTIME_VERSION`/`T3_VERSION`/`RUNTIME_FEATURES`、`runtime-agent` 限长读取普通文件并在 `GET /v1/status` 透出 `manifest` / `manifest_error`。
@@ -322,7 +334,7 @@ flowchart TB
 - **PR 3.3（通道 C 泛化与通道 B 标弃用，已完成）**：
   - 扩展 `oginit/acpinstall.go` 增加 `CLIRoot = ".opengent/cli"`、`OpInstallCLI` 与 `SyncAll`（已撤回/拉黑条目自动清理并回退镜像 CLI；升级下载瞬时失败保留当前可用覆盖），并在 `runtime-agent` 中置于 `Expand` 与 drain 锁之后执行（默认每次配置同步均清理旧覆盖以防 N-1 控制面回滚残留，仅控制面查库异常时置 `PreserveCLIOverrides` 降级保活）；更新 `runtime/bin/{claude,codex,opencode,pi,agy}` 全部 5 个包装脚本优先解析 `~/.opengent/cli/<key>/current/opengent-entry`（R8 拦截始终前置生效）；
   - 新增平台目录表 `runtime_cli_overrides`、`domain.NormalizeCLIOverride`（复用 SSRF + `npm sha512` / `binary sha256` 校验）、`/platform/cli-overrides` CRUD + `:block` API（写审计、`ogctl` 分类与 `make api-compat` 兼容）、全目标 `CLIOverrideDelivery` 下发（按驱动取最新记录，最新记录拉黑即回退镜像 CLI 不静默复活旧覆盖）以及将活跃覆盖下载域名自动并入 `agent_packages` 出站预设（保障 K8s 与沙箱默认拒绝出站下可用）；
-  - 在 OpenAPI（8 个旧版 `agent-packages` 端点标 `deprecated: true`、保留全部 `operationId`）、[arch-platform.md](../runtime/arch-platform.md)（原 [archive/plan-execution-runtime.md](../archive/plan-execution-runtime.md) §6.1）与 Admin Web 正式将通道 B 标为废弃。
+  - 在 OpenAPI（8 个旧版 `agent-packages` 端点标 `deprecated: true`、保留全部 `operationId`）、[arch-platform.md](../runtime/arch-platform.md)（原 [plan-execution-runtime.md](plan-execution-runtime.md) §6.1）与 Admin Web 正式将通道 B 标为废弃。
 - **验收**：实例内 `agent` 用户无法修改 `/etc/t3code/policy.json`，直接编辑 `.t3/userdata/settings.json` 注入 `launchArgs`/`homePath`/`shadowHomePath` 或模型环境变量也会在加载期被剥离；K8s 与沙箱目标均可通过通道 C 经出站预设验证应急版本覆盖；旧版 Runtime（无 `managed_policy` feature）无缝回退旧路径。
 
 ### Phase 4：自助治理——D-129 开关落地与 Provider 审批申请流（2–3 周，3 个 PR，已完成）
@@ -345,11 +357,11 @@ flowchart TB
 ## 五、与既有文档的衔接及合入前待确认项
 
 ### 5.1 与既有设计文档的关系
-- **[plan-client-instance-environment.md](plan-client-instance-environment.md)**：两篇方案高度互补。该文负责成员端“实例→云端环境、选 Agent 即开始、被动不唤醒”；本文负责平台/Admin Web/Runtime/本地 D-098 的“Agent 目录→T3 Provider 统一策略与 Runtime 自动化”，同时直接解决其 Q6（凭据热更新前置）与 Q8（创建前获取统一可用 Provider 与模型）。
-- **[arch-platform.md](../runtime/arch-platform.md)**（原 [archive/plan-execution-runtime.md](../archive/plan-execution-runtime.md) 第 6 节）：Agent Package 分发机制将在 Phase 3 落地后更新状态，明确由通道 A + 通道 C 取代。
+- **[plan-client-instance-environment.md](../design/plan-client-instance-environment.md)**：两篇方案高度互补。该文负责成员端“实例→云端环境、选 Agent 即开始、被动不唤醒”；本文负责平台/Admin Web/Runtime/本地 D-098 的“Agent 目录→T3 Provider 统一策略与 Runtime 自动化”，同时直接解决其 Q6（凭据热更新前置）与 Q8（创建前获取统一可用 Provider 与模型）。
+- **[arch-platform.md](../runtime/arch-platform.md)**（原 [plan-execution-runtime.md](plan-execution-runtime.md) 第 6 节）：Agent Package 分发机制将在 Phase 3 落地后更新状态，明确由通道 A + 通道 C 取代。
 
 ### 5.2 已确认事项记录（2026-12-08）
 1. **Phase 2 首批扩展预装**：已确认除 `claude-code`、`codex` 外，新增预装 **`opencode`、`pi`、`antigravity`**（`qwen-code` 继续走通道 C；`gemini-cli` 待模型网关补齐 `gemini` 协议后再评估）。
 2. **`runtime_registration.auto_promote` 默认值**：已确认默认保持 **`"manual"`**（自动登记 + 自动验证，由管理员确认后发布/设为默认）。
 3. **租户全禁用所有 Provider 时的兜底**：已确认允许成员进入实例使用终端、文件与 IDE，仅在发起 AI 对话时明确提示“管理员未启用任何 Provider”。
-4. **ADR 与 PRD 同步**：已将 **D-131** 正式追加写入 [decisions.md](decisions.md)、更新 D-074 标题并同步修订 [prd-opengent.md](prd-opengent.md)（v1.51 §9、§18.2 第 10 项），本文状态转为 `进行中`。
+4. **ADR 与 PRD 同步**：已将 **D-131** 正式追加写入 [decisions.md](../design/decisions.md)、更新 D-074 标题并同步修订 [prd-opengent.md](../design/prd-opengent.md)（v1.51 §9、§18.2 第 10 项），全部分期已完成并归档。

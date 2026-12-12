@@ -69,7 +69,7 @@ Runtime 镜像构建时写入双份自描述清单：
 
 ### 2.2 三通道 Agent CLI 交付收敛
 
-- **Channel A（基础镜像预装）**：默认 Runtime 镜像预装 **5 个核心 CLI**（`claude-code`、`codex`、`opencode`、`pi`、`antigravity`），包装路径统一位于 `/opt/opengent/bin/`，随实例零等待就绪。
+- **Channel A（基础镜像预装）**：默认 Runtime 镜像预装 **5 个核心 CLI**（`claude-code`、`codex`、`opencode`、`pi`、`antigravity`），包装路径统一位于 `/opt/opengent/bin/`，随实例零等待就绪；镜像构建期对 `@opencode/cli` 去重仅保留单份平台二进制（`amd64` 固定 `x64-baseline` 防无 AVX2 沙箱 `SIGILL`，较全量 optionalDependencies 节省 ~780 MiB），实测体积与回环验收记录见 [plan-runtime-provider-catalog.md](../archive/plan-runtime-provider-catalog.md)。
 - **Channel B（`agent-packages` 独立分发）**：已标记兼容废弃，不再作为新 Agent 接入路径。
 - **Channel C（`og-init` 摘要校验扩展安装）**：适用于未预装的额外驱动/ACP Agent（如 `qwen-code` 等），在实例初始化阶段按 SHA-256 摘要校验拉取并安装，跨 K8s / Docker / Sandbox Target 行为一致。
 
@@ -96,7 +96,7 @@ Runtime 镜像构建时写入双份自描述清单：
 | `muse` | Muse | `account_only` | 否 | 否 | — | — | 是 |
 <!-- doccontract:providers:end -->
 
-> **注意**：`acpRegistry` 通过 `acp_key` 标识具体 ACP Agent（当前目录已包含 `qwen-code`；Gemini CLI ACP 为待验证规划项，见 `arch-platform.md`），不支持个人订阅登录。
+> **注意**：`acpRegistry` 通过 `acp_key` 标识具体 ACP Agent（当前目录已包含 `qwen-code`；Gemini CLI ACP 为待验证规划项，见 `arch-platform.md`），不支持个人订阅登录。`antigravity`（`agy 1.5.26`）经实测在 `agy acp` 的 `gemini-api-key` 模式下原生支持 `GOOGLE_GEMINI_BASE_URL` 并向 `/v1beta/models/{model}:streamGenerateContent?alt=sse` 发送 `X-Goog-Api-Key`（与 Model Gateway `/m/gemini` 协议匹配，当前目录先按 `hybrid` / D-129 个人登录治理，后续可直接扩展声明式网关改写）；D-129 个人登录默认自动放行 4 个核心 Google 域名，使用 Gemini Enterprise / Vertex / Preview 端点时可按需补充 `daily-cloudcode-pa.googleapis.com`、`aiplatform.googleapis.com`、`aicode.googleapis.com`、`antigravity.google`。
 
 ### 3.2 `ManagedPolicy` 与 `ProviderRewriteSpec` 双轨架构
 
