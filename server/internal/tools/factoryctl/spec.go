@@ -338,6 +338,12 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	if err := decodeStrictSingleYAML(factoryRaw, &manifest, "factory.yaml"); err != nil {
 		return nil, errors.New(sanitizeSpecDiagnostic(err.Error()))
 	}
+	if err := checkNoSecrets(manifest.Name); err != nil {
+		addErr("factory.yaml: name rejected (matched secret pattern)")
+	}
+	if err := checkNoSecrets(manifest.Description); err != nil {
+		addErr("factory.yaml: description rejected (matched secret pattern)")
+	}
 
 	// Repository invariants & x-opengent.
 	forgeSet := map[string]bool{}
@@ -717,6 +723,10 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 				if err := checkNoSecrets(a.XOpengent.ScheduledTaskID); err != nil {
 					addErr("automations/%s/automation.md: x-opengent.scheduledTaskId rejected (matched secret pattern)", slug)
 				}
+				if a.XOpengent.ScheduledTaskID != "" && a.XOpengent.ScheduledTaskID != strings.TrimSpace(a.XOpengent.ScheduledTaskID) {
+					addErr("automations/%s/automation.md: x-opengent.scheduledTaskId must not have leading or trailing whitespace", slug)
+					a.XOpengent.ScheduledTaskID = strings.TrimSpace(a.XOpengent.ScheduledTaskID)
+				}
 			}
 			if a.Stage != "" {
 				if manifest.Blueprint == nil {
@@ -946,33 +956,59 @@ func validateBlueprintScope(
 		addErr("factory.yaml: blueprint start.to: %v", err)
 	}
 	for _, e := range startEdges {
+		if err := checkNoSecrets(e.When); err != nil {
+			addErr("factory.yaml: blueprint start.to edge condition rejected (matched secret pattern)")
+		}
 		if e.Stage == "end" {
 			addErr("factory.yaml: blueprint start.to must not target 'end'")
 		} else if _, ok := stages[e.Stage]; !ok {
-			addErr("factory.yaml: blueprint start.to targets unknown sibling stage %q", e.Stage)
+			addErr("factory.yaml: blueprint start.to targets unknown sibling stage %q", safeDiagValue(e.Stage))
 		}
 	}
 
 	adj := map[string][]string{}
 	for name, st := range stages {
+		if err := checkNoSecrets(name); err != nil {
+			addErr("factory.yaml: blueprint stage name rejected (matched secret pattern)")
+		}
+		if err := checkNoSecrets(st.DisplayName); err != nil {
+			addErr("factory.yaml: stage %q displayName rejected (matched secret pattern)", safeDiagValue(name))
+		}
+		if err := checkNoSecrets(st.Description); err != nil {
+			addErr("factory.yaml: stage %q description rejected (matched secret pattern)", safeDiagValue(name))
+		}
+		if err := checkNoSecrets(st.Inputs); err != nil {
+			addErr("factory.yaml: stage %q inputs rejected (matched secret pattern)", safeDiagValue(name))
+		}
+		if err := checkNoSecrets(st.Outputs); err != nil {
+			addErr("factory.yaml: stage %q outputs rejected (matched secret pattern)", safeDiagValue(name))
+		}
+		for gName, g := range st.Gates {
+			if checkNoSecrets(gName) != nil || checkNoSecrets(g.When) != nil || checkNoSecrets(g.Prompt) != nil || checkNoSecrets(g.Outputs) != nil {
+				addErr("factory.yaml: stage %q gate rejected (matched secret pattern)", safeDiagValue(name))
+			}
+		}
 		if seenStages[name] {
-			addErr("factory.yaml: duplicate blueprint stage name %q", name)
+			addErr("factory.yaml: duplicate blueprint stage name %q", safeDiagValue(name))
 		}
 		seenStages[name] = true
 		if _, ok := loaded.Workers[st.Worker]; !ok {
-			addErr("factory.yaml: stage %q references unknown worker %q", name, st.Worker)
+			addErr("factory.yaml: stage %q references unknown worker %q", safeDiagValue(name), safeDiagValue(st.Worker))
 		}
 		if !isRoot && foremanSlug != "" && st.Worker == foremanSlug {
-			addErr("factory.yaml: nested stage %q must not use root foreman worker %q", name, foremanSlug)
+			addErr("factory.yaml: nested stage %q must not use root foreman worker %q", safeDiagValue(name), safeDiagValue(foremanSlug))
 		}
 		edges, eerr := parseBlueprintEdges(st.To)
 		if eerr != nil {
-			addErr("factory.yaml: stage %q to: %v", name, eerr)
+			addErr("factory.yaml: stage %q to: %v", safeDiagValue(name), eerr)
 		}
 		for _, e := range edges {
+			if err := checkNoSecrets(e.When); err != nil {
+				addErr("factory.yaml: stage %q edge condition rejected (matched secret pattern)", safeDiagValue(name))
+			}
 			if e.Stage != "end" {
 				if _, ok := stages[e.Stage]; !ok {
-					addErr("factory.yaml: stage %q transitions to unknown sibling stage %q", name, e.Stage)
+					addErr("factory.yaml: stage %q transitions to unknown sibling stage %q", safeDiagValue(name), safeDiagValue(e.Stage))
 				}
 			}
 			adj[name] = append(adj[name], e.Stage)
@@ -988,7 +1024,7 @@ func validateBlueprintScope(
 		}
 		if st.Start != nil {
 			if slices.Contains(workerStack, st.Worker) {
-				addErr("factory.yaml: nested stage %q creates cyclic worker containment for %q", name, st.Worker)
+				addErr("factory.yaml: nested stage %q creates cyclic worker containment for %q", safeDiagValue(name), safeDiagValue(st.Worker))
 			} else {
 				nextStack := append(append([]string{}, workerStack...), st.Worker)
 				validateBlueprintScope(loaded, factoryDir, foremanSlug, st.Worker, *st.Start, st.Stages, nextStack, seenStages, false, addErr)
@@ -1001,24 +1037,31 @@ func validateBlueprintScope(
 					File string `yaml:"file"`
 				}
 				if uerr := promptNode.Decode(&pFile); uerr != nil {
-					addErr("factory.yaml: stage %q prompt.file decode: %v", name, uerr)
+					addErr("factory.yaml: stage %q prompt.file decode: %v", safeDiagValue(name), uerr)
 				} else {
+					if checkNoSecrets(pFile.File) != nil {
+						addErr("factory.yaml: stage %q prompt.file rejected (matched secret pattern)", safeDiagValue(name))
+					}
 					info.PromptFile = pFile.File
 					resolved, perr := safeJoinContained(factoryDir, pFile.File)
 					if perr != nil {
-						addErr("factory.yaml: stage %q prompt.file %q: %v", name, pFile.File, perr)
+						addErr("factory.yaml: stage %q prompt.file %q: %v", safeDiagValue(name), safeDiagValue(pFile.File), perr)
 					} else if stInfo, serr := os.Lstat(resolved); serr != nil || stInfo.IsDir() || stInfo.Mode()&os.ModeSymlink != 0 || !stInfo.Mode().IsRegular() {
-						addErr("factory.yaml: stage %q prompt.file %q does not exist as a regular file inside .factory/", name, pFile.File)
+						addErr("factory.yaml: stage %q prompt.file %q does not exist as a regular file inside .factory/", safeDiagValue(name), safeDiagValue(pFile.File))
 					} else if bodyRaw, rerr := os.ReadFile(resolved); rerr != nil { //nolint:gosec // validated regular file inside .factory
-						addErr("factory.yaml: stage %q prompt.file %q read failed: %v", name, pFile.File, rerr)
+						addErr("factory.yaml: stage %q prompt.file %q read failed: %v", safeDiagValue(name), safeDiagValue(pFile.File), rerr)
 					} else if strings.TrimSpace(string(bodyRaw)) == "" {
-						addErr("factory.yaml: stage %q prompt.file %q must not be empty", name, pFile.File)
+						addErr("factory.yaml: stage %q prompt.file %q must not be empty", safeDiagValue(name), safeDiagValue(pFile.File))
 					}
 				}
 			case promptNode != nil && promptNode.Kind == yaml.ScalarNode:
 				var inline string
-				if uerr := promptNode.Decode(&inline); uerr == nil && strings.TrimSpace(inline) == "" {
-					addErr("factory.yaml: stage %q inline prompt must not be empty", name)
+				if uerr := promptNode.Decode(&inline); uerr == nil {
+					if strings.TrimSpace(inline) == "" {
+						addErr("factory.yaml: stage %q inline prompt must not be empty", safeDiagValue(name))
+					} else if checkNoSecrets(inline) != nil {
+						addErr("factory.yaml: stage %q inline prompt rejected (matched secret pattern)", safeDiagValue(name))
+					}
 				}
 			}
 		}

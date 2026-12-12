@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -85,16 +86,39 @@ func resolveLedgerDir(loaded *LoadedFactory, override string) (string, error) {
 	return expandHome(raw)
 }
 
+func newFlagSet(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	err := fs.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		var buf bytes.Buffer
+		fs.SetOutput(&buf)
+		fs.Usage()
+		fs.SetOutput(io.Discard)
+		if checkNoSecrets(buf.String()) == nil {
+			_, _ = os.Stderr.Write(buf.Bytes())
+		}
+	}
+	return err
+}
+
 func runCheck(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("check", flag.ContinueOnError)
+	fs := newFlagSet("check")
 	repo := fs.String("repo", defaultRepoRoot(), "repository root containing .factory/")
 	asJSON := fs.Bool("json", false, "output JSON summary")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
 		return err
+	}
+	if checkNoSecrets(loaded.Manifest.Name) != nil || checkNoSecrets(loaded.Manifest.SchemaVersion) != nil {
+		return errors.New("check output blocked: potential credential detected")
 	}
 	summary := map[string]any{
 		"status":        "ok",
@@ -107,19 +131,31 @@ func runCheck(args []string, stdout io.Writer) error {
 		"automations":   len(loaded.Automations),
 	}
 	if *asJSON {
-		return writeJSON(stdout, summary)
+		raw, merr := marshalJSONIndentNoEscape(summary)
+		if merr != nil {
+			return merr
+		}
+		if checkNoSecrets(string(raw)) != nil {
+			return errors.New("check output blocked: potential credential detected")
+		}
+		_, err = stdout.Write(raw)
+		return err
 	}
-	_, err = fmt.Fprintf(stdout, "factory check ok: name=%s schemaVersion=%s workers=%d stages=%d scorers=%d automations=%d digest=%s\n",
+	line := fmt.Sprintf("factory check ok: name=%s schemaVersion=%s workers=%d stages=%d scorers=%d automations=%d digest=%s\n",
 		loaded.Manifest.Name, loaded.Manifest.SchemaVersion,
 		len(loaded.Workers), len(loaded.BlueprintAll), len(loaded.Scorers), len(loaded.Automations), loaded.Digest)
+	if checkNoSecrets(line) != nil {
+		return errors.New("check output blocked: potential credential detected")
+	}
+	_, err = io.WriteString(stdout, line)
 	return err
 }
 
 func runPlan(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
+	fs := newFlagSet("plan")
 	repo := fs.String("repo", defaultRepoRoot(), "repository root containing .factory/")
 	entry := fs.String("entry", "triage", "blueprint entry stage (triage|measure|sync)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
@@ -127,7 +163,7 @@ func runPlan(args []string, stdout io.Writer) error {
 		return err
 	}
 	if _, ok := loaded.BlueprintAll[*entry]; !ok {
-		return fmt.Errorf("unknown entry stage %q", *entry)
+		return fmt.Errorf("unknown entry stage %q", safeDiagValue(*entry))
 	}
 
 	visited := map[string]bool{*entry: true}
@@ -155,16 +191,48 @@ func runPlan(args []string, stdout io.Writer) error {
 		"scorers":       sortedKeys(loaded.Scorers),
 		"automations":   sortedKeys(loaded.Automations),
 	}
+	if checkNoSecrets(loaded.Manifest.Name) != nil || checkNoSecrets(loaded.Manifest.SchemaVersion) != nil || checkNoSecrets(*entry) != nil {
+		return errors.New("plan output blocked: potential credential detected")
+	}
+	for _, s := range sortedKeys(loaded.Scorers) {
+		if checkNoSecrets(s) != nil {
+			return errors.New("plan output blocked: potential credential detected")
+		}
+	}
+	for _, a := range sortedKeys(loaded.Automations) {
+		if checkNoSecrets(a) != nil {
+			return errors.New("plan output blocked: potential credential detected")
+		}
+	}
+	for _, st := range stages {
+		for _, field := range []string{st.Name, st.DisplayName, st.Worker, st.ScopeWorker, st.PromptFile} {
+			if checkNoSecrets(field) != nil {
+				return errors.New("plan output blocked: potential credential detected")
+			}
+		}
+		for _, e := range st.Edges {
+			if checkNoSecrets(e.Stage) != nil || checkNoSecrets(e.When) != nil {
+				return errors.New("plan output blocked: potential credential detected")
+			}
+		}
+		stRaw, merr := marshalJSONNoEscape(st)
+		if merr != nil {
+			return merr
+		}
+		if checkNoSecrets(string(stRaw)) != nil {
+			return errors.New("plan output blocked: potential credential detected")
+		}
+	}
 	return writeJSON(stdout, plan)
 }
 
 func runMigrateV1(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("migrate-v1", flag.ContinueOnError)
+	fs := newFlagSet("migrate-v1")
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
 	projectID := fs.String("project-id", "", "project ID override")
 	dryRun := fs.Bool("dry-run", false, "validate and preview migration without writing files")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if err := checkNoSecrets(*projectID); err != nil {
@@ -186,7 +254,7 @@ func runMigrateV1(args []string, stdout io.Writer) error {
 }
 
 func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error {
-	fs := flag.NewFlagSet("select-candidates", flag.ContinueOnError)
+	fs := newFlagSet("select-candidates")
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
 	threadsPath := fs.String("threads", "-", "JSON file from t3_thread_list or '-' for stdin")
@@ -194,9 +262,15 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	projectID := fs.String("project-id", "", "project ID filter")
 	excludeThread := fs.String("exclude-thread", "", "current thread ID to exclude")
 	scoredInCycle := fs.Int("scored-in-cycle", 0, "number of tasks already scored in the current cycle (subtracts from batchSize on mid-cycle backfill)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	scoredFlagSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "scored-in-cycle" {
+			scoredFlagSet = true
+		}
+	})
 	if *scoredInCycle < 0 {
 		return fmt.Errorf("--scored-in-cycle must be >= 0 (got %d)", *scoredInCycle)
 	}
@@ -236,8 +310,14 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 		}
 		list.ScheduledTasks = append(list.ScheduledTasks, *slist.Tasks...)
 	}
-	if *scoredInCycle > 0 {
-		list.AlreadyScoredInCycle += *scoredInCycle
+	if list.AlreadyScoredInCycle < 0 {
+		return errors.New("invalid alreadyScoredInCycle in threads JSON: must be >= 0")
+	}
+	if scoredFlagSet {
+		if list.AlreadyScoredInCycle > 0 && list.AlreadyScoredInCycle != *scoredInCycle {
+			return fmt.Errorf("conflicting --scored-in-cycle (%d) and threads JSON alreadyScoredInCycle (%d)", *scoredInCycle, list.AlreadyScoredInCycle)
+		}
+		list.AlreadyScoredInCycle = *scoredInCycle
 	}
 	events, corrupt, err := readLedgerEvents(dir, loaded)
 	if err != nil {
@@ -273,6 +353,15 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 			}
 		}
 	}
+	for _, hint := range res.PendingDismissals {
+		hintRaw, merr := marshalJSONNoEscape(hint)
+		if merr != nil {
+			return merr
+		}
+		if err := checkNoSecrets(string(hintRaw)); err != nil {
+			return errors.New("select-candidates output blocked: potential credential detected")
+		}
+	}
 	encoded, err := marshalJSONIndentNoEscape(res)
 	if err != nil {
 		return err
@@ -282,7 +371,7 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 }
 
 func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
-	fs := flag.NewFlagSet("score-record", flag.ContinueOnError)
+	fs := newFlagSet("score-record")
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
 	inputPath := fs.String("input", "-", "JSON input file or '-' for stdin")
@@ -290,7 +379,7 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	judgeModel := fs.String("judge-model", "", "actual executing judge model")
 	supersede := fs.Bool("supersede", false, "record an explicit superseding revision for an already-scored task")
 	dismissReason := fs.String("dismiss-reason", "", "dismiss an evidence_pending run without scoring (covered_by_v1_legacy_cutoff|excluded_self_improvement|not_applicable)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
@@ -334,11 +423,11 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 }
 
 func runFindingEvent(args []string, stdin io.Reader, stdout io.Writer) error {
-	fs := flag.NewFlagSet("finding-event", flag.ContinueOnError)
+	fs := newFlagSet("finding-event")
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
 	inputPath := fs.String("input", "-", "JSON input file or '-' for stdin")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
@@ -374,13 +463,13 @@ func runFindingEvent(args []string, stdin io.Reader, stdout io.Writer) error {
 }
 
 func runReport(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	fs := newFlagSet("report")
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
 	projectID := fs.String("project-id", "", "optional project ID filter")
 	newTasks := fs.Int("new-tasks", 0, "number of new tasks scored in this cycle (must be >= 0; required > 0 to authorize proposals)")
 	format := fs.String("format", "md", "output format: md or json")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	newTasksProvided := false
@@ -423,11 +512,11 @@ func runReport(args []string, stdout io.Writer) error {
 }
 
 func runSchedulePlan(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("schedule-plan", flag.ContinueOnError)
+	fs := newFlagSet("schedule-plan")
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	currentPath := fs.String("current", "", "optional JSON file exported from T3 scheduled tasks (enrich prompt via list_scheduled_tasks({scheduledTaskId}) when default summary omits prompt)")
 	projectID := fs.String("project-id", "", "optional expected T3 projectId")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if err := checkNoSecrets(*projectID); err != nil {
@@ -478,10 +567,10 @@ func runSchedulePlan(args []string, stdout io.Writer) error {
 }
 
 func runValidateResult(args []string, stdin io.Reader, stdout io.Writer) error {
-	fs := flag.NewFlagSet("validate-result", flag.ContinueOnError)
+	fs := newFlagSet("validate-result")
 	repo := fs.String("repo", defaultRepoRoot(), "repository root")
 	inputPath := fs.String("input", "-", "stage result JSON file or '-' for stdin")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	loaded, err := LoadAndValidateFactory(*repo)

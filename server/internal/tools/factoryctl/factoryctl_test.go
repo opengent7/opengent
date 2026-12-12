@@ -3925,3 +3925,142 @@ func TestRound15FinalRegressions(t *testing.T) {
 		t.Fatalf("scope/duplicate propagation failed: err=%v sel=%+v skip=%+v", err, scopeSel.Selected, scopeSel.Skipped)
 	}
 }
+
+func TestRound16FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. P1-1: YAML aliases (*auth, *field), YAML merge keys (<<: *base), and quoted slog.Group keys ("service config") rejected,
+	// while aliased [REDACTED] and masked quoted groups stay accepted.
+	marker := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x51}, 32))
+	key := "OPENGENT_AUTH__SIGNING_KEY"
+	logLine := func(group, val string) string {
+		var buf bytes.Buffer
+		slog.New(slog.NewTextHandler(&buf, nil)).WithGroup(group).Info("env", slog.Group("env", "name", key, "value", val))
+		return buf.String()
+	}
+	for _, tc := range []struct {
+		name, text string
+		safe       bool
+	}{
+		{"yaml_aliased_name", "field: &auth " + key + "\nenv: [{name: *auth, value: \"" + marker + "\"}]", false},
+		{"yaml_aliased_val", "field: &field \"" + marker + "\"\nenv: [{name: " + key + ", value: *field}]", false},
+		{"yaml_merge", "base: &base {name: " + key + "}\nenv: [{<<: *base, value: \"" + marker + "\"}]", false},
+		{"yaml_aliased_redacted", "field: &field \"[REDACTED]\"\nenv: [{name: " + key + ", value: *field}]", true},
+		{"slog_quoted_group", logLine("service config", marker), false},
+		{"slog_quoted_safe", logLine("service config", "[REDACTED]"), true},
+	} {
+		if (checkNoSecrets(tc.text) == nil) != tc.safe {
+			t.Fatalf("%s: checkNoSecrets mismatch (wantSafe=%v)", tc.name, tc.safe)
+		}
+	}
+
+	// 2. P1-2: check / check --json / plan reject credentials in manifest name, blueprint displayName, and edge conditions without echoing.
+	unsafe := key + "=" + marker
+	for _, tc := range []struct{ name, before, after string }{
+		{"name", "name: opengent", "name: " + unsafe},
+		{"stage_displayName", "displayName: Triage", "displayName: " + unsafe},
+		{"edge_cond", "Read-only request is answered completely, or prerequisites/authorization are missing.", unsafe},
+	} {
+		root := copyFactoryFixture(t)
+		p := filepath.Join(root, ".factory", "factory.yaml")
+		orig, _ := os.ReadFile(p)
+		_ = os.WriteFile(p, []byte(strings.Replace(string(orig), tc.before, tc.after, 1)), 0o600)
+		for _, args := range [][]string{{"check"}, {"check", "--json"}, {"plan"}} {
+			var out bytes.Buffer
+			err := run(append(args, "--repo", root), nil, &out)
+			if err == nil || bytes.Contains(out.Bytes(), []byte(marker)) || strings.Contains(err.Error(), marker) {
+				t.Fatalf("%s/%v leaked marker or accepted: err=%v out=%s", tc.name, args, err, out.String())
+			}
+		}
+	}
+
+	// 3. P2-1: Superseding a verified task below wSize invalidates verification in-place so late arrival does NOT revive old verification
+	// and a subsequent legitimate verification_completed succeeds!
+	dirVer := t.TempDir()
+	_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
+		ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
+		RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+	}, "rev", "drv", "mdl")
+	ref := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/55", MergedAt: "2026-12-11T12:00:00Z"}
+	_, _, _ = RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T12:00:00Z", Finding: ref})
+	for i := range 20 {
+		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
+			ProjectID: "proj", RootThreadID: fmt.Sprintf("p-%d", i), RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl")
+	}
+	verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: ref.RefURL}
+	if _, _, err := RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: verRef}); err != nil {
+		t.Fatal(err)
+	}
+	if _, stCor, err := RecordJudgeScores(loaded, dirVer, JudgeInput{
+		ProjectID: "proj", RootThreadID: "p-0", RunID: "r1", Status: "completed",
+		RecordedAt: "2026-12-11T15:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z", Supersede: true,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+	}, "rev", "drv", "mdl"); err != nil || stCor.Findings["cause"].Status != "monitoring" {
+		t.Fatalf("correction must invalidate verification: err=%v status=%s", err, stCor.Findings["cause"].Status)
+	}
+	// Late arrival finishing at 13:30 (before old 14:00 verification) must NOT auto-revive old verification!
+	if _, stLate, err := RecordJudgeScores(loaded, dirVer, JudgeInput{
+		ProjectID: "proj", RootThreadID: "replacement", RunID: "r1", Status: "completed",
+		RecordedAt: "2026-12-11T16:00:00Z", TaskFinishedAt: "2026-12-11T13:30:00Z",
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+	}, "rev", "drv", "mdl"); err != nil || stLate.Findings["cause"].Status != "monitoring" {
+		t.Fatalf("late replacement must stay monitoring until new verification: err=%v status=%s", err, stLate.Findings["cause"].Status)
+	}
+	// Subsequent valid verification at 17:00 MUST succeed and update status & lastTransitionAt!
+	if _, stVer2, err := RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T17:00:00Z", Finding: verRef}); err != nil ||
+		stVer2.Findings["cause"].Status != "verified" || stVer2.Findings["cause"].LastTransitionAt != "2026-12-11T17:00:00Z" {
+		t.Fatalf("second valid verification failed: err=%v finding=%+v", err, stVer2.Findings["cause"])
+	}
+
+	// 4. P2-2 & P2-3: Dismissal is terminal (blocks stale pending supplements and contradictory reasons),
+	// and replay rejects historical dismissal lacking a matching V1 cutoff!
+	dirDis := t.TempDir()
+	evFalse := false
+	if _, _, err := RecordJudgeScores(loaded, dirDis, JudgeInput{
+		ProjectID: "proj", RootThreadID: "x1", RunID: "r1", Status: "completed", EvidenceComplete: &evFalse,
+	}, "rev", "drv", "mdl"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := RecordJudgeScores(loaded, dirDis, JudgeInput{
+		ProjectID: "proj", RootThreadID: "x1", RunID: "r1", Status: "completed", DismissReason: "not_applicable",
+	}, "rev", "drv", "mdl"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := RecordJudgeScores(loaded, dirDis, JudgeInput{
+		ProjectID: "proj", RootThreadID: "x1", RunID: "r1", Status: "completed", Kind: "bugfix", EvidenceComplete: &evFalse,
+	}, "rev", "drv", "mdl"); err == nil {
+		t.Fatalf("stale evidence_pending after dismissal must be rejected")
+	}
+	if _, _, err := RecordJudgeScores(loaded, dirDis, JudgeInput{
+		ProjectID: "proj", RootThreadID: "x1", RunID: "r1", Status: "completed", DismissReason: "excluded_self_improvement",
+	}, "rev", "drv", "mdl"); err == nil {
+		t.Fatalf("contradictory dismissReason must be rejected")
+	}
+
+	// 5. P2-4, P2-5 & P2-6: SelectCandidates surfaces PendingDismissals, rejects negative/conflicting AlreadyScoredInCycle,
+	// and rejects whitespace-padded configured scheduledTaskId!
+	rowsNeg := []T3ThreadSummary{{ThreadID: "t1", ProjectID: "proj", LatestRunID: "r1", Status: "completed"}}
+	if _, err := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", AlreadyScoredInCycle: -1, Threads: &rowsNeg}, "", ""); err == nil {
+		t.Fatalf("negative AlreadyScoredInCycle must be rejected")
+	}
+	var negOut bytes.Buffer
+	rawNeg, _ := json.Marshal(T3ThreadListInput{ProjectID: "proj", AlreadyScoredInCycle: -4, Threads: &rowsNeg})
+	if err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir(), "--scored-in-cycle", "4"}, bytes.NewReader(rawNeg), &negOut); err == nil {
+		t.Fatalf("negative JSON alreadyScoredInCycle with positive --scored-in-cycle must be rejected")
+	}
+	rootPad := copyFactoryFixture(t)
+	selfID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
+	autoPath := filepath.Join(rootPad, ".factory", "automations", "self-improvement", "automation.md")
+	origAuto, _ := os.ReadFile(autoPath)
+	_ = os.WriteFile(autoPath, []byte(strings.Replace(string(origAuto), selfID, `" `+selfID+` "`, 1)), 0o600)
+	if _, err := LoadAndValidateFactory(rootPad); err == nil {
+		t.Fatalf("whitespace-padded scheduledTaskId in automation.md must be rejected")
+	}
+}

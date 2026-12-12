@@ -237,7 +237,9 @@
       "additionalProperties": false,
       "properties": {
         "scheduledTaskId": {
-          "$ref": "#/$defs/nonEmptyString"
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:.*\\S)?$"
         },
         "selfExcludeMarkers": {
           "type": "array",
