@@ -2659,3 +2659,178 @@ func TestRound8FinalRegressions(t *testing.T) {
 	}
 	_ = tsCutoff
 }
+
+func TestRound9FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		tsBefore = "2026-12-11T10:00:00Z"
+		tsMiddle = "2026-12-11T11:00:00Z"
+		tsAfter  = "2026-12-11T13:00:00Z"
+		tsEnd    = "2026-12-11T14:00:00Z"
+		v1Base   = `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
+	)
+
+	// 1. P1-D: Platform tokens (ogps2.), AWS/provider compound keys, serialized http.Cookie{Name:og_pv},
+	// and apostrophe query value followed by encoded token are all rejected across checkNoSecrets/select-candidates/V1.
+	marker := strings.Repeat("TestOnly", 5)
+	for _, tc := range []struct {
+		name, text string
+		reject     bool
+	}{
+		{"plugin-session", "session ogps2.eyJ0IjoiZGVtbyJ9.zzzzzzzzzzzzzzzzzzzzzz", true},
+		{"aws-secret-env", "AWS_SECRET_ACCESS_KEY=" + marker, true},
+		{"aws-secret-json", `{"secret_access_key":"` + marker + `"}`, true},
+		{"aws-header-array", `{"X-Amz-Security-Token":["` + marker + `"]}`, true},
+		{"anthropic-env", `{"ANTHROPIC_AUTH_TOKEN":"` + marker + `"}`, true},
+		{"http-cookie-og-pv", `{"Name":"og_pv","Value":"` + marker + `","Path":"/"}`, true},
+		{"http-cookie-redacted", `{"Name":"og_pv","Value":"REDACTED","Path":"/"}`, false},
+		{"query-apostrophe", "https://example.invalid/list?filter=O'Connor&%74oken=" + marker, true},
+		{"benign-tokens-plural", "prompt_tokens=500 completion_tokens=200", false},
+	} {
+		t.Run("r9-secret-"+tc.name, func(t *testing.T) {
+			if (checkNoSecrets(tc.text) != nil) != tc.reject {
+				t.Fatalf("checkNoSecrets(%s) reject=%v mismatch", tc.name, tc.reject)
+			}
+		})
+	}
+
+	// 2. P1-E: Order-independent V1 watermark blocks live-before-migration overlap and tampered/missing live finishedAt.
+	for _, mode := range []string{"live-before-migration", "damaged-finished-at", "missing-finished-at"} {
+		t.Run("r9-watermark-"+mode, func(t *testing.T) {
+			dir := t.TempDir()
+			hist := JudgeInput{
+				ProjectID: "proj", RootThreadID: "old", RunID: "run", Status: "completed",
+				RecordedAt: tsAfter, TaskFinishedAt: tsMiddle,
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+			}
+			if mode == "live-before-migration" {
+				if _, _, err := RecordJudgeScores(loaded, dir, hist, "rev", "drv", "mdl"); err != nil {
+					t.Fatal(err)
+				}
+				_ = os.WriteFile(filepath.Join(dir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
+				if _, derr := MigrateV1Ledger(loaded, dir, "proj", true); derr == nil {
+					t.Fatalf("dry-run migration must reject overlap with existing live task <= cutoff")
+				}
+				if _, merr := MigrateV1Ledger(loaded, dir, "proj", false); merr == nil {
+					t.Fatalf("real migration must reject overlap with existing live task <= cutoff")
+				}
+				return
+			}
+			_ = os.WriteFile(filepath.Join(dir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
+			if _, err := MigrateV1Ledger(loaded, dir, "proj", false); err != nil {
+				t.Fatal(err)
+			}
+			newer := hist
+			newer.TaskFinishedAt = tsAfter
+			if _, _, err := RecordJudgeScores(loaded, dir, newer, "rev", "drv", "mdl"); err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name))
+			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+			var last LedgerEvent
+			_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
+			if mode == "damaged-finished-at" {
+				last.Task.FinishedAt = tsMiddle
+			} else {
+				last.Task.FinishedAt = ""
+			}
+			enc, _ := marshalJSONNoEscape(last)
+			lines[len(lines)-1] = string(enc)
+			_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			evs, corrupt, _ := readLedgerEvents(dir, loaded)
+			one := 1
+			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &one)
+			if corrupt == 0 || st.Gate.ProposalAllowed {
+				t.Fatalf("%s must mark corrupt & close gate: corrupt=%d", mode, corrupt)
+			}
+		})
+	}
+
+	// 3. P1-E: Duplicate projectId in V1 state.json must be rejected without creating backup or events.
+	stDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(stDir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(stDir, v1StateName), []byte(`{"projectId":"proj","projectId":"other"}`), 0o600)
+	if _, derr := MigrateV1Ledger(loaded, stDir, "", true); derr == nil {
+		t.Fatalf("duplicate projectId in state.json must fail dry-run")
+	}
+	if _, merr := MigrateV1Ledger(loaded, stDir, "", false); merr == nil {
+		t.Fatalf("duplicate projectId in state.json must fail real migration")
+	}
+	if backups, _ := filepath.Glob(filepath.Join(stDir, "opengent-scores.v1.backup-*.jsonl")); len(backups) != 0 {
+		t.Fatalf("rejected duplicate state.json must not write backup")
+	}
+
+	// 4. P1-E: Split-predecessor multi-dimension revision splits cleanly by predecessor and catches tampering/deletion!
+	splitDir := t.TempDir()
+	_, _, _ = RecordJudgeScores(loaded, splitDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: tsBefore,
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+	}, "rev", "drv", "mdl")
+	tqEv, _, err := RecordJudgeScores(loaded, splitDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: tsMiddle,
+		Judgments: map[string]JudgeScoreItem{"test-quality": {Label: "well_tested", Category: "pass"}},
+	}, "rev", "drv", "mdl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	written, stSplit, err := RecordJudgeScores(loaded, splitDir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: tsAfter, Supersede: true,
+		Judgments: map[string]JudgeScoreItem{
+			"efficiency":   {Label: "mostly_inefficient", Category: "cause"},
+			"test-quality": {Label: "well_tested", Category: "pass", Summary: "Updated evidence"},
+		},
+	}, "rev", "drv", "mdl")
+	if err != nil || written.SupersedesEventID != tqEv.EventID || stSplit.TotalEvents != 4 {
+		t.Fatalf("split-predecessor revision must emit per-predecessor events cleanly: err=%v total=%d sup=%s want=%s", err, stSplit.TotalEvents, written.SupersedesEventID, tqEv.EventID)
+	}
+	// Deleting the first predecessor event (row 0) must mark the ledger corrupt!
+	rawSplit, _ := os.ReadFile(filepath.Join(splitDir, eventsV2Name))
+	splitLines := strings.Split(strings.TrimSuffix(string(rawSplit), "\n"), "\n")
+	_ = os.WriteFile(filepath.Join(splitDir, eventsV2Name), []byte(strings.Join(splitLines[1:], "\n")+"\n"), 0o600)
+	if _, corruptSplit, _ := readLedgerEvents(splitDir, loaded); corruptSplit == 0 {
+		t.Fatalf("deleting first predecessor of split revision must mark ledger corrupt")
+	}
+
+	// 5. P1-B: Unified 3-state ref resolver rejects ambiguous short SHA in verification, reopen, and replay!
+	ambDir := t.TempDir()
+	shortRef := "https://example.invalid/owner/repo/commit/1234567"
+	refA := shortRef + strings.Repeat("a", 33)
+	refB := shortRef + strings.Repeat("b", 33)
+	mkV1 := func(th, u string) string {
+		s := strings.Replace(v1Base, `"threadId":"old"`, `"threadId":"`+th+`"`, 1)
+		return strings.Replace(s, `"resolved":false`, `"resolved":true,"prUrl":"`+u+`"`, 1)
+	}
+	_ = os.WriteFile(filepath.Join(ambDir, v1ScoresName), []byte(mkV1("o1", refA)+"\n"+mkV1("o2", refB)+"\n"), 0o600)
+	if _, err := MigrateV1Ledger(loaded, ambDir, "proj", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := RecordFindingTransition(loaded, ambDir, FindingInput{
+		ProjectID: "proj", RecordedAt: tsEnd, Event: "verification_completed",
+		Finding: LedgerFinding{Category: "cause", RefURL: shortRef},
+	}); err == nil {
+		t.Fatalf("verification_completed must reject ambiguous short commit SHA")
+	}
+	if _, _, err := RecordFindingTransition(loaded, ambDir, FindingInput{
+		ProjectID: "proj", RecordedAt: tsEnd, Event: "finding_reopened",
+		Finding: LedgerFinding{Category: "cause", RefURL: shortRef},
+	}); err == nil {
+		t.Fatalf("finding_reopened must reject ambiguous short commit SHA")
+	}
+
+	// 6. P2: Nested query scanning must scale linearly O(d), not exponentially O(2^d)!
+	nestedURL := "https://example.invalid/end?ok=1"
+	for range 12 {
+		nestedURL = "https://example.invalid/r?next=" + nestedURL
+	}
+	budget := maxSecretScanOps
+	if err := checkNoSecretsDepthBudget(nestedURL, 0, &budget); err != nil {
+		t.Fatalf("benign depth-12 nested query must succeed cleanly: %v", err)
+	}
+	opsUsed := maxSecretScanOps - budget
+	if opsUsed > 64 {
+		t.Fatalf("nested query depth-12 used %d scan ops (expected linear <= 64, not exponential 2^12)", opsUsed)
+	}
+}
