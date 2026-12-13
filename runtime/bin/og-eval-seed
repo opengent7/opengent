@@ -164,7 +164,12 @@ def main() -> None:
     dest = pathlib.Path(args.dest).resolve()
     dest.mkdir(parents=True, exist_ok=True)
 
-    stage_root = pathlib.Path(tempfile.mkdtemp(prefix=".og-seed-stage-", dir=str(dest.parent)))
+    # Stage under <dest>/.opengent so staging stays on the writable workspace volume
+    # (dest.parent is "/" which is read-only under hardened ReadOnlyRootfs containers)
+    # while keeping shutil.move an atomic same-filesystem rename.
+    meta_dir = dest / ".opengent"
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    stage_root = pathlib.Path(tempfile.mkdtemp(prefix="seed-stage-", dir=str(meta_dir)))
     stage = stage_root / "repo"
     try:
         clone_args = ["clone", "--no-checkout", "--", url, str(stage)]

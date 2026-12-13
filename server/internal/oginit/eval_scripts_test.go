@@ -394,7 +394,9 @@ func TestOgEvalRunHeadlessCLIDriversAndRedaction(t *testing.T) {
 [ "${ANTHROPIC_BASE_URL:-}" = "http://127.0.0.1:17447/m/anthropic" ]
 [ "${ANTHROPIC_AUTH_TOKEN:-}" = "`+sentinelToken+`" ]
 [ "${ANTHROPIC_MODEL:-}" = "arm-claude" ]
+[ "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-}" = "1" ]
 [ -z "${ANTHROPIC_API_KEY:-}" ]
+case " $* " in *" --bare "*) ;; *) exit 81 ;; esac
 echo "edited-by-claude" > claude.out
 printf '{"num_turns":3,"result":"`+sentinelReply+`"}\n'
 echo "`+sentinelStderr+`" >&2
@@ -402,12 +404,15 @@ echo "`+sentinelStderr+`" >&2
 	writeMockCLI("codex", `
 [ "${OPENAI_BASE_URL:-}" = "http://127.0.0.1:17447/m/responses/v1" ]
 [ "${OPENAI_API_KEY:-}" = "`+sentinelToken+`" ]
+case " $* " in *'model_provider="opengent"'*) ;; *) exit 82 ;; esac
+case " $* " in *'model_providers.opengent.wire_api="responses"'*) ;; *) exit 83 ;; esac
 echo "edited-by-codex" > codex.out
-printf '{"result":"`+sentinelReply+`"}\n'
+printf '{"type":"turn.completed"}\n{"type":"turn.completed"}\n{"result":"`+sentinelReply+`"}\n'
 `)
 	writeMockCLI("opencode", `
 [ "${OPENGENT_OPENCODE_API_KEY:-}" = "`+sentinelToken+`" ]
 [ "${OPENCODE_DISABLE_AUTOUPDATE:-}" = "true" ]
+case " $* " in *" --auto --standalone "*) ;; *) exit 84 ;; esac
 case "${OPENCODE_CONFIG_CONTENT:-}" in
   *"{env:OPENGENT_OPENCODE_API_KEY}"*) ;;
   *) exit 91 ;;
@@ -416,10 +421,20 @@ case "${OPENCODE_CONFIG_CONTENT:-}" in
   *"`+sentinelToken+`"*) exit 92 ;;
 esac
 echo "edited-by-opencode" > opencode.out
-printf '{"result":"`+sentinelReply+`"}\n'
+printf '{"type":"step_finish"}\n{"type":"step_finish"}\n{"type":"step_finish"}\n{"result":"`+sentinelReply+`"}\n'
 `)
 	writeMockCLI("pi", `
 [ "${OPENGENT_PI_API_KEY:-}" = "`+sentinelToken+`" ]
+agent_dir=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--agent-dir" ]; then agent_dir="$a"; break; fi
+  prev="$a"
+done
+[ -n "$agent_dir" ] && [ -f "$agent_dir/models.json" ]
+grep -q '"\$OPENGENT_PI_API_KEY"' "$agent_dir/models.json"
+if grep -q "`+sentinelToken+`" "$agent_dir/models.json"; then exit 93; fi
+case " $* " in *" --no-session "*" opengent/arm-pi "*) ;; *) exit 85 ;; esac
 echo "edited-by-pi" > pi.out
 printf '{"result":"`+sentinelReply+`"}\n'
 `)
@@ -431,8 +446,8 @@ printf '{"result":"`+sentinelReply+`"}\n'
 		wantFile  string
 	}{
 		{"claude-code", "arm-claude", "3", "claude.out"},
-		{"codex", "arm-codex", "1", "codex.out"},
-		{"opencode", "arm-oc", "1", "opencode.out"},
+		{"codex", "arm-codex", "2", "codex.out"},
+		{"opencode", "arm-oc", "3", "opencode.out"},
 		{"pi", "arm-pi", "1", "pi.out"},
 	}
 
