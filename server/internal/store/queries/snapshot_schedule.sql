@@ -1,7 +1,7 @@
 -- name: ListScheduledSnapshotCandidates :many
 -- scope: platform 定时快照任务扫描候选实例。
 SELECT * FROM agent_instances
-WHERE state IN ('running', 'hibernated', 'stopped') AND created_at < sqlc.arg('created_before')
+WHERE state IN ('running', 'hibernated', 'stopped') AND data_class = 'durable' AND created_at < sqlc.arg('created_before')
   AND (sqlc.narg('after_id')::text IS NULL OR id > sqlc.narg('after_id'))
 ORDER BY id
 LIMIT sqlc.arg('max_rows');

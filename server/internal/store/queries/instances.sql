@@ -84,6 +84,7 @@ SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'pur
 SELECT i.* FROM agent_instances i
 WHERE i.tenant_id = sqlc.arg('tenant_id')
   AND i.state <> 'purged'
+  AND i.data_class = 'durable'
   AND (sqlc.narg('project_id')::text IS NULL OR i.project_id = sqlc.narg('project_id'))
   AND (sqlc.narg('owner_id')::text IS NULL OR i.owner_id = sqlc.narg('owner_id'))
   AND (sqlc.narg('states')::text[] IS NULL OR i.state = ANY (sqlc.narg('states')::text[]))

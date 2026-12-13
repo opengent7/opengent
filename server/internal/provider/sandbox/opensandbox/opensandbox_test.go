@@ -54,10 +54,12 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case path == "" && r.Method == http.MethodGet:
-		want := strings.TrimPrefix(r.URL.Query().Get("metadata"), metaInstance+"=")
+		metaFilter := r.URL.Query().Get("metadata")
+		fk, fv, hasFilter := strings.Cut(metaFilter, "=")
 		items := []any{}
 		for _, s := range f.sandboxes {
-			if want == "" || s.instance == want {
+			match := !hasFilter || s.metadata[fk] == fv || (fk == metaInstance && s.instance == fv)
+			if match {
 				items = append(items, info(s))
 			}
 		}
@@ -602,5 +604,73 @@ func TestStopPausingReadOnlyWaitErrorCarriesErrStopNotDispatched(t *testing.T) {
 	var ae *apiError
 	if !errors.As(err, &ae) || ae.Status != http.StatusServiceUnavailable {
 		t.Fatalf("underlying 503 apiError lost: %v", err)
+	}
+}
+
+func TestEphemeralStoragePolicyAndPositiveAbsence(t *testing.T) {
+	f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+
+	d := &Driver{HTTP: srv.Client(), PollInterval: 5 * time.Millisecond}
+	tgt := sandbox.Target{ID: "tgt_os", Driver: "opensandbox", Endpoint: srv.URL, APIKey: "key"}
+	ctx := context.Background()
+
+	inst := provider.Instance{ID: "ins_ephemeral1", TenantID: "tnt_1", DataClass: "ephemeral"}
+	if err := d.Ensure(ctx, tgt, provider.EnsureRequest{
+		Instance: inst, Image: "runtime:test", AllowCreateData: true,
+	}); err != nil {
+		t.Fatalf("ephemeral ensure: %v", err)
+	}
+	f.mu.Lock()
+	if len(f.created) != 1 {
+		f.mu.Unlock()
+		t.Fatalf("expected 1 created sandbox, got %d", len(f.created))
+	}
+	meta := f.created[0]["metadata"].(map[string]any)
+	if meta[metaStorage] != ephemeralStorage {
+		f.mu.Unlock()
+		t.Fatalf("metadata[%s] = %v, want %q", metaStorage, meta[metaStorage], ephemeralStorage)
+	}
+	for _, v := range f.created[0]["volumes"].([]any) {
+		pvc := v.(map[string]any)["pvc"].(map[string]any)
+		if del, _ := pvc["deleteOnSandboxTermination"].(bool); !del {
+			f.mu.Unlock()
+			t.Fatalf("ephemeral pvc must set deleteOnSandboxTermination=true: %v", pvc)
+		}
+	}
+	var handle string
+	for id := range f.sandboxes {
+		handle = id
+	}
+	f.mu.Unlock()
+
+	if absent, err := d.VerifyEphemeralAbsent(ctx, tgt, inst, handle); err != nil || absent {
+		t.Fatalf("before delete: absent=%v err=%v, want false, nil", absent, err)
+	}
+
+	if err := d.Delete(ctx, tgt, provider.DeleteRequest{AttemptID: "op_del.1", Instance: inst}); err != nil {
+		t.Fatalf("ephemeral delete: %v", err)
+	}
+	if absent, err := d.VerifyEphemeralAbsent(ctx, tgt, inst, handle); err != nil || !absent {
+		t.Fatalf("after delete: absent=%v err=%v, want true, nil", absent, err)
+	}
+	f.mu.Lock()
+	volCount := len(f.volumes)
+	f.mu.Unlock()
+	if volCount != 0 {
+		t.Fatalf("ephemeral delete left %d volumes behind", volCount)
+	}
+
+	// If a retained-v1 sandbox somehow matches an ephemeral delete, fail closed with ErrDataCleanupRequired.
+	f.mu.Lock()
+	f.sandboxes["sb-retained"] = &fakeSandbox{
+		id: "sb-retained", instance: inst.ID, state: "Running",
+		metadata: map[string]string{metaInstance: inst.ID, metaStorage: retainedStorage},
+	}
+	f.mu.Unlock()
+	err := d.Delete(ctx, tgt, provider.DeleteRequest{AttemptID: "op_del.2", Instance: inst})
+	if !errors.Is(err, ErrDataCleanupRequired) {
+		t.Fatalf("mismatched storage tag delete err = %v, want ErrDataCleanupRequired", err)
 	}
 }

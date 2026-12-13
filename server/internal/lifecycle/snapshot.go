@@ -526,11 +526,21 @@ func (c *Controller) startRestore(ctx context.Context, op sqlc.Operation, inst s
 	if err != nil {
 		return next{}, fmt.Errorf("load snapshot %s: %w", id, err)
 	}
-	if err := c.protectRecovery(ctx, op, inst); err != nil {
-		if errors.Is(err, domain.ErrInvalidState) {
-			return c.fail(ctx, op, inst, ReasonRestoreFailed, err.Error())
+	crossInstance := snap.InstanceID != inst.ID
+	if crossInstance {
+		if err := c.verifyCrossInstanceRestoreGrant(ctx, op, inst, snap); err != nil {
+			if errors.Is(err, domain.ErrInvalidState) {
+				return c.fail(ctx, op, inst, ReasonRestoreFailed, err.Error())
+			}
+			return next{}, fmt.Errorf("verify cross-instance restore grant: %w", err)
 		}
-		return next{}, fmt.Errorf("protect restore source: %w", err)
+	} else {
+		if err := c.protectRecovery(ctx, op, inst); err != nil {
+			if errors.Is(err, domain.ErrInvalidState) {
+				return c.fail(ctx, op, inst, ReasonRestoreFailed, err.Error())
+			}
+			return next{}, fmt.Errorf("protect restore source: %w", err)
+		}
 	}
 	sctx, cancel := context.WithTimeout(ctx, snapshotStatusCallTimeout)
 	status, err := c.agent(inst).Status(sctx)
@@ -603,7 +613,11 @@ func (c *Controller) restored(ctx context.Context, op sqlc.Operation, inst sqlc.
 			return err
 		}
 		if n != 1 {
-			return fmt.Errorf("the restored snapshot does not match the protected recovery source: %w", domain.ErrInvalidState)
+			if _, gerr := q.ConsumeSnapshotRestoreGrant(ctx, sqlc.ConsumeSnapshotRestoreGrantParams{
+				TenantID: op.TenantID, OperationID: op.ID,
+			}); gerr != nil {
+				return fmt.Errorf("the restored snapshot does not match the protected recovery source: %w", domain.ErrInvalidState)
+			}
 		}
 		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
 			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateStarting),
@@ -831,11 +845,60 @@ func DeleteUnregisteredSnapshotObjects(ctx context.Context, st SnapshotStorage, 
 	return st.DeleteKeys(ctx, tenantID, keys)
 }
 
+func (c *Controller) verifyCrossInstanceRestoreGrant(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, snap sqlc.Snapshot) error {
+	return c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		grant, err := q.GetSnapshotRestoreGrantByOperation(ctx, sqlc.GetSnapshotRestoreGrantByOperationParams{
+			TenantID: op.TenantID, OperationID: op.ID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("cross-instance restore requires a one-time restore grant: %w", domain.ErrInvalidState)
+		}
+		if err != nil {
+			return err
+		}
+		if grant.ConsumedAt.Valid || grant.CancelledAt.Valid {
+			return fmt.Errorf("the restore grant is no longer active: %w", domain.ErrInvalidState)
+		}
+		if !grant.ExpiresAt.Valid || !grant.ExpiresAt.Time.After(timeNow()) {
+			return fmt.Errorf("the restore grant has expired: %w", domain.ErrInvalidState)
+		}
+		if grant.Scope != "restore" ||
+			grant.OwnerID != inst.OwnerID ||
+			grant.SourceSnapshotID != snap.ID ||
+			grant.SourceInstanceID != snap.InstanceID ||
+			grant.DestInstanceID != inst.ID {
+			return fmt.Errorf("the restore grant does not match this operation: %w", domain.ErrInvalidState)
+		}
+		return nil
+	})
+}
+
 func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, snap sqlc.Snapshot) (next, error) {
-	if inst.SnapshotKey == nil {
+	keyOwnerID := inst.ID
+	wrappedKey := inst.SnapshotKey
+	if snap.InstanceID != inst.ID {
+		// D-144/D-058: unwrap the parent's snapshot key strictly in memory under an audited one-time grant;
+		// never persist the parent's key onto the destination instance.
+		var sourceInst sqlc.AgentInstance
+		if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			var err error
+			sourceInst, err = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{
+				TenantID: snap.TenantID, ID: snap.InstanceID,
+			})
+			return err
+		}); err != nil {
+			return c.fail(ctx, op, inst, ReasonRestoreFailed, "the source instance for cross-instance restore could not be loaded")
+		}
+		if sourceInst.OwnerID != inst.OwnerID {
+			return c.fail(ctx, op, inst, ReasonRestoreFailed, "cross-instance restore is only permitted within the same owner")
+		}
+		keyOwnerID = sourceInst.ID
+		wrappedKey = sourceInst.SnapshotKey
+	}
+	if wrappedKey == nil {
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the instance has no snapshot key")
 	}
-	key, err := c.o.Snapshots.UnwrapKey(inst.TenantID, instanceKeyPurposeID(inst.ID), inst.SnapshotKey)
+	key, err := c.o.Snapshots.UnwrapKey(inst.TenantID, instanceKeyPurposeID(keyOwnerID), wrappedKey)
 	if err != nil {
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the snapshot key could not be opened")
 	}

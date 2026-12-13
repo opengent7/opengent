@@ -86,6 +86,10 @@ func (s *InstanceService) lockForAction(ctx context.Context, q *sqlc.Queries, te
 	if err != nil {
 		return inst, err
 	}
+	if domain.IsEphemeral(inst.DataClass) && domain.EphemeralDisallowsAction(action) {
+		return inst, errs.New(errs.CodeEphemeralActionNotAllowed, "this action is not allowed on ephemeral instances").
+			WithDetails(map[string]any{"action": string(action), "data_class": inst.DataClass})
+	}
 	if err := domain.CheckAction(domain.InstanceState(inst.State), action, admin); err != nil {
 		return inst, stateErr(err, inst.State)
 	}

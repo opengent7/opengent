@@ -398,6 +398,13 @@ type CreateInstanceInput struct {
 	AgentVersions    map[string]string
 	customImage      *instanceCustomImage
 	skipQuota        bool
+	ephemeralLease   *ephemeralLeaseSpec
+}
+
+type ephemeralLeaseSpec struct {
+	ownerKind   string
+	ownerRefID  string
+	maxLifetime time.Duration
 }
 
 type instanceCustomImage struct {
@@ -1337,12 +1344,33 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 		create.Image, create.CustomImageID, create.CustomImageBuildID = ci.ImageRef, text(ci.CustomImageID), text(ci.BuildID)
 		create.RuntimeVersionID = resolved.runtimeID
 	}
-	inst, err := q.CreateInstance(ctx, create)
+	var inst sqlc.AgentInstance
+	if in.ephemeralLease != nil {
+		if !domain.ValidEphemeralOwnerKind(in.ephemeralLease.ownerKind) || in.ephemeralLease.ownerRefID == "" || in.ephemeralLease.maxLifetime <= 0 {
+			return errs.New(errs.CodeInvalidArgument, "invalid ephemeral instance lease specification")
+		}
+		inst, err = q.CreateEphemeralInstance(ctx, sqlc.CreateEphemeralInstanceParams(create))
+	} else {
+		inst, err = q.CreateInstance(ctx, create)
+	}
 	if isUniqueViolation(err) {
 		return errs.New(errs.CodeConflict, "an instance with this name already exists").WithDetails(map[string]any{"field": "name"})
 	}
 	if err != nil {
 		return err
+	}
+	if in.ephemeralLease != nil {
+		expiresAt := s.clock.Now().UTC().Add(in.ephemeralLease.maxLifetime)
+		if _, err := q.CreateEphemeralLease(ctx, sqlc.CreateEphemeralLeaseParams{
+			ID:         ids.New(ids.EphemeralLease),
+			TenantID:   inst.TenantID,
+			InstanceID: inst.ID,
+			OwnerKind:  in.ephemeralLease.ownerKind,
+			OwnerRefID: in.ephemeralLease.ownerRefID,
+			ExpiresAt:  ts(expiresAt),
+		}); err != nil {
+			return err
+		}
 	}
 	if len(in.SecretIDs) > 0 {
 		if err := bindInstanceSecrets(ctx, q, inst, in.SecretIDs, !ids.IsServiceAccount(p.UserID)); err != nil {

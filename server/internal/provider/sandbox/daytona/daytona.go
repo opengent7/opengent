@@ -98,7 +98,8 @@ func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistenceDisk, Hibernate: provider.HibernateStop, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSaaS,
-		UserIsolation: true, CustomImage: true,
+		UserIsolation: true, CustomImage: true, Ephemeral: true, Fork: true,
+		EgressProfiles: []string{"default", "hermetic"},
 	}
 }
 

@@ -110,8 +110,9 @@ func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
-		UserIsolation: true, CustomImage: true,
-		MaxRun: d.MaxRunFor(sandbox.Target{Hosting: provider.HostingSelfHosted}),
+		UserIsolation: true, CustomImage: true, Ephemeral: true, Fork: true,
+		EgressProfiles: []string{"default", "hermetic"},
+		MaxRun:         d.MaxRunFor(sandbox.Target{Hosting: provider.HostingSelfHosted}),
 	}
 }
 

@@ -319,6 +319,7 @@ ORDER BY tenant_id, id
 FOR UPDATE
 `
 
+// scope: platform 平台关闭社区订阅插件委托或调整白名单时跨租户扫描已安装插件并在同事务内禁用及清除 OAuth 凭据。
 func (q *Queries) ListAllInstalledProviderPlugins(ctx context.Context) ([]ModelGatewayProviderPlugin, error) {
 	rows, err := q.db.Query(ctx, listAllInstalledProviderPlugins)
 	if err != nil {

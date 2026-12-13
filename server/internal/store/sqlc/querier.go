@@ -42,6 +42,7 @@ type Querier interface {
 	BeginOperationCommand(ctx context.Context, arg BeginOperationCommandParams) (Operation, error)
 	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
 	BlockRuntimeCLIOverride(ctx context.Context, arg BlockRuntimeCLIOverrideParams) (RuntimeCliOverride, error)
+	CancelSnapshotRestoreGrant(ctx context.Context, arg CancelSnapshotRestoreGrantParams) error
 	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
 	ClaimAgentArtifact(ctx context.Context, arg ClaimAgentArtifactParams) (AgentArtifact, error)
 	// 在实例行锁事务内原子声明释放持有者所有权（标记 release_requested_at、清除非活跃重启绑定并写入唯一 release_token），
@@ -93,6 +94,7 @@ type Querier interface {
 	ConsumeMCPOAuthState(ctx context.Context, state string) (McpOauthState, error)
 	ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLoginStateParams) (OidcLoginState, error)
 	ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVerificationParams) (OidcEmailVerification, error)
+	ConsumeSnapshotRestoreGrant(ctx context.Context, arg ConsumeSnapshotRestoreGrantParams) (SnapshotRestoreGrant, error)
 	// scope: platform 构建派发任务跨租户统计各租户进行中的构建数。
 	CountActiveImageBuildsByTenant(ctx context.Context) ([]CountActiveImageBuildsByTenantRow, error)
 	CountActiveModelContinuationsByRevision(ctx context.Context, arg CountActiveModelContinuationsByRevisionParams) ([]CountActiveModelContinuationsByRevisionRow, error)
@@ -152,6 +154,9 @@ type Querier interface {
 	CreateDesktopRelease(ctx context.Context, arg CreateDesktopReleaseParams) (DesktopRelease, error)
 	CreateEgressRequest(ctx context.Context, arg CreateEgressRequestParams) (EgressRuleRequest, error)
 	CreateEgressRule(ctx context.Context, arg CreateEgressRuleParams) (EgressRule, error)
+	// 仅限 RuntimeVerification 与 AgentEval 内部构造器调用，公开 Create Instance API 严禁传入 data_class='ephemeral'。
+	CreateEphemeralInstance(ctx context.Context, arg CreateEphemeralInstanceParams) (AgentInstance, error)
+	CreateEphemeralLease(ctx context.Context, arg CreateEphemeralLeaseParams) (EphemeralInstanceLease, error)
 	CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error
 	CreateHTTPIdempotency(ctx context.Context, arg CreateHTTPIdempotencyParams) (int64, error)
 	CreateImageVerification(ctx context.Context, arg CreateImageVerificationParams) (RuntimeVerification, error)
@@ -209,6 +214,7 @@ type Querier interface {
 	CreateSnapshotPack(ctx context.Context, arg CreateSnapshotPackParams) error
 	// 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；零行表示 pack 不可引用。
 	CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotPackRefParams) (int64, error)
+	CreateSnapshotRestoreGrant(ctx context.Context, arg CreateSnapshotRestoreGrantParams) (SnapshotRestoreGrant, error)
 	CreateSubagent(ctx context.Context, arg CreateSubagentParams) (Subagent, error)
 	CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error)
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
@@ -377,6 +383,7 @@ type Querier interface {
 	GetEnvironmentIDRollout(ctx context.Context) (string, error)
 	// 读取环境 ID 发布闸门与最近一次闸门切换的事件水位（续传早于该水位的 SSE 流必须 resync）。
 	GetEnvironmentIDRolloutState(ctx context.Context) (GetEnvironmentIDRolloutStateRow, error)
+	GetEphemeralLeaseByInstance(ctx context.Context, arg GetEphemeralLeaseByInstanceParams) (EphemeralInstanceLease, error)
 	GetHTTPIdempotency(ctx context.Context, arg GetHTTPIdempotencyParams) (HttpIdempotencyRecord, error)
 	GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error)
 	GetImageBuildPlatform(ctx context.Context, arg GetImageBuildPlatformParams) (string, error)
@@ -525,6 +532,7 @@ type Querier interface {
 	GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdateParams) (Skill, error)
 	GetSnapshot(ctx context.Context, arg GetSnapshotParams) (Snapshot, error)
 	GetSnapshotByID(ctx context.Context, arg GetSnapshotByIDParams) (Snapshot, error)
+	GetSnapshotRestoreGrantByOperation(ctx context.Context, arg GetSnapshotRestoreGrantByOperationParams) (SnapshotRestoreGrant, error)
 	GetSubagent(ctx context.Context, arg GetSubagentParams) (Subagent, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
 	GetTargetK8sCredential(ctx context.Context, arg GetTargetK8sCredentialParams) (TargetK8sCredential, error)
@@ -591,6 +599,7 @@ type Querier interface {
 	InstanceHasPlacementHistory(ctx context.Context, arg InstanceHasPlacementHistoryParams) (bool, error)
 	InstanceOnPool(ctx context.Context, arg InstanceOnPoolParams) (bool, error)
 	InstancePoolGrantRevoked(ctx context.Context, arg InstancePoolGrantRevokedParams) (bool, error)
+	InstanceSnapshotRestoreGrantReferenced(ctx context.Context, arg InstanceSnapshotRestoreGrantReferencedParams) (bool, error)
 	// 排除平台/自定义镜像验证临时实例（runtime_verifications），避免跳过配额创建的验证实例挤占指定所有者/项目/租户的业务配额；
 	// 基础设施节点/目标容量核算由 TargetAllocation / NodeAllocation 独立统计，不受此处影响。
 	InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error)
@@ -628,6 +637,7 @@ type Querier interface {
 	ListAllAgentVersions(ctx context.Context) ([]AgentVersion, error)
 	// scope: platform DrainV2Only 回滚排空副本持续扫描未清理的条件排空持有者（含尚未到期的预写记录，用于到期时及时补调度释放，D-126）。
 	ListAllCapabilityDrainHoldersScope(ctx context.Context) ([]ListAllCapabilityDrainHoldersScopeRow, error)
+	// scope: platform 平台关闭社区订阅插件委托或调整白名单时跨租户扫描已安装插件并在同事务内禁用及清除 OAuth 凭据。
 	ListAllInstalledProviderPlugins(ctx context.Context) ([]ModelGatewayProviderPlugin, error)
 	ListAllModelGatewayPolicies(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	ListAllModelGatewayPoliciesForUpdate(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
@@ -674,6 +684,8 @@ type Querier interface {
 	ListEnabledTenantOTLPExporters(ctx context.Context, tenantID string) ([]TenantOtlpExporter, error)
 	// scope: platform 后台补采按 (tenant_id, id) 游标分批扫描全部租户中仍待确认环境 ID 的运行实例。
 	ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error)
+	// scope: platform 巡检到期的 active 租约与未确认清除的 deleting 租约。
+	ListEphemeralLeasesDueForCleanup(ctx context.Context, arg ListEphemeralLeasesDueForCleanupParams) ([]EphemeralInstanceLease, error)
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)
 	ListExistingModelGatewayProviderIDs(ctx context.Context, arg ListExistingModelGatewayProviderIDsParams) ([]string, error)
 	ListExistingModelRouteGroupIDs(ctx context.Context, arg ListExistingModelRouteGroupIDsParams) ([]string, error)
@@ -913,6 +925,7 @@ type Querier interface {
 	// 修改平台设置前加行锁读取：省略的开关保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
 	LockAgentPackageSettings(ctx context.Context) ([]byte, error)
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
+	LockEphemeralLeaseByInstance(ctx context.Context, arg LockEphemeralLeaseByInstanceParams) (EphemeralInstanceLease, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
 	LockInstanceIdempotencyKey(ctx context.Context, arg LockInstanceIdempotencyKeyParams) error
@@ -963,6 +976,7 @@ type Querier interface {
 	LockSnapshotInstance(ctx context.Context, arg LockSnapshotInstanceParams) (AgentInstance, error)
 	// 等待旧版本已经开始的引用写入；下一条 Claim 查询才能看到这些事务提交的引用。
 	LockSnapshotPacksForGC(ctx context.Context, arg LockSnapshotPacksForGCParams) ([]string, error)
+	LockSnapshotRestoreGrantByOperation(ctx context.Context, arg LockSnapshotRestoreGrantByOperationParams) (SnapshotRestoreGrant, error)
 	// 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。
 	LockTarget(ctx context.Context, arg LockTargetParams) (ExecutionTarget, error)
 	// 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
@@ -990,6 +1004,11 @@ type Querier interface {
 	// 标记未被重启操作认领的条件排空持有者待释放并写入本次释放唯一 release_token（若记录已被清扫提前删除则重新写入待释放记录，
 	// 防止先清扫后迟到 DrainFor 遗留排空门闸；提交结果未知时附带待核对的 restart_op_id），供补偿任务与后续同步持久重试（D-126）。
 	MarkCapabilityDrainHolderReleasing(ctx context.Context, arg MarkCapabilityDrainHolderReleasingParams) (int64, error)
+	MarkEphemeralLeaseCleanupRequired(ctx context.Context, arg MarkEphemeralLeaseCleanupRequiredParams) (EphemeralInstanceLease, error)
+	// 崩溃安全协议（D-144）：必须在调用 Provider Delete 之前先提交 deleting 意图与 provider_handle。
+	MarkEphemeralLeaseDeleting(ctx context.Context, arg MarkEphemeralLeaseDeletingParams) (EphemeralInstanceLease, error)
+	// 仅在巡检取得 Provider 实证缺席（Get==NotFound 且 ephemeral-v1 列表为空）后写入 purge_verified_at。
+	MarkEphemeralLeasePurged(ctx context.Context, arg MarkEphemeralLeasePurgedParams) (EphemeralInstanceLease, error)
 	MarkImageBuildFailureNotified(ctx context.Context, arg MarkImageBuildFailureNotifiedParams) (int64, error)
 	// 先标记再删除 manifest：只回收仍未被引用的构建（与清扫之间实例可能刚开始引用它），标记后不会再被实例选中。
 	MarkImageBuildPruned(ctx context.Context, arg MarkImageBuildPrunedParams) (int64, error)
@@ -1092,6 +1111,7 @@ type Querier interface {
 	// 同一（镜像、修订、Runtime、架构）已有进行中构建时幂等忽略（返回 no rows）。
 	QueueImageBuild(ctx context.Context, arg QueueImageBuildParams) (CustomImageBuild, error)
 	RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error)
+	RecordEphemeralLeaseProviderHandle(ctx context.Context, arg RecordEphemeralLeaseProviderHandleParams) (EphemeralInstanceLease, error)
 	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
 	// 节点只能更新放置在自身上的实例，防止跨节点改写。
 	RecordInstanceActualState(ctx context.Context, arg RecordInstanceActualStateParams) (int64, error)
@@ -1270,6 +1290,8 @@ type Querier interface {
 	// 整个快照操作期间保护增量基线及恢复来源，不只保护最终登记的 pack 引用。
 	SnapshotOperationInProgress(ctx context.Context, arg SnapshotOperationInProgressParams) (bool, error)
 	SnapshotRecoveryReferenced(ctx context.Context, arg SnapshotRecoveryReferencedParams) (bool, error)
+	// 任意未消费且未取消的跨实例恢复授权均钉死源快照，阻止删除与 pack GC。
+	SnapshotRestoreGrantReferenced(ctx context.Context, arg SnapshotRestoreGrantReferencedParams) (bool, error)
 	SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (SnapshotUsageRow, error)
 	StartInstanceEnvironmentRun(ctx context.Context, arg StartInstanceEnvironmentRunParams) error
 	StartLLMAttempt(ctx context.Context, arg StartLLMAttemptParams) error

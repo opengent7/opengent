@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -181,7 +182,7 @@ func TestCapabilitiesFor(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := CapabilitiesFor(tc.d, tc.t); got != tc.want {
+			if got := CapabilitiesFor(tc.d, tc.t); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("CapabilitiesFor = %+v, want %+v", got, tc.want)
 			}
 		})

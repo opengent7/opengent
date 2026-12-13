@@ -69,6 +69,9 @@ func Run(t *testing.T, h Harness) {
 		if caps.Access == "" || caps.Persistence == "" || caps.Hibernate == "" || caps.Egress == "" || caps.Isolation == "" {
 			t.Fatalf("incomplete capabilities: %+v", caps)
 		}
+		if len(caps.EgressProfiles) == 0 {
+			t.Fatalf("capabilities must declare at least one egress profile: %+v", caps)
+		}
 	})
 	step("ensure brings the instance up", func(t *testing.T) {
 		req.AttemptID = nextAttempt()
@@ -177,6 +180,13 @@ func Run(t *testing.T, h Harness) {
 		waitFor(t, h, inst, "deleted", func(o Observation) bool { return !o.Exists })
 		deleted = true
 	})
+	if caps.Ephemeral {
+		step("ephemeral capabilities contract", func(t *testing.T) {
+			if !slices.Contains(caps.EgressProfiles, "default") {
+				t.Fatalf("ephemeral provider must declare default egress profile: %+v", caps.EgressProfiles)
+			}
+		})
+	}
 }
 
 func waitFor(t *testing.T, h Harness, inst provider.Instance, what string, ok func(Observation) bool) {

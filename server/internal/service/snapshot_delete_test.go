@@ -76,6 +76,7 @@ func TestArchiveSnapshotDeleteProtection(t *testing.T) {
 				case strings.Contains(query, "-- name: SetSnapshotStatus "):
 					return snapshotRow(targetSnapID, tenantID, "prj_1", "ins_1", "usr_owner", SnapshotDeleting, objKey)
 				case strings.Contains(query, "-- name: SnapshotRecoveryReferenced "),
+					strings.Contains(query, "-- name: SnapshotRestoreGrantReferenced "),
 					strings.Contains(query, "-- name: SnapshotOperationInProgress "):
 					return funcRow{scan: func(dest ...any) error { *dest[0].(*bool) = false; return nil }}
 				default:

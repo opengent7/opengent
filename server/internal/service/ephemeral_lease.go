@@ -1,0 +1,344 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+const (
+	defaultEphemeralSweepBatch  = 100
+	defaultEphemeralMaxAttempts = 5
+	DefaultEphemeralMaxLifetime = 2 * time.Hour
+	MaxAllowedEphemeralLifetime = 24 * time.Hour
+)
+
+// EphemeralInstanceInput is the internal constructor input used strictly by
+// RuntimeVerification and AgentEval (never exposed on the public Create Instance API).
+type EphemeralInstanceInput struct {
+	TenantID         string
+	ProjectID        string
+	OwnerID          string
+	Name             string
+	InstanceClass    string
+	TargetID         string
+	RuntimeVersionID string
+	OwnerKind        string
+	OwnerRefID       string
+	MaxLifetime      time.Duration
+	SkipQuota        bool
+	CustomImage      *instanceCustomImage
+}
+
+// CreateEphemeralInTx creates a data_class='ephemeral' instance and its immutable lease
+// atomically within the caller's database transaction (D-144).
+func (s *InstanceService) CreateEphemeralInTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tx pgx.Tx,
+	p authz.Principal,
+	in EphemeralInstanceInput,
+	actor lifecycle.Actor,
+) (*InstanceOp, error) {
+	if !domain.ValidEphemeralOwnerKind(in.OwnerKind) {
+		return nil, errs.New(errs.CodeInvalidArgument, "unsupported ephemeral owner_kind")
+	}
+	if in.OwnerRefID == "" {
+		return nil, errs.New(errs.CodeInvalidArgument, "owner_ref_id is required for ephemeral instances")
+	}
+	ttl := in.MaxLifetime
+	if ttl <= 0 {
+		ttl = DefaultEphemeralMaxLifetime
+	}
+	if ttl > MaxAllowedEphemeralLifetime {
+		ttl = MaxAllowedEphemeralLifetime
+	}
+	name, err := domain.NormalizeName(in.Name)
+	if err != nil {
+		return nil, invalidArgument("name", err)
+	}
+	var out *InstanceOp
+	err = s.createInTx(
+		ctx,
+		q,
+		tx,
+		store.Scope{TenantID: in.TenantID, UserID: p.UserID},
+		p,
+		CreateInstanceInput{
+			Name:          name,
+			ProjectID:     in.ProjectID,
+			InstanceClass: in.InstanceClass,
+			TargetID:      in.TargetID,
+			OwnerID:       in.OwnerID,
+			customImage:   in.CustomImage,
+			skipQuota:     in.SkipQuota,
+			ephemeralLease: &ephemeralLeaseSpec{
+				ownerKind:   in.OwnerKind,
+				ownerRefID:  in.OwnerRefID,
+				maxLifetime: ttl,
+			},
+		},
+		in.OwnerID,
+		in.RuntimeVersionID,
+		actor,
+		name,
+		"",
+		&out,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// EphemeralCleanupProvider abstracts provider compute/volume deletion and positive
+// absence verification required by D-144 before marking an ephemeral lease purged.
+type EphemeralCleanupProvider interface {
+	Delete(ctx context.Context, r provider.DeleteRequest) error
+	VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, providerHandle string) (bool, error)
+}
+
+// EphemeralLeaseSweeper enforces hard max_lifetime and crash-safe two-phase cleanup
+// of ephemeral instances (D-144).
+type EphemeralLeaseSweeper struct {
+	store       Store
+	audit       *audit.Recorder
+	providerFor func(ctx context.Context, inst sqlc.AgentInstance) EphemeralCleanupProvider
+	logger      *slog.Logger
+	maxAttempts int32
+	// testHookBeforePurgeCommit is an internal fault-injection hook invoked after Provider
+	// Delete + Absence verification and immediately before committing state='purged'.
+	testHookBeforePurgeCommit func(lease sqlc.EphemeralInstanceLease) error
+}
+
+func NewEphemeralLeaseSweeper(
+	st Store,
+	rec *audit.Recorder,
+	providerFor func(ctx context.Context, inst sqlc.AgentInstance) EphemeralCleanupProvider,
+	logger *slog.Logger,
+) *EphemeralLeaseSweeper {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &EphemeralLeaseSweeper{
+		store:       st,
+		audit:       rec,
+		providerFor: providerFor,
+		logger:      logger,
+		maxAttempts: defaultEphemeralMaxAttempts,
+	}
+}
+
+func (s *EphemeralLeaseSweeper) Sweep(ctx context.Context, now time.Time) error {
+	var due []sqlc.EphemeralInstanceLease
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var err error
+		due, err = q.ListEphemeralLeasesDueForCleanup(ctx, sqlc.ListEphemeralLeasesDueForCleanupParams{
+			Now:     ts(now.UTC()),
+			MaxRows: defaultEphemeralSweepBatch,
+		})
+		return err
+	}); err != nil {
+		return fmt.Errorf("list ephemeral leases due for cleanup: %w", err)
+	}
+	var firstErr error
+	for _, lease := range due {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := s.ReclaimLease(ctx, lease.TenantID, lease.InstanceID, lease.ProviderHandle); err != nil {
+			s.logger.WarnContext(ctx, "reclaim ephemeral lease failed",
+				"lease_id", lease.ID, "tenant_id", lease.TenantID, "instance_id", lease.InstanceID, "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
+
+// ReclaimLease executes the D-144 crash-safe ephemeral purge protocol:
+//  1. Commit state='deleting' + provider_handle + delete_requested_at BEFORE any Provider Delete call.
+//  2. Call Provider Delete.
+//  3. Require positive proof of absence (VerifyEphemeralAbsent == true); Delete returning nil alone
+//     is never treated as proof of purge.
+//  4. Commit state='purged' with purge_verified_at=now() only after absence is confirmed, or transition
+//     to cleanup_required (retaining quota) once attempts reach maxAttempts.
+func (s *EphemeralLeaseSweeper) ReclaimLease(
+	ctx context.Context,
+	tenantID, instanceID, providerHandle string,
+) (sqlc.EphemeralInstanceLease, error) {
+	scope := store.Scope{TenantID: tenantID}
+	var (
+		lease sqlc.EphemeralInstanceLease
+		inst  sqlc.AgentInstance
+	)
+	// Phase 1: Write deleting intent FIRST before contacting Provider.
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var qerr error
+		inst, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
+		if qerr != nil {
+			return qerr
+		}
+		cur, qerr := q.LockEphemeralLeaseByInstance(ctx, sqlc.LockEphemeralLeaseByInstanceParams{
+			TenantID: tenantID, InstanceID: instanceID,
+		})
+		if qerr != nil {
+			return qerr
+		}
+		if cur.State == domain.EphemeralLeasePurged || cur.State == domain.EphemeralLeaseCleanupRequired {
+			lease = cur
+			return nil
+		}
+		lease, qerr = q.MarkEphemeralLeaseDeleting(ctx, sqlc.MarkEphemeralLeaseDeletingParams{
+			TenantID:       tenantID,
+			InstanceID:     instanceID,
+			ProviderHandle: providerHandle,
+			LastError:      cur.LastError,
+		})
+		return qerr
+	})
+	if err != nil {
+		return sqlc.EphemeralInstanceLease{}, fmt.Errorf("write ephemeral deleting intent for %s: %w", instanceID, err)
+	}
+	if lease.State == domain.EphemeralLeasePurged || lease.State == domain.EphemeralLeaseCleanupRequired {
+		return lease, nil
+	}
+
+	p := s.providerFor(ctx, inst)
+	if p == nil {
+		return s.handleFailure(ctx, scope, lease, errors.New("no ephemeral cleanup provider available"))
+	}
+	ref := provider.Instance{
+		ID:        inst.ID,
+		TenantID:  inst.TenantID,
+		ProjectID: inst.ProjectID,
+		NodeID:    inst.NodeID.String,
+		TargetID:  inst.TargetID.String,
+		DataClass: inst.DataClass,
+	}
+
+	// Phase 2: Invoke Provider Delete (idempotent across retries).
+	attemptID := fmt.Sprintf("op_epl_%s.%d", lease.ID, lease.DeleteAttempts)
+	delErr := p.Delete(ctx, provider.DeleteRequest{
+		AttemptID: attemptID,
+		Instance:  ref,
+	})
+	if delErr != nil {
+		return s.handleFailure(ctx, scope, lease, delErr)
+	}
+
+	// Phase 3: Positive proof of absence — Delete returning nil is NOT enough by itself.
+	absent, verifyErr := p.VerifyEphemeralAbsent(ctx, ref, lease.ProviderHandle)
+	if verifyErr != nil {
+		return s.handleFailure(ctx, scope, lease, fmt.Errorf("verify ephemeral absence: %w", verifyErr))
+	}
+	if !absent {
+		return s.handleFailure(ctx, scope, lease, errs.New(errs.CodeDataCleanupRequired, "ephemeral compute or volume is still present after delete"))
+	}
+
+	if s.testHookBeforePurgeCommit != nil {
+		if err := s.testHookBeforePurgeCommit(lease); err != nil {
+			return lease, err
+		}
+	}
+
+	// Phase 4: Commit purged state with purge_verified_at=now() (enforced by DB CHECK constraint).
+	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var qerr error
+		lease, qerr = q.MarkEphemeralLeasePurged(ctx, sqlc.MarkEphemeralLeasePurgedParams{
+			TenantID: tenantID, InstanceID: instanceID,
+		})
+		if qerr != nil {
+			return qerr
+		}
+		if _, qerr = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+			TenantID:      tenantID,
+			ID:            instanceID,
+			State:         string(domain.StatePurged),
+			StatusReason:  "",
+			StatusMessage: "",
+		}); qerr != nil {
+			return qerr
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID:     tenantID,
+			ActorType:    audit.ActorSystem,
+			ActorID:      "ephemeral-sweeper",
+			Action:       "purgeEphemeralInstance",
+			ResourceType: "instance",
+			ResourceID:   instanceID,
+			Params: map[string]any{
+				"lease_id":        lease.ID,
+				"owner_kind":      lease.OwnerKind,
+				"owner_ref_id":    lease.OwnerRefID,
+				"provider_handle": lease.ProviderHandle,
+				"attempts":        lease.DeleteAttempts,
+			},
+		})
+	})
+	if err != nil {
+		return sqlc.EphemeralInstanceLease{}, fmt.Errorf("commit purged ephemeral lease %s: %w", lease.ID, err)
+	}
+	return lease, nil
+}
+
+func (s *EphemeralLeaseSweeper) handleFailure(
+	ctx context.Context,
+	scope store.Scope,
+	lease sqlc.EphemeralInstanceLease,
+	cause error,
+) (sqlc.EphemeralInstanceLease, error) {
+	msg := cause.Error()
+	if len(msg) > 500 {
+		msg = msg[:500]
+	}
+	if lease.DeleteAttempts < s.maxAttempts {
+		return lease, cause
+	}
+	// Bounded retry limit reached: mark cleanup_required and retain instance + quota (never fake-release).
+	var updated sqlc.EphemeralInstanceLease
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var qerr error
+		updated, qerr = q.MarkEphemeralLeaseCleanupRequired(ctx, sqlc.MarkEphemeralLeaseCleanupRequiredParams{
+			TenantID:   lease.TenantID,
+			InstanceID: lease.InstanceID,
+			LastError:  msg,
+		})
+		if qerr != nil {
+			return qerr
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID:     lease.TenantID,
+			ActorType:    audit.ActorSystem,
+			ActorID:      "ephemeral-sweeper",
+			Action:       "ephemeralCleanupRequired",
+			ResourceType: "instance",
+			ResourceID:   lease.InstanceID,
+			Params: map[string]any{
+				"lease_id":        lease.ID,
+				"code":            string(errs.CodeDataCleanupRequired),
+				"provider_handle": lease.ProviderHandle,
+				"attempts":        lease.DeleteAttempts,
+				"error":           msg,
+			},
+		})
+	})
+	if err != nil {
+		return lease, fmt.Errorf("mark cleanup_required after %w: %w", cause, err)
+	}
+	return updated, errs.Wrap(errs.CodeDataCleanupRequired, "ephemeral cleanup could not be verified; quota retained", cause)
+}

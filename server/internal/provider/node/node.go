@@ -87,16 +87,19 @@ func (p *Provider) Dial(ctx context.Context, inst provider.Instance, port uint32
 
 func (p *Provider) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
-		Persistence:   provider.PersistenceDisk,
-		Hibernate:     provider.HibernateStop,
-		Access:        provider.AccessNodeTunnel,
-		Egress:        provider.EgressProxy,
-		Isolation:     provider.IsolationL1,
-		Hosting:       provider.HostingSelfHosted,
-		UserIsolation: true,
-		Nodes:         true,
-		Exec:          true,
-		CustomImage:   true,
+		Persistence:    provider.PersistenceDisk,
+		Hibernate:      provider.HibernateStop,
+		Access:         provider.AccessNodeTunnel,
+		Egress:         provider.EgressProxy,
+		Isolation:      provider.IsolationL1,
+		Hosting:        provider.HostingSelfHosted,
+		UserIsolation:  true,
+		Nodes:          true,
+		Exec:           true,
+		CustomImage:    true,
+		Ephemeral:      true,
+		Fork:           true,
+		EgressProfiles: []string{"default", "hermetic"},
 	}
 }
 

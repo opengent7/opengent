@@ -115,6 +115,12 @@ type Driver interface {
 	Delete(ctx context.Context, t Target, r provider.DeleteRequest) error
 }
 
+// EphemeralAbsenceVerifier is implemented by sandbox drivers that can positively verify
+// both compute and ephemeral volume deletion (D-144).
+type EphemeralAbsenceVerifier interface {
+	VerifyEphemeralAbsent(ctx context.Context, t Target, inst provider.Instance, providerHandle string) (bool, error)
+}
+
 // 只读确认暂停/停止终态；列表暂缺或过渡态须返 known=false，绝不误判已停导致重复建沙箱。
 type StopStateInspector interface {
 	IsStopped(ctx context.Context, t Target, inst provider.Instance) (stopped, known bool, err error)
@@ -273,8 +279,28 @@ func (r *Router) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, UserIsolation: true, Nodes: false,
-		CustomImage: false,
+		CustomImage: false, Ephemeral: true, Fork: true, EgressProfiles: []string{"default", "hermetic"},
 	}
+}
+
+// VerifyEphemeralAbsent delegates positive absence verification to the target driver (D-144).
+func (r *Router) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, providerHandle string) (bool, error) {
+	if inst.TargetID == "" {
+		return false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
+	}
+	d, ok := r.Drivers[t.Driver]
+	if !ok {
+		return false, fmt.Errorf("sandbox driver %s is not available", t.Driver)
+	}
+	v, ok := d.(EphemeralAbsenceVerifier)
+	if !ok {
+		return false, fmt.Errorf("sandbox driver %s does not implement positive ephemeral absence verification", t.Driver)
+	}
+	return v.VerifyEphemeralAbsent(ctx, t, inst, providerHandle)
 }
 
 func (r *Router) CapabilitiesOf(t Target) provider.Capabilities {

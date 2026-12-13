@@ -141,7 +141,12 @@ type Instance struct {
 	ProjectID string
 	NodeID    string
 	TargetID  string
+	// DataClass distinguishes "durable" (default/empty) from "ephemeral" (D-144).
+	DataClass string
 }
+
+// IsEphemeral reports whether this instance uses ephemeral storage semantics (D-144).
+func (i Instance) IsEphemeral() bool { return i.DataClass == "ephemeral" }
 
 type Resources struct {
 	CPUMillis   int64
@@ -283,6 +288,17 @@ type Capabilities struct {
 	Exec          bool
 	PortPreview   bool
 	CustomImage   bool
+	// D-144 extended capability declarations for Runtime Verification & Agent Eval.
+	Ephemeral      bool
+	Fork           bool
+	WarmPool       bool
+	EgressProfiles []string
+}
+
+// EphemeralAbsenceVerifier is optionally implemented by providers/drivers that can
+// confirm positive absence of compute & ephemeral volumes (D-144 crash-safe cleanup).
+type EphemeralAbsenceVerifier interface {
+	VerifyEphemeralAbsent(ctx context.Context, inst Instance, providerHandle string) (bool, error)
 }
 
 type ResourceLimits struct {

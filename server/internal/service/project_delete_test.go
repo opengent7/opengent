@@ -420,7 +420,8 @@ func TestSnapshotServiceCollectInstancePacks(t *testing.T) {
 						*dest[5].(*string) = string(domain.StatePurged)
 						return nil
 					}}
-				case strings.Contains(query, "-- name: SnapshotOperationInProgress "):
+				case strings.Contains(query, "-- name: SnapshotOperationInProgress "),
+					strings.Contains(query, "-- name: InstanceSnapshotRestoreGrantReferenced "):
 					return funcRow{scan: func(dest ...any) error { *dest[0].(*bool) = false; return nil }}
 				case strings.Contains(query, "-- name: GetInstanceRecovery "):
 					return instanceErrorRow{err: pgx.ErrNoRows}
@@ -476,7 +477,8 @@ func TestSnapshotServiceCollectInstancePacks(t *testing.T) {
 						*dest[5].(*string) = string(domain.StatePurged)
 						return nil
 					}}
-				case strings.Contains(query, "-- name: SnapshotOperationInProgress "):
+				case strings.Contains(query, "-- name: SnapshotOperationInProgress "),
+					strings.Contains(query, "-- name: InstanceSnapshotRestoreGrantReferenced "):
 					return funcRow{scan: func(dest ...any) error { *dest[0].(*bool) = false; return nil }}
 				case strings.Contains(query, "-- name: GetInstanceRecovery "):
 					return instanceErrorRow{err: pgx.ErrNoRows}

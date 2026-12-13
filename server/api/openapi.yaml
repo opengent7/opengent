@@ -21434,6 +21434,8 @@ components:
         - SKILL_SCAN_BLOCKED
         - MCP_SCAN_BLOCKED
         - PROVIDER_PLUGIN_NOT_ALLOWED
+        - EPHEMERAL_ACTION_NOT_ALLOWED
+        - DATA_CLEANUP_REQUIRED
     ErrorBody:
       type: object
       required: [error]

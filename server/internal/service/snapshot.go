@@ -270,6 +270,16 @@ func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, inst sqlc
 		return errs.New(errs.CodeInvalidState, "the snapshot is required by an unfinished recovery").
 			WithDetails(map[string]any{"snapshot_id": snap.ID})
 	}
+	grantPinned, err := q.SnapshotRestoreGrantReferenced(ctx, sqlc.SnapshotRestoreGrantReferencedParams{
+		TenantID: snap.TenantID, SourceSnapshotID: snap.ID,
+	})
+	if err != nil {
+		return err
+	}
+	if grantPinned {
+		return errs.New(errs.CodeInvalidState, "the snapshot is pinned by an active cross-instance restore grant").
+			WithDetails(map[string]any{"snapshot_id": snap.ID})
+	}
 	busy, err := q.SnapshotOperationInProgress(ctx, sqlc.SnapshotOperationInProgressParams{TenantID: snap.TenantID, InstanceID: snap.InstanceID})
 	if err != nil {
 		return err
@@ -317,6 +327,15 @@ func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, i
 		}
 		if err == nil && !recovery.SnapshotID.Valid {
 			return errors.New("the unfinished recovery source must be repaired before collecting snapshot packs")
+		}
+		grantPinned, err := q.InstanceSnapshotRestoreGrantReferenced(ctx, sqlc.InstanceSnapshotRestoreGrantReferencedParams{
+			TenantID: scope.TenantID, SourceInstanceID: instanceID,
+		})
+		if err != nil {
+			return err
+		}
+		if grantPinned {
+			return errors.New("a cross-instance restore grant is pinning snapshots of this instance; retry pack collection after it completes")
 		}
 		if _, err := q.LockSnapshotPacksForGC(ctx, sqlc.LockSnapshotPacksForGCParams{TenantID: scope.TenantID, InstanceID: instanceID}); err != nil {
 			return err

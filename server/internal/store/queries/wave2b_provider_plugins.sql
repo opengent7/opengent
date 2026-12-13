@@ -104,6 +104,7 @@ ORDER BY id
 FOR UPDATE;
 
 -- name: ListAllInstalledProviderPlugins :many
+-- scope: platform 平台关闭社区订阅插件委托或调整白名单时跨租户扫描已安装插件并在同事务内禁用及清除 OAuth 凭据。
 SELECT id, tenant_id, spec, package_name, resolved_version, package_digest,
        provider_id, display_name, website, default_npm, default_api_url,
        status, last_error, auth_methods, plugin_options_schema, plugin_options,

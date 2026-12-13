@@ -116,7 +116,8 @@ func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInst
 func (s *SnapshotScheduleService) maybeStart(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance,
 	policy domain.Lifecycle, now time.Time,
 ) error {
-	if policy.SnapshotIntervalHours <= 0 ||
+	if domain.IsEphemeral(inst.DataClass) ||
+		policy.SnapshotIntervalHours <= 0 ||
 		domain.CheckAction(domain.InstanceState(inst.State), domain.ActionSnapshot, true) != nil ||
 		inst.State == string(domain.StateFailed) {
 		return nil

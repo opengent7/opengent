@@ -61,9 +61,11 @@ const (
 
 	CodeAddressNotAllowed Code = "ADDRESS_NOT_ALLOWED"
 
-	CodeSkillScanBlocked         Code = "SKILL_SCAN_BLOCKED"
-	CodeMCPScanBlocked           Code = "MCP_SCAN_BLOCKED"
-	CodeProviderPluginNotAllowed Code = "PROVIDER_PLUGIN_NOT_ALLOWED"
+	CodeSkillScanBlocked          Code = "SKILL_SCAN_BLOCKED"
+	CodeMCPScanBlocked            Code = "MCP_SCAN_BLOCKED"
+	CodeProviderPluginNotAllowed  Code = "PROVIDER_PLUGIN_NOT_ALLOWED"
+	CodeEphemeralActionNotAllowed Code = "EPHEMERAL_ACTION_NOT_ALLOWED"
+	CodeDataCleanupRequired       Code = "DATA_CLEANUP_REQUIRED"
 )
 
 var statusByCode = map[Code]int{
@@ -117,6 +119,8 @@ var statusByCode = map[Code]int{
 	CodeSkillScanBlocked:           http.StatusConflict,
 	CodeMCPScanBlocked:             http.StatusConflict,
 	CodeProviderPluginNotAllowed:   http.StatusForbidden,
+	CodeEphemeralActionNotAllowed:  http.StatusConflict,
+	CodeDataCleanupRequired:        http.StatusConflict,
 }
 
 type Error struct {

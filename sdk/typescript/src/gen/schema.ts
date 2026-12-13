@@ -9831,7 +9831,9 @@ export interface components {
       | "OBJECT_STORAGE_NOT_CONFIGURED"
       | "SKILL_SCAN_BLOCKED"
       | "MCP_SCAN_BLOCKED"
-      | "PROVIDER_PLUGIN_NOT_ALLOWED";
+      | "PROVIDER_PLUGIN_NOT_ALLOWED"
+      | "EPHEMERAL_ACTION_NOT_ALLOWED"
+      | "DATA_CLEANUP_REQUIRED";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */

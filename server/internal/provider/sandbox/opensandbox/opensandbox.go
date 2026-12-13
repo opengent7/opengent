@@ -23,9 +23,10 @@ import (
 const apiKeyHeader = "OPEN-SANDBOX-API-KEY"
 
 const (
-	metaInstance    = "opengent.instance"
-	metaStorage     = "opengent.storage"
-	retainedStorage = "retained-v1"
+	metaInstance     = "opengent.instance"
+	metaStorage      = "opengent.storage"
+	retainedStorage  = "retained-v1"
+	ephemeralStorage = "ephemeral-v1"
 )
 
 // OpenSandbox 1.1.1 无公开删卷接口，严禁在持久卷仍残留时误报彻底清除。
@@ -45,8 +46,9 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver     = (*Driver)(nil)
-	_ sandbox.DataKeeper = (*Driver)(nil)
+	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.DataKeeper               = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
 )
 
 func (d *Driver) KeepsData() bool { return true }
@@ -55,7 +57,8 @@ func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistenceDisk, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, Hosting: provider.HostingSelfHosted,
-		UserIsolation: true, CustomImage: true,
+		UserIsolation: true, CustomImage: true, Ephemeral: true, Fork: true,
+		EgressProfiles: []string{"default", "hermetic"},
 	}
 }
 
@@ -328,10 +331,19 @@ func VolumeName(instanceID string, generation int32, name string) string {
 
 // ClusterEgress 时不下发网络策略：OpenSandbox 的 gVisor 运行时拒绝网络策略。
 func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[string]any {
+	ephemeral := r.Instance.IsEphemeral()
+	storageTag := retainedStorage
+	if ephemeral {
+		storageTag = ephemeralStorage
+	}
 	volume := func(name, path string) map[string]any {
 		return map[string]any{
 			"name": name, "mountPath": path,
-			"pvc": map[string]any{"claimName": VolumeName(r.Instance.ID, r.DataGeneration, name), "createIfNotExists": r.AllowCreateData, "deleteOnSandboxTermination": false},
+			"pvc": map[string]any{
+				"claimName":                  VolumeName(r.Instance.ID, r.DataGeneration, name),
+				"createIfNotExists":          r.AllowCreateData || ephemeral,
+				"deleteOnSandboxTermination": ephemeral,
+			},
 		}
 	}
 	var egress []map[string]any
@@ -358,7 +370,7 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[s
 		"resourceLimits": map[string]any{
 			"cpu": strconv.FormatInt(r.Resources.CPUMillis, 10) + "m", "memory": strconv.FormatInt(r.Resources.MemoryBytes>>20, 10) + "Mi",
 		},
-		"metadata": map[string]string{metaInstance: r.Instance.ID, "opengent.tenant": r.Instance.TenantID, metaStorage: retainedStorage},
+		"metadata": map[string]string{metaInstance: r.Instance.ID, "opengent.tenant": r.Instance.TenantID, metaStorage: storageTag},
 		"volumes":  []any{volume("home", "/home/agent"), volume("workspace", "/workspace")},
 	}
 	if !t.ClusterEgress {
@@ -484,12 +496,34 @@ func (d *Driver) pauseKnown(ctx context.Context, t sandbox.Target, s *sandboxInf
 	return d.wait(ctx, t, s.ID, "Paused")
 }
 
-// 重建仅删计算资源；彻底销毁因无法删卷返 ErrDataCleanupRequired。
+// 重建仅删计算资源；彻底销毁 durable 实例因无法删卷返 ErrDataCleanupRequired；
+// ephemeral 实例（D-144）采用 deleteOnSandboxTermination=true + opengent.storage=ephemeral-v1，
+// 删后必须实证核验 Get==NotFound 且 ephemeral-v1 列表为空，未确认则返 ErrDataCleanupRequired。
 // KeepData 仅删独立保留卷的计算，旧式非独立卷沙箱原样保留并拒删。
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
 		return err
+	}
+	if r.Instance.IsEphemeral() && !r.Rebuild && !r.KeepData {
+		handle := ""
+		if s != nil {
+			if s.Metadata[metaStorage] != ephemeralStorage {
+				return fmt.Errorf("%w: sandbox %s does not carry %s=%s", ErrDataCleanupRequired, s.ID, metaStorage, ephemeralStorage)
+			}
+			handle = s.ID
+			if err := d.deleteCompute(ctx, t, s.ID); err != nil {
+				return err
+			}
+		}
+		absent, verr := d.VerifyEphemeralAbsent(ctx, t, r.Instance, handle)
+		if verr != nil {
+			return fmt.Errorf("%w: %w", ErrDataCleanupRequired, verr)
+		}
+		if !absent {
+			return fmt.Errorf("%w: ephemeral sandbox or volume still present for %s", ErrDataCleanupRequired, r.Instance.ID)
+		}
+		return nil
 	}
 	if r.KeepData {
 		if s == nil {
@@ -517,4 +551,46 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 		return ErrDataCleanupRequired
 	}
 	return nil
+}
+
+// VerifyEphemeralAbsent performs D-144 positive proof of absence for ephemeral OpenSandbox
+// instances: checks BOTH GET /sandboxes/{providerHandle} == NotFound/Terminated AND that
+// listing metadata opengent.storage=ephemeral-v1 returns zero active entries for inst.ID.
+func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	if providerHandle != "" {
+		var s sandboxInfo
+		err := d.do(ctx, t, http.MethodGet, "/sandboxes/"+url.PathEscape(providerHandle), nil, &s)
+		if err == nil && s.Status.State != "Terminated" {
+			return false, nil
+		}
+		if err != nil && !notFound(err) {
+			return false, err
+		}
+	}
+	for number := 1; number <= 1000; number++ {
+		var page struct {
+			Items      []sandboxInfo `json:"items"`
+			Pagination struct {
+				TotalPages  int  `json:"totalPages"`
+				HasNextPage bool `json:"hasNextPage"`
+			} `json:"pagination"`
+		}
+		q := url.Values{"metadata": {metaStorage + "=" + ephemeralStorage}, "pageSize": {"100"}, "page": {strconv.Itoa(number)}}
+		if err := d.do(ctx, t, http.MethodGet, "/sandboxes?"+q.Encode(), nil, &page); err != nil {
+			return false, err
+		}
+		for i := range page.Items {
+			s := &page.Items[i]
+			if s.Status.State == "Terminated" {
+				continue
+			}
+			if s.Metadata[metaInstance] == inst.ID {
+				return false, nil
+			}
+		}
+		if !page.Pagination.HasNextPage && page.Pagination.TotalPages <= number {
+			return true, nil
+		}
+	}
+	return false, errors.New("opensandbox: ephemeral absence verification exceeded safe pagination limit")
 }

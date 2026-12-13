@@ -171,6 +171,7 @@ type AgentInstance struct {
 	CapabilitySyncRevision        int64
 	RuntimeRunOpID                pgtype.Text
 	LastEnsureOpID                pgtype.Text
+	DataClass                     string
 }
 
 type AgentPlugin struct {
@@ -532,6 +533,23 @@ type EgressRuleRequest struct {
 	RuleID         pgtype.Text
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
+}
+
+type EphemeralInstanceLease struct {
+	ID                string
+	TenantID          string
+	InstanceID        string
+	OwnerKind         string
+	OwnerRefID        string
+	ProviderHandle    string
+	State             string
+	DeleteAttempts    int32
+	LastError         string
+	ExpiresAt         pgtype.Timestamptz
+	DeleteRequestedAt pgtype.Timestamptz
+	PurgeVerifiedAt   pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
 }
 
 type ExecutionTarget struct {
@@ -1829,6 +1847,24 @@ type SnapshotPackRef struct {
 	SnapshotID string
 	PackID     string
 	CreatedAt  pgtype.Timestamptz
+	InstanceID pgtype.Text
+}
+
+type SnapshotRestoreGrant struct {
+	ID               string
+	TenantID         string
+	OwnerID          string
+	SourceSnapshotID string
+	SourceInstanceID string
+	DestInstanceID   string
+	OperationID      string
+	Scope            string
+	ReadOnly         bool
+	ExpiresAt        pgtype.Timestamptz
+	ConsumedAt       pgtype.Timestamptz
+	CancelledAt      pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type Subagent struct {

@@ -158,7 +158,14 @@ func (c *Controller) placed(ctx context.Context, inst sqlc.AgentInstance) bool {
 }
 
 func instanceRef(inst sqlc.AgentInstance) provider.Instance {
-	return provider.Instance{ID: inst.ID, TenantID: inst.TenantID, ProjectID: inst.ProjectID, NodeID: inst.NodeID.String, TargetID: inst.TargetID.String}
+	return provider.Instance{
+		ID:        inst.ID,
+		TenantID:  inst.TenantID,
+		ProjectID: inst.ProjectID,
+		NodeID:    inst.NodeID.String,
+		TargetID:  inst.TargetID.String,
+		DataClass: inst.DataClass,
+	}
 }
 
 func (c *Controller) RecordProviderResult(ctx context.Context, attemptID string, err error) error {

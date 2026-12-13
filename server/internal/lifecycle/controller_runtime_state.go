@@ -726,6 +726,13 @@ func (c *Controller) failWith(ctx context.Context, op sqlc.Operation, inst sqlc.
 		}); err != nil {
 			return err
 		}
+		if op.RestoreSnapshotID.Valid {
+			if err := q.CancelSnapshotRestoreGrant(ctx, sqlc.CancelSnapshotRestoreGrantParams{
+				TenantID: op.TenantID, OperationID: op.ID,
+			}); err != nil {
+				return err
+			}
+		}
 		if op.Type == OpRestart && op.ActorType == "system" {
 			if errors.Is(instErr, pgx.ErrNoRows) || autoRestartPassedStop(op.Phase) {
 				if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{

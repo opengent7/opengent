@@ -13,7 +13,11 @@ import (
 )
 
 // 保护原始恢复来源直至数据恢复完成；调用方须持有实例行锁，重试绝不覆盖已有来源。
+// D-144: ephemeral 实例严禁写入 instance_recoveries。
 func PinRecovery(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snapshotID string, backupID pgtype.Text) error {
+	if domain.IsEphemeral(inst.DataClass) {
+		return fmt.Errorf("ephemeral instances do not support recovery pinning: %w", domain.ErrInvalidState)
+	}
 	if snapshotID == "" {
 		return fmt.Errorf("recovery source is missing: %w", domain.ErrInvalidState)
 	}
