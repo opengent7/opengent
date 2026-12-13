@@ -10580,6 +10580,12 @@ export interface components {
        */
       model_gateway_provider_plugins?: boolean;
       /**
+       * @description 租户管理员显式批准的社区订阅认证插件精确版本与摘要清单（D-144，默认空数组）。
+       *     仅当平台 `allow_provider_plugins`、`allow_tenant_subscription_plugin_approval` 与租户 `model_gateway_provider_plugins` 全部开启，
+       *     且条目精确固定版本（`@version`）+ 摘要（`integrity`）+ `tos_ack=true` 时生效；撤销或关闭开关在同一事务内禁用关联路由并物理清除 OAuth 凭据。省略时保持当前值。
+       */
+      subscription_plugin_approvals?: components["schemas"]["SubscriptionPluginApproval"][];
+      /**
        * @description Skill 安全扫描发现 high 风险时的租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
        *     `block` 严格阻断高危 Skill 的创建/导入/新版本上传，并在实例能力同步时自动跳过已有高危 Skill。省略时保持当前值。
        * @enum {string}
@@ -10603,9 +10609,26 @@ export interface components {
       allow_policy_system_prompt: boolean;
       allow_policy_regex: boolean;
       allow_provider_plugins: boolean;
+      allow_tenant_subscription_plugin_approval?: boolean;
       provider_plugin_allowed_specs?: string[];
       body_capture_max_bytes: number;
       body_capture_retention_days: number;
+    };
+    /** @description 租户管理员显式批准的社区订阅认证插件精确版本与摘要条目（D-144）。 */
+    SubscriptionPluginApproval: {
+      /** @description 必须为 6 个受控社区订阅插件之一的精确版本固定标识（例如 `@magpie-community/opencode-copilot-auth@1.0.0`，禁止通配符或裸包名）。 */
+      spec: string;
+      /** @description 精确包摘要（`sha256-...` / `sha384-...` / `sha512-...`）。 */
+      integrity: string;
+      /** @description 必须显式为 `true`，表示批准方确认并承担该上游供应商服务条款与数据合规责任。 */
+      tos_ack: boolean;
+      /** @description 只读：服务端记录的批准操作者用户 ID。 */
+      readonly tos_ack_actor?: string;
+      /**
+       * Format: date-time
+       * @description 只读：服务端记录的批准时间。
+       */
+      readonly approved_at?: string;
     };
     BrandAssetUpload: {
       /** @enum {string} */
@@ -14920,6 +14943,7 @@ export interface components {
      *       "allow_policy_system_prompt": false,
      *       "allow_policy_regex": false,
      *       "allow_provider_plugins": false,
+     *       "allow_tenant_subscription_plugin_approval": false,
      *       "body_capture_max_bytes": 16384,
      *       "body_capture_retention_days": 7
      *     }
@@ -14957,6 +14981,8 @@ export interface components {
       allow_policy_regex?: boolean;
       /** @description 平台级 D-129 总闸门：是否允许租户安装与执行 Magpie / OpenCode v1 供应商插件（默认 false）。 */
       allow_provider_plugins?: boolean;
+      /** @description 平台级 D-144 委托总闸门：是否允许租户管理员通过精确版本 + 摘要 + 条款确认自主批准社区订阅认证插件（默认 false；仍严禁通配符）。 */
+      allow_tenant_subscription_plugin_approval?: boolean;
       /** @description 平台级允许安装的 Magpie 供应商插件 spec 白名单（D-134，默认空列表即拒绝全部；支持精确包名/版本、@scope/*、github:owner/* 或显式 "*"）。 */
       provider_plugin_allowed_specs?: string[];
       /** @description 平台级单侧（请求/响应各自）正文留存截断上限（字节，1024–65536，默认 16384）。 */
@@ -14977,6 +15003,7 @@ export interface components {
       allow_policy_system_prompt?: boolean;
       allow_policy_regex?: boolean;
       allow_provider_plugins?: boolean;
+      allow_tenant_subscription_plugin_approval?: boolean;
       provider_plugin_allowed_specs?: string[];
       body_capture_max_bytes?: number;
       body_capture_retention_days?: number;

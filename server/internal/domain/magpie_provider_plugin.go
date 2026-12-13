@@ -31,7 +31,190 @@ var (
 	optKeyRE       = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
 )
 
-const MaxProviderPluginAllowedSpecs = 128
+const (
+	MaxProviderPluginAllowedSpecs        = 128
+	MaxTenantSubscriptionPluginApprovals = 32
+)
+
+var subscriptionIntegrityRE = regexp.MustCompile(`^sha(256|384|512)-[A-Za-z0-9+/=_-]{32,128}$`)
+
+// SubscriptionPluginApproval records an explicit tenant-admin approval of one exact pinned
+// community subscription plugin package + SRI integrity digest (D-144).
+// Only effective when platform.AllowProviderPlugins && platform.AllowTenantSubscriptionPluginApproval
+// && tenant.ModelGatewayProviderPlugins are all enabled and TosAck is true.
+type SubscriptionPluginApproval struct {
+	Spec        string    `json:"spec"`
+	Integrity   string    `json:"integrity"`
+	TosAck      bool      `json:"tos_ack"`
+	TosAckActor string    `json:"tos_ack_actor,omitempty"`
+	ApprovedAt  time.Time `json:"approved_at,omitempty"`
+}
+
+// ValidateSubscriptionPluginIntegrity validates a pinned SRI-style digest (sha256-/sha384-/sha512-).
+func ValidateSubscriptionPluginIntegrity(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if !subscriptionIntegrityRE.MatchString(s) {
+		return "", fmt.Errorf("%w: integrity must be a valid sha256-/sha384-/sha512- digest", ErrInvalidProviderPlugin)
+	}
+	return s, nil
+}
+
+// ValidatePinnedSubscriptionPluginSpec requires an exact version/ref-pinned community subscription
+// plugin spec (rejects bare package names and all wildcards; D-144).
+func ValidatePinnedSubscriptionPluginSpec(raw string) (string, error) {
+	s, err := ValidateMagpiePluginSpec(raw)
+	if err != nil {
+		return "", err
+	}
+	if !IsUnapprovedSubscriptionPluginSpec(s) {
+		return "", fmt.Errorf("%w: spec %q is not one of the managed community subscription plugins", ErrInvalidProviderPlugin, s)
+	}
+	if !magpiePluginSpecHasPin(s) {
+		return "", fmt.Errorf("%w: community subscription plugin %q must pin an exact version or ref (e.g. @1.2.3)", ErrInvalidProviderPlugin, s)
+	}
+	return s, nil
+}
+
+// NormalizeSubscriptionPluginApprovals validates, deduplicates, and stamps actor/timestamp metadata
+// onto tenant-admin subscription plugin approvals (D-144).
+func NormalizeSubscriptionPluginApprovals(in []SubscriptionPluginApproval, actorID string, now time.Time) ([]SubscriptionPluginApproval, error) {
+	if len(in) == 0 {
+		return []SubscriptionPluginApproval{}, nil
+	}
+	if len(in) > MaxTenantSubscriptionPluginApprovals {
+		return nil, fmt.Errorf("%w: at most %d tenant subscription plugin approvals are supported", ErrInvalidProviderPlugin, MaxTenantSubscriptionPluginApprovals)
+	}
+	out := make([]SubscriptionPluginApproval, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, raw := range in {
+		spec, err := ValidatePinnedSubscriptionPluginSpec(raw.Spec)
+		if err != nil {
+			return nil, err
+		}
+		integrity, err := ValidateSubscriptionPluginIntegrity(raw.Integrity)
+		if err != nil {
+			return nil, err
+		}
+		if !raw.TosAck {
+			return nil, fmt.Errorf("%w: tos_ack must be explicitly true for %s", ErrInvalidProviderPlugin, spec)
+		}
+		key := strings.ToLower(spec) + "\x00" + integrity
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		actor := strings.TrimSpace(raw.TosAckActor)
+		if actor == "" {
+			actor = strings.TrimSpace(actorID)
+		}
+		approvedAt := raw.ApprovedAt.UTC()
+		if approvedAt.IsZero() && !now.IsZero() {
+			approvedAt = now.UTC()
+		}
+		out = append(out, SubscriptionPluginApproval{
+			Spec:        spec,
+			Integrity:   integrity,
+			TosAck:      true,
+			TosAckActor: actor,
+			ApprovedAt:  approvedAt,
+		})
+	}
+	return out, nil
+}
+
+// ProviderPluginAdmission describes the two-layer admission outcome for a Magpie provider plugin (D-142 / D-144).
+type ProviderPluginAdmission struct {
+	Allowed               bool
+	Reason                string // "", "platform_disabled", "tenant_disabled", "allowlist", "integrity_mismatch", "invalid_spec"
+	ViaTenantApproval     bool
+	LegacyBareSpecWarning bool
+	MatchedApproval       *SubscriptionPluginApproval
+}
+
+// EvaluateProviderPluginAdmission evaluates the D-129 / D-142 / D-144 two-layer admission contract:
+//   - Requires platform.AllowProviderPlugins && tenant.ModelGatewayProviderPlugins.
+//   - Non-subscription plugins use MagpiePluginSpecAllowed(spec, platform.ProviderPluginAllowedSpecs).
+//   - The 6 community subscription plugins NEVER match wildcards (*, @scope/*, github:owner/*).
+//     They are admitted ONLY via:
+//     (1) an exact entry in platform.ProviderPluginAllowedSpecs (grandfathered bare package names emit LegacyBareSpecWarning), OR
+//     (2) platform.AllowTenantSubscriptionPluginApproval == true AND a matching TosAck=true entry in
+//     tenant.SubscriptionPluginApprovals with exact pinned spec@version and (when integrity != "") matching integrity digest.
+func EvaluateProviderPluginAdmission(spec, integrity string, platform ModelGatewaySettings, tenant ModelGatewayD129Switches) ProviderPluginAdmission {
+	if !platform.AllowProviderPlugins {
+		return ProviderPluginAdmission{Reason: "platform_disabled"}
+	}
+	if !tenant.ModelGatewayProviderPlugins {
+		return ProviderPluginAdmission{Reason: "tenant_disabled"}
+	}
+	normSpec, err := ValidateMagpiePluginSpec(spec)
+	if err != nil {
+		return ProviderPluginAdmission{Reason: "invalid_spec"}
+	}
+	if !IsUnapprovedSubscriptionPluginSpec(normSpec) {
+		if MagpiePluginSpecAllowed(normSpec, platform.ProviderPluginAllowedSpecs) {
+			return ProviderPluginAdmission{Allowed: true}
+		}
+		return ProviderPluginAdmission{Reason: "allowlist"}
+	}
+
+	// Path 1: Explicit platform allowlist entry (never wildcards; MagpiePluginSpecAllowed rejects wildcards for #31).
+	if MagpiePluginSpecAllowed(normSpec, platform.ProviderPluginAllowedSpecs) {
+		legacyBare := false
+		for _, pat := range platform.ProviderPluginAllowedSpecs {
+			p := strings.TrimSpace(pat)
+			if p == "" || p == "*" || npmScopeWildRE.MatchString(p) || ghOwnerWildRE.MatchString(p) {
+				continue
+			}
+			if !magpiePluginSpecHasPin(p) && strings.EqualFold(MagpiePluginSpecBase(p), MagpiePluginSpecBase(normSpec)) {
+				legacyBare = true
+				break
+			}
+		}
+		return ProviderPluginAdmission{Allowed: true, LegacyBareSpecWarning: legacyBare}
+	}
+
+	// Path 2: Tenant delegated approval (strictly gated by platform.AllowTenantSubscriptionPluginApproval).
+	if !platform.AllowTenantSubscriptionPluginApproval || !magpiePluginSpecHasPin(normSpec) {
+		return ProviderPluginAdmission{Reason: "allowlist"}
+	}
+	wantIntegrity := strings.TrimSpace(integrity)
+	specMatched := false
+	for i := range tenant.SubscriptionPluginApprovals {
+		ap := tenant.SubscriptionPluginApprovals[i]
+		if !ap.TosAck || !strings.EqualFold(strings.TrimSpace(ap.Spec), normSpec) {
+			continue
+		}
+		if _, err := ValidateSubscriptionPluginIntegrity(ap.Integrity); err != nil {
+			continue
+		}
+		specMatched = true
+		if wantIntegrity != "" && strings.TrimSpace(ap.Integrity) != wantIntegrity {
+			continue
+		}
+		cp := ap
+		return ProviderPluginAdmission{
+			Allowed:           true,
+			ViaTenantApproval: true,
+			MatchedApproval:   &cp,
+		}
+	}
+	if specMatched && wantIntegrity != "" {
+		return ProviderPluginAdmission{Reason: "integrity_mismatch"}
+	}
+	return ProviderPluginAdmission{Reason: "allowlist"}
+}
+
+// CommunitySubscriptionPluginBases returns the sorted list of the 6 community subscription plugin base names.
+func CommunitySubscriptionPluginBases() []string {
+	return []string{
+		"@magpie-community/opencode-copilot-auth",
+		"@magpie-community/opencode-cursor-auth",
+		"@magpie-community/opencode-factory-auth",
+		"@magpie-community/opencode-kiro-auth",
+		"@magpie-community/opencode-qoder-auth",
+		"@magpie-community/opencode-trae-auth",
+	}
+}
 
 // unapprovedSubscriptionPluginBases 列出尚未完成逐供应商产品/条款授权的社区订阅认证插件（D-095 / D-099 / D-142）。
 // 这些包不会被通配符（* / @scope/*）意外放行，也不在默认离线目录推荐；仅当平台管理员在白名单中显式逐项列出具体包名时才允许。

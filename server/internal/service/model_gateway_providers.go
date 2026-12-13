@@ -480,7 +480,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			if err != nil {
 				return notFoundOr(err, "model gateway provider plugin")
 			}
-			if err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec); err != nil {
+			if _, err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec, pp.PackageDigest); err != nil {
 				return err
 			}
 			if spec.UpstreamConfig.PluginSpec == "" {
@@ -687,7 +687,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			if perr != nil {
 				return notFoundOr(perr, "model gateway provider plugin")
 			}
-			if err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec); err != nil {
+			if _, err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec, pp.PackageDigest); err != nil {
 				return err
 			}
 			if spec.UpstreamConfig.PluginSpec == "" {

@@ -16768,16 +16768,17 @@ type ModelGatewayConnectionTestResultErrorClass string
 
 // ModelGatewayD129Gates 平台级 D-129 模型网关总闸门只读快照（用于租户管理界面展示当前平台允许项）。
 type ModelGatewayD129Gates struct {
-	AllowBodyCapture           bool      `json:"allow_body_capture"`
-	AllowOtlpBodyExport        *bool     `json:"allow_otlp_body_export,omitempty"`
-	AllowPiiAuditRecords       bool      `json:"allow_pii_audit_records"`
-	AllowPolicyRegex           bool      `json:"allow_policy_regex"`
-	AllowPolicySystemPrompt    bool      `json:"allow_policy_system_prompt"`
-	AllowProviderPlugins       bool      `json:"allow_provider_plugins"`
-	AllowUpstreamErrorEcho     bool      `json:"allow_upstream_error_echo"`
-	BodyCaptureMaxBytes        int       `json:"body_capture_max_bytes"`
-	BodyCaptureRetentionDays   int       `json:"body_capture_retention_days"`
-	ProviderPluginAllowedSpecs *[]string `json:"provider_plugin_allowed_specs,omitempty"`
+	AllowBodyCapture                      bool      `json:"allow_body_capture"`
+	AllowOtlpBodyExport                   *bool     `json:"allow_otlp_body_export,omitempty"`
+	AllowPiiAuditRecords                  bool      `json:"allow_pii_audit_records"`
+	AllowPolicyRegex                      bool      `json:"allow_policy_regex"`
+	AllowPolicySystemPrompt               bool      `json:"allow_policy_system_prompt"`
+	AllowProviderPlugins                  bool      `json:"allow_provider_plugins"`
+	AllowTenantSubscriptionPluginApproval *bool     `json:"allow_tenant_subscription_plugin_approval,omitempty"`
+	AllowUpstreamErrorEcho                bool      `json:"allow_upstream_error_echo"`
+	BodyCaptureMaxBytes                   int       `json:"body_capture_max_bytes"`
+	BodyCaptureRetentionDays              int       `json:"body_capture_retention_days"`
+	ProviderPluginAllowedSpecs            *[]string `json:"provider_plugin_allowed_specs,omitempty"`
 }
 
 // ModelGatewayDefaultModels 按 Agent 协议指定的默认模型名（model_slug），实例模型列表会将命中的模型置顶为默认模型；空串表示清除覆盖
@@ -17926,6 +17927,9 @@ type ModelGatewaySettings struct {
 	// AllowProviderPlugins 平台级 D-129 总闸门：是否允许租户安装与执行 Magpie / OpenCode v1 供应商插件（默认 false）。
 	AllowProviderPlugins *bool `json:"allow_provider_plugins,omitempty"`
 
+	// AllowTenantSubscriptionPluginApproval 平台级 D-144 委托总闸门：是否允许租户管理员通过精确版本 + 摘要 + 条款确认自主批准社区订阅认证插件（默认 false；仍严禁通配符）。
+	AllowTenantSubscriptionPluginApproval *bool `json:"allow_tenant_subscription_plugin_approval,omitempty"`
+
 	// AllowUpstreamErrorEcho 平台级 D-129 总闸门：是否允许租户开启脱敏上游错误详情回显与留存（默认 false）。
 	AllowUpstreamErrorEcho *bool `json:"allow_upstream_error_echo,omitempty"`
 
@@ -17960,20 +17964,21 @@ type ModelGatewaySettingsEffortRounding string
 
 // ModelGatewaySettingsUpdate defines model for ModelGatewaySettingsUpdate.
 type ModelGatewaySettingsUpdate struct {
-	AllowBodyCapture               *bool                                     `json:"allow_body_capture,omitempty"`
-	AllowOtlpBodyExport            *bool                                     `json:"allow_otlp_body_export,omitempty"`
-	AllowPiiAuditRecords           *bool                                     `json:"allow_pii_audit_records,omitempty"`
-	AllowPolicyRegex               *bool                                     `json:"allow_policy_regex,omitempty"`
-	AllowPolicySystemPrompt        *bool                                     `json:"allow_policy_system_prompt,omitempty"`
-	AllowProviderPlugins           *bool                                     `json:"allow_provider_plugins,omitempty"`
-	AllowUpstreamErrorEcho         *bool                                     `json:"allow_upstream_error_echo,omitempty"`
-	AuditVirtualKeyRequests        *bool                                     `json:"audit_virtual_key_requests,omitempty"`
-	BodyCaptureMaxBytes            *int                                      `json:"body_capture_max_bytes,omitempty"`
-	BodyCaptureRetentionDays       *int                                      `json:"body_capture_retention_days,omitempty"`
-	EffortRounding                 *ModelGatewaySettingsUpdateEffortRounding `json:"effort_rounding,omitempty"`
-	NewTenantAllowModelVirtualKeys *bool                                     `json:"new_tenant_allow_model_virtual_keys,omitempty"`
-	PersonalTokensManageModelKeys  *bool                                     `json:"personal_tokens_manage_model_keys,omitempty"`
-	ProviderPluginAllowedSpecs     *[]string                                 `json:"provider_plugin_allowed_specs,omitempty"`
+	AllowBodyCapture                      *bool                                     `json:"allow_body_capture,omitempty"`
+	AllowOtlpBodyExport                   *bool                                     `json:"allow_otlp_body_export,omitempty"`
+	AllowPiiAuditRecords                  *bool                                     `json:"allow_pii_audit_records,omitempty"`
+	AllowPolicyRegex                      *bool                                     `json:"allow_policy_regex,omitempty"`
+	AllowPolicySystemPrompt               *bool                                     `json:"allow_policy_system_prompt,omitempty"`
+	AllowProviderPlugins                  *bool                                     `json:"allow_provider_plugins,omitempty"`
+	AllowTenantSubscriptionPluginApproval *bool                                     `json:"allow_tenant_subscription_plugin_approval,omitempty"`
+	AllowUpstreamErrorEcho                *bool                                     `json:"allow_upstream_error_echo,omitempty"`
+	AuditVirtualKeyRequests               *bool                                     `json:"audit_virtual_key_requests,omitempty"`
+	BodyCaptureMaxBytes                   *int                                      `json:"body_capture_max_bytes,omitempty"`
+	BodyCaptureRetentionDays              *int                                      `json:"body_capture_retention_days,omitempty"`
+	EffortRounding                        *ModelGatewaySettingsUpdateEffortRounding `json:"effort_rounding,omitempty"`
+	NewTenantAllowModelVirtualKeys        *bool                                     `json:"new_tenant_allow_model_virtual_keys,omitempty"`
+	PersonalTokensManageModelKeys         *bool                                     `json:"personal_tokens_manage_model_keys,omitempty"`
+	ProviderPluginAllowedSpecs            *[]string                                 `json:"provider_plugin_allowed_specs,omitempty"`
 }
 
 // ModelGatewaySettingsUpdateEffortRounding defines model for ModelGatewaySettingsUpdate.EffortRounding.
@@ -21307,6 +21312,24 @@ type SubagentList struct {
 	Items []Subagent `json:"items"`
 }
 
+// SubscriptionPluginApproval 租户管理员显式批准的社区订阅认证插件精确版本与摘要条目（D-144）。
+type SubscriptionPluginApproval struct {
+	// ApprovedAt 只读：服务端记录的批准时间。
+	ApprovedAt *time.Time `json:"approved_at,omitempty"`
+
+	// Integrity 精确包摘要（`sha256-...` / `sha384-...` / `sha512-...`）。
+	Integrity string `json:"integrity"`
+
+	// Spec 必须为 6 个受控社区订阅插件之一的精确版本固定标识（例如 `@magpie-community/opencode-copilot-auth@1.0.0`，禁止通配符或裸包名）。
+	Spec string `json:"spec"`
+
+	// TosAck 必须显式为 `true`，表示批准方确认并承担该上游供应商服务条款与数据合规责任。
+	TosAck bool `json:"tos_ack"`
+
+	// TosAckActor 只读：服务端记录的批准操作者用户 ID。
+	TosAckActor *string `json:"tos_ack_actor,omitempty"`
+}
+
 // SyncBackendCostsRequest defines model for SyncBackendCostsRequest.
 type SyncBackendCostsRequest struct {
 	// From 起始日期（UTC，含），默认与结束日期相同；不能早于今天之前 29 天
@@ -22016,6 +22039,11 @@ type TenantSecurityPolicy struct {
 	// SkillScanHighAction Skill 安全扫描发现 high 风险时的租户处置策略（D-134）：`warn`（默认）仅记录与告警展示，仍允许创建与下发；
 	// `block` 严格阻断高危 Skill 的创建/导入/新版本上传，并在实例能力同步时自动跳过已有高危 Skill。省略时保持当前值。
 	SkillScanHighAction *TenantSecurityPolicySkillScanHighAction `json:"skill_scan_high_action,omitempty"`
+
+	// SubscriptionPluginApprovals 租户管理员显式批准的社区订阅认证插件精确版本与摘要清单（D-144，默认空数组）。
+	// 仅当平台 `allow_provider_plugins`、`allow_tenant_subscription_plugin_approval` 与租户 `model_gateway_provider_plugins` 全部开启，
+	// 且条目精确固定版本（`@version`）+ 摘要（`integrity`）+ `tos_ack=true` 时生效；撤销或关闭开关在同一事务内禁用关联路由并物理清除 OAuth 凭据。省略时保持当前值。
+	SubscriptionPluginApprovals *[]SubscriptionPluginApproval `json:"subscription_plugin_approvals,omitempty"`
 
 	// TargetsRequireProjectMembership 只对至少属于一个项目的成员显示机器与节点（第 198 项），默认 false：可见范围为"全租户"的机器对租户内所有成员可见，
 	// 包括还没加入任何项目的成员。开启后不属于任何项目的成员 `listTargets` 返回空列表，`getTarget` 与 `listTargetNodes`

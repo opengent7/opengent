@@ -25,9 +25,10 @@ func (a *API) UpdateModelGatewaySettings(ctx context.Context, req gen.UpdateMode
 			AllowPIIAuditRecords:   b.AllowPiiAuditRecords,
 			AllowUpstreamErrorEcho: b.AllowUpstreamErrorEcho, AllowPolicySystemPrompt: b.AllowPolicySystemPrompt,
 			AllowPolicyRegex: b.AllowPolicyRegex, AllowProviderPlugins: b.AllowProviderPlugins,
-			ProviderPluginAllowedSpecs: b.ProviderPluginAllowedSpecs,
-			BodyCaptureMaxBytes:        b.BodyCaptureMaxBytes,
-			BodyCaptureRetentionDays:   b.BodyCaptureRetentionDays,
+			AllowTenantSubscriptionPluginApproval: b.AllowTenantSubscriptionPluginApproval,
+			ProviderPluginAllowedSpecs:            b.ProviderPluginAllowedSpecs,
+			BodyCaptureMaxBytes:                   b.BodyCaptureMaxBytes,
+			BodyCaptureRetentionDays:              b.BodyCaptureRetentionDays,
 		})
 	})
 	if err != nil {
@@ -47,8 +48,9 @@ func modelGatewaySettingsDTO(s domain.ModelGatewaySettings) gen.ModelGatewaySett
 		AllowPiiAuditRecords:   &s.AllowPIIAuditRecords,
 		AllowUpstreamErrorEcho: &s.AllowUpstreamErrorEcho, AllowPolicySystemPrompt: &s.AllowPolicySystemPrompt,
 		AllowPolicyRegex: &s.AllowPolicyRegex, AllowProviderPlugins: &s.AllowProviderPlugins,
-		ProviderPluginAllowedSpecs: &allowedSpecs,
-		BodyCaptureMaxBytes:        &maxBytes,
-		BodyCaptureRetentionDays:   &retention,
+		AllowTenantSubscriptionPluginApproval: &s.AllowTenantSubscriptionPluginApproval,
+		ProviderPluginAllowedSpecs:            &allowedSpecs,
+		BodyCaptureMaxBytes:                   &maxBytes,
+		BodyCaptureRetentionDays:              &retention,
 	}
 }

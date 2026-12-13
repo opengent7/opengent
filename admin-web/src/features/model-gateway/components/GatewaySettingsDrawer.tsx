@@ -12,6 +12,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import {
@@ -255,17 +256,28 @@ export function GatewaySettingsForm({
     model_gateway_policy_system_prompt: policy.model_gateway_policy_system_prompt ?? false,
     model_gateway_policy_regex: policy.model_gateway_policy_regex ?? false,
     model_gateway_provider_plugins: policy.model_gateway_provider_plugins ?? false,
+    subscription_plugin_approvals: policy.subscription_plugin_approvals ?? [],
   });
   const platD129 = policy.platform_model_gateway_d129;
   const [maxTTL, setMaxTTL] = useState(String(p.model_virtual_key_max_ttl_days ?? 90));
   const [keySwitches, setKeySwitches] = useState(modelKeySwitchesFrom(policy));
   const [error, setError] = useState<unknown>(null);
   const [confirmLeavePii, setConfirmLeavePii] = useState(false);
+  const [approvalSpec, setApprovalSpec] = useState("");
+  const [approvalIntegrity, setApprovalIntegrity] = useState("");
+  const [approvalTosAck, setApprovalTosAck] = useState(false);
+  const [approvalDraftError, setApprovalDraftError] = useState(false);
+
+  const approvals = p.subscription_plugin_approvals ?? [];
+  const savedApprovals = policy.subscription_plugin_approvals ?? [];
+  const approvalsDirty = JSON.stringify(approvals) !== JSON.stringify(savedApprovals);
+  const delegationAllowed = Boolean(platD129?.allow_tenant_subscription_plugin_approval);
 
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
   const savedTTL = policy.model_virtual_key_max_ttl_days ?? 90;
   const dirty =
     modelKeySwitchesDirty(keySwitches, policy) ||
+    approvalsDirty ||
     p.instance_model_gateway !== (policy.instance_model_gateway ?? true) ||
     p.allow_model_virtual_keys !== (policy.allow_model_virtual_keys ?? false) ||
     (Boolean(p.allow_model_virtual_keys) && Number(maxTTL) !== savedTTL) ||
@@ -306,6 +318,7 @@ export function GatewaySettingsForm({
         model_gateway_policy_system_prompt: p.model_gateway_policy_system_prompt,
         model_gateway_policy_regex: p.model_gateway_policy_regex,
         model_gateway_provider_plugins: p.model_gateway_provider_plugins,
+        ...(approvalsDirty ? { subscription_plugin_approvals: approvals } : {}),
         ...(p.model_gateway_unrouted_keys !== baseDefaults.model_gateway_unrouted_keys
           ? { model_gateway_unrouted_keys: p.model_gateway_unrouted_keys }
           : {}),
@@ -511,6 +524,146 @@ export function GatewaySettingsForm({
                 </Field>
               );
             })}
+            <div
+              className="mt-2 rounded-md border bg-muted/20 p-3"
+              data-testid="subscription-plugin-approvals"
+            >
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-medium">
+                  {t("gatewaySwitches:d129.subscriptionApprovalsTitle")}
+                </span>
+                {!delegationAllowed ? (
+                  <Badge variant="outline" className="text-[10px] font-normal">
+                    {t("gatewaySwitches:d129.subscriptionApprovalsPlatformLocked")}
+                  </Badge>
+                ) : null}
+                <HelpTip content={t("gatewaySwitches:d129.subscriptionApprovalsHelp")} />
+              </div>
+              {approvals.length === 0 ? (
+                <p className="mb-2 text-xs text-muted-foreground">
+                  {t("gatewaySwitches:d129.subscriptionApprovalsEmpty")}
+                </p>
+              ) : (
+                <ul className="mb-3 flex flex-col gap-1.5">
+                  {approvals.map((entry) => (
+                    <li
+                      key={entry.spec}
+                      className="flex items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-mono font-medium">{entry.spec}</div>
+                        <div className="truncate font-mono text-[11px] text-muted-foreground">
+                          {entry.integrity}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={save.isPending}
+                        onClick={() =>
+                          setP({
+                            ...p,
+                            subscription_plugin_approvals: approvals.filter(
+                              (item) => item.spec !== entry.spec,
+                            ),
+                          })
+                        }
+                      >
+                        {t("gatewaySwitches:d129.subscriptionApprovalsRevoke")}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {delegationAllowed ? (
+                <div className="flex flex-col gap-2 border-t pt-2.5">
+                  <Field>
+                    <FieldLabel htmlFor="gw-sub-approval-spec">
+                      {t("gatewaySwitches:d129.subscriptionApprovalsSpecLabel")}
+                    </FieldLabel>
+                    <Input
+                      id="gw-sub-approval-spec"
+                      value={approvalSpec}
+                      placeholder={t("gatewaySwitches:d129.subscriptionApprovalsSpecPlaceholder")}
+                      className="font-mono text-xs"
+                      onChange={(e) => {
+                        setApprovalSpec(e.target.value);
+                        setApprovalDraftError(false);
+                      }}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="gw-sub-approval-integrity">
+                      {t("gatewaySwitches:d129.subscriptionApprovalsIntegrityLabel")}
+                    </FieldLabel>
+                    <Input
+                      id="gw-sub-approval-integrity"
+                      value={approvalIntegrity}
+                      placeholder={t(
+                        "gatewaySwitches:d129.subscriptionApprovalsIntegrityPlaceholder",
+                      )}
+                      className="font-mono text-xs"
+                      onChange={(e) => {
+                        setApprovalIntegrity(e.target.value);
+                        setApprovalDraftError(false);
+                      }}
+                    />
+                  </Field>
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="gw-sub-approval-tos"
+                      checked={approvalTosAck}
+                      onCheckedChange={(checked) => {
+                        setApprovalTosAck(Boolean(checked));
+                        setApprovalDraftError(false);
+                      }}
+                    />
+                    <FieldLabel htmlFor="gw-sub-approval-tos" className="text-xs font-normal">
+                      {t("gatewaySwitches:d129.subscriptionApprovalsTosAck")}
+                    </FieldLabel>
+                  </Field>
+                  {approvalDraftError ? (
+                    <FieldError>
+                      {t("gatewaySwitches:d129.subscriptionApprovalsInvalid")}
+                    </FieldError>
+                  ) : null}
+                  <div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={save.isPending}
+                      onClick={() => {
+                        const spec = approvalSpec.trim();
+                        const integrity = approvalIntegrity.trim();
+                        const sriValid = /^sha(256|384|512)-[A-Za-z0-9+/=]+$/.test(integrity);
+                        const hasPinnedVersion =
+                          spec.length > 0 &&
+                          !spec.includes("*") &&
+                          spec.lastIndexOf("@") > 0 &&
+                          spec.lastIndexOf("@") < spec.length - 1;
+                        if (!hasPinnedVersion || !sriValid || !approvalTosAck) {
+                          setApprovalDraftError(true);
+                          return;
+                        }
+                        const next = [
+                          ...approvals.filter((item) => item.spec !== spec),
+                          { spec, integrity, tos_ack: true },
+                        ];
+                        setP({ ...p, subscription_plugin_approvals: next });
+                        setApprovalSpec("");
+                        setApprovalIntegrity("");
+                        setApprovalTosAck(false);
+                        setApprovalDraftError(false);
+                      }}
+                    >
+                      {t("gatewaySwitches:d129.subscriptionApprovalsAdd")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           </FieldGroup>
         </section>
 

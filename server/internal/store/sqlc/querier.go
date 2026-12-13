@@ -275,6 +275,7 @@ type Querier interface {
 	DeleteModelUsageHour(ctx context.Context, arg DeleteModelUsageHourParams) (int64, error)
 	// 重算一个小时之前先删除它的标记（同一事务，在读取事件之前）。
 	DeleteModelUsageRollupMark(ctx context.Context, arg DeleteModelUsageRollupMarkParams) (int64, error)
+	DeleteOAuthAccountsForMagpiePluginReturningSecrets(ctx context.Context, arg DeleteOAuthAccountsForMagpiePluginReturningSecretsParams) ([]DeleteOAuthAccountsForMagpiePluginReturningSecretsRow, error)
 	DeleteOIDCVerificationsForSubject(ctx context.Context, arg DeleteOIDCVerificationsForSubjectParams) error
 	// scope: platform 超级管理员管理资源池授权。
 	DeletePoolGrant(ctx context.Context, id string) (TargetPoolGrant, error)
@@ -303,8 +304,10 @@ type Querier interface {
 	DeleteTenantOTLPExporter(ctx context.Context, arg DeleteTenantOTLPExporterParams) (int64, error)
 	DeleteTenantProviderPlugin(ctx context.Context, arg DeleteTenantProviderPluginParams) (int64, error)
 	DeprecateCustomImage(ctx context.Context, arg DeprecateCustomImageParams) (CustomImage, error)
+	DisableModelGatewayProviderByPlugin(ctx context.Context, arg DisableModelGatewayProviderByPluginParams) (int64, error)
 	// 删除外部托管 Key 前先停用连接，防止删除失败时仍携带已删 Key 承接流量。
 	DisableModelGatewayProviderForDeletion(ctx context.Context, arg DisableModelGatewayProviderForDeletionParams) (int64, error)
+	DisableTenantProviderPlugin(ctx context.Context, arg DisableTenantProviderPluginParams) (int64, error)
 	// scope: platform 用量汇总任务确定起点。
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	// 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
@@ -625,6 +628,7 @@ type Querier interface {
 	ListAllAgentVersions(ctx context.Context) ([]AgentVersion, error)
 	// scope: platform DrainV2Only 回滚排空副本持续扫描未清理的条件排空持有者（含尚未到期的预写记录，用于到期时及时补调度释放，D-126）。
 	ListAllCapabilityDrainHoldersScope(ctx context.Context) ([]ListAllCapabilityDrainHoldersScopeRow, error)
+	ListAllInstalledProviderPlugins(ctx context.Context) ([]ModelGatewayProviderPlugin, error)
 	ListAllModelGatewayPolicies(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	ListAllModelGatewayPoliciesForUpdate(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	ListAllModelRouteGroups(ctx context.Context, tenantID string) ([]ModelRouteGroup, error)

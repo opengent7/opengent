@@ -28,6 +28,8 @@
     "allowPolicyRegexHelp": "平台总闸门。开启后，租户策略规则可使用线性时间 Go RE2 正则匹配请求正文。",
     "allowProviderPlugins": "允许租户通过 Magpie / OpenCode v1 插件接入供应商",
     "allowProviderPluginsHelp": "平台总闸门。开启后，租户可在 Gateway 隔离宿主中安装并运行 Magpie / OpenCode v1 供应商插件（npm 或 github:owner/repo，强制 --ignore-scripts）；账户凭据全程信封加密存库。",
+    "allowTenantSubscriptionPluginApproval": "允许租户管理员自主批准社区订阅认证插件（D-144）",
+    "allowTenantSubscriptionPluginApprovalHelp": "平台委托总闸门（默认关闭）。开启后，租户管理员可针对 6 个社区订阅认证插件提交精确固定版本 + SRI 摘要 + 条款确认批准（仍严禁通配符）；关闭或撤销时同事务禁用关联路由并物理清除 OAuth 凭据。",
     "bodyCaptureMaxBytes": "正文留存单侧截断上限（字节）",
     "bodyCaptureMaxBytesHelp": "请求与响应各自留存的最大字节数（1024–65536，默认 16384）。",
     "bodyCaptureMaxBytesInvalid": "请输入 1024 到 65536 之间的整数。",
@@ -144,6 +146,18 @@
     "policyRegex": "允许策略使用受限 RE2 正则条件",
     "policyRegexHelp": "默认关闭（须平台总闸门同时开启）。允许模型网关策略规则使用线性时间 Go RE2 正则匹配提示词。",
     "providerPlugins": "允许通过 Magpie / OpenCode v1 插件接入供应商",
-    "providerPluginsHelp": "默认关闭（须平台总闸门同时开启）。开启后本租户可安装并运行 Magpie 社区供应商插件，接入各类订阅与自定义协议供应商。"
+    "providerPluginsHelp": "默认关闭（须平台总闸门同时开启）。开启后本租户可安装并运行 Magpie 社区供应商插件，接入各类订阅与自定义协议供应商。",
+    "subscriptionApprovalsTitle": "租户社区订阅认证插件批准（D-144）",
+    "subscriptionApprovalsHelp": "仅当平台已开启“允许租户管理员自主批准社区订阅认证插件”且本租户开启插件开关后生效。严禁通配符，须填写精确固定版本（如 pkg@1.2.3）与 SRI 摘要，并确认承担上游供应商服务条款与合规责任；撤销后同事务禁用关联路由并物理清除 OAuth 凭据。",
+    "subscriptionApprovalsPlatformLocked": "平台未放开委托审批",
+    "subscriptionApprovalsEmpty": "尚未批准任何社区订阅认证插件。",
+    "subscriptionApprovalsSpecLabel": "固定版本插件包（spec@version）",
+    "subscriptionApprovalsSpecPlaceholder": "opencode-anthropic-auth@1.2.3",
+    "subscriptionApprovalsIntegrityLabel": "SRI 完整性摘要",
+    "subscriptionApprovalsIntegrityPlaceholder": "sha512-...",
+    "subscriptionApprovalsTosAck": "我已评估并确认由本租户承担该社区订阅插件的上游服务条款（ToS）与合规责任",
+    "subscriptionApprovalsAdd": "添加批准",
+    "subscriptionApprovalsRevoke": "撤销",
+    "subscriptionApprovalsInvalid": "请填写精确固定版本（含 @version）、合法 SRI 摘要（sha256-/sha384-/sha512-）并勾选条款确认。"
   }
 }

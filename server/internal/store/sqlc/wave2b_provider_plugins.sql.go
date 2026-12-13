@@ -120,6 +120,48 @@ func (q *Queries) CreateTenantProviderPlugin(ctx context.Context, arg CreateTena
 	return i, err
 }
 
+const deleteOAuthAccountsForMagpiePluginReturningSecrets = `-- name: DeleteOAuthAccountsForMagpiePluginReturningSecrets :many
+DELETE FROM model_gateway_accounts a
+USING model_gateway_providers p
+WHERE a.tenant_id = $1
+  AND p.tenant_id = a.tenant_id
+  AND p.id = a.provider_id
+  AND p.upstream_provider = 'magpie_plugin'
+  AND p.upstream_config->>'plugin_id' = $2::text
+  AND a.auth_kind = 'oauth_subscription'
+RETURNING a.id, coalesce(a.secret_id, '')::text AS secret_id
+`
+
+type DeleteOAuthAccountsForMagpiePluginReturningSecretsParams struct {
+	TenantID string
+	PluginID string
+}
+
+type DeleteOAuthAccountsForMagpiePluginReturningSecretsRow struct {
+	ID       string
+	SecretID string
+}
+
+func (q *Queries) DeleteOAuthAccountsForMagpiePluginReturningSecrets(ctx context.Context, arg DeleteOAuthAccountsForMagpiePluginReturningSecretsParams) ([]DeleteOAuthAccountsForMagpiePluginReturningSecretsRow, error) {
+	rows, err := q.db.Query(ctx, deleteOAuthAccountsForMagpiePluginReturningSecrets, arg.TenantID, arg.PluginID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteOAuthAccountsForMagpiePluginReturningSecretsRow{}
+	for rows.Next() {
+		var i DeleteOAuthAccountsForMagpiePluginReturningSecretsRow
+		if err := rows.Scan(&i.ID, &i.SecretID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteTenantProviderPlugin = `-- name: DeleteTenantProviderPlugin :execrows
 DELETE FROM model_gateway_provider_plugins
 WHERE tenant_id = $1 AND id = $2
@@ -132,6 +174,49 @@ type DeleteTenantProviderPluginParams struct {
 
 func (q *Queries) DeleteTenantProviderPlugin(ctx context.Context, arg DeleteTenantProviderPluginParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteTenantProviderPlugin, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const disableModelGatewayProviderByPlugin = `-- name: DisableModelGatewayProviderByPlugin :execrows
+UPDATE model_gateway_providers
+SET status = 'disabled',
+    updated_at = now()
+WHERE tenant_id = $1
+  AND upstream_provider = 'magpie_plugin'
+  AND upstream_config->>'plugin_id' = $2::text
+  AND status <> 'disabled'
+`
+
+type DisableModelGatewayProviderByPluginParams struct {
+	TenantID string
+	PluginID string
+}
+
+func (q *Queries) DisableModelGatewayProviderByPlugin(ctx context.Context, arg DisableModelGatewayProviderByPluginParams) (int64, error) {
+	result, err := q.db.Exec(ctx, disableModelGatewayProviderByPlugin, arg.TenantID, arg.PluginID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const disableTenantProviderPlugin = `-- name: DisableTenantProviderPlugin :execrows
+UPDATE model_gateway_provider_plugins
+SET status = 'disabled',
+    updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND status <> 'disabled'
+`
+
+type DisableTenantProviderPluginParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) DisableTenantProviderPlugin(ctx context.Context, arg DisableTenantProviderPluginParams) (int64, error) {
+	result, err := q.db.Exec(ctx, disableTenantProviderPlugin, arg.TenantID, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -222,6 +307,58 @@ func (q *Queries) GetTenantProviderPluginBySpec(ctx context.Context, arg GetTena
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listAllInstalledProviderPlugins = `-- name: ListAllInstalledProviderPlugins :many
+SELECT id, tenant_id, spec, package_name, resolved_version, package_digest,
+       provider_id, display_name, website, default_npm, default_api_url,
+       status, last_error, auth_methods, plugin_options_schema, plugin_options,
+       discovered_models, capabilities, installed_at, synced_at, updated_at
+FROM model_gateway_provider_plugins
+ORDER BY tenant_id, id
+FOR UPDATE
+`
+
+func (q *Queries) ListAllInstalledProviderPlugins(ctx context.Context) ([]ModelGatewayProviderPlugin, error) {
+	rows, err := q.db.Query(ctx, listAllInstalledProviderPlugins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelGatewayProviderPlugin{}
+	for rows.Next() {
+		var i ModelGatewayProviderPlugin
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Spec,
+			&i.PackageName,
+			&i.ResolvedVersion,
+			&i.PackageDigest,
+			&i.ProviderID,
+			&i.DisplayName,
+			&i.Website,
+			&i.DefaultNpm,
+			&i.DefaultApiUrl,
+			&i.Status,
+			&i.LastError,
+			&i.AuthMethods,
+			&i.PluginOptionsSchema,
+			&i.PluginOptions,
+			&i.DiscoveredModels,
+			&i.Capabilities,
+			&i.InstalledAt,
+			&i.SyncedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listProvidersUsingMagpiePlugin = `-- name: ListProvidersUsingMagpiePlugin :many

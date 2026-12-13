@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -51,11 +52,12 @@ type SecurityPolicyOptions struct {
 	ModelGatewayPolicySystemPrompt                         *bool
 	ModelGatewayPolicyRegex                                *bool
 	ModelGatewayProviderPlugins                            *bool
+	SubscriptionPluginApprovals                            *[]domain.SubscriptionPluginApproval
 	SkillScanHighAction                                    *string
 	MCPStdioScanHighAction                                 *string
 }
 
-func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context, q *sqlc.Queries, cur domain.ModelGatewayD129Switches, params map[string]any) (domain.ModelGatewayD129Switches, error) {
+func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context, q *sqlc.Queries, cur domain.ModelGatewayD129Switches, actorID string, now time.Time, params map[string]any) (domain.ModelGatewayD129Switches, domain.ModelGatewaySettings, error) {
 	out := cur
 	touched := false
 	for _, f := range []struct {
@@ -74,14 +76,48 @@ func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context
 			touched = true
 		}
 	}
+	plat, err := modelGatewaySettings(ctx, q)
+	if err != nil {
+		return cur, domain.ModelGatewaySettings{}, err
+	}
 	if touched {
-		plat, err := modelGatewaySettings(ctx, q)
-		if err != nil {
-			return cur, err
-		}
 		if field, err := domain.ValidateTenantModelGatewayD129AgainstPlatform(plat, cur, out); err != nil {
-			return cur, errs.New(errs.CodeInvalidState, err.Error()).WithDetails(map[string]any{"field": field})
+			return cur, plat, errs.New(errs.CodeInvalidState, err.Error()).WithDetails(map[string]any{"field": field})
 		}
+	}
+	if o.SubscriptionPluginApprovals != nil {
+		norm, verr := domain.NormalizeSubscriptionPluginApprovals(*o.SubscriptionPluginApprovals, actorID, now)
+		if verr != nil {
+			return cur, plat, invalidArgument("subscription_plugin_approvals", verr)
+		}
+		prevKeys := make(map[string]domain.SubscriptionPluginApproval, len(cur.SubscriptionPluginApprovals))
+		for _, prev := range cur.SubscriptionPluginApprovals {
+			prevKeys[strings.ToLower(prev.Spec)+"\x00"+prev.Integrity] = prev
+		}
+		addingNew := false
+		for i, ap := range norm {
+			k := strings.ToLower(ap.Spec) + "\x00" + ap.Integrity
+			if prev, existed := prevKeys[k]; existed {
+				norm[i].TosAckActor = prev.TosAckActor
+				norm[i].ApprovedAt = prev.ApprovedAt
+			} else {
+				addingNew = true
+			}
+		}
+		if addingNew {
+			if !plat.AllowProviderPlugins || !plat.AllowTenantSubscriptionPluginApproval {
+				return cur, plat, errs.New(errs.CodeInvalidState, "tenant subscription plugin approval requires platform allow_provider_plugins and allow_tenant_subscription_plugin_approval enabled").
+					WithDetails(map[string]any{"field": "subscription_plugin_approvals"})
+			}
+			if !out.ModelGatewayProviderPlugins {
+				return cur, plat, errs.New(errs.CodeInvalidState, "subscription_plugin_approvals requires model_gateway_provider_plugins enabled for this tenant").
+					WithDetails(map[string]any{"field": "subscription_plugin_approvals"})
+			}
+		}
+		out.SubscriptionPluginApprovals = norm
+	}
+	if out.SubscriptionPluginApprovals == nil {
+		out.SubscriptionPluginApprovals = []domain.SubscriptionPluginApproval{}
 	}
 	params["model_gateway_body_capture"] = out.ModelGatewayBodyCapture
 	params["model_gateway_pii_audit_records"] = out.ModelGatewayPIIAuditRecords
@@ -89,7 +125,8 @@ func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context
 	params["model_gateway_policy_system_prompt"] = out.ModelGatewayPolicySystemPrompt
 	params["model_gateway_policy_regex"] = out.ModelGatewayPolicyRegex
 	params["model_gateway_provider_plugins"] = out.ModelGatewayProviderPlugins
-	return out, nil
+	params["subscription_plugin_approvals_count"] = len(out.SubscriptionPluginApprovals)
+	return out, plat, nil
 }
 
 func (o SecurityPolicyOptions) applyProviderPolicySwitches(ctx context.Context, q *sqlc.Queries, cur domain.ProviderPolicySwitches, params map[string]any) (domain.ProviderPolicySwitches, error) {
@@ -453,7 +490,12 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		if p.ProviderPolicySwitches, err = opt.applyProviderPolicySwitches(ctx, q, cur.ProviderPolicySwitches, params); err != nil {
 			return err
 		}
-		if p.ModelGatewayD129Switches, err = opt.applyModelGatewayD129Switches(ctx, q, cur.ModelGatewayD129Switches, params); err != nil {
+		var platMG domain.ModelGatewaySettings
+		actorID := ""
+		if _, pAct, actErr := scopeAndPrincipal(ctx); actErr == nil {
+			actorID = pAct.UserID
+		}
+		if p.ModelGatewayD129Switches, platMG, err = opt.applyModelGatewayD129Switches(ctx, q, cur.ModelGatewayD129Switches, actorID, time.Now().UTC(), params); err != nil {
 			return err
 		}
 		p.SkillScanHighAction = cur.EffectiveSkillScanHighAction()
@@ -548,6 +590,18 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			}
 			params["cleared_payload_rows"] = cleared
 			params["purged_payload_rows"] = purged
+		}
+		if (cur.ModelGatewayProviderPlugins && !p.ModelGatewayProviderPlugins) || opt.SubscriptionPluginApprovals != nil {
+			revoked, err := revokeDisallowedSubscriptionPluginsForTenantTx(ctx, q, tenantID, platMG, p.ModelGatewayD129Switches)
+			if err != nil {
+				return err
+			}
+			if revoked.any() {
+				params["disabled_subscription_plugins"] = revoked.DisabledPlugins
+				params["disabled_subscription_providers"] = revoked.DisabledProviders
+				params["purged_subscription_oauth_accounts"] = revoked.PurgedOAuthAccounts
+				params["purged_subscription_oauth_secrets"] = revoked.PurgedOAuthSecrets
+			}
 		}
 		// 每次策略写入都对账，避免并发 PUT 的旧值比较漏掉变更；离线实例在启动时读取新策略。
 		if s.capSync != nil {

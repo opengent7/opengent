@@ -161,16 +161,17 @@ type ModelGatewaySettings struct {
 	EffortRounding          string `json:"effort_rounding"`
 
 	// D-129 / D-134 平台级总闸门（全部默认 false，保守基线）。
-	AllowBodyCapture           bool     `json:"allow_body_capture"`
-	AllowOTLPBodyExport        bool     `json:"allow_otlp_body_export"`
-	AllowPIIAuditRecords       bool     `json:"allow_pii_audit_records"`
-	AllowUpstreamErrorEcho     bool     `json:"allow_upstream_error_echo"`
-	AllowPolicySystemPrompt    bool     `json:"allow_policy_system_prompt"`
-	AllowPolicyRegex           bool     `json:"allow_policy_regex"`
-	AllowProviderPlugins       bool     `json:"allow_provider_plugins"`
-	ProviderPluginAllowedSpecs []string `json:"provider_plugin_allowed_specs,omitempty"`
-	BodyCaptureMaxBytes        int      `json:"body_capture_max_bytes"`
-	BodyCaptureRetentionDays   int      `json:"body_capture_retention_days"`
+	AllowBodyCapture                      bool     `json:"allow_body_capture"`
+	AllowOTLPBodyExport                   bool     `json:"allow_otlp_body_export"`
+	AllowPIIAuditRecords                  bool     `json:"allow_pii_audit_records"`
+	AllowUpstreamErrorEcho                bool     `json:"allow_upstream_error_echo"`
+	AllowPolicySystemPrompt               bool     `json:"allow_policy_system_prompt"`
+	AllowPolicyRegex                      bool     `json:"allow_policy_regex"`
+	AllowProviderPlugins                  bool     `json:"allow_provider_plugins"`
+	AllowTenantSubscriptionPluginApproval bool     `json:"allow_tenant_subscription_plugin_approval"`
+	ProviderPluginAllowedSpecs            []string `json:"provider_plugin_allowed_specs,omitempty"`
+	BodyCaptureMaxBytes                   int      `json:"body_capture_max_bytes"`
+	BodyCaptureRetentionDays              int      `json:"body_capture_retention_days"`
 	// 内部留存策略代次（每次对应总闸门由开转关清库时单调递增），用于拒绝跨关闸窗口的在途流式请求回写历史正文（D-142）。
 	BodyCaptureEpoch       int64 `json:"body_capture_epoch,omitempty"`
 	PIIAuditEpoch          int64 `json:"pii_audit_epoch,omitempty"`
@@ -243,12 +244,13 @@ func (s ModelGatewaySettings) Validate() error {
 
 // ModelGatewayD129Switches 租户级 D-129 模型网关治理开关（默认全 false，必须与平台总闸门双层开启才生效）。
 type ModelGatewayD129Switches struct {
-	ModelGatewayBodyCapture        bool `json:"model_gateway_body_capture"`
-	ModelGatewayPIIAuditRecords    bool `json:"model_gateway_pii_audit_records"`
-	ModelGatewayUpstreamErrorEcho  bool `json:"model_gateway_upstream_error_echo"`
-	ModelGatewayPolicySystemPrompt bool `json:"model_gateway_policy_system_prompt"`
-	ModelGatewayPolicyRegex        bool `json:"model_gateway_policy_regex"`
-	ModelGatewayProviderPlugins    bool `json:"model_gateway_provider_plugins"`
+	ModelGatewayBodyCapture        bool                         `json:"model_gateway_body_capture"`
+	ModelGatewayPIIAuditRecords    bool                         `json:"model_gateway_pii_audit_records"`
+	ModelGatewayUpstreamErrorEcho  bool                         `json:"model_gateway_upstream_error_echo"`
+	ModelGatewayPolicySystemPrompt bool                         `json:"model_gateway_policy_system_prompt"`
+	ModelGatewayPolicyRegex        bool                         `json:"model_gateway_policy_regex"`
+	ModelGatewayProviderPlugins    bool                         `json:"model_gateway_provider_plugins"`
+	SubscriptionPluginApprovals    []SubscriptionPluginApproval `json:"subscription_plugin_approvals,omitempty"`
 	// 内部留存策略代次（每次租户开关由开转关清库时单调递增，D-142）。
 	ModelGatewayBodyCaptureEpoch       int64 `json:"model_gateway_body_capture_epoch,omitempty"`
 	ModelGatewayPIIAuditEpoch          int64 `json:"model_gateway_pii_audit_epoch,omitempty"`

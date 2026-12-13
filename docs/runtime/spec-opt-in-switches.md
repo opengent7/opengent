@@ -1,7 +1,7 @@
 # 平台与租户可配置开关与两级隐私契约（D-129 / D-134 / D-142）
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；新建两级隐私契约与 D-129/D-134/D-142 全平台开关唯一事实表）
+> 最后核对：2026-12-13（基线提交 5208a47c；同步 D-144 社区订阅插件双层委托与精确摘要批准开关 `allow_tenant_subscription_plugin_approval` / `subscription_plugin_approvals`）
 > 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/telemetry/`、`server/internal/modelgateway/`、`server/internal/oginit/`
 
 本规格定义 OpenGent 所有「默认保守、显式开启」治理开关的唯一事实表、生效逻辑（下限覆盖）、关闭后的存量清理语义以及对外数据边界。根 `README.md`、`SECURITY.md` 与其他 `docs/runtime/` 文档对隐私与能力边界的陈述均以本文件为准。
@@ -18,7 +18,7 @@
 2. **网关鉴权隔离**：Gateway 转发到实例前剥离 `X-OpenGent-Authorization`、`og_ticket`、`og_gw`；平台 Cookie 使用 `__Host-`，`og_gw` 为 Host-only 且绑定 `instance_id`。
 3. **SSRF 与云元数据防护**：云元数据地址永不放行；私有网段默认拒绝（详见 [arch-egress.md](arch-egress.md) 与 [arch-gateway-auth.md](arch-gateway-auth.md)）。
 4. **实例私密性与审计不可篡改**：实例按 `owner_id` 强隔离，管理员仅能通过审计化 Break-glass 进入；`audit_logs` 仅追加、不可删改。
-5. **未授权社区订阅认证插件防误放行（D-142）**：6 个社区订阅 OAuth 插件（`@magpie-community/opencode-{copilot,cursor,kiro,qoder,trae,factory}-auth`）不在内置默认目录推荐，且通配符白名单（`*`、`@scope/*`、`github:owner/*`）**永不**匹配它们；仅当平台管理员在 `provider_plugin_allowed_specs` 中显式逐项填入具体包名/版本时才允许安装。
+5. **未授权社区订阅认证插件禁通配符防误放行（D-142 / D-144）**：6 个社区订阅 OAuth 插件（`@magpie-community/opencode-{copilot,cursor,kiro,qoder,trae,factory}-auth`）不在内置默认目录推荐，且通配符白名单（`*`、`@scope/*`、`github:owner/*`）**永不**匹配它们；仅当平台管理员在 `provider_plugin_allowed_specs` 中显式逐项列出，或在平台开启 `allow_tenant_subscription_plugin_approval` 后由租户管理员在 `subscription_plugin_approvals` 中显式提交精确 `@version` + `integrity` 摘要 + `tos_ack=true` 批准时才允许安装。关闭委托或撤销批准在同一事务内禁用关联路由并物理清除 OAuth 凭据。
 
 ### 1.2 第二级：可配置治理开关（默认全关 / 保守基线）
 
@@ -43,6 +43,7 @@
 | `allow_policy_system_prompt` | 平台 (`platform_settings.model_gateway`) | `false` | `bool` | 平台总闸门 | 是否允许租户规则注入 `system_prompt` 前缀/后缀 |
 | `allow_policy_regex` | 平台 (`platform_settings.model_gateway`) | `false` | `bool` | 平台总闸门 | 是否允许租户规则使用有界 RE2 正则条件 |
 | `allow_provider_plugins` | 平台 (`platform_settings.model_gateway`) | `false` | `bool` | 平台总闸门 | 是否允许租户安装/启用第三方 Magpie 供应商插件（D-134） |
+| `allow_tenant_subscription_plugin_approval` | 平台 (`platform_settings.model_gateway`) | `false` | `bool` | 需同时开启 `allow_provider_plugins` | 是否允许租户管理员以精确版本 + 摘要 + 条款确认自主批准 6 个社区订阅认证插件（D-144；仍禁通配符） |
 | `provider_plugin_allowed_specs` | 平台 (`platform_settings.model_gateway`) | `[]` | 最多 `128` 条 npm/`github:` 规则 | 空数组严格默认拒绝（fail-closed） | 允许安装的插件白名单；通配符不匹配未授权社区订阅插件（D-142） |
 | `body_capture_max_bytes` | 平台 (`platform_settings.model_gateway`) | `16384` | `1024..65536` | 正文留存单侧截断上限（字节） | 单条请求/响应正文预览最大字节数 |
 | `body_capture_retention_days` | 平台 (`platform_settings.model_gateway`) | `7` | `1..30` | 正文留存 TTL（天） | `llm_request_payloads` 到期清理上限 |
@@ -52,6 +53,7 @@
 | `model_gateway_policy_system_prompt` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_policy_system_prompt && model_gateway_policy_system_prompt` | 开启租户级策略规则 `system_prompt` 改写 |
 | `model_gateway_policy_regex` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_policy_regex && model_gateway_policy_regex` | 开启租户级策略规则 RE2 正则匹配 |
 | `model_gateway_provider_plugins` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_provider_plugins && model_gateway_provider_plugins` | 开启租户级第三方 Magpie 供应商插件管理与路由 |
+| `subscription_plugin_approvals` | 租户 (`tenants.security_policy`) | `[]` | 最多 `32` 条 `{spec@version, integrity, tos_ack}` | `allow_provider_plugins && allow_tenant_subscription_plugin_approval && model_gateway_provider_plugins` | 租户管理员精确固定版本 + SRI 摘要 + 条款确认的社区订阅认证插件批准清单（D-144）；撤销或关闸同事务禁路由并清除 OAuth 凭据 |
 | `include_bodies` | 租户 Exporter (`tenant_otlp_exporters`) | `false` | `bool` | `allow_otlp_body_export && allow_body_capture && model_gateway_body_capture && include_bodies` | OTLP 追踪事件附带经脱敏截断的请求/响应预览（四重门控） |
 | `allow_personal_provider_login` (平台) | 平台 (`platform_settings.provider_policy`) | `false` | `bool` | 平台总闸门 | 是否允许平台模式实例按驱动白名单放行个人订阅登录（R8 / D-131） |
 | `allowed_personal_login_drivers` | 平台 (`platform_settings.provider_policy`) | `[]` | 官方支持个人登录的驱动子集（不含 `acpRegistry`） | 与租户子集取交集 | 平台允许放行个人订阅登录的驱动白名单 |

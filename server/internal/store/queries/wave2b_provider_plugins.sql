@@ -102,3 +102,38 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND upstream_config->>'plugin_id' = sqlc.arg('plugin_id')::text
 ORDER BY id
 FOR UPDATE;
+
+-- name: ListAllInstalledProviderPlugins :many
+SELECT id, tenant_id, spec, package_name, resolved_version, package_digest,
+       provider_id, display_name, website, default_npm, default_api_url,
+       status, last_error, auth_methods, plugin_options_schema, plugin_options,
+       discovered_models, capabilities, installed_at, synced_at, updated_at
+FROM model_gateway_provider_plugins
+ORDER BY tenant_id, id
+FOR UPDATE;
+
+-- name: DisableTenantProviderPlugin :execrows
+UPDATE model_gateway_provider_plugins
+SET status = 'disabled',
+    updated_at = now()
+WHERE tenant_id = $1 AND id = $2 AND status <> 'disabled';
+
+-- name: DisableModelGatewayProviderByPlugin :execrows
+UPDATE model_gateway_providers
+SET status = 'disabled',
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND upstream_provider = 'magpie_plugin'
+  AND upstream_config->>'plugin_id' = sqlc.arg('plugin_id')::text
+  AND status <> 'disabled';
+
+-- name: DeleteOAuthAccountsForMagpiePluginReturningSecrets :many
+DELETE FROM model_gateway_accounts a
+USING model_gateway_providers p
+WHERE a.tenant_id = sqlc.arg('tenant_id')
+  AND p.tenant_id = a.tenant_id
+  AND p.id = a.provider_id
+  AND p.upstream_provider = 'magpie_plugin'
+  AND p.upstream_config->>'plugin_id' = sqlc.arg('plugin_id')::text
+  AND a.auth_kind = 'oauth_subscription'
+RETURNING a.id, coalesce(a.secret_id, '')::text AS secret_id;

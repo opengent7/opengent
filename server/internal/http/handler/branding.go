@@ -55,6 +55,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 			ModelGatewayPolicySystemPrompt:    b.ModelGatewayPolicySystemPrompt,
 			ModelGatewayPolicyRegex:           b.ModelGatewayPolicyRegex,
 			ModelGatewayProviderPlugins:       b.ModelGatewayProviderPlugins,
+			SubscriptionPluginApprovals:       subscriptionPluginApprovalsFromDTO(b.SubscriptionPluginApprovals),
 			SkillScanHighAction:               strPtr(b.SkillScanHighAction),
 			MCPStdioScanHighAction:            strPtr(b.McpStdioScanHighAction),
 		})
@@ -149,6 +150,8 @@ func applySecurityPolicySwitches(p gen.TenantSecurityPolicy, s domain.SecurityPo
 	p.ModelGatewayPolicySystemPrompt = &s.ModelGatewayPolicySystemPrompt
 	p.ModelGatewayPolicyRegex = &s.ModelGatewayPolicyRegex
 	p.ModelGatewayProviderPlugins = &s.ModelGatewayProviderPlugins
+	approvals := subscriptionPluginApprovalsDTO(s.SubscriptionPluginApprovals)
+	p.SubscriptionPluginApprovals = &approvals
 	p.SkillScanHighAction = ptr(gen.TenantSecurityPolicySkillScanHighAction(s.EffectiveSkillScanHighAction()))
 	p.McpStdioScanHighAction = ptr(gen.TenantSecurityPolicyMcpStdioScanHighAction(s.EffectiveMCPStdioScanHighAction()))
 	return p
@@ -169,6 +172,39 @@ func providerDriverKindsDTO(in []string) []gen.ProviderDriverKind {
 	out := make([]gen.ProviderDriverKind, len(in))
 	for i, d := range in {
 		out[i] = gen.ProviderDriverKind(d)
+	}
+	return out
+}
+
+func subscriptionPluginApprovalsFromDTO(in *[]gen.SubscriptionPluginApproval) *[]domain.SubscriptionPluginApproval {
+	if in == nil {
+		return nil
+	}
+	out := make([]domain.SubscriptionPluginApproval, len(*in))
+	for i, a := range *in {
+		out[i] = domain.SubscriptionPluginApproval{
+			Spec:      a.Spec,
+			Integrity: a.Integrity,
+			TosAck:    a.TosAck,
+		}
+	}
+	return &out
+}
+
+func subscriptionPluginApprovalsDTO(in []domain.SubscriptionPluginApproval) []gen.SubscriptionPluginApproval {
+	out := make([]gen.SubscriptionPluginApproval, len(in))
+	for i, a := range in {
+		dto := gen.SubscriptionPluginApproval{
+			Spec:        a.Spec,
+			Integrity:   a.Integrity,
+			TosAck:      a.TosAck,
+			TosAckActor: optStr(a.TosAckActor),
+		}
+		if !a.ApprovedAt.IsZero() {
+			t := a.ApprovedAt.UTC()
+			dto.ApprovedAt = &t
+		}
+		out[i] = dto
 	}
 	return out
 }

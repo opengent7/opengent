@@ -82,28 +82,150 @@ func NewModelGatewayProviderPluginService(
 	}
 }
 
-func requireMagpieProviderPluginsD129(ctx context.Context, q *sqlc.Queries, tenantID, spec string) error {
+func requireMagpieProviderPluginsD129(ctx context.Context, q *sqlc.Queries, tenantID, spec, integrity string) (domain.ProviderPluginAdmission, error) {
 	plat, err := modelGatewaySettings(ctx, q)
 	if err != nil {
-		return err
-	}
-	if !plat.AllowProviderPlugins {
-		return errs.New(errs.CodeProviderPluginNotAllowed, "magpie provider plugins are disabled at platform level (enable allow_provider_plugins under D-129 platform model gateway settings)").
-			WithDetails(map[string]any{"reason": "platform_disabled"})
-	}
-	if spec != "" && !domain.MagpiePluginSpecAllowed(spec, plat.ProviderPluginAllowedSpecs) {
-		return errs.New(errs.CodeProviderPluginNotAllowed, "this provider plugin spec is not in the platform provider_plugin_allowed_specs allowlist").
-			WithDetails(map[string]any{"field": "spec", "reason": "allowlist"})
+		return domain.ProviderPluginAdmission{}, err
 	}
 	pol, err := loadSecurityPolicy(ctx, q, tenantID)
 	if err != nil {
+		return domain.ProviderPluginAdmission{}, err
+	}
+	if spec == "" {
+		if !plat.AllowProviderPlugins {
+			return domain.ProviderPluginAdmission{}, errs.New(errs.CodeProviderPluginNotAllowed, "magpie provider plugins are disabled at platform level (enable allow_provider_plugins under D-129 platform model gateway settings)").
+				WithDetails(map[string]any{"reason": "platform_disabled"})
+		}
+		if !pol.ModelGatewayProviderPlugins {
+			return domain.ProviderPluginAdmission{}, errs.New(errs.CodeProviderPluginNotAllowed, "magpie provider plugins are disabled for this tenant (enable model_gateway_provider_plugins in Model Gateway settings)").
+				WithDetails(map[string]any{"reason": "tenant_disabled"})
+		}
+		return domain.ProviderPluginAdmission{Allowed: true}, nil
+	}
+	res := domain.EvaluateProviderPluginAdmission(spec, integrity, plat, pol.ModelGatewayD129Switches)
+	if res.Allowed {
+		return res, nil
+	}
+	switch res.Reason {
+	case "platform_disabled":
+		return res, errs.New(errs.CodeProviderPluginNotAllowed, "magpie provider plugins are disabled at platform level (enable allow_provider_plugins under D-129 platform model gateway settings)").
+			WithDetails(map[string]any{"reason": "platform_disabled"})
+	case "tenant_disabled":
+		return res, errs.New(errs.CodeProviderPluginNotAllowed, "magpie provider plugins are disabled for this tenant (enable model_gateway_provider_plugins in Model Gateway settings)").
+			WithDetails(map[string]any{"reason": "tenant_disabled"})
+	case "integrity_mismatch":
+		return res, errs.New(errs.CodeProviderPluginNotAllowed, "resolved provider plugin digest does not match any tenant-approved integrity digest").
+			WithDetails(map[string]any{"field": "integrity", "reason": "integrity_mismatch"})
+	default:
+		return res, errs.New(errs.CodeProviderPluginNotAllowed, "this provider plugin spec is not allowed by platform allowlist or tenant subscription plugin approval").
+			WithDetails(map[string]any{"field": "spec", "reason": "allowlist"})
+	}
+}
+
+type subscriptionPluginRevocationCounts struct {
+	DisabledPlugins     int64
+	DisabledProviders   int64
+	PurgedOAuthAccounts int64
+	PurgedOAuthSecrets  int64
+}
+
+func (c subscriptionPluginRevocationCounts) any() bool {
+	return c.DisabledPlugins > 0 || c.DisabledProviders > 0 || c.PurgedOAuthAccounts > 0 || c.PurgedOAuthSecrets > 0
+}
+
+func revokeSinglePluginTx(ctx context.Context, q *sqlc.Queries, tenantID, pluginID string, out *subscriptionPluginRevocationCounts) error {
+	disabledPlugins, err := q.DisableTenantProviderPlugin(ctx, sqlc.DisableTenantProviderPluginParams{TenantID: tenantID, ID: pluginID})
+	if err != nil {
 		return err
 	}
-	if !pol.ModelGatewayProviderPlugins {
-		return errs.New(errs.CodeProviderPluginNotAllowed, "magpie provider plugins are disabled for this tenant (enable model_gateway_provider_plugins in Model Gateway settings)").
-			WithDetails(map[string]any{"reason": "tenant_disabled"})
+	out.DisabledPlugins += disabledPlugins
+	disabledProviders, err := q.DisableModelGatewayProviderByPlugin(ctx, sqlc.DisableModelGatewayProviderByPluginParams{TenantID: tenantID, PluginID: pluginID})
+	if err != nil {
+		return err
+	}
+	out.DisabledProviders += disabledProviders
+	deletedAccounts, err := q.DeleteOAuthAccountsForMagpiePluginReturningSecrets(ctx, sqlc.DeleteOAuthAccountsForMagpiePluginReturningSecretsParams{
+		TenantID: tenantID,
+		PluginID: pluginID,
+	})
+	if err != nil {
+		return err
+	}
+	out.PurgedOAuthAccounts += int64(len(deletedAccounts))
+	for _, acc := range deletedAccounts {
+		if acc.SecretID == "" {
+			continue
+		}
+		purged, err := q.DeleteModelGatewaySecret(ctx, sqlc.DeleteModelGatewaySecretParams{TenantID: tenantID, ID: acc.SecretID})
+		if err != nil {
+			return err
+		}
+		out.PurgedOAuthSecrets += purged
 	}
 	return nil
+}
+
+// revokeDisallowedSubscriptionPluginsForTenantTx disables any installed community subscription plugins
+// (and their bound gateway providers) whose admission is no longer satisfied under (plat, tenantSwitches),
+// and physically deletes their envelope-encrypted OAuth subscription credentials in the same transaction (D-144).
+func revokeDisallowedSubscriptionPluginsForTenantTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID string,
+	plat domain.ModelGatewaySettings,
+	tenantSwitches domain.ModelGatewayD129Switches,
+) (subscriptionPluginRevocationCounts, error) {
+	var counts subscriptionPluginRevocationCounts
+	rows, err := q.ListTenantProviderPlugins(ctx, tenantID)
+	if err != nil {
+		return counts, err
+	}
+	for _, row := range rows {
+		if !domain.IsUnapprovedSubscriptionPluginSpec(row.Spec) {
+			continue
+		}
+		if domain.EvaluateProviderPluginAdmission(row.Spec, row.PackageDigest, plat, tenantSwitches).Allowed {
+			continue
+		}
+		if err := revokeSinglePluginTx(ctx, q, tenantID, row.ID, &counts); err != nil {
+			return counts, err
+		}
+	}
+	return counts, nil
+}
+
+func revokeDisallowedSubscriptionPluginsPlatformTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	plat domain.ModelGatewaySettings,
+) (subscriptionPluginRevocationCounts, error) {
+	var counts subscriptionPluginRevocationCounts
+	rows, err := q.ListAllInstalledProviderPlugins(ctx)
+	if err != nil {
+		return counts, err
+	}
+	polCache := make(map[string]domain.ModelGatewayD129Switches)
+	for _, row := range rows {
+		if !domain.IsUnapprovedSubscriptionPluginSpec(row.Spec) {
+			continue
+		}
+		sw, ok := polCache[row.TenantID]
+		if !ok {
+			pol, perr := loadSecurityPolicy(ctx, q, row.TenantID)
+			if perr != nil {
+				return counts, perr
+			}
+			sw = pol.ModelGatewayD129Switches
+			polCache[row.TenantID] = sw
+		}
+		if domain.EvaluateProviderPluginAdmission(row.Spec, row.PackageDigest, plat, sw).Allowed {
+			continue
+		}
+		if err := revokeSinglePluginTx(ctx, q, row.TenantID, row.ID, &counts); err != nil {
+			return counts, err
+		}
+	}
+	return counts, nil
 }
 
 func mapProviderPluginRow(r sqlc.ModelGatewayProviderPlugin) domain.MagpieProviderPlugin {
@@ -158,7 +280,8 @@ type ProviderPluginCatalogResponse struct {
 func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, query string) (ProviderPluginCatalogResponse, error) {
 	var resp ProviderPluginCatalogResponse
 	var installedBySpec map[string]string
-	var allowedSpecs []string
+	var platSettings domain.ModelGatewaySettings
+	var tenantSwitches domain.ModelGatewayD129Switches
 	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, _ string) error {
 		plat, err := modelGatewaySettings(ctx, q)
 		if err != nil {
@@ -171,7 +294,8 @@ func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, que
 		resp.D129Platform = plat.AllowProviderPlugins
 		resp.D129Tenant = pol.ModelGatewayProviderPlugins
 		resp.D129Effective = plat.AllowProviderPlugins && pol.ModelGatewayProviderPlugins
-		allowedSpecs = append([]string(nil), plat.ProviderPluginAllowedSpecs...)
+		platSettings = plat
+		tenantSwitches = pol.ModelGatewayD129Switches
 		rows, err := q.ListTenantProviderPlugins(ctx, tenantID)
 		if err != nil {
 			return err
@@ -188,12 +312,16 @@ func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, que
 	items, remote := s.catalog.List(ctx, query)
 	filtered := make([]domain.MagpiePluginCatalogEntry, 0, len(items))
 	for _, it := range items {
-		it.Allowed = domain.MagpiePluginSpecAllowed(it.Spec, allowedSpecs)
+		evalPlat := platSettings
+		evalPlat.AllowProviderPlugins = true
+		evalTen := tenantSwitches
+		evalTen.ModelGatewayProviderPlugins = true
+		it.Allowed = domain.EvaluateProviderPluginAdmission(it.Spec, "", evalPlat, evalTen).Allowed
 		if id, ok := installedBySpec[it.Spec]; ok {
 			it.Installed = true
 			it.PluginID = id
 		}
-		// 未经逐供应商授权的社区订阅认证插件默认从目录隐藏，仅当平台白名单显式放行或租户已安装时展示（D-095 / D-099 / D-142）。
+		// 未经逐供应商授权的社区订阅认证插件默认从目录隐藏，仅当平台白名单放行、租户精确批准或租户已安装时展示（D-142 / D-144）。
 		if domain.IsUnapprovedSubscriptionPluginSpec(it.Spec) && !it.Allowed && !it.Installed {
 			continue
 		}
@@ -267,7 +395,7 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 	var tenantID string
 	err = withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, _ string) error {
 		tenantID = tid
-		if err := requireMagpieProviderPluginsD129(ctx, q, tid, spec); err != nil {
+		if _, err := requireMagpieProviderPluginsD129(ctx, q, tid, spec, ""); err != nil {
 			return err
 		}
 		if _, err := q.GetTenantProviderPluginBySpec(ctx, sqlc.GetTenantProviderPluginBySpecParams{TenantID: tid, Spec: spec}); err == nil {
@@ -300,6 +428,10 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 	now := time.Now().UTC()
 	var out domain.MagpieProviderPlugin
 	err = withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, _ string) error {
+		adm, err := requireMagpieProviderPluginsD129(ctx, q, tid, spec, desc.Package.PackageDigest)
+		if err != nil {
+			return err
+		}
 		id := ids.New(ids.ProviderPlugin)
 		displayName := strings.TrimSpace(desc.DisplayName)
 		if displayName == "" {
@@ -333,12 +465,17 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 			return conflictOr(err, "this magpie provider plugin is already installed", "spec")
 		}
 		out = mapProviderPluginRow(row)
+		auditParams := map[string]any{
+			"spec": spec, "provider_id": desc.ProviderID, "version": desc.Package.ResolvedVersion,
+			"digest": desc.Package.PackageDigest, "models": len(desc.DiscoveredModels),
+			"via_tenant_approval": adm.ViaTenantApproval,
+		}
+		if adm.LegacyBareSpecWarning {
+			auditParams["legacy_bare_spec_warning"] = true
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "installModelGatewayProviderPlugin", ResourceType: "model_gateway_provider_plugin", ResourceID: id,
-			Params: map[string]any{
-				"spec": spec, "provider_id": desc.ProviderID, "version": desc.Package.ResolvedVersion,
-				"digest": desc.Package.PackageDigest, "models": len(desc.DiscoveredModels),
-			},
+			Params: auditParams,
 		})
 	})
 	if err != nil {
@@ -356,7 +493,7 @@ func (s *ModelGatewayProviderPluginService) Sync(ctx context.Context, id string)
 		if err != nil {
 			return notFoundOr(err, "model gateway provider plugin")
 		}
-		if err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec); err != nil {
+		if _, err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec, row.PackageDigest); err != nil {
 			return err
 		}
 		cur = mapProviderPluginRow(row)
@@ -445,7 +582,7 @@ func (s *ModelGatewayProviderPluginService) Update(ctx context.Context, id strin
 		nextStatus := cur.Status
 		if in.Enabled != nil {
 			if *in.Enabled {
-				if err := requireMagpieProviderPluginsD129(ctx, q, tid, cur.Spec); err != nil {
+				if _, err := requireMagpieProviderPluginsD129(ctx, q, tid, cur.Spec, cur.PackageDigest); err != nil {
 					return err
 				}
 				nextStatus = domain.ProviderPluginStatusReady
@@ -661,7 +798,7 @@ func (s *ModelGatewayProviderPluginService) StartOAuth(ctx context.Context, id s
 		if err != nil {
 			return notFoundOr(err, "model gateway provider plugin")
 		}
-		if err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec); err != nil {
+		if _, err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec, row.PackageDigest); err != nil {
 			return err
 		}
 		cur = mapProviderPluginRow(row)
@@ -726,7 +863,7 @@ func (s *ModelGatewayProviderPluginService) FinishOAuth(ctx context.Context, id 
 		if err != nil {
 			return notFoundOr(err, "model gateway provider plugin")
 		}
-		if err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec); err != nil {
+		if _, err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec, row.PackageDigest); err != nil {
 			return err
 		}
 		cur = mapProviderPluginRow(row)
@@ -799,7 +936,7 @@ func (s *ModelGatewayProviderPluginService) AddAPIKeyAccount(ctx context.Context
 		if err != nil {
 			return notFoundOr(err, "model gateway provider plugin")
 		}
-		if err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec); err != nil {
+		if _, err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec, row.PackageDigest); err != nil {
 			return err
 		}
 		cur = mapProviderPluginRow(row)

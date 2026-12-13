@@ -6405,6 +6405,7 @@ class ModelGatewayD129Gates(_ExtraModel[Any]):
     body_capture_max_bytes: int
     body_capture_retention_days: int
     allow_otlp_body_export: Unset | bool = UNSET
+    allow_tenant_subscription_plugin_approval: Unset | bool = UNSET
     provider_plugin_allowed_specs: Unset | list[str] = UNSET
 
 
@@ -7097,6 +7098,7 @@ class ModelGatewaySettings(_ExtraModel[Any]):
     allow_policy_system_prompt: Unset | bool = UNSET
     allow_policy_regex: Unset | bool = UNSET
     allow_provider_plugins: Unset | bool = UNSET
+    allow_tenant_subscription_plugin_approval: Unset | bool = UNSET
     provider_plugin_allowed_specs: Unset | list[str] = UNSET
     body_capture_max_bytes: Unset | int = UNSET
     body_capture_retention_days: Unset | int = UNSET
@@ -7115,6 +7117,7 @@ class ModelGatewaySettingsUpdate(_ExtraModel[Any]):
     allow_policy_system_prompt: Unset | bool = UNSET
     allow_policy_regex: Unset | bool = UNSET
     allow_provider_plugins: Unset | bool = UNSET
+    allow_tenant_subscription_plugin_approval: Unset | bool = UNSET
     provider_plugin_allowed_specs: Unset | list[str] = UNSET
     body_capture_max_bytes: Unset | int = UNSET
     body_capture_retention_days: Unset | int = UNSET
@@ -9211,6 +9214,15 @@ class SubagentList(_ExtraModel[Any]):
 
 
 @define
+class SubscriptionPluginApproval(_ExtraModel[Any]):
+    spec: str
+    integrity: str
+    tos_ack: bool
+    tos_ack_actor: Unset | str = UNSET
+    approved_at: Unset | datetime.datetime = UNSET
+
+
+@define
 class SyncBackendCostsRequest(_ExtraModel[Any]):
     _wire_names: ClassVar[dict[str, str]] = {"from_": "from"}
     from_: Unset | datetime.date = UNSET
@@ -9525,6 +9537,7 @@ class TenantSecurityPolicy(_ExtraModel[Any]):
     model_gateway_policy_system_prompt: Unset | bool = UNSET
     model_gateway_policy_regex: Unset | bool = UNSET
     model_gateway_provider_plugins: Unset | bool = UNSET
+    subscription_plugin_approvals: Unset | list[SubscriptionPluginApproval] = UNSET
     skill_scan_high_action: Unset | TenantSecurityPolicySkillScanHighAction = UNSET
     mcp_stdio_scan_high_action: Unset | TenantSecurityPolicyMcpStdioScanHighAction = UNSET
     platform_model_gateway_d129: Unset | ModelGatewayD129Gates = UNSET
@@ -11019,6 +11032,7 @@ __all__ = [
     "SubagentMode",
     "SubagentScope",
     "SubagentStatus",
+    "SubscriptionPluginApproval",
     "SyncBackendCostsRequest",
     "SystemComponentStatus",
     "SystemSettings",

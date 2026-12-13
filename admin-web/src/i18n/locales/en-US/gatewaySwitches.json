@@ -28,6 +28,8 @@
     "allowPolicyRegexHelp": "Platform master gate. Allows tenant policies to match linear-time Go RE2 regex patterns against in-memory prompt text.",
     "allowProviderPlugins": "Allow tenants to connect providers via Magpie / OpenCode v1 plugins",
     "allowProviderPluginsHelp": "Platform master gate. Allows tenants to install and run isolated Magpie / OpenCode v1 provider plugins (npm or github:owner/repo, installed with --ignore-scripts). Credentials stay envelope-encrypted in PostgreSQL.",
+    "allowTenantSubscriptionPluginApproval": "Allow tenant admins to approve community subscription auth plugins (D-144)",
+    "allowTenantSubscriptionPluginApprovalHelp": "Platform delegation gate (default off). When enabled, tenant admins may explicitly approve exact version-pinned + SRI-digest-pinned community subscription plugins with ToS acknowledgement (wildcards remain forbidden). Turning this off or revoking approvals disables affected routes and purges OAuth credentials in the same transaction.",
     "bodyCaptureMaxBytes": "Body preview byte limit (per side)",
     "bodyCaptureMaxBytesHelp": "Maximum bytes retained for request and response previews each (1024–65536, default 16384).",
     "bodyCaptureMaxBytesInvalid": "Enter a whole number between 1024 and 65536.",
@@ -144,6 +146,18 @@
     "policyRegex": "Allow policy bounded RE2 regex matching",
     "policyRegexHelp": "Off by default (requires platform master gate). Allows gateway policies to match linear-time Go RE2 patterns against prompt text.",
     "providerPlugins": "Allow Magpie / OpenCode v1 provider plugins",
-    "providerPluginsHelp": "Off by default (requires platform master gate). Lets this tenant install and execute Magpie community provider plugins to connect third-party subscriptions and custom provider adapters."
+    "providerPluginsHelp": "Off by default (requires platform master gate). Lets this tenant install and execute Magpie community provider plugins to connect third-party subscriptions and custom provider adapters.",
+    "subscriptionApprovalsTitle": "Tenant community subscription plugin approvals (D-144)",
+    "subscriptionApprovalsHelp": "Effective only when platform delegation is enabled and provider plugins are enabled for this tenant. Wildcards are forbidden; enter an exact version-pinned spec (e.g. pkg@1.2.3), an SRI integrity digest, and confirm upstream ToS and compliance responsibility. Revoking disables affected routes and purges OAuth credentials in the same transaction.",
+    "subscriptionApprovalsPlatformLocked": "Delegation disabled by platform",
+    "subscriptionApprovalsEmpty": "No community subscription plugins approved yet.",
+    "subscriptionApprovalsSpecLabel": "Pinned plugin spec (spec@version)",
+    "subscriptionApprovalsSpecPlaceholder": "opencode-anthropic-auth@1.2.3",
+    "subscriptionApprovalsIntegrityLabel": "SRI integrity digest",
+    "subscriptionApprovalsIntegrityPlaceholder": "sha512-...",
+    "subscriptionApprovalsTosAck": "I confirm this tenant accepts upstream vendor Terms of Service (ToS) and compliance responsibility for this plugin",
+    "subscriptionApprovalsAdd": "Add approval",
+    "subscriptionApprovalsRevoke": "Revoke",
+    "subscriptionApprovalsInvalid": "Enter an exact pinned spec (with @version), a valid SRI digest (sha256-/sha384-/sha512-), and confirm the ToS acknowledgement."
   }
 }

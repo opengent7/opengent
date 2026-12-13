@@ -118,4 +118,46 @@ test.describe("model gateway switches", () => {
     await expect(page.getByText(/按自定义镜像分组时只统计镜像构建与镜像存储/)).toBeVisible();
     await expect.poll(() => state.usageRequests.at(-1)?.params.group_by).toBe("custom_image");
   });
+
+  test("tenant admin approves a version-pinned community subscription plugin when delegated", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    Object.assign(state.securityPolicy, {
+      platform_model_gateway_d129: {
+        allow_body_capture: false,
+        allow_pii_audit_records: false,
+        allow_upstream_error_echo: false,
+        allow_policy_system_prompt: false,
+        allow_policy_regex: false,
+        allow_provider_plugins: true,
+        allow_tenant_subscription_plugin_approval: true,
+        body_capture_max_bytes: 16384,
+        body_capture_retention_days: 7,
+      },
+    });
+    await page.goto("./t/acme/config/model-gateway?drawer=settings");
+    const drawer = page.getByRole("dialog");
+    const box = drawer.getByTestId("subscription-plugin-approvals");
+    await box.getByLabel("固定版本插件包（spec@version）").fill("opencode-anthropic-auth@*");
+    await box.getByLabel("SRI 完整性摘要").fill("sha512-YWJjZGVm");
+    await box.getByRole("button", { name: "添加批准" }).click();
+    await expect(box.getByText(/请填写精确固定版本/)).toBeVisible();
+
+    await box.getByLabel("固定版本插件包（spec@version）").fill("opencode-anthropic-auth@1.2.3");
+    await box.getByRole("checkbox", { name: /我已评估并确认由本租户承担/ }).click();
+    await box.getByRole("button", { name: "添加批准" }).click();
+    await expect(box.getByText("opencode-anthropic-auth@1.2.3")).toBeVisible();
+
+    await drawer.getByRole("button", { name: "保存", exact: true }).click();
+    await expect
+      .poll(() => state.securityPolicy.subscription_plugin_approvals)
+      .toEqual([
+        {
+          spec: "opencode-anthropic-auth@1.2.3",
+          integrity: "sha512-YWJjZGVm",
+          tos_ack: true,
+        },
+      ]);
+  });
 });

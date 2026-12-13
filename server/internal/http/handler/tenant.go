@@ -146,16 +146,17 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 	if plat := v.PlatformModelGatewayD129; plat != nil {
 		allowedSpecs := nonNil(plat.ProviderPluginAllowedSpecs)
 		spDTO.PlatformModelGatewayD129 = &gen.ModelGatewayD129Gates{
-			AllowBodyCapture:           plat.AllowBodyCapture,
-			AllowOtlpBodyExport:        &plat.AllowOTLPBodyExport,
-			AllowPiiAuditRecords:       plat.AllowPIIAuditRecords,
-			AllowUpstreamErrorEcho:     plat.AllowUpstreamErrorEcho,
-			AllowPolicySystemPrompt:    plat.AllowPolicySystemPrompt,
-			AllowPolicyRegex:           plat.AllowPolicyRegex,
-			AllowProviderPlugins:       plat.AllowProviderPlugins,
-			ProviderPluginAllowedSpecs: &allowedSpecs,
-			BodyCaptureMaxBytes:        plat.EffectiveBodyCaptureMaxBytes(),
-			BodyCaptureRetentionDays:   plat.EffectiveBodyCaptureRetentionDays(),
+			AllowBodyCapture:                      plat.AllowBodyCapture,
+			AllowOtlpBodyExport:                   &plat.AllowOTLPBodyExport,
+			AllowPiiAuditRecords:                  plat.AllowPIIAuditRecords,
+			AllowUpstreamErrorEcho:                plat.AllowUpstreamErrorEcho,
+			AllowPolicySystemPrompt:               plat.AllowPolicySystemPrompt,
+			AllowPolicyRegex:                      plat.AllowPolicyRegex,
+			AllowProviderPlugins:                  plat.AllowProviderPlugins,
+			AllowTenantSubscriptionPluginApproval: &plat.AllowTenantSubscriptionPluginApproval,
+			ProviderPluginAllowedSpecs:            &allowedSpecs,
+			BodyCaptureMaxBytes:                   plat.EffectiveBodyCaptureMaxBytes(),
+			BodyCaptureRetentionDays:              plat.EffectiveBodyCaptureRetentionDays(),
 		}
 	}
 	return gen.Tenant{

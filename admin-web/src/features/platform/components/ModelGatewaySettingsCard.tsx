@@ -30,7 +30,8 @@ type D129BoolKey =
   | "allow_upstream_error_echo"
   | "allow_policy_system_prompt"
   | "allow_policy_regex"
-  | "allow_provider_plugins";
+  | "allow_provider_plugins"
+  | "allow_tenant_subscription_plugin_approval";
 
 const modelGatewaySettingsKey = () => [...platformKeys.all, "model-gateway-settings"] as const;
 
@@ -54,6 +55,10 @@ const D129_SWITCHES = [
   { key: "allow_policy_system_prompt", label: "allowPolicySystemPrompt" },
   { key: "allow_policy_regex", label: "allowPolicyRegex" },
   { key: "allow_provider_plugins", label: "allowProviderPlugins" },
+  {
+    key: "allow_tenant_subscription_plugin_approval",
+    label: "allowTenantSubscriptionPluginApproval",
+  },
 ] as const satisfies readonly { key: D129BoolKey; label: string }[];
 
 function parseAllowedSpecs(raw: string): string[] {

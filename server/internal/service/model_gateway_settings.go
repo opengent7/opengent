@@ -44,6 +44,7 @@ type ModelGatewaySettingsUpdate struct {
 	AllowPolicySystemPrompt                                                                *bool
 	AllowPolicyRegex                                                                       *bool
 	AllowProviderPlugins                                                                   *bool
+	AllowTenantSubscriptionPluginApproval                                                  *bool
 	ProviderPluginAllowedSpecs                                                             *[]string
 	BodyCaptureMaxBytes                                                                    *int
 	BodyCaptureRetentionDays                                                               *int
@@ -83,6 +84,7 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 			{in.AllowPolicySystemPrompt, &next.AllowPolicySystemPrompt},
 			{in.AllowPolicyRegex, &next.AllowPolicyRegex},
 			{in.AllowProviderPlugins, &next.AllowProviderPlugins},
+			{in.AllowTenantSubscriptionPluginApproval, &next.AllowTenantSubscriptionPluginApproval},
 		} {
 			if f.in != nil {
 				*f.dst = *f.in
@@ -151,6 +153,21 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 			}
 			auditParams["cleared_payload_rows"] = cleared
 			auditParams["purged_payload_rows"] = purged
+		}
+		pluginGateTightened := (cur.AllowProviderPlugins && !next.AllowProviderPlugins) ||
+			(cur.AllowTenantSubscriptionPluginApproval && !next.AllowTenantSubscriptionPluginApproval) ||
+			in.ProviderPluginAllowedSpecs != nil
+		if pluginGateTightened {
+			revoked, err := revokeDisallowedSubscriptionPluginsPlatformTx(ctx, q, next)
+			if err != nil {
+				return err
+			}
+			if revoked.any() {
+				auditParams["disabled_subscription_plugins"] = revoked.DisabledPlugins
+				auditParams["disabled_subscription_providers"] = revoked.DisabledProviders
+				auditParams["purged_subscription_oauth_accounts"] = revoked.PurgedOAuthAccounts
+				auditParams["purged_subscription_oauth_secrets"] = revoked.PurgedOAuthSecrets
+			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewaySettings", ResourceType: "platform_settings", ResourceID: "model_gateway",

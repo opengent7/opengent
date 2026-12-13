@@ -60,3 +60,28 @@ it("shows loading and error states", async () => {
   setup();
   expect(await screen.findByRole("alert")).toBeVisible();
 });
+
+it("toggles tenant subscription plugin approval delegation gate", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.platform, "getModelGatewaySettings").mockResolvedValue({
+    ...DEFAULTS,
+    allow_tenant_subscription_plugin_approval: false,
+  });
+  const save = vi
+    .spyOn(api.platform, "updateModelGatewaySettings")
+    .mockImplementation(async ({ body }) => ({ ...DEFAULTS, ...body }));
+  setup();
+  const toggle = await screen.findByRole("switch", {
+    name: "允许租户管理员自主批准社区订阅认证插件（D-144）",
+  });
+  expect(toggle).not.toBeChecked();
+  await user.click(toggle);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        allow_tenant_subscription_plugin_approval: true,
+      }),
+    }),
+  );
+});
