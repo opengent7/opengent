@@ -711,11 +711,11 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 			}
 			loaded.Scorers[slug] = &sc
 		}
-		if len(loaded.Scorers) > 0 && len(loaded.RequiredActiveScorerSlugs()) == 0 {
-			addErr("scorers/: at least one scorer must have samplingRate > 0 for automatic scoring")
-		}
 	} else if !errors.Is(serr, os.ErrNotExist) {
 		addErr("read scorers/: %v", serr)
+	}
+	if (len(loaded.Scorers) > 0 || manifest.XOpengent != nil) && len(loaded.RequiredActiveScorerSlugs()) == 0 {
+		addErr("scorers/: at least one scorer under scorers/ must have samplingRate > 0 for automatic scoring")
 	}
 
 	// 6. Load & validate automations/<name>/automation.md.
@@ -867,10 +867,19 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 				addErr("factory.yaml: x-opengent.automations lists %q which is missing under automations/", slug)
 			}
 		}
+		activeDeclaredScorers := 0
 		for _, slug := range ext.Scorers {
-			if _, ok := loaded.Scorers[slug]; !ok {
+			sc, ok := loaded.Scorers[slug]
+			if !ok {
 				addErr("factory.yaml: x-opengent.scorers lists %q which is missing under scorers/", slug)
+				continue
 			}
+			if ScorerAutoEnabled(sc) {
+				activeDeclaredScorers++
+			}
+		}
+		if len(ext.Scorers) > 0 && activeDeclaredScorers == 0 && len(loaded.RequiredActiveScorerSlugs()) > 0 {
+			addErr("factory.yaml: x-opengent.scorers must include at least one scorer with samplingRate > 0")
 		}
 	}
 

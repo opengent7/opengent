@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -537,6 +538,8 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	pendingOffset := fs.Int("pending-offset", 0, "stateless circular rotation offset for retryable evidence_pending candidates (use nextPendingOffset from previous selection)")
 	var excludeAttempts stringSliceFlag
 	fs.Var(&excludeAttempts, "exclude-attempt", "repeatable per-cycle attempted run to skip without dismissing (<threadId>|<runId> or <projectId>|<threadId>|<runId>)")
+	var checkedRuns stringSliceFlag
+	fs.Var(&checkedRuns, "checked-run", "repeatable per-cycle enrichment-checked run counted toward the 200-check cap without suppressing confirmed selection (<threadId>|<runId> or <projectId>|<threadId>|<runId>)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -602,27 +605,41 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 		}
 		list.PendingOffset = *pendingOffset
 	}
-	for _, rawAtt := range excludeAttempts {
-		if err := checkNoSecrets(rawAtt); err != nil {
-			return errors.New("--exclude-attempt rejected: matched secret pattern")
+	parseRunRefFlag := func(flagName string, rawVals []string) ([]AttemptedRunRef, error) {
+		out := make([]AttemptedRunRef, 0, len(rawVals))
+		for _, rawAtt := range rawVals {
+			if err := checkNoSecrets(rawAtt); err != nil {
+				return nil, fmt.Errorf("%s rejected: matched secret pattern", flagName)
+			}
+			parts := strings.Split(strings.TrimSpace(rawAtt), "|")
+			switch len(parts) {
+			case 2:
+				out = append(out, AttemptedRunRef{
+					RootThreadID: strings.TrimSpace(parts[0]),
+					RunID:        strings.TrimSpace(parts[1]),
+				})
+			case 3:
+				out = append(out, AttemptedRunRef{
+					ProjectID:    strings.TrimSpace(parts[0]),
+					RootThreadID: strings.TrimSpace(parts[1]),
+					RunID:        strings.TrimSpace(parts[2]),
+				})
+			default:
+				return nil, fmt.Errorf("invalid %s format (expected <threadId>|<runId> or <projectId>|<threadId>|<runId>)", flagName)
+			}
 		}
-		parts := strings.Split(strings.TrimSpace(rawAtt), "|")
-		switch len(parts) {
-		case 2:
-			list.AttemptedRuns = append(list.AttemptedRuns, AttemptedRunRef{
-				RootThreadID: strings.TrimSpace(parts[0]),
-				RunID:        strings.TrimSpace(parts[1]),
-			})
-		case 3:
-			list.AttemptedRuns = append(list.AttemptedRuns, AttemptedRunRef{
-				ProjectID:    strings.TrimSpace(parts[0]),
-				RootThreadID: strings.TrimSpace(parts[1]),
-				RunID:        strings.TrimSpace(parts[2]),
-			})
-		default:
-			return errors.New("invalid --exclude-attempt format (expected <threadId>|<runId> or <projectId>|<threadId>|<runId>)")
-		}
+		return out, nil
 	}
+	parsedAttempts, err := parseRunRefFlag("--exclude-attempt", excludeAttempts)
+	if err != nil {
+		return err
+	}
+	list.AttemptedRuns = append(list.AttemptedRuns, parsedAttempts...)
+	parsedChecked, err := parseRunRefFlag("--checked-run", checkedRuns)
+	if err != nil {
+		return err
+	}
+	list.CheckedRuns = append(list.CheckedRuns, parsedChecked...)
 	events, corrupt, err := readLedgerEvents(dir, loaded)
 	if err != nil {
 		return err
@@ -689,6 +706,7 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	judgeModel := fs.String("judge-model", "", "actual executing judge model")
 	supersede := fs.Bool("supersede", false, "record an explicit superseding revision for an already-scored task")
 	dismissReason := fs.String("dismiss-reason", "", "dismiss an evidence_pending run without scoring (covered_by_v1_legacy_cutoff|excluded_self_improvement|not_applicable)")
+	taskFinishedAt := fs.String("task-finished-at", "", "optional RFC3339 completion timestamp for the task run (validated against input JSON taskFinishedAt if also provided)")
 	remainingBudget := fs.Int("remaining-budget", 0, "optional remaining event write budget for this cycle (rejects multi-event appends exceeding this cap)")
 	cycleBaselineEvents := fs.Int("cycle-baseline-events", 0, "optional ledger task_scored event count captured at cycle start to enforce durable batchSize budget across crashes/retries")
 	if err := parseFlags(fs, args); err != nil {
@@ -705,6 +723,25 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	if flagWasSet(fs, "judge-model") && strings.TrimSpace(*judgeModel) == "" {
 		return errors.New("--judge-model must not be empty or whitespace")
+	}
+	if flagWasSet(fs, "dismiss-reason") && strings.TrimSpace(*dismissReason) == "" {
+		return errors.New("--dismiss-reason must not be empty or whitespace")
+	}
+	var flagFinishedAtTime time.Time
+	hasFlagFinishedAt := flagWasSet(fs, "task-finished-at")
+	if hasFlagFinishedAt {
+		tf := strings.TrimSpace(*taskFinishedAt)
+		if tf == "" {
+			return errors.New("--task-finished-at must not be empty or whitespace")
+		}
+		if err := checkNoSecrets(tf); err != nil {
+			return errors.New("--task-finished-at rejected: matched secret pattern")
+		}
+		parsedTF, perr := parseTimestamp(tf)
+		if perr != nil {
+			return errors.New("--task-finished-at must be a valid RFC3339 timestamp")
+		}
+		flagFinishedAtTime = parsedTF
 	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
@@ -731,8 +768,21 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	if *supersede {
 		in.Supersede = true
 	}
-	if strings.TrimSpace(*dismissReason) != "" {
-		in.DismissReason = strings.TrimSpace(*dismissReason)
+	if flagWasSet(fs, "dismiss-reason") {
+		dr := strings.TrimSpace(*dismissReason)
+		if existingDR := strings.TrimSpace(in.DismissReason); existingDR != "" && existingDR != dr {
+			return fmt.Errorf("conflicting --dismiss-reason (%s) and input JSON dismissReason (%s)", safeDiagValue(dr), safeDiagValue(existingDR))
+		}
+		in.DismissReason = dr
+	}
+	if hasFlagFinishedAt {
+		tf := strings.TrimSpace(*taskFinishedAt)
+		if existingTF := strings.TrimSpace(in.TaskFinishedAt); existingTF != "" {
+			if existingTime, ierr := parseTimestamp(existingTF); ierr != nil || !flagFinishedAtTime.Equal(existingTime) {
+				return fmt.Errorf("conflicting --task-finished-at (%s) and input JSON taskFinishedAt (%s)", safeDiagValue(tf), safeDiagValue(existingTF))
+			}
+		}
+		in.TaskFinishedAt = tf
 	}
 	if flagWasSet(fs, "remaining-budget") {
 		if in.RemainingBudget != nil && *in.RemainingBudget != *remainingBudget {
