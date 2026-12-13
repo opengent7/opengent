@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -195,11 +196,16 @@ func TestEphemeralLeaseCrashSafePurgeAndImmutability(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected CHECK constraint error when marking lease purged without purge_verified_at")
 	}
+	// Instance rows cascade with project/tenant deletion, except while provider cleanup is unverified
+	// (lease deleting / cleanup_required): then the guard trigger must keep the record (D-144 R2).
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE ephemeral_instance_leases SET state = 'deleting', delete_requested_at = now() WHERE id = $1`, leaseID); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `DELETE FROM agent_instances WHERE id = $1`, instID)
 		return err
-	}); err == nil {
-		t.Fatal("expected ON DELETE RESTRICT error when deleting instance while lease exists")
+	}); err == nil || !strings.Contains(err.Error(), "provider cleanup is not verified") {
+		t.Fatalf("expected unverified-cleanup guard when deleting instance with a deleting lease, got %v", err)
 	}
 
 	// 4. Fault-injection: crash between Provider Delete and DB purged commit.

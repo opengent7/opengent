@@ -101,7 +101,7 @@ flowchart TD
 - **核心交付**：
   1. **追加迁移（附 `migrations.sum` 新行）**：
      - `agent_instances` 新增 `data_class text NOT NULL DEFAULT 'durable' CHECK (data_class IN ('durable','ephemeral'))`。
-     - 新建 `ephemeral_instance_leases`（`ENABLE/FORCE ROW LEVEL SECURITY`，`(tenant_id, instance_id)` 复合 FK `ON DELETE RESTRICT`，`owner_kind IN ('runtime_verification','agent_eval')`、`owner_ref_id`、`provider_handle`、`expires_at`、`delete_requested_at`、`purge_verified_at`，及 `CHECK (state <> 'purged' OR purge_verified_at IS NOT NULL)`）。
+     - 新建 `ephemeral_instance_leases`（`ENABLE/FORCE ROW LEVEL SECURITY`，`(tenant_id, instance_id)` 复合 FK（复核修订：随实例 `ON DELETE CASCADE`，并由 `BEFORE DELETE` 触发器在租约处于 `deleting` / `cleanup_required` 时阻止删除实例，见迁移 `20261213190000`），`owner_kind IN ('runtime_verification','agent_eval')`、`owner_ref_id`、`provider_handle`、`expires_at`、`delete_requested_at`、`purge_verified_at`，及 `CHECK (state <> 'purged' OR purge_verified_at IS NOT NULL)`）。
      - `BEFORE UPDATE` 触发器锁死 `agent_instances.data_class` 以及租约 `owner_kind` / `owner_ref_id` 不可变。
      - 复合外键/不变量确保 `snapshots` 与 `snapshot_packs` 归属同一实例（补充 D-058）。
   2. **Provider 与清理协议**：
@@ -206,3 +206,12 @@ flowchart TD
 | **M3 `AgentEval` MVP 与 `#31` Eval 审批** | 已完成 | `cf655513`（`internal/eval/`、双向 `depguard`、`plugin_eval_approvals`、`:approve-eval`/`:revoke-eval`、L2/L3/L5/Trial A/B、并顺带修复 `ListRequestAttempts` / `UpdateTenantProvider` 权限缺陷） | 真实 PG Eval/RLS/撤销阻断 + `PROFILE=security` 6/6（453 操作权限矩阵）PASS | PRD §18.2 `#28–#30` Compute Fleet 账务/扩缩容/删盘 `NOT RUN` |
 | **M4 Eval 三层正文采集与录制流水线** | 已完成 | `42a7a515`（`eval_body_capture`、`eval_trial_payloads`、`eval_recorded_fixtures`、三层 epoch fencing + 同事务清库、Admin Web + `doccontract`） | 真实 PG 三层清库/零明文/拒绝成员会话录制 + Admin Web 216 文件/1343 测试 + Playwright 7/7 PASS | — |
 | **M5 周期巡检、Skill 自举与文档沉淀** | 仓库内已完成；待 M2 K8s 后归档 | `.github/workflows/harness-weekly.yml`、`harness_skill_bootstrap_test.go`、`harness-audit.mjs`、6 篇 `docs/runtime/*` | `TestGitHubWorkflowsStaticValidity`、`skillscan` 自举扫描、`harness-audit.test.mjs` 6/6、`check-doc-links` PASS | 本计划保持 `进行中`，待真实 K8s Gate B 连续 5 次验收通过后再移入 `docs/archive/` |
+
+### 5.1 复核结论（2026-12-13）
+
+- **已修复回归**：`ephemeral_instance_leases` 与 `snapshot_restore_grants` 原以 `ON DELETE RESTRICT` 引用 `agent_instances`，导致任何承载过 RuntimeVerification 临时实例或 Fork 授权的项目无法删除（与 BUG-7 同类）。迁移 `20261213190000_d144_instance_fk_cascade_fix.sql` 改为随实例级联，并以触发器保留「Provider 清理未实证（`deleting` / `cleanup_required`）时不得删除实例行」的 R2 本意；回归测试 `TestD144RowsDoNotBlockTenantOrProjectDeletion` 先失败后通过。
+- **尚未接线（库与测试已就绪，生产不可达）**，以下为后续必做项，完成前相关能力不应对外宣称可用：
+  1. `EphemeralLeaseSweeper` 未注册到任何周期任务：RV 临时实例的租约永远停留 `active`，不会走到 `purged`；
+  2. `ScriptedGateBRunner` 未经 `SetGateBRunner` 注入，且 Gateway 未注册 `replay` 插件：生产 Gate B 恒为 `not_run`（默认 `promotion_requires=["selfcheck"]`，不影响现有晋升）；
+  3. `internal/eval.Service` 未在任何应用中构造、无 Suite/Run/Trial HTTP 接口；`RecordEvalTrialPayload` 未被 Gateway `/m/` 调用，`DeleteExpiredEvalTrialPayloads` 无 TTL 清理任务——M3/M4 目前是数据模型、开关、清库语义与服务层，而非可用产品功能；
+  4. `DBEphemeralLeaseResolver` 在每个实例 `/m/` 请求上增加一次数据库查询，接线完成前应评估缓存（租约创建后不可变，适合按实例短 TTL 缓存）。

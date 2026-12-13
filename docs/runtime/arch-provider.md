@@ -179,6 +179,6 @@
 
 ## 临时验证与评测实例（`data_class=ephemeral`，D-144）
 
-- **不可变数据分级与租约表**：`agent_instances.data_class`（默认 `durable`，由 `BEFORE UPDATE` 触发器锁死创建后不可变）仅允许控制面内部构造器（`RuntimeVerification` / `AgentEval`）创建 `ephemeral` 实例，公开 Create Instance API 绝不暴露该字段；所有临时实例同步写入 `ephemeral_instance_leases`（`FORCE RLS`、`owner_kind`/`owner_ref_id` 不可变触发器、复合外键 `ON DELETE RESTRICT`），从成员实例列表与周期快照候选中排除，且手动快照/转移返回 `409 EPHEMERAL_ACTION_NOT_ALLOWED`。
+- **不可变数据分级与租约表**：`agent_instances.data_class`（默认 `durable`，由 `BEFORE UPDATE` 触发器锁死创建后不可变）仅允许控制面内部构造器（`RuntimeVerification` / `AgentEval`）创建 `ephemeral` 实例，公开 Create Instance API 绝不暴露该字段；所有临时实例同步写入 `ephemeral_instance_leases`（`FORCE RLS`、`owner_kind`/`owner_ref_id` 不可变触发器、复合外键随实例级联删除，但租约处于 `deleting` / `cleanup_required`（Provider 清理未实证）时由 `BEFORE DELETE` 触发器阻止删除实例行），从成员实例列表与周期快照候选中排除，且手动快照/转移返回 `409 EPHEMERAL_ACTION_NOT_ALLOWED`。
 - **两阶段崩溃安全清理（修订 D-068 仅适用于 `ephemeral`）**：清理巡检（`EphemeralLeaseSweeper`）先在数据库提交 `state='deleting'` 与 `provider_handle` 意图后再调用 Provider Delete；进入 `purged` 前必须通过 `VerifyEphemeralAbsent` 取得 Provider 实证缺席并写入 `purge_verified_at`（数据库 `CHECK (state <> 'purged' OR purge_verified_at IS NOT NULL)` 强制保证）。OpenSandbox 对 `ephemeral` 卷显式设置 `deleteOnSandboxTermination=true` 与 `opengent.storage=ephemeral-v1` 标签并做删除后复核；达到有界重试上限仍无法确认缺席时转入 `cleanup_required` 并保留配额与审计错误 `DATA_CLEANUP_REQUIRED`。
 - **能力声明与确定性故障注入**：`provider.Capabilities` 新增 `Ephemeral`、`Fork`、`WarmPool`、`EgressProfiles` 并由 `providertest` 校验；`server/internal/provider/faulty/` 提供带假时钟的丢弃/重复/延迟/乱序/注入错误包装器，用于确定性生命周期围栏模型测试。
