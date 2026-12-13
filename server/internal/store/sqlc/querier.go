@@ -34,6 +34,7 @@ type Querier interface {
 	// 在当前事务内显式放行把 gateway_v1 远程 MCP 配置切回直连模式（配合数据库触发器防御旧版副本静默覆盖，D-126）。
 	AllowMcpGatewayDowngrade(ctx context.Context) error
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
+	ApproveEvalRecordedFixture(ctx context.Context, arg ApproveEvalRecordedFixtureParams) (EvalRecordedFixture, error)
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
 	AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error)
 	// 仅在同 digest 已有记录缺失 installed_clis 或 cli_order 时安全补齐元数据，不覆盖已有非空字段或变更状态。
@@ -109,6 +110,7 @@ type Querier interface {
 	CountCustomImageInstances(ctx context.Context, arg CountCustomImageInstancesParams) (int64, error)
 	CountCustomImages(ctx context.Context, tenantID string) (int64, error)
 	CountEgressRequests(ctx context.Context, arg CountEgressRequestsParams) (int64, error)
+	CountEvalTrialPayloadsByTenant(ctx context.Context, tenantID string) (int64, error)
 	CountInstanceClasses(ctx context.Context, tenantID string) (int64, error)
 	CountInstancesByState(ctx context.Context, tenantID string) ([]CountInstancesByStateRow, error)
 	// 同一产物仍被其他未回收的构建引用（重新扫描的构建与源构建共用 manifest）时不删除 manifest。
@@ -160,6 +162,7 @@ type Querier interface {
 	// 仅限 RuntimeVerification 与 AgentEval 内部构造器调用，公开 Create Instance API 严禁传入 data_class='ephemeral'。
 	CreateEphemeralInstance(ctx context.Context, arg CreateEphemeralInstanceParams) (AgentInstance, error)
 	CreateEphemeralLease(ctx context.Context, arg CreateEphemeralLeaseParams) (EphemeralInstanceLease, error)
+	CreateEvalRecordedFixture(ctx context.Context, arg CreateEvalRecordedFixtureParams) (EvalRecordedFixture, error)
 	CreateEvalRun(ctx context.Context, arg CreateEvalRunParams) (EvalRun, error)
 	CreateEvalSuite(ctx context.Context, arg CreateEvalSuiteParams) (EvalSuite, error)
 	CreateEvalTrial(ctx context.Context, arg CreateEvalTrialParams) (EvalTrial, error)
@@ -247,6 +250,8 @@ type Querier interface {
 	DeleteAlertChannel(ctx context.Context, arg DeleteAlertChannelParams) (int64, error)
 	// scope: platform 平台关闭 D-129 留存开关时跨租户同步删除已清空的留存空行
 	DeleteAllEmptyLLMRequestPayloads(ctx context.Context) (int64, error)
+	// scope: platform 平台管理员关闭 allow_body_capture 总闸门时在同一事务物理清除全平台 Eval 试炼正文与 LLM-as-judge 评语（D-142 / D-144）。
+	DeleteAllEvalTrialPayloads(ctx context.Context) (int64, error)
 	DeleteAllMCPOAuthTokensForServer(ctx context.Context, arg DeleteAllMCPOAuthTokensForServerParams) error
 	DeleteCapabilityAssignment(ctx context.Context, arg DeleteCapabilityAssignmentParams) error
 	DeleteCapabilityDrainHolder(ctx context.Context, arg DeleteCapabilityDrainHolderParams) error
@@ -259,7 +264,11 @@ type Querier interface {
 	DeleteCustomImage(ctx context.Context, arg DeleteCustomImageParams) (int64, error)
 	DeleteEgressRule(ctx context.Context, arg DeleteEgressRuleParams) (int64, error)
 	DeleteEmptyTenantLLMRequestPayloads(ctx context.Context, tenantID string) (int64, error)
+	DeleteEvalTrialPayloadsBySuite(ctx context.Context, arg DeleteEvalTrialPayloadsBySuiteParams) (int64, error)
+	DeleteEvalTrialPayloadsByTenant(ctx context.Context, tenantID string) (int64, error)
 	DeleteExpiredAgentArtifactHolds(ctx context.Context, now pgtype.Timestamptz) (int64, error)
+	// scope: platform 后台周期清理已过 TTL（≤ body_capture_retention_days）的 Eval 试炼正文载荷。
+	DeleteExpiredEvalTrialPayloads(ctx context.Context, expiresAt pgtype.Timestamptz) (int64, error)
 	DeleteExpiredGatewayTickets(ctx context.Context, arg DeleteExpiredGatewayTicketsParams) error
 	DeleteExpiredHTTPIdempotency(ctx context.Context, arg DeleteExpiredHTTPIdempotencyParams) error
 	// scope: platform 定期清理过期的构建日志。
@@ -395,6 +404,7 @@ type Querier interface {
 	// 读取环境 ID 发布闸门与最近一次闸门切换的事件水位（续传早于该水位的 SSE 流必须 resync）。
 	GetEnvironmentIDRolloutState(ctx context.Context) (GetEnvironmentIDRolloutStateRow, error)
 	GetEphemeralLeaseByInstance(ctx context.Context, arg GetEphemeralLeaseByInstanceParams) (EphemeralInstanceLease, error)
+	GetEvalRecordedFixture(ctx context.Context, arg GetEvalRecordedFixtureParams) (EvalRecordedFixture, error)
 	GetEvalSuite(ctx context.Context, arg GetEvalSuiteParams) (EvalSuite, error)
 	GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (EvalTrial, error)
 	GetEvalTrialByInstance(ctx context.Context, arg GetEvalTrialByInstanceParams) (EvalTrial, error)
@@ -591,6 +601,7 @@ type Querier interface {
 	// 在向 Runtime 发出条件排空前预写持有者记录，确保进程崩溃、503 或补偿队列短暂不可用时仍可复用原 holder 释放（D-126）。
 	InsertCapabilityDrainHolder(ctx context.Context, arg InsertCapabilityDrainHolderParams) error
 	InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error
+	InsertEvalTrialPayload(ctx context.Context, arg InsertEvalTrialPayloadParams) (EvalTrialPayload, error)
 	InsertImageBuildLog(ctx context.Context, arg InsertImageBuildLogParams) (int64, error)
 	InsertImageBuildUsage(ctx context.Context, arg InsertImageBuildUsageParams) error
 	// 同租户内多镜像共用的层按 ORDER BY 仅计入 custom_image_id 最小的镜像，使合计与配额口径一致。
@@ -702,6 +713,8 @@ type Querier interface {
 	ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error)
 	// scope: platform 巡检到期的 active 租约与未确认清除的 deleting 租约。
 	ListEphemeralLeasesDueForCleanup(ctx context.Context, arg ListEphemeralLeasesDueForCleanupParams) ([]EphemeralInstanceLease, error)
+	ListEvalRecordedFixturesBySuite(ctx context.Context, arg ListEvalRecordedFixturesBySuiteParams) ([]EvalRecordedFixture, error)
+	ListEvalTrialPayloadsByTrial(ctx context.Context, arg ListEvalTrialPayloadsByTrialParams) ([]EvalTrialPayload, error)
 	ListEvalTrialsByRun(ctx context.Context, arg ListEvalTrialsByRunParams) ([]EvalTrial, error)
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)
 	ListExistingModelGatewayProviderIDs(ctx context.Context, arg ListExistingModelGatewayProviderIDsParams) ([]string, error)
@@ -944,6 +957,8 @@ type Querier interface {
 	LockAgentPackageSettings(ctx context.Context) ([]byte, error)
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockEphemeralLeaseByInstance(ctx context.Context, arg LockEphemeralLeaseByInstanceParams) (EphemeralInstanceLease, error)
+	// D-144 M4: Eval 3-level encrypted body capture, D-142 epoch-fenced purge, and tenant-private recorded fixtures.
+	LockEvalSuiteForCapture(ctx context.Context, arg LockEvalSuiteForCaptureParams) (EvalSuite, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
 	LockInstanceIdempotencyKey(ctx context.Context, arg LockInstanceIdempotencyKeyParams) error

@@ -138,6 +138,7 @@ func TestOptInSwitchesDocContract(t *testing.T) {
 		"`body_capture_max_bytes`":                    strconv.Itoa(mg.BodyCaptureMaxBytes),
 		"`body_capture_retention_days`":               strconv.Itoa(mg.BodyCaptureRetentionDays),
 		"`model_gateway_body_capture`":                strconv.FormatBool(sec.ModelGatewayBodyCapture),
+		"`eval_body_capture`":                         strconv.FormatBool(sec.EvalBodyCapture),
 		"`model_gateway_pii_audit_records`":           strconv.FormatBool(sec.ModelGatewayPIIAuditRecords),
 		"`model_gateway_upstream_error_echo`":         strconv.FormatBool(sec.ModelGatewayUpstreamErrorEcho),
 		"`model_gateway_policy_system_prompt`":        strconv.FormatBool(sec.ModelGatewayPolicySystemPrompt),
@@ -204,6 +205,7 @@ func TestOptInSwitchesDocContract(t *testing.T) {
 	}
 	tenantInternalEpochFields := map[string]bool{
 		"model_gateway_body_capture_epoch":        true,
+		"eval_body_capture_epoch":                 true,
 		"model_gateway_pii_audit_epoch":           true,
 		"model_gateway_upstream_error_echo_epoch": true,
 	}

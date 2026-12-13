@@ -245,14 +245,16 @@ func (s ModelGatewaySettings) Validate() error {
 // ModelGatewayD129Switches 租户级 D-129 模型网关治理开关（默认全 false，必须与平台总闸门双层开启才生效）。
 type ModelGatewayD129Switches struct {
 	ModelGatewayBodyCapture        bool                         `json:"model_gateway_body_capture"`
+	EvalBodyCapture                bool                         `json:"eval_body_capture"`
 	ModelGatewayPIIAuditRecords    bool                         `json:"model_gateway_pii_audit_records"`
 	ModelGatewayUpstreamErrorEcho  bool                         `json:"model_gateway_upstream_error_echo"`
 	ModelGatewayPolicySystemPrompt bool                         `json:"model_gateway_policy_system_prompt"`
 	ModelGatewayPolicyRegex        bool                         `json:"model_gateway_policy_regex"`
 	ModelGatewayProviderPlugins    bool                         `json:"model_gateway_provider_plugins"`
 	SubscriptionPluginApprovals    []SubscriptionPluginApproval `json:"subscription_plugin_approvals,omitempty"`
-	// 内部留存策略代次（每次租户开关由开转关清库时单调递增，D-142）。
+	// 内部留存策略代次（每次租户开关由开转关清库时单调递增，D-142 / D-144）。
 	ModelGatewayBodyCaptureEpoch       int64 `json:"model_gateway_body_capture_epoch,omitempty"`
+	EvalBodyCaptureEpoch               int64 `json:"eval_body_capture_epoch,omitempty"`
 	ModelGatewayPIIAuditEpoch          int64 `json:"model_gateway_pii_audit_epoch,omitempty"`
 	ModelGatewayUpstreamErrorEchoEpoch int64 `json:"model_gateway_upstream_error_echo_epoch,omitempty"`
 }
@@ -260,6 +262,7 @@ type ModelGatewayD129Switches struct {
 // EffectiveModelGatewayD129 运行时双层合取结果（platform && tenant）。
 type EffectiveModelGatewayD129 struct {
 	BodyCapture                    bool
+	EvalBodyCapture                bool
 	PIIAuditRecords                bool
 	UpstreamErrorEcho              bool
 	PolicySystemPrompt             bool
@@ -269,6 +272,7 @@ type EffectiveModelGatewayD129 struct {
 	BodyCaptureRetentionDays       int
 	PlatformBodyCaptureEpoch       int64
 	TenantBodyCaptureEpoch         int64
+	TenantEvalBodyCaptureEpoch     int64
 	PlatformPIIAuditEpoch          int64
 	TenantPIIAuditEpoch            int64
 	PlatformUpstreamErrorEchoEpoch int64
@@ -278,6 +282,7 @@ type EffectiveModelGatewayD129 struct {
 func ComputeEffectiveModelGatewayD129(platform ModelGatewaySettings, tenant ModelGatewayD129Switches) EffectiveModelGatewayD129 {
 	return EffectiveModelGatewayD129{
 		BodyCapture:                    platform.AllowBodyCapture && tenant.ModelGatewayBodyCapture,
+		EvalBodyCapture:                platform.AllowBodyCapture && tenant.EvalBodyCapture,
 		PIIAuditRecords:                platform.AllowPIIAuditRecords && tenant.ModelGatewayPIIAuditRecords,
 		UpstreamErrorEcho:              platform.AllowUpstreamErrorEcho && tenant.ModelGatewayUpstreamErrorEcho,
 		PolicySystemPrompt:             platform.AllowPolicySystemPrompt && tenant.ModelGatewayPolicySystemPrompt,
@@ -287,11 +292,18 @@ func ComputeEffectiveModelGatewayD129(platform ModelGatewaySettings, tenant Mode
 		BodyCaptureRetentionDays:       platform.EffectiveBodyCaptureRetentionDays(),
 		PlatformBodyCaptureEpoch:       platform.BodyCaptureEpoch,
 		TenantBodyCaptureEpoch:         tenant.ModelGatewayBodyCaptureEpoch,
+		TenantEvalBodyCaptureEpoch:     tenant.EvalBodyCaptureEpoch,
 		PlatformPIIAuditEpoch:          platform.PIIAuditEpoch,
 		TenantPIIAuditEpoch:            tenant.ModelGatewayPIIAuditEpoch,
 		PlatformUpstreamErrorEchoEpoch: platform.UpstreamErrorEchoEpoch,
 		TenantUpstreamErrorEchoEpoch:   tenant.ModelGatewayUpstreamErrorEchoEpoch,
 	}
+}
+
+// EffectiveEvalBodyCapture evaluates the D-144 3-level AND gate independently of model_gateway_body_capture:
+// platform.allow_body_capture && tenant.eval_body_capture && eval_suite.capture_enabled.
+func EffectiveEvalBodyCapture(platform ModelGatewaySettings, tenant ModelGatewayD129Switches, suiteCaptureEnabled bool) bool {
+	return platform.AllowBodyCapture && tenant.EvalBodyCapture && suiteCaptureEnabled
 }
 
 // ValidateTenantModelGatewayD129AgainstPlatform 校验租户拟启用的 D-129 开关是否已获平台总闸门放开。
@@ -303,6 +315,7 @@ func ValidateTenantModelGatewayD129AgainstPlatform(platform ModelGatewaySettings
 		nextVal  bool
 	}{
 		{"model_gateway_body_capture", platform.AllowBodyCapture, prev.ModelGatewayBodyCapture, next.ModelGatewayBodyCapture},
+		{"eval_body_capture", platform.AllowBodyCapture, prev.EvalBodyCapture, next.EvalBodyCapture},
 		{"model_gateway_pii_audit_records", platform.AllowPIIAuditRecords, prev.ModelGatewayPIIAuditRecords, next.ModelGatewayPIIAuditRecords},
 		{"model_gateway_upstream_error_echo", platform.AllowUpstreamErrorEcho, prev.ModelGatewayUpstreamErrorEcho, next.ModelGatewayUpstreamErrorEcho},
 		{"model_gateway_policy_system_prompt", platform.AllowPolicySystemPrompt, prev.ModelGatewayPolicySystemPrompt, next.ModelGatewayPolicySystemPrompt},

@@ -552,6 +552,24 @@ type EphemeralInstanceLease struct {
 	UpdatedAt         pgtype.Timestamptz
 }
 
+type EvalRecordedFixture struct {
+	ID                 string
+	TenantID           string
+	SuiteID            string
+	SourceTrialID      string
+	SourceKind         string
+	Name               string
+	SecretScanStatus   string
+	SecretScanFindings []byte
+	ApprovedBy         string
+	ApprovedAt         pgtype.Timestamptz
+	FixtureDigest      string
+	EncryptedFixture   []byte
+	CreatedBy          string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
 type EvalRun struct {
 	ID          string
 	TenantID    string
@@ -607,6 +625,23 @@ type EvalTrial struct {
 	FinishedAt         pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+}
+
+type EvalTrialPayload struct {
+	ID                      string
+	TenantID                string
+	SuiteID                 string
+	RunID                   string
+	TrialID                 string
+	RequestID               string
+	EncryptedRequestBody    []byte
+	EncryptedResponseBody   []byte
+	EncryptedJudgeRationale []byte
+	JudgeScore              pgtype.Float8
+	Truncated               bool
+	OccurredAt              pgtype.Timestamptz
+	ExpiresAt               pgtype.Timestamptz
+	CreatedAt               pgtype.Timestamptz
 }
 
 type ExecutionTarget struct {

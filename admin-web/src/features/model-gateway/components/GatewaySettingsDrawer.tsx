@@ -207,6 +207,7 @@ export function GatewaySettingsDrawer({
 
 const D129_FIELD_LABEL_KEYS: Record<string, string> = {
   model_gateway_body_capture: "gatewaySwitches:d129.bodyCapture",
+  eval_body_capture: "gatewaySwitches:d129.evalBodyCapture",
   model_gateway_pii_audit_records: "gatewaySwitches:d129.piiAuditRecords",
   model_gateway_upstream_error_echo: "gatewaySwitches:d129.upstreamErrorEcho",
   model_gateway_policy_system_prompt: "gatewaySwitches:d129.policySystemPrompt",
@@ -251,6 +252,7 @@ export function GatewaySettingsForm({
     model_gateway_stream_continuation: policy.model_gateway_stream_continuation ?? false,
     model_gateway_content_routing: policy.model_gateway_content_routing ?? false,
     model_gateway_body_capture: policy.model_gateway_body_capture ?? false,
+    eval_body_capture: policy.eval_body_capture ?? false,
     model_gateway_pii_audit_records: policy.model_gateway_pii_audit_records ?? false,
     model_gateway_upstream_error_echo: policy.model_gateway_upstream_error_echo ?? false,
     model_gateway_policy_system_prompt: policy.model_gateway_policy_system_prompt ?? false,
@@ -290,6 +292,7 @@ export function GatewaySettingsForm({
     p.model_gateway_stream_continuation !== (policy.model_gateway_stream_continuation ?? false) ||
     p.model_gateway_content_routing !== (policy.model_gateway_content_routing ?? false) ||
     p.model_gateway_body_capture !== (policy.model_gateway_body_capture ?? false) ||
+    p.eval_body_capture !== (policy.eval_body_capture ?? false) ||
     p.model_gateway_pii_audit_records !== (policy.model_gateway_pii_audit_records ?? false) ||
     p.model_gateway_upstream_error_echo !== (policy.model_gateway_upstream_error_echo ?? false) ||
     p.model_gateway_policy_system_prompt !== (policy.model_gateway_policy_system_prompt ?? false) ||
@@ -313,6 +316,7 @@ export function GatewaySettingsForm({
         model_gateway_stream_continuation: p.model_gateway_stream_continuation,
         model_gateway_content_routing: p.model_gateway_content_routing,
         model_gateway_body_capture: p.model_gateway_body_capture,
+        eval_body_capture: p.eval_body_capture,
         model_gateway_pii_audit_records: p.model_gateway_pii_audit_records,
         model_gateway_upstream_error_echo: p.model_gateway_upstream_error_echo,
         model_gateway_policy_system_prompt: p.model_gateway_policy_system_prompt,
@@ -461,6 +465,16 @@ export function GatewaySettingsForm({
                   allowed: platD129?.allow_body_capture ?? false,
                   label: t("gatewaySwitches:d129.bodyCapture"),
                   help: t("gatewaySwitches:d129.bodyCaptureHelp", {
+                    days: platD129?.body_capture_retention_days ?? 7,
+                    bytes: platD129?.body_capture_max_bytes ?? 16384,
+                  }),
+                },
+                {
+                  id: "gw-set-d129-eval-body",
+                  field: "eval_body_capture",
+                  allowed: platD129?.allow_body_capture ?? false,
+                  label: t("gatewaySwitches:d129.evalBodyCapture"),
+                  help: t("gatewaySwitches:d129.evalBodyCaptureHelp", {
                     days: platD129?.body_capture_retention_days ?? 7,
                     bytes: platD129?.body_capture_max_bytes ?? 16384,
                   }),

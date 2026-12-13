@@ -351,6 +351,8 @@
     "startModelGatewayProviderPluginOAuth": "发起 Magpie 插件 OAuth 授权",
     "suspendTenant": "暂停租户",
     "syncModelGatewayProviderPlugin": "同步 Magpie 供应商插件",
+    "approveModelGatewayProviderPluginEval": "批准 Magpie 供应商插件用于 AgentEval",
+    "revokeModelGatewayProviderPluginEval": "撤销 Magpie 供应商插件的 AgentEval 批准",
     "testAlertChannel": "发送测试告警",
     "testTenantOtlpExporter": "探测 OTLP 接收器连通性",
     "updateAlertChannel": "更新告警通道",

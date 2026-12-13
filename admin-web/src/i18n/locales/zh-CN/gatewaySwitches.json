@@ -137,6 +137,8 @@
     "platformLockedFieldError": "无法开启「{field}」：对应平台 D-129 总闸门尚未开放，请先由平台超级管理员在「系统设置 → 模型网关」中启用。",
     "bodyCapture": "留存经清洗的请求/响应正文预览",
     "bodyCaptureHelp": "默认关闭（须平台总闸门同时开启）。对请求与响应清洗密钥并按上限截断后留存，供租户管理员在排障抽屉中审计查看（保留 {days} 天，单侧上限 {bytes} B）。",
+    "evalBodyCapture": "允许 AgentEval 试炼加密正文与评语留存（D-144）",
+    "evalBodyCaptureHelp": "默认关闭（独立于成员交互正文留存，须平台总闸门与单个 Eval Suite 开关三层同时开启）。仅针对 mTLS 认证的 ephemeral 试炼信封加密留存经清洗正文与 LLM-as-judge 评语（保留 {days} 天，单侧上限 {bytes} B）；关闭立即同事务物理清除全租户 Eval 载荷。",
     "piiAuditRecords": "记录 PII 脱敏掩码对照",
     "piiAuditRecordsHelp": "默认关闭（须平台总闸门同时开启）。触发 PII 脱敏时记录类别、占位符与掩码预览对照（永不记录 SECRET 类别）。",
     "upstreamErrorEcho": "回显并留存脱敏上游错误摘要",

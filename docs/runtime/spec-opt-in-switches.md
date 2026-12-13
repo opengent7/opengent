@@ -1,7 +1,7 @@
 # 平台与租户可配置开关与两级隐私契约（D-129 / D-134 / D-142）
 
 > 状态：有效
-> 最后核对：2026-12-13（基线提交 5208a47c；同步 D-144 社区订阅插件双层委托与精确摘要批准开关 `allow_tenant_subscription_plugin_approval` / `subscription_plugin_approvals`）
+> 最后核对：2026-12-13（基线提交 cf655513；同步 D-144 社区订阅插件双层委托与 Eval 三层独立正文采集开关 `eval_body_capture`）
 > 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/telemetry/`、`server/internal/modelgateway/`、`server/internal/oginit/`
 
 本规格定义 OpenGent 所有「默认保守、显式开启」治理开关的唯一事实表、生效逻辑（下限覆盖）、关闭后的存量清理语义以及对外数据边界。根 `README.md`、`SECURITY.md` 与其他 `docs/runtime/` 文档对隐私与能力边界的陈述均以本文件为准。
@@ -48,6 +48,7 @@
 | `body_capture_max_bytes` | 平台 (`platform_settings.model_gateway`) | `16384` | `1024..65536` | 正文留存单侧截断上限（字节） | 单条请求/响应正文预览最大字节数 |
 | `body_capture_retention_days` | 平台 (`platform_settings.model_gateway`) | `7` | `1..30` | 正文留存 TTL（天） | `llm_request_payloads` 到期清理上限 |
 | `model_gateway_body_capture` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_body_capture && model_gateway_body_capture` | 开启租户级模型网关请求/响应正文脱敏截断留存 |
+| `eval_body_capture` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_body_capture && eval_body_capture && eval_suite.capture_enabled` | 开启租户级 AgentEval 试炼加密正文与 LLM-as-judge 评语留存（D-144；独立于成员交互流量的 `model_gateway_body_capture`，仅限 mTLS ephemeral 试炼、排除虚拟 Key） |
 | `model_gateway_pii_audit_records` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_pii_audit_records && model_gateway_pii_audit_records` | 开启租户级 PII 命中元数据/脱敏摘要留存 |
 | `model_gateway_upstream_error_echo` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_upstream_error_echo && model_gateway_upstream_error_echo` | 开启租户级上游错误摘要留存与脱敏回传 |
 | `model_gateway_policy_system_prompt` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_policy_system_prompt && model_gateway_policy_system_prompt` | 开启租户级策略规则 `system_prompt` 改写 |
@@ -74,7 +75,8 @@
 2. **读取门控**：访问 `GET /api/v1/tenants/{tenant_id}/usage/requests/{request_id}/payload` 时，实时评估当前平台与租户双层开关；若全关返回 `404 NOT_FOUND`，单类关闭则返回空字段。
 3. **关闭即物理清除（同一事务）**：
    - 租户关闭 `model_gateway_body_capture`、`model_gateway_pii_audit_records` 或 `model_gateway_upstream_error_echo` 时，在更新 `tenants.security_policy` 的**同一数据库事务**中，清空该租户 `llm_request_payloads` 对应列（`request_body` / `response_body`、`pii_records`、`upstream_error_detail`），并物理删除所有字段均已清空的行；清除行数（`cleared_payload_rows` / `purged_payload_rows`）写入审计事件。
-   - 平台关闭 `allow_body_capture`、`allow_pii_audit_records` 或 `allow_upstream_error_echo` 时，在更新 `platform_settings.model_gateway` 的**同一数据库事务**中，执行跨全部租户的对应列清空与空行物理删除，并在平台审计事件中记录清除行数。
+   - 平台关闭 `allow_body_capture`、`allow_pii_audit_records` 或 `allow_upstream_error_echo` 时，在更新 `platform_settings.model_gateway` 的**同一数据库事务**中，执行跨全部租户的对应列清空与空行物理删除，并在平台审计事件中记录清除行数；关闭 `allow_body_capture` 同时在同事务物理清除全平台 `eval_trial_payloads`（含 LLM-as-judge 评语）并递增平台 epoch 阻断迟到写入。
+   - 租户关闭 `eval_body_capture` 或 Eval Suite 关闭 `capture_enabled` 时，按相同 D-142 锁序递增对应 epoch 并在同一数据库事务物理清除该租户/Suite 的 `eval_trial_payloads`（含 LLM-as-judge 评语）且记录清除计数审计日志（`purged_eval_payload_rows`）；迟到异步写入经三层 epoch fencing 拦截丢弃。
 4. **未落库的历史外发边界（OTLP）**：
    - OTLP Exporter 启用 `include_bodies=true` 需要四重门控全部为 `true`（`platform.allow_otlp_body_export && platform.allow_body_capture && tenant.model_gateway_body_capture && exporter.include_bodies`）。
    - 正文预览在发出前均已按 `body_capture_max_bytes` 截断并经凭据/密钥脱敏；**但数据一旦发送至租户自行配置的外部 OTLP 接收端（如 Datadog、Grafana Tempo、自建 Collector），即脱离 OpenGent 控制面生命周期管理，无法远程撤回**。开启 `include_bodies` 的租户管理员对接收端的留存期限、访问控制与合规审计承担数据控制者责任。

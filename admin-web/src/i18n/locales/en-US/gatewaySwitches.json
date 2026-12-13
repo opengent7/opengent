@@ -137,6 +137,8 @@
     "platformLockedFieldError": "Cannot enable “{field}”: the corresponding platform D-129 master gate is disabled. Ask a super-admin to enable it under Platform Settings → Model gateway.",
     "bodyCapture": "Capture scrubbed request & response previews",
     "bodyCaptureHelp": "Off by default (requires platform master gate). Stores secret-scrubbed, byte-bounded request and response previews for audited inspection in Request diagnostics (retained up to {days} days, max {bytes} B per side).",
+    "evalBodyCapture": "Allow encrypted AgentEval trial body & judge capture (D-144)",
+    "evalBodyCaptureHelp": "Off by default (independent of member body capture; requires platform master gate and per-suite opt-in). Stores envelope-encrypted, secret-scrubbed mTLS trial payloads and LLM-as-judge rationales (retained up to {days} days, max {bytes} B per side); turning off purges all Eval payloads in the same transaction.",
     "piiAuditRecords": "Record masked PII before/after audit entries",
     "piiAuditRecordsHelp": "Off by default (requires platform master gate). Records category, placeholder, and masked preview pairs when PII masking runs (SECRET category is never recorded).",
     "upstreamErrorEcho": "Echo & retain scrubbed upstream error details",

@@ -153,6 +153,13 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 			}
 			auditParams["cleared_payload_rows"] = cleared
 			auditParams["purged_payload_rows"] = purged
+			if clearBody {
+				purgedEval, err := q.DeleteAllEvalTrialPayloads(ctx)
+				if err != nil {
+					return err
+				}
+				auditParams["purged_eval_payload_rows"] = purgedEval
+			}
 		}
 		pluginGateTightened := (cur.AllowProviderPlugins && !next.AllowProviderPlugins) ||
 			(cur.AllowTenantSubscriptionPluginApproval && !next.AllowTenantSubscriptionPluginApproval) ||

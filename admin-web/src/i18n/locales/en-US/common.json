@@ -75,7 +75,9 @@
       "TENANT_SUSPENDED": "This tenant is suspended.",
       "SKILL_SCAN_BLOCKED": "Skill security scan detected high-risk findings and tenant policy blocks publishing.",
       "MCP_SCAN_BLOCKED": "stdio MCP security scan detected high-risk findings and tenant policy blocks saving.",
-      "PROVIDER_PLUGIN_NOT_ALLOWED": "This Magpie provider plugin is not in the platform allowlist or provider plugins are disabled."
+      "PROVIDER_PLUGIN_NOT_ALLOWED": "This Magpie provider plugin is not in the platform allowlist or provider plugins are disabled.",
+      "EPHEMERAL_ACTION_NOT_ALLOWED": "Snapshots, transfers, and durable operations are not allowed on ephemeral verification or evaluation instances.",
+      "DATA_CLEANUP_REQUIRED": "Ephemeral instance cleanup could not be verified on the provider; quota is retained until cleanup succeeds."
     },
     "details": {
       "skillScanBlocked": "Skill security scan found {count} risk finding(s) (score {score}/100) and was blocked by tenant policy. Remove high-risk patterns or switch the Skill scan policy to Warn.",

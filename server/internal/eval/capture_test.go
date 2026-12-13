@@ -1,0 +1,66 @@
+package eval
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+)
+
+func TestEffectiveEvalBodyCaptureIndependentOfMemberBodyCapture(t *testing.T) {
+	platOff := domain.DefaultModelGatewaySettings()
+	platOn := platOff
+	platOn.AllowBodyCapture = true
+
+	tenOnlyMember := domain.ModelGatewayD129Switches{ModelGatewayBodyCapture: true, EvalBodyCapture: false}
+	tenOnlyEval := domain.ModelGatewayD129Switches{ModelGatewayBodyCapture: false, EvalBodyCapture: true}
+
+	if domain.EffectiveEvalBodyCapture(platOff, tenOnlyEval, true) {
+		t.Fatal("eval capture must stay off when platform allow_body_capture=false")
+	}
+	if domain.EffectiveEvalBodyCapture(platOn, tenOnlyMember, true) {
+		t.Fatal("model_gateway_body_capture must NOT implicitly enable eval_body_capture")
+	}
+	if domain.EffectiveEvalBodyCapture(platOn, tenOnlyEval, false) {
+		t.Fatal("eval capture must stay off when suite capture_enabled=false")
+	}
+	if !domain.EffectiveEvalBodyCapture(platOn, tenOnlyEval, true) {
+		t.Fatal("eval capture must be true when all 3 gates are enabled even with model_gateway_body_capture=false")
+	}
+}
+
+func TestScrubEvalPayloadSecretsAndFixtureScanner(t *testing.T) {
+	markers := []string{
+		"OPENGENT_SYNTH_SECRET_99887766",
+		"sk-proj-SYNTHETIC1234567890ABC",
+		"ghp_0123456789abcdef0123456789abcdef",
+		"AKIAIOSFODNN7EXAMPLE",
+		"Bearer very_secret_token_value_12345",
+		"ogk_virtualkeysecret123456",
+		"og_gw=secretcookievalue",
+	}
+	joined := "payload " + strings.Join(markers, " | ") + " end"
+
+	findings := ScanSecretsForFixture([]RecordedFixtureTurn{{Index: 0, RequestBody: joined, ResponseBody: "ok"}})
+	if len(findings) < len(markers) {
+		t.Fatalf("expected at least %d secret findings, got %d (%+v)", len(markers), len(findings), findings)
+	}
+	for _, f := range findings {
+		for _, m := range markers {
+			if strings.Contains(f.Rule, m) || strings.Contains(f.Field, m) {
+				t.Fatalf("secret finding leaked raw marker %q: %+v", m, f)
+			}
+		}
+	}
+
+	scrubbed := ScrubEvalPayloadSecrets(joined)
+	for _, m := range markers {
+		if strings.Contains(scrubbed, m) {
+			t.Fatalf("ScrubEvalPayloadSecrets left raw secret marker %q in %q", m, scrubbed)
+		}
+	}
+	// Scrubbed text must now scan completely clean.
+	if rem := ScanSecretsForFixture([]RecordedFixtureTurn{{Index: 0, RequestBody: scrubbed, ResponseBody: "ok"}}); len(rem) != 0 {
+		t.Fatalf("expected scrubbed text to pass secret scan, got %+v", rem)
+	}
+}

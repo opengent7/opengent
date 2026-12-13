@@ -21997,6 +21997,11 @@ type TenantSecurityPolicy struct {
 	// 名字判断。省略时保持当前值；下一个请求即生效。
 	ContinuationModelMismatch *TenantSecurityPolicyContinuationModelMismatch `json:"continuation_model_mismatch,omitempty"`
 
+	// EvalBodyCapture 租户级 AgentEval 试炼正文采集开关（D-144，默认 false，独立于 `model_gateway_body_capture`）。
+	// 仅当平台 `allow_body_capture`、租户 `eval_body_capture` 与 Eval Suite `capture_enabled` 三层同时开启时，
+	// 才允许对 mTLS 认证的 ephemeral Eval 试炼采集加密请求/响应正文与 LLM-as-judge 评语；关闭立即同事务物理清除 `eval_trial_payloads`。省略时保持当前值。
+	EvalBodyCapture *bool `json:"eval_body_capture,omitempty"`
+
 	// HideTenantEgressRules 对不能管理租户级出站规则的调用者隐藏租户级规则（第 197 项），默认 false：成员删除租户级规则时返回 `PERMISSION_DENIED`，
 	// 按项目列出规则时包含租户级规则。开启后这些调用者（项目管理员、成员）删除租户级规则一律得到 `NOT_FOUND`（与规则不存在
 	// 相同），`listEgressRules?project_id=` 只返回该项目自己的规则；租户管理员不受影响。规则本身照常生效。省略时保持当前值。

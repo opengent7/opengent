@@ -50,6 +50,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 			PersonalLoginDrivers:              providerDriversFromDTO(b.PersonalLoginDrivers),
 			AllowMemberProviderRequests:       b.AllowMemberProviderRequests,
 			ModelGatewayBodyCapture:           b.ModelGatewayBodyCapture,
+			EvalBodyCapture:                   b.EvalBodyCapture,
 			ModelGatewayPIIAuditRecords:       b.ModelGatewayPiiAuditRecords,
 			ModelGatewayUpstreamErrorEcho:     b.ModelGatewayUpstreamErrorEcho,
 			ModelGatewayPolicySystemPrompt:    b.ModelGatewayPolicySystemPrompt,
@@ -145,6 +146,7 @@ func applySecurityPolicySwitches(p gen.TenantSecurityPolicy, s domain.SecurityPo
 	p.PersonalLoginDrivers = &personalDrivers
 	p.AllowMemberProviderRequests = &s.AllowMemberProviderRequests
 	p.ModelGatewayBodyCapture = &s.ModelGatewayBodyCapture
+	p.EvalBodyCapture = &s.EvalBodyCapture
 	p.ModelGatewayPiiAuditRecords = &s.ModelGatewayPIIAuditRecords
 	p.ModelGatewayUpstreamErrorEcho = &s.ModelGatewayUpstreamErrorEcho
 	p.ModelGatewayPolicySystemPrompt = &s.ModelGatewayPolicySystemPrompt

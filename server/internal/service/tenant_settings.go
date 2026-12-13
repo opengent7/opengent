@@ -47,6 +47,7 @@ type SecurityPolicyOptions struct {
 	PersonalLoginDrivers                                   *[]string
 	AllowMemberProviderRequests                            *bool
 	ModelGatewayBodyCapture                                *bool
+	EvalBodyCapture                                        *bool
 	ModelGatewayPIIAuditRecords                            *bool
 	ModelGatewayUpstreamErrorEcho                          *bool
 	ModelGatewayPolicySystemPrompt                         *bool
@@ -65,6 +66,7 @@ func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context
 		dst *bool
 	}{
 		{o.ModelGatewayBodyCapture, &out.ModelGatewayBodyCapture},
+		{o.EvalBodyCapture, &out.EvalBodyCapture},
 		{o.ModelGatewayPIIAuditRecords, &out.ModelGatewayPIIAuditRecords},
 		{o.ModelGatewayUpstreamErrorEcho, &out.ModelGatewayUpstreamErrorEcho},
 		{o.ModelGatewayPolicySystemPrompt, &out.ModelGatewayPolicySystemPrompt},
@@ -120,6 +122,7 @@ func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context
 		out.SubscriptionPluginApprovals = []domain.SubscriptionPluginApproval{}
 	}
 	params["model_gateway_body_capture"] = out.ModelGatewayBodyCapture
+	params["eval_body_capture"] = out.EvalBodyCapture
 	params["model_gateway_pii_audit_records"] = out.ModelGatewayPIIAuditRecords
 	params["model_gateway_upstream_error_echo"] = out.ModelGatewayUpstreamErrorEcho
 	params["model_gateway_policy_system_prompt"] = out.ModelGatewayPolicySystemPrompt
@@ -395,6 +398,7 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	}
 	var mails []pendingNotice
 	mayDisableRetention := (opt.ModelGatewayBodyCapture != nil && !*opt.ModelGatewayBodyCapture) ||
+		(opt.EvalBodyCapture != nil && !*opt.EvalBodyCapture) ||
 		(opt.ModelGatewayPIIAuditRecords != nil && !*opt.ModelGatewayPIIAuditRecords) ||
 		(opt.ModelGatewayUpstreamErrorEcho != nil && !*opt.ModelGatewayUpstreamErrorEcho)
 	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error {
@@ -560,10 +564,14 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		// 关闭 D-129 正文/PII/错误留存开关时递增代次，再写配置与物理清除历史字段，
 		// 防止跨关闸窗口的在途流式请求在清库后重新写入历史明文（D-142）。
 		clearBody := cur.ModelGatewayBodyCapture && !p.ModelGatewayBodyCapture
+		clearEvalBody := cur.EvalBodyCapture && !p.EvalBodyCapture
 		clearPII := cur.ModelGatewayPIIAuditRecords && !p.ModelGatewayPIIAuditRecords
 		clearErr := cur.ModelGatewayUpstreamErrorEcho && !p.ModelGatewayUpstreamErrorEcho
 		if clearBody {
 			p.ModelGatewayBodyCaptureEpoch++
+		}
+		if clearEvalBody {
+			p.EvalBodyCaptureEpoch++
 		}
 		if clearPII {
 			p.ModelGatewayPIIAuditEpoch++
@@ -590,6 +598,13 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			}
 			params["cleared_payload_rows"] = cleared
 			params["purged_payload_rows"] = purged
+		}
+		if clearEvalBody {
+			purgedEval, err := q.DeleteEvalTrialPayloadsByTenant(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			params["purged_eval_payload_rows"] = purgedEval
 		}
 		if (cur.ModelGatewayProviderPlugins && !p.ModelGatewayProviderPlugins) || opt.SubscriptionPluginApprovals != nil {
 			revoked, err := revokeDisallowedSubscriptionPluginsForTenantTx(ctx, q, tenantID, platMG, p.ModelGatewayD129Switches)

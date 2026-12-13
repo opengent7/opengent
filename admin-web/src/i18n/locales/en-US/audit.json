@@ -351,6 +351,8 @@
     "startModelGatewayProviderPluginOAuth": "Start Magpie plugin OAuth sign-in",
     "suspendTenant": "Suspend tenant",
     "syncModelGatewayProviderPlugin": "Sync Magpie provider plugin",
+    "approveModelGatewayProviderPluginEval": "Approve Magpie provider plugin for AgentEval",
+    "revokeModelGatewayProviderPluginEval": "Revoke Magpie provider plugin AgentEval approval",
     "testAlertChannel": "Send test alert",
     "testTenantOtlpExporter": "Probe OTLP collector endpoint",
     "updateAlertChannel": "Update alert channel",

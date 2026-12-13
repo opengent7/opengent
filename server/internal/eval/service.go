@@ -16,31 +16,37 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
-// Service orchestrates tenant-scoped AgentEval suites, runs, and trials (D-144 M3).
+// Service orchestrates tenant-scoped AgentEval suites, runs, and trials (D-144 M3/M4).
 // It runs strictly on existing tenant execution targets and quotas, defaults to advisory verdicts,
 // and never imports RuntimeVerification, Compute Fleet, or concrete Provider packages.
 type Service struct {
-	store     Store
-	audit     *audit.Recorder
-	targets   TargetLookup
-	quotas    QuotaChecker
-	verifier  VerifyExecutor
-	telemetry TelemetryRecorder
-	now       func() time.Time
+	store      Store
+	audit      *audit.Recorder
+	box        *secret.Box
+	targets    TargetLookup
+	quotas     QuotaChecker
+	verifier   VerifyExecutor
+	telemetry  TelemetryRecorder
+	invariants *telemetry.InvariantMetrics
+	now        func() time.Time
 }
 
 type Options struct {
-	Store     Store
-	Audit     *audit.Recorder
-	Targets   TargetLookup
-	Quotas    QuotaChecker
-	Verifier  VerifyExecutor
-	Telemetry TelemetryRecorder
-	Now       func() time.Time
+	Store      Store
+	Audit      *audit.Recorder
+	Box        *secret.Box
+	Targets    TargetLookup
+	Quotas     QuotaChecker
+	Verifier   VerifyExecutor
+	Telemetry  TelemetryRecorder
+	Invariants *telemetry.InvariantMetrics
+	Now        func() time.Time
 }
 
 func NewService(opts Options) *Service {
@@ -49,13 +55,15 @@ func NewService(opts Options) *Service {
 		nowFn = time.Now
 	}
 	return &Service{
-		store:     opts.Store,
-		audit:     opts.Audit,
-		targets:   opts.Targets,
-		quotas:    opts.Quotas,
-		verifier:  opts.Verifier,
-		telemetry: opts.Telemetry,
-		now:       nowFn,
+		store:      opts.Store,
+		audit:      opts.Audit,
+		box:        opts.Box,
+		targets:    opts.Targets,
+		quotas:     opts.Quotas,
+		verifier:   opts.Verifier,
+		telemetry:  opts.Telemetry,
+		invariants: opts.Invariants,
+		now:        nowFn,
 	}
 }
 

@@ -10601,6 +10601,12 @@ export interface components {
        */
       model_gateway_body_capture?: boolean;
       /**
+       * @description 租户级 AgentEval 试炼正文采集开关（D-144，默认 false，独立于 `model_gateway_body_capture`）。
+       *     仅当平台 `allow_body_capture`、租户 `eval_body_capture` 与 Eval Suite `capture_enabled` 三层同时开启时，
+       *     才允许对 mTLS 认证的 ephemeral Eval 试炼采集加密请求/响应正文与 LLM-as-judge 评语；关闭立即同事务物理清除 `eval_trial_payloads`。省略时保持当前值。
+       */
+      eval_body_capture?: boolean;
+      /**
        * @description 租户级 D-129 PII 脱敏对照记录开关（默认 false）。仅当平台总闸门 `allow_pii_audit_records` 同时开启时可启用或生效；
        *     开启且请求触发 PII 脱敏时，记录脱敏类别、占位符与脱敏后掩码预览（永不记录 SECRET 类条目或明文凭据）。省略时保持当前值。
        */

@@ -75,7 +75,9 @@
       "TENANT_SUSPENDED": "该租户已停用。",
       "SKILL_SCAN_BLOCKED": "Skill 静态安全扫描检出高危风险，当前租户策略已阻断发布与下发。",
       "MCP_SCAN_BLOCKED": "stdio MCP 静态安全扫描检出高危风险，当前租户策略已阻断保存与下发。",
-      "PROVIDER_PLUGIN_NOT_ALLOWED": "该 Magpie 供应商插件未在平台审批白名单中，或平台/租户未开启插件接入开关。"
+      "PROVIDER_PLUGIN_NOT_ALLOWED": "该 Magpie 供应商插件未在平台审批白名单中，或平台/租户未开启插件接入开关。",
+      "EPHEMERAL_ACTION_NOT_ALLOWED": "临时验证或评测实例（ephemeral）不支持快照、转移等持久化操作。",
+      "DATA_CLEANUP_REQUIRED": "未能确认底层 Provider 已清除临时实例的计算与卷资源，配额将保留直至清理确认完成。"
     },
     "details": {
       "skillScanBlocked": "Skill 安全扫描检出 {count} 项风险（风险分 {score}/100），已触发租户「阻断发布与下发」策略。请移除高危片段或在 Skill 页签调整处置策略。",

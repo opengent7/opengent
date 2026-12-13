@@ -9598,6 +9598,7 @@ class TenantSecurityPolicy(_ExtraModel[Any]):
     personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
     allow_member_provider_requests: Unset | bool = UNSET
     model_gateway_body_capture: Unset | bool = UNSET
+    eval_body_capture: Unset | bool = UNSET
     model_gateway_pii_audit_records: Unset | bool = UNSET
     model_gateway_upstream_error_echo: Unset | bool = UNSET
     model_gateway_policy_system_prompt: Unset | bool = UNSET
