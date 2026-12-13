@@ -531,7 +531,8 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	threadsPath := fs.String("threads", "-", "JSON file from t3_thread_list or '-' for stdin")
 	schedulesPath := fs.String("schedules", "", "optional JSON file from list_scheduled_tasks to exclude bound self-improvement threadIds")
 	projectID := fs.String("project-id", "", "project ID filter")
-	excludeThread := fs.String("exclude-thread", "", "current thread ID to exclude")
+	var excludeThreads stringSliceFlag
+	fs.Var(&excludeThreads, "exclude-thread", "repeatable thread ID to exclude (unioned with envelope currentThreadId)")
 	scoredInCycle := fs.Int("scored-in-cycle", 0, "number of tasks already scored in the current cycle (subtracts from batchSize on mid-cycle backfill)")
 	pendingOffset := fs.Int("pending-offset", 0, "stateless circular rotation offset for retryable evidence_pending candidates (use nextPendingOffset from previous selection)")
 	var excludeAttempts stringSliceFlag
@@ -626,12 +627,16 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	if err != nil {
 		return err
 	}
-	effectiveProj := strings.TrimSpace(*projectID)
-	if effectiveProj == "" {
-		effectiveProj = strings.TrimSpace(list.ProjectID)
+	// R21 P1-03: Compute UNFILTERED cross-project state so SelectCandidates sees ALL projects'
+	// pending/scored/dismissed ownership before applying --project-id!
+	state := ComputeLedgerState(loaded, events, corrupt, "", nil)
+	excludeCurrent := ""
+	if len(excludeThreads) == 1 && strings.TrimSpace(list.CurrentThreadID) == "" {
+		excludeCurrent = excludeThreads[0]
+	} else if len(excludeThreads) > 0 {
+		list.ExcludeThreadIDs = append(list.ExcludeThreadIDs, excludeThreads...)
 	}
-	state := ComputeLedgerState(loaded, events, corrupt, effectiveProj, nil)
-	res, err := SelectCandidates(loaded, state, list, *projectID, *excludeThread)
+	res, err := SelectCandidates(loaded, state, list, *projectID, excludeCurrent)
 	if err != nil {
 		return err
 	}
@@ -693,6 +698,12 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 	if *cycleBaselineEvents < 0 {
 		return fmt.Errorf("--cycle-baseline-events must be >= 0 (got %d)", *cycleBaselineEvents)
 	}
+	if flagWasSet(fs, "judge-driver") && strings.TrimSpace(*judgeDriver) == "" {
+		return errors.New("--judge-driver must not be empty or whitespace")
+	}
+	if flagWasSet(fs, "judge-model") && strings.TrimSpace(*judgeModel) == "" {
+		return errors.New("--judge-model must not be empty or whitespace")
+	}
 	loaded, err := LoadAndValidateFactory(*repo)
 	if err != nil {
 		return err
@@ -745,6 +756,7 @@ func runScoreRecord(args []string, stdin io.Reader, stdout io.Writer) error {
 		"taskKey":             state.LastTaskKey,
 		"gate":                state.Gate,
 		"total":               state.TotalTasksScored,
+		"ledgerEventsTotal":   state.LedgerEventsTotal,
 		"ledgerScoredEvents":  state.LedgerScoredEvents,
 		"newTaskScored":       state.NewTasksDelta > 0,
 		"newTasksDelta":       state.NewTasksDelta,
@@ -799,18 +811,21 @@ func runReport(args []string, stdout io.Writer) error {
 	ledgerDir := fs.String("ledger-dir", "", "ledger directory override")
 	projectID := fs.String("project-id", "", "optional project ID filter")
 	newTasks := fs.Int("new-tasks", 0, "number of new tasks scored in this cycle (must be >= 0; required > 0 to authorize proposals)")
+	sinceEventCount := fs.Int("since-event-count", 0, "durable baseline ledgerEventsTotal captured at cycle start; derives exact effective new tasks from events-v2.jsonl (immune to lost stdout on writes or dismissals)")
 	format := fs.String("format", "md", "output format: md or json")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	newTasksProvided := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "new-tasks" {
-			newTasksProvided = true
-		}
-	})
+	newTasksProvided := flagWasSet(fs, "new-tasks")
+	sinceProvided := flagWasSet(fs, "since-event-count")
 	if newTasksProvided && *newTasks < 0 {
 		return fmt.Errorf("--new-tasks must be >= 0 (got %d)", *newTasks)
+	}
+	if sinceProvided && *sinceEventCount < 0 {
+		return fmt.Errorf("--since-event-count must be >= 0 (got %d)", *sinceEventCount)
+	}
+	if newTasksProvided && sinceProvided {
+		return errors.New("--new-tasks and --since-event-count cannot be combined")
 	}
 	if err := checkNoSecrets(*projectID); err != nil {
 		return errors.New("project-id rejected: matched secret pattern")
@@ -831,11 +846,23 @@ func runReport(args []string, stdout io.Writer) error {
 		return err
 	}
 	var newTasksPtr *int
-	if newTasksProvided {
+	var cycleKeys []string
+	if sinceProvided {
+		cnt, keys, cerr := CountEffectiveNewTasksSince(events, *projectID, *sinceEventCount)
+		if cerr != nil {
+			return cerr
+		}
+		newTasksPtr = &cnt
+		cycleKeys = keys
+	} else if newTasksProvided {
 		v := *newTasks
 		newTasksPtr = &v
 	}
 	state := ComputeLedgerState(loaded, events, corrupt, *projectID, newTasksPtr)
+	if sinceProvided {
+		state.CycleNewTasks = *newTasksPtr
+		state.CycleNewTaskKeys = cycleKeys
+	}
 	if *format == "json" {
 		return writeJSON(stdout, state)
 	}

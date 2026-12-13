@@ -28,6 +28,7 @@ type ExpectedScheduleEntry struct {
 type ScheduleDiffItem struct {
 	Automation      string   `json:"automation"`
 	ScheduledTaskID string   `json:"scheduledTaskId,omitempty"`
+	ActualProjectID string   `json:"actualProjectId,omitempty"`
 	Status          string   `json:"status"` // in_sync | drift | missing | incomplete
 	Differences     []string `json:"differences,omitempty"`
 }
@@ -242,12 +243,37 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 					status = "drift"
 				}
 			}
+			safeActualProj := strings.TrimSpace(actual.ProjectID)
+			if checkNoSecrets(safeActualProj) != nil {
+				safeActualProj = "[REDACTED: contained potential credential]"
+			}
 			out.Diffs = append(out.Diffs, ScheduleDiffItem{
 				Automation:      exp.Automation,
 				ScheduledTaskID: actual.ScheduledTaskID,
+				ActualProjectID: safeActualProj,
 				Status:          status,
 				Differences:     diffs,
 			})
+		}
+		// R21 P2-15: If --project-id was omitted and matched schedules span multiple distinct projects,
+		// flag drift rather than silently reporting in_sync across mixed project ownership.
+		if projectIDFilter == "" {
+			seenProj := map[string]bool{}
+			for _, d := range out.Diffs {
+				if d.ActualProjectID != "" {
+					seenProj[d.ActualProjectID] = true
+				}
+			}
+			if len(seenProj) > 1 {
+				for i := range out.Diffs {
+					if out.Diffs[i].ActualProjectID != "" && out.Diffs[i].Status != "missing" {
+						out.Diffs[i].Differences = append(out.Diffs[i].Differences, "projectId: matched schedules span multiple projects; pass --project-id explicitly")
+						if out.Diffs[i].Status == "in_sync" {
+							out.Diffs[i].Status = "drift"
+						}
+					}
+				}
+			}
 		}
 	}
 	return out, nil
