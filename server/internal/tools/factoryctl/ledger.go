@@ -36,6 +36,7 @@ const (
 	v1StateName    = "state.json"
 
 	maxIDLen           = 256
+	maxTaskKeyLen      = 3*maxIDLen + 2 // <projectId>|<rootThreadId>|<runId>
 	maxKindLen         = 64
 	maxURLLen          = 512
 	maxSummaryLen      = 600
@@ -209,31 +210,32 @@ type FindingInput struct {
 }
 
 type LedgerStateV2 struct {
-	SchemaVersion       int                         `json:"schemaVersion"`
-	RebuiltAt           string                      `json:"rebuiltAt"`
-	ProjectID           string                      `json:"projectId,omitempty"`
-	TotalEvents         int                         `json:"totalEvents"`
-	LedgerEventsTotal   int                         `json:"ledgerEventsTotal"`
-	LedgerScoredEvents  int                         `json:"ledgerScoredEvents"`
-	CorruptLines        int                         `json:"corruptLines"`
-	TotalTasksScored    int                         `json:"totalTasksScored"`
-	NewTasksDelta       int                         `json:"newTasksDelta,omitempty"`
-	CycleNewTasks       *int                        `json:"cycleNewTasks,omitempty"`
-	CycleNewTaskKeys    *[]string                   `json:"cycleNewTaskKeys,omitempty"`
-	EffectiveTasksDelta int                         `json:"effectiveTasksDelta,omitempty"`
-	ScoredOpsDelta      int                         `json:"scoredOpsDelta,omitempty"`
-	LastTaskKey         string                      `json:"-"`
-	EvidencePending     []string                    `json:"evidencePending,omitempty"`
-	DismissedTasks      map[string]string           `json:"dismissedTasks,omitempty"`
-	TaskFinishedAt      map[string]string           `json:"taskFinishedAt,omitempty"`
-	LegacyCutoffs       map[string]string           `json:"legacyCutoffs,omitempty"`
-	ScoredSnapshots     map[string][]string         `json:"scoredSnapshots"`
-	ScoredThreads       map[string]string           `json:"scoredThreads"`
-	Metrics             map[string]ScorerMetrics    `json:"metrics"`
-	Windows             WindowComparison            `json:"windows"`
-	Findings            map[string]FindingState     `json:"findings"`
-	Gate                SelfImprovementGateDecision `json:"gate"`
-	LastImprovementRef  string                      `json:"lastImprovementRef,omitempty"`
+	SchemaVersion         int                         `json:"schemaVersion"`
+	RebuiltAt             string                      `json:"rebuiltAt"`
+	ProjectID             string                      `json:"projectId,omitempty"`
+	TotalEvents           int                         `json:"totalEvents"`
+	LedgerEventsTotal     int                         `json:"ledgerEventsTotal"`
+	LedgerScoredEvents    int                         `json:"ledgerScoredEvents"`
+	ScoredEventsByProject map[string]int              `json:"-"`
+	CorruptLines          int                         `json:"corruptLines"`
+	TotalTasksScored      int                         `json:"totalTasksScored"`
+	NewTasksDelta         int                         `json:"newTasksDelta,omitempty"`
+	CycleNewTasks         *int                        `json:"cycleNewTasks,omitempty"`
+	CycleNewTaskKeys      *[]string                   `json:"cycleNewTaskKeys,omitempty"`
+	EffectiveTasksDelta   int                         `json:"effectiveTasksDelta,omitempty"`
+	ScoredOpsDelta        int                         `json:"scoredOpsDelta,omitempty"`
+	LastTaskKey           string                      `json:"-"`
+	EvidencePending       []string                    `json:"evidencePending,omitempty"`
+	DismissedTasks        map[string]string           `json:"dismissedTasks,omitempty"`
+	TaskFinishedAt        map[string]string           `json:"taskFinishedAt,omitempty"`
+	LegacyCutoffs         map[string]string           `json:"legacyCutoffs,omitempty"`
+	ScoredSnapshots       map[string][]string         `json:"scoredSnapshots"`
+	ScoredThreads         map[string]string           `json:"scoredThreads"`
+	Metrics               map[string]ScorerMetrics    `json:"metrics"`
+	Windows               WindowComparison            `json:"windows"`
+	Findings              map[string]FindingState     `json:"findings"`
+	Gate                  SelfImprovementGateDecision `json:"gate"`
+	LastImprovementRef    string                      `json:"lastImprovementRef,omitempty"`
 }
 
 type ScorerMetrics struct {
@@ -756,6 +758,16 @@ func validateExistingFileSingleLinkInRoot(root *os.Root, name string) error {
 	defer func() { _ = f.Close() }()
 	_, err = validateOpenedFileSingleLink(f, name)
 	return err
+}
+
+// schemaValidLiveTaskStatuses matches the backward-compatible non-legacy live task status contract
+// defined in opengent.schema.json (used when replaying historical events from older factory digests).
+var schemaValidLiveTaskStatuses = map[string]bool{
+	"completed":   true,
+	"failed":      true,
+	"interrupted": true,
+	"cancelled":   true,
+	"rolled_back": true,
 }
 
 func allowedLiveTaskStatuses(loaded *LoadedFactory) map[string]bool {
@@ -3311,7 +3323,7 @@ func checkEventNoSecretsAndBounds(ev LedgerEvent) error {
 			}
 		}
 		for _, tk := range ev.Finding.TaskKeys {
-			if err := checkLen("finding.taskKeys[]", tk, maxURLLen); err != nil {
+			if err := checkLen("finding.taskKeys[]", tk, maxTaskKeyLen); err != nil {
 				return err
 			}
 		}
@@ -3440,13 +3452,19 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		} else if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "latest") {
 			return LedgerEvent{}, errors.New(`task_scored must not use synthetic runId "latest"`)
 		}
+		claimsCurrentFactory := !isV1Source && loaded != nil && ev.Factory != nil && strings.TrimSpace(ev.Factory.Digest) == loaded.Digest
 		if !isV1Source {
-			// R25 P2-05: Enforce configured terminal statuses on live task_scored and reserve "legacy" strictly for V1 migration!
+			// R25 P2-05 & R26 P1-01: Reserve "legacy" strictly for V1 migration, always validate live statuses
+			// against the backward-compatible schema ledger contract, and enforce the CURRENT factory's narrowed
+			// selfImprovement.statuses only when the event claims the current Factory Digest!
 			taskStatus := strings.TrimSpace(ev.Task.Status)
 			if strings.EqualFold(taskStatus, "legacy") {
 				return LedgerEvent{}, errors.New(`non-migration task_scored must not use reserved status "legacy"`)
 			}
-			if !allowedLiveTaskStatuses(loaded)[taskStatus] {
+			if !schemaValidLiveTaskStatuses[taskStatus] {
+				return LedgerEvent{}, fmt.Errorf("live task_scored status %q is not a valid live task status", safeDiagValue(taskStatus))
+			}
+			if claimsCurrentFactory && !allowedLiveTaskStatuses(loaded)[taskStatus] {
 				return LedgerEvent{}, fmt.Errorf("live task_scored status %q is not in configured selfImprovement.statuses", safeDiagValue(taskStatus))
 			}
 			// R25 P1-06: Require complete factory and judge attribution on every live task_scored event.
@@ -3458,7 +3476,6 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		if len(ev.Scores) == 0 {
 			return LedgerEvent{}, errors.New("task_scored requires non-empty scores")
 		}
-		claimsCurrentFactory := !isV1Source && loaded != nil && ev.Factory != nil && strings.TrimSpace(ev.Factory.Digest) == loaded.Digest
 		for slug, sc := range ev.Scores {
 			if math.IsNaN(sc.Score) || math.IsInf(sc.Score, 0) || sc.Score < 0 || sc.Score > 1 ||
 				math.IsNaN(sc.PassingScore) || math.IsInf(sc.PassingScore, 0) || sc.PassingScore < 0 || sc.PassingScore > 1 {
@@ -3578,7 +3595,11 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			if strings.EqualFold(st, "legacy") {
 				return LedgerEvent{}, errors.New(`non-migration evidence_pending must not use reserved status "legacy"`)
 			}
-			if !allowedLiveTaskStatuses(loaded)[st] {
+			if !schemaValidLiveTaskStatuses[st] {
+				return LedgerEvent{}, fmt.Errorf("evidence_pending status %q is not a valid live task status", safeDiagValue(st))
+			}
+			claimsCur := loaded != nil && ev.Factory != nil && strings.TrimSpace(ev.Factory.Digest) == loaded.Digest
+			if claimsCur && !allowedLiveTaskStatuses(loaded)[st] {
 				return LedgerEvent{}, fmt.Errorf("evidence_pending status %q is not in configured selfImprovement.statuses", safeDiagValue(st))
 			}
 		}
@@ -3611,7 +3632,11 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			if strings.EqualFold(st, "legacy") {
 				return LedgerEvent{}, errors.New(`non-migration evidence_dismissed must not use reserved status "legacy"`)
 			}
-			if !allowedLiveTaskStatuses(loaded)[st] {
+			if !schemaValidLiveTaskStatuses[st] {
+				return LedgerEvent{}, fmt.Errorf("evidence_dismissed status %q is not a valid live task status", safeDiagValue(st))
+			}
+			claimsCur := loaded != nil && ev.Factory != nil && strings.TrimSpace(ev.Factory.Digest) == loaded.Digest
+			if claimsCur && !allowedLiveTaskStatuses(loaded)[st] {
 				return LedgerEvent{}, fmt.Errorf("evidence_dismissed status %q is not in configured selfImprovement.statuses", safeDiagValue(st))
 			}
 		}
@@ -3663,6 +3688,9 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 			}
 			if err := validateIdentityComponent("finding.taskKeys.projectId", parts[0], true); err != nil {
 				return LedgerEvent{}, err
+			}
+			if len(parts[0]) > maxIDLen || len(parts[1]) > maxIDLen || len(parts[2]) > maxIDLen {
+				return LedgerEvent{}, fmt.Errorf("%s finding.taskKeys component exceeds max length %d", ev.Event, maxIDLen)
 			}
 			if err := validateThreadIDCanonical("finding.taskKeys.rootThreadId", parts[1]); err != nil {
 				return LedgerEvent{}, err
@@ -4091,21 +4119,25 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 			}
 			if len(ev.Finding.TaskKeys) > 0 {
 				activeValid := 0
+				catHasActiveValid := map[string]bool{}
 				for _, tk := range ev.Finding.TaskKeys {
 					if _, scored := rs.taskScores[tk]; !scored {
 						return fmt.Errorf("finding taskKey %s does not reference a previously scored task", tk)
 					}
+					_, isDismissed := rs.dismissedTasks[tk]
 					matchedAnyCat := false
 					for _, cat := range cats {
 						if rs.failedByCause[replayCauseKey{evProj, cat}][tk] {
 							matchedAnyCat = true
-							break
+							if !isDismissed {
+								catHasActiveValid[cat] = true
+							}
 						}
 					}
 					if !matchedAnyCat {
 						return fmt.Errorf("finding taskKey %s is not currently failing in any specified category", tk)
 					}
-					if _, dismissed := rs.dismissedTasks[tk]; !dismissed {
+					if !isDismissed {
 						activeValid++
 					}
 				}
@@ -4113,6 +4145,16 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 				// (preserving historical mixed-set compatibility when at least one active failing task remains).
 				if activeValid == 0 {
 					return errors.New("finding taskKeys contain no active (non-dismissed) failed tasks")
+				}
+				// R26 P2-03: Enforce per-category active coverage atomically on replay for multi-category PR
+				// transitions (matching RecordFindingTransition write-time enforcement) so half-applied historical
+				// PR events cannot slip through replay!
+				if ev.Event == "pr_opened" || ev.Event == "pr_merged" {
+					for _, cat := range cats {
+						if !catHasActiveValid[cat] {
+							return fmt.Errorf("%s finding taskKeys contain no active failed task for category %q", ev.Event, safeDiagValue(cat))
+						}
+					}
 				}
 			}
 			// P1-B & P2-03: Validate ALL categories before mutating knownRefsByCause!
@@ -5285,6 +5327,12 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 					FinishedAt:   finishedAtStr,
 					Status:       in.Status,
 				},
+				Factory: &LedgerFactoryMeta{
+					Revision:    factoryRevision,
+					Digest:      loaded.Digest,
+					JudgeDriver: judgeDriver,
+					JudgeModel:  judgeModel,
+				},
 				EvidenceComplete: &evComplete,
 				DismissReason:    dismissReason,
 			}
@@ -5400,6 +5448,12 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 					Kind:         in.Kind,
 					FinishedAt:   finishedAtStr,
 					Status:       in.Status,
+				},
+				Factory: &LedgerFactoryMeta{
+					Revision:    factoryRevision,
+					Digest:      loaded.Digest,
+					JudgeDriver: judgeDriver,
+					JudgeModel:  judgeModel,
 				},
 				EvidenceComplete: &evComplete,
 			}
@@ -5685,9 +5739,11 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			return fmt.Errorf("score-record requires %d appended event(s), exceeding remaining cycle write budget (%d)", len(plan.toWrite), *in.RemainingBudget)
 		}
 		if in.CycleBaselineEvents != nil {
+			// R26 P2-07: Count project-scoped task_scored events so concurrent projects sharing one ledger
+			// never consume each other's per-cycle batchSize write budgets!
 			existingScoredEvents := 0
 			for _, ex := range existing {
-				if ex.Event == "task_scored" {
+				if ex.Event == "task_scored" && strings.TrimSpace(ex.ProjectID) == in.ProjectID {
 					existingScoredEvents++
 				}
 			}
@@ -5957,6 +6013,66 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 			}
 		}
 
+		// R25 P2-04 & R26 P2-05: Scan existing events FIRST so exact idempotent retries of the ACTUAL latest
+		// finding event shared by every affected category (including chained EventIDs, `pr_opened`, `pr_closed`)
+		// short-circuit cleanly BEFORE transition validation ONLY when:
+		//  1. RecordedAt matches identically,
+		//  2. ZERO state-mutating events (task_scored / evidence_dismissed / evidence_pending) for this project
+		//     intervened after that finding event, AND
+		//  3. The normalized payload is semantically equal!
+		// Otherwise, full transition validation runs and a fresh chained EventID is derived if needed.
+		latestFindingEvForCat := map[string]LedgerEvent{}
+		latestFindingIdxForCat := map[string]int{}
+		seenEventIDs := map[string]bool{}
+		lastProjectStateChangeIdx := -1
+		for idx, ex := range existing {
+			seenEventIDs[ex.EventID] = true
+			if strings.TrimSpace(ex.ProjectID) != in.ProjectID {
+				continue
+			}
+			if ex.Event == "task_scored" || ex.Event == "evidence_dismissed" || ex.Event == "evidence_pending" {
+				lastProjectStateChangeIdx = idx
+				continue
+			}
+			if ex.Finding == nil {
+				continue
+			}
+			exCats, cerr := normalizeFindingCategories(ex.Finding)
+			if cerr != nil {
+				continue
+			}
+			for _, ec := range exCats {
+				latestFindingEvForCat[ec] = ex
+				latestFindingIdxForCat[ec] = idx
+			}
+		}
+		if firstLatest, ok := latestFindingEvForCat[cats[0]]; ok && firstLatest.EventID != "" && firstLatest.Source == "live" &&
+			firstLatest.RecordedAt == ts && latestFindingIdxForCat[cats[0]] > lastProjectStateChangeIdx {
+			allShareLatest := true
+			for _, c := range cats[1:] {
+				if latestFindingEvForCat[c].EventID != firstLatest.EventID {
+					allShareLatest = false
+					break
+				}
+			}
+			if allShareLatest {
+				probe := LedgerEvent{
+					SchemaVersion: 2,
+					Event:         in.Event,
+					EventID:       firstLatest.EventID,
+					RecordedAt:    ts,
+					ProjectID:     in.ProjectID,
+					Source:        "live",
+					Finding:       &findingCopy,
+				}
+				if eventsSemanticallyEqual(firstLatest, probe) {
+					storedEvent = firstLatest
+					state = curState
+					return nil
+				}
+			}
+		}
+
 		for _, cat := range cats {
 			fs, exists := curState.Findings[cat]
 			curStatus := ""
@@ -6046,43 +6162,29 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 			}
 		}
 
-		// R25 P2-04: Distinguish a genuine idempotent retry (where baseID is STILL the latest finding event
-		// for EVERY category in cats) from a new same-second lifecycle transition (e.g. `pr_opened -> pr_closed -> pr_opened`
-		// at the same timestamp), chaining EventID to the per-category predecessor event IDs when an intervening
-		// transition has occurred!
-		latestFindingEvForCat := map[string]string{}
+		// R25 P2-04 & R26 P2-05: Compute deterministic EventID; if baseID already exists from an earlier
+		// lifecycle cycle or before an intervening task state change at the exact same second, chain EventID
+		// to the per-category predecessor event IDs + state position so the new transition appends cleanly!
 		baseID := deterministicEventID("finding", in.Event, in.ProjectID, encodeCanonicalCategoriesForID(cats), findingCopy.RefURL, ts)
-		baseExists := false
-		for _, ex := range existing {
-			if ex.EventID == baseID {
-				baseExists = true
-			}
-			if ex.ProjectID != in.ProjectID || ex.Finding == nil {
-				continue
-			}
-			exCats, cerr := normalizeFindingCategories(ex.Finding)
-			if cerr != nil {
-				continue
-			}
-			for _, ec := range exCats {
-				latestFindingEvForCat[ec] = ex.EventID
-			}
-		}
 		eventID := baseID
-		if baseExists {
+		if seenEventIDs[baseID] {
 			allLatestAreBase := true
 			for _, c := range cats {
-				if latestFindingEvForCat[c] != baseID {
+				if latestFindingEvForCat[c].EventID != baseID || latestFindingIdxForCat[c] < lastProjectStateChangeIdx {
 					allLatestAreBase = false
 					break
 				}
 			}
 			if !allLatestAreBase {
-				predPairs := make([]string, 0, len(cats)*2)
+				predPairs := make([]string, 0, len(cats)*2+2)
 				for _, c := range cats {
-					predPairs = append(predPairs, c, latestFindingEvForCat[c])
+					predPairs = append(predPairs, c, latestFindingEvForCat[c].EventID)
 				}
+				predPairs = append(predPairs, "_stateIdx", strconv.Itoa(lastProjectStateChangeIdx))
 				eventID = deterministicEventID("finding", in.Event, in.ProjectID, encodeCanonicalCategoriesForID(cats), findingCopy.RefURL, ts, "after:"+encodeCanonicalCategoriesForID(predPairs))
+				for suffix := 2; seenEventIDs[eventID]; suffix++ {
+					eventID = deterministicEventID("finding", in.Event, in.ProjectID, encodeCanonicalCategoriesForID(cats), findingCopy.RefURL, ts, fmt.Sprintf("after-%d:%s", suffix, encodeCanonicalCategoriesForID(predPairs)))
+				}
 			}
 		}
 		ev := LedgerEvent{
@@ -6144,14 +6246,18 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 	projectIDFilter = strings.TrimSpace(projectIDFilter)
 	filtered := make([]LedgerEvent, 0, len(events))
 	projectSet := map[string]bool{}
+	scoredEventsByProject := map[string]int{}
 	ledgerScoredEvents := 0
 	for _, ev := range events {
-		if ev.Event == "task_scored" {
-			ledgerScoredEvents++
-		}
 		evProj := strings.TrimSpace(ev.ProjectID)
+		if ev.Event == "task_scored" && evProj != "" {
+			scoredEventsByProject[evProj]++
+		}
 		if projectIDFilter != "" && evProj != projectIDFilter {
 			continue
+		}
+		if ev.Event == "task_scored" {
+			ledgerScoredEvents++
 		}
 		ev.ProjectID = evProj
 		filtered = append(filtered, ev)
@@ -6229,7 +6335,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 
 	requiredSnapsForReplay := []string{}
 	if loaded != nil {
-		for _, slug := range sortedKeys(loaded.Scorers) {
+		for _, slug := range loaded.RequiredActiveScorerSlugs() {
 			requiredSnapsForReplay = append(requiredSnapsForReplay, slug+":"+loaded.Scorers[slug].RubricDigest)
 		}
 	}
@@ -6583,6 +6689,35 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			if canonRefURL != "" && (ev.Event == "pr_opened" || ev.Event == "pr_merged") {
 				lastImprovementRef = canonRefURL
 			}
+			// R26 P2-03: Pre-validate explicit taskKeys coverage across ALL categories in `cats` BEFORE mutating
+			// any category so multi-category PR transitions apply atomically on replay (never half-applied!).
+			if (ev.Event == "pr_opened" || ev.Event == "pr_merged") && len(ev.Finding.TaskKeys) > 0 {
+				mergedAtCheck := evTime
+				if ev.Event == "pr_merged" && strings.TrimSpace(ev.Finding.MergedAt) != "" {
+					if mt, merr := parseTimestamp(ev.Finding.MergedAt); merr == nil {
+						mergedAtCheck = mt
+					}
+				}
+				allCatsCovered := true
+				for _, cat := range cats {
+					ctCheck := ensureCause(ev.ProjectID, cat)
+					matched := 0
+					for _, tk := range ev.Finding.TaskKeys {
+						if fe, ok := ctCheck.activeFailed[tk]; ok {
+							if ev.Event == "pr_opened" || !fe.time.After(mergedAtCheck) {
+								matched++
+							}
+						}
+					}
+					if matched == 0 {
+						allCatsCovered = false
+						break
+					}
+				}
+				if !allCatsCovered {
+					continue
+				}
+			}
 			for _, cat := range cats {
 				ct := ensureCause(ev.ProjectID, cat)
 				reconcileOpenRef := func(fallbackStatus string) {
@@ -6598,18 +6733,35 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						ct.activeRefType = ct.refs[nextOpen].refType
 						ct.activeRefURL = ct.refs[nextOpen].refURL
 					} else {
-						ct.status = fallbackStatus
 						switch fallbackStatus {
 						case "monitoring":
+							ct.status = "monitoring"
 							if lm, ok := selectLatestMergedRef(ct); ok {
 								ct.activeRefKey = lm.refKey
 								ct.activeRefType = lm.refType
 								ct.activeRefURL = lm.refURL
 							}
+						case "after_close":
+							// R26 P2-04: Closing an unmerged PR when another remediation is already merged
+							// returns cleanly to monitoring that merged ref (order-independent with merge-after-close!).
+							if lm, ok := selectLatestMergedRef(ct); ok {
+								ct.status = "monitoring"
+								ct.activeRefKey = lm.refKey
+								ct.activeRefType = lm.refType
+								ct.activeRefURL = lm.refURL
+							} else {
+								ct.status = "reopened"
+								ct.activeRefKey = ""
+								ct.activeRefType = ""
+								ct.activeRefURL = ""
+							}
 						case "reopened":
+							ct.status = "reopened"
 							ct.activeRefKey = ""
 							ct.activeRefType = ""
 							ct.activeRefURL = ""
+						default:
+							ct.status = fallbackStatus
 						}
 					}
 				}
@@ -6749,6 +6901,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 							refKey = matchedKey
 						}
 					}
+					prevVerified := ct.status == "verified" && ct.hasVerifiedAt
+					prevLatestRef, _ := selectLatestMergedRef(ct)
 					rr := ensureRef(ct, refKey, ev.Finding.RefType, canonRefURL)
 					wasOpen := rr.status == "pr_open"
 					rr.status = "merged"
@@ -6774,14 +6928,31 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 							}
 						}
 					}
-					ct.activeRefKey = rr.refKey
-					ct.activeRefType = rr.refType
-					ct.activeRefURL = rr.refURL
-					ct.hasVerifiedAt = false
-					ct.verifiedTaskKeys = nil
 					ct.lastTransitionAt = ev.RecordedAt
-					// P1-C: If another PR for the same cause is still open, keep status=pr_open & activeRef pointing to it!
-					reconcileOpenRef("monitoring")
+					// R26 P2-04: Preserve an existing verified snapshot when backfilling an OLDER historical merge
+					// that leaves the active latest-merged ref, verifiedMergedAt, and observation window unchanged!
+					newLatestRef, _ := selectLatestMergedRef(ct)
+					hasOpenPR := false
+					for _, rk := range ct.refOrder {
+						if ct.refs[rk].status == "pr_open" {
+							hasOpenPR = true
+							break
+						}
+					}
+					if prevVerified && !hasOpenPR && newLatestRef == prevLatestRef && newLatestRef != nil && newLatestRef.mergedAt.Equal(ct.verifiedMergedAt) {
+						ct.activeRefKey = newLatestRef.refKey
+						ct.activeRefType = newLatestRef.refType
+						ct.activeRefURL = newLatestRef.refURL
+						invalidateVerifiedCauses(ev.ProjectID)
+					} else {
+						ct.activeRefKey = rr.refKey
+						ct.activeRefType = rr.refType
+						ct.activeRefURL = rr.refURL
+						ct.hasVerifiedAt = false
+						ct.verifiedTaskKeys = nil
+						// P1-C: If another PR for the same cause is still open, keep status=pr_open & activeRef pointing to it!
+						reconcileOpenRef("monitoring")
+					}
 
 				case "pr_closed":
 					_, rr, kind := findMatchingRefKey(canonRefURL)
@@ -6791,7 +6962,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					rr.status = "closed"
 					rr.covered = map[string]bool{}
 					ct.lastTransitionAt = ev.RecordedAt
-					reconcileOpenRef("reopened")
+					reconcileOpenRef("after_close")
 
 				case "verification_completed":
 					if ct.status != "monitoring" {
@@ -7269,21 +7440,22 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 	}
 
 	return LedgerStateV2{
-		SchemaVersion:      2,
-		RebuiltAt:          time.Now().UTC().Format(time.RFC3339),
-		ProjectID:          projectID,
-		TotalEvents:        len(filtered),
-		LedgerEventsTotal:  len(events),
-		LedgerScoredEvents: ledgerScoredEvents,
-		CorruptLines:       corruptLines,
-		TotalTasksScored:   len(ordered),
-		EvidencePending:    sortedKeys(evidencePending),
-		DismissedTasks:     dismissedOut,
-		TaskFinishedAt:     taskFinOut,
-		LegacyCutoffs:      legacyCutoffs,
-		ScoredSnapshots:    scoredSnapshots,
-		ScoredThreads:      scoredThreads,
-		Metrics:            aggregateMetrics(ordered),
+		SchemaVersion:         2,
+		RebuiltAt:             time.Now().UTC().Format(time.RFC3339),
+		ProjectID:             projectID,
+		TotalEvents:           len(filtered),
+		LedgerEventsTotal:     len(events),
+		LedgerScoredEvents:    ledgerScoredEvents,
+		ScoredEventsByProject: scoredEventsByProject,
+		CorruptLines:          corruptLines,
+		TotalTasksScored:      len(ordered),
+		EvidencePending:       sortedKeys(evidencePending),
+		DismissedTasks:        dismissedOut,
+		TaskFinishedAt:        taskFinOut,
+		LegacyCutoffs:         legacyCutoffs,
+		ScoredSnapshots:       scoredSnapshots,
+		ScoredThreads:         scoredThreads,
+		Metrics:               aggregateMetrics(ordered),
 		Windows: WindowComparison{
 			WindowSize:          wSize,
 			TotalTasks:          len(ordered),
@@ -7449,14 +7621,18 @@ func computeTaskEffectiveTimes(events []LedgerEvent, projectID string) map[strin
 }
 
 func taskFullyScoredInState(loaded *LoadedFactory, state LedgerStateV2, tKey string) bool {
-	if loaded == nil || len(loaded.Scorers) == 0 {
+	if loaded == nil {
+		return false
+	}
+	activeSlugs := loaded.RequiredActiveScorerSlugs()
+	if len(activeSlugs) == 0 {
 		return false
 	}
 	snaps := state.ScoredSnapshots[tKey]
 	if len(snaps) == 0 {
 		return false
 	}
-	for _, slug := range sortedKeys(loaded.Scorers) {
+	for _, slug := range activeSlugs {
 		req := slug + ":" + loaded.Scorers[slug].RubricDigest
 		if !slices.Contains(snaps, req) {
 			return false
@@ -7621,6 +7797,7 @@ type CandidateSelectionResult struct {
 	Selected             []CandidateDecision    `json:"selected"`
 	Skipped              []CandidateDecision    `json:"skipped,omitempty"`
 	PendingDismissals    []PendingDismissalHint `json:"pendingDismissals,omitempty"`
+	ConfirmedV1Cutoffs   []PendingDismissalHint `json:"confirmedV1Cutoffs,omitempty"`
 	RequiredScorers      []string               `json:"requiredScorers"`
 }
 
@@ -7685,7 +7862,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 	requiredSnaps := []string{}
 	requiredScorers := []string{}
 	if loaded != nil {
-		for _, slug := range sortedKeys(loaded.Scorers) {
+		for _, slug := range loaded.RequiredActiveScorerSlugs() {
 			requiredScorers = append(requiredScorers, slug)
 			requiredSnaps = append(requiredSnaps, slug+":"+loaded.Scorers[slug].RubricDigest)
 		}
@@ -7886,11 +8063,17 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 	if list.AlreadyScoredInCycle > 0 {
 		remainingLimit = max(batchSize-list.AlreadyScoredInCycle, 0)
 	}
+	// R26 P2-07: Report project-scoped ledgerScoredEvents when project filter is active so concurrent projects
+	// sharing one ledger never consume each other's per-cycle batchSize budgets!
+	scopedScoredEvents := state.LedgerScoredEvents
+	if effectiveFilter != "" && state.ScoredEventsByProject != nil {
+		scopedScoredEvents = state.ScoredEventsByProject[effectiveFilter]
+	}
 	res := CandidateSelectionResult{
 		ProjectID:            effectiveFilter,
 		BatchSize:            batchSize,
 		LedgerEventsTotal:    state.LedgerEventsTotal,
-		LedgerScoredEvents:   state.LedgerScoredEvents,
+		LedgerScoredEvents:   scopedScoredEvents,
 		TotalInput:           len(threads),
 		AttemptedRunsDropped: attemptedDropped,
 		RequiredScorers:      requiredScorers,
@@ -8432,9 +8615,15 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		attemptedEver     bool
 		uncertainV1Reason string
 	}
-	var freshEligible []CandidateDecision
+	type freshSlot struct {
+		cand        CandidateDecision
+		uncertainV1 bool
+	}
+	var freshEligible []freshSlot
+	var readyPending []pendingSlot
+	var uncertainV1Pending []pendingSlot
 	var freshUncertainV1 []pendingSlot
-	var pendingPool []pendingSlot
+	recordedConfirmedV1 := map[string]bool{}
 	seenInInput := map[string]bool{}
 	for _, vr := range validatedRows {
 		th := vr.src
@@ -8714,55 +8903,80 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			}
 		}
 
-		// R23 P2-04 & R24 P2-03: Evaluate confirmed pre-cutoff V1 skips cleanly, then route uncertain V1 pending
-		// rows through pendingPool so both selection AND timestamp-enrichment requests strictly honor the
-		// pool-independent per-cycle pending budget (`maxAttemptedRunsPerCycle`) and batch limit!
+		// R23 P2-04, R24 P2-03 & R26 P2-01/P2-02: Evaluate confirmed pre-cutoff V1 skips cleanly (emitting durable
+		// ConfirmedV1Cutoffs hints for non-pending rows so future cycles skip them without re-checking!), then route
+		// ALL uncertain V1 rows (including selected `updatedAt > cutoff` fallback candidates!) through the unified
+		// resumable traversal pool so EVERY V1 timestamp check honors maxAttemptedRunsPerCycle (200), ready pending
+		// runs are never starved by fresh V1 checks, and >200 fresh V1 pools advance cleanly via NextPendingOffset!
 		attemptedThisCycle := isAttemptedInCycle(proj, canonID, runID)
+		isUncertainV1Selected := false
 		if cutoffStr, hasCutoff := state.LegacyCutoffs[legacyCutoffKey(proj, canonID)]; hasCutoff {
 			if !usedUpdatedAtFallback && finishedAt != "" {
 				ft, err1 := parseTimestamp(finishedAt)
 				ct, err2 := parseTimestamp(cutoffStr)
 				if err1 != nil || err2 != nil || !ft.After(ct) {
+					if !pendingSet[tKey] && !reconcilableSet[tKey] && !recordedConfirmedV1[tKey] {
+						recordedConfirmedV1[tKey] = true
+						res.ConfirmedV1Cutoffs = append(res.ConfirmedV1Cutoffs, PendingDismissalHint{
+							ProjectID:     proj,
+							RootThreadID:  canonID,
+							RunID:         runID,
+							FinishedAt:    finishedAt,
+							DismissReason: "covered_by_v1_legacy_cutoff",
+						})
+					}
 					skip("covered_by_v1_legacy_cutoff:" + cutoffStr)
 					continue
 				}
 			} else if attemptedThisCycle {
+				slot := pendingSlot{cand: base, attempted: true, attemptedEver: true}
 				if pendingSet[tKey] {
-					pendingPool = append(pendingPool, pendingSlot{cand: base, attempted: true, attemptedEver: true})
+					uncertainV1Pending = append(uncertainV1Pending, slot)
 				} else {
-					skip("attempted_in_cycle")
+					freshUncertainV1 = append(freshUncertainV1, slot)
 				}
 				continue
 			} else if finishedAt == "" {
+				slot := pendingSlot{cand: base, uncertainV1Reason: "needs_v1_cutoff_timestamp_check"}
 				if pendingSet[tKey] {
-					pendingPool = append(pendingPool, pendingSlot{cand: base, uncertainV1Reason: "needs_v1_cutoff_timestamp_check"})
+					uncertainV1Pending = append(uncertainV1Pending, slot)
 				} else {
-					freshUncertainV1 = append(freshUncertainV1, pendingSlot{cand: base, uncertainV1Reason: "needs_v1_cutoff_timestamp_check"})
+					freshUncertainV1 = append(freshUncertainV1, slot)
 				}
 				continue
 			} else {
 				ft, err1 := parseTimestamp(finishedAt)
 				ct, err2 := parseTimestamp(cutoffStr)
 				if err1 != nil || err2 != nil || !ft.After(ct) {
+					slot := pendingSlot{cand: base, uncertainV1Reason: "covered_by_v1_legacy_cutoff_unconfirmed:" + cutoffStr}
 					if pendingSet[tKey] {
-						pendingPool = append(pendingPool, pendingSlot{cand: base, uncertainV1Reason: "covered_by_v1_legacy_cutoff_unconfirmed:" + cutoffStr})
+						uncertainV1Pending = append(uncertainV1Pending, slot)
 					} else {
-						freshUncertainV1 = append(freshUncertainV1, pendingSlot{cand: base, uncertainV1Reason: "covered_by_v1_legacy_cutoff_unconfirmed:" + cutoffStr})
+						freshUncertainV1 = append(freshUncertainV1, slot)
 					}
 					continue
 				}
 				base.NeedsRunTimestampCheck = true
+				isUncertainV1Selected = true
 			}
 		}
 
-		// P2-08 & R23 P2-03: Per-cycle attempted-run exclusion prevents unreadable or over-budget deferred attempts
-		// from looping or starving later candidates without dismissing them or charging the cycle scoring budget.
+		// P2-08, R23 P2-03 & R26 P2-01/P2-02: Fresh work runs first (preserving input order between confirmed fresh
+		// and `updatedAt > cutoff` V1 fallbacks, while STILL charging `uncertainV1` fallbacks against the 200-attempt
+		// enrichment cap!); ready pending runs execute ahead of speculative pre-cutoff V1 checks!
 		if pendingSet[tKey] {
-			pendingPool = append(pendingPool, pendingSlot{cand: base, attempted: attemptedThisCycle, attemptedEver: attemptedThisCycle})
+			slot := pendingSlot{cand: base, attempted: attemptedThisCycle, attemptedEver: attemptedThisCycle}
+			if isUncertainV1Selected {
+				uncertainV1Pending = append(uncertainV1Pending, slot)
+			} else {
+				readyPending = append(readyPending, slot)
+			}
+		} else if isUncertainV1Selected {
+			freshEligible = append(freshEligible, freshSlot{cand: base, uncertainV1: true})
 		} else if attemptedThisCycle {
 			skip("attempted_in_cycle")
 		} else {
-			freshEligible = append(freshEligible, base)
+			freshEligible = append(freshEligible, freshSlot{cand: base})
 		}
 	}
 
@@ -8774,100 +8988,107 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		return c
 	}
 
-	// R21 P1-03 invariant guard: no task attempt recommended in PendingDismissals may ever appear in Selected or enrich queues.
+	// Build ONE unified resumable traversal pool ordered strictly:
+	//   readyPending -> uncertainV1Pending -> freshUncertainV1
+	// so ready pending work is NEVER starved by 200+ fresh V1 checks, ALL uncertain V1 checks (including
+	// selected `updatedAt > cutoff` fallbacks) strictly honor maxAttemptedRunsPerCycle (200), and >200
+	// fresh V1 pools advance cleanly via PendingOffset / NextPendingOffset!
+	traversalPool := make([]pendingSlot, 0, len(readyPending)+len(uncertainV1Pending)+len(freshUncertainV1))
+	traversalPool = append(traversalPool, readyPending...)
+	traversalPool = append(traversalPool, uncertainV1Pending...)
+	traversalPool = append(traversalPool, freshUncertainV1...)
+
+	// R21 P1-03 invariant guard: no task attempt recommended in PendingDismissals may ever appear in Selected or traversalPool.
 	if len(recordedPendingDismiss) > 0 {
 		filteredFresh := freshEligible[:0]
-		for _, cand := range freshEligible {
-			if recordedPendingDismiss[taskKeyFor(cand.ProjectID, cand.RootThreadID, cand.RunID)] {
-				res.Skipped = append(res.Skipped, clearSkippedEnrichment(cand, "pending_dismissal_reconciled"))
+		for _, slot := range freshEligible {
+			if recordedPendingDismiss[taskKeyFor(slot.cand.ProjectID, slot.cand.RootThreadID, slot.cand.RunID)] {
+				res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "pending_dismissal_reconciled"))
 				continue
 			}
-			filteredFresh = append(filteredFresh, cand)
+			filteredFresh = append(filteredFresh, slot)
 		}
 		freshEligible = filteredFresh
-		filteredFreshV1 := freshUncertainV1[:0]
-		for _, slot := range freshUncertainV1 {
+		filteredTraversal := traversalPool[:0]
+		for _, slot := range traversalPool {
 			if recordedPendingDismiss[taskKeyFor(slot.cand.ProjectID, slot.cand.RootThreadID, slot.cand.RunID)] {
 				res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "pending_dismissal_reconciled"))
 				continue
 			}
-			filteredFreshV1 = append(filteredFreshV1, slot)
+			filteredTraversal = append(filteredTraversal, slot)
 		}
-		freshUncertainV1 = filteredFreshV1
-		filteredPending := pendingPool[:0]
-		for _, slot := range pendingPool {
-			if recordedPendingDismiss[taskKeyFor(slot.cand.ProjectID, slot.cand.RootThreadID, slot.cand.RunID)] {
-				res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "pending_dismissal_reconciled"))
-				continue
-			}
-			filteredPending = append(filteredPending, slot)
-		}
-		pendingPool = filteredPending
+		traversalPool = filteredTraversal
 	}
 
-	// R25 P2-01: Count newly confirmed pending checks (e.g. a pending V1 run just enriched & confirmed pre-cutoff
-	// in this pass before being added to attemptedRuns) so completed checks NEVER slip past maxAttemptedRunsPerCycle!
-	newlyConfirmedPendingChecks := 0
+	// R25 P2-01 & R26 P2-01: Count newly confirmed pending/V1 checks (enriched & confirmed pre-cutoff in this
+	// pass before being added to attemptedRuns) so completed checks NEVER slip past maxAttemptedRunsPerCycle!
+	newlyConfirmedChecks := 0
 	for tk := range recordedPendingDismiss {
 		if !pendingSet[tk] {
 			continue
 		}
 		parts := strings.Split(tk, "|")
 		if len(parts) == 3 && !isAttemptedInCycle(parts[0], parts[1], parts[2]) {
-			newlyConfirmedPendingChecks++
+			newlyConfirmedChecks++
+		}
+	}
+	for tk := range recordedConfirmedV1 {
+		parts := strings.Split(tk, "|")
+		if len(parts) == 3 && !isAttemptedInCycle(parts[0], parts[1], parts[2]) {
+			newlyConfirmedChecks++
 		}
 	}
 
-	// Unified cycle budget allocation across freshEligible -> freshUncertainV1 -> pendingPool (R25 P2-01):
-	// 1. Fresh eligible candidates (up to remainingLimit).
-	for _, cand := range freshEligible {
-		if len(res.Selected) < remainingLimit {
-			res.Selected = append(res.Selected, cand)
-		} else {
-			res.DeferredCount++
-			res.Skipped = append(res.Skipped, clearSkippedEnrichment(cand, "deferred_batch_limit"))
-		}
-	}
-
-	// 2. Fresh uncertain V1 timestamp-enrichment requests (strictly sharing remainingLimit AND per-cycle attempt budget).
-	totalEnrichEmitted := 0
-	baseAttempted := scopedCycleAttempts + newlyConfirmedPendingChecks
-	for _, slot := range freshUncertainV1 {
-		withinBatch := len(res.Selected)+totalEnrichEmitted < remainingLimit
-		withinAttemptBudget := baseAttempted+totalEnrichEmitted < maxAttemptedRunsPerCycle
-		if withinBatch && withinAttemptBudget {
-			c := clearSkippedEnrichment(slot.cand, slot.uncertainV1Reason)
-			c.NeedsRunTimestampCheck = true
-			res.Skipped = append(res.Skipped, c)
-			totalEnrichEmitted++
-		} else {
-			res.DeferredCount++
-			reason := "deferred_batch_limit"
-			if !withinAttemptBudget {
-				reason = "pending_cycle_limit_reached"
+	// 1. Fresh eligible candidates:
+	//    - Confirmed fresh rows (no V1 cutoff uncertainty) are ALWAYS prioritized first and NEVER blocked by the 200-attempt cap.
+	//    - Uncertain V1 fallback rows (`updatedAt > cutoff`) preserve input order with fresh rows when under budget,
+	//      while STRICTLY charging every check against `maxAttemptedRunsPerCycle` (200) (R26 P2-01)!
+	freshUncertainBudgetUsed := 0
+	baseAttemptedForFresh := scopedCycleAttempts + newlyConfirmedChecks
+	for _, slot := range freshEligible {
+		if slot.uncertainV1 {
+			withinBatch := len(res.Selected) < remainingLimit
+			withinAttemptBudget := baseAttemptedForFresh+freshUncertainBudgetUsed < maxAttemptedRunsPerCycle
+			if withinBatch && withinAttemptBudget {
+				res.Selected = append(res.Selected, slot.cand)
+				freshUncertainBudgetUsed++
+			} else {
+				res.DeferredCount++
+				reason := "deferred_batch_limit"
+				if !withinAttemptBudget {
+					reason = "pending_cycle_limit_reached"
+				}
+				res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, reason))
 			}
-			res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, reason))
+			continue
+		}
+		if len(res.Selected) < remainingLimit {
+			res.Selected = append(res.Selected, slot.cand)
+		} else {
+			res.DeferredCount++
+			res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "deferred_batch_limit"))
 		}
 	}
 
-	// 3. Pending pool retries & pending uncertain V1 timestamp checks (strictly sharing remainingLimit & attempt budget).
-	if pCount := len(pendingPool); pCount > 0 {
+	// 2. Unified resumable traversal pool (readyPending -> uncertainV1Pending -> freshUncertainV1).
+	totalEnrichEmitted := 0
+	if pCount := len(traversalPool); pCount > 0 {
 		res.PendingTotal = pCount
 		start := list.PendingOffset % pCount
-		attemptedPendingCount := 0
-		for _, slot := range pendingPool {
+		attemptedPoolCount := 0
+		for _, slot := range traversalPool {
 			if slot.attemptedEver {
-				attemptedPendingCount++
+				attemptedPoolCount++
 			}
 		}
-		effectiveAttemptedCount := max(attemptedPendingCount, scopedCycleAttempts) + newlyConfirmedPendingChecks + totalEnrichEmitted
-		// R22 P2-08, R23 P2-03, R24 P2-03 & R25 P2-01: Enforce the finite per-cycle pending traversal boundary
-		// INDEPENDENTLY of changing pool membership AND including confirmed pending checks and fresh V1 enrichments!
-		if attemptedPendingCount >= pCount || effectiveAttemptedCount >= maxAttemptedRunsPerCycle {
+		effectiveAttemptedCount := max(attemptedPoolCount, scopedCycleAttempts) + newlyConfirmedChecks + freshUncertainBudgetUsed
+		// R22 P2-08, R23 P2-03, R24 P2-03, R25 P2-01 & R26 P2-01/P2-02: Enforce the finite per-cycle traversal
+		// boundary INDEPENDENTLY of changing pool membership across BOTH pending retries and uncertain V1 checks!
+		if attemptedPoolCount >= pCount || effectiveAttemptedCount >= maxAttemptedRunsPerCycle {
 			res.PendingCycleComplete = true
 			res.NextPendingOffset = start
 			for step := range pCount {
-				slot := pendingPool[(start+step)%pCount]
+				slot := traversalPool[(start+step)%pCount]
 				if slot.attemptedEver {
 					res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "attempted_in_cycle"))
 				} else {
@@ -8877,16 +9098,16 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			}
 		} else {
 			remainingPendingBudget := maxAttemptedRunsPerCycle - effectiveAttemptedCount
-			selectedOrEnrichedPending := 0
+			selectedOrEnriched := 0
 			lastAdvancedStep := -1
 			for step := range pCount {
-				slot := pendingPool[(start+step)%pCount]
+				slot := traversalPool[(start+step)%pCount]
 				if slot.attempted || slot.attemptedEver {
 					res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "attempted_in_cycle"))
 					continue
 				}
 				withinBatch := len(res.Selected)+totalEnrichEmitted < remainingLimit
-				withinPendingBudget := selectedOrEnrichedPending < remainingPendingBudget
+				withinPendingBudget := selectedOrEnriched < remainingPendingBudget
 				if withinBatch && withinPendingBudget {
 					if slot.uncertainV1Reason != "" {
 						c := clearSkippedEnrichment(slot.cand, slot.uncertainV1Reason)
@@ -8896,7 +9117,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 					} else {
 						res.Selected = append(res.Selected, slot.cand)
 					}
-					selectedOrEnrichedPending++
+					selectedOrEnriched++
 					lastAdvancedStep = step
 				} else {
 					res.DeferredCount++
@@ -8907,7 +9128,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 					res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, reason))
 				}
 			}
-			if selectedOrEnrichedPending == 0 {
+			if selectedOrEnriched == 0 {
 				res.NextPendingOffset = start
 			} else {
 				res.NextPendingOffset = (start + lastAdvancedStep + 1) % pCount
@@ -8915,18 +9136,22 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 	}
 
-	slices.SortFunc(res.PendingDismissals, func(a, b PendingDismissalHint) int {
-		if a.ProjectID != b.ProjectID {
-			return strings.Compare(a.ProjectID, b.ProjectID)
-		}
-		if a.RootThreadID != b.RootThreadID {
-			return strings.Compare(a.RootThreadID, b.RootThreadID)
-		}
-		if a.RunID != b.RunID {
-			return strings.Compare(a.RunID, b.RunID)
-		}
-		return strings.Compare(a.DismissReason, b.DismissReason)
-	})
+	sortHints := func(hints []PendingDismissalHint) {
+		slices.SortFunc(hints, func(a, b PendingDismissalHint) int {
+			if a.ProjectID != b.ProjectID {
+				return strings.Compare(a.ProjectID, b.ProjectID)
+			}
+			if a.RootThreadID != b.RootThreadID {
+				return strings.Compare(a.RootThreadID, b.RootThreadID)
+			}
+			if a.RunID != b.RunID {
+				return strings.Compare(a.RunID, b.RunID)
+			}
+			return strings.Compare(a.DismissReason, b.DismissReason)
+		})
+	}
+	sortHints(res.PendingDismissals)
+	sortHints(res.ConfirmedV1Cutoffs)
 
 	res.SelectedCount = len(res.Selected)
 	res.SkippedCount = len(res.Skipped)

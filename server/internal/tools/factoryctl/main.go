@@ -661,13 +661,15 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 			}
 		}
 	}
-	for _, hint := range res.PendingDismissals {
-		hintRaw, merr := marshalJSONNoEscape(hint)
-		if merr != nil {
-			return merr
-		}
-		if err := checkNoSecrets(string(hintRaw)); err != nil {
-			return errors.New("select-candidates output blocked: potential credential detected")
+	for _, hints := range [][]PendingDismissalHint{res.PendingDismissals, res.ConfirmedV1Cutoffs} {
+		for _, hint := range hints {
+			hintRaw, merr := marshalJSONNoEscape(hint)
+			if merr != nil {
+				return merr
+			}
+			if err := checkNoSecrets(string(hintRaw)); err != nil {
+				return errors.New("select-candidates output blocked: potential credential detected")
+			}
 		}
 	}
 	encoded, err := marshalJSONIndentNoEscape(res)

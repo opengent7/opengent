@@ -8917,3 +8917,575 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 }
+
+func TestRound27FinalRegressions(t *testing.T) {
+	repo := repoRootForTest(t)
+	loaded, err := LoadAndValidateFactory(repo)
+	if err != nil {
+		t.Fatalf("LoadAndValidateFactory: %v", err)
+	}
+
+	copyFactorySpec := func(t *testing.T) string {
+		t.Helper()
+		dstRepo := t.TempDir()
+		srcFactory := filepath.Join(repo, ".factory")
+		dstFactory := filepath.Join(dstRepo, ".factory")
+		if err := filepath.WalkDir(srcFactory, func(path string, d os.DirEntry, werr error) error {
+			if werr != nil {
+				return werr
+			}
+			rel, err := filepath.Rel(srcFactory, path)
+			if err != nil {
+				return err
+			}
+			target := filepath.Join(dstFactory, rel)
+			if d.IsDir() {
+				return os.MkdirAll(target, 0o750)
+			}
+			raw, rerr := os.ReadFile(path) //nolint:gosec // test helper copies local .factory fixtures
+			if rerr != nil {
+				return rerr
+			}
+			return os.WriteFile(target, raw, 0o600)
+		}); err != nil {
+			t.Fatalf("copy .factory spec: %v", err)
+		}
+		// Copy CODEOWNERS + .agents/skills/opengent-ops + docs referenced by factory.yaml if validated.
+		for _, relFile := range []string{
+			".github/CODEOWNERS",
+			".agents/skills/opengent-ops/SKILL.md",
+			"docs/runtime/dev-local-dev.md",
+			"docs/runtime/dev-t3code-sync.md",
+			"docs/runtime/dev-release.md",
+			"docs/runtime/dev-desktop-release.md",
+		} {
+			src := filepath.Join(repo, relFile)
+			if raw, rerr := os.ReadFile(src); rerr == nil { //nolint:gosec // test fixture copy
+				dst := filepath.Join(dstRepo, relFile)
+				_ = os.MkdirAll(filepath.Dir(dst), 0o750)
+				_ = os.WriteFile(dst, raw, 0o600)
+			}
+		}
+		return dstRepo
+	}
+
+	// 1. R26 P1-01: Narrowing selfImprovement.statuses MUST NOT corrupt historical events or lock the shared ledger!
+	{
+		dir := t.TempDir()
+		// Write 3 legitimate `interrupted` events: task_scored, evidence_pending, evidence_dismissed
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "projA", RootThreadID: "int-scored", RunID: "r1", Status: "interrupted",
+			RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		evFalse := false
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "projA", RootThreadID: "int-pending", RunID: "r1", Status: "interrupted",
+			RecordedAt: "2026-12-11T09:01:00Z", EvidenceComplete: &evFalse,
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "projA", RootThreadID: "int-dismiss", RunID: "r1", Status: "interrupted",
+			RecordedAt: "2026-12-11T09:02:00Z", EvidenceComplete: &evFalse, DismissReason: "excluded_self_improvement",
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+
+		narrowRepo := copyFactorySpec(t)
+		fyPath := filepath.Join(narrowRepo, ".factory", "factory.yaml")
+		fyRaw, err := os.ReadFile(fyPath) //nolint:gosec // temp repo fixture
+		if err != nil {
+			t.Fatal(err)
+		}
+		fyNarrow := strings.Replace(string(fyRaw), "      - interrupted\n", "", 1)
+		if fyNarrow == string(fyRaw) {
+			t.Fatalf("failed to remove interrupted from factory.yaml fixture")
+		}
+		_ = os.WriteFile(fyPath, []byte(fyNarrow), 0o600)
+		loadedNarrow, err := LoadAndValidateFactory(narrowRepo)
+		if err != nil {
+			t.Fatalf("R26 P1-01 narrowed factory spec must validate cleanly: %v", err)
+		}
+		if loadedNarrow.Digest == loaded.Digest {
+			t.Fatalf("R26 P1-01 narrowed factory must produce distinct digest")
+		}
+		evs, corr, err := readLedgerEvents(dir, loadedNarrow)
+		if err != nil || corr != 0 || len(evs) != 3 {
+			t.Fatalf("R26 P1-01 historical interrupted events must replay cleanly after narrowing statuses: err=%v corr=%d evs=%d", err, corr, len(evs))
+		}
+		// New completed write for unrelated project B MUST succeed!
+		if _, _, err := RecordJudgeScores(loadedNarrow, dir, JudgeInput{
+			ProjectID: "projB", RootThreadID: "ok-1", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatalf("R26 P1-01 new completed write must succeed after narrowing statuses: %v", err)
+		}
+		// New interrupted write under narrowed spec MUST still be rejected!
+		if _, _, err := RecordJudgeScores(loadedNarrow, dir, JudgeInput{
+			ProjectID: "projB", RootThreadID: "bad-int", RunID: "r1", Status: "interrupted",
+			RecordedAt: "2026-12-11T10:01:00Z", TaskFinishedAt: "2026-12-11T10:01:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err == nil {
+			t.Fatalf("R26 P1-01 new interrupted write under narrowed spec must be rejected")
+		}
+		// Tampered event claiming CURRENT narrowed digest with `interrupted` MUST be rejected on replay!
+		dirTamper := t.TempDir()
+		evTrue := true
+		tamperEv := LedgerEvent{
+			SchemaVersion: 2, Event: "task_scored", EventID: "evt-r26-p101-tamper",
+			RecordedAt: "2026-12-11T10:02:00Z", ProjectID: "projB", Source: "live",
+			Task:             &LedgerTaskRef{RootThreadID: "t1", RunID: "r1", Status: "interrupted", FinishedAt: "2026-12-11T10:02:00Z"},
+			Factory:          &LedgerFactoryMeta{Revision: "rev", Digest: loadedNarrow.Digest, JudgeDriver: "drv", JudgeModel: "mdl"},
+			EvidenceComplete: &evTrue,
+			Scores: map[string]LedgerScore{
+				"efficiency": {Version: 1, RubricDigest: loadedNarrow.Scorers["efficiency"].RubricDigest, Label: "highly_efficient", Score: 1.0, PassingScore: 0.5, Passed: true, Applicable: true, Category: "pass"},
+			},
+		}
+		tb, _ := marshalJSONNoEscape(tamperEv)
+		_ = os.WriteFile(filepath.Join(dirTamper, eventsV2Name), append(tb, '\n'), 0o600)
+		if _, corrT, errT := readLedgerEvents(dirTamper, loadedNarrow); errT != nil || corrT != 1 {
+			t.Fatalf("R26 P1-01 tampered current-digest interrupted event must fail replay: err=%v corr=%d", errT, corrT)
+		}
+	}
+
+	// 2. R26 P2-01: Selected uncertain V1 fallback timestamps (`updatedAt > cutoff`) MUST honor 200-attempt cap
+	//    while preserving selection of confirmed fresh work!
+	{
+		dir := t.TempDir()
+		var v1Buf strings.Builder
+		for i := range 4 {
+			fmt.Fprintf(&v1Buf, `{"timestamp":"2026-12-10T09:00:00Z","threadId":"v1f-%d","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}`+"\n", i)
+		}
+		_ = os.WriteFile(filepath.Join(dir, v1ScoresName), []byte(v1Buf.String()), 0o600)
+		if _, err := MigrateV1Ledger(loaded, dir, "proj", false); err != nil {
+			t.Fatal(err)
+		}
+		evs, corr, _ := readLedgerEvents(dir, loaded)
+		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
+		rows := []T3ThreadSummary{
+			{ThreadID: "v1f-0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "v1f-1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "v1f-2", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "v1f-3", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "fresh-ok", ProjectID: "proj", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-10T10:00:00Z"},
+		}
+		for _, tc := range []struct {
+			existingAttempts int
+			wantV1Checks     int
+		}{{199, 1}, {200, 0}} {
+			atts := make([]AttemptedRunRef, 0, tc.existingAttempts)
+			for i := range tc.existingAttempts {
+				atts = append(atts, AttemptedRunRef{ProjectID: "proj", RootThreadID: fmt.Sprintf("a-%03d", i), RunID: "r1"})
+			}
+			sel, serr := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", AttemptedRuns: atts, Threads: &rows}, "proj", "")
+			if serr != nil {
+				t.Fatalf("R26 P2-01 attempts=%d err=%v", tc.existingAttempts, serr)
+			}
+			v1Checks := 0
+			hasFreshOK := false
+			for _, s := range sel.Selected {
+				if s.RootThreadID == "fresh-ok" {
+					hasFreshOK = true
+				}
+				if s.NeedsRunTimestampCheck {
+					v1Checks++
+				}
+			}
+			for _, sk := range sel.Skipped {
+				if sk.NeedsRunTimestampCheck {
+					v1Checks++
+				}
+			}
+			if v1Checks != tc.wantV1Checks || !hasFreshOK {
+				t.Fatalf("R26 P2-01 attempts=%d expected v1Checks=%d and fresh-ok selected, got v1Checks=%d hasFreshOK=%v sel=%+v",
+					tc.existingAttempts, tc.wantV1Checks, v1Checks, hasFreshOK, sel)
+			}
+		}
+	}
+
+	// 3. R26 P2-02: Fresh V1 enrichment MUST NOT starve ready pending work AND >200 fresh V1 rows must make cross-cycle progress!
+	{
+		dir := t.TempDir()
+		var v1Buf strings.Builder
+		for i := range 201 {
+			fmt.Fprintf(&v1Buf, `{"timestamp":"2026-12-10T09:00:00Z","threadId":"fv-%03d","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}`+"\n", i)
+		}
+		_ = os.WriteFile(filepath.Join(dir, v1ScoresName), []byte(v1Buf.String()), 0o600)
+		if _, err := MigrateV1Ledger(loaded, dir, "proj", false); err != nil {
+			t.Fatal(err)
+		}
+		evFalse := false
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "ready-pend", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z", EvidenceComplete: &evFalse,
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		evs, corr, _ := readLedgerEvents(dir, loaded)
+		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
+
+		// Fixture A: 200 fresh uncertain V1 rows + 1 ready pending run -> ready-pend MUST be selected immediately!
+		rowsA := make([]T3ThreadSummary, 0, 201)
+		for i := range 200 {
+			rowsA = append(rowsA, T3ThreadSummary{ThreadID: fmt.Sprintf("fv-%03d", i), ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T08:00:00Z"})
+		}
+		rowsA = append(rowsA, T3ThreadSummary{ThreadID: "ready-pend", ProjectID: "proj", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
+		selA, err := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", Threads: &rowsA}, "proj", "")
+		if err != nil || selA.SelectedCount != 1 || selA.Selected[0].RootThreadID != "ready-pend" {
+			t.Fatalf("R26 P2-02 ready pending run must NOT be starved by 200 fresh V1 rows: err=%v sel=%+v", err, selA)
+		}
+		// Confirm pre-cutoff on fv-000 -> emits ConfirmedV1Cutoffs hint -> persisting it permanently skips fv-000!
+		rowsConfirm := []T3ThreadSummary{
+			{ThreadID: "fv-000", ProjectID: "proj", LatestRunID: "r2", Status: "completed", LastRunCompletedAt: "2026-12-10T08:00:00Z"},
+		}
+		selConf, err := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", Threads: &rowsConfirm}, "proj", "")
+		if err != nil || len(selConf.ConfirmedV1Cutoffs) != 1 || selConf.ConfirmedV1Cutoffs[0].RootThreadID != "fv-000" {
+			t.Fatalf("R26 P2-02 confirmed fresh pre-cutoff V1 row must emit ConfirmedV1Cutoffs hint: err=%v sel=%+v", err, selConf)
+		}
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "fv-000", RunID: "r2", Status: "completed",
+			RecordedAt: "2026-12-11T10:05:00Z", TaskFinishedAt: "2026-12-10T08:00:00Z",
+			EvidenceComplete: &evFalse, DismissReason: "covered_by_v1_legacy_cutoff",
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatalf("R26 P2-02 persisting ConfirmedV1Cutoffs dismissal failed: %v", err)
+		}
+
+		// Fixture B: 201 fresh uncertain V1 rows (without dismissing) -> Cycle 1 advances offset to 200; Cycle 2 reaches row #201!
+		rows201 := make([]T3ThreadSummary, 0, 201)
+		for i := range 201 {
+			rows201 = append(rows201, T3ThreadSummary{ThreadID: fmt.Sprintf("fv-%03d", i), ProjectID: "proj", LatestRunID: "r3", Status: "completed", UpdatedAt: "2026-12-10T08:00:00Z"})
+		}
+		evsB, corrB, _ := readLedgerEvents(dir, loaded)
+		stB := ComputeLedgerState(loaded, evsB, corrB, "proj", nil)
+		var atts []AttemptedRunRef
+		offset := 0
+		seen201 := map[string]bool{}
+		for range 11 {
+			sel, serr := SelectCandidates(loaded, stB, T3ThreadListInput{ProjectID: "proj", PendingOffset: offset, AttemptedRuns: atts, Threads: &rows201}, "proj", "")
+			if serr != nil {
+				t.Fatal(serr)
+			}
+			for _, sk := range sel.Skipped {
+				if sk.NeedsRunTimestampCheck {
+					seen201[sk.RootThreadID] = true
+					atts = append(atts, AttemptedRunRef{ProjectID: "proj", RootThreadID: sk.RootThreadID, RunID: sk.RunID})
+				}
+			}
+			offset = sel.NextPendingOffset
+			if sel.PendingCycleComplete {
+				break
+			}
+		}
+		if len(seen201) != 200 || offset != 200 {
+			t.Fatalf("R26 P2-02 cycle 1 must check 200 rows and advance nextPendingOffset=200, got seen=%d offset=%d", len(seen201), offset)
+		}
+		// Cycle 2 resumes at offset=200 with empty cycle attempts -> MUST immediately check row #201 (`fv-200`)!
+		selC2, err := SelectCandidates(loaded, stB, T3ThreadListInput{ProjectID: "proj", PendingOffset: offset, Threads: &rows201}, "proj", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reached200 := false
+		for _, sk := range selC2.Skipped {
+			if sk.RootThreadID == "fv-200" && sk.NeedsRunTimestampCheck {
+				reached200 = true
+			}
+		}
+		if !reached200 {
+			t.Fatalf("R26 P2-02 cycle 2 resuming at offset=200 must reach 201st row fv-200")
+		}
+	}
+
+	// 4. R26 P2-03: Historical multi-category PR event covering only one of two declared categories MUST NOT replay partially!
+	{
+		dir := t.TempDir()
+		for _, tc := range []struct{ id, cat string }{{"tA", "alpha"}, {"tB", "beta"}} {
+			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "proj", RootThreadID: tc.id, RunID: "r1", Status: "completed",
+				RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: tc.cat}},
+			}, "rev", "drv", "mdl"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		halfEv := LedgerEvent{
+			SchemaVersion: 2, Event: "pr_opened", EventID: "evt-r26-p203-half",
+			RecordedAt: "2026-12-11T10:00:00Z", ProjectID: "proj", Source: "live",
+			Finding: &LedgerFinding{
+				Categories: []string{"alpha", "beta"},
+				TaskKeys:   []string{"proj|tA|r1"},
+				RefType:    "pr",
+				RefURL:     "https://example.invalid/org/repo/pull/203",
+			},
+		}
+		hb, _ := marshalJSONNoEscape(halfEv)
+		evPath := filepath.Join(dir, eventsV2Name)
+		orig, _ := os.ReadFile(evPath) //nolint:gosec // temp ledger fixture
+		_ = os.WriteFile(evPath, append(orig, append(hb, '\n')...), 0o600)
+		evs, corr, err := readLedgerEvents(dir, loaded)
+		if err != nil || corr != 1 {
+			t.Fatalf("R26 P2-03 half-covered historical pr_opened must be flagged corrupt on replay: err=%v corr=%d", err, corr)
+		}
+		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
+		if st.Findings["alpha"].Status != "observed" || st.Findings["beta"].Status != "observed" {
+			t.Fatalf("R26 P2-03 replay must leave both alpha and beta in observed (zero partial apply): alpha=%+v beta=%+v", st.Findings["alpha"], st.Findings["beta"])
+		}
+	}
+
+	// 5. R26 P2-04: Order-independent mixed PR merge/close AND preserving verification on older merge backfill!
+	{
+		pr1 := "https://example.invalid/org/repo/pull/241"
+		pr2 := "https://example.invalid/org/repo/pull/242"
+		for _, mergeFirst := range []bool{true, false} {
+			dir := t.TempDir()
+			v1Dual := `{"timestamp":"2026-12-10T09:00:00Z","threadId":"d1","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"mix_cat"},"testQuality":{"label":"well_tested","score":1,"category":"pass"},"resolved":true,"prUrl":"` + pr1 + `"}` + "\n" +
+				`{"timestamp":"2026-12-10T09:05:00Z","threadId":"d2","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"mix_cat"},"testQuality":{"label":"well_tested","score":1,"category":"pass"},"resolved":true,"prUrl":"` + pr2 + `"}` + "\n"
+			_ = os.WriteFile(filepath.Join(dir, v1ScoresName), []byte(v1Dual), 0o600)
+			if _, err := MigrateV1Ledger(loaded, dir, "proj", false); err != nil {
+				t.Fatal(err)
+			}
+			doMerge := func() (*LedgerStateV2, error) {
+				_, st, err := RecordFindingTransition(loaded, dir, FindingInput{
+					ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T11:00:00Z",
+					Finding: LedgerFinding{Categories: []string{"mix_cat"}, RefType: "pr", RefURL: pr1, MergedAt: "2026-12-11T11:00:00Z"},
+				})
+				return st, err
+			}
+			doClose := func() (*LedgerStateV2, error) {
+				_, st, err := RecordFindingTransition(loaded, dir, FindingInput{
+					ProjectID: "proj", Event: "pr_closed", RecordedAt: "2026-12-11T12:00:00Z",
+					Finding: LedgerFinding{Categories: []string{"mix_cat"}, RefType: "pr", RefURL: pr2},
+				})
+				return st, err
+			}
+			var st *LedgerStateV2
+			var err error
+			if mergeFirst {
+				if _, err = doMerge(); err != nil {
+					t.Fatal(err)
+				}
+				st, err = doClose()
+			} else {
+				if _, err = doClose(); err != nil {
+					t.Fatal(err)
+				}
+				st, err = doMerge()
+			}
+			if err != nil || st.Findings["mix_cat"].Status != "monitoring" || st.Findings["mix_cat"].ActiveRefURL != pr1 {
+				t.Fatalf("R26 P2-04A mergeFirst=%v expected status=monitoring activeRef=%s, got err=%v finding=%+v",
+					mergeFirst, pr1, err, st.Findings["mix_cat"])
+			}
+		}
+
+		// Reproduction B: Verified PR 102 (11:00) MUST remain verified after backfilling older PR 101 (10:00)!
+		dirB := t.TempDir()
+		pr101 := "https://example.invalid/org/repo/pull/101"
+		pr102 := "https://example.invalid/org/repo/pull/102"
+		if _, _, err := RecordJudgeScores(loaded, dirB, JudgeInput{
+			ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "ver_cat"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordFindingTransition(loaded, dirB, FindingInput{
+			ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T11:00:00Z",
+			Finding: LedgerFinding{Categories: []string{"ver_cat"}, RefType: "pr", RefURL: pr102, MergedAt: "2026-12-11T11:00:00Z"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 20 {
+			if _, _, err := RecordJudgeScores(loaded, dirB, JudgeInput{
+				ProjectID: "proj", RootThreadID: fmt.Sprintf("p-%02d", i), RunID: "r1", Status: "completed",
+				RecordedAt: "2026-12-11T12:00:00Z", TaskFinishedAt: "2026-12-11T12:00:00Z",
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+			}, "rev", "drv", "mdl"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, stV, err := RecordFindingTransition(loaded, dirB, FindingInput{
+			ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T13:00:00Z",
+			Finding: LedgerFinding{Categories: []string{"ver_cat"}, RefType: "pr", RefURL: pr102},
+		}); err != nil || stV.Findings["ver_cat"].Status != "verified" {
+			t.Fatalf("R26 P2-04B initial verification failed: err=%v finding=%+v", err, stV.Findings["ver_cat"])
+		}
+		if _, stAfterBackfill, err := RecordFindingTransition(loaded, dirB, FindingInput{
+			ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T14:00:00Z",
+			Finding: LedgerFinding{Categories: []string{"ver_cat"}, RefType: "pr", RefURL: pr101, MergedAt: "2026-12-11T10:00:00Z"},
+		}); err != nil || stAfterBackfill.Findings["ver_cat"].Status != "verified" || stAfterBackfill.Findings["ver_cat"].ActiveRefURL != pr102 {
+			t.Fatalf("R26 P2-04B older merge backfill must preserve verified status on pr102: err=%v finding=%+v", err, stAfterBackfill.Findings["ver_cat"])
+		}
+	}
+
+	// 6. R26 P2-05: Exact retries of chained finding events (`1 -> 2 -> 1 -> 1`) AND immediate `pr_opened`/`pr_closed` retries MUST be idempotent!
+	{
+		dir := t.TempDir()
+		sameTS := "2026-12-11T10:00:00Z"
+		iss1 := "https://github.com/opengent7/opengent/issues/1"
+		iss2 := "https://github.com/opengent7/opengent/issues/2"
+		var ids []string
+		for _, ref := range []string{iss1, iss2, iss1, iss1} {
+			ev, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+				ProjectID: "proj", Event: "finding_observed", RecordedAt: sameTS,
+				Finding: LedgerFinding{Categories: []string{"retry_cat"}, RefType: "issue", RefURL: ref},
+			})
+			if err != nil {
+				t.Fatalf("R26 P2-05 finding_observed %s failed: %v", ref, err)
+			}
+			ids = append(ids, ev.EventID)
+		}
+		evs, corr, _ := readLedgerEvents(dir, loaded)
+		if corr != 0 || len(evs) != 3 || ids[2] != ids[3] || ids[0] == ids[2] {
+			t.Fatalf("R26 P2-05 1->2->1->1 must produce 3 events with 4th retrying 3rd chained ID: len=%d corr=%d ids=%v", len(evs), corr, ids)
+		}
+		// Immediate exact retries of pr_opened and pr_closed MUST also be idempotent!
+		prURL := "https://example.invalid/org/repo/pull/205"
+		evOpen1, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+			ProjectID: "proj", Event: "pr_opened", RecordedAt: sameTS,
+			Finding: LedgerFinding{Categories: []string{"retry_cat"}, RefType: "pr", RefURL: prURL},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		evOpen2, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+			ProjectID: "proj", Event: "pr_opened", RecordedAt: sameTS,
+			Finding: LedgerFinding{Categories: []string{"retry_cat"}, RefType: "pr", RefURL: prURL},
+		})
+		if err != nil || evOpen2.EventID != evOpen1.EventID {
+			t.Fatalf("R26 P2-05 immediate exact retry of pr_opened must be idempotent: err=%v id1=%s id2=%s", err, evOpen1.EventID, evOpen2.EventID)
+		}
+		evClose1, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+			ProjectID: "proj", Event: "pr_closed", RecordedAt: sameTS,
+			Finding: LedgerFinding{Categories: []string{"retry_cat"}, RefType: "pr", RefURL: prURL},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		evClose2, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+			ProjectID: "proj", Event: "pr_closed", RecordedAt: sameTS,
+			Finding: LedgerFinding{Categories: []string{"retry_cat"}, RefType: "pr", RefURL: prURL},
+		})
+		if err != nil || evClose2.EventID != evClose1.EventID {
+			t.Fatalf("R26 P2-05 immediate exact retry of pr_closed must be idempotent: err=%v id1=%s id2=%s", err, evClose1.EventID, evClose2.EventID)
+		}
+	}
+
+	// 7. R26 P2-06: Scorer with `samplingRate: 0` MUST NOT be mandatory; partial sampling rates (e.g. 50) rejected!
+	{
+		zeroRepo := copyFactorySpec(t)
+		tqPath := filepath.Join(zeroRepo, ".factory", "scorers", "test-quality", "scorer.md")
+		tqRaw, err := os.ReadFile(tqPath) //nolint:gosec // temp repo fixture
+		if err != nil {
+			t.Fatal(err)
+		}
+		tqZero := strings.Replace(string(tqRaw), "samplingRate: 100", "samplingRate: 0", 1)
+		_ = os.WriteFile(tqPath, []byte(tqZero), 0o600)
+		loadedZero, err := LoadAndValidateFactory(zeroRepo)
+		if err != nil {
+			t.Fatalf("R26 P2-06 samplingRate=0 on one scorer must validate cleanly: %v", err)
+		}
+		dir := t.TempDir()
+		if _, _, err := RecordJudgeScores(loadedZero, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "s-1", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		evs, corr, _ := readLedgerEvents(dir, loadedZero)
+		st := ComputeLedgerState(loadedZero, evs, corr, "proj", nil)
+		rows := []T3ThreadSummary{{ThreadID: "s-1", ProjectID: "proj", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T09:00:00Z"}}
+		sel, err := SelectCandidates(loadedZero, st, T3ThreadListInput{ProjectID: "proj", Threads: &rows}, "proj", "")
+		if err != nil || !slices.Equal(sel.RequiredScorers, []string{"efficiency"}) || sel.SelectedCount != 0 {
+			t.Fatalf("R26 P2-06 disabled scorer must not be mandatory: err=%v req=%v selected=%d", err, sel.RequiredScorers, sel.SelectedCount)
+		}
+		// Partial samplingRate: 50 MUST be rejected during check!
+		tqHalf := strings.Replace(string(tqRaw), "samplingRate: 100", "samplingRate: 50", 1)
+		_ = os.WriteFile(tqPath, []byte(tqHalf), 0o600)
+		if _, err := LoadAndValidateFactory(zeroRepo); err == nil {
+			t.Fatalf("R26 P2-06 unsupported partial samplingRate=50 must fail validation")
+		}
+	}
+
+	// 8. R26 P2-07: Concurrent projects in a shared ledger MUST NOT consume each other's scoring budgets!
+	{
+		dir := t.TempDir()
+		for i := range 20 {
+			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "B", RootThreadID: fmt.Sprintf("b-%02d", i), RunID: "r1", Status: "completed",
+				RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+			}, "rev", "drv", "mdl"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		evs, corr, _ := readLedgerEvents(dir, loaded)
+		// Report for A: project-scoped ledgerScoredEvents == 0, global ledgerEventsTotal == 20!
+		stA := ComputeLedgerState(loaded, evs, corr, "A", nil)
+		if stA.TotalEvents != 0 || stA.LedgerEventsTotal != 20 || stA.LedgerScoredEvents != 0 {
+			t.Fatalf("R26 P2-07 project A report baseline mismatch: total=%d global=%d scored=%d", stA.TotalEvents, stA.LedgerEventsTotal, stA.LedgerScoredEvents)
+		}
+		// CLI select-candidates path computes unfiltered state then filters by --project-id A!
+		stUnfiltered := ComputeLedgerState(loaded, evs, corr, "", nil)
+		rowsA := []T3ThreadSummary{{ThreadID: "a-00", ProjectID: "A", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
+		selA, err := SelectCandidates(loaded, stUnfiltered, T3ThreadListInput{ProjectID: "A", Threads: &rowsA}, "A", "")
+		if err != nil || selA.LedgerEventsTotal != 20 || selA.LedgerScoredEvents != 0 {
+			t.Fatalf("R26 P2-07 select-candidates for A must report project-scoped ledgerScoredEvents=0 (global=20): err=%v sel=%+v", err, selA)
+		}
+		// Project A first score with cycleBaselineEvents=0, remainingBudget=20 MUST succeed!
+		base0, rem20 := 0, 20
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "A", RootThreadID: "a-00", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			RemainingBudget: &rem20, CycleBaselineEvents: &base0,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatalf("R26 P2-07 project A score with baseline=0 must succeed despite project B's 20 scores: %v", err)
+		}
+		// Project B 21st score with cycleBaselineEvents=0 MUST fail!
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "B", RootThreadID: "b-20", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:01:00Z", TaskFinishedAt: "2026-12-11T10:01:00Z",
+			RemainingBudget: &rem20, CycleBaselineEvents: &base0,
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err == nil {
+			t.Fatalf("R26 P2-07 project B 21st score must fail batchSize check")
+		}
+	}
+
+	// 9. R26 P3-01: Valid scored taskKey up to 3*256+2 (e.g. 185+184+184+2 = 555 bytes) MUST be accepted in finding.taskKeys[]!
+	{
+		dir := t.TempDir()
+		proj185 := strings.Repeat("p", 185)
+		th184 := strings.Repeat("t", 184)
+		run184 := strings.Repeat("r", 184)
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: proj185, RootThreadID: th184, RunID: run184, Status: "completed",
+			RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "long_tk_cat"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatalf("R26 P3-01 score-record with 185/184/184 IDs failed: %v", err)
+		}
+		longTK := taskKeyFor(proj185, th184, run184)
+		if len(longTK) != 555 {
+			t.Fatalf("expected 555-byte taskKey, got %d", len(longTK))
+		}
+		if _, st, err := RecordFindingTransition(loaded, dir, FindingInput{
+			ProjectID: proj185, Event: "pr_opened", RecordedAt: "2026-12-11T10:00:00Z",
+			Finding: LedgerFinding{
+				Categories: []string{"long_tk_cat"},
+				TaskKeys:   []string{longTK},
+				RefType:    "pr",
+				RefURL:     "https://example.invalid/org/repo/pull/301",
+			},
+		}); err != nil || st.Findings["long_tk_cat"].Status != "pr_open" {
+			t.Fatalf("R26 P3-01 pr_opened must accept valid 555-byte taskKey: err=%v finding=%+v", err, st.Findings["long_tk_cat"])
+		}
+		if _, corr, err := readLedgerEvents(dir, loaded); err != nil || corr != 0 {
+			t.Fatalf("R26 P3-01 replay with 555-byte taskKey must have 0 corrupt lines: err=%v corr=%d", err, corr)
+		}
+	}
+}

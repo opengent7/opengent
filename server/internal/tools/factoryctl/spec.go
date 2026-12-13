@@ -195,6 +195,32 @@ type ScorerDef struct {
 	RubricDigest string        `yaml:"-"`
 }
 
+// ScorerAutoEnabled reports whether a scorer participates in automatic scoring per upstream scorer.schema.json
+// (`samplingRate` defaults to 100 when omitted; `0` disables automatic scoring) (R26 P2-06).
+func ScorerAutoEnabled(sc *ScorerDef) bool {
+	if sc == nil {
+		return false
+	}
+	if sc.SamplingRate == nil {
+		return true
+	}
+	return *sc.SamplingRate > 0
+}
+
+// RequiredActiveScorerSlugs returns sorted slugs of all scorers enabled for automatic scoring (`samplingRate > 0`).
+func (f *LoadedFactory) RequiredActiveScorerSlugs() []string {
+	if f == nil {
+		return nil
+	}
+	var out []string
+	for _, slug := range sortedKeys(f.Scorers) {
+		if ScorerAutoEnabled(f.Scorers[slug]) {
+			out = append(out, slug)
+		}
+	}
+	return out
+}
+
 type ScorerLabel struct {
 	Value       string  `yaml:"value"`
 	Score       float64 `yaml:"score"`
@@ -680,7 +706,13 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 					addErr("scorers/%s/scorer.md: runner %q not found under runners/", slug, *sc.Runner)
 				}
 			}
+			if sc.SamplingRate != nil && *sc.SamplingRate != 0 && *sc.SamplingRate != 100 {
+				addErr("scorers/%s/scorer.md: samplingRate %.4g is unsupported by deterministic factoryctl (use 0 to disable automatic scoring or 100 for all eligible runs)", slug, *sc.SamplingRate)
+			}
 			loaded.Scorers[slug] = &sc
+		}
+		if len(loaded.Scorers) > 0 && len(loaded.RequiredActiveScorerSlugs()) == 0 {
+			addErr("scorers/: at least one scorer must have samplingRate > 0 for automatic scoring")
 		}
 	} else if !errors.Is(serr, os.ErrNotExist) {
 		addErr("read scorers/: %v", serr)
