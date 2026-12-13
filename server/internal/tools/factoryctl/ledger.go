@@ -1112,6 +1112,7 @@ type containerSecretSummary struct {
 	isScalarUserPassFlag        bool
 	isScalarBundledCurlUserFlag bool
 	isScalarCurlCmd             bool
+	isScalarCurlInlineSecret    bool
 	isScalarSafeCLIFlag         bool
 	isScalarNonRedactedArg      bool
 	isScalarNonRedactedUserPass bool
@@ -1201,7 +1202,11 @@ func isCurlCommandToken(tok string) bool {
 	return strings.EqualFold(base, "curl") || strings.EqualFold(base, "curl.exe")
 }
 
-// isBundledCurlUserFlag detects short-flag bundles ending in `u` or `U` (e.g. `-su`, `-sSu`, `-fu`)
+func isCurlShortFlagChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '#'
+}
+
+// isBundledCurlUserFlag detects short-flag bundles ending in `u` or `U` (e.g. `-su`, `-sSu`, `-4u`, `-6U`, `-fu`)
 // when scanning a `curl` invocation.
 func isBundledCurlUserFlag(tok string) bool {
 	clean, _ := unwrapCLITokenDecorations(tok)
@@ -1213,8 +1218,7 @@ func isBundledCurlUserFlag(tok string) bool {
 		return false
 	}
 	for i := 0; i < len(flags); i++ {
-		c := flags[i]
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+		if !isCurlShortFlagChar(flags[i]) {
 			return false
 		}
 	}
@@ -1250,18 +1254,37 @@ func hasCLIUserCredCue(s, lower string) bool {
 	return strings.Contains(lower, "-u") || strings.Contains(lower, "user") || strings.Contains(lower, "curl")
 }
 
+func checkStandaloneEnvSecret(tok string) error {
+	clean, _ := unwrapCLITokenDecorations(tok)
+	if clean == "" || strings.HasPrefix(clean, "-") || strings.ContainsAny(clean, " \t\r\n") {
+		return nil
+	}
+	k, v, hasEq := strings.Cut(clean, "=")
+	if !hasEq || k == "" || !isSensitiveKeyName(strings.TrimSpace(k)) {
+		return nil
+	}
+	vClean, _ := unwrapCLITokenDecorations(v)
+	if vClean != "" && !safeRedactionValue.MatchString(vClean) {
+		return errors.New("payload rejected: matched plaintext credential assignment")
+	}
+	return nil
+}
+
 func checkInlineCLIFlagSecret(tok string) error {
 	return checkInlineCLIFlagSecretWithContext(tok, false)
 }
 
-func checkInlineCLIFlagSecretWithContext(tok string, strictNumeric bool) error {
+func checkInlineCLIFlagSecretWithContext(tok string, strictCurl bool) error {
 	clean, _ := unwrapCLITokenDecorations(tok)
-	if !strings.HasPrefix(clean, "-") || strings.HasPrefix(clean, "---") {
+	if !strings.HasPrefix(clean, "-") || len(clean) < 2 || strings.HasPrefix(clean, "---") {
 		return nil
 	}
-	body := strings.TrimPrefix(strings.TrimPrefix(clean, "-"), "-")
-	flagName, val, hasEq := strings.Cut(body, "=")
-	if hasEq {
+	if strings.HasPrefix(clean, "--") {
+		body := clean[2:]
+		flagName, val, hasEq := strings.Cut(body, "=")
+		if !hasEq {
+			return nil
+		}
 		fn := strings.TrimSpace(flagName)
 		if fn == "" {
 			return nil
@@ -1273,15 +1296,51 @@ func checkInlineCLIFlagSecretWithContext(tok string, strictNumeric bool) error {
 			}
 			return nil
 		}
-		if isUserPassCLIFlagName(fn) && isNonRedactedUserPassCredential(val, strictNumeric) {
+		if isUserPassCLIFlagName(fn) && isNonRedactedUserPassCredential(val, strictCurl) {
 			return errors.New("payload rejected: matched plaintext CLI user:password credential option")
 		}
 		return nil
 	}
-	// Attached short curl auth option (`-uuser:SECRET`, `-u:SECRET`, `-Uuser:SECRET`).
-	if len(clean) > 2 && clean[0] == '-' && (clean[1] == 'u' || clean[1] == 'U') && strings.Contains(clean[2:], ":") {
-		if isNonRedactedUserPassCredential(clean[2:], strictNumeric) {
+	// Single-dash options: check named `-flag=val` first (only when flag name has no ':'),
+	// then check attached `-u<cred>` / `-U<cred>` (including values containing `=`, e.g. base64 `==`),
+	// and when inside a curl invocation check bundled short flags with attached credentials (`-sSualice:PASS`, `-4ualice:PASS`).
+	body := clean[1:]
+	if flagName, val, hasEq := strings.Cut(body, "="); hasEq {
+		fn := strings.TrimSpace(flagName)
+		if fn != "" && !strings.Contains(fn, ":") {
+			if isSensitiveKeyName(fn) {
+				cleanVal, _ := unwrapCLITokenDecorations(val)
+				if cleanVal != "" && !safeRedactionValue.MatchString(cleanVal) {
+					return errors.New("payload rejected: matched plaintext CLI credential option")
+				}
+				return nil
+			}
+			if isUserPassCLIFlagName(fn) {
+				if isNonRedactedUserPassCredential(val, strictCurl) {
+					return errors.New("payload rejected: matched plaintext CLI user:password credential option")
+				}
+				return nil
+			}
+		}
+	}
+	if len(clean) > 2 && (clean[1] == 'u' || clean[1] == 'U') && strings.Contains(clean[2:], ":") {
+		if isNonRedactedUserPassCredential(clean[2:], strictCurl) {
 			return errors.New("payload rejected: matched plaintext CLI user:password credential option")
+		}
+	}
+	if strictCurl && len(clean) > 3 && strings.Contains(clean[2:], ":") {
+		for idx := 1; idx < len(clean)-1; idx++ {
+			c := clean[idx]
+			if c == 'u' || c == 'U' {
+				rest := clean[idx+1:]
+				if rest != "" && isNonRedactedUserPassCredential(rest, true) {
+					return errors.New("payload rejected: matched plaintext CLI user:password credential option")
+				}
+				break
+			}
+			if !isCurlShortFlagChar(c) {
+				break
+			}
 		}
 	}
 	return nil
@@ -1298,6 +1357,7 @@ func summarizeScalarForContainers(raw string) containerSecretSummary {
 		isScalarUserPassFlag:        isUserPassCLIFlagToken(clean),
 		isScalarBundledCurlUserFlag: isBundledCurlUserFlag(clean),
 		isScalarCurlCmd:             isCurlCommandToken(clean),
+		isScalarCurlInlineSecret:    checkInlineCLIFlagSecretWithContext(clean, true) != nil,
 		isScalarSafeCLIFlag:         safeCLIFlagToken.MatchString(clean),
 		isScalarNonRedactedArg:      clean != "" && !safeRedactionValue.MatchString(clean),
 		isScalarNonRedactedUserPass: isNonRedactedUserPassCredential(clean, false),
@@ -1384,6 +1444,9 @@ func scanJSONValue(dec *json.Decoder, underSensitiveKey, rejectDuplicateKeys boo
 				if childSum.isScalarCurlCmd {
 					sawCurlCmd = true
 				}
+				if sawCurlCmd && childSum.isScalarCurlInlineSecret {
+					return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI user:password credential option in argv sequence")
+				}
 				if prevWasSensitiveFlag && childSum.isScalarNonRedactedArg && !childSum.isScalarSafeCLIFlag {
 					return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI credential option in argv sequence")
 				}
@@ -1413,6 +1476,9 @@ func scanJSONValue(dec *json.Decoder, underSensitiveKey, rejectDuplicateKeys boo
 			return containerSecretSummary{}, errors.New("payload rejected: sensitive credential key holds non-redacted value")
 		}
 		if err := checkInlineCLIFlagSecret(v); err != nil {
+			return containerSecretSummary{}, err
+		}
+		if err := checkStandaloneEnvSecret(v); err != nil {
 			return containerSecretSummary{}, err
 		}
 		if serr := checkNoSecretsDepthBudget(v, depth+1, budget); serr != nil {
@@ -1667,13 +1733,13 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 			}
 		}
 	}
-	// P1-04 / R21 P1-02 / R23 P1-02: Bounded token-aware CLI credential detection.
-	// Run whenever '-' is present AND either a sensitive key cue appears OR shell quote/escape splicing
-	// (`'`, `"`, `` ` ``, `\`) could split a flag name (e.g. `tool --pa'ss'word DUMMY`, `tool --pa\ssword DUMMY`),
-	// or when shell quote-spliced `KEY=VAL` assignments appear (e.g. `password=''DUMMY`).
+	if err := checkStandaloneEnvSecret(s); err != nil {
+		return err
+	}
+	// P1-04 / R21 P1-02 / R23 P1-02 / R28 P1-01: Bounded token-aware CLI & shell env assignment detection.
 	hasShellQuoteOrEsc := strings.ContainsAny(s, "'\"`\\")
 	if (strings.Contains(s, "-") && (mayContainSensitiveKeyCore(s, lower) || hasShellQuoteOrEsc || hasCLIUserCredCue(s, lower))) ||
-		(strings.Contains(s, "=") && hasShellQuoteOrEsc) {
+		(strings.Contains(s, "=") && (hasShellQuoteOrEsc || mayContainSensitiveKeyCore(s, lower))) {
 		if err := checkCLICredentialFlags(s, depth, budget); err != nil {
 			return err
 		}
@@ -1710,6 +1776,50 @@ func scanCompositeTokenValue(s string, pos int, stopOnAmp bool) (string, bool) {
 	}
 	var segs []tokenSeg
 	i := pos
+	// R28 P1-01: Do not return empty when a plaintext secret value begins with `,`, `}`, or a non-object `{`
+	// (e.g. `PGPASSWORD=,Q28Demo`, `dbPassword: {Q28Demo}`, `apiToken=}Q28Demo`), while keeping valid JSON
+	// objects (`{"nested":"***"}`, `{}`) and YAML flow mappings (`{name: K, value: "[REDACTED]"}`) deferred to
+	// their dedicated structured scanners!
+	if i < n {
+		lead := s[i]
+		consumeLeadingLiteral := false
+		switch lead {
+		case ',':
+			if i+1 < n && s[i+1] != ' ' && s[i+1] != '\t' && s[i+1] != '\r' && s[i+1] != '\n' && s[i+1] != '\f' && s[i+1] != '}' && s[i+1] != ']' {
+				consumeLeadingLiteral = true
+			}
+		case '}':
+			if i+1 < n && s[i+1] != ' ' && s[i+1] != '\t' && s[i+1] != '\r' && s[i+1] != '\n' && s[i+1] != '\f' && s[i+1] != ',' && s[i+1] != '}' && s[i+1] != ']' {
+				consumeLeadingLiteral = true
+			}
+		case '{':
+			isStructuredObj := false
+			dec := json.NewDecoder(strings.NewReader(s[i:]))
+			var probe map[string]any
+			if dec.Decode(&probe) == nil {
+				isStructuredObj = true
+			} else if closeIdx := strings.IndexByte(s[i:], '}'); closeIdx > 0 {
+				inner := strings.TrimSpace(s[i+1 : i+closeIdx])
+				if inner == "" || strings.Contains(inner, ":") {
+					isStructuredObj = true
+				}
+			}
+			if !isStructuredObj {
+				consumeLeadingLiteral = true
+			}
+		}
+		if consumeLeadingLiteral {
+			start := i
+			for i < n {
+				c := s[i]
+				if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == ';' || (stopOnAmp && c == '&') {
+					break
+				}
+				i++
+			}
+			return strings.TrimSpace(s[start:i]), false
+		}
+	}
 	for i < n {
 		ch := s[i]
 		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f' || ch == ',' || ch == ';' || ch == '}' || ch == '{' || (stopOnAmp && ch == '&') {
@@ -2442,6 +2552,9 @@ func scanYAMLNodeNoSecrets(node *yaml.Node, underSensitiveKey bool, depth int, b
 			if childSum.isScalarCurlCmd {
 				sawCurlCmd = true
 			}
+			if sawCurlCmd && childSum.isScalarCurlInlineSecret {
+				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI user:password credential option in YAML sequence")
+			}
 			if prevWasSensitiveFlag && childSum.isScalarNonRedactedArg && !childSum.isScalarSafeCLIFlag {
 				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI credential option in YAML sequence")
 			}
@@ -2519,6 +2632,9 @@ func scanYAMLNodeNoSecrets(node *yaml.Node, underSensitiveKey bool, depth int, b
 		// under the shared depth and operation budgets so nested YAML/JSON/CLI credentials cannot hide inside scalars.
 		if node.Value != "" {
 			if err := checkInlineCLIFlagSecret(node.Value); err != nil {
+				return containerSecretSummary{}, err
+			}
+			if err := checkStandaloneEnvSecret(node.Value); err != nil {
 				return containerSecretSummary{}, err
 			}
 			if serr := checkNoSecretsDepthBudget(node.Value, depth+1, budget); serr != nil {
@@ -3272,6 +3388,9 @@ func checkDecodedValueNoSecretsFlag(v any, underSensitiveKey bool, depth int, bu
 		if err := checkInlineCLIFlagSecret(val); err != nil {
 			return containerSecretSummary{}, err
 		}
+		if err := checkStandaloneEnvSecret(val); err != nil {
+			return containerSecretSummary{}, err
+		}
 		if err := checkNoSecretsDepthBudget(val, depth, budget); err != nil {
 			return containerSecretSummary{}, err
 		}
@@ -3300,6 +3419,9 @@ func checkDecodedValueNoSecretsFlag(v any, underSensitiveKey bool, depth int, bu
 			}
 			if childSum.isScalarCurlCmd {
 				sawCurlCmd = true
+			}
+			if sawCurlCmd && childSum.isScalarCurlInlineSecret {
+				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI user:password credential option in argv sequence")
 			}
 			if prevWasSensitiveFlag && childSum.isScalarNonRedactedArg && !childSum.isScalarSafeCLIFlag {
 				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI credential option in argv sequence")
@@ -3978,42 +4100,170 @@ type liveTaskWatermark struct {
 	isPending bool
 }
 
+type replayRefRec struct {
+	refKey     string
+	refURL     string
+	status     string // pr_open | merged | closed | reopened
+	everMerged bool
+	mergedAt   time.Time
+}
+
+type replayCauseState struct {
+	refs         map[string]*replayRefRec
+	refOrder     []string
+	activeRefKey string
+}
+
 type replayIntegrityState struct {
-	seenIDs               map[string]LedgerEvent
-	taskScores            map[string]map[string]LedgerScore
-	latestScorerEvent     map[string]map[string]string
-	taskFinishedAt        map[string]time.Time
-	taskEffectiveTime     map[string]time.Time
-	hasScoredFinishedAt   map[string]bool
-	latestTimestampEvent  map[string]string
-	supersededPendingIDs  map[string]bool
-	failedByCause         map[replayCauseKey]map[string]bool
-	knownRefsByCause      map[replayCauseKey][]string
-	openRefsByCause       map[replayCauseKey][]string
-	everMergedRefsByCause map[replayCauseKey][]string
-	legacyCutoffs         map[string]time.Time
-	liveByThread          map[string][]liveTaskWatermark
-	dismissedTasks        map[string]string
+	seenIDs              map[string]LedgerEvent
+	taskScores           map[string]map[string]LedgerScore
+	latestScorerEvent    map[string]map[string]string
+	taskFinishedAt       map[string]time.Time
+	taskEffectiveTime    map[string]time.Time
+	hasScoredFinishedAt  map[string]bool
+	latestTimestampEvent map[string]string
+	supersededPendingIDs map[string]bool
+	failedByCause        map[replayCauseKey]map[string]bool
+	knownRefsByCause     map[replayCauseKey][]string
+	causes               map[replayCauseKey]*replayCauseState
+	legacyCutoffs        map[string]time.Time
+	liveByThread         map[string][]liveTaskWatermark
+	dismissedTasks       map[string]string
 }
 
 func newReplayIntegrityState() *replayIntegrityState {
 	return &replayIntegrityState{
-		seenIDs:               map[string]LedgerEvent{},
-		taskScores:            map[string]map[string]LedgerScore{},
-		latestScorerEvent:     map[string]map[string]string{},
-		taskFinishedAt:        map[string]time.Time{},
-		taskEffectiveTime:     map[string]time.Time{},
-		hasScoredFinishedAt:   map[string]bool{},
-		latestTimestampEvent:  map[string]string{},
-		supersededPendingIDs:  map[string]bool{},
-		failedByCause:         map[replayCauseKey]map[string]bool{},
-		knownRefsByCause:      map[replayCauseKey][]string{},
-		openRefsByCause:       map[replayCauseKey][]string{},
-		everMergedRefsByCause: map[replayCauseKey][]string{},
-		legacyCutoffs:         map[string]time.Time{},
-		liveByThread:          map[string][]liveTaskWatermark{},
-		dismissedTasks:        map[string]string{},
+		seenIDs:              map[string]LedgerEvent{},
+		taskScores:           map[string]map[string]LedgerScore{},
+		latestScorerEvent:    map[string]map[string]string{},
+		taskFinishedAt:       map[string]time.Time{},
+		taskEffectiveTime:    map[string]time.Time{},
+		hasScoredFinishedAt:  map[string]bool{},
+		latestTimestampEvent: map[string]string{},
+		supersededPendingIDs: map[string]bool{},
+		failedByCause:        map[replayCauseKey]map[string]bool{},
+		knownRefsByCause:     map[replayCauseKey][]string{},
+		causes:               map[replayCauseKey]*replayCauseState{},
+		legacyCutoffs:        map[string]time.Time{},
+		liveByThread:         map[string][]liveTaskWatermark{},
+		dismissedTasks:       map[string]string{},
 	}
+}
+
+func ensureReplayCause(rs *replayIntegrityState, ck replayCauseKey) *replayCauseState {
+	cs, ok := rs.causes[ck]
+	if !ok {
+		cs = &replayCauseState{refs: map[string]*replayRefRec{}}
+		rs.causes[ck] = cs
+	}
+	return cs
+}
+
+func findMatchingReplayRef(cs *replayCauseState, targetURL string) (string, *replayRefRec, refMatchKind) {
+	if cs == nil || targetURL == "" {
+		return "", nil, refNoMatch
+	}
+	if rr, ok := cs.refs[targetURL]; ok {
+		return targetURL, rr, refUniqueMatch
+	}
+	var matchedKey string
+	var matchedRec *replayRefRec
+	matchCount := 0
+	for _, rk := range cs.refOrder {
+		rr := cs.refs[rk]
+		if rr.refURL != "" && sameCanonicalRef(rr.refURL, targetURL) {
+			matchedKey = rk
+			matchedRec = rr
+			matchCount++
+		}
+	}
+	switch matchCount {
+	case 0:
+		return "", nil, refNoMatch
+	case 1:
+		return matchedKey, matchedRec, refUniqueMatch
+	default:
+		return "", nil, refAmbiguous
+	}
+}
+
+func selectLatestMergedReplayRef(cs *replayCauseState) (*replayRefRec, bool) {
+	if cs == nil {
+		return nil, false
+	}
+	var best *replayRefRec
+	for _, rk := range cs.refOrder {
+		rr := cs.refs[rk]
+		if rr.status != "merged" {
+			continue
+		}
+		if best == nil || rr.mergedAt.After(best.mergedAt) {
+			best = rr
+			continue
+		}
+		if rr.mergedAt.Equal(best.mergedAt) {
+			aID := rr.refURL
+			if aID == "" {
+				aID = rr.refKey
+			}
+			bID := best.refURL
+			if bID == "" {
+				bID = best.refKey
+			}
+			if aID > bID {
+				best = rr
+			}
+		}
+	}
+	return best, best != nil
+}
+
+func hasOpenReplayRef(cs *replayCauseState) bool {
+	if cs == nil {
+		return false
+	}
+	for _, rk := range cs.refOrder {
+		if cs.refs[rk].status == "pr_open" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasActiveOpenOrMergedReplayRef(cs *replayCauseState) bool {
+	if cs == nil {
+		return false
+	}
+	for _, rk := range cs.refOrder {
+		st := cs.refs[rk].status
+		if st == "pr_open" || st == "merged" {
+			return true
+		}
+	}
+	return false
+}
+
+func reconcileReplayActiveRef(cs *replayCauseState, fallbackReopened bool) {
+	if cs == nil {
+		return
+	}
+	nextOpen := ""
+	for _, rk := range cs.refOrder {
+		if cs.refs[rk].status == "pr_open" {
+			nextOpen = rk
+		}
+	}
+	if nextOpen != "" {
+		cs.activeRefKey = nextOpen
+		return
+	}
+	if !fallbackReopened {
+		if lm, ok := selectLatestMergedReplayRef(cs); ok {
+			cs.activeRefKey = lm.refKey
+			return
+		}
+	}
+	cs.activeRefKey = ""
 }
 
 func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
@@ -4074,8 +4324,10 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 					return fmt.Errorf("conflicting evidence_pending task.finishedAt for %s", tKey)
 				}
 				rs.taskFinishedAt[tKey] = wm.finTime
-				// R24 P1-05: Identical to writer — track latest timestamped evidence_pending until a task_scored records finishedAt.
+				// R24 P1-05 & R28 P2-08: Synchronize late-confirmed evidence_pending timestamp onto taskEffectiveTime
+				// (identical to ComputeLedgerState) and track latestTimestampEvent until task_scored records finishedAt!
 				if !rs.hasScoredFinishedAt[tKey] {
+					rs.taskEffectiveTime[tKey] = wm.finTime
 					rs.latestTimestampEvent[tKey] = ev.EventID
 				}
 			}
@@ -4303,21 +4555,21 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 			if len(ev.Finding.TaskKeys) > 0 {
 				activeValid := 0
 				catHasActiveValid := map[string]bool{}
-				catHasEligibleMerge := map[string]bool{}
 				for _, tk := range ev.Finding.TaskKeys {
 					if _, scored := rs.taskScores[tk]; !scored {
 						return fmt.Errorf("finding taskKey %s does not reference a previously scored task", tk)
 					}
 					_, isDismissed := rs.dismissedTasks[tk]
+					// R28 P2-03: Match live writer — pr_merged rejects ANY explicit taskKey completed after mergedAt!
+					if ev.Event == "pr_merged" && rs.taskEffectiveTime[tk].After(mergedAtCheck) {
+						return fmt.Errorf("pr_merged finding taskKey %s completed after mergedAt", tk)
+					}
 					matchedAnyCat := false
 					for _, cat := range cats {
 						if rs.failedByCause[replayCauseKey{evProj, cat}][tk] {
 							matchedAnyCat = true
 							if !isDismissed {
 								catHasActiveValid[cat] = true
-								if ev.Event != "pr_merged" || !rs.taskEffectiveTime[tk].After(mergedAtCheck) {
-									catHasEligibleMerge[cat] = true
-								}
 							}
 						}
 					}
@@ -4333,70 +4585,165 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 				if activeValid == 0 {
 					return errors.New("finding taskKeys contain no active (non-dismissed) failed tasks")
 				}
-				// R26 P2-03 & R27 P2-03: Enforce per-category active coverage (and merge-time eligibility for pr_merged)
-				// atomically on replay for multi-category PR transitions so half-applied historical PR events never slip through!
+				// R26 P2-03 & R28 P2-03: Enforce per-category active coverage atomically on replay for multi-category PR transitions!
 				if ev.Event == "pr_opened" || ev.Event == "pr_merged" {
 					for _, cat := range cats {
-						if !catHasActiveValid[cat] || (ev.Event == "pr_merged" && !catHasEligibleMerge[cat]) {
+						if !catHasActiveValid[cat] {
 							return fmt.Errorf("%s finding taskKeys contain no active eligible failed task for category %q", ev.Event, safeDiagValue(cat))
 						}
 					}
 				}
 			}
-			// P1-B, R26 P2-03, R27 P2-03 & R27 P2-07: Validate ref ambiguity AND lifecycle applicability across ALL
-			// categories BEFORE mutating any cause ref state!
+			// P1-B, R26 P2-03, R27 P2-03/P2-07 & R28 P2-03/P2-07/P2-08: Atomically validate ALL categories BEFORE mutating
+			// any cause ref state, matching RecordFindingTransition & ComputeLedgerState identically while preserving V1 multi-PR history!
 			canonRef := canonicalRefURL(ev.Finding.RefURL)
-			if canonRef != "" {
-				for _, cat := range cats {
-					ck := replayCauseKey{evProj, cat}
-					if hasAmbiguousCommitPrefix(rs.knownRefsByCause[ck], canonRef) {
-						return fmt.Errorf("ambiguous short commit SHA refUrl for category %q matches multiple distinct commits", cat)
+			isV1Source := ev.Source == "v1_migration"
+			for _, cat := range cats {
+				ck := replayCauseKey{evProj, cat}
+				cs := rs.causes[ck]
+				if canonRef != "" && hasAmbiguousCommitPrefix(rs.knownRefsByCause[ck], canonRef) {
+					return fmt.Errorf("ambiguous short commit SHA refUrl for category %q matches multiple distinct commits", cat)
+				}
+				switch ev.Event {
+				case "pr_opened":
+					if canonRef == "" {
+						return errors.New("pr_opened requires non-empty refUrl")
 					}
-					switch ev.Event {
-					case "pr_opened":
-						if containsCanonicalRef(rs.everMergedRefsByCause[ck], canonRef) {
-							return fmt.Errorf("pr_opened refUrl was already merged for category %q", safeDiagValue(cat))
+					_, existingRef, kind := findMatchingReplayRef(cs, canonRef)
+					if kind == refAmbiguous {
+						return fmt.Errorf("ambiguous short commit SHA refUrl for category %q", safeDiagValue(cat))
+					}
+					if kind == refUniqueMatch && existingRef.everMerged {
+						return fmt.Errorf("pr_opened refUrl was already merged for category %q", safeDiagValue(cat))
+					}
+					if kind == refUniqueMatch && existingRef.status == "pr_open" {
+						return fmt.Errorf("pr_opened refUrl is already open for category %q", safeDiagValue(cat))
+					}
+					if !isV1Source && hasOpenReplayRef(cs) {
+						return fmt.Errorf("category %q already has an active open PR", safeDiagValue(cat))
+					}
+				case "pr_merged":
+					if canonRef != "" {
+						_, existingRef, kind := findMatchingReplayRef(cs, canonRef)
+						if kind == refAmbiguous {
+							return fmt.Errorf("ambiguous short commit SHA refUrl for category %q", safeDiagValue(cat))
 						}
-						if containsCanonicalRef(rs.openRefsByCause[ck], canonRef) {
-							return fmt.Errorf("pr_opened refUrl is already open for category %q", safeDiagValue(cat))
-						}
-					case "pr_merged":
-						if containsCanonicalRef(rs.everMergedRefsByCause[ck], canonRef) {
+						if kind == refUniqueMatch && existingRef.everMerged {
 							return fmt.Errorf("pr_merged refUrl was already merged for category %q", safeDiagValue(cat))
 						}
-					case "verification_completed":
-						if !containsCanonicalRef(rs.everMergedRefsByCause[ck], canonRef) {
-							return fmt.Errorf("verification_completed refUrl does not match any merged ref for category %q", safeDiagValue(cat))
+						if !isV1Source && hasOpenReplayRef(cs) && (kind != refUniqueMatch || existingRef.status != "pr_open") {
+							return fmt.Errorf("category %q has a different active open PR; cannot mark unrelated ref merged", safeDiagValue(cat))
+						}
+					}
+				case "pr_closed":
+					_, rr, kind := findMatchingReplayRef(cs, canonRef)
+					if kind != refUniqueMatch || rr.status != "pr_open" {
+						return fmt.Errorf("pr_closed refUrl is not an active open PR for category %q", safeDiagValue(cat))
+					}
+				case "verification_completed":
+					if hasOpenReplayRef(cs) {
+						return fmt.Errorf("verification_completed cannot run while category %q has an active open PR", safeDiagValue(cat))
+					}
+					latestMerged, hasMerged := selectLatestMergedReplayRef(cs)
+					if !hasMerged {
+						return fmt.Errorf("verification_completed requires an active merged ref for category %q", safeDiagValue(cat))
+					}
+					if canonRef != "" {
+						if latestMerged.refURL == "" {
+							return fmt.Errorf("verification_completed refUrl does not match active legacy no-URL merged ref for category %q", safeDiagValue(cat))
+						}
+						_, matchedRef, kind := findMatchingReplayRef(cs, canonRef)
+						if kind != refUniqueMatch || matchedRef != latestMerged {
+							return fmt.Errorf("verification_completed refUrl does not match active latest merged ref for category %q", safeDiagValue(cat))
+						}
+					}
+				case "finding_reopened":
+					if !hasActiveOpenOrMergedReplayRef(cs) {
+						return fmt.Errorf("finding_reopened requires an active open or merged ref for category %q", safeDiagValue(cat))
+					}
+					if canonRef != "" {
+						_, matchedRef, kind := findMatchingReplayRef(cs, canonRef)
+						if kind != refUniqueMatch || (matchedRef.status != "pr_open" && matchedRef.status != "merged") {
+							return fmt.Errorf("finding_reopened refUrl does not match any active open or merged ref for category %q", safeDiagValue(cat))
 						}
 					}
 				}
-				removeCanonicalRef := func(refs []string, target string) []string {
-					out := refs[:0]
-					for _, r := range refs {
-						if !sameCanonicalRef(r, target) {
-							out = append(out, r)
-						}
-					}
-					return out
+			}
+
+			// All category validations succeeded — commit replay cause ref mutations atomically!
+			for _, cat := range cats {
+				ck := replayCauseKey{evProj, cat}
+				if canonRef != "" && !slices.Contains(rs.knownRefsByCause[ck], canonRef) {
+					rs.knownRefsByCause[ck] = append(rs.knownRefsByCause[ck], canonRef)
 				}
-				for _, cat := range cats {
-					ck := replayCauseKey{evProj, cat}
-					if !slices.Contains(rs.knownRefsByCause[ck], canonRef) {
-						rs.knownRefsByCause[ck] = append(rs.knownRefsByCause[ck], canonRef)
-					}
-					switch ev.Event {
-					case "pr_opened":
-						if !containsCanonicalRef(rs.openRefsByCause[ck], canonRef) {
-							rs.openRefsByCause[ck] = append(rs.openRefsByCause[ck], canonRef)
+				switch ev.Event {
+				case "pr_opened":
+					cs := ensureReplayCause(rs, ck)
+					rr, ok := cs.refs[canonRef]
+					if !ok {
+						if mk, existingRef, kind := findMatchingReplayRef(cs, canonRef); kind == refUniqueMatch {
+							rr = existingRef
+							if len(canonRef) > len(rr.refURL) {
+								rr.refURL = canonRef
+							}
+							cs.activeRefKey = mk
+						} else {
+							rr = &replayRefRec{refKey: canonRef, refURL: canonRef}
+							cs.refs[canonRef] = rr
+							cs.refOrder = append(cs.refOrder, canonRef)
+							cs.activeRefKey = canonRef
 						}
-					case "pr_merged":
-						rs.openRefsByCause[ck] = removeCanonicalRef(rs.openRefsByCause[ck], canonRef)
-						if !containsCanonicalRef(rs.everMergedRefsByCause[ck], canonRef) {
-							rs.everMergedRefsByCause[ck] = append(rs.everMergedRefsByCause[ck], canonRef)
-						}
-					case "pr_closed", "finding_reopened":
-						rs.openRefsByCause[ck] = removeCanonicalRef(rs.openRefsByCause[ck], canonRef)
+					} else {
+						cs.activeRefKey = canonRef
 					}
+					rr.status = "pr_open"
+				case "pr_merged":
+					cs := ensureReplayCause(rs, ck)
+					refKey := canonRef
+					if refKey == "" {
+						refKey = "legacy:" + ev.EventID
+					} else if mk, _, kind := findMatchingReplayRef(cs, canonRef); kind == refUniqueMatch {
+						refKey = mk
+					}
+					rr, ok := cs.refs[refKey]
+					if !ok {
+						rr = &replayRefRec{refKey: refKey, refURL: canonRef}
+						cs.refs[refKey] = rr
+						cs.refOrder = append(cs.refOrder, refKey)
+					} else if len(canonRef) > len(rr.refURL) {
+						rr.refURL = canonRef
+					}
+					rr.status = "merged"
+					rr.everMerged = true
+					rr.mergedAt = mergedAtCheck
+					reconcileReplayActiveRef(cs, false)
+				case "pr_closed":
+					cs := rs.causes[ck]
+					_, rr, _ := findMatchingReplayRef(cs, canonRef)
+					rr.status = "closed"
+					reconcileReplayActiveRef(cs, false)
+				case "verification_completed":
+					cs := rs.causes[ck]
+					if canonRef != "" {
+						if _, matchedRef, kind := findMatchingReplayRef(cs, canonRef); kind == refUniqueMatch && len(canonRef) > len(matchedRef.refURL) {
+							matchedRef.refURL = canonRef
+						}
+					}
+				case "finding_reopened":
+					cs := rs.causes[ck]
+					var rr *replayRefRec
+					if canonRef != "" {
+						_, rr, _ = findMatchingReplayRef(cs, canonRef)
+						if rr != nil && len(canonRef) > len(rr.refURL) {
+							rr.refURL = canonRef
+						}
+					} else if cs.activeRefKey != "" {
+						rr = cs.refs[cs.activeRefKey]
+					}
+					if rr != nil {
+						rr.status = "reopened"
+					}
+					reconcileReplayActiveRef(cs, true)
 				}
 			}
 		}
@@ -6563,10 +6910,17 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 	evidenceDismissed := map[string]string{}
 	causes := map[causeKey]*causeTracker{}
 
-	requiredSnapsForReplay := []string{}
+	type requiredScorerSnap struct {
+		slug   string
+		digest string
+	}
+	requiredSnapsForReplay := []requiredScorerSnap{}
 	if loaded != nil {
 		for _, slug := range loaded.RequiredActiveScorerSlugs() {
-			requiredSnapsForReplay = append(requiredSnapsForReplay, slug+":"+loaded.Scorers[slug].RubricDigest)
+			requiredSnapsForReplay = append(requiredSnapsForReplay, requiredScorerSnap{
+				slug:   slug,
+				digest: loaded.Scorers[slug].RubricDigest,
+			})
 		}
 	}
 	taskEntryFullyScored := func(te *taskEntry) bool {
@@ -6574,9 +6928,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			return false
 		}
 		for _, req := range requiredSnapsForReplay {
-			slug, digest, _ := strings.Cut(req, ":")
-			sc, ok := te.scores[slug]
-			if !ok || sc.RubricDigest != digest {
+			sc, ok := te.scores[req.slug]
+			if !ok || sc.RubricDigest != req.digest {
 				return false
 			}
 		}
@@ -6627,7 +6980,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				newFailedCats[cat] = true
 				if loaded == nil {
 					newFailedAuto[cat] = true
-				} else if def, exists := loaded.Scorers[slug]; !exists || ScorerAutoEnabled(def) {
+				} else if def, exists := loaded.Scorers[slug]; exists && ScorerAutoEnabled(def) {
 					newFailedAuto[cat] = true
 				}
 			}
@@ -6950,9 +7303,9 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				}
 			}
 
-			// R26 P2-03, R27 P2-03 & R27 P2-07: Atomically preflight ALL categories in `cats` for ref applicability,
-			// coverage, merge-time eligibility, and verification preconditions BEFORE creating/mutating any cause OR
-			// updating lastImprovementRef!
+			// R26 P2-03, R27 P2-03/P2-07 & R28 P2-03/P2-07: Atomically preflight ALL categories in `cats` for ref applicability,
+			// coverage, merge-time eligibility, open-PR conflicts, reopen eligibility, and verification preconditions
+			// BEFORE creating/mutating any cause OR updating lastImprovementRef!
 			type verPreflightEntry struct {
 				matchedKey   string
 				matchedRef   *refRecord
@@ -6960,6 +7313,30 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				observedKeys map[string]bool
 			}
 			var verPreflight map[string]verPreflightEntry
+			isV1Source := ev.Source == "v1_migration"
+			causeHasOpenRef := func(c *causeTracker) bool {
+				if c == nil {
+					return false
+				}
+				for _, rk := range c.refOrder {
+					if c.refs[rk].status == "pr_open" {
+						return true
+					}
+				}
+				return false
+			}
+			causeHasOpenOrMergedRef := func(c *causeTracker) bool {
+				if c == nil {
+					return false
+				}
+				for _, rk := range c.refOrder {
+					st := c.refs[rk].status
+					if st == "pr_open" || st == "merged" {
+						return true
+					}
+				}
+				return false
+			}
 			preflightOK := true
 			switch ev.Event {
 			case "pr_opened":
@@ -6974,6 +7351,10 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					if ctCheck != nil {
 						_, existingRef, kind := findMatchingRefKeyForCause(ctCheck, canonRefURL)
 						if kind == refAmbiguous || (kind == refUniqueMatch && (existingRef.everMerged || existingRef.status == "pr_open")) {
+							preflightOK = false
+							break
+						}
+						if !isV1Source && causeHasOpenRef(ctCheck) {
 							preflightOK = false
 							break
 						}
@@ -6999,11 +7380,26 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						mergedAtCheck = mt
 					}
 				}
+				if len(ev.Finding.TaskKeys) > 0 {
+					for _, tk := range ev.Finding.TaskKeys {
+						if te, ok := tasksByKey[tk]; ok && te.effectiveTime.After(mergedAtCheck) {
+							preflightOK = false
+							break
+						}
+					}
+				}
 				for _, cat := range cats {
+					if !preflightOK {
+						break
+					}
 					ctCheck := causes[causeKey{projectID: ev.ProjectID, category: cat}]
 					if canonRefURL != "" && ctCheck != nil {
 						_, existingRef, kind := findMatchingRefKeyForCause(ctCheck, canonRefURL)
 						if kind == refAmbiguous || (kind == refUniqueMatch && existingRef.everMerged) {
+							preflightOK = false
+							break
+						}
+						if !isV1Source && causeHasOpenRef(ctCheck) && (kind != refUniqueMatch || existingRef.status != "pr_open") {
 							preflightOK = false
 							break
 						}
@@ -7030,6 +7426,21 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					if kind != refUniqueMatch || rr.status != "pr_open" {
 						preflightOK = false
 						break
+					}
+				}
+			case "finding_reopened":
+				for _, cat := range cats {
+					ctCheck := causes[causeKey{projectID: ev.ProjectID, category: cat}]
+					if !causeHasOpenOrMergedRef(ctCheck) {
+						preflightOK = false
+						break
+					}
+					if canonRefURL != "" {
+						_, rr, kind := findMatchingRefKeyForCause(ctCheck, canonRefURL)
+						if kind != refUniqueMatch || (rr.status != "pr_open" && rr.status != "merged") {
+							preflightOK = false
+							break
+						}
 					}
 				}
 			case "verification_completed":
@@ -8929,10 +9340,11 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		attemptedEver     bool
 		uncertainV1Reason string
 	}
-	var freshEligible []CandidateDecision
-	var confirmedCheckedReadyPending []CandidateDecision
-	var readyPending []pendingSlot
-	var uncertainV1Pending []pendingSlot
+	var freshConfirmed []CandidateDecision
+	var pendingConfirmedPaid []CandidateDecision
+	var readyPendingPool []pendingSlot
+	var freshUnconfirmedPool []pendingSlot
+	var uncertainPending []pendingSlot
 	var freshUncertainV1 []pendingSlot
 	recordedConfirmedV1 := map[string]bool{}
 	confirmedV1PostCutoff := map[string]bool{}
@@ -9247,7 +9659,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			} else if attemptedThisCycle || checkedThisCycle {
 				slot := pendingSlot{cand: base, attempted: true, attemptedEver: true}
 				if pendingSet[tKey] {
-					uncertainV1Pending = append(uncertainV1Pending, slot)
+					uncertainPending = append(uncertainPending, slot)
 				} else {
 					freshUncertainV1 = append(freshUncertainV1, slot)
 				}
@@ -9255,7 +9667,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			} else if finishedAt == "" {
 				slot := pendingSlot{cand: base, uncertainV1Reason: "needs_v1_cutoff_timestamp_check"}
 				if pendingSet[tKey] {
-					uncertainV1Pending = append(uncertainV1Pending, slot)
+					uncertainPending = append(uncertainPending, slot)
 				} else {
 					freshUncertainV1 = append(freshUncertainV1, slot)
 				}
@@ -9266,7 +9678,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 				if err1 != nil || err2 != nil || !ft.After(ct) {
 					slot := pendingSlot{cand: base, uncertainV1Reason: "covered_by_v1_legacy_cutoff_unconfirmed:" + cutoffStr}
 					if pendingSet[tKey] {
-						uncertainV1Pending = append(uncertainV1Pending, slot)
+						uncertainPending = append(uncertainPending, slot)
 					} else {
 						freshUncertainV1 = append(freshUncertainV1, slot)
 					}
@@ -9277,24 +9689,31 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			}
 		}
 
-		// Priority tiers:
-		// 1. Confirmed fresh eligible (never blocked by the 200-check traversal cap).
-		// 2. Confirmed post-cutoff pending V1 runs that ALREADY paid their check slot in this cycle (never blocked by 200-check cap).
-		// 3. Unified resumable traversalPool: readyPending -> uncertainV1Pending -> freshUncertainV1 (including late V1 fallbacks!).
+		// Priority tiers (R28 P2-01 & P2-02):
+		// 1. Confirmed fresh (`!pending`, `!uncertainV1`, `!needsEnrich`): 0 checks needed, never capped by 200.
+		// 2. Already-paid confirmed pending (`pending`, `!uncertainV1`, `!needsEnrich`, `checkedThisCycle || isConfirmedPostCutoffV1`): 0 extra checks needed!
+		// 3. Unchecked confirmed ready pending (`readyPendingPool`): prioritized strictly BEFORE all speculative/unconfirmed enrichment regardless of PendingOffset!
+		// 4. Ordinary unconfirmed fresh (`freshUnconfirmedPool`): requires `t3_thread_read` enrichment, governed by the unified 200-check budget!
+		// 5. Speculative uncertain V1 & uncertain pending (`uncertainPending -> freshUncertainV1`): governed by the unified 200-check budget and rotated cleanly via PendingOffset!
+		needsEnrich := base.NeedsRunTimestampCheck || base.NeedsScheduleOriginCheck
 		if pendingSet[tKey] {
 			if isUncertainV1Selected {
-				uncertainV1Pending = append(uncertainV1Pending, pendingSlot{cand: base, attempted: attemptedThisCycle, attemptedEver: attemptedThisCycle})
-			} else if isConfirmedPostCutoffV1 && !attemptedThisCycle {
-				confirmedCheckedReadyPending = append(confirmedCheckedReadyPending, base)
+				uncertainPending = append(uncertainPending, pendingSlot{cand: base, attempted: attemptedThisCycle || checkedThisCycle, attemptedEver: attemptedThisCycle || checkedThisCycle})
+			} else if needsEnrich {
+				uncertainPending = append(uncertainPending, pendingSlot{cand: base, attempted: attemptedThisCycle || checkedThisCycle, attemptedEver: attemptedThisCycle || checkedThisCycle})
+			} else if !attemptedThisCycle && (checkedThisCycle || isConfirmedPostCutoffV1) {
+				pendingConfirmedPaid = append(pendingConfirmedPaid, base)
 			} else {
-				readyPending = append(readyPending, pendingSlot{cand: base, attempted: attemptedThisCycle, attemptedEver: attemptedThisCycle})
+				readyPendingPool = append(readyPendingPool, pendingSlot{cand: base, attempted: attemptedThisCycle, attemptedEver: attemptedThisCycle})
 			}
 		} else if isUncertainV1Selected {
-			freshUncertainV1 = append(freshUncertainV1, pendingSlot{cand: base, attempted: attemptedThisCycle, attemptedEver: attemptedThisCycle})
+			freshUncertainV1 = append(freshUncertainV1, pendingSlot{cand: base, attempted: attemptedThisCycle || checkedThisCycle, attemptedEver: attemptedThisCycle || checkedThisCycle})
 		} else if attemptedThisCycle {
 			skip("attempted_in_cycle")
+		} else if needsEnrich {
+			freshUnconfirmedPool = append(freshUnconfirmedPool, pendingSlot{cand: base, attempted: checkedThisCycle, attemptedEver: checkedThisCycle})
 		} else {
-			freshEligible = append(freshEligible, base)
+			freshConfirmed = append(freshConfirmed, base)
 		}
 	}
 
@@ -9306,49 +9725,43 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		return c
 	}
 
-	// Build ONE unified resumable traversal pool ordered strictly:
-	//   readyPending -> uncertainV1Pending -> freshUncertainV1
-	// so ready pending work is NEVER starved by 200+ speculative V1 checks (early OR late fallbacks!),
-	// ALL uncertain V1 checks strictly honor maxAttemptedRunsPerCycle (200), and >200 fallback pools
-	// advance cleanly via PendingOffset / NextPendingOffset!
-	traversalPool := make([]pendingSlot, 0, len(readyPending)+len(uncertainV1Pending)+len(freshUncertainV1))
-	traversalPool = append(traversalPool, readyPending...)
-	traversalPool = append(traversalPool, uncertainV1Pending...)
-	traversalPool = append(traversalPool, freshUncertainV1...)
+	uncertainPool := make([]pendingSlot, 0, len(uncertainPending)+len(freshUncertainV1))
+	uncertainPool = append(uncertainPool, uncertainPending...)
+	uncertainPool = append(uncertainPool, freshUncertainV1...)
 
-	// R21 P1-03 invariant guard: no task attempt recommended in PendingDismissals may ever appear in Selected or traversalPool.
+	// R21 P1-03 invariant guard: no task attempt recommended in PendingDismissals may ever appear in Selected or any pool.
 	if len(recordedPendingDismiss) > 0 {
-		filteredFresh := freshEligible[:0]
-		for _, cand := range freshEligible {
-			if recordedPendingDismiss[taskKeyFor(cand.ProjectID, cand.RootThreadID, cand.RunID)] {
-				res.Skipped = append(res.Skipped, clearSkippedEnrichment(cand, "pending_dismissal_reconciled"))
-				continue
+		filterCands := func(in []CandidateDecision) []CandidateDecision {
+			out := in[:0]
+			for _, cand := range in {
+				if recordedPendingDismiss[taskKeyFor(cand.ProjectID, cand.RootThreadID, cand.RunID)] {
+					res.Skipped = append(res.Skipped, clearSkippedEnrichment(cand, "pending_dismissal_reconciled"))
+					continue
+				}
+				out = append(out, cand)
 			}
-			filteredFresh = append(filteredFresh, cand)
+			return out
 		}
-		freshEligible = filteredFresh
-		filteredConfirmedPending := confirmedCheckedReadyPending[:0]
-		for _, cand := range confirmedCheckedReadyPending {
-			if recordedPendingDismiss[taskKeyFor(cand.ProjectID, cand.RootThreadID, cand.RunID)] {
-				res.Skipped = append(res.Skipped, clearSkippedEnrichment(cand, "pending_dismissal_reconciled"))
-				continue
+		filterSlots := func(in []pendingSlot) []pendingSlot {
+			out := in[:0]
+			for _, slot := range in {
+				if recordedPendingDismiss[taskKeyFor(slot.cand.ProjectID, slot.cand.RootThreadID, slot.cand.RunID)] {
+					res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "pending_dismissal_reconciled"))
+					continue
+				}
+				out = append(out, slot)
 			}
-			filteredConfirmedPending = append(filteredConfirmedPending, cand)
+			return out
 		}
-		confirmedCheckedReadyPending = filteredConfirmedPending
-		filteredTraversal := traversalPool[:0]
-		for _, slot := range traversalPool {
-			if recordedPendingDismiss[taskKeyFor(slot.cand.ProjectID, slot.cand.RootThreadID, slot.cand.RunID)] {
-				res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "pending_dismissal_reconciled"))
-				continue
-			}
-			filteredTraversal = append(filteredTraversal, slot)
-		}
-		traversalPool = filteredTraversal
+		freshConfirmed = filterCands(freshConfirmed)
+		pendingConfirmedPaid = filterCands(pendingConfirmedPaid)
+		readyPendingPool = filterSlots(readyPendingPool)
+		freshUnconfirmedPool = filterSlots(freshUnconfirmedPool)
+		uncertainPool = filterSlots(uncertainPool)
 	}
 
-	// R25 P2-01, R26 P2-01 & R27 P2-01: Count newly confirmed pending/V1 checks (BOTH pre-cutoff AND post-cutoff
-	// enrichments not already accounted for in attemptedRuns ∪ checkedRuns!) so a 201st check can NEVER slip through!
+	// R25 P2-01, R26 P2-01, R27 P2-01 & R28 P2-01: Count newly confirmed pending/V1 checks (BOTH pre-cutoff AND
+	// post-cutoff enrichments not already accounted for in attemptedRuns ∪ checkedRuns!) so a 201st check can NEVER slip through!
 	newlyConfirmedChecks := 0
 	countedNewlyConfirmed := map[string]bool{}
 	countNewlyConfirmed := func(tk string) {
@@ -9373,9 +9786,8 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		countNewlyConfirmed(tk)
 	}
 
-	// 1. Confirmed fresh eligible candidates (never blocked by the 200-check traversal cap),
-	//    followed by confirmed post-cutoff pending V1 candidates whose check slot was already paid.
-	for _, cand := range freshEligible {
+	// Tier 1 & Tier 2: Confirmed fresh candidates and already-paid confirmed pending candidates (0 new checks needed!).
+	for _, cand := range freshConfirmed {
 		if len(res.Selected) < remainingLimit {
 			res.Selected = append(res.Selected, cand)
 		} else {
@@ -9383,7 +9795,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			res.Skipped = append(res.Skipped, clearSkippedEnrichment(cand, "deferred_batch_limit"))
 		}
 	}
-	for _, cand := range confirmedCheckedReadyPending {
+	for _, cand := range pendingConfirmedPaid {
 		if len(res.Selected) < remainingLimit {
 			res.Selected = append(res.Selected, cand)
 		} else {
@@ -9392,68 +9804,109 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 	}
 
-	// 2. Unified resumable traversal pool (readyPending -> uncertainV1Pending -> freshUncertainV1).
+	// Tier 3, Tier 4, & Tier 5 (strict priority order, unified 200-check budget, offset-safe readyPending precedence):
+	//   3. readyPendingPool (rotated by PendingOffset % len(readyPendingPool), ALWAYS ahead of speculative enrichment!)
+	//   4. freshUnconfirmedPool (ordinary fresh candidates needing timestamp/origin enrichment)
+	//   5. uncertainPool (uncertainPending -> freshUncertainV1, rotated by PendingOffset % len(uncertainPool))
+	totalBudgetedPool := len(readyPendingPool) + len(freshUnconfirmedPool) + len(uncertainPool)
 	totalEnrichEmitted := 0
-	if pCount := len(traversalPool); pCount > 0 {
-		res.PendingTotal = pCount
-		start := list.PendingOffset % pCount
+	if totalBudgetedPool > 0 {
+		res.PendingTotal = totalBudgetedPool
 		attemptedPoolCount := 0
-		for _, slot := range traversalPool {
-			if slot.attemptedEver {
-				attemptedPoolCount++
+		for _, grp := range [][]pendingSlot{readyPendingPool, freshUnconfirmedPool, uncertainPool} {
+			for _, slot := range grp {
+				if slot.attemptedEver {
+					attemptedPoolCount++
+				}
 			}
 		}
 		effectiveAttemptedCount := max(attemptedPoolCount, scopedCycleChecks) + newlyConfirmedChecks
-		// R22 P2-08, R23 P2-03, R24 P2-03, R25 P2-01, R26 P2-01/P2-02 & R27 P2-01/P2-02: Enforce the finite per-cycle
-		// traversal boundary INDEPENDENTLY of changing pool membership across pending retries AND all uncertain V1 checks!
-		if attemptedPoolCount >= pCount || effectiveAttemptedCount >= maxAttemptedRunsPerCycle {
+		activeCursorPoolLen := len(uncertainPool)
+		if activeCursorPoolLen == 0 {
+			activeCursorPoolLen = len(readyPendingPool)
+		}
+		if activeCursorPoolLen == 0 {
+			activeCursorPoolLen = len(freshUnconfirmedPool)
+		}
+		defaultOffset := list.PendingOffset % activeCursorPoolLen
+
+		if attemptedPoolCount >= totalBudgetedPool || effectiveAttemptedCount >= maxAttemptedRunsPerCycle {
 			res.PendingCycleComplete = true
-			res.NextPendingOffset = start
-			for step := range pCount {
-				slot := traversalPool[(start+step)%pCount]
-				if slot.attemptedEver {
-					res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "attempted_in_cycle"))
-				} else {
-					res.DeferredCount++
-					res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "pending_cycle_limit_reached"))
+			res.NextPendingOffset = defaultOffset
+			for _, grp := range [][]pendingSlot{readyPendingPool, freshUnconfirmedPool, uncertainPool} {
+				if len(grp) == 0 {
+					continue
+				}
+				start := list.PendingOffset % len(grp)
+				for step := range len(grp) {
+					slot := grp[(start+step)%len(grp)]
+					if slot.attemptedEver {
+						res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "attempted_in_cycle"))
+					} else {
+						res.DeferredCount++
+						res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "pending_cycle_limit_reached"))
+					}
 				}
 			}
 		} else {
-			remainingPendingBudget := maxAttemptedRunsPerCycle - effectiveAttemptedCount
-			selectedOrEnriched := 0
-			lastAdvancedStep := -1
-			for step := range pCount {
-				slot := traversalPool[(start+step)%pCount]
-				if slot.attempted || slot.attemptedEver {
-					res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "attempted_in_cycle"))
-					continue
+			remainingCheckBudget := maxAttemptedRunsPerCycle - effectiveAttemptedCount
+			usedCheckBudget := 0
+			runTierPool := func(pool []pendingSlot, useOffset bool) (int, int, int) {
+				pLen := len(pool)
+				if pLen == 0 {
+					return 0, 0, -1
 				}
-				withinBatch := len(res.Selected)+totalEnrichEmitted < remainingLimit
-				withinPendingBudget := selectedOrEnriched < remainingPendingBudget
-				if withinBatch && withinPendingBudget {
-					if slot.uncertainV1Reason != "" {
-						c := clearSkippedEnrichment(slot.cand, slot.uncertainV1Reason)
-						c.NeedsRunTimestampCheck = true
-						res.Skipped = append(res.Skipped, c)
-						totalEnrichEmitted++
+				start := 0
+				if useOffset {
+					start = list.PendingOffset % pLen
+				}
+				emitted := 0
+				lastStep := -1
+				for step := range pLen {
+					slot := pool[(start+step)%pLen]
+					if slot.attempted || slot.attemptedEver {
+						res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "attempted_in_cycle"))
+						continue
+					}
+					withinBatch := len(res.Selected)+totalEnrichEmitted < remainingLimit
+					withinBudget := usedCheckBudget < remainingCheckBudget
+					if withinBatch && withinBudget {
+						if slot.uncertainV1Reason != "" {
+							c := clearSkippedEnrichment(slot.cand, slot.uncertainV1Reason)
+							c.NeedsRunTimestampCheck = true
+							res.Skipped = append(res.Skipped, c)
+							totalEnrichEmitted++
+						} else {
+							res.Selected = append(res.Selected, slot.cand)
+						}
+						usedCheckBudget++
+						emitted++
+						lastStep = step
 					} else {
-						res.Selected = append(res.Selected, slot.cand)
+						res.DeferredCount++
+						reason := "deferred_batch_limit"
+						if !withinBudget {
+							reason = "pending_cycle_limit_reached"
+						}
+						res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, reason))
 					}
-					selectedOrEnriched++
-					lastAdvancedStep = step
-				} else {
-					res.DeferredCount++
-					reason := "deferred_batch_limit"
-					if !withinPendingBudget {
-						reason = "pending_cycle_limit_reached"
-					}
-					res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, reason))
 				}
+				return emitted, start, lastStep
 			}
-			if selectedOrEnriched == 0 {
-				res.NextPendingOffset = start
-			} else {
-				res.NextPendingOffset = (start + lastAdvancedStep + 1) % pCount
+
+			readyEmitted, readyStart, readyLast := runTierPool(readyPendingPool, true)
+			freshUnconfEmitted, freshUnconfStart, freshUnconfLast := runTierPool(freshUnconfirmedPool, len(freshUnconfirmedPool) > remainingLimit)
+			uncertainEmitted, uncertainStart, uncertainLast := runTierPool(uncertainPool, true)
+
+			switch {
+			case uncertainEmitted > 0:
+				res.NextPendingOffset = (uncertainStart + uncertainLast + 1) % len(uncertainPool)
+			case readyEmitted > 0 && len(readyPendingPool) > 1:
+				res.NextPendingOffset = (readyStart + readyLast + 1) % len(readyPendingPool)
+			case freshUnconfEmitted > 0 && len(freshUnconfirmedPool) > 1 && len(uncertainPool) == 0:
+				res.NextPendingOffset = (freshUnconfStart + freshUnconfLast + 1) % len(freshUnconfirmedPool)
+			default:
+				res.NextPendingOffset = defaultOffset
 			}
 		}
 	}

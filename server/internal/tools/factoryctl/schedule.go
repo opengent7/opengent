@@ -431,9 +431,25 @@ func validateAndNormalizeWeekdays(days []int) ([]int, error) {
 	return out, nil
 }
 
+func locationHasConstantOffset(loc *time.Location) bool {
+	if loc == nil {
+		return true
+	}
+	_, baseOff := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC).In(loc).Zone()
+	for m := time.February; m <= time.December; m++ {
+		if _, off := time.Date(2026, m, 1, 12, 0, 0, 0, time.UTC).In(loc).Zone(); off != baseOff {
+			return false
+		}
+	}
+	return true
+}
+
 func utcCronToLocalFixedTime(expr string, loc *time.Location) (string, []int, error) {
 	if err := validateStandardCron(expr); err != nil {
 		return "", nil, err
+	}
+	if !locationHasConstantOffset(loc) {
+		return "", nil, fmt.Errorf("timezone %q observes daylight saving time; fixed UTC cron %q cannot map losslessly to a single year-round local fixed_time (use UTC or a fixed-offset timezone)", loc.String(), expr)
 	}
 	trimmed := strings.TrimSpace(expr)
 	if strings.HasPrefix(trimmed, "@every ") {

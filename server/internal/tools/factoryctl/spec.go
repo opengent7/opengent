@@ -833,8 +833,24 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	// 8. Validate x-opengent cross-references (timezone, skillRoot, runbooks, owners, enabled lists).
 	if manifest.XOpengent != nil {
 		ext := manifest.XOpengent
-		if _, tzErr := time.LoadLocation(ext.TimeZone); tzErr != nil {
+		if loc, tzErr := time.LoadLocation(ext.TimeZone); tzErr != nil {
 			addErr("factory.yaml: invalid x-opengent.timeZone %q: %v", safeDiagValue(ext.TimeZone), sanitizeSpecDiagnostic(tzErr.Error()))
+		} else if len(loaded.Automations) > 0 && !locationHasConstantOffset(loc) {
+			hasCronAuto := false
+			for _, a := range loaded.Automations {
+				for _, tr := range a.Triggers {
+					if tr.Provider == "schedule" && tr.Event == "cron_fired" && tr.Schedule != nil {
+						hasCronAuto = true
+						break
+					}
+				}
+				if hasCronAuto {
+					break
+				}
+			}
+			if hasCronAuto {
+				addErr("factory.yaml: x-opengent.timeZone %q observes daylight saving time and cannot map fixed UTC crons to a single year-round T3 fixed_time (use UTC or a fixed-offset timezone)", safeDiagValue(ext.TimeZone))
+			}
 		}
 		if strings.TrimSpace(ext.SelfImprovement.LedgerDir) != "" {
 			if lerr := validateLedgerDirSafe(ext.SelfImprovement.LedgerDir); lerr != nil {

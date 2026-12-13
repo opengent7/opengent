@@ -3468,8 +3468,8 @@ func TestRound13FinalRegressions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selRes.SelectedCount != 2 || !selRes.Selected[0].NeedsRunTimestampCheck || selRes.Selected[1].NeedsRunTimestampCheck {
-		t.Fatalf("ordinary updatedAt fallback must set NeedsRunTimestampCheck=true while explicit CompletedAt sets false: %+v", selRes.Selected)
+	if selRes.SelectedCount != 2 || selRes.Selected[0].RootThreadID != "ord-explicit-comp" || selRes.Selected[0].NeedsRunTimestampCheck || selRes.Selected[1].RootThreadID != "ord-updated-only" || !selRes.Selected[1].NeedsRunTimestampCheck {
+		t.Fatalf("confirmed explicit CompletedAt must run ahead of ordinary updatedAt fallback with NeedsRunTimestampCheck=true: %+v", selRes.Selected)
 	}
 	if selRes.SkippedCount != 1 || selRes.Skipped[0].Reason != "self_improvement_bound_thread" {
 		t.Fatalf("renamed bound self-improvement thread must be skipped via boundThreadId: %+v", selRes.Skipped)
@@ -6650,9 +6650,9 @@ func TestRound22FinalRegressions(t *testing.T) {
 		for i := range 205 {
 			tid := fmt.Sprintf("u-%03d", i)
 			att205 = append(att205, AttemptedRunRef{ProjectID: "proj", RootThreadID: tid, RunID: "r1"})
-			attRows = append(attRows, T3ThreadSummary{ThreadID: tid, ProjectID: "proj", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
+			attRows = append(attRows, T3ThreadSummary{ThreadID: tid, ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
 		}
-		attRows = append(attRows, T3ThreadSummary{ThreadID: "fresh-206", ProjectID: "proj", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
+		attRows = append(attRows, T3ThreadSummary{ThreadID: "fresh-206", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
 		sel205, err := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", AttemptedRuns: att205, Threads: &attRows}, "proj", "")
 		if err != nil || sel205.SelectedCount != 1 || sel205.Selected[0].RootThreadID != "fresh-206" {
 			t.Fatalf("R21 P2-12 / R23 P2-03 205 attemptedRuns must select only fresh-206 without repeating: err=%v sel=%+v", err, sel205)
@@ -9068,11 +9068,11 @@ func TestRound27FinalRegressions(t *testing.T) {
 		evs, corr, _ := readLedgerEvents(dir, loaded)
 		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
 		rows := []T3ThreadSummary{
-			{ThreadID: "v1f-0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
-			{ThreadID: "v1f-1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
-			{ThreadID: "v1f-2", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
-			{ThreadID: "v1f-3", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
-			{ThreadID: "fresh-ok", ProjectID: "proj", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "v1f-0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "v1f-1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "v1f-2", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "v1f-3", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "fresh-ok", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-10T10:00:00Z"},
 		}
 		for _, tc := range []struct {
 			existingAttempts int
@@ -9134,7 +9134,7 @@ func TestRound27FinalRegressions(t *testing.T) {
 		for i := range 200 {
 			rowsA = append(rowsA, T3ThreadSummary{ThreadID: fmt.Sprintf("fv-%03d", i), ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T08:00:00Z"})
 		}
-		rowsA = append(rowsA, T3ThreadSummary{ThreadID: "ready-pend", ProjectID: "proj", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
+		rowsA = append(rowsA, T3ThreadSummary{ThreadID: "ready-pend", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
 		selA, err := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", Threads: &rowsA}, "proj", "")
 		if err != nil || selA.SelectedCount != 1 || selA.Selected[0].RootThreadID != "ready-pend" {
 			t.Fatalf("R26 P2-02 ready pending run must NOT be starved by 200 fresh V1 rows: err=%v sel=%+v", err, selA)
@@ -9556,14 +9556,16 @@ func TestRound28FinalRegressions(t *testing.T) {
 			if strings.Contains(outSel.String(), tc.marker) || !strings.Contains(outSel.String(), "[REDACTED: contained potential credential]") {
 				t.Fatalf("R27 P1 select-candidates must redact %s without echoing marker: %s", tc.name, outSel.String())
 			}
-			// Boundary 3: validate-result CLI
-			inVal, _ := marshalJSONNoEscape(map[string]any{
+			// Boundary 3: validate-result CLI (schema-valid measure result + positive control!)
+			validMeasure := map[string]any{
 				"stage": "measure", "status": "completed", "next": "handoff",
+				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
 				"summary": tc.payload,
-			})
+			}
+			inVal, _ := marshalJSONNoEscape(validMeasure)
 			var outVal bytes.Buffer
-			if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, bytes.NewReader(inVal), &outVal); err == nil || strings.Contains(err.Error(), tc.marker) {
-				t.Fatalf("R27 P1 validate-result must reject %s without echoing marker: err=%v", tc.name, err)
+			if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, bytes.NewReader(inVal), &outVal); err == nil || strings.Contains(err.Error(), tc.marker) || !strings.Contains(err.Error(), "payload rejected:") {
+				t.Fatalf("R27 P1 validate-result must reject %s with credential error (no echo): err=%v", tc.name, err)
 			}
 			// Boundary 4: migrate-v1 CLI (must reject before creating backup)
 			dirMig := t.TempDir()
@@ -9575,18 +9577,31 @@ func TestRound28FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// Direct structured top-level / nested JSON properties & argv in score-record & validate-result!
-		for _, rawStruct := range []string{
-			`{"stage":"measure","status":"completed","next":"handoff","summary":"ok","artifacts":{"PGPASSWORD":"DIRECT_PG_R28"}}`,
-			`{"stage":"measure","status":"completed","next":"handoff","summary":"ok","artifacts":{"dbPassword":"DIRECT_DB_R28"}}`,
-			`{"stage":"measure","status":"completed","next":"handoff","summary":"ok","artifacts":{"apiToken":"DIRECT_TOK_R28"}}`,
-			`{"stage":"measure","status":"completed","next":"handoff","summary":"ok","artifacts":{"env":[{"name":"PGPASSWORD","value":"DIRECT_ENV_R28"}]}}`,
-			`{"stage":"measure","status":"completed","next":"handoff","summary":"ok","artifacts":{"argv":["curl","-u","alice:DIRECT_ARGV_R28","https://example.invalid"]}}`,
-			`{"stage":"measure","status":"completed","next":"handoff","summary":"ok","artifacts":{"argv":["curl","--user","alice:DIRECT_ARGV2_R28","https://example.invalid"]}}`,
+		// Positive control for schema-valid measure result MUST pass validate-result!
+		posCtrl, _ := marshalJSONNoEscape(map[string]any{
+			"stage": "measure", "status": "completed", "next": "handoff",
+			"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
+			"summary": "clean sanitized summary without secrets",
+		})
+		var posOut bytes.Buffer
+		if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, bytes.NewReader(posCtrl), &posOut); err != nil {
+			t.Fatalf("R28 P3-01 positive-control measure result must pass validate-result: %v", err)
+		}
+
+		// Direct structured top-level / nested JSON properties & argv in schema-valid measure result!
+		basePrefix := fmt.Sprintf(`{"stage":"measure","status":"completed","next":"handoff","factoryDigest":%q,"newTasksScored":0,"gateTriggered":false,"proposalAllowed":false,"summary":"ok","artifacts":`, loaded.Digest)
+		for _, artJSON := range []string{
+			`{"PGPASSWORD":"DIRECT_PG_R28"}`,
+			`{"dbPassword":"DIRECT_DB_R28"}`,
+			`{"apiToken":"DIRECT_TOK_R28"}`,
+			`{"env":[{"name":"PGPASSWORD","value":"DIRECT_ENV_R28"}]}`,
+			`{"argv":["curl","-u","alice:DIRECT_ARGV_R28","https://example.invalid"]}`,
+			`{"argv":["curl","--user","alice:DIRECT_ARGV2_R28","https://example.invalid"]}`,
 		} {
+			rawStruct := basePrefix + artJSON + `}`
 			var outVal bytes.Buffer
-			if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, strings.NewReader(rawStruct), &outVal); err == nil {
-				t.Fatalf("R27 P1 structured validate-result must reject: %s", rawStruct)
+			if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, strings.NewReader(rawStruct), &outVal); err == nil || !strings.Contains(err.Error(), "payload rejected:") {
+				t.Fatalf("R27 P1 structured validate-result must reject with credential error: err=%v raw=%s", err, rawStruct)
 			}
 		}
 
@@ -9637,8 +9652,8 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}
 		// Pass 1: 199 attempts + 2 unconfirmed V1 fallbacks -> requests exactly 1 check (f-0), defers f-1!
 		rowsP1 := []T3ThreadSummary{
-			{ThreadID: "f-0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
-			{ThreadID: "f-1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "f-0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "f-1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
 		}
 		selP1, err := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", AttemptedRuns: atts199, Threads: &rowsP1}, "proj", "")
 		if err != nil || selP1.SelectedCount != 1 || selP1.Selected[0].RootThreadID != "f-0" || !selP1.Selected[0].NeedsRunTimestampCheck {
@@ -9646,8 +9661,8 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}
 		// Pass 2A (with explicit --checked-run / CheckedRuns): f-0 enriched post-cutoff -> f-0 selected AND 0 checks on f-1!
 		rowsP2 := []T3ThreadSummary{
-			{ThreadID: "f-0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", LastRunCompletedAt: "2026-12-10T10:00:00Z"},
-			{ThreadID: "f-1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "f-0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "f-1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
 		}
 		selP2Checked, err := SelectCandidates(loaded, st, T3ThreadListInput{
 			ProjectID:     "proj",
@@ -9715,7 +9730,7 @@ func TestRound28FinalRegressions(t *testing.T) {
 		for i := range 201 {
 			rowsWithPend = append(rowsWithPend, T3ThreadSummary{ThreadID: fmt.Sprintf("lf-%03d", i), ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"})
 		}
-		rowsWithPend = append(rowsWithPend, T3ThreadSummary{ThreadID: "ready-pend", ProjectID: "proj", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
+		rowsWithPend = append(rowsWithPend, T3ThreadSummary{ThreadID: "ready-pend", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
 		selA, err := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", Threads: &rowsWithPend}, "proj", "")
 		if err != nil || selA.SelectedCount != 20 || selA.Selected[0].RootThreadID != "ready-pend" {
 			t.Fatalf("R27 P2-02A ready-pend must be prioritized ahead of late V1 fallbacks: err=%v sel0=%+v count=%d", err, selA.Selected, selA.SelectedCount)
@@ -9991,6 +10006,491 @@ func TestRound28FinalRegressions(t *testing.T) {
 			Finding: LedgerFinding{Categories: []string{"legacy_cat"}},
 		}); err != nil || stOK.Findings["legacy_cat"].Status != "verified" {
 			t.Fatalf("R27 P2-07 legacy no-URL verification with empty refUrl must succeed: err=%v finding=%+v", err, stOK.Findings["legacy_cat"])
+		}
+	}
+}
+
+func TestRound29FinalRegressions(t *testing.T) {
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. R28 P1-01 & P1-02: Delimiter-prefixed assignment values (PGPASSWORD=,Q28Demo, PGPASSWORD={Q28Demo},
+	//    ["env","PGPASSWORD={Q28Demo}","psql"]) AND attached/bundled/numeric curl credentials (-ualice:Q28Demo==,
+	//    -Ualice:Q28Demo==, -sSualice:Q28Demo, -4u alice:Q28Demo, ["curl","-u1234:987654"]) MUST fail across
+	//    all 4 CLI boundaries without echoing secrets, with schema-valid validate-result positive control!
+	{
+		posCtrl, _ := marshalJSONNoEscape(map[string]any{
+			"stage": "measure", "status": "completed", "next": "handoff",
+			"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
+			"summary": "clean positive control",
+		})
+		var posOut bytes.Buffer
+		if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, bytes.NewReader(posCtrl), &posOut); err != nil {
+			t.Fatalf("R28 P3-01 positive control failed: %v", err)
+		}
+
+		cases := []struct {
+			name, payload, marker string
+		}{
+			{"pg-leading-comma", `PGPASSWORD=,Q28Demo psql`, "Q28Demo"},
+			{"pg-leading-brace", `PGPASSWORD={Q28Demo} psql`, "Q28Demo"},
+			{"pg-leading-rbrace", `PGPASSWORD=}Q28Demo psql`, "Q28Demo"},
+			{"colon-leading-comma", `dbPassword: ,Q28Demo`, "Q28Demo"},
+			{"colon-leading-brace", `dbPassword: {Q28Demo}`, "Q28Demo"},
+			{"env-argv-brace", `["env","PGPASSWORD={Q28Demo}","psql"]`, "Q28Demo"},
+			{"env-argv-semi", `["env","PGPASSWORD=;Q28Demo","psql"]`, "Q28Demo"},
+			{"curl-attached-eq", `curl -ualice:Q28Demo== https://example.invalid`, "Q28Demo"},
+			{"curl-attached-U-eq", `curl -Ualice:Q28Demo== https://example.invalid`, "Q28Demo"},
+			{"curl-bundled-attached", `curl -sSualice:Q28Demo https://example.invalid`, "Q28Demo"},
+			{"curl-4u-space", `curl -4u alice:Q28Demo https://example.invalid`, "Q28Demo"},
+			{"curl-4u-attached", `curl -4ualice:Q28Demo== https://example.invalid`, "Q28Demo"},
+			{"curl-argv-numeric", `["curl","-u1234:987654"]`, "987654"},
+			{"curl-argv-bundled-attached", `["curl","-sSualice:Q28Demo"]`, "Q28Demo"},
+			{"curl-argv-4u-numeric", `["curl","-4u","1234:987654"]`, "987654"},
+		}
+		for _, tc := range cases {
+			inScore, _ := marshalJSONNoEscape(JudgeInput{
+				ProjectID: "p", RootThreadID: "t", RunID: "r", Status: "completed",
+				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: tc.payload}},
+			})
+			var outScore bytes.Buffer
+			if err := run([]string{"score-record", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir(), "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(inScore), &outScore); err == nil || strings.Contains(err.Error(), tc.marker) {
+				t.Fatalf("R28 P1 score-record must reject %s without echo: err=%v", tc.name, err)
+			}
+			inSel, _ := marshalJSONNoEscape(T3ThreadListInput{
+				ProjectID: "p",
+				Threads: &[]T3ThreadSummary{{
+					ThreadID: "t", ProjectID: "p", LatestRunID: "r", Status: "completed",
+					FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z", Title: tc.payload,
+				}},
+			})
+			var outSel bytes.Buffer
+			if err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir()}, bytes.NewReader(inSel), &outSel); err != nil {
+				t.Fatalf("R28 P1 select-candidates %s err=%v", tc.name, err)
+			}
+			if strings.Contains(outSel.String(), tc.marker) || !strings.Contains(outSel.String(), "[REDACTED: contained potential credential]") {
+				t.Fatalf("R28 P1 select-candidates must redact %s: %s", tc.name, outSel.String())
+			}
+			inVal, _ := marshalJSONNoEscape(map[string]any{
+				"stage": "measure", "status": "completed", "next": "handoff",
+				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
+				"summary": tc.payload,
+			})
+			var outVal bytes.Buffer
+			if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, bytes.NewReader(inVal), &outVal); err == nil || strings.Contains(err.Error(), tc.marker) || !strings.Contains(err.Error(), "payload rejected:") {
+				t.Fatalf("R28 P1 validate-result must reject %s with credential error: err=%v", tc.name, err)
+			}
+			dirMig := t.TempDir()
+			encReason, _ := json.Marshal(tc.payload)
+			v1Line := fmt.Sprintf(`{"timestamp":"2026-12-10T09:00:00Z","threadId":"v1","efficiency":{"label":"highly_efficient","score":1,"category":"pass","reason":%s},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}`+"\n", string(encReason))
+			_ = os.WriteFile(filepath.Join(dirMig, v1ScoresName), []byte(v1Line), 0o600)
+			if _, merr := MigrateV1Ledger(loaded, dirMig, "p", false); merr == nil || strings.Contains(merr.Error(), tc.marker) {
+				t.Fatalf("R28 P1 migrate-v1 must reject %s without echo: err=%v", tc.name, merr)
+			}
+		}
+
+		// Structured JSON argv directly in validate-result artifacts!
+		basePrefix := fmt.Sprintf(`{"stage":"measure","status":"completed","next":"handoff","factoryDigest":%q,"newTasksScored":0,"gateTriggered":false,"proposalAllowed":false,"summary":"ok","artifacts":`, loaded.Digest)
+		for _, art := range []string{
+			`{"argv":["env","PGPASSWORD={Q28Demo}","psql"]}`,
+			`{"argv":["curl","-u1234:987654"]}`,
+			`{"argv":["curl","-sSualice:Q28Demo"]}`,
+			`{"argv":["curl","-4u","1234:987654"]}`,
+		} {
+			var outVal bytes.Buffer
+			if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, strings.NewReader(basePrefix+art+"}"), &outVal); err == nil || !strings.Contains(err.Error(), "payload rejected:") {
+				t.Fatalf("R28 P1 structured validate-result must reject %s: err=%v", art, err)
+			}
+		}
+		// Benign controls remain accepted!
+		for _, safe := range []string{
+			`{"password": {"nested": "***"}}`,
+			`{"password": {}}`,
+			`password: , other: 1`,
+			`["docker","run","-u","1000:1000","alpine"]`,
+			`["docker","run","-u1000:1000","alpine"]`,
+			`curl -sSualice:*** https://example.invalid`,
+			`curl -4u alice:[REDACTED] https://example.invalid`,
+		} {
+			if err := checkNoSecrets(safe); err != nil {
+				t.Fatalf("R28 P1 benign control falsely rejected (%s): %v", safe, err)
+			}
+		}
+	}
+
+	// 2. R28 P2-01: Unified 200-check budget covers ordinary + V1 enrichment AND does NOT double-charge confirmed ordinary pending retries!
+	{
+		dir := t.TempDir()
+		v1 := `{"timestamp":"2026-12-10T09:00:00Z","threadId":"v1-mix","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}` + "\n"
+		_ = os.WriteFile(filepath.Join(dir, v1ScoresName), []byte(v1), 0o600)
+		if _, err := MigrateV1Ledger(loaded, dir, "proj", false); err != nil {
+			t.Fatal(err)
+		}
+		evFalse := false
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "ord-pend", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-10T10:00:00Z", EvidenceComplete: &evFalse,
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		evs, corr, _ := readLedgerEvents(dir, loaded)
+		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
+		atts199 := make([]AttemptedRunRef, 0, 199)
+		for i := range 199 {
+			atts199 = append(atts199, AttemptedRunRef{ProjectID: "proj", RootThreadID: fmt.Sprintf("a-%03d", i), RunID: "r1"})
+		}
+		// 199 attempts + 1 ordinary unconfirmed fresh + 1 V1 unconfirmed fallback -> AT MOST 1 total enrichment request!
+		rowsMix := []T3ThreadSummary{
+			{ThreadID: "ord-fresh", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "v1-mix", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
+		}
+		selMix, err := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", AttemptedRuns: atts199, Threads: &rowsMix}, "proj", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		enrichCount := 0
+		for _, c := range append(append([]CandidateDecision{}, selMix.Selected...), selMix.Skipped...) {
+			if c.NeedsRunTimestampCheck || c.NeedsScheduleOriginCheck {
+				enrichCount++
+			}
+		}
+		if enrichCount != 1 {
+			t.Fatalf("R28 P2-01 mixed ordinary+V1 with 199 attempts must emit at most 1 enrichment request, got %d sel=%+v", enrichCount, selMix)
+		}
+		// With 200 checked runs, ordinary unconfirmed candidate MUST NOT request enrichment!
+		chk200 := append(append([]AttemptedRunRef{}, atts199...), AttemptedRunRef{ProjectID: "proj", RootThreadID: "a-199", RunID: "r1"})
+		selCap, err := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", CheckedRuns: chk200, Threads: &rowsMix}, "proj", "")
+		if err != nil || selCap.SelectedCount != 0 || !selCap.PendingCycleComplete {
+			t.Fatalf("R28 P2-01 200 checkedRuns must block ordinary unconfirmed enrichment: err=%v sel=%+v", err, selCap)
+		}
+		// 199 attempts + ordinary pending retry enriched to confirmed + --checked-run ord-pend|r1 MUST select ord-pend (not double-charged)!
+		rowsOrdPend := []T3ThreadSummary{
+			{ThreadID: "ord-pend", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-10T10:00:00Z"},
+			{ThreadID: "v1-mix", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
+		}
+		selPaid, err := SelectCandidates(loaded, st, T3ThreadListInput{
+			ProjectID:     "proj",
+			AttemptedRuns: atts199,
+			CheckedRuns:   []AttemptedRunRef{{ProjectID: "proj", RootThreadID: "ord-pend", RunID: "r1"}},
+			Threads:       &rowsOrdPend,
+		}, "proj", "")
+		if err != nil || selPaid.SelectedCount != 1 || selPaid.Selected[0].RootThreadID != "ord-pend" || !selPaid.PendingCycleComplete {
+			t.Fatalf("R28 P2-01 confirmed ordinary pending in checkedRuns must be selected without double-charging (and v1-mix blocked): err=%v sel=%+v", err, selPaid)
+		}
+	}
+
+	// 3. R28 P2-02: Nonzero --pending-offset MUST NOT defeat ready-pending priority over 201 late V1 fallbacks!
+	{
+		dir := t.TempDir()
+		var v1Buf strings.Builder
+		for i := range 201 {
+			fmt.Fprintf(&v1Buf, `{"timestamp":"2026-12-10T09:00:00Z","threadId":"lf-%03d","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}`+"\n", i)
+		}
+		_ = os.WriteFile(filepath.Join(dir, v1ScoresName), []byte(v1Buf.String()), 0o600)
+		if _, err := MigrateV1Ledger(loaded, dir, "proj", false); err != nil {
+			t.Fatal(err)
+		}
+		evFalse := false
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "ready-p", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z", EvidenceComplete: &evFalse,
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		evs, corr, _ := readLedgerEvents(dir, loaded)
+		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
+		rows := make([]T3ThreadSummary, 0, 202)
+		for i := range 201 {
+			rows = append(rows, T3ThreadSummary{ThreadID: fmt.Sprintf("lf-%03d", i), ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"})
+		}
+		rows = append(rows, T3ThreadSummary{ThreadID: "ready-p", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z"})
+		atts199 := make([]AttemptedRunRef, 0, 199)
+		for i := range 199 {
+			atts199 = append(atts199, AttemptedRunRef{ProjectID: "proj", RootThreadID: fmt.Sprintf("a-%03d", i), RunID: "r1"})
+		}
+		for _, off := range []int{0, 1, 200} {
+			sel, serr := SelectCandidates(loaded, st, T3ThreadListInput{
+				ProjectID: "proj", PendingOffset: off, AttemptedRuns: atts199, Threads: &rows,
+			}, "proj", "")
+			if serr != nil || sel.SelectedCount != 1 || sel.Selected[0].RootThreadID != "ready-p" {
+				t.Fatalf("R28 P2-02 offset=%d must prioritize ready-p over late V1 fallbacks: err=%v sel=%+v", off, serr, sel)
+			}
+		}
+	}
+
+	// 4. R28 P2-03: Invalid multi-category finding_reopened, unrelated pr_merged while open PR exists, and mixed pre/post-merge taskKeys
+	//    MUST be rejected atomically in BOTH replayIntegrityState (corrupt=1) AND ComputeLedgerState (zero mutation)!
+	{
+		dir := t.TempDir()
+		pr1 := "https://example.invalid/org/repo/pull/1"
+		pr2 := "https://example.invalid/org/repo/pull/2"
+		for i := range 3 {
+			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "p", RootThreadID: fmt.Sprintf("a-%d", i), RunID: "r1", Status: "completed",
+				RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "alpha"}},
+			}, "rev", "drv", "mdl"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "p", RootThreadID: "b-0", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "beta"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "p", RootThreadID: "b-post", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T12:00:00Z", TaskFinishedAt: "2026-12-11T12:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "beta"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+			ProjectID: "p", Event: "pr_opened", RecordedAt: "2026-12-11T10:00:00Z",
+			Finding: LedgerFinding{Categories: []string{"alpha"}, RefType: "pr", RefURL: pr1},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		baseEvs, _, _ := readLedgerEvents(dir, loaded)
+		origRaw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name)) //nolint:gosec // temp ledger fixture
+
+		badEvents := []struct {
+			name string
+			ev   LedgerEvent
+		}{
+			{"multi-cat-reopen", LedgerEvent{
+				SchemaVersion: 2, Event: "finding_reopened", EventID: "evt-r28-bad-reopen",
+				RecordedAt: "2026-12-11T11:00:00Z", ProjectID: "p", Source: "live",
+				Finding: &LedgerFinding{Categories: []string{"alpha", "beta"}, RefType: "pr", RefURL: pr1},
+			}},
+			{"multi-cat-unrelated-merge", LedgerEvent{
+				SchemaVersion: 2, Event: "pr_merged", EventID: "evt-r28-bad-merge2",
+				RecordedAt: "2026-12-11T11:00:00Z", ProjectID: "p", Source: "live",
+				Finding: &LedgerFinding{Categories: []string{"alpha", "beta"}, RefType: "pr", RefURL: pr2, MergedAt: "2026-12-11T11:00:00Z"},
+			}},
+			{"mixed-pre-post-merge-taskkeys", LedgerEvent{
+				SchemaVersion: 2, Event: "pr_merged", EventID: "evt-r28-bad-mixed-tk",
+				RecordedAt: "2026-12-11T13:00:00Z", ProjectID: "p", Source: "live",
+				Finding: &LedgerFinding{Categories: []string{"beta"}, TaskKeys: []string{"p|b-0|r1", "p|b-post|r1"}, RefType: "pr", RefURL: pr2, MergedAt: "2026-12-11T11:00:00Z"},
+			}},
+		}
+		for _, tc := range badEvents {
+			dCopy := t.TempDir()
+			hb, _ := marshalJSONNoEscape(tc.ev)
+			_ = os.WriteFile(filepath.Join(dCopy, eventsV2Name), append(append([]byte{}, origRaw...), append(hb, '\n')...), 0o600)
+			_, corrR, errR := readLedgerEvents(dCopy, loaded)
+			if errR != nil || corrR != 1 {
+				t.Fatalf("R28 P2-03 %s must be marked corrupt=1 on disk replay: err=%v corr=%d", tc.name, errR, corrR)
+			}
+			one := 1
+			stDir := ComputeLedgerState(loaded, append(append([]LedgerEvent{}, baseEvs...), tc.ev), 0, "p", &one)
+			if stDir.Findings["alpha"].Status != "pr_open" || stDir.Findings["beta"].Status != "observed" || stDir.Gate.ProposalAllowed || stDir.LastImprovementRef != pr1 {
+				t.Fatalf("R28 P2-03 %s direct replay must not mutate state: alpha=%s beta=%s proposal=%v lastRef=%s",
+					tc.name, stDir.Findings["alpha"].Status, stDir.Findings["beta"].Status, stDir.Gate.ProposalAllowed, stDir.LastImprovementRef)
+			}
+		}
+	}
+
+	// 5. R28 P2-07: Historical verification referencing an OLDER backfilled PR while active merge is legacy no-URL MUST fail replay integrity!
+	{
+		dir := t.TempDir()
+		v1 := `{"timestamp":"2026-12-10T10:00:00Z","threadId":"leg-old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"leg_cause"},"testQuality":{"label":"well_tested","score":1,"category":"pass"},"resolved":true}` + "\n"
+		_ = os.WriteFile(filepath.Join(dir, v1ScoresName), []byte(v1), 0o600)
+		if _, err := MigrateV1Ledger(loaded, dir, "p", false); err != nil {
+			t.Fatal(err)
+		}
+		olderPR := "https://example.invalid/org/repo/pull/80"
+		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+			ProjectID: "p", Event: "pr_merged", RecordedAt: "2026-12-10T11:00:00Z",
+			Finding: LedgerFinding{Categories: []string{"leg_cause"}, RefType: "pr", RefURL: olderPR, MergedAt: "2026-12-10T08:00:00Z"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 20 {
+			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "p", RootThreadID: fmt.Sprintf("ok-%02d", i), RunID: "r1", Status: "completed",
+				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+			}, "rev", "drv", "mdl"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		badVer := LedgerEvent{
+			SchemaVersion: 2, Event: "verification_completed", EventID: "evt-r28-p207-older-pr",
+			RecordedAt: "2026-12-11T12:00:00Z", ProjectID: "p", Source: "live",
+			Finding: &LedgerFinding{Categories: []string{"leg_cause"}, RefType: "pr", RefURL: olderPR},
+		}
+		orig, _ := os.ReadFile(filepath.Join(dir, eventsV2Name)) //nolint:gosec // temp ledger fixture
+		hb, _ := marshalJSONNoEscape(badVer)
+		_ = os.WriteFile(filepath.Join(dir, eventsV2Name), append(orig, append(hb, '\n')...), 0o600)
+		_, corr, err := readLedgerEvents(dir, loaded)
+		if err != nil || corr != 1 {
+			t.Fatalf("R28 P2-07 historical verification referencing older PR over active legacy merge must fail replay integrity: err=%v corr=%d", err, corr)
+		}
+	}
+
+	// 6. R28 P2-08: Valid sequences (late evidence_pending timestamp backfill -> pr_merged, AND pr_opened -> empty-ref finding_reopened -> pr_opened)
+	//    MUST succeed on write AND replay with 0 corrupt lines!
+	{
+		// Subcase A: partial failure at 12:00 without finishedAt -> evidence_pending confirming 09:00 -> pr_merged at 10:00 with explicit taskKeys!
+		dirA := t.TempDir()
+		if _, _, err := RecordJudgeScores(loaded, dirA, JudgeInput{
+			ProjectID: "p", RootThreadID: "late-ts", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T12:00:00Z",
+			Judgments:  map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "late_cat"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		evFalse := false
+		if _, _, err := RecordJudgeScores(loaded, dirA, JudgeInput{
+			ProjectID: "p", RootThreadID: "late-ts", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z", EvidenceComplete: &evFalse,
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordFindingTransition(loaded, dirA, FindingInput{
+			ProjectID: "p", Event: "pr_merged", RecordedAt: "2026-12-11T14:00:00Z",
+			Finding: LedgerFinding{
+				Categories: []string{"late_cat"},
+				TaskKeys:   []string{"p|late-ts|r1"},
+				RefType:    "pr",
+				RefURL:     "https://example.invalid/org/repo/pull/208",
+				MergedAt:   "2026-12-11T10:00:00Z",
+			},
+		}); err != nil {
+			t.Fatalf("R28 P2-08A pr_merged after late evidence_pending timestamp confirmation failed: %v", err)
+		}
+		if _, corr, err := readLedgerEvents(dirA, loaded); err != nil || corr != 0 {
+			t.Fatalf("R28 P2-08A replay must have 0 corrupt lines: err=%v corr=%d", err, corr)
+		}
+
+		// Subcase B: pr_opened PR 1 -> finding_reopened without explicit refUrl -> pr_opened PR 1 again!
+		dirB := t.TempDir()
+		pr1 := "https://example.invalid/org/repo/pull/209"
+		if _, _, err := RecordJudgeScores(loaded, dirB, JudgeInput{
+			ProjectID: "p", RootThreadID: "reopen-t", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "reopen_cat"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordFindingTransition(loaded, dirB, FindingInput{
+			ProjectID: "p", Event: "pr_opened", RecordedAt: "2026-12-11T10:00:00Z",
+			Finding: LedgerFinding{Categories: []string{"reopen_cat"}, RefType: "pr", RefURL: pr1},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordFindingTransition(loaded, dirB, FindingInput{
+			ProjectID: "p", Event: "finding_reopened", RecordedAt: "2026-12-11T11:00:00Z",
+			Finding: LedgerFinding{Categories: []string{"reopen_cat"}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, stReopen, err := RecordFindingTransition(loaded, dirB, FindingInput{
+			ProjectID: "p", Event: "pr_opened", RecordedAt: "2026-12-11T12:00:00Z",
+			Finding: LedgerFinding{Categories: []string{"reopen_cat"}, RefType: "pr", RefURL: pr1},
+		}); err != nil || stReopen.Findings["reopen_cat"].Status != "pr_open" {
+			t.Fatalf("R28 P2-08B re-opening PR 1 after empty-ref finding_reopened failed: err=%v finding=%+v", err, stReopen.Findings["reopen_cat"])
+		}
+		if _, corr, err := readLedgerEvents(dirB, loaded); err != nil || corr != 0 {
+			t.Fatalf("R28 P2-08B replay must have 0 corrupt lines: err=%v corr=%d", err, corr)
+		}
+	}
+
+	// 7. R28 P2-09: Removing a retired scorer from .factory/scorers/ MUST NOT reactivate its historical failures!
+	{
+		dir := t.TempDir()
+		for i := range 3 {
+			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+				ProjectID: "p", RootThreadID: fmt.Sprintf("ret-%d", i), RunID: "r1", Status: "completed",
+				RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+				Judgments: map[string]JudgeScoreItem{
+					"efficiency":   {Label: "highly_efficient", Category: "pass"},
+					"test-quality": {Label: "missing_or_partial_coverage", Category: "retired_tests"},
+				},
+			}, "rev", "drv", "mdl"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		retiredRepo := copyFactorySpec(t)
+		_ = os.RemoveAll(filepath.Join(retiredRepo, ".factory", "scorers", "test-quality"))
+		fyPath := filepath.Join(retiredRepo, ".factory", "factory.yaml")
+		fyRaw, _ := os.ReadFile(fyPath) //nolint:gosec // temp repo fixture
+		_ = os.WriteFile(fyPath, []byte(strings.Replace(string(fyRaw), "    - test-quality\n", "", 1)), 0o600)
+		loadedRetired, err := LoadAndValidateFactory(retiredRepo)
+		if err != nil {
+			t.Fatalf("R28 P2-09 retired-scorer repo must validate cleanly: %v", err)
+		}
+		if _, _, err := RecordJudgeScores(loadedRetired, dir, JudgeInput{
+			ProjectID: "p", RootThreadID: "ret-new", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		evs, corr, err := readLedgerEvents(dir, loadedRetired)
+		if err != nil || corr != 0 {
+			t.Fatalf("R28 P2-09 historical scores from retired scorer must replay with 0 corrupt lines: err=%v corr=%d", err, corr)
+		}
+		one := 1
+		stRet := ComputeLedgerState(loadedRetired, evs, corr, "p", &one)
+		if stRet.Gate.ThresholdMet || stRet.Gate.ProposalAllowed {
+			t.Fatalf("R28 P2-09 retired scorer failures must NOT trigger gate: gate=%+v", stRet.Gate)
+		}
+	}
+
+	// 8. R28 P3-02: Scorer slug containing a colon (`team:tests`) MUST clear evidencePending once all active scorers complete!
+	{
+		colonRepo := copyFactorySpec(t)
+		oldDir := filepath.Join(colonRepo, ".factory", "scorers", "test-quality")
+		newDir := filepath.Join(colonRepo, ".factory", "scorers", "team:tests")
+		if err := os.Rename(oldDir, newDir); err != nil {
+			t.Fatal(err)
+		}
+		fyPath := filepath.Join(colonRepo, ".factory", "factory.yaml")
+		fyRaw, _ := os.ReadFile(fyPath) //nolint:gosec // temp repo fixture
+		_ = os.WriteFile(fyPath, []byte(strings.Replace(string(fyRaw), "    - test-quality\n", "    - team:tests\n", 1)), 0o600)
+		loadedColon, err := LoadAndValidateFactory(colonRepo)
+		if err != nil {
+			t.Fatalf("R28 P3-02 colon scorer slug repo must validate cleanly: %v", err)
+		}
+		dir := t.TempDir()
+		evFalse := false
+		if _, _, err := RecordJudgeScores(loadedColon, dir, JudgeInput{
+			ProjectID: "p", RootThreadID: "a", RunID: "r", Status: "completed",
+			RecordedAt: "2026-12-11T09:00:00Z", EvidenceComplete: &evFalse,
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		if _, stDone, err := RecordJudgeScores(loadedColon, dir, JudgeInput{
+			ProjectID: "p", RootThreadID: "a", RunID: "r", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
+			Judgments: map[string]JudgeScoreItem{
+				"efficiency": {Label: "highly_efficient", Category: "pass"},
+				"team:tests": {Label: "well_tested", Category: "pass"},
+			},
+		}, "rev", "drv", "mdl"); err != nil || len(stDone.EvidencePending) != 0 {
+			t.Fatalf("R28 P3-02 completing colon-named scorer must clear evidencePending: err=%v pending=%v", err, stDone.EvidencePending)
+		}
+	}
+
+	// 9. R28 P3-03: DST-observing timeZone (e.g. America/New_York) MUST be rejected by check AND schedule-plan!
+	{
+		dstRepo := copyFactorySpec(t)
+		fyPath := filepath.Join(dstRepo, ".factory", "factory.yaml")
+		fyRaw, _ := os.ReadFile(fyPath) //nolint:gosec // temp repo fixture
+		_ = os.WriteFile(fyPath, []byte(strings.Replace(string(fyRaw), "Asia/Shanghai", "America/New_York", 1)), 0o600)
+		if _, err := LoadAndValidateFactory(dstRepo); err == nil || !strings.Contains(err.Error(), "daylight saving time") {
+			t.Fatalf("R28 P3-03 DST timezone America/New_York must fail factory validation: err=%v", err)
+		}
+		nyLoc, _ := time.LoadLocation("America/New_York")
+		if _, _, err := utcCronToLocalFixedTime("30 20 * * *", nyLoc); err == nil || !strings.Contains(err.Error(), "daylight saving time") {
+			t.Fatalf("R28 P3-03 utcCronToLocalFixedTime must reject DST timezone America/New_York: err=%v", err)
 		}
 	}
 }
