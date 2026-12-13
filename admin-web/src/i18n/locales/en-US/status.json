@@ -230,5 +230,38 @@
     "published": "Published",
     "deprecated": "Deprecated",
     "blocked": "Blocked"
+  },
+  "evalRun": {
+    "queued": "Queued",
+    "running": "Running",
+    "completed": "Completed",
+    "failed": "Failed",
+    "blocked": "Blocked",
+    "cancelled": "Cancelled"
+  },
+  "evalTrial": {
+    "queued": "Queued",
+    "running": "Running",
+    "passed": "Passed",
+    "failed": "Failed",
+    "infra_error": "Infra error",
+    "blocked": "Blocked",
+    "cancelled": "Cancelled"
+  },
+  "evalDrive": {
+    "queued": "Queued",
+    "waiting_sandbox": "Waiting sandbox",
+    "running": "Driving",
+    "completed": "Driven",
+    "failed": "Drive failed"
+  },
+  "evalSeed": {
+    "pending": "Pending",
+    "ready": "Ready",
+    "failed": "Failed"
+  },
+  "evalFixture": {
+    "pending": "Pending approval",
+    "approved": "Approved"
   }
 }

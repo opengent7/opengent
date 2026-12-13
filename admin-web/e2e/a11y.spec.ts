@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
+import { mockAgentEval } from "./mockAgentEval";
 import { mockApi, type Persona } from "./mockApi";
 import { mockModelGateway, nativeProvider } from "./mockModelGateway";
 
@@ -13,6 +14,7 @@ const PAGES: {
   loggedIn?: boolean;
   ready?: string;
   modelGateway?: boolean;
+  agentEval?: boolean;
 }[] = [
   {
     name: "login",
@@ -37,6 +39,12 @@ const PAGES: {
     path: "./t/acme/config/model-gateway",
     modelGateway: true,
     ready: "Anthropic 自有",
+  },
+  {
+    name: "agent eval",
+    persona: "tenantAdmin",
+    path: "./t/acme/eval",
+    agentEval: true,
   },
   { name: "usage", persona: "tenantAdmin", path: "./t/acme/usage" },
   { name: "audit log", persona: "tenantAdmin", path: "./t/acme/audit" },
@@ -70,7 +78,7 @@ async function violations(page: Page): Promise<string[]> {
 
 for (const mode of ["light", "dark"] as const) {
   test.describe(`WCAG AA (${mode})`, () => {
-    for (const { name, persona, path, loggedIn, ready, modelGateway } of PAGES) {
+    for (const { name, persona, path, loggedIn, ready, modelGateway, agentEval } of PAGES) {
       test(name, async ({ page }) => {
         await page.addInitScript(
           (mode) => localStorage.setItem("opengent:theme", JSON.stringify({ mode, color: "zinc" })),
@@ -80,6 +88,9 @@ for (const mode of ["light", "dark"] as const) {
         if (modelGateway) {
           const gateway = await mockModelGateway(page, { persona });
           gateway.providers.push(nativeProvider());
+        }
+        if (agentEval) {
+          await mockAgentEval(page);
         }
         await page.goto(path);
         await expect(

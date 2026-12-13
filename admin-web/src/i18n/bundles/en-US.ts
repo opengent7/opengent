@@ -1,3 +1,4 @@
+import agentEval from "../locales/en-US/agentEval.json";
 import agents from "../locales/en-US/agents.json";
 import apiTokens from "../locales/en-US/apiTokens.json";
 import audit from "../locales/en-US/audit.json";
@@ -29,6 +30,7 @@ import type { LocaleMessages } from "./namespaces";
 
 /** Single-chunk English bundle containing all namespaces so route changes never flash raw i18n keys. */
 const enUSMessages: LocaleMessages = {
+  agentEval,
   agents,
   apiTokens,
   audit,

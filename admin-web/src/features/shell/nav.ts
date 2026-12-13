@@ -10,6 +10,7 @@ import {
   ContainerIcon,
   CpuIcon,
   FileTextIcon,
+  FlaskConicalIcon,
   FolderKanbanIcon,
   GaugeIcon,
   HammerIcon,
@@ -52,6 +53,7 @@ export type TenantRoute =
   | "/t/$tenantSlug/instances"
   | "/t/$tenantSlug/agents"
   | "/t/$tenantSlug/capabilities"
+  | "/t/$tenantSlug/eval"
   | "/t/$tenantSlug/config/secrets"
   | "/t/$tenantSlug/config/instance-classes"
   | "/t/$tenantSlug/config/custom-images"
@@ -132,6 +134,12 @@ export const TENANT_NAV: NavGroup<TenantRoute>[] = [
         action: "capabilities.view",
       },
       { key: "agents", to: "/t/$tenantSlug/agents", icon: BotIcon, action: "agents.view" },
+      {
+        key: "agentEval",
+        to: "/t/$tenantSlug/eval",
+        icon: FlaskConicalIcon,
+        action: "eval.manage",
+      },
       {
         key: "models",
         to: "/t/$tenantSlug/config/model-gateway",

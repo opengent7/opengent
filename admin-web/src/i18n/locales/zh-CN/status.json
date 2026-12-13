@@ -230,5 +230,38 @@
     "published": "已发布",
     "deprecated": "已弃用",
     "blocked": "已拉黑"
+  },
+  "evalRun": {
+    "queued": "排队中",
+    "running": "运行中",
+    "completed": "已完成",
+    "failed": "失败",
+    "blocked": "已阻断",
+    "cancelled": "已取消"
+  },
+  "evalTrial": {
+    "queued": "排队中",
+    "running": "运行中",
+    "passed": "通过",
+    "failed": "未通过",
+    "infra_error": "基础设施异常",
+    "blocked": "已阻断",
+    "cancelled": "已取消"
+  },
+  "evalDrive": {
+    "queued": "已入队",
+    "waiting_sandbox": "等待沙箱",
+    "running": "驱动中",
+    "completed": "驱动完成",
+    "failed": "驱动失败"
+  },
+  "evalSeed": {
+    "pending": "待检出",
+    "ready": "种子就绪",
+    "failed": "种子失败"
+  },
+  "evalFixture": {
+    "pending": "待审批",
+    "approved": "已批准"
   }
 }

@@ -24,6 +24,7 @@ export type Action =
   | "instances.view"
   | "agents.view"
   | "capabilities.view"
+  | "eval.manage"
   | "config.view"
   | "model_gateway.manage"
   | "model_gateway_policy.read"
@@ -46,6 +47,7 @@ const TENANT_ADMIN_ACTIONS: ReadonlySet<Action> = new Set([
   "instances.view",
   "agents.view",
   "capabilities.view",
+  "eval.manage",
   "config.view",
   "model_gateway.manage",
   "model_gateway_policy.read",

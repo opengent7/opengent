@@ -1,5 +1,6 @@
 import "i18next";
 
+import type agentEval from "./locales/zh-CN/agentEval.json";
 import type agents from "./locales/zh-CN/agents.json";
 import type apiTokens from "./locales/zh-CN/apiTokens.json";
 import type audit from "./locales/zh-CN/audit.json";
@@ -32,6 +33,7 @@ declare module "i18next" {
   interface CustomTypeOptions {
     defaultNS: "common";
     resources: {
+      agentEval: typeof agentEval;
       agents: typeof agents;
       apiTokens: typeof apiTokens;
       audit: typeof audit;

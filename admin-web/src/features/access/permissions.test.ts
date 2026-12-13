@@ -45,6 +45,7 @@ const ALL: Action[] = [
   "instances.view",
   "agents.view",
   "capabilities.view",
+  "eval.manage",
   "config.view",
   "model_gateway.manage",
   "model_gateway_policy.read",

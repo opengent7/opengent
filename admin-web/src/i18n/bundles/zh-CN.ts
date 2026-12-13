@@ -1,3 +1,4 @@
+import agentEval from "../locales/zh-CN/agentEval.json";
 import agents from "../locales/zh-CN/agents.json";
 import apiTokens from "../locales/zh-CN/apiTokens.json";
 import audit from "../locales/zh-CN/audit.json";
@@ -29,6 +30,7 @@ import type { LocaleMessages } from "./namespaces";
 
 /** 中文单包全量命名空间：首屏与切换语言时一次拉取并立即注册，避免路由切换暴露原始 i18n key。 */
 const zhCNMessages: LocaleMessages = {
+  agentEval,
   agents,
   apiTokens,
   audit,

@@ -7,6 +7,7 @@ const TENANT_MENU = [
   "项目",
   "Skill、MCP 与插件",
   "Agent 与接入策略",
+  "Agent 评测（Eval）",
   "模型",
   "环境密钥",
   "实例",

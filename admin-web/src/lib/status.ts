@@ -252,6 +252,39 @@ export const STATUS_STYLES = {
     deprecated: { tone: "warning", icon: CircleMinusIcon },
     blocked: { tone: "error", icon: CircleXIcon },
   },
+  evalRun: {
+    queued: { tone: "info", icon: CircleDashedIcon },
+    running: { tone: "progress", icon: LoaderCircleIcon },
+    completed: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+    blocked: { tone: "warning", icon: CircleAlertIcon },
+    cancelled: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  evalTrial: {
+    queued: { tone: "info", icon: CircleDashedIcon },
+    running: { tone: "progress", icon: LoaderCircleIcon },
+    passed: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+    infra_error: { tone: "error", icon: CircleAlertIcon },
+    blocked: { tone: "warning", icon: TriangleAlertIcon },
+    cancelled: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  evalDrive: {
+    queued: { tone: "info", icon: CircleDashedIcon },
+    waiting_sandbox: { tone: "progress", icon: LoaderCircleIcon },
+    running: { tone: "progress", icon: LoaderCircleIcon },
+    completed: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+  },
+  evalSeed: {
+    pending: { tone: "info", icon: CircleDashedIcon },
+    ready: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+  },
+  evalFixture: {
+    pending: { tone: "warning", icon: CircleDashedIcon },
+    approved: { tone: "success", icon: CircleCheckIcon },
+  },
 } as const satisfies Record<string, Record<string, StatusStyle>>;
 
 export type StatusKind = keyof typeof STATUS_STYLES;

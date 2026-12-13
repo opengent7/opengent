@@ -419,7 +419,19 @@
     "updateTenantDomain": "更新租户自定义域名",
     "updateTenantMember": "更新租户成员",
     "verifyAgentVersion": "验证 Agent 版本",
-    "verifyTenantDomain": "校验租户自定义域名"
+    "verifyTenantDomain": "校验租户自定义域名",
+    "approveEvalRecordedFixture": "审批录制评测夹具",
+    "claimEvalTrial": "认领评测 Trial",
+    "completeEvalTrial": "完成评测 Trial",
+    "createEvalRecordedFixture": "录制评测夹具",
+    "createEvalSuite": "创建评测套件",
+    "driveEvalTrial": "驱动评测 Trial",
+    "finishEvalRun": "结束评测运行",
+    "queueEvalTrialDrive": "入队异步驱动评测 Trial",
+    "readEvalTrialPayloads": "审计读取评测明文载荷",
+    "setEvalSuiteCapture": "变更评测套件明文留存开关",
+    "setEvalSuiteCaptureEnabled": "变更评测套件明文留存开关",
+    "startEvalRun": "启动评测运行"
   },
   "resourceTypes": {
     "instance": "实例",
@@ -497,7 +509,12 @@
     "registry": "镜像仓库",
     "runtime": "Runtime",
     "system": "系统",
-    "usage": "资源用量"
+    "usage": "资源用量",
+    "agent_eval": "Agent 评测",
+    "eval_suite": "评测套件",
+    "eval_run": "评测运行",
+    "eval_trial": "评测 Trial",
+    "eval_recorded_fixture": "评测录制夹具"
   },
   "allResourceTypes": "全部资源类型"
 }
