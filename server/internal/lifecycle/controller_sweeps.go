@@ -452,3 +452,19 @@ type RuntimeVerificationSweeper interface {
 func (c *Controller) SetRuntimeVerificationSweeper(s RuntimeVerificationSweeper) {
 	c.runtimeVerification = s
 }
+
+// EvalTrialDriver drives queued AgentEval trials in the background River worker and
+// re-enqueues pending async trials during periodic reconciliation sweeps.
+type EvalTrialDriver interface {
+	StepAsyncDrive(ctx context.Context, tenantID, trialID string) (retryAfter time.Duration, err error)
+	SweepPendingAsyncDrives(ctx context.Context, now time.Time) error
+}
+
+func (c *Controller) SetEvalTrialDriver(d EvalTrialDriver) {
+	c.evalTrialDriver = d
+}
+
+// HasEvalTrialDriver reports whether background AgentEval async trial driving is wired.
+func (c *Controller) HasEvalTrialDriver() bool {
+	return c != nil && c.evalTrialDriver != nil
+}

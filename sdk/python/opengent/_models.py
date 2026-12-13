@@ -699,6 +699,15 @@ class ErrorCode(_StrEnum):
     DATA_CLEANUP_REQUIRED = "DATA_CLEANUP_REQUIRED"
 
 
+class EvalAgentDriver(_StrEnum):
+    GATEWAY_PROMPT = "gateway_prompt"
+    CODING_AGENT_LOOP = "coding_agent_loop"
+    CLAUDE_CODE = "claude-code"
+    CODEX = "codex"
+    OPENCODE = "opencode"
+    PI = "pi"
+
+
 class EvalRecordedFixtureSecretScanStatus(_StrEnum):
     PENDING = "pending"
     CLEAN = "clean"
@@ -4029,6 +4038,12 @@ class ClaimEvalTrialRequest(_ExtraModel[Any]):
     arm: EvalArmSpec
     instance_class: Unset | str = UNSET
     eval_approval_id: Unset | str = UNSET
+    auto_drive: Unset | bool = UNSET
+    agent_driver: Unset | EvalAgentDriver = UNSET
+    max_turns: Unset | int = UNSET
+    task_prompt: Unset | str = UNSET
+    task_recipe: Unset | EvalVerifyRecipe = UNSET
+    auto_complete: Unset | bool = UNSET
 
 
 @define
@@ -4895,6 +4910,10 @@ class DetectModelGatewayProtocolsResponse(_ExtraModel[Any]):
 
 @define
 class DriveEvalTrialRequest(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"async_": "async"}
+    async_: Unset | bool = UNSET
+    agent_driver: Unset | EvalAgentDriver = UNSET
+    max_turns: Unset | int = UNSET
     task_prompt: Unset | str = UNSET
     task_recipe: Unset | EvalVerifyRecipe = UNSET
     auto_complete: Unset | bool = UNSET
@@ -5273,6 +5292,9 @@ class EvalTrial(_ExtraModel[Any]):
     instance_state: Unset | str = UNSET
     seed_status: Unset | str = UNSET
     seed_digest_observed: Unset | str = UNSET
+    drive_state: Unset | str = UNSET
+    drive_attempts: Unset | int = UNSET
+    drive_last_error: Unset | str = UNSET
     eval_approval_id: Unset | str = UNSET
     eval_approval_digest: Unset | str = UNSET
     block_reason: Unset | str = UNSET
@@ -10679,6 +10701,7 @@ __all__ = [
     "ErrorBodyError",
     "ErrorBodyErrorDetails",
     "ErrorCode",
+    "EvalAgentDriver",
     "EvalArmComparison",
     "EvalArmSpec",
     "EvalArmSpecAgentVersions",

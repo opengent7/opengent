@@ -19953,6 +19953,15 @@ export interface components {
       seed_status?: string;
       /** @description 实测校验通过的种子摘要或源快照 ID */
       seed_digest_observed?: string;
+      /** @description River 后台异步试炼驱动状态（queued/waiting_sandbox/running/completed/failed，空字符串表示未启用异步驱动） */
+      drive_state?: string;
+      /**
+       * Format: int32
+       * @description 后台异步驱动器已执行的沙箱试炼尝试次数
+       */
+      drive_attempts?: number;
+      /** @description 最近一次异步驱动失败或终止的摘要原因（不含原文与密钥） */
+      drive_last_error?: string;
       eval_approval_id?: string;
       eval_approval_digest?: string;
       /** Format: int32 */
@@ -19974,6 +19983,17 @@ export interface components {
       run: components["schemas"]["EvalRun"];
       trials: components["schemas"]["EvalTrial"][];
     };
+    /**
+     * @description 沙箱内 AgentEval 任务执行驱动：gateway_prompt（单轮 /m/ 对话）、coding_agent_loop（内置多轮受限工作区工具循环）、claude-code/codex/opencode/pi（无头内置 CLI，仍经 /opt/opengent/bin R8 包装与回环网关）
+     * @enum {string}
+     */
+    EvalAgentDriver:
+      | "gateway_prompt"
+      | "coding_agent_loop"
+      | "claude-code"
+      | "codex"
+      | "opencode"
+      | "pi";
     ClaimEvalTrialRequest: {
       /** @description 既有租户执行目标；平台在同一事务内于该目标上为本试炼创建临时（ephemeral）沙箱实例，租约不可变地钉死到本试炼 */
       target_id: string;
@@ -19981,6 +20001,16 @@ export interface components {
       instance_class?: string;
       eval_approval_id?: string;
       arm: components["schemas"]["EvalArmSpec"];
+      /** @description 是否在同一事务内入队 River 后台异步试炼驱动：自动等待临时沙箱就绪、检出种子、运行任务/多轮 Coding Agent 并完成裁决与回收（默认 false） */
+      auto_drive?: boolean;
+      agent_driver?: components["schemas"]["EvalAgentDriver"];
+      /** @description 多轮 Coding Agent 驱动的最大回合上限（1..25；coding_agent_loop/CLI 默认 8，gateway_prompt 默认 1） */
+      max_turns?: number;
+      /** @description 可选任务提示词（仅在 auto_drive=true 时传入，经 /opt/opengent/bin/og-eval-run 路由至 Arm 钉死模型） */
+      task_prompt?: string;
+      task_recipe?: components["schemas"]["EvalVerifyRecipe"];
+      /** @description 异步驱动完成后是否立即执行 verify_recipe 裁决、账本聚合与沙箱回收（默认 true） */
+      auto_complete?: boolean;
     };
     CompleteEvalTrialRequest: {
       mutation?: components["schemas"]["EvalMutationSummary"];
@@ -19988,6 +20018,11 @@ export interface components {
       infra_error?: string;
     };
     DriveEvalTrialRequest: {
+      /** @description 为 true 时不阻塞当前 HTTP 请求，而是持久化任务规格并在同事务入队 River 后台异步驱动（即使沙箱仍处于 pending/starting 也可立即入队） */
+      async?: boolean;
+      agent_driver?: components["schemas"]["EvalAgentDriver"];
+      /** @description 多轮 Coding Agent 驱动的最大回合上限（1..25） */
+      max_turns?: number;
       /** @description 可选任务提示词；通过 /opt/opengent/bin/og-eval-run 经沙箱本地模型网关代理以 Arm 钉死模型执行（原文不跨越 init.sock） */
       task_prompt?: string;
       task_recipe?: components["schemas"]["EvalVerifyRecipe"];

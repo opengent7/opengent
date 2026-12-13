@@ -37838,6 +37838,16 @@ components:
         seed_digest_observed:
           type: string
           description: 实测校验通过的种子摘要或源快照 ID
+        drive_state:
+          type: string
+          description: River 后台异步试炼驱动状态（queued/waiting_sandbox/running/completed/failed，空字符串表示未启用异步驱动）
+        drive_attempts:
+          type: integer
+          format: int32
+          description: 后台异步驱动器已执行的沙箱试炼尝试次数
+        drive_last_error:
+          type: string
+          description: 最近一次异步驱动失败或终止的摘要原因（不含原文与密钥）
         eval_approval_id:
           type: string
         eval_approval_digest:
@@ -37877,6 +37887,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EvalTrial"
+    EvalAgentDriver:
+      type: string
+      enum:
+        - gateway_prompt
+        - coding_agent_loop
+        - claude-code
+        - codex
+        - opencode
+        - pi
+      description: 沙箱内 AgentEval 任务执行驱动：gateway_prompt（单轮 /m/ 对话）、coding_agent_loop（内置多轮受限工作区工具循环）、claude-code/codex/opencode/pi（无头内置 CLI，仍经 /opt/opengent/bin R8 包装与回环网关）
     ClaimEvalTrialRequest:
       type: object
       required: [target_id, arm]
@@ -37891,6 +37911,24 @@ components:
           type: string
         arm:
           $ref: "#/components/schemas/EvalArmSpec"
+        auto_drive:
+          type: boolean
+          description: 是否在同一事务内入队 River 后台异步试炼驱动：自动等待临时沙箱就绪、检出种子、运行任务/多轮 Coding Agent 并完成裁决与回收（默认 false）
+        agent_driver:
+          $ref: "#/components/schemas/EvalAgentDriver"
+        max_turns:
+          type: integer
+          minimum: 1
+          maximum: 25
+          description: 多轮 Coding Agent 驱动的最大回合上限（1..25；coding_agent_loop/CLI 默认 8，gateway_prompt 默认 1）
+        task_prompt:
+          type: string
+          description: 可选任务提示词（仅在 auto_drive=true 时传入，经 /opt/opengent/bin/og-eval-run 路由至 Arm 钉死模型）
+        task_recipe:
+          $ref: "#/components/schemas/EvalVerifyRecipe"
+        auto_complete:
+          type: boolean
+          description: 异步驱动完成后是否立即执行 verify_recipe 裁决、账本聚合与沙箱回收（默认 true）
     CompleteEvalTrialRequest:
       type: object
       properties:
@@ -37903,6 +37941,16 @@ components:
     DriveEvalTrialRequest:
       type: object
       properties:
+        async:
+          type: boolean
+          description: 为 true 时不阻塞当前 HTTP 请求，而是持久化任务规格并在同事务入队 River 后台异步驱动（即使沙箱仍处于 pending/starting 也可立即入队）
+        agent_driver:
+          $ref: "#/components/schemas/EvalAgentDriver"
+        max_turns:
+          type: integer
+          minimum: 1
+          maximum: 25
+          description: 多轮 Coding Agent 驱动的最大回合上限（1..25）
         task_prompt:
           type: string
           description: 可选任务提示词；通过 /opt/opengent/bin/og-eval-run 经沙箱本地模型网关代理以 Arm 钉死模型执行（原文不跨越 init.sock）

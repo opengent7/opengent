@@ -39,9 +39,30 @@ func TestParseArmAgentVersionsAndSeedBuilders(t *testing.T) {
 		t.Fatalf("unexpected git seed verify request: %+v err=%v", req, err)
 	}
 
-	// Prompt task request builder.
+	// Prompt task request builder (single-turn default & multi-turn coding agent drivers).
 	preq, err := BuildPromptTaskVerifyRequest("eval-model", "fix the bug")
-	if err != nil || preq.RecipeID != EvalTaskPromptRecipeID || preq.Command[0] != EvalTaskRunBinary {
+	if err != nil || preq.RecipeID != EvalTaskPromptRecipeID || preq.Command[0] != EvalTaskRunBinary || preq.TimeoutSeconds != 180 {
 		t.Fatalf("unexpected prompt task verify request: %+v err=%v", preq, err)
+	}
+
+	for _, drv := range []string{AgentDriverCodingAgentLoop, AgentDriverClaudeCode, AgentDriverCodex, AgentDriverOpenCode, AgentDriverPi} {
+		areq, aerr := BuildTaskRunVerifyRequest(TaskRunVerifyOptions{
+			Model:  "eval-model",
+			Driver: drv,
+			Prompt: "implement feature",
+		})
+		if aerr != nil || areq.RecipeID != EvalTaskAgentRecipeID || areq.TimeoutSeconds != 600 {
+			t.Fatalf("driver %s verify request: %+v err=%v", drv, areq, aerr)
+		}
+	}
+
+	if _, err := ValidateTrialTaskSpec(TrialTaskSpec{AgentDriver: "unknown", TaskPrompt: "x"}); err == nil {
+		t.Fatal("expected unknown agent_driver to be rejected")
+	}
+	if _, err := ValidateTrialTaskSpec(TrialTaskSpec{AgentDriver: AgentDriverCodingAgentLoop}); err == nil {
+		t.Fatal("expected agent_driver without task_prompt to be rejected")
+	}
+	if _, err := ValidateTrialTaskSpec(TrialTaskSpec{MaxTurns: MaxAgentMaxTurns + 1, TaskPrompt: "x"}); err == nil {
+		t.Fatal("expected max_turns > MaxAgentMaxTurns to be rejected")
 	}
 }

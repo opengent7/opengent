@@ -40,6 +40,16 @@ func (a *Agent) runVerify(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if strings.HasPrefix(req.RecipeID, "eval-") {
+			a.applyMu.Lock()
+			runEnv := a.runEnv
+			a.applyMu.Unlock()
+			for k, v := range runEnv {
+				if strings.HasPrefix(k, oginit.AgentHomeEnvPrefix) {
+					extraEnv[k] = v
+				}
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()

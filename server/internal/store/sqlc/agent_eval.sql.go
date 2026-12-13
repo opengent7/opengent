@@ -15,6 +15,8 @@ const blockActiveEvalTrialsForApprovals = `-- name: BlockActiveEvalTrialsForAppr
 UPDATE eval_trials
 SET status = 'blocked',
     block_reason = $1,
+    drive_state = CASE WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN 'failed' ELSE drive_state END,
+    drive_last_error = CASE WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN $1 ELSE drive_last_error END,
     finished_at = COALESCE(finished_at, now()),
     updated_at = now()
 WHERE tenant_id = $2
@@ -170,15 +172,18 @@ func (q *Queries) CreateEvalSuite(ctx context.Context, arg CreateEvalSuiteParams
 const createEvalTrial = `-- name: CreateEvalTrial :one
 INSERT INTO eval_trials (
     id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, requested_model, agent_version,
-    instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, seed_status, started_at
+    instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, seed_status, started_at,
+    task_spec, drive_state
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-    $11, $12, $13, $14, $15, $16, $17
+    $11, $12, $13, $14, $15, $16, $17,
+    COALESCE($19::jsonb, '{}'::jsonb), $18
 )
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
           grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-          requested_model, seed_status, seed_digest_observed
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error
 `
 
 type CreateEvalTrialParams struct {
@@ -199,6 +204,8 @@ type CreateEvalTrialParams struct {
 	Status             string
 	SeedStatus         string
 	StartedAt          pgtype.Timestamptz
+	DriveState         string
+	TaskSpec           []byte
 }
 
 func (q *Queries) CreateEvalTrial(ctx context.Context, arg CreateEvalTrialParams) (EvalTrial, error) {
@@ -220,6 +227,8 @@ func (q *Queries) CreateEvalTrial(ctx context.Context, arg CreateEvalTrialParams
 		arg.Status,
 		arg.SeedStatus,
 		arg.StartedAt,
+		arg.DriveState,
+		arg.TaskSpec,
 	)
 	var i EvalTrial
 	err := row.Scan(
@@ -247,6 +256,10 @@ func (q *Queries) CreateEvalTrial(ctx context.Context, arg CreateEvalTrialParams
 		&i.RequestedModel,
 		&i.SeedStatus,
 		&i.SeedDigestObserved,
+		&i.TaskSpec,
+		&i.DriveState,
+		&i.DriveAttempts,
+		&i.DriveLastError,
 	)
 	return i, err
 }
@@ -351,13 +364,23 @@ SET status = $3,
     block_reason = $4,
     grader_results = $5,
     ledger_summary = $6,
+    drive_state = CASE
+        WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN
+            CASE WHEN $3 IN ('passed', 'failed') THEN 'completed' ELSE 'failed' END
+        ELSE drive_state
+    END,
+    drive_last_error = CASE
+        WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') AND $3 NOT IN ('passed', 'failed') AND $4 <> '' THEN $4
+        ELSE drive_last_error
+    END,
     finished_at = now(),
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
           grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-          requested_model, seed_status, seed_digest_observed
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error
 `
 
 type FinishEvalTrialParams struct {
@@ -404,6 +427,10 @@ func (q *Queries) FinishEvalTrial(ctx context.Context, arg FinishEvalTrialParams
 		&i.RequestedModel,
 		&i.SeedStatus,
 		&i.SeedDigestObserved,
+		&i.TaskSpec,
+		&i.DriveState,
+		&i.DriveAttempts,
+		&i.DriveLastError,
 	)
 	return i, err
 }
@@ -512,7 +539,8 @@ const getEvalTrial = `-- name: GetEvalTrial :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
        grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-       requested_model, seed_status, seed_digest_observed
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
 FROM eval_trials
 WHERE tenant_id = $1 AND id = $2
 `
@@ -550,6 +578,10 @@ func (q *Queries) GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (Eva
 		&i.RequestedModel,
 		&i.SeedStatus,
 		&i.SeedDigestObserved,
+		&i.TaskSpec,
+		&i.DriveState,
+		&i.DriveAttempts,
+		&i.DriveLastError,
 	)
 	return i, err
 }
@@ -558,7 +590,8 @@ const getEvalTrialByInstance = `-- name: GetEvalTrialByInstance :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
        grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-       requested_model, seed_status, seed_digest_observed
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
 FROM eval_trials
 WHERE tenant_id = $1 AND instance_id = $2
 ORDER BY created_at DESC
@@ -598,6 +631,10 @@ func (q *Queries) GetEvalTrialByInstance(ctx context.Context, arg GetEvalTrialBy
 		&i.RequestedModel,
 		&i.SeedStatus,
 		&i.SeedDigestObserved,
+		&i.TaskSpec,
+		&i.DriveState,
+		&i.DriveAttempts,
+		&i.DriveLastError,
 	)
 	return i, err
 }
@@ -733,7 +770,8 @@ const listEvalTrialsByRun = `-- name: ListEvalTrialsByRun :many
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
        grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-       requested_model, seed_status, seed_digest_observed
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
 FROM eval_trials
 WHERE tenant_id = $1 AND run_id = $2
 ORDER BY created_at, id
@@ -778,7 +816,49 @@ func (q *Queries) ListEvalTrialsByRun(ctx context.Context, arg ListEvalTrialsByR
 			&i.RequestedModel,
 			&i.SeedStatus,
 			&i.SeedDigestObserved,
+			&i.TaskSpec,
+			&i.DriveState,
+			&i.DriveAttempts,
+			&i.DriveLastError,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingAsyncEvalTrials = `-- name: ListPendingAsyncEvalTrials :many
+SELECT tenant_id, id
+FROM eval_trials
+WHERE status IN ('queued', 'running')
+  AND (
+      drive_state IN ('queued', 'waiting_sandbox')
+      OR (drive_state = 'running' AND updated_at < $1)
+  )
+ORDER BY updated_at ASC, id ASC
+LIMIT 200
+`
+
+type ListPendingAsyncEvalTrialsRow struct {
+	TenantID string
+	ID       string
+}
+
+// scope: platform periodic River reconciliation sweep re-enqueuing orphaned async eval trials across tenants
+func (q *Queries) ListPendingAsyncEvalTrials(ctx context.Context, updatedAt pgtype.Timestamptz) ([]ListPendingAsyncEvalTrialsRow, error) {
+	rows, err := q.db.Query(ctx, listPendingAsyncEvalTrials, updatedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingAsyncEvalTrialsRow{}
+	for rows.Next() {
+		var i ListPendingAsyncEvalTrialsRow
+		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -834,11 +914,124 @@ func (q *Queries) ListPluginEvalApprovalsByPlugin(ctx context.Context, arg ListP
 	return items, nil
 }
 
+const lockEvalTrial = `-- name: LockEvalTrial :one
+SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+       instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
+FROM eval_trials
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type LockEvalTrialParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) LockEvalTrial(ctx context.Context, arg LockEvalTrialParams) (EvalTrial, error) {
+	row := q.db.QueryRow(ctx, lockEvalTrial, arg.TenantID, arg.ID)
+	var i EvalTrial
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.RunID,
+		&i.SuiteID,
+		&i.RunKind,
+		&i.ArmKey,
+		&i.TargetID,
+		&i.RouteGroupID,
+		&i.AgentVersion,
+		&i.InstanceID,
+		&i.EvalApprovalID,
+		&i.EvalApprovalDigest,
+		&i.MaxConcurrency,
+		&i.Status,
+		&i.BlockReason,
+		&i.GraderResults,
+		&i.LedgerSummary,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequestedModel,
+		&i.SeedStatus,
+		&i.SeedDigestObserved,
+		&i.TaskSpec,
+		&i.DriveState,
+		&i.DriveAttempts,
+		&i.DriveLastError,
+	)
+	return i, err
+}
+
+const queueEvalTrialDrive = `-- name: QueueEvalTrialDrive :one
+UPDATE eval_trials
+SET task_spec = COALESCE($3::jsonb, '{}'::jsonb),
+    drive_state = 'queued',
+    drive_last_error = '',
+    updated_at = now()
+WHERE tenant_id = $1
+  AND id = $2
+  AND status IN ('queued', 'running')
+  AND drive_state <> 'running'
+RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+          instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error
+`
+
+type QueueEvalTrialDriveParams struct {
+	TenantID string
+	ID       string
+	TaskSpec []byte
+}
+
+func (q *Queries) QueueEvalTrialDrive(ctx context.Context, arg QueueEvalTrialDriveParams) (EvalTrial, error) {
+	row := q.db.QueryRow(ctx, queueEvalTrialDrive, arg.TenantID, arg.ID, arg.TaskSpec)
+	var i EvalTrial
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.RunID,
+		&i.SuiteID,
+		&i.RunKind,
+		&i.ArmKey,
+		&i.TargetID,
+		&i.RouteGroupID,
+		&i.AgentVersion,
+		&i.InstanceID,
+		&i.EvalApprovalID,
+		&i.EvalApprovalDigest,
+		&i.MaxConcurrency,
+		&i.Status,
+		&i.BlockReason,
+		&i.GraderResults,
+		&i.LedgerSummary,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequestedModel,
+		&i.SeedStatus,
+		&i.SeedDigestObserved,
+		&i.TaskSpec,
+		&i.DriveState,
+		&i.DriveAttempts,
+		&i.DriveLastError,
+	)
+	return i, err
+}
+
 const reconcileAbandonedEvalTrial = `-- name: ReconcileAbandonedEvalTrial :execrows
 UPDATE eval_trials
 SET status = 'infra_error',
     block_reason = $3,
     grader_results = $4,
+    drive_state = CASE WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN 'failed' ELSE drive_state END,
+    drive_last_error = CASE WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN $3 ELSE drive_last_error END,
     finished_at = COALESCE(finished_at, now()),
     updated_at = now()
 WHERE tenant_id = $1
@@ -1104,6 +1297,70 @@ func (q *Queries) SummarizeInstanceLLMLedgerForEval(ctx context.Context, arg Sum
 	return i, err
 }
 
+const updateEvalTrialDriveState = `-- name: UpdateEvalTrialDriveState :one
+UPDATE eval_trials
+SET drive_state = $1,
+    drive_attempts = drive_attempts + CASE WHEN $2::boolean THEN 1 ELSE 0 END,
+    drive_last_error = $3,
+    updated_at = now()
+WHERE tenant_id = $4 AND id = $5
+RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+          instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error
+`
+
+type UpdateEvalTrialDriveStateParams struct {
+	DriveState        string
+	IncrementAttempts bool
+	DriveLastError    string
+	TenantID          string
+	ID                string
+}
+
+func (q *Queries) UpdateEvalTrialDriveState(ctx context.Context, arg UpdateEvalTrialDriveStateParams) (EvalTrial, error) {
+	row := q.db.QueryRow(ctx, updateEvalTrialDriveState,
+		arg.DriveState,
+		arg.IncrementAttempts,
+		arg.DriveLastError,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i EvalTrial
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.RunID,
+		&i.SuiteID,
+		&i.RunKind,
+		&i.ArmKey,
+		&i.TargetID,
+		&i.RouteGroupID,
+		&i.AgentVersion,
+		&i.InstanceID,
+		&i.EvalApprovalID,
+		&i.EvalApprovalDigest,
+		&i.MaxConcurrency,
+		&i.Status,
+		&i.BlockReason,
+		&i.GraderResults,
+		&i.LedgerSummary,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequestedModel,
+		&i.SeedStatus,
+		&i.SeedDigestObserved,
+		&i.TaskSpec,
+		&i.DriveState,
+		&i.DriveAttempts,
+		&i.DriveLastError,
+	)
+	return i, err
+}
+
 const updateEvalTrialSeedStatus = `-- name: UpdateEvalTrialSeedStatus :one
 UPDATE eval_trials
 SET seed_status = $3,
@@ -1113,7 +1370,8 @@ WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
           grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-          requested_model, seed_status, seed_digest_observed
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error
 `
 
 type UpdateEvalTrialSeedStatusParams struct {
@@ -1156,6 +1414,10 @@ func (q *Queries) UpdateEvalTrialSeedStatus(ctx context.Context, arg UpdateEvalT
 		&i.RequestedModel,
 		&i.SeedStatus,
 		&i.SeedDigestObserved,
+		&i.TaskSpec,
+		&i.DriveState,
+		&i.DriveAttempts,
+		&i.DriveLastError,
 	)
 	return i, err
 }

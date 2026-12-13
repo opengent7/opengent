@@ -77,6 +77,24 @@ var allowedVerifyExtraEnv = map[string]bool{
 	"OPENGENT_EVAL_AGENT_VERSION":  true,
 }
 
+func allowedVerifyEnvEntry(k, v string) bool {
+	if v == "" || strings.ContainsRune(v, 0) {
+		return false
+	}
+	if allowedVerifyExtraEnv[k] {
+		return true
+	}
+	// Non-secret Arm-pinned agent package home path (/opt/opengent/agents/<agent>/<ver>)
+	// so headless CLI wrappers (/opt/opengent/bin/claude, codex, ...) select the Arm version.
+	if strings.HasPrefix(k, AgentHomeEnvPrefix) &&
+		strings.HasPrefix(v, "/opt/opengent/agents/") &&
+		!strings.Contains(v, "..") &&
+		!strings.ContainsAny(v, "\r\n") {
+		return true
+	}
+	return false
+}
+
 var recipeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // CanonicalVerifyDigest returns the deterministic SHA-256 digest of a verification recipe.
@@ -206,7 +224,7 @@ func (a *AgentExec) RunVerifyWithEnv(ctx context.Context, req VerifyRequest, ext
 	env := a.baseEnv()
 	env = append(env, "OPENGENT_VERIFY_RECIPE_ID="+req.RecipeID, "OPENGENT_EGRESS_PROFILE="+profile)
 	for k, v := range extraEnv {
-		if allowedVerifyExtraEnv[k] && v != "" && !strings.ContainsRune(v, 0) {
+		if allowedVerifyEnvEntry(k, v) {
 			env = append(env, k+"="+v)
 		}
 	}

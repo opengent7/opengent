@@ -135,12 +135,22 @@ func (a *API) ClaimEvalTrial(ctx context.Context, req gen.ClaimEvalTrialRequestO
 		return nil, err
 	}
 	tr, err := requireBody(req.Body, func(b *gen.ClaimEvalTrialRequest) (eval.Trial, error) {
-		return a.Evals.TenantClaimTrial(ctx, req.Run, eval.ClaimTrialInput{
+		in := eval.ClaimTrialInput{
 			TargetID:       b.TargetId,
 			InstanceClass:  deref(b.InstanceClass),
 			EvalApprovalID: deref(b.EvalApprovalId),
 			Arm:            evalArmFromDTO(b.Arm),
-		})
+			AutoDrive:      deref(b.AutoDrive),
+			AgentDriver:    enumStr(b.AgentDriver),
+			MaxTurns:       deref(b.MaxTurns),
+			TaskPrompt:     deref(b.TaskPrompt),
+			AutoComplete:   b.AutoComplete,
+		}
+		if b.TaskRecipe != nil {
+			r := evalVerifyRecipeFromDTO(b.TaskRecipe)
+			in.TaskRecipe = &r
+		}
+		return a.Evals.TenantClaimTrial(ctx, req.Run, in)
 	})
 	if err != nil {
 		return nil, err
@@ -165,6 +175,9 @@ func (a *API) DriveEvalTrial(ctx context.Context, req gen.DriveEvalTrialRequestO
 	}
 	var in eval.DriveTrialInput
 	if req.Body != nil {
+		in.Async = deref(req.Body.Async)
+		in.AgentDriver = enumStr(req.Body.AgentDriver)
+		in.MaxTurns = deref(req.Body.MaxTurns)
 		in.TaskPrompt = deref(req.Body.TaskPrompt)
 		in.AutoComplete = req.Body.AutoComplete
 		if req.Body.TaskRecipe != nil {
@@ -450,6 +463,9 @@ func evalTrialDTO(tr eval.Trial) gen.EvalTrial {
 		InstanceState:      optStr(tr.InstanceState),
 		SeedStatus:         optStr(tr.SeedStatus),
 		SeedDigestObserved: optStr(tr.SeedDigestObserved),
+		DriveState:         optStr(tr.DriveState),
+		DriveAttempts:      optPos(tr.DriveAttempts),
+		DriveLastError:     optStr(tr.DriveLastError),
 		EvalApprovalId:     optStr(tr.EvalApprovalID),
 		EvalApprovalDigest: optStr(tr.EvalApprovalDigest),
 		MaxConcurrency:     tr.MaxConcurrency,

@@ -36,6 +36,23 @@ const (
 	TrialStatusInfraError = "infra_error"
 	TrialStatusBlocked    = "blocked"
 	TrialStatusCancelled  = "cancelled"
+
+	DriveStateNone           = ""
+	DriveStateQueued         = "queued"
+	DriveStateWaitingSandbox = "waiting_sandbox"
+	DriveStateRunning        = "running"
+	DriveStateCompleted      = "completed"
+	DriveStateFailed         = "failed"
+
+	AgentDriverGatewayPrompt   = "gateway_prompt"
+	AgentDriverCodingAgentLoop = "coding_agent_loop"
+	AgentDriverClaudeCode      = "claude-code"
+	AgentDriverCodex           = "codex"
+	AgentDriverOpenCode        = "opencode"
+	AgentDriverPi              = "pi"
+
+	DefaultAgentMaxTurns = 8
+	MaxAgentMaxTurns     = 25
 )
 
 // Store abstracts scoped database access so internal/eval stays decoupled from internal/service.
@@ -72,6 +89,24 @@ type VerifyExecutor interface {
 // TelemetryRecorder exports strictly metadata-only GenAI SemConv events (satisfied by *telemetry.Exporter).
 type TelemetryRecorder interface {
 	Emit(ev telemetry.LLMSpanEvent) bool
+}
+
+// TrialDriveEnqueuer enqueues background River jobs to drive async AgentEval trials once their
+// ephemeral sandboxes reach running state (satisfied by *lifecycle.Queue).
+type TrialDriveEnqueuer interface {
+	EnqueueEvalTrialDriveTx(ctx context.Context, tx pgx.Tx, tenantID, trialID string) error
+	EnqueueEvalTrialDrive(ctx context.Context, tenantID, trialID string) error
+}
+
+// TrialTaskSpec persists the declarative task configuration used by the background River
+// async trial driver (D-144). Never serialized into audit logs or gateway responses.
+type TrialTaskSpec struct {
+	AgentDriver  string                `json:"agent_driver,omitempty"`
+	MaxTurns     int                   `json:"max_turns,omitempty"`
+	TaskPrompt   string                `json:"task_prompt,omitempty"`
+	TaskRecipe   *oginit.VerifyRequest `json:"task_recipe,omitempty"`
+	AutoComplete *bool                 `json:"auto_complete,omitempty"`
+	RequestedBy  string                `json:"requested_by,omitempty"`
 }
 
 type Suite struct {
@@ -135,6 +170,9 @@ type Trial struct {
 	InstanceState      string        `json:"instance_state,omitempty"`
 	SeedStatus         string        `json:"seed_status,omitempty"`
 	SeedDigestObserved string        `json:"seed_digest_observed,omitempty"`
+	DriveState         string        `json:"drive_state,omitempty"`
+	DriveAttempts      int32         `json:"drive_attempts,omitempty"`
+	DriveLastError     string        `json:"drive_last_error,omitempty"`
 	EvalApprovalID     string        `json:"eval_approval_id,omitempty"`
 	EvalApprovalDigest string        `json:"eval_approval_digest,omitempty"`
 	MaxConcurrency     int32         `json:"max_concurrency"`

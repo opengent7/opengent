@@ -175,6 +175,7 @@ type Controller struct {
 	reclaim                  ReclaimSweeper
 	breakGlass               BreakGlassSweeper
 	ephemeralLeases          EphemeralLeaseSweeper
+	evalTrialDriver          EvalTrialDriver
 	tenantPurger             TenantPurger
 	runtimeVerification      RuntimeVerificationSweeper
 	snapshotSched            SnapshotScheduler

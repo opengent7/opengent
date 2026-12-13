@@ -37,6 +37,12 @@ const QueuePlatformEgress = "platform_egress_v1"
 
 const platformEgressWorkers = 32
 
+// 独立 AgentEval 异步试炼驱动队列：沙箱内种子检出、多轮 Coding Agent 与 verify 执行期间不持有数据库连接，
+// 隔离默认周期清扫与生命周期操作队列，避免慢试炼阻塞租约回收或出站同步。
+const QueueEvalTrial = "eval_trial_v1"
+
+const evalTrialWorkers = 8
+
 type CapabilityAutoRestartOpArgs struct {
 	TenantID    string `json:"tenant_id"`
 	OperationID string `json:"operation_id"`
@@ -155,6 +161,56 @@ func (EphemeralLeaseSweepArgs) Kind() string { return "ephemeral_lease_sweep" }
 
 func (EphemeralLeaseSweepArgs) InsertOpts() river.InsertOpts {
 	return IdleSweepArgs{}.InsertOpts()
+}
+
+const EvalTrialDriveSweepInterval = time.Minute
+
+type EvalTrialDriveArgs struct {
+	TenantID string `json:"tenant_id"`
+	TrialID  string `json:"trial_id"`
+}
+
+func (EvalTrialDriveArgs) Kind() string { return "eval_trial_drive" }
+
+// 仅对在途状态去重，等待沙箱就绪用 JobSnooze 不消耗重试次数。
+func (EvalTrialDriveArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       QueueEvalTrial,
+		MaxAttempts: 5,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:  true,
+			ByQueue: true,
+			ByState: liveOperationJobStates,
+		},
+	}
+}
+
+type EvalTrialDriveSweepArgs struct{}
+
+func (EvalTrialDriveSweepArgs) Kind() string { return "eval_trial_drive_sweep" }
+
+func (EvalTrialDriveSweepArgs) InsertOpts() river.InsertOpts {
+	return IdleSweepArgs{}.InsertOpts()
+}
+
+func (q *Queue) EnqueueEvalTrialDriveTx(ctx context.Context, tx pgx.Tx, tenantID, trialID string) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.InsertTx(ctx, tx, EvalTrialDriveArgs{TenantID: tenantID, TrialID: trialID}, nil); err != nil {
+		return fmt.Errorf("enqueue eval trial drive %s: %w", trialID, err)
+	}
+	return nil
+}
+
+func (q *Queue) EnqueueEvalTrialDrive(ctx context.Context, tenantID, trialID string) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.Insert(ctx, EvalTrialDriveArgs{TenantID: tenantID, TrialID: trialID}, nil); err != nil {
+		return fmt.Errorf("enqueue eval trial drive %s: %w", trialID, err)
+	}
+	return nil
 }
 
 const UsageRollupInterval = 10 * time.Minute
@@ -663,6 +719,8 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &reclaimSweepWorker{c: c})
 	river.AddWorker(ws, &breakGlassSweepWorker{c: c})
 	river.AddWorker(ws, &ephemeralLeaseSweepWorker{c: c})
+	river.AddWorker(ws, &evalTrialDriveWorker{c: c})
+	river.AddWorker(ws, &evalTrialDriveSweepWorker{c: c})
 	river.AddWorker(ws, &tenantPurgeWorker{c: c})
 	river.AddWorker(ws, &snapshotScheduleWorker{c: c})
 	river.AddWorker(ws, &runtimeRolloutWorker{c: c})
@@ -704,6 +762,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 				QueuePeriodicFast:          {MaxWorkers: fastWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueImageBuild:            {MaxWorkers: imageBuildWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueuePlatformEgress:        {MaxWorkers: platformEgressWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
+				QueueEvalTrial:             {MaxWorkers: evalTrialWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 			}
@@ -738,6 +797,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(EphemeralLeaseSweepInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return EphemeralLeaseSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(EvalTrialDriveSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return EvalTrialDriveSweepArgs{}, nil },
 				nil,
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(EgressSyncInterval),
@@ -1001,6 +1064,42 @@ func (w *ephemeralLeaseSweepWorker) Work(ctx context.Context, _ *river.Job[Ephem
 }
 
 func (w *ephemeralLeaseSweepWorker) Timeout(*river.Job[EphemeralLeaseSweepArgs]) time.Duration {
+	return 5 * time.Minute
+}
+
+type evalTrialDriveWorker struct {
+	river.WorkerDefaults[EvalTrialDriveArgs]
+	c *Controller
+}
+
+func (w *evalTrialDriveWorker) Work(ctx context.Context, job *river.Job[EvalTrialDriveArgs]) error {
+	if w.c.evalTrialDriver == nil {
+		return nil
+	}
+	retryAfter, err := w.c.evalTrialDriver.StepAsyncDrive(ctx, job.Args.TenantID, job.Args.TrialID)
+	if err == nil && retryAfter > 0 {
+		return river.JobSnooze(retryAfter)
+	}
+	return err
+}
+
+func (*evalTrialDriveWorker) Timeout(*river.Job[EvalTrialDriveArgs]) time.Duration {
+	return 20 * time.Minute
+}
+
+type evalTrialDriveSweepWorker struct {
+	river.WorkerDefaults[EvalTrialDriveSweepArgs]
+	c *Controller
+}
+
+func (w *evalTrialDriveSweepWorker) Work(ctx context.Context, _ *river.Job[EvalTrialDriveSweepArgs]) error {
+	if w.c.evalTrialDriver == nil {
+		return nil
+	}
+	return w.c.evalTrialDriver.SweepPendingAsyncDrives(ctx, timeNow())
+}
+
+func (*evalTrialDriveSweepWorker) Timeout(*river.Job[EvalTrialDriveSweepArgs]) time.Duration {
 	return 5 * time.Minute
 }
 

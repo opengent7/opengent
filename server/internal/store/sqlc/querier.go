@@ -813,6 +813,8 @@ type Querier interface {
 	ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	// scope: platform 构建调度扫描超时的构建。
 	ListOverdueImageBuilds(ctx context.Context, arg ListOverdueImageBuildsParams) ([]CustomImageBuild, error)
+	// scope: platform periodic River reconciliation sweep re-enqueuing orphaned async eval trials across tenants
+	ListPendingAsyncEvalTrials(ctx context.Context, updatedAt pgtype.Timestamptz) ([]ListPendingAsyncEvalTrialsRow, error)
 	ListPendingCapabilityDrainHolders(ctx context.Context, arg ListPendingCapabilityDrainHoldersParams) ([]CapabilityDrainHolder, error)
 	// scope: platform 周期与租户级能力对账时扫出待释放、滞留或对应重启操作已结束的条件排空持有者（含已停止或已重启实例的孤立记录，D-126）。
 	ListPendingCapabilityDrainHoldersScope(ctx context.Context, arg ListPendingCapabilityDrainHoldersScopeParams) ([]CapabilityDrainHolder, error)
@@ -966,6 +968,7 @@ type Querier interface {
 	LockEphemeralLeaseByInstance(ctx context.Context, arg LockEphemeralLeaseByInstanceParams) (EphemeralInstanceLease, error)
 	// D-144 M4: Eval 3-level encrypted body capture, D-142 epoch-fenced purge, and tenant-private recorded fixtures.
 	LockEvalSuiteForCapture(ctx context.Context, arg LockEvalSuiteForCaptureParams) (EvalSuite, error)
+	LockEvalTrial(ctx context.Context, arg LockEvalTrialParams) (EvalTrial, error)
 	LockInstance(ctx context.Context, arg LockInstanceParams) (AgentInstance, error)
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
 	LockInstanceIdempotencyKey(ctx context.Context, arg LockInstanceIdempotencyKeyParams) error
@@ -1149,6 +1152,7 @@ type Querier interface {
 	PublishCustomImage(ctx context.Context, arg PublishCustomImageParams) (CustomImage, error)
 	// 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
 	PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error)
+	QueueEvalTrialDrive(ctx context.Context, arg QueueEvalTrialDriveParams) (EvalTrial, error)
 	// 同一（镜像、修订、Runtime、架构）已有进行中构建时幂等忽略（返回 no rows）。
 	QueueImageBuild(ctx context.Context, arg QueueImageBuildParams) (CustomImageBuild, error)
 	ReconcileAbandonedEvalTrial(ctx context.Context, arg ReconcileAbandonedEvalTrialParams) (int64, error)
@@ -1386,6 +1390,7 @@ type Querier interface {
 	UpdateAlertDeliveryResult(ctx context.Context, arg UpdateAlertDeliveryResultParams) error
 	UpdateCustomImage(ctx context.Context, arg UpdateCustomImageParams) (CustomImage, error)
 	UpdateDesktopChannelPolicy(ctx context.Context, arg UpdateDesktopChannelPolicyParams) (DesktopChannelPolicy, error)
+	UpdateEvalTrialDriveState(ctx context.Context, arg UpdateEvalTrialDriveStateParams) (EvalTrial, error)
 	UpdateEvalTrialSeedStatus(ctx context.Context, arg UpdateEvalTrialSeedStatusParams) (EvalTrial, error)
 	UpdateInstanceClass(ctx context.Context, arg UpdateInstanceClassParams) (InstanceClass, error)
 	UpdateInstanceState(ctx context.Context, arg UpdateInstanceStateParams) (AgentInstance, error)

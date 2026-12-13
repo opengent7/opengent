@@ -677,8 +677,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Quotas:      evalQuotaChecker{db: db},
 		Verifier:    evalVerifyExecutor{db: db, controller: lc.Controller},
 		Provisioner: evalTrialProvisioner{instances: instances},
+		DriveQueue:  lc.Queue,
 		Now:         clk.Now,
 	})
+	lc.Controller.SetEvalTrialDriver(evals)
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec).SetPortPreviewsEnabled(cfg.HTTP.PreviewDomain != ""), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue, snapshots),

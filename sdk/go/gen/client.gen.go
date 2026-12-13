@@ -2316,6 +2316,36 @@ func (e EgressTranslationLossCode) Valid() bool {
 	}
 }
 
+// Defines values for EvalAgentDriver.
+const (
+	EvalAgentDriverClaudeCode      EvalAgentDriver = "claude-code"
+	EvalAgentDriverCodex           EvalAgentDriver = "codex"
+	EvalAgentDriverCodingAgentLoop EvalAgentDriver = "coding_agent_loop"
+	EvalAgentDriverGatewayPrompt   EvalAgentDriver = "gateway_prompt"
+	EvalAgentDriverOpencode        EvalAgentDriver = "opencode"
+	EvalAgentDriverPi              EvalAgentDriver = "pi"
+)
+
+// Valid indicates whether the value is a known member of the EvalAgentDriver enum.
+func (e EvalAgentDriver) Valid() bool {
+	switch e {
+	case EvalAgentDriverClaudeCode:
+		return true
+	case EvalAgentDriverCodex:
+		return true
+	case EvalAgentDriverCodingAgentLoop:
+		return true
+	case EvalAgentDriverGatewayPrompt:
+		return true
+	case EvalAgentDriverOpencode:
+		return true
+	case EvalAgentDriverPi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EvalRecordedFixtureSecretScanStatus.
 const (
 	EvalRecordedFixtureSecretScanStatusBlocked EvalRecordedFixtureSecretScanStatus = "blocked"
@@ -13133,14 +13163,29 @@ type CheckSandboxDriverRequest struct {
 
 // ClaimEvalTrialRequest defines model for ClaimEvalTrialRequest.
 type ClaimEvalTrialRequest struct {
-	Arm            EvalArmSpec `json:"arm"`
-	EvalApprovalId *string     `json:"eval_approval_id,omitempty"`
+	// AgentDriver 沙箱内 AgentEval 任务执行驱动：gateway_prompt（单轮 /m/ 对话）、coding_agent_loop（内置多轮受限工作区工具循环）、claude-code/codex/opencode/pi（无头内置 CLI，仍经 /opt/opengent/bin R8 包装与回环网关）
+	AgentDriver *EvalAgentDriver `json:"agent_driver,omitempty"`
+	Arm         EvalArmSpec      `json:"arm"`
+
+	// AutoComplete 异步驱动完成后是否立即执行 verify_recipe 裁决、账本聚合与沙箱回收（默认 true）
+	AutoComplete *bool `json:"auto_complete,omitempty"`
+
+	// AutoDrive 是否在同一事务内入队 River 后台异步试炼驱动：自动等待临时沙箱就绪、检出种子、运行任务/多轮 Coding Agent 并完成裁决与回收（默认 false）
+	AutoDrive      *bool   `json:"auto_drive,omitempty"`
+	EvalApprovalId *string `json:"eval_approval_id,omitempty"`
 
 	// InstanceClass 临时沙箱实例规格键，省略时使用租户默认规格（仍受租户/项目配额约束）
 	InstanceClass *string `json:"instance_class,omitempty"`
 
+	// MaxTurns 多轮 Coding Agent 驱动的最大回合上限（1..25；coding_agent_loop/CLI 默认 8，gateway_prompt 默认 1）
+	MaxTurns *int `json:"max_turns,omitempty"`
+
 	// TargetId 既有租户执行目标；平台在同一事务内于该目标上为本试炼创建临时（ephemeral）沙箱实例，租约不可变地钉死到本试炼
 	TargetId string `json:"target_id"`
+
+	// TaskPrompt 可选任务提示词（仅在 auto_drive=true 时传入，经 /opt/opengent/bin/og-eval-run 路由至 Arm 钉死模型）
+	TaskPrompt *string           `json:"task_prompt,omitempty"`
+	TaskRecipe *EvalVerifyRecipe `json:"task_recipe,omitempty"`
 }
 
 // ClusterInfo K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
@@ -14559,8 +14604,17 @@ type DetectModelGatewayProtocolsResponse struct {
 
 // DriveEvalTrialRequest defines model for DriveEvalTrialRequest.
 type DriveEvalTrialRequest struct {
+	// AgentDriver 沙箱内 AgentEval 任务执行驱动：gateway_prompt（单轮 /m/ 对话）、coding_agent_loop（内置多轮受限工作区工具循环）、claude-code/codex/opencode/pi（无头内置 CLI，仍经 /opt/opengent/bin R8 包装与回环网关）
+	AgentDriver *EvalAgentDriver `json:"agent_driver,omitempty"`
+
+	// Async 为 true 时不阻塞当前 HTTP 请求，而是持久化任务规格并在同事务入队 River 后台异步驱动（即使沙箱仍处于 pending/starting 也可立即入队）
+	Async *bool `json:"async,omitempty"`
+
 	// AutoComplete 是否在种子与任务完成后立即执行 verify_recipe 裁决、账本聚合与沙箱回收（默认 true）
 	AutoComplete *bool `json:"auto_complete,omitempty"`
+
+	// MaxTurns 多轮 Coding Agent 驱动的最大回合上限（1..25）
+	MaxTurns *int `json:"max_turns,omitempty"`
 
 	// TaskPrompt 可选任务提示词；通过 /opt/opengent/bin/og-eval-run 经沙箱本地模型网关代理以 Arm 钉死模型执行（原文不跨越 init.sock）
 	TaskPrompt *string           `json:"task_prompt,omitempty"`
@@ -14835,6 +14889,9 @@ type ErrorBody struct {
 	} `json:"error"`
 }
 
+// EvalAgentDriver 沙箱内 AgentEval 任务执行驱动：gateway_prompt（单轮 /m/ 对话）、coding_agent_loop（内置多轮受限工作区工具循环）、claude-code/codex/opencode/pi（无头内置 CLI，仍经 /opt/opengent/bin R8 包装与回环网关）
+type EvalAgentDriver string
+
 // EvalArmComparison defines model for EvalArmComparison.
 type EvalArmComparison struct {
 	AgentVersion     *string `json:"agent_version,omitempty"`
@@ -15006,10 +15063,19 @@ type EvalSuiteList struct {
 
 // EvalTrial defines model for EvalTrial.
 type EvalTrial struct {
-	AgentVersion       string            `json:"agent_version"`
-	ArmKey             string            `json:"arm_key"`
-	BlockReason        *string           `json:"block_reason,omitempty"`
-	CreatedAt          time.Time         `json:"created_at"`
+	AgentVersion string    `json:"agent_version"`
+	ArmKey       string    `json:"arm_key"`
+	BlockReason  *string   `json:"block_reason,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+
+	// DriveAttempts 后台异步驱动器已执行的沙箱试炼尝试次数
+	DriveAttempts *int32 `json:"drive_attempts,omitempty"`
+
+	// DriveLastError 最近一次异步驱动失败或终止的摘要原因（不含原文与密钥）
+	DriveLastError *string `json:"drive_last_error,omitempty"`
+
+	// DriveState River 后台异步试炼驱动状态（queued/waiting_sandbox/running/completed/failed，空字符串表示未启用异步驱动）
+	DriveState         *string           `json:"drive_state,omitempty"`
 	EvalApprovalDigest *string           `json:"eval_approval_digest,omitempty"`
 	EvalApprovalId     *string           `json:"eval_approval_id,omitempty"`
 	FinishedAt         *time.Time        `json:"finished_at,omitempty"`

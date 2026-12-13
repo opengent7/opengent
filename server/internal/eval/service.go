@@ -26,29 +26,33 @@ import (
 // It runs strictly on existing tenant execution targets and quotas, defaults to advisory verdicts,
 // and never imports RuntimeVerification, Compute Fleet, or concrete Provider packages.
 type Service struct {
-	store       Store
-	audit       *audit.Recorder
-	box         *secret.Box
-	targets     TargetLookup
-	quotas      QuotaChecker
-	verifier    VerifyExecutor
-	provisioner TrialInstanceProvisioner
-	telemetry   TelemetryRecorder
-	invariants  *telemetry.InvariantMetrics
-	now         func() time.Time
+	store             Store
+	audit             *audit.Recorder
+	box               *secret.Box
+	targets           TargetLookup
+	quotas            QuotaChecker
+	verifier          VerifyExecutor
+	provisioner       TrialInstanceProvisioner
+	driveQueue        TrialDriveEnqueuer
+	asyncPollInterval time.Duration
+	telemetry         TelemetryRecorder
+	invariants        *telemetry.InvariantMetrics
+	now               func() time.Time
 }
 
 type Options struct {
-	Store       Store
-	Audit       *audit.Recorder
-	Box         *secret.Box
-	Targets     TargetLookup
-	Quotas      QuotaChecker
-	Verifier    VerifyExecutor
-	Provisioner TrialInstanceProvisioner
-	Telemetry   TelemetryRecorder
-	Invariants  *telemetry.InvariantMetrics
-	Now         func() time.Time
+	Store             Store
+	Audit             *audit.Recorder
+	Box               *secret.Box
+	Targets           TargetLookup
+	Quotas            QuotaChecker
+	Verifier          VerifyExecutor
+	Provisioner       TrialInstanceProvisioner
+	DriveQueue        TrialDriveEnqueuer
+	AsyncPollInterval time.Duration
+	Telemetry         TelemetryRecorder
+	Invariants        *telemetry.InvariantMetrics
+	Now               func() time.Time
 }
 
 func NewService(opts Options) *Service {
@@ -56,17 +60,23 @@ func NewService(opts Options) *Service {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	poll := opts.AsyncPollInterval
+	if poll <= 0 {
+		poll = time.Second
+	}
 	return &Service{
-		store:       opts.Store,
-		audit:       opts.Audit,
-		box:         opts.Box,
-		targets:     opts.Targets,
-		quotas:      opts.Quotas,
-		verifier:    opts.Verifier,
-		provisioner: opts.Provisioner,
-		telemetry:   opts.Telemetry,
-		invariants:  opts.Invariants,
-		now:         nowFn,
+		store:             opts.Store,
+		audit:             opts.Audit,
+		box:               opts.Box,
+		targets:           opts.Targets,
+		quotas:            opts.Quotas,
+		verifier:          opts.Verifier,
+		provisioner:       opts.Provisioner,
+		driveQueue:        opts.DriveQueue,
+		asyncPollInterval: poll,
+		telemetry:         opts.Telemetry,
+		invariants:        opts.Invariants,
+		now:               nowFn,
 	}
 }
 
@@ -218,12 +228,57 @@ type ClaimTrialInput struct {
 	// ephemeral instance whose immutable lease is pinned to the new trial in the same transaction.
 	InstanceID     string
 	EvalApprovalID string
+	// AutoDrive persists the declarative task specification and enqueues a background River job
+	// in the same transaction so the trial automatically waits for sandbox readiness, checks out
+	// the seed, executes the prompt/coding-agent/recipe, grades, and releases the sandbox.
+	AutoDrive    bool
+	AgentDriver  string
+	MaxTurns     int
+	TaskPrompt   string
+	TaskRecipe   *oginit.VerifyRequest
+	AutoComplete *bool
 }
 
 // ClaimTrial validates existing tenant target & quota (zero Fleet scaling), verifies any pinned #31
 // plugin_eval_approval is currently active & matches the installed plugin digest, enforces per-route
 // concurrency (default 1 for #31), and creates the trial row pinned to (eval_approval_id, digest).
 func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, error) {
+	hasTaskFields := strings.TrimSpace(in.TaskPrompt) != "" ||
+		(in.TaskRecipe != nil && len(in.TaskRecipe.Command) > 0) ||
+		strings.TrimSpace(in.AgentDriver) != "" ||
+		in.MaxTurns != 0 ||
+		in.AutoComplete != nil
+	if hasTaskFields && !in.AutoDrive {
+		return Trial{}, errs.New(errs.CodeInvalidArgument, "set auto_drive=true when supplying task parameters on claimEvalTrial")
+	}
+	var (
+		taskSpec     TrialTaskSpec
+		taskSpecJSON = []byte(`{}`)
+		driveState   = DriveStateNone
+	)
+	if in.AutoDrive {
+		if s.driveQueue == nil {
+			return Trial{}, errs.New(errs.CodeUnavailable, "async eval trial driver queue is not configured")
+		}
+		var verr error
+		taskSpec, verr = ValidateTrialTaskSpec(TrialTaskSpec{
+			AgentDriver:  in.AgentDriver,
+			MaxTurns:     in.MaxTurns,
+			TaskPrompt:   in.TaskPrompt,
+			TaskRecipe:   in.TaskRecipe,
+			AutoComplete: in.AutoComplete,
+			RequestedBy:  in.ActorID,
+		})
+		if verr != nil {
+			return Trial{}, verr
+		}
+		b, merr := json.Marshal(taskSpec)
+		if merr != nil {
+			return Trial{}, merr
+		}
+		taskSpecJSON = b
+		driveState = DriveStateQueued
+	}
 	if _, err := PlanTrialCapacity(ctx, s.targets, s.quotas, in.TenantID, in.ProjectID, in.TargetID, 1); err != nil {
 		return Trial{}, err
 	}
@@ -332,9 +387,16 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			Status:             TrialStatusRunning,
 			SeedStatus:         seedStatus,
 			StartedAt:          pgtype.Timestamptz{Time: now, Valid: true},
+			TaskSpec:           taskSpecJSON,
+			DriveState:         driveState,
 		})
 		if err != nil {
 			return err
+		}
+		if in.AutoDrive {
+			if err := s.driveQueue.EnqueueEvalTrialDriveTx(ctx, tx, in.TenantID, trialID); err != nil {
+				return err
+			}
 		}
 		out = mapTrialRow(row)
 		if out.InstanceID != "" {
@@ -350,6 +412,11 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			"eval_approval_id": out.EvalApprovalID,
 			"max_concurrency":  out.MaxConcurrency,
 			"instance_id":      out.InstanceID,
+			"auto_drive":       in.AutoDrive,
+			"agent_driver":     taskSpec.AgentDriver,
+			"max_turns":        taskSpec.MaxTurns,
+			"has_task_prompt":  taskSpec.TaskPrompt != "",
+			"has_task_recipe":  taskSpec.TaskRecipe != nil,
 		})
 	})
 	if err != nil {
@@ -756,6 +823,9 @@ func mapTrialRow(r sqlc.EvalTrial) Trial {
 		InstanceID:         r.InstanceID.String,
 		SeedStatus:         r.SeedStatus,
 		SeedDigestObserved: r.SeedDigestObserved,
+		DriveState:         r.DriveState,
+		DriveAttempts:      r.DriveAttempts,
+		DriveLastError:     r.DriveLastError,
 		EvalApprovalID:     r.EvalApprovalID.String,
 		EvalApprovalDigest: r.EvalApprovalDigest,
 		MaxConcurrency:     r.MaxConcurrency,

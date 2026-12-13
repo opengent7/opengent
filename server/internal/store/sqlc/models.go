@@ -628,6 +628,10 @@ type EvalTrial struct {
 	RequestedModel     string
 	SeedStatus         string
 	SeedDigestObserved string
+	TaskSpec           []byte
+	DriveState         string
+	DriveAttempts      int32
+	DriveLastError     string
 }
 
 type EvalTrialPayload struct {

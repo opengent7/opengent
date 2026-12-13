@@ -192,3 +192,302 @@ func TestOgEvalRunPromptTurnMetadataOnly(t *testing.T) {
 		t.Fatalf("expected raw output inside instance workspace, got %q (err=%v)", string(outBytes), err)
 	}
 }
+
+func TestOgEvalRunCodingAgentLoopMultiTurnAndSecurity(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+
+	const (
+		sentinelToken  = "og-ph-loop-sentinel-token-8888"
+		sentinelPrompt = "LOOP_SECRET_PROMPT_MARKER"
+		sentinelReply  = "LOOP_SECRET_FINAL_SUMMARY"
+	)
+
+	var (
+		turns           int
+		sawEscapeError  bool
+		sawDotOGError   bool
+		sawScrubbedEnv  bool
+		sawEditOK       bool
+		sawCmdCheckPass bool
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/m/chat/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+sentinelToken {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		body := string(b)
+		turns++
+		w.Header().Set("Content-Type", "application/json")
+		switch turns {
+		case 1:
+			// Turn 1: probe workspace tools + security boundaries (path escape, .opengent denial, scrubbed token env).
+			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[` +
+				`{"id":"tc1","type":"function","function":{"name":"list_files","arguments":"{}"}},` +
+				`{"id":"tc2","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"hello.txt\"}"}},` +
+				`{"id":"tc3","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"../etc/passwd\"}"}},` +
+				`{"id":"tc4","type":"function","function":{"name":"read_file","arguments":"{\"path\":\".opengent/verify/secret.log\"}"}},` +
+				`{"id":"tc5","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"printf '%s' \\\"$OPENGENT_MODEL_GATEWAY_TOKEN\\\"\"}"}}` +
+				`]}}]}`))
+		case 2:
+			sawEscapeError = strings.Contains(body, "escapes workspace boundary")
+			sawDotOGError = strings.Contains(body, ".opengent directory is forbidden")
+			sawScrubbedEnv = !strings.Contains(body, sentinelToken)
+			// Turn 2: edit hello.txt inside workspace.
+			_, _ = w.Write([]byte(`{"id":"c2","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[` +
+				`{"id":"tc6","type":"function","function":{"name":"edit_file","arguments":"{\"path\":\"hello.txt\",\"old_text\":\"BROKEN\",\"new_text\":\"FIXED\"}"}}` +
+				`]}}]}`))
+		case 3:
+			sawEditOK = strings.Contains(body, `\"ok\": true`) || strings.Contains(body, `\"ok\":true`)
+			// Turn 3: verify edit via run_command.
+			_, _ = w.Write([]byte(`{"id":"c3","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[` +
+				`{"id":"tc7","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"grep -q FIXED hello.txt && echo VERIFIED\"}"}}` +
+				`]}}]}`))
+		default:
+			sawCmdCheckPass = strings.Contains(body, "VERIFIED")
+			// Turn 4: finish with final answer (no tool calls).
+			_, _ = w.Write([]byte(`{"id":"c4","choices":[{"message":{"role":"assistant","content":"` + sentinelReply + `"}}]}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "hello.txt"), []byte("BROKEN\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ae := &AgentExec{Home: ws}
+	script := filepath.Join(repoRootFromOGInit(t), "runtime", "bin", "og-eval-run")
+
+	res, err := ae.RunVerifyWithEnv(t.Context(), VerifyRequest{
+		RecipeID: "eval-task-agent",
+		Command: []string{
+			script, "--driver", "coding_agent_loop", "--model", "eval-arm-model",
+			"--max-turns", "5",
+			"--prompt-b64", base64.StdEncoding.EncodeToString([]byte(sentinelPrompt)),
+			"--workspace", ws,
+		},
+	}, map[string]string{
+		"OPENGENT_MODEL_GATEWAY_URL":   srv.URL,
+		"OPENGENT_MODEL_GATEWAY_TOKEN": sentinelToken,
+	})
+	if err != nil {
+		t.Fatalf("RunVerifyWithEnv coding_agent_loop: %v", err)
+	}
+	if res.ExitCode != 0 {
+		logBytes, _ := os.ReadFile(res.LogPath)
+		t.Fatalf("expected exit 0, got %d; log=%s", res.ExitCode, string(logBytes))
+	}
+	if turns != 4 {
+		t.Fatalf("expected 4 turns, got %d", turns)
+	}
+	if !sawEscapeError || !sawDotOGError || !sawScrubbedEnv || !sawEditOK || !sawCmdCheckPass {
+		t.Fatalf("unexpected tool checks: escape=%v dotOG=%v scrubbed=%v editOK=%v cmdPass=%v",
+			sawEscapeError, sawDotOGError, sawScrubbedEnv, sawEditOK, sawCmdCheckPass)
+	}
+	gotFile, err := os.ReadFile(filepath.Join(ws, "hello.txt"))
+	if err != nil || string(gotFile) != "FIXED\n" {
+		t.Fatalf("expected hello.txt to be edited to FIXED, got %q (err=%v)", string(gotFile), err)
+	}
+
+	logBytes, err := os.ReadFile(res.LogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logText := string(logBytes)
+	if !strings.Contains(logText, "PASS eval_task_run driver=coding_agent_loop turns=4 status=200") {
+		t.Fatalf("expected metadata line in log, got %q", logText)
+	}
+	for _, forbidden := range []string{sentinelToken, sentinelPrompt, sentinelReply, "BROKEN", "FIXED"} {
+		if strings.Contains(logText, forbidden) {
+			t.Fatalf("verify log leaked %q: %s", forbidden, logText)
+		}
+	}
+	outPath := filepath.Join(ws, ".opengent", "eval", "task-output.json")
+	info, err := os.Stat(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected task-output.json mode 0600, got %o", info.Mode().Perm())
+	}
+	outBytes, _ := os.ReadFile(outPath)
+	if !strings.Contains(string(outBytes), sentinelReply) || !strings.Contains(string(outBytes), `"tool_calls_executed":7`) {
+		t.Fatalf("unexpected task-output.json content: %s", string(outBytes))
+	}
+
+	// Max-turns enforcement: runaway tool loop exits 3.
+	loopSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"loop","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"tc","type":"function","function":{"name":"list_files","arguments":"{}"}}]}}]}`))
+	}))
+	t.Cleanup(loopSrv.Close)
+	resCap, err := ae.RunVerifyWithEnv(t.Context(), VerifyRequest{
+		RecipeID: "eval-task-agent",
+		Command: []string{
+			script, "--driver", "coding_agent_loop", "--model", "eval-arm-model",
+			"--max-turns", "2",
+			"--prompt-b64", base64.StdEncoding.EncodeToString([]byte(sentinelPrompt)),
+			"--workspace", ws,
+		},
+	}, map[string]string{
+		"OPENGENT_MODEL_GATEWAY_URL":   loopSrv.URL,
+		"OPENGENT_MODEL_GATEWAY_TOKEN": sentinelToken,
+	})
+	if err != nil {
+		t.Fatalf("RunVerifyWithEnv max-turns cap: %v", err)
+	}
+	if resCap.ExitCode != 3 {
+		logCap, _ := os.ReadFile(resCap.LogPath)
+		t.Fatalf("expected exit 3 on max_turns_exceeded, got %d; log=%s", resCap.ExitCode, string(logCap))
+	}
+
+	// Non-loopback gateway URL must be rejected before making any network call.
+	resRemote, err := ae.RunVerifyWithEnv(t.Context(), VerifyRequest{
+		RecipeID: "eval-task-agent",
+		Command: []string{
+			script, "--driver", "coding_agent_loop", "--model", "eval-arm-model",
+			"--prompt-b64", base64.StdEncoding.EncodeToString([]byte("hi")),
+			"--workspace", ws,
+		},
+	}, map[string]string{
+		"OPENGENT_MODEL_GATEWAY_URL":   "https://evil.example.com",
+		"OPENGENT_MODEL_GATEWAY_TOKEN": sentinelToken,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resRemote.ExitCode == 0 {
+		t.Fatal("expected non-loopback OPENGENT_MODEL_GATEWAY_URL to fail closed")
+	}
+}
+
+func TestOgEvalRunHeadlessCLIDriversAndRedaction(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+
+	const (
+		sentinelToken  = "og-ph-cli-sentinel-token-7777"
+		sentinelPrompt = "- SECRET_CLI_PROMPT_LEADING_DASH"
+		sentinelReply  = "SECRET_CLI_STDOUT_REPLY"
+		sentinelStderr = "SECRET_CLI_STDERR_NOISE"
+	)
+
+	binDir := t.TempDir()
+	ws := t.TempDir()
+	script := filepath.Join(repoRootFromOGInit(t), "runtime", "bin", "og-eval-run")
+
+	writeMockCLI := func(name, body string) {
+		t.Helper()
+		p := filepath.Join(binDir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nset -eu\n"+body+"\n"), 0o700); err != nil { //nolint:gosec // test mock executable
+			t.Fatal(err)
+		}
+	}
+	writeMockCLI("claude", `
+[ "${ANTHROPIC_BASE_URL:-}" = "http://127.0.0.1:17447/m/anthropic" ]
+[ "${ANTHROPIC_AUTH_TOKEN:-}" = "`+sentinelToken+`" ]
+[ "${ANTHROPIC_MODEL:-}" = "arm-claude" ]
+[ -z "${ANTHROPIC_API_KEY:-}" ]
+echo "edited-by-claude" > claude.out
+printf '{"num_turns":3,"result":"`+sentinelReply+`"}\n'
+echo "`+sentinelStderr+`" >&2
+`)
+	writeMockCLI("codex", `
+[ "${OPENAI_BASE_URL:-}" = "http://127.0.0.1:17447/m/responses/v1" ]
+[ "${OPENAI_API_KEY:-}" = "`+sentinelToken+`" ]
+echo "edited-by-codex" > codex.out
+printf '{"result":"`+sentinelReply+`"}\n'
+`)
+	writeMockCLI("opencode", `
+[ "${OPENGENT_OPENCODE_API_KEY:-}" = "`+sentinelToken+`" ]
+[ "${OPENCODE_DISABLE_AUTOUPDATE:-}" = "true" ]
+case "${OPENCODE_CONFIG_CONTENT:-}" in
+  *"{env:OPENGENT_OPENCODE_API_KEY}"*) ;;
+  *) exit 91 ;;
+esac
+case "${OPENCODE_CONFIG_CONTENT:-}" in
+  *"`+sentinelToken+`"*) exit 92 ;;
+esac
+echo "edited-by-opencode" > opencode.out
+printf '{"result":"`+sentinelReply+`"}\n'
+`)
+	writeMockCLI("pi", `
+[ "${OPENGENT_PI_API_KEY:-}" = "`+sentinelToken+`" ]
+echo "edited-by-pi" > pi.out
+printf '{"result":"`+sentinelReply+`"}\n'
+`)
+
+	cases := []struct {
+		driver    string
+		model     string
+		wantTurns string
+		wantFile  string
+	}{
+		{"claude-code", "arm-claude", "3", "claude.out"},
+		{"codex", "arm-codex", "1", "codex.out"},
+		{"opencode", "arm-oc", "1", "opencode.out"},
+		{"pi", "arm-pi", "1", "pi.out"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.driver, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), script,
+				"--driver", tc.driver,
+				"--model", tc.model,
+				"--max-turns", "6",
+				"--prompt-b64", base64.StdEncoding.EncodeToString([]byte(sentinelPrompt)),
+				"--workspace", ws,
+			)
+			cmd.Env = append(os.Environ(),
+				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"OPENGENT_MODEL_GATEWAY_URL=http://127.0.0.1:17447",
+				"OPENGENT_MODEL_GATEWAY_TOKEN="+sentinelToken,
+				"ANTHROPIC_API_KEY=must-be-cleared",
+			)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("driver %s failed: %v\nout=%s", tc.driver, err, string(out))
+			}
+			outStr := string(out)
+			wantLine := "PASS eval_task_run driver=" + tc.driver + " turns=" + tc.wantTurns + " status=0"
+			if !strings.Contains(outStr, wantLine) {
+				t.Fatalf("expected %q, got %q", wantLine, outStr)
+			}
+			for _, forbidden := range []string{sentinelToken, sentinelPrompt, sentinelReply, sentinelStderr} {
+				if strings.Contains(outStr, forbidden) {
+					t.Fatalf("driver %s output leaked %q: %s", tc.driver, forbidden, outStr)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(ws, tc.wantFile)); err != nil {
+				t.Fatalf("expected workspace artifact %s: %v", tc.wantFile, err)
+			}
+			rawOut, err := os.ReadFile(filepath.Join(ws, ".opengent", "eval", "task-output.json"))
+			if err != nil || !strings.Contains(string(rawOut), sentinelReply) {
+				t.Fatalf("expected raw CLI output inside task-output.json, got %q (err=%v)", string(rawOut), err)
+			}
+		})
+	}
+}
+
+func TestAllowedVerifyEnvEntryAgentHome(t *testing.T) {
+	if !allowedVerifyEnvEntry("OPENGENT_AGENT_HOME_CLAUDE_CODE", "/opt/opengent/agents/claude-code/2.1.300") {
+		t.Fatal("expected valid Arm agent package home path to be allowed")
+	}
+	for _, bad := range []struct{ k, v string }{
+		{"OPENGENT_AGENT_HOME_CLAUDE_CODE", "/tmp/evil"},
+		{"OPENGENT_AGENT_HOME_CLAUDE_CODE", "/opt/opengent/agents/../../etc/passwd"},
+		{"OPENAI_API_KEY", "sk-secret"},
+		{"OPENGENT_MODEL_GATEWAY_TOKEN", ""},
+	} {
+		if allowedVerifyEnvEntry(bad.k, bad.v) {
+			t.Fatalf("expected (%q, %q) to be rejected", bad.k, bad.v)
+		}
+	}
+}

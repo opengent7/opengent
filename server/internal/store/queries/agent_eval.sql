@@ -41,6 +41,8 @@ RETURNING id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_act
 UPDATE eval_trials
 SET status = 'blocked',
     block_reason = sqlc.arg('block_reason'),
+    drive_state = CASE WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN 'failed' ELSE drive_state END,
+    drive_last_error = CASE WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN sqlc.arg('block_reason') ELSE drive_last_error END,
     finished_at = COALESCE(finished_at, now()),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id')
@@ -108,29 +110,44 @@ RETURNING id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary
 -- name: CreateEvalTrial :one
 INSERT INTO eval_trials (
     id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, requested_model, agent_version,
-    instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, seed_status, started_at
+    instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, seed_status, started_at,
+    task_spec, drive_state
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-    $11, $12, $13, $14, $15, $16, $17
+    $11, $12, $13, $14, $15, $16, $17,
+    COALESCE(sqlc.narg('task_spec')::jsonb, '{}'::jsonb), $18
 )
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
           grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-          requested_model, seed_status, seed_digest_observed;
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error;
 
 -- name: GetEvalTrial :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
        grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-       requested_model, seed_status, seed_digest_observed
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
 FROM eval_trials
 WHERE tenant_id = $1 AND id = $2;
+
+-- name: LockEvalTrial :one
+SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+       instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
+FROM eval_trials
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE;
 
 -- name: GetEvalTrialByInstance :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
        grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-       requested_model, seed_status, seed_digest_observed
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
 FROM eval_trials
 WHERE tenant_id = $1 AND instance_id = $2
 ORDER BY created_at DESC
@@ -140,7 +157,8 @@ LIMIT 1;
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
        grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-       requested_model, seed_status, seed_digest_observed
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
 FROM eval_trials
 WHERE tenant_id = $1 AND run_id = $2
 ORDER BY created_at, id;
@@ -154,13 +172,57 @@ WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
           grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-          requested_model, seed_status, seed_digest_observed;
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error;
+
+-- name: QueueEvalTrialDrive :one
+UPDATE eval_trials
+SET task_spec = COALESCE(sqlc.narg('task_spec')::jsonb, '{}'::jsonb),
+    drive_state = 'queued',
+    drive_last_error = '',
+    updated_at = now()
+WHERE tenant_id = $1
+  AND id = $2
+  AND status IN ('queued', 'running')
+  AND drive_state <> 'running'
+RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+          instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error;
+
+-- name: UpdateEvalTrialDriveState :one
+UPDATE eval_trials
+SET drive_state = sqlc.arg('drive_state'),
+    drive_attempts = drive_attempts + CASE WHEN sqlc.arg('increment_attempts')::boolean THEN 1 ELSE 0 END,
+    drive_last_error = sqlc.arg('drive_last_error'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+          instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error;
+
+-- name: ListPendingAsyncEvalTrials :many
+-- scope: platform periodic River reconciliation sweep re-enqueuing orphaned async eval trials across tenants
+SELECT tenant_id, id
+FROM eval_trials
+WHERE status IN ('queued', 'running')
+  AND (
+      drive_state IN ('queued', 'waiting_sandbox')
+      OR (drive_state = 'running' AND updated_at < $1)
+  )
+ORDER BY updated_at ASC, id ASC
+LIMIT 200;
 
 -- name: ReconcileAbandonedEvalTrial :execrows
 UPDATE eval_trials
 SET status = 'infra_error',
     block_reason = $3,
     grader_results = $4,
+    drive_state = CASE WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN 'failed' ELSE drive_state END,
+    drive_last_error = CASE WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN $3 ELSE drive_last_error END,
     finished_at = COALESCE(finished_at, now()),
     updated_at = now()
 WHERE tenant_id = $1
@@ -180,13 +242,23 @@ SET status = $3,
     block_reason = $4,
     grader_results = $5,
     ledger_summary = $6,
+    drive_state = CASE
+        WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') THEN
+            CASE WHEN $3 IN ('passed', 'failed') THEN 'completed' ELSE 'failed' END
+        ELSE drive_state
+    END,
+    drive_last_error = CASE
+        WHEN drive_state IN ('queued', 'waiting_sandbox', 'running') AND $3 NOT IN ('passed', 'failed') AND $4 <> '' THEN $4
+        ELSE drive_last_error
+    END,
     finished_at = now(),
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
           grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-          requested_model, seed_status, seed_digest_observed;
+          requested_model, seed_status, seed_digest_observed,
+          task_spec, drive_state, drive_attempts, drive_last_error;
 
 -- name: ResolveEvalTrialGatewayBinding :one
 -- Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + Arm route/model pinning + suite capture lookup (D-144 M3/M4).

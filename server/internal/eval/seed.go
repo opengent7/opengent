@@ -16,8 +16,10 @@ const (
 
 	// EvalTaskRunBinary is bundled into the Runtime image at /opt/opengent/bin/og-eval-run.
 	EvalTaskRunBinary = "/opt/opengent/bin/og-eval-run"
-	// EvalTaskPromptRecipeID is the canonical OpRunVerify recipe_id for prompt-driven trial turns.
+	// EvalTaskPromptRecipeID is the canonical OpRunVerify recipe_id for single-turn prompt tasks.
 	EvalTaskPromptRecipeID = "eval-task-prompt"
+	// EvalTaskAgentRecipeID is the canonical OpRunVerify recipe_id for multi-turn Coding Agent tasks.
+	EvalTaskAgentRecipeID = "eval-task-agent"
 
 	SeedStatusPending = "pending"
 	SeedStatusReady   = "ready"
