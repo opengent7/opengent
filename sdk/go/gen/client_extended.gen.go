@@ -15,6 +15,8 @@ type ClientInterfaceExtended interface {
 	ClientInterface
 	AddModelGatewayProviderPluginAPIKey(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, body AddModelGatewayProviderPluginAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	AddModelGatewayProviderPluginAPIKeyWithBody(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ApproveModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ApproveModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ApproveProviderRequest(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, body ApproveProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ApproveProviderRequestWithBody(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	AuthorizeMcpServerOAuth(ctx context.Context, mcpServer string, params *AuthorizeMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -104,6 +106,8 @@ type ClientInterfaceExtended interface {
 	RejectProviderRequest(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, body RejectProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RejectProviderRequestWithBody(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RevokeMcpServerOAuthToken(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RevokeModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RevokeModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SimulateModelGatewayRouting(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SimulateModelGatewayRoutingWithBody(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	StartModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, body StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -150,6 +154,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	ClientWithResponsesInterface
 	AddModelGatewayProviderPluginAPIKeyWithBodyWithResponse(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddModelGatewayProviderPluginAPIKeyResp, error)
 	AddModelGatewayProviderPluginAPIKeyWithResponse(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, body AddModelGatewayProviderPluginAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddModelGatewayProviderPluginAPIKeyResp, error)
+	ApproveModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error)
+	ApproveModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error)
 	ApproveProviderRequestWithBodyWithResponse(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveProviderRequestResp, error)
 	ApproveProviderRequestWithResponse(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, body ApproveProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveProviderRequestResp, error)
 	AuthorizeMcpServerOAuthWithResponse(ctx context.Context, mcpServer string, params *AuthorizeMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*AuthorizeMcpServerOAuthResp, error)
@@ -239,6 +245,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	RejectProviderRequestWithBodyWithResponse(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RejectProviderRequestResp, error)
 	RejectProviderRequestWithResponse(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, body RejectProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*RejectProviderRequestResp, error)
 	RevokeMcpServerOAuthTokenWithResponse(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*RevokeMcpServerOAuthTokenResp, error)
+	RevokeModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
+	RevokeModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
 	SimulateModelGatewayRoutingWithBodyWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error)
 	SimulateModelGatewayRoutingWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error)
 	StartModelGatewayProviderPluginOAuthWithBodyWithResponse(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartModelGatewayProviderPluginOAuthResp, error)
@@ -295,6 +303,24 @@ func (c *ClientWithResponses) AddModelGatewayProviderPluginAPIKeyWithBody(ctx co
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.AddModelGatewayProviderPluginAPIKeyWithBody(ctx, plugin, params, contentType, body, reqEditors...)
+}
+
+// ApproveModelGatewayProviderPluginEval delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ApproveModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ApproveModelGatewayProviderPluginEval(ctx, plugin, params, body, reqEditors...)
+}
+
+// ApproveModelGatewayProviderPluginEvalWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ApproveModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ApproveModelGatewayProviderPluginEvalWithBody(ctx, plugin, params, contentType, body, reqEditors...)
 }
 
 // ApproveProviderRequest delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -1096,6 +1122,24 @@ func (c *ClientWithResponses) RevokeMcpServerOAuthToken(ctx context.Context, mcp
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.RevokeMcpServerOAuthToken(ctx, mcpServer, params, reqEditors...)
+}
+
+// RevokeModelGatewayProviderPluginEval delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) RevokeModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.RevokeModelGatewayProviderPluginEval(ctx, plugin, params, body, reqEditors...)
+}
+
+// RevokeModelGatewayProviderPluginEvalWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) RevokeModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.RevokeModelGatewayProviderPluginEvalWithBody(ctx, plugin, params, contentType, body, reqEditors...)
 }
 
 // SimulateModelGatewayRouting delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.

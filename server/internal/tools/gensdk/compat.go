@@ -94,6 +94,8 @@ var extendedOperationPrefixes = []string{
 	"RevokeMcpServerOAuthToken",
 	"StartModelGatewayProviderPluginOAuth",
 	"SyncModelGatewayProviderPlugin",
+	"ApproveModelGatewayProviderPluginEval",
+	"RevokeModelGatewayProviderPluginEval",
 	"TestAlertChannel",
 	"TestTenantOtlpExporter",
 	"UpdateAlertChannel",

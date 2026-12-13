@@ -30196,34 +30196,6 @@ type ClientInterface interface {
 	// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
 	ListModelGatewayPresets(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ApproveModelGatewayProviderPluginEvalWithBody 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
-	ApproveModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ApproveModelGatewayProviderPluginEval 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
-	ApproveModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RevokeModelGatewayProviderPluginEvalWithBody 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
-	RevokeModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RevokeModelGatewayProviderPluginEval 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
-	RevokeModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// ListModelGatewayProviders 模型网关供应商配置与外部连接列表
 	//
 	// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -78623,34 +78595,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
 	ListModelGatewayPresetsWithResponse(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPresetsResp, error)
-
-	// ApproveModelGatewayProviderPluginEvalWithBodyWithResponse 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
-	ApproveModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error)
-
-	// ApproveModelGatewayProviderPluginEvalWithResponse 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
-	ApproveModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error)
-
-	// RevokeModelGatewayProviderPluginEvalWithBodyWithResponse 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
-	RevokeModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
-
-	// RevokeModelGatewayProviderPluginEvalWithResponse 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
-	RevokeModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
 
 	// ListModelGatewayProvidersWithResponse 模型网关供应商配置与外部连接列表
 	//
