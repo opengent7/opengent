@@ -116,12 +116,39 @@ linters:
               desc: agent-specific adapter logic belongs under internal/runtimeagent/adapter/<agent>
             - pkg: github.com/opengent7/opengent/server/internal/runtimeagent/adapter/qwencode
               desc: agent-specific adapter logic belongs under internal/runtimeagent/adapter/<agent>
-        # RuntimeVerification 与 AgentEval 裁决面硬隔离：发布验证与灰度晋升代码禁止依赖随机 Eval 包。
+        # RuntimeVerification 与 AgentEval 裁决面双向硬隔离（D-144）：
+        # 1) 发布验证、目录默认与灰度晋升禁止依赖随机 AgentEval 包；
+        # 2) AgentEval 禁止导入 Compute Fleet / 具体 Provider / Operator 供给或删盘包（PRD §18.2 #28-#30 未决前严禁越界）。
         runtime-verification-no-eval:
-          files: ["**/internal/service/runtime_verification*.go", "**/internal/service/runtime_rollout*.go"]
+          files:
+            - "**/internal/service/runtime_verification*.go"
+            - "**/internal/service/runtime_rollout*.go"
+            - "**/internal/service/runtime_gate_b*.go"
+            - "**/internal/service/catalog*.go"
           deny:
             - pkg: github.com/opengent7/opengent/server/internal/eval
-              desc: deterministic runtime verification/rollout must not depend on stochastic AgentEval packages
+              desc: deterministic runtime verification/rollout/catalog must not depend on stochastic AgentEval packages
+        eval-no-fleet-or-infra:
+          files: ["**/internal/eval/**"]
+          deny:
+            - pkg: github.com/opengent7/opengent/server/internal/fleet
+              desc: AgentEval must not import Compute Fleet provisioning/reclaim packages (PRD §18.2 #29/#30)
+            - pkg: github.com/opengent7/opengent/server/internal/operator
+              desc: AgentEval must not import operator/infrastructure provisioning packages
+            - pkg: github.com/opengent7/opengent/server/internal/provider/docker
+              desc: AgentEval must schedule through existing tenant targets and quotas, never direct provider drivers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/k8s
+              desc: AgentEval must schedule through existing tenant targets and quotas, never direct provider drivers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/node
+              desc: AgentEval must schedule through existing tenant targets and quotas, never direct provider drivers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/sandbox
+              desc: AgentEval must schedule through existing tenant targets and quotas, never direct provider drivers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/systemd
+              desc: AgentEval must schedule through existing tenant targets and quotas, never direct provider drivers
+            - pkg: github.com/opengent7/opengent/server/internal/provider/instancetunnel
+              desc: AgentEval must schedule through existing tenant targets and quotas, never direct provider drivers
+            - pkg: github.com/opengent7/opengent/server/internal/service
+              desc: AgentEval is an isolated package and must not import control-plane service packages
         store:
           files: ["**/internal/store/**", "!$test"]
           deny:

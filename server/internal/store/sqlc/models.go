@@ -552,6 +552,63 @@ type EphemeralInstanceLease struct {
 	UpdatedAt         pgtype.Timestamptz
 }
 
+type EvalRun struct {
+	ID          string
+	TenantID    string
+	SuiteID     string
+	RunKind     string
+	VerdictMode string
+	Status      string
+	Arms        []byte
+	Summary     []byte
+	CreatedBy   string
+	StartedAt   pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type EvalSuite struct {
+	ID             string
+	TenantID       string
+	ProjectID      string
+	Name           string
+	Description    string
+	SeedKind       string
+	SeedRef        string
+	SeedDigest     string
+	VerifyRecipe   []byte
+	CaptureEnabled bool
+	CaptureEpoch   int64
+	CreatedBy      string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type EvalTrial struct {
+	ID                 string
+	TenantID           string
+	RunID              string
+	SuiteID            string
+	RunKind            string
+	ArmKey             string
+	TargetID           string
+	RouteGroupID       string
+	AgentVersion       string
+	InstanceID         pgtype.Text
+	EvalApprovalID     pgtype.Text
+	EvalApprovalDigest string
+	MaxConcurrency     int32
+	Status             string
+	BlockReason        string
+	GraderResults      []byte
+	LedgerSummary      []byte
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
 type ExecutionTarget struct {
 	ID              string
 	TenantID        string
@@ -1465,6 +1522,21 @@ type PlatformSetting struct {
 	McpGatewayWritesFrozen bool
 	RuntimeRegistration    []byte
 	ProviderPolicy         []byte
+}
+
+type PluginEvalApproval struct {
+	ID              string
+	TenantID        string
+	PluginID        string
+	Spec            string
+	Version         string
+	IntegrityDigest string
+	TosAckActor     string
+	ApprovedBy      string
+	ApprovedAt      pgtype.Timestamptz
+	RevokedAt       pgtype.Timestamptz
+	RevokedBy       string
+	RevokeReason    string
 }
 
 type Project struct {

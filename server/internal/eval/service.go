@@ -1,0 +1,593 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+// Service orchestrates tenant-scoped AgentEval suites, runs, and trials (D-144 M3).
+// It runs strictly on existing tenant execution targets and quotas, defaults to advisory verdicts,
+// and never imports RuntimeVerification, Compute Fleet, or concrete Provider packages.
+type Service struct {
+	store     Store
+	audit     *audit.Recorder
+	targets   TargetLookup
+	quotas    QuotaChecker
+	verifier  VerifyExecutor
+	telemetry TelemetryRecorder
+	now       func() time.Time
+}
+
+type Options struct {
+	Store     Store
+	Audit     *audit.Recorder
+	Targets   TargetLookup
+	Quotas    QuotaChecker
+	Verifier  VerifyExecutor
+	Telemetry TelemetryRecorder
+	Now       func() time.Time
+}
+
+func NewService(opts Options) *Service {
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	return &Service{
+		store:     opts.Store,
+		audit:     opts.Audit,
+		targets:   opts.Targets,
+		quotas:    opts.Quotas,
+		verifier:  opts.Verifier,
+		telemetry: opts.Telemetry,
+		now:       nowFn,
+	}
+}
+
+type CreateSuiteInput struct {
+	TenantID     string
+	ProjectID    string
+	ActorID      string
+	Name         string
+	Description  string
+	SeedKind     string
+	SeedRef      string
+	SeedDigest   string
+	VerifyRecipe oginit.VerifyRequest
+}
+
+func (s *Service) CreateSuite(ctx context.Context, in CreateSuiteInput) (Suite, error) {
+	if strings.TrimSpace(in.TenantID) == "" || strings.TrimSpace(in.ProjectID) == "" {
+		return Suite{}, errs.New(errs.CodeInvalidArgument, "tenant_id and project_id are required")
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return Suite{}, errs.New(errs.CodeInvalidArgument, "eval suite name is required")
+	}
+	seedKind, err := ValidateSuiteSeed(in.SeedKind, in.SeedRef)
+	if err != nil {
+		return Suite{}, err
+	}
+	if len(in.VerifyRecipe.Command) > 0 {
+		if err := oginit.ValidateVerifyRequest(in.VerifyRecipe); err != nil {
+			return Suite{}, errs.Wrap(errs.CodeInvalidArgument, err.Error(), err)
+		}
+	}
+	recipeJSON, err := json.Marshal(in.VerifyRecipe)
+	if err != nil {
+		return Suite{}, err
+	}
+	var out Suite
+	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
+	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		row, err := q.CreateEvalSuite(ctx, sqlc.CreateEvalSuiteParams{
+			ID:             ids.New(ids.EvalSuite),
+			TenantID:       in.TenantID,
+			ProjectID:      in.ProjectID,
+			Name:           name,
+			Description:    strings.TrimSpace(in.Description),
+			SeedKind:       seedKind,
+			SeedRef:        strings.TrimSpace(in.SeedRef),
+			SeedDigest:     strings.TrimSpace(in.SeedDigest),
+			VerifyRecipe:   recipeJSON,
+			CaptureEnabled: false, // D-144: capture is always off by default on creation
+			CreatedBy:      in.ActorID,
+		})
+		if err != nil {
+			return err
+		}
+		out = mapSuiteRow(row)
+		return s.recordAudit(ctx, q, in.TenantID, in.ActorID, "createEvalSuite", "eval_suite", out.ID, map[string]any{
+			"project_id": out.ProjectID,
+			"name":       out.Name,
+			"seed_kind":  out.SeedKind,
+		})
+	})
+	if err != nil {
+		return Suite{}, fmt.Errorf("create eval suite: %w", err)
+	}
+	return out, nil
+}
+
+type StartRunInput struct {
+	TenantID    string
+	SuiteID     string
+	ActorID     string
+	VerdictMode string
+	Arms        []ArmSpec
+}
+
+// StartRun creates a tenant AgentEval run (always run_kind='agent_eval', default verdict_mode='advisory').
+func (s *Service) StartRun(ctx context.Context, in StartRunInput) (Run, error) {
+	mode := strings.TrimSpace(in.VerdictMode)
+	if mode == "" {
+		mode = VerdictModeAdvisory
+	}
+	if mode != VerdictModeAdvisory && mode != VerdictModeEnforced {
+		return Run{}, errs.New(errs.CodeInvalidArgument, fmt.Sprintf("unsupported verdict_mode %q", mode))
+	}
+	arms, err := ValidateArms(RunKindAgentEval, in.Arms)
+	if err != nil {
+		return Run{}, err
+	}
+	armsJSON, err := json.Marshal(arms)
+	if err != nil {
+		return Run{}, err
+	}
+	now := s.now().UTC()
+	var out Run
+	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
+	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: in.SuiteID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.New(errs.CodeNotFound, "eval suite not found")
+			}
+			return err
+		}
+		row, err := q.CreateEvalRun(ctx, sqlc.CreateEvalRunParams{
+			ID:          ids.New(ids.EvalRun),
+			TenantID:    in.TenantID,
+			SuiteID:     in.SuiteID,
+			RunKind:     RunKindAgentEval,
+			VerdictMode: mode,
+			Status:      RunStatusRunning,
+			Arms:        armsJSON,
+			Summary:     []byte(`{}`),
+			CreatedBy:   in.ActorID,
+			StartedAt:   pgtype.Timestamptz{Time: now, Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		out = mapRunRow(row)
+		return s.recordAudit(ctx, q, in.TenantID, in.ActorID, "startEvalRun", "eval_run", out.ID, map[string]any{
+			"suite_id":     out.SuiteID,
+			"verdict_mode": out.VerdictMode,
+			"arm_count":    len(arms),
+		})
+	})
+	if err != nil {
+		return Run{}, fmt.Errorf("start eval run: %w", err)
+	}
+	return out, nil
+}
+
+type ClaimTrialInput struct {
+	TenantID       string
+	ProjectID      string
+	RunID          string
+	SuiteID        string
+	ActorID        string
+	Arm            ArmSpec
+	TargetID       string
+	InstanceID     string
+	EvalApprovalID string
+}
+
+// ClaimTrial validates existing tenant target & quota (zero Fleet scaling), verifies any pinned #31
+// plugin_eval_approval is currently active & matches the installed plugin digest, enforces per-route
+// concurrency (default 1 for #31), and creates the trial row pinned to (eval_approval_id, digest).
+func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, error) {
+	if _, err := PlanTrialCapacity(ctx, s.targets, s.quotas, in.TenantID, in.ProjectID, in.TargetID, 1); err != nil {
+		return Trial{}, err
+	}
+	approvalID := strings.TrimSpace(in.EvalApprovalID)
+	if approvalID == "" {
+		approvalID = strings.TrimSpace(in.Arm.EvalApprovalID)
+	}
+	now := s.now().UTC()
+	var out Trial
+	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		active, err := q.CountActiveEvalTrialsForRoute(ctx, sqlc.CountActiveEvalTrialsForRouteParams{
+			TenantID:     in.TenantID,
+			RouteGroupID: in.Arm.RouteGroupID,
+		})
+		if err != nil {
+			return err
+		}
+		limit, err := ValidateTrialAdmission(RunKindAgentEval, approvalID, in.Arm.MaxConcurrency, active)
+		if err != nil {
+			return err
+		}
+		var pinnedDigest string
+		var approvalArg pgtype.Text
+		if approvalID != "" {
+			appr, err := q.GetPluginEvalApprovalByID(ctx, sqlc.GetPluginEvalApprovalByIDParams{
+				TenantID: in.TenantID,
+				ID:       approvalID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errs.New(errs.CodeProviderPluginNotAllowed, "eval plugin approval not found")
+				}
+				return err
+			}
+			if appr.RevokedAt.Valid {
+				return errs.New(errs.CodeProviderPluginNotAllowed, "eval plugin approval has been revoked").
+					WithDetails(map[string]any{"reason": domain.EvalBlockReasonApprovalRevoked})
+			}
+			plug, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{
+				TenantID: in.TenantID,
+				ID:       appr.PluginID,
+			})
+			if err != nil || plug.Status == domain.ProviderPluginStatusDisabled || plug.PackageDigest != appr.IntegrityDigest {
+				return errs.New(errs.CodeProviderPluginNotAllowed, "installed plugin digest no longer matches eval approval").
+					WithDetails(map[string]any{"reason": domain.EvalBlockReasonDigestChanged})
+			}
+			pinnedDigest = appr.IntegrityDigest
+			approvalArg = pgtype.Text{String: appr.ID, Valid: true}
+		}
+		var instArg pgtype.Text
+		if strings.TrimSpace(in.InstanceID) != "" {
+			instArg = pgtype.Text{String: strings.TrimSpace(in.InstanceID), Valid: true}
+		}
+		row, err := q.CreateEvalTrial(ctx, sqlc.CreateEvalTrialParams{
+			ID:                 ids.New(ids.EvalTrial),
+			TenantID:           in.TenantID,
+			RunID:              in.RunID,
+			SuiteID:            in.SuiteID,
+			RunKind:            RunKindAgentEval,
+			ArmKey:             in.Arm.ArmKey,
+			TargetID:           in.TargetID,
+			RouteGroupID:       in.Arm.RouteGroupID,
+			AgentVersion:       in.Arm.AgentVersion,
+			InstanceID:         instArg,
+			EvalApprovalID:     approvalArg,
+			EvalApprovalDigest: pinnedDigest,
+			MaxConcurrency:     limit,
+			Status:             TrialStatusRunning,
+			StartedAt:          pgtype.Timestamptz{Time: now, Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		out = mapTrialRow(row)
+		return s.recordAudit(ctx, q, in.TenantID, in.ActorID, "claimEvalTrial", "eval_trial", out.ID, map[string]any{
+			"run_id":           out.RunID,
+			"arm_key":          out.ArmKey,
+			"target_id":        out.TargetID,
+			"eval_approval_id": out.EvalApprovalID,
+			"max_concurrency":  out.MaxConcurrency,
+		})
+	})
+	if err != nil {
+		return Trial{}, fmt.Errorf("claim eval trial: %w", err)
+	}
+	return out, nil
+}
+
+type CompleteTrialInput struct {
+	TenantID  string
+	ProjectID string
+	TrialID   string
+	ActorID   string
+	Mutation  *MutationSummary
+	Contract  *ContractCheckSummary
+	InfraErr  string
+}
+
+// CompleteTrial executes deterministic in-sandbox verification (when configured), aggregates L5 /m/
+// ledger metadata strictly for caller_kind='instance', re-verifies any #31 approval against live
+// revocation/digest drift, persists the final status, and exports metadata-only OTLP telemetry.
+func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Trial, error) {
+	var (
+		tr    Trial
+		suite Suite
+	)
+	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
+	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		trow, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
+		if err != nil {
+			return err
+		}
+		srow, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: trow.SuiteID})
+		if err != nil {
+			return err
+		}
+		tr = mapTrialRow(trow)
+		suite = mapSuiteRow(srow)
+		return nil
+	}); err != nil {
+		return Trial{}, fmt.Errorf("load eval trial %s: %w", in.TrialID, err)
+	}
+
+	var verifyRes *oginit.VerifyResult
+	if in.InfraErr == "" && s.verifier != nil && tr.InstanceID != "" && len(suite.VerifyRecipe.Command) > 0 {
+		vr, verr := s.verifier.RunVerify(ctx, in.TenantID, tr.InstanceID, suite.VerifyRecipe)
+		if verr != nil {
+			in.InfraErr = verr.Error()
+		} else {
+			verifyRes = vr
+		}
+	}
+
+	grader := EvaluateDeterministicGraders(verifyRes, in.Mutation, in.Contract)
+	var out Trial
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		// Re-load current trial state in case concurrent revocation already transitioned it to blocked.
+		curRow, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
+		if err != nil {
+			return err
+		}
+		status := TrialStatusPassed
+		blockReason := ""
+		if curRow.Status == TrialStatusBlocked {
+			status = TrialStatusBlocked
+			blockReason = curRow.BlockReason
+		} else if curRow.EvalApprovalID.Valid && curRow.EvalApprovalID.String != "" {
+			binding, berr := q.ResolveEvalTrialGatewayBinding(ctx, sqlc.ResolveEvalTrialGatewayBindingParams{
+				TenantID: in.TenantID,
+				ID:       in.TrialID,
+			})
+			if berr != nil || !binding.ApprovalActive.Valid || !binding.ApprovalActive.Bool {
+				status = TrialStatusBlocked
+				blockReason = domain.EvalBlockReasonApprovalRevoked
+				if berr == nil && binding.ApprovalDigest != "" && binding.ApprovalDigest != binding.EvalApprovalDigest {
+					blockReason = domain.EvalBlockReasonDigestChanged
+				}
+			}
+		}
+		if status != TrialStatusBlocked {
+			if strings.TrimSpace(in.InfraErr) != "" {
+				status = TrialStatusInfraError
+				grader.Passed = false
+				grader.FailureReason = strings.TrimSpace(in.InfraErr)
+			} else if !grader.Passed {
+				status = TrialStatusFailed
+			}
+		}
+
+		var ledger LedgerSummary
+		if curRow.InstanceID.Valid && curRow.InstanceID.String != "" {
+			ev, err := q.SummarizeInstanceLLMLedgerForEval(ctx, sqlc.SummarizeInstanceLLMLedgerForEvalParams{
+				TenantID:   in.TenantID,
+				InstanceID: curRow.InstanceID.String,
+			})
+			if err != nil {
+				return err
+			}
+			att, err := q.SummarizeInstanceLLMAttemptsForEval(ctx, sqlc.SummarizeInstanceLLMAttemptsForEvalParams{
+				TenantID:   in.TenantID,
+				InstanceID: curRow.InstanceID.String,
+			})
+			if err != nil {
+				return err
+			}
+			ledger = LedgerSummary{
+				RequestCount:    ev.RequestCount,
+				AttemptCount:    att.AttemptCount,
+				FailoverCount:   att.FailoverCount,
+				ErrorCount:      ev.ErrorCount,
+				InputTokens:     ev.InputTokens,
+				OutputTokens:    ev.OutputTokens,
+				CacheReadTokens: ev.CacheReadTokens,
+				CacheWriteToken: ev.CacheWriteTokens,
+				ReasoningTokens: ev.ReasoningTokens,
+				TotalLatencyMS:  ev.TotalLatencyMs,
+				TotalCostAmount: ev.TotalCostAmount,
+			}
+		}
+
+		graderJSON, _ := json.Marshal(grader)
+		ledgerJSON, _ := json.Marshal(ledger)
+		updated, err := q.FinishEvalTrial(ctx, sqlc.FinishEvalTrialParams{
+			TenantID:      in.TenantID,
+			ID:            in.TrialID,
+			Status:        status,
+			BlockReason:   blockReason,
+			GraderResults: graderJSON,
+			LedgerSummary: ledgerJSON,
+		})
+		if err != nil {
+			return err
+		}
+		out = mapTrialRow(updated)
+		return s.recordAudit(ctx, q, in.TenantID, in.ActorID, "completeEvalTrial", "eval_trial", out.ID, map[string]any{
+			"status":       out.Status,
+			"block_reason": out.BlockReason,
+			"requests":     out.LedgerSummary.RequestCount,
+			"failovers":    out.LedgerSummary.FailoverCount,
+		})
+	})
+	if err != nil {
+		return Trial{}, fmt.Errorf("complete eval trial %s: %w", in.TrialID, err)
+	}
+	ExportTrialTelemetry(s.telemetry, in.ProjectID, out, s.now())
+	return out, nil
+}
+
+// FinishRun aggregates all Trial-level A/B arms into a RunSummary (advisory by default).
+func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string) (Run, error) {
+	var out Run
+	scope := store.Scope{TenantID: tenantID, UserID: actorID}
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		trialRows, err := q.ListEvalTrialsByRun(ctx, sqlc.ListEvalTrialsByRunParams{
+			TenantID: tenantID,
+			RunID:    runID,
+		})
+		if err != nil {
+			return err
+		}
+		trials := make([]Trial, 0, len(trialRows))
+		allBlocked := len(trialRows) > 0
+		anyBlocked := false
+		for _, r := range trialRows {
+			tr := mapTrialRow(r)
+			trials = append(trials, tr)
+			if tr.Status == TrialStatusBlocked {
+				anyBlocked = true
+			} else {
+				allBlocked = false
+			}
+		}
+		summary := CompareTrialArms(VerdictModeAdvisory, nil, trials)
+		status := RunStatusCompleted
+		if allBlocked && anyBlocked {
+			status = RunStatusBlocked
+		}
+		summaryJSON, _ := json.Marshal(summary)
+		row, err := q.FinishEvalRun(ctx, sqlc.FinishEvalRunParams{
+			TenantID: tenantID,
+			ID:       runID,
+			Status:   status,
+			Summary:  summaryJSON,
+		})
+		if err != nil {
+			return err
+		}
+		out = mapRunRow(row)
+		return s.recordAudit(ctx, q, tenantID, actorID, "finishEvalRun", "eval_run", out.ID, map[string]any{
+			"status":       out.Status,
+			"verdict_mode": out.VerdictMode,
+			"arms":         len(summary.Arms),
+		})
+	})
+	if err != nil {
+		return Run{}, fmt.Errorf("finish eval run %s: %w", runID, err)
+	}
+	return out, nil
+}
+
+func (s *Service) recordAudit(ctx context.Context, q *sqlc.Queries, tenantID, actorID, action, resType, resID string, params map[string]any) error {
+	if s.audit == nil {
+		return nil
+	}
+	actorType := audit.ActorUser
+	if strings.TrimSpace(actorID) == "" {
+		actorType = audit.ActorSystem
+		actorID = "agent-eval"
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		TenantID:     tenantID,
+		ActorType:    actorType,
+		ActorID:      actorID,
+		Action:       action,
+		ResourceType: resType,
+		ResourceID:   resID,
+		Params:       params,
+	})
+}
+
+func mapSuiteRow(r sqlc.EvalSuite) Suite {
+	out := Suite{
+		ID:             r.ID,
+		TenantID:       r.TenantID,
+		ProjectID:      r.ProjectID,
+		Name:           r.Name,
+		Description:    r.Description,
+		SeedKind:       r.SeedKind,
+		SeedRef:        r.SeedRef,
+		SeedDigest:     r.SeedDigest,
+		CaptureEnabled: r.CaptureEnabled,
+		CaptureEpoch:   r.CaptureEpoch,
+		CreatedBy:      r.CreatedBy,
+		CreatedAt:      r.CreatedAt.Time.UTC(),
+		UpdatedAt:      r.UpdatedAt.Time.UTC(),
+	}
+	if len(r.VerifyRecipe) > 0 {
+		_ = json.Unmarshal(r.VerifyRecipe, &out.VerifyRecipe)
+	}
+	return out
+}
+
+func mapRunRow(r sqlc.EvalRun) Run {
+	out := Run{
+		ID:          r.ID,
+		TenantID:    r.TenantID,
+		SuiteID:     r.SuiteID,
+		RunKind:     r.RunKind,
+		VerdictMode: r.VerdictMode,
+		Status:      r.Status,
+		CreatedBy:   r.CreatedBy,
+		CreatedAt:   r.CreatedAt.Time.UTC(),
+		UpdatedAt:   r.UpdatedAt.Time.UTC(),
+	}
+	if r.StartedAt.Valid {
+		t := r.StartedAt.Time.UTC()
+		out.StartedAt = &t
+	}
+	if r.FinishedAt.Valid {
+		t := r.FinishedAt.Time.UTC()
+		out.FinishedAt = &t
+	}
+	if len(r.Arms) > 0 {
+		_ = json.Unmarshal(r.Arms, &out.Arms)
+	}
+	if len(r.Summary) > 0 {
+		_ = json.Unmarshal(r.Summary, &out.Summary)
+	}
+	return out
+}
+
+func mapTrialRow(r sqlc.EvalTrial) Trial {
+	out := Trial{
+		ID:                 r.ID,
+		TenantID:           r.TenantID,
+		RunID:              r.RunID,
+		SuiteID:            r.SuiteID,
+		RunKind:            r.RunKind,
+		ArmKey:             r.ArmKey,
+		TargetID:           r.TargetID,
+		RouteGroupID:       r.RouteGroupID,
+		AgentVersion:       r.AgentVersion,
+		InstanceID:         r.InstanceID.String,
+		EvalApprovalID:     r.EvalApprovalID.String,
+		EvalApprovalDigest: r.EvalApprovalDigest,
+		MaxConcurrency:     r.MaxConcurrency,
+		Status:             r.Status,
+		BlockReason:        r.BlockReason,
+		CreatedAt:          r.CreatedAt.Time.UTC(),
+		UpdatedAt:          r.UpdatedAt.Time.UTC(),
+	}
+	if r.StartedAt.Valid {
+		t := r.StartedAt.Time.UTC()
+		out.StartedAt = &t
+	}
+	if r.FinishedAt.Valid {
+		t := r.FinishedAt.Time.UTC()
+		out.FinishedAt = &t
+	}
+	if len(r.GraderResults) > 0 {
+		_ = json.Unmarshal(r.GraderResults, &out.GraderResults)
+	}
+	if len(r.LedgerSummary) > 0 {
+		_ = json.Unmarshal(r.LedgerSummary, &out.LedgerSummary)
+	}
+	return out
+}

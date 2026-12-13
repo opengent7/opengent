@@ -82,6 +82,7 @@ var selfAudited = map[string]bool{
 	"PreviewInvitation": true, "GetOIDCVerificationInfo": true,
 	"AcceptInvitation": true, "VerifyOIDCEmail": true, "Signup": true, "VerifySignup": true,
 	"RenderCustomImageSpec": true, "EvaluateModelGatewayPolicies": true,
+	"PreviewDeleteInstances": true, "SimulateModelGatewayRouting": true,
 }
 
 // 须位于认证之后防匿名刷写审计表；失败补记审计，成功漏记则报错。

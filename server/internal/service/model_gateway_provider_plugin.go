@@ -123,14 +123,54 @@ func requireMagpieProviderPluginsD129(ctx context.Context, q *sqlc.Queries, tena
 }
 
 type subscriptionPluginRevocationCounts struct {
-	DisabledPlugins     int64
-	DisabledProviders   int64
-	PurgedOAuthAccounts int64
-	PurgedOAuthSecrets  int64
+	DisabledPlugins      int64
+	DisabledProviders    int64
+	PurgedOAuthAccounts  int64
+	PurgedOAuthSecrets   int64
+	RevokedEvalApprovals int64
+	BlockedEvalTrials    int64
 }
 
 func (c subscriptionPluginRevocationCounts) any() bool {
-	return c.DisabledPlugins > 0 || c.DisabledProviders > 0 || c.PurgedOAuthAccounts > 0 || c.PurgedOAuthSecrets > 0
+	return c.DisabledPlugins > 0 || c.DisabledProviders > 0 || c.PurgedOAuthAccounts > 0 || c.PurgedOAuthSecrets > 0 ||
+		c.RevokedEvalApprovals > 0 || c.BlockedEvalTrials > 0
+}
+
+// revokeActiveEvalApprovalsForPluginTx revokes all active #31 eval approvals for (tenantID, pluginID)
+// and immediately transitions any queued/running eval_trials pinned to them into blocked (D-144 M3).
+func revokeActiveEvalApprovalsForPluginTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID, pluginID, revokedBy, reason string,
+) (revokedApprovals, blockedTrials int64, err error) {
+	if strings.TrimSpace(reason) == "" {
+		reason = domain.EvalBlockReasonApprovalRevoked
+	}
+	revokedRows, err := q.RevokeActivePluginEvalApprovalsForPlugin(ctx, sqlc.RevokeActivePluginEvalApprovalsForPluginParams{
+		TenantID:     tenantID,
+		PluginID:     pluginID,
+		RevokedBy:    revokedBy,
+		RevokeReason: reason,
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(revokedRows) == 0 {
+		return 0, 0, nil
+	}
+	approvalIDs := make([]string, 0, len(revokedRows))
+	for _, r := range revokedRows {
+		approvalIDs = append(approvalIDs, r.ID)
+	}
+	blocked, err := q.BlockActiveEvalTrialsForApprovals(ctx, sqlc.BlockActiveEvalTrialsForApprovalsParams{
+		TenantID:    tenantID,
+		ApprovalIds: approvalIDs,
+		BlockReason: reason,
+	})
+	if err != nil {
+		return int64(len(revokedRows)), 0, err
+	}
+	return int64(len(revokedRows)), blocked, nil
 }
 
 func revokeSinglePluginTx(ctx context.Context, q *sqlc.Queries, tenantID, pluginID string, out *subscriptionPluginRevocationCounts) error {
@@ -144,6 +184,12 @@ func revokeSinglePluginTx(ctx context.Context, q *sqlc.Queries, tenantID, plugin
 		return err
 	}
 	out.DisabledProviders += disabledProviders
+	revokedApprovals, blockedTrials, err := revokeActiveEvalApprovalsForPluginTx(ctx, q, tenantID, pluginID, "system:policy_revocation", domain.EvalBlockReasonApprovalRevoked)
+	if err != nil {
+		return err
+	}
+	out.RevokedEvalApprovals += revokedApprovals
+	out.BlockedEvalTrials += blockedTrials
 	deletedAccounts, err := q.DeleteOAuthAccountsForMagpiePluginReturningSecrets(ctx, sqlc.DeleteOAuthAccountsForMagpiePluginReturningSecretsParams{
 		TenantID: tenantID,
 		PluginID: pluginID,
@@ -553,10 +599,22 @@ func (s *ModelGatewayProviderPluginService) Sync(ctx context.Context, id string)
 		if err != nil {
 			return err
 		}
+		var revokedApprovals, blockedTrials int64
+		if digest != cur.PackageDigest {
+			revokedApprovals, blockedTrials, err = revokeActiveEvalApprovalsForPluginTx(ctx, q, tid, id, "system:digest_changed", domain.EvalBlockReasonDigestChanged)
+			if err != nil {
+				return err
+			}
+		}
 		out = mapProviderPluginRow(row)
+		auditParams := map[string]any{"spec": cur.Spec, "status": status, "models": len(out.DiscoveredModels)}
+		if revokedApprovals > 0 || blockedTrials > 0 {
+			auditParams["revoked_eval_approvals"] = revokedApprovals
+			auditParams["blocked_eval_trials"] = blockedTrials
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "syncModelGatewayProviderPlugin", ResourceType: "model_gateway_provider_plugin", ResourceID: id,
-			Params: map[string]any{"spec": cur.Spec, "status": status, "models": len(out.DiscoveredModels)},
+			Params: auditParams,
 		})
 	})
 	if err != nil {
@@ -669,12 +727,20 @@ func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id strin
 			}
 			removedProviders++
 		}
+		revokedApprovals, blockedTrials, err := revokeActiveEvalApprovalsForPluginTx(ctx, q, tid, id, uid, domain.EvalBlockReasonApprovalRevoked)
+		if err != nil {
+			return err
+		}
 		if _, err := q.DeleteTenantProviderPlugin(ctx, sqlc.DeleteTenantProviderPluginParams{TenantID: tid, ID: id}); err != nil {
 			return err
 		}
 		params := map[string]any{"spec": row.Spec, "provider_id": row.ProviderID}
 		if removedProviders > 0 {
 			params["removed_providers"] = removedProviders
+		}
+		if revokedApprovals > 0 || blockedTrials > 0 {
+			params["revoked_eval_approvals"] = revokedApprovals
+			params["blocked_eval_trials"] = blockedTrials
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "deleteModelGatewayProviderPlugin", ResourceType: "model_gateway_provider_plugin", ResourceID: id,
@@ -1115,4 +1181,131 @@ func (s *ModelGatewayProviderPluginService) CreateProviderFromPlugin(ctx context
 		}
 	}
 	return s.mg.CreateProvider(ctx, createIn)
+}
+
+func mapPluginEvalApprovalRow(r sqlc.PluginEvalApproval) domain.PluginEvalApproval {
+	return domain.PluginEvalApproval{
+		ID:              r.ID,
+		TenantID:        r.TenantID,
+		PluginID:        r.PluginID,
+		Spec:            r.Spec,
+		Version:         r.Version,
+		IntegrityDigest: r.IntegrityDigest,
+		TosAckActor:     r.TosAckActor,
+		ApprovedBy:      r.ApprovedBy,
+		ApprovedAt:      r.ApprovedAt.Time.UTC(),
+		RevokedAt:       timePtr(r.RevokedAt),
+		RevokedBy:       r.RevokedBy,
+		RevokeReason:    r.RevokeReason,
+	}
+}
+
+// ApproveEval records an append-only, digest-pinned approval allowing an installed plugin to be used
+// in tenant-scoped AgentEval runs (D-144 #31). RuntimeVerification remains structurally excluded.
+func (s *ModelGatewayProviderPluginService) ApproveEval(ctx context.Context, id string, tosAck bool) (domain.PluginEvalApproval, error) {
+	if !tosAck {
+		return domain.PluginEvalApproval{}, invalidArgument("tos_ack", errors.New("tos_ack must be explicitly true to approve a plugin for AgentEval"))
+	}
+	var out domain.PluginEvalApproval
+	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, uid string) error {
+		row, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: id})
+		if err != nil {
+			return notFoundOr(err, "model gateway provider plugin")
+		}
+		if _, err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec, row.PackageDigest); err != nil {
+			return err
+		}
+		if row.Status == domain.ProviderPluginStatusDisabled || row.Status == domain.ProviderPluginStatusError {
+			return errs.New(errs.CodeInvalidState, "provider plugin must be ready before eval approval").
+				WithDetails(map[string]any{"status": row.Status})
+		}
+		digest := strings.TrimSpace(row.PackageDigest)
+		if digest == "" {
+			return errs.New(errs.CodeInvalidState, "provider plugin has no pinned package digest; sync the plugin before eval approval")
+		}
+		existing, err := q.GetActivePluginEvalApproval(ctx, sqlc.GetActivePluginEvalApprovalParams{
+			TenantID:        tid,
+			PluginID:        id,
+			IntegrityDigest: digest,
+		})
+		if err == nil {
+			out = mapPluginEvalApprovalRow(existing)
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		created, err := q.CreatePluginEvalApproval(ctx, sqlc.CreatePluginEvalApprovalParams{
+			ID:              ids.New(ids.PluginEvalApproval),
+			TenantID:        tid,
+			PluginID:        id,
+			Spec:            row.Spec,
+			Version:         row.ResolvedVersion,
+			IntegrityDigest: digest,
+			TosAckActor:     uid,
+			ApprovedBy:      uid,
+		})
+		if err != nil {
+			return err
+		}
+		out = mapPluginEvalApprovalRow(created)
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action:       "approveModelGatewayProviderPluginEval",
+			ResourceType: "model_gateway_provider_plugin",
+			ResourceID:   id,
+			Params: map[string]any{
+				"approval_id":      out.ID,
+				"spec":             out.Spec,
+				"version":          out.Version,
+				"integrity_digest": out.IntegrityDigest,
+				"tos_ack":          true,
+			},
+		})
+	})
+	if err != nil {
+		return domain.PluginEvalApproval{}, fmt.Errorf("approve provider plugin eval %s: %w", id, err)
+	}
+	return out, nil
+}
+
+// RevokeEvalResult reports the same-transaction revocation and blocked trial counts.
+type RevokeEvalResult struct {
+	RevokedApprovals int64
+	BlockedTrials    int64
+}
+
+// RevokeEval revokes all active AgentEval approvals for a plugin and blocks any in-flight trials
+// pinned to those approvals in the same transaction (D-144 #31).
+func (s *ModelGatewayProviderPluginService) RevokeEval(ctx context.Context, id, reason string) (RevokeEvalResult, error) {
+	var res RevokeEvalResult
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = domain.EvalBlockReasonApprovalRevoked
+	}
+	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, uid string) error {
+		row, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: id})
+		if err != nil {
+			return notFoundOr(err, "model gateway provider plugin")
+		}
+		revoked, blocked, err := revokeActiveEvalApprovalsForPluginTx(ctx, q, tid, id, uid, reason)
+		if err != nil {
+			return err
+		}
+		res = RevokeEvalResult{RevokedApprovals: revoked, BlockedTrials: blocked}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action:       "revokeModelGatewayProviderPluginEval",
+			ResourceType: "model_gateway_provider_plugin",
+			ResourceID:   id,
+			Params: map[string]any{
+				"spec":              row.Spec,
+				"reason":            reason,
+				"revoked_approvals": revoked,
+				"blocked_trials":    blocked,
+			},
+		})
+	})
+	if err != nil {
+		return RevokeEvalResult{}, fmt.Errorf("revoke provider plugin eval %s: %w", id, err)
+	}
+	return res, nil
 }

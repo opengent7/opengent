@@ -132,6 +132,50 @@ func (a *API) SyncModelGatewayProviderPlugin(ctx context.Context, req gen.SyncMo
 	return gen.SyncModelGatewayProviderPlugin200JSONResponse(providerPluginDTO(p)), nil
 }
 
+func (a *API) ApproveModelGatewayProviderPluginEval(ctx context.Context, req gen.ApproveModelGatewayProviderPluginEvalRequestObject) (gen.ApproveModelGatewayProviderPluginEvalResponseObject, error) {
+	if err := a.requireProviderPlugins(); err != nil {
+		return nil, err
+	}
+	appr, err := requireBody(req.Body, func(b *gen.ApproveModelGatewayProviderPluginEvalRequest) (domain.PluginEvalApproval, error) {
+		return a.ProviderPlugins.ApproveEval(ctx, req.Plugin, b.TosAck)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.ApproveModelGatewayProviderPluginEval201JSONResponse(gen.PluginEvalApproval{
+		Id:              appr.ID,
+		TenantId:        appr.TenantID,
+		PluginId:        appr.PluginID,
+		Spec:            appr.Spec,
+		Version:         appr.Version,
+		IntegrityDigest: appr.IntegrityDigest,
+		TosAckActor:     appr.TosAckActor,
+		ApprovedBy:      appr.ApprovedBy,
+		ApprovedAt:      appr.ApprovedAt,
+		RevokedAt:       optUTC(appr.RevokedAt),
+		RevokedBy:       appr.RevokedBy,
+		RevokeReason:    appr.RevokeReason,
+	}), nil
+}
+
+func (a *API) RevokeModelGatewayProviderPluginEval(ctx context.Context, req gen.RevokeModelGatewayProviderPluginEvalRequestObject) (gen.RevokeModelGatewayProviderPluginEvalResponseObject, error) {
+	if err := a.requireProviderPlugins(); err != nil {
+		return nil, err
+	}
+	reason := ""
+	if req.Body != nil {
+		reason = deref(req.Body.Reason)
+	}
+	res, err := a.ProviderPlugins.RevokeEval(ctx, req.Plugin, reason)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RevokeModelGatewayProviderPluginEval200JSONResponse{
+		RevokedApprovals: res.RevokedApprovals,
+		BlockedTrials:    res.BlockedTrials,
+	}, nil
+}
+
 func (a *API) CreateProviderFromMagpiePlugin(ctx context.Context, req gen.CreateProviderFromMagpiePluginRequestObject) (gen.CreateProviderFromMagpiePluginResponseObject, error) {
 	if err := a.requireProviderPlugins(); err != nil {
 		return nil, err

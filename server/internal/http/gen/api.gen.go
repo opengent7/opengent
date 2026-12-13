@@ -12675,6 +12675,12 @@ type ApproveAgentPluginVersionRequest struct {
 	AllowDomains *[]string `json:"allow_domains,omitempty"`
 }
 
+// ApproveModelGatewayProviderPluginEvalRequest defines model for ApproveModelGatewayProviderPluginEvalRequest.
+type ApproveModelGatewayProviderPluginEvalRequest struct {
+	// TosAck 必须显式为 true，确认租户管理员承担上游订阅条款与数据治理责任（D-144
+	TosAck bool `json:"tos_ack"`
+}
+
 // ApproveProviderEnableRequest defines model for ApproveProviderEnableRequest.
 type ApproveProviderEnableRequest struct {
 	// ApplyEgressPreset 仅 requested_mode=personal_login 生效，默认 true：自动同步写入该驱动官方认证/API 域名出站规则（source=provider_preset）
@@ -19450,6 +19456,22 @@ type PlatformUserTenant struct {
 // PlatformUserTenantRole defines model for PlatformUserTenant.Role.
 type PlatformUserTenantRole string
 
+// PluginEvalApproval defines model for PluginEvalApproval.
+type PluginEvalApproval struct {
+	ApprovedAt      time.Time  `json:"approved_at"`
+	ApprovedBy      string     `json:"approved_by"`
+	Id              string     `json:"id"`
+	IntegrityDigest string     `json:"integrity_digest"`
+	PluginId        string     `json:"plugin_id"`
+	RevokeReason    string     `json:"revoke_reason"`
+	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
+	RevokedBy       string     `json:"revoked_by"`
+	Spec            string     `json:"spec"`
+	TenantId        string     `json:"tenant_id"`
+	TosAckActor     string     `json:"tos_ack_actor"`
+	Version         string     `json:"version"`
+}
+
 // PluginHook defines model for PluginHook.
 type PluginHook struct {
 	Command string `json:"command"`
@@ -20171,6 +20193,17 @@ type ResetModelRouteGroupCooldownResponse struct {
 type RestoreInstanceRequest struct {
 	// TargetId 恢复到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标
 	TargetId *string `json:"target_id,omitempty"`
+}
+
+// RevokeModelGatewayProviderPluginEvalRequest defines model for RevokeModelGatewayProviderPluginEvalRequest.
+type RevokeModelGatewayProviderPluginEvalRequest struct {
+	Reason *string `json:"reason,omitempty"`
+}
+
+// RevokeModelGatewayProviderPluginEvalResponse defines model for RevokeModelGatewayProviderPluginEvalResponse.
+type RevokeModelGatewayProviderPluginEvalResponse struct {
+	BlockedTrials    int64 `json:"blocked_trials"`
+	RevokedApprovals int64 `json:"revoked_approvals"`
 }
 
 // RoleMapping defines model for RoleMapping.
@@ -24920,8 +24953,26 @@ type UpdateModelGatewayProviderPluginParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ApproveModelGatewayProviderPluginEvalParams defines parameters for ApproveModelGatewayProviderPluginEval.
+type ApproveModelGatewayProviderPluginEvalParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // CreateProviderFromMagpiePluginParams defines parameters for CreateProviderFromMagpiePlugin.
 type CreateProviderFromMagpiePluginParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RevokeModelGatewayProviderPluginEvalParams defines parameters for RevokeModelGatewayProviderPluginEval.
+type RevokeModelGatewayProviderPluginEvalParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -27242,8 +27293,14 @@ type InstallModelGatewayProviderPluginJSONRequestBody = InstallModelGatewayProvi
 // UpdateModelGatewayProviderPluginJSONRequestBody defines body for UpdateModelGatewayProviderPlugin for application/json ContentType.
 type UpdateModelGatewayProviderPluginJSONRequestBody = UpdateModelGatewayProviderPluginRequest
 
+// ApproveModelGatewayProviderPluginEvalJSONRequestBody defines body for ApproveModelGatewayProviderPluginEval for application/json ContentType.
+type ApproveModelGatewayProviderPluginEvalJSONRequestBody = ApproveModelGatewayProviderPluginEvalRequest
+
 // CreateProviderFromMagpiePluginJSONRequestBody defines body for CreateProviderFromMagpiePlugin for application/json ContentType.
 type CreateProviderFromMagpiePluginJSONRequestBody = CreateProviderFromMagpiePluginRequest
+
+// RevokeModelGatewayProviderPluginEvalJSONRequestBody defines body for RevokeModelGatewayProviderPluginEval for application/json ContentType.
+type RevokeModelGatewayProviderPluginEvalJSONRequestBody = RevokeModelGatewayProviderPluginEvalRequest
 
 // AddModelGatewayProviderPluginAPIKeyJSONRequestBody defines body for AddModelGatewayProviderPluginAPIKey for application/json ContentType.
 type AddModelGatewayProviderPluginAPIKeyJSONRequestBody = AddProviderPluginAPIKeyRequest
@@ -28185,9 +28242,15 @@ type ServerInterface interface {
 	// UpdateModelGatewayProviderPlugin 更新 Magpie 供应商插件启停状态或开关选项
 	// (PATCH /model-gateway/provider-plugins/{plugin})
 	UpdateModelGatewayProviderPlugin(c *gin.Context, plugin string, params UpdateModelGatewayProviderPluginParams)
+	// ApproveModelGatewayProviderPluginEval 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+	// (POST /model-gateway/provider-plugins/{plugin}/_actions/approve-eval)
+	ApproveModelGatewayProviderPluginEval(c *gin.Context, plugin string, params ApproveModelGatewayProviderPluginEvalParams)
 	// CreateProviderFromMagpiePlugin 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
 	// (POST /model-gateway/provider-plugins/{plugin}/_actions/create-provider)
 	CreateProviderFromMagpiePlugin(c *gin.Context, plugin string, params CreateProviderFromMagpiePluginParams)
+	// RevokeModelGatewayProviderPluginEval 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+	// (POST /model-gateway/provider-plugins/{plugin}/_actions/revoke-eval)
+	RevokeModelGatewayProviderPluginEval(c *gin.Context, plugin string, params RevokeModelGatewayProviderPluginEvalParams)
 	// SyncModelGatewayProviderPlugin 重新探测 Magpie 供应商插件元数据与模型清单
 	// (POST /model-gateway/provider-plugins/{plugin}/_actions/sync)
 	SyncModelGatewayProviderPlugin(c *gin.Context, plugin string, params SyncModelGatewayProviderPluginParams)
@@ -41346,6 +41409,77 @@ func (siw *ServerInterfaceWrapper) UpdateModelGatewayProviderPlugin(c *gin.Conte
 	siw.Handler.UpdateModelGatewayProviderPlugin(c, plugin, params)
 }
 
+// ApproveModelGatewayProviderPluginEval operation middleware
+func (siw *ServerInterfaceWrapper) ApproveModelGatewayProviderPluginEval(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveModelGatewayProviderPluginEvalParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ApproveModelGatewayProviderPluginEval(c, plugin, params)
+}
+
 // CreateProviderFromMagpiePlugin operation middleware
 func (siw *ServerInterfaceWrapper) CreateProviderFromMagpiePlugin(c *gin.Context) {
 
@@ -41415,6 +41549,77 @@ func (siw *ServerInterfaceWrapper) CreateProviderFromMagpiePlugin(c *gin.Context
 	}
 
 	siw.Handler.CreateProviderFromMagpiePlugin(c, plugin, params)
+}
+
+// RevokeModelGatewayProviderPluginEval operation middleware
+func (siw *ServerInterfaceWrapper) RevokeModelGatewayProviderPluginEval(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "plugin" -------------
+	var plugin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "plugin", c.Param("plugin"), &plugin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plugin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeModelGatewayProviderPluginEvalParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RevokeModelGatewayProviderPluginEval(c, plugin, params)
 }
 
 // SyncModelGatewayProviderPlugin operation middleware
@@ -56149,6 +56354,8 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/model-gateway/provider-plugins/:plugin", wrapper.GetModelGatewayProviderPlugin)
 	router.PATCH(options.BaseURL+"/model-gateway/provider-plugins/:plugin", wrapper.UpdateModelGatewayProviderPlugin)
 	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/_actions/sync", wrapper.SyncModelGatewayProviderPlugin)
+	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/_actions/approve-eval", wrapper.ApproveModelGatewayProviderPluginEval)
+	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/_actions/revoke-eval", wrapper.RevokeModelGatewayProviderPluginEval)
 	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/_actions/create-provider", wrapper.CreateProviderFromMagpiePlugin)
 	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/oauth/start", wrapper.StartModelGatewayProviderPluginOAuth)
 	router.POST(options.BaseURL+"/model-gateway/provider-plugins/:plugin/oauth/finish", wrapper.FinishModelGatewayProviderPluginOAuth)
@@ -61324,6 +61531,30 @@ func (response UpdateModelGatewayProviderPlugin200JSONResponse) VisitUpdateModel
 	return err
 }
 
+type ApproveModelGatewayProviderPluginEvalRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params ApproveModelGatewayProviderPluginEvalParams
+	Body   *ApproveModelGatewayProviderPluginEvalJSONRequestBody
+}
+
+type ApproveModelGatewayProviderPluginEvalResponseObject interface {
+	VisitApproveModelGatewayProviderPluginEvalResponse(w http.ResponseWriter) error
+}
+
+type ApproveModelGatewayProviderPluginEval201JSONResponse PluginEvalApproval
+
+func (response ApproveModelGatewayProviderPluginEval201JSONResponse) VisitApproveModelGatewayProviderPluginEvalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateProviderFromMagpiePluginRequestObject struct {
 	Plugin string `json:"plugin"`
 	Params CreateProviderFromMagpiePluginParams
@@ -61344,6 +61575,30 @@ func (response CreateProviderFromMagpiePlugin201JSONResponse) VisitCreateProvide
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeModelGatewayProviderPluginEvalRequestObject struct {
+	Plugin string `json:"plugin"`
+	Params RevokeModelGatewayProviderPluginEvalParams
+	Body   *RevokeModelGatewayProviderPluginEvalJSONRequestBody
+}
+
+type RevokeModelGatewayProviderPluginEvalResponseObject interface {
+	VisitRevokeModelGatewayProviderPluginEvalResponse(w http.ResponseWriter) error
+}
+
+type RevokeModelGatewayProviderPluginEval200JSONResponse RevokeModelGatewayProviderPluginEvalResponse
+
+func (response RevokeModelGatewayProviderPluginEval200JSONResponse) VisitRevokeModelGatewayProviderPluginEvalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -67928,9 +68183,15 @@ type StrictServerInterface interface {
 	// UpdateModelGatewayProviderPlugin 更新 Magpie 供应商插件启停状态或开关选项
 	// (PATCH /model-gateway/provider-plugins/{plugin})
 	UpdateModelGatewayProviderPlugin(ctx context.Context, request UpdateModelGatewayProviderPluginRequestObject) (UpdateModelGatewayProviderPluginResponseObject, error)
+	// ApproveModelGatewayProviderPluginEval 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+	// (POST /model-gateway/provider-plugins/{plugin}/_actions/approve-eval)
+	ApproveModelGatewayProviderPluginEval(ctx context.Context, request ApproveModelGatewayProviderPluginEvalRequestObject) (ApproveModelGatewayProviderPluginEvalResponseObject, error)
 	// CreateProviderFromMagpiePlugin 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
 	// (POST /model-gateway/provider-plugins/{plugin}/_actions/create-provider)
 	CreateProviderFromMagpiePlugin(ctx context.Context, request CreateProviderFromMagpiePluginRequestObject) (CreateProviderFromMagpiePluginResponseObject, error)
+	// RevokeModelGatewayProviderPluginEval 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+	// (POST /model-gateway/provider-plugins/{plugin}/_actions/revoke-eval)
+	RevokeModelGatewayProviderPluginEval(ctx context.Context, request RevokeModelGatewayProviderPluginEvalRequestObject) (RevokeModelGatewayProviderPluginEvalResponseObject, error)
 	// SyncModelGatewayProviderPlugin 重新探测 Magpie 供应商插件元数据与模型清单
 	// (POST /model-gateway/provider-plugins/{plugin}/_actions/sync)
 	SyncModelGatewayProviderPlugin(ctx context.Context, request SyncModelGatewayProviderPluginRequestObject) (SyncModelGatewayProviderPluginResponseObject, error)
@@ -74970,6 +75231,40 @@ func (sh *strictHandler) UpdateModelGatewayProviderPlugin(ctx *gin.Context, plug
 	}
 }
 
+// ApproveModelGatewayProviderPluginEval operation middleware
+func (sh *strictHandler) ApproveModelGatewayProviderPluginEval(ctx *gin.Context, plugin string, params ApproveModelGatewayProviderPluginEvalParams) {
+	var request ApproveModelGatewayProviderPluginEvalRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	var body ApproveModelGatewayProviderPluginEvalJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveModelGatewayProviderPluginEval(ctx, request.(ApproveModelGatewayProviderPluginEvalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveModelGatewayProviderPluginEval")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ApproveModelGatewayProviderPluginEvalResponseObject); ok {
+		if err := validResponse.VisitApproveModelGatewayProviderPluginEvalResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateProviderFromMagpiePlugin operation middleware
 func (sh *strictHandler) CreateProviderFromMagpiePlugin(ctx *gin.Context, plugin string, params CreateProviderFromMagpiePluginParams) {
 	var request CreateProviderFromMagpiePluginRequestObject
@@ -75000,6 +75295,43 @@ func (sh *strictHandler) CreateProviderFromMagpiePlugin(ctx *gin.Context, plugin
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(CreateProviderFromMagpiePluginResponseObject); ok {
 		if err := validResponse.VisitCreateProviderFromMagpiePluginResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeModelGatewayProviderPluginEval operation middleware
+func (sh *strictHandler) RevokeModelGatewayProviderPluginEval(ctx *gin.Context, plugin string, params RevokeModelGatewayProviderPluginEvalParams) {
+	var request RevokeModelGatewayProviderPluginEvalRequestObject
+
+	request.Plugin = plugin
+	request.Params = params
+
+	var body RevokeModelGatewayProviderPluginEvalJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeModelGatewayProviderPluginEval(ctx, request.(RevokeModelGatewayProviderPluginEvalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeModelGatewayProviderPluginEval")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RevokeModelGatewayProviderPluginEvalResponseObject); ok {
+		if err := validResponse.VisitRevokeModelGatewayProviderPluginEvalResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

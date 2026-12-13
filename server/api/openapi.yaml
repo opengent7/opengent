@@ -11679,6 +11679,97 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /model-gateway/provider-plugins/{plugin}:approve-eval:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: approveModelGatewayProviderPluginEval
+      tags: [model-gateway-plugins]
+      summary: 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144 #31，只追加固定摘要记录）
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveModelGatewayProviderPluginEvalRequest"
+            example:
+              tos_ack: true
+      responses:
+        "201":
+          description: 只追加的 Eval 审批记录（锁定 spec、version 与 package_digest）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PluginEvalApproval"
+              example:
+                id: pea_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                plugin_id: mpp_01j9example0000000000000001
+                spec: "@magpie-community/opencode-copilot-auth@0.2.0"
+                version: 0.2.0
+                integrity_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                tos_ack_actor: usr_01j9example0000000000000001
+                approved_by: usr_01j9example0000000000000001
+                approved_at: "2026-12-13T00:00:00Z"
+                revoked_by: ""
+                revoke_reason: ""
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /model-gateway/provider-plugins/{plugin}:revoke-eval:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: plugin
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: revokeModelGatewayProviderPluginEval
+      tags: [model-gateway-plugins]
+      summary: 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144 #31）
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeModelGatewayProviderPluginEvalRequest"
+            example:
+              reason: manual_revoke
+      responses:
+        "200":
+          description: 撤销与受阻试炼计数
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokeModelGatewayProviderPluginEvalResponse"
+              example:
+                revoked_approvals: 1
+                blocked_trials: 0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /model-gateway/provider-plugins/{plugin}:create-provider:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -30211,6 +30302,71 @@ components:
         updated_at:
           type: string
           format: date-time
+    ApproveModelGatewayProviderPluginEvalRequest:
+      type: object
+      required: [tos_ack]
+      properties:
+        tos_ack:
+          type: boolean
+          description: 必须显式为 true，确认租户管理员承担上游订阅条款与数据治理责任（D-144 #31）。
+    RevokeModelGatewayProviderPluginEvalRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 256
+    RevokeModelGatewayProviderPluginEvalResponse:
+      type: object
+      required: [revoked_approvals, blocked_trials]
+      properties:
+        revoked_approvals:
+          type: integer
+          format: int64
+        blocked_trials:
+          type: integer
+          format: int64
+    PluginEvalApproval:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - plugin_id
+        - spec
+        - version
+        - integrity_digest
+        - tos_ack_actor
+        - approved_by
+        - approved_at
+        - revoked_by
+        - revoke_reason
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        plugin_id:
+          type: string
+        spec:
+          type: string
+        version:
+          type: string
+        integrity_digest:
+          type: string
+        tos_ack_actor:
+          type: string
+        approved_by:
+          type: string
+        approved_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_by:
+          type: string
+        revoke_reason:
+          type: string
     ModelGatewayProviderPluginList:
       type: object
       required: [items, d129_platform_enabled, d129_tenant_enabled, d129_effective]

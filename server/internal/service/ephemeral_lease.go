@@ -12,6 +12,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -341,4 +342,63 @@ func (s *EphemeralLeaseSweeper) handleFailure(
 		return lease, fmt.Errorf("mark cleanup_required after %w: %w", cause, err)
 	}
 	return updated, errs.Wrap(errs.CodeDataCleanupRequired, "ephemeral cleanup could not be verified; quota retained", cause)
+}
+
+// DBEphemeralLeaseResolver implements gateway.EphemeralLeaseResolver backed by PostgreSQL RLS-enforced
+// ephemeral_instance_leases + eval_trials + plugin_eval_approvals (D-144 M2/M3/M4).
+type DBEphemeralLeaseResolver struct {
+	store Store
+}
+
+func NewDBEphemeralLeaseResolver(st Store) *DBEphemeralLeaseResolver {
+	return &DBEphemeralLeaseResolver{store: st}
+}
+
+func (r *DBEphemeralLeaseResolver) ResolveEphemeralLease(ctx context.Context, tenantID, instanceID string) (*gateway.EphemeralLeaseBinding, error) {
+	if r == nil || r.store == nil || tenantID == "" || instanceID == "" {
+		return nil, nil
+	}
+	var out *gateway.EphemeralLeaseBinding
+	err := r.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		lease, err := q.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{
+			TenantID:   tenantID,
+			InstanceID: instanceID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		b := &gateway.EphemeralLeaseBinding{
+			OwnerKind:  lease.OwnerKind,
+			OwnerRefID: lease.OwnerRefID,
+		}
+		if lease.OwnerKind == domain.EphemeralOwnerAgentEval {
+			row, err := q.ResolveEvalTrialGatewayBinding(ctx, sqlc.ResolveEvalTrialGatewayBindingParams{
+				TenantID: tenantID,
+				ID:       lease.OwnerRefID,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				b.TrialID = row.TrialID
+				b.RunID = row.RunID
+				b.SuiteID = row.SuiteID
+				b.EvalApprovalID = row.EvalApprovalID.String
+				b.EvalApprovalPlugin = row.ApprovalPluginID
+				b.EvalApprovalDigest = row.EvalApprovalDigest
+				b.EvalApprovalActive = row.ApprovalActive.Valid && row.ApprovalActive.Bool
+				b.CaptureEnabled = row.CaptureEnabled
+				b.EvalCaptureEpoch = row.CaptureEpoch
+			}
+		}
+		out = b
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("resolve ephemeral lease %s: %w", instanceID, err)
+	}
+	return out, nil
 }

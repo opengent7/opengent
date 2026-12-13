@@ -34,7 +34,29 @@ var (
 const (
 	MaxProviderPluginAllowedSpecs        = 128
 	MaxTenantSubscriptionPluginApprovals = 32
+	// DefaultSubscriptionEvalConcurrency caps per-route Eval trial concurrency for #31 subscription plugins (D-144).
+	DefaultSubscriptionEvalConcurrency = 1
+
+	EvalBlockReasonApprovalRevoked = "approval_revoked"
+	EvalBlockReasonDigestChanged   = "digest_changed"
 )
+
+// PluginEvalApproval is one row in the append-only plugin_eval_approvals ledger (D-144 M3).
+// Trials pin (ID, IntegrityDigest) at claim time; Gateway re-verifies active status & digest on every call.
+type PluginEvalApproval struct {
+	ID              string
+	TenantID        string
+	PluginID        string
+	Spec            string
+	Version         string
+	IntegrityDigest string
+	TosAckActor     string
+	ApprovedBy      string
+	ApprovedAt      time.Time
+	RevokedAt       *time.Time
+	RevokedBy       string
+	RevokeReason    string
+}
 
 var subscriptionIntegrityRE = regexp.MustCompile(`^sha(256|384|512)-[A-Za-z0-9+/=_-]{32,128}$`)
 

@@ -41,6 +41,7 @@ type Querier interface {
 	// 下发节点 / Provider 指令前推进阶段并按 GREATEST(attempts, max_dispatched_attempt) + 1 递增命令序号：
 	// 即使上一版本副本在 restart / HOST_FIREWALL_UNHEALTHY 路径把 attempts 重置为 0，也不会复用已下发过的序号。
 	BeginOperationCommand(ctx context.Context, arg BeginOperationCommandParams) (Operation, error)
+	BlockActiveEvalTrialsForApprovals(ctx context.Context, arg BlockActiveEvalTrialsForApprovalsParams) (int64, error)
 	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
 	BlockRuntimeCLIOverride(ctx context.Context, arg BlockRuntimeCLIOverrideParams) (RuntimeCliOverride, error)
 	CancelSnapshotRestoreGrant(ctx context.Context, arg CancelSnapshotRestoreGrantParams) error
@@ -96,6 +97,7 @@ type Querier interface {
 	ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLoginStateParams) (OidcLoginState, error)
 	ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVerificationParams) (OidcEmailVerification, error)
 	ConsumeSnapshotRestoreGrant(ctx context.Context, arg ConsumeSnapshotRestoreGrantParams) (SnapshotRestoreGrant, error)
+	CountActiveEvalTrialsForRoute(ctx context.Context, arg CountActiveEvalTrialsForRouteParams) (int64, error)
 	// scope: platform 构建派发任务跨租户统计各租户进行中的构建数。
 	CountActiveImageBuildsByTenant(ctx context.Context) ([]CountActiveImageBuildsByTenantRow, error)
 	CountActiveModelContinuationsByRevision(ctx context.Context, arg CountActiveModelContinuationsByRevisionParams) ([]CountActiveModelContinuationsByRevisionRow, error)
@@ -158,6 +160,9 @@ type Querier interface {
 	// 仅限 RuntimeVerification 与 AgentEval 内部构造器调用，公开 Create Instance API 严禁传入 data_class='ephemeral'。
 	CreateEphemeralInstance(ctx context.Context, arg CreateEphemeralInstanceParams) (AgentInstance, error)
 	CreateEphemeralLease(ctx context.Context, arg CreateEphemeralLeaseParams) (EphemeralInstanceLease, error)
+	CreateEvalRun(ctx context.Context, arg CreateEvalRunParams) (EvalRun, error)
+	CreateEvalSuite(ctx context.Context, arg CreateEvalSuiteParams) (EvalSuite, error)
+	CreateEvalTrial(ctx context.Context, arg CreateEvalTrialParams) (EvalTrial, error)
 	CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error
 	CreateHTTPIdempotency(ctx context.Context, arg CreateHTTPIdempotencyParams) (int64, error)
 	CreateImageVerification(ctx context.Context, arg CreateImageVerificationParams) (RuntimeVerification, error)
@@ -194,6 +199,8 @@ type Querier interface {
 	// 同一实例已有进行中的操作时不插入、不返回行（调用方得到 ErrNoRows）：用 ON CONFLICT 而不是让唯一约束报错，
 	// 否则 PostgreSQL 会中止整个事务，调用方即使跳过这个实例，事务也无法提交。
 	CreateOperation(ctx context.Context, arg CreateOperationParams) (Operation, error)
+	// D-144 M3: Append-only #31 plugin_eval_approvals and AgentEval MVP queries.
+	CreatePluginEvalApproval(ctx context.Context, arg CreatePluginEvalApprovalParams) (PluginEvalApproval, error)
 	CreatePoolGrant(ctx context.Context, arg CreatePoolGrantParams) (TargetPoolGrant, error)
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)
 	CreateProviderEnableRequest(ctx context.Context, arg CreateProviderEnableRequestParams) (ProviderEnableRequest, error)
@@ -335,6 +342,8 @@ type Querier interface {
 	FindFallbackVerificationOwner(ctx context.Context, arg FindFallbackVerificationOwnerParams) (string, error)
 	FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error)
 	FindModelCatalogEntryForShare(ctx context.Context, arg FindModelCatalogEntryForShareParams) (ModelCatalogEntry, error)
+	FinishEvalRun(ctx context.Context, arg FinishEvalRunParams) (EvalRun, error)
+	FinishEvalTrial(ctx context.Context, arg FinishEvalTrialParams) (EvalTrial, error)
 	// image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。
 	FinishImageBuild(ctx context.Context, arg FinishImageBuildParams) (CustomImageBuild, error)
 	// 允许从 dispatching 或已被崩溃扫描标为 unknown 转为终态，已是终态的不再改写。
@@ -346,6 +355,7 @@ type Querier interface {
 	GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetActiveModelGatewayOperation(ctx context.Context, arg GetActiveModelGatewayOperationParams) (ModelGatewayOperation, error)
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
+	GetActivePluginEvalApproval(ctx context.Context, arg GetActivePluginEvalApprovalParams) (PluginEvalApproval, error)
 	// 当前使用的凭据：最晚过期、未吊销的一个（轮换后旧凭据保留到过期）。
 	GetActiveRegistryRobot(ctx context.Context, arg GetActiveRegistryRobotParams) (RegistryRobotCredential, error)
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
@@ -385,6 +395,9 @@ type Querier interface {
 	// 读取环境 ID 发布闸门与最近一次闸门切换的事件水位（续传早于该水位的 SSE 流必须 resync）。
 	GetEnvironmentIDRolloutState(ctx context.Context) (GetEnvironmentIDRolloutStateRow, error)
 	GetEphemeralLeaseByInstance(ctx context.Context, arg GetEphemeralLeaseByInstanceParams) (EphemeralInstanceLease, error)
+	GetEvalSuite(ctx context.Context, arg GetEvalSuiteParams) (EvalSuite, error)
+	GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (EvalTrial, error)
+	GetEvalTrialByInstance(ctx context.Context, arg GetEvalTrialByInstanceParams) (EvalTrial, error)
 	GetHTTPIdempotency(ctx context.Context, arg GetHTTPIdempotencyParams) (HttpIdempotencyRecord, error)
 	GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error)
 	GetImageBuildPlatform(ctx context.Context, arg GetImageBuildPlatformParams) (string, error)
@@ -486,6 +499,7 @@ type Querier interface {
 	// scope: platform 读取平台级 D-129 个人订阅登录总闸门设置。
 	GetPlatformProviderPolicy(ctx context.Context) ([]byte, error)
 	GetPlatformSettings(ctx context.Context) (PlatformSetting, error)
+	GetPluginEvalApprovalByID(ctx context.Context, arg GetPluginEvalApprovalByIDParams) (PluginEvalApproval, error)
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectCounts(ctx context.Context, arg GetProjectCountsParams) (GetProjectCountsRow, error)
 	GetProjectLLMBudget(ctx context.Context, arg GetProjectLLMBudgetParams) (ProjectLlmBudget, error)
@@ -688,6 +702,7 @@ type Querier interface {
 	ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error)
 	// scope: platform 巡检到期的 active 租约与未确认清除的 deleting 租约。
 	ListEphemeralLeasesDueForCleanup(ctx context.Context, arg ListEphemeralLeasesDueForCleanupParams) ([]EphemeralInstanceLease, error)
+	ListEvalTrialsByRun(ctx context.Context, arg ListEvalTrialsByRunParams) ([]EvalTrial, error)
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)
 	ListExistingModelGatewayProviderIDs(ctx context.Context, arg ListExistingModelGatewayProviderIDsParams) ([]string, error)
 	ListExistingModelRouteGroupIDs(ctx context.Context, arg ListExistingModelRouteGroupIDsParams) ([]string, error)
@@ -800,6 +815,7 @@ type Querier interface {
 	ListPlatformTargetHealthRows(ctx context.Context) ([]ListPlatformTargetHealthRowsRow, error)
 	// scope: platform 超级管理员跨租户列出平台用户及其所属租户。
 	ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error)
+	ListPluginEvalApprovalsByPlugin(ctx context.Context, arg ListPluginEvalApprovalsByPluginParams) ([]PluginEvalApproval, error)
 	// scope: platform 超级管理员管理平台资源池目标的租户与套餐分配。
 	ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]ListPoolGrantsRow, error)
 	ListPoolTargetIDs(ctx context.Context) ([]string, error)
@@ -1164,12 +1180,15 @@ type Querier interface {
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
 	// scope: platform 发布命令 complete：所有实例重置为待确认并更换运行标识，旧版本写下的确认结果因此作废。
 	ResetInstanceEnvironmentRuns(ctx context.Context, runID pgtype.Text) (int64, error)
+	// Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + suite capture lookup (D-144 M3/M4).
+	ResolveEvalTrialGatewayBinding(ctx context.Context, arg ResolveEvalTrialGatewayBindingParams) (ResolveEvalTrialGatewayBindingRow, error)
 	ResolveLLMUsageRequestID(ctx context.Context, arg ResolveLLMUsageRequestIDParams) (string, error)
 	RestoreDeletingTenant(ctx context.Context, arg RestoreDeletingTenantParams) (Tenant, error)
 	ResumeWaitingRuntimeRolloutInstance(ctx context.Context, arg ResumeWaitingRuntimeRolloutInstanceParams) (int64, error)
 	// 审批只作用于待审批的修订；并发审批时后到者得到 no rows。
 	ReviewCustomImageRevision(ctx context.Context, arg ReviewCustomImageRevisionParams) (CustomImageRevision, error)
 	RevisionVerified(ctx context.Context, arg RevisionVerifiedParams) (bool, error)
+	RevokeActivePluginEvalApprovalsForPlugin(ctx context.Context, arg RevokeActivePluginEvalApprovalsForPluginParams) ([]PluginEvalApproval, error)
 	RevokeApiToken(ctx context.Context, arg RevokeApiTokenParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
 	RevokeAuthSessionFamily(ctx context.Context, arg RevokeAuthSessionFamilyParams) (int64, error)
@@ -1198,6 +1217,7 @@ type Querier interface {
 	SetEgressPresetSetting(ctx context.Context, arg SetEgressPresetSettingParams) error
 	// 调用方已持有 LockPlatformSettings 行锁；推进事件序列并记录切换水位，确保重连的客户端丢弃切换前（seq <= 水位）的事件积压，先收到 resync（重载列表与告警历史）再补发切换后的有界可见事件。
 	SetEnvironmentIDRollout(ctx context.Context, rollout string) error
+	SetEvalSuiteCaptureEnabled(ctx context.Context, arg SetEvalSuiteCaptureEnabledParams) (EvalSuite, error)
 	SetImageBuildOutcome(ctx context.Context, arg SetImageBuildOutcomeParams) (CustomImageBuild, error)
 	SetImageBuildScan(ctx context.Context, arg SetImageBuildScanParams) (CustomImageBuild, error)
 	// 仅在状态变更时更新，返回 1 的副本负责由关变开时的补发通知。
@@ -1307,6 +1327,9 @@ type Querier interface {
 	// 进入上传：第一次调用写入被封装的数据密钥，之后的重试沿用已有密钥（同一快照的段必须用同一个密钥加密）。
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
 	SumLLMBackendCosts(ctx context.Context, arg SumLLMBackendCostsParams) ([]SumLLMBackendCostsRow, error)
+	SummarizeInstanceLLMAttemptsForEval(ctx context.Context, arg SummarizeInstanceLLMAttemptsForEvalParams) (SummarizeInstanceLLMAttemptsForEvalRow, error)
+	// Strictly aggregates metadata from mTLS instance traffic (caller_kind = 'instance'); virtual_key traffic is structurally excluded (D-144 M3).
+	SummarizeInstanceLLMLedgerForEval(ctx context.Context, arg SummarizeInstanceLLMLedgerForEvalParams) (SummarizeInstanceLLMLedgerForEvalRow, error)
 	// 发布命令批量重置实例环境确认状态时抑制逐行触发器事件，统一发送 environment.resync。
 	SuppressEnvironmentEvents(ctx context.Context) error
 	// 保留规则：活跃实例引用、已发布修订各架构最新成功构建及每镜像最近 3 次成功构建；重新被保留的清除标记。

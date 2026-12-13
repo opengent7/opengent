@@ -92,6 +92,10 @@ const (
 	ProviderPlugin          Kind = "mpp"
 	EphemeralLease          Kind = "epl"
 	SnapshotRestoreGrant    Kind = "srg"
+	PluginEvalApproval      Kind = "pea"
+	EvalSuite               Kind = "evs"
+	EvalRun                 Kind = "evr"
+	EvalTrial               Kind = "evt"
 )
 
 // 平台资源池保留系统租户，须与迁移中的 app_pool_tenant() 一致。
@@ -108,7 +112,7 @@ var prefixes = map[Kind]bool{
 	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayPolicy: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
 	RelayCertRenewal: true, AgentArtifact: true, CLIOverride: true, ProviderRequest: true, EnvironmentRun: true,
 	Instruction: true, Subagent: true, AlertChannel: true, AlertDelivery: true, OTLPExporter: true, ProviderPlugin: true,
-	EphemeralLease: true, SnapshotRestoreGrant: true,
+	EphemeralLease: true, SnapshotRestoreGrant: true, PluginEvalApproval: true, EvalSuite: true, EvalRun: true, EvalTrial: true,
 }
 
 var (

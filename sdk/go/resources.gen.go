@@ -1349,6 +1349,11 @@ func (r *ModelGatewayPluginsResource) Allow(ctx context.Context, plugin gen.Mode
 	return doJSON[gen.ModelGatewayPlatformPlugin](r.c.raw.AllowModelGatewayPlugin(ctx, plugin, nil, reqEditors...))
 }
 
+// ApproveModelGatewayProviderPluginEval 调用 approveModelGatewayProviderPluginEval（POST /model-gateway/provider-plugins/{plugin}:approve-eval）。
+func (r *ModelGatewayPluginsResource) ApproveModelGatewayProviderPluginEval(ctx context.Context, plugin string, body gen.ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.PluginEvalApproval, error) {
+	return doJSON[gen.PluginEvalApproval](r.c.raw.ApproveModelGatewayProviderPluginEval(ctx, plugin, nil, body, reqEditors...))
+}
+
 // CreateProviderFromMagpiePlugin 调用 createProviderFromMagpiePlugin（POST /model-gateway/provider-plugins/{plugin}:create-provider）。
 func (r *ModelGatewayPluginsResource) CreateProviderFromMagpiePlugin(ctx context.Context, plugin string, body gen.CreateProviderFromMagpiePluginJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
 	return doJSON[gen.ModelGatewayProvider](r.c.raw.CreateProviderFromMagpiePlugin(ctx, plugin, nil, body, reqEditors...))
@@ -1407,6 +1412,11 @@ func (r *ModelGatewayPluginsResource) ListModelGatewayProviderPlugins(ctx contex
 // ListPlatform 调用 listPlatformModelGatewayPlugins（GET /platform/model-gateway/plugins）。
 func (r *ModelGatewayPluginsResource) ListPlatform(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayPlatformPluginList, error) {
 	return doJSON[gen.ModelGatewayPlatformPluginList](r.c.raw.ListPlatformModelGatewayPlugins(ctx, reqEditors...))
+}
+
+// RevokeModelGatewayProviderPluginEval 调用 revokeModelGatewayProviderPluginEval（POST /model-gateway/provider-plugins/{plugin}:revoke-eval）。
+func (r *ModelGatewayPluginsResource) RevokeModelGatewayProviderPluginEval(ctx context.Context, plugin string, body gen.RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RevokeModelGatewayProviderPluginEvalResponse, error) {
+	return doJSON[gen.RevokeModelGatewayProviderPluginEvalResponse](r.c.raw.RevokeModelGatewayProviderPluginEval(ctx, plugin, nil, body, reqEditors...))
 }
 
 // SetDedicatedManagement 调用 setModelGatewayPluginDedicatedManagement（POST /platform/model-gateway/plugins/{plugin}:set-dedicated-management）。
@@ -2659,6 +2669,7 @@ var operationTable = map[string]struct {
 	"approveBreakGlassGrant":                   {"POST", "/break-glass-grants/{grant}:approve", true},
 	"approveCustomImageRevision":               {"POST", "/custom-images/{custom_image}/revisions/{revision}:approve", true},
 	"approveEgressRuleRequest":                 {"POST", "/egress-rule-requests/{egress_request}:approve", true},
+	"approveModelGatewayProviderPluginEval":    {"POST", "/model-gateway/provider-plugins/{plugin}:approve-eval", true},
 	"approveProviderRequest":                   {"POST", "/provider-requests/{provider_request}:approve", true},
 	"approveRelayCertRenewal":                  {"POST", "/platform/relay-cert-renewals/{renewal}:approve", true},
 	"approveSignupRequest":                     {"POST", "/signup-requests/{signup_request}:approve", true},
@@ -3011,6 +3022,7 @@ var operationTable = map[string]struct {
 	"revokeInstanceSessions":                   {"POST", "/instances/{instance}:revoke-sessions", true},
 	"revokeInvitation":                         {"DELETE", "/tenants/{tenant}/invitations/{invitation}", true},
 	"revokeMcpServerOAuthToken":                {"DELETE", "/mcp-servers/{mcp_server}/oauth/token", true},
+	"revokeModelGatewayProviderPluginEval":     {"POST", "/model-gateway/provider-plugins/{plugin}:revoke-eval", true},
 	"revokeModelVirtualKey":                    {"POST", "/model-gateway/virtual-keys/{key}:revoke", true},
 	"revokeMyAPIToken":                         {"DELETE", "/me/api-tokens/{token}", true},
 	"revokeMyModelKey":                         {"POST", "/me/model-keys/{key}:revoke", true},

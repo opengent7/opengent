@@ -577,6 +577,7 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 			Metrics:       metrics,
 			Continuations: creds, ContinuationTTL: mg.ContinuationTTL,
 			RevisionFencer:         creds,
+			EphemeralLeases:        service.NewDBEphemeralLeaseResolver(db),
 			ProbeClient:            egress.NewGuardedClientWithOptions(nil, nil, transientProbeOpts),
 			SavedNativeProbeClient: egress.NewGuardedClientWithOptions(nil, nil, savedProbeOpts),
 		}

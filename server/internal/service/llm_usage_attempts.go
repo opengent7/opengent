@@ -73,10 +73,12 @@ func (s *LLMUsageService) ListRequestAttempts(ctx context.Context, requestID str
 	out := &LLMRequestAttemptsView{RequestID: requestID, Items: []LLMRequestAttemptView{}}
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		resolvedID := requestID
+		foundRequest := false
 		if foundID, err := q.ResolveLLMUsageRequestID(ctx, sqlc.ResolveLLMUsageRequestIDParams{
 			TenantID: sc.TenantID, ID: requestID,
 		}); err == nil && foundID != "" {
 			resolvedID = foundID
+			foundRequest = true
 		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -85,6 +87,9 @@ func (s *LLMUsageService) ListRequestAttempts(ctx context.Context, requestID str
 		})
 		if err != nil {
 			return err
+		}
+		if !foundRequest && len(rows) == 0 {
+			return errs.NotFound("llm_request")
 		}
 		for _, r := range rows {
 			item := LLMRequestAttemptView{

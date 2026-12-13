@@ -335,6 +335,13 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	f.real["asset"] = ids.New(ids.BrandAsset)
 	f.real["preset"] = "agent-artifacts"
 	f.real["tenant_slug"] = w.slugA
+	f.real["driver"] = "claudeAgent"
+	f.real["provider_request"] = ids.New(ids.ProviderRequest)
+	f.real["instruction"] = ids.New(ids.Instruction)
+	f.real["subagent"] = ids.New(ids.Subagent)
+	f.real["request_id"] = ids.New(ids.ModelRequest)
+	f.real["override"] = ids.New(ids.CLIOverride)
+	f.real["exporter"] = ids.New(ids.OTLPExporter)
 
 	target := createTargetOfType(t, w.tenantA, "docker")
 	f.real["target"] = target
@@ -509,12 +516,12 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 
 var userScopedOps = map[string]bool{
 	"getAgent": true, "listAgents": true, "listAgentVersions": true, "listRuntimes": true,
-	"createNativeAuthorization": true,
+	"createNativeAuthorization": true, "listProviderDefinitions": true,
 }
 
 // 路径参数为平台目录键而非租户资源 ID，租户 B 访问同键成功属预期。
 var platformKeyed = map[string]bool{
-	"enableModelGatewayPlugin": true, "disableModelGatewayPlugin": true, "updateTenantAgent": true, "setEgressPreset": true,
+	"enableModelGatewayPlugin": true, "disableModelGatewayPlugin": true, "updateTenantAgent": true, "updateTenantProvider": true, "setEgressPreset": true,
 }
 
 var memberReadable = map[string]bool{
@@ -523,17 +530,18 @@ var memberReadable = map[string]bool{
 	"listEgressBlocks": true, "listEgressPresets": true, "listBreakGlassGrants": true, "listMyModelKeys": true,
 	"getMyLlmUsage": true, "listMyLlmUsageRequests": true, "streamEvents": true,
 	"getTarget": true, "listTargetNodes": true,
+	"listCapabilityMarketplace": true, "listInstructions": true, "listProviderRequests": true, "listSubagents": true, "previewDeleteInstances": true,
 }
 
 var projectMemberReadable = map[string]bool{
-	"getProject": true, "listProjectMembers": true, "listProjectImages": true, "getProjectQuota": true, "getLifecyclePolicy": true,
+	"getProject": true, "listProjectMembers": true, "listProjectImages": true, "getProjectQuota": true, "getProjectLlmBudget": true, "getLifecyclePolicy": true,
 	"getSecret": true, "getSkill": true, "listSkillVersions": true, "getMcpServer": true,
 }
 
 var auditorReadable = map[string]bool{
 	"listAuditLogs": true, "getLlmUsageOverview": true, "getLlmUsageReport": true, "exportLlmUsageReport": true, "listLlmUsageRequests": true,
 	"listMcpProxyRequests": true, "listMcpServerRequests": true,
-	"listModelGatewayPolicies": true, "getModelGatewayPolicy": true, "evaluateModelGatewayPolicies": true,
+	"listModelGatewayPolicies": true, "getModelGatewayPolicy": true, "evaluateModelGatewayPolicies": true, "simulateModelGatewayRouting": true,
 }
 
 // 可见条目无维护权返 403，不可见调用者须同随机 ID 返 404（防泄露存在性）。
@@ -541,6 +549,7 @@ var capabilityEntryOps = map[string]bool{
 	"updateSkill": true, "deleteSkill": true, "createSkillVersion": true,
 	"updateMcpServer": true, "updateMcpServerConfig": true, "updateGatewayMcpServer": true, "deleteMcpServer": true,
 	"getMcpServerEgress": true, "allowMcpServerEgress": true, "testMcpServer": true, "listMcpServerRequests": true,
+	"discoverMcpServerOAuth": true, "getMcpServerOAuthStatus": true, "revokeMcpServerOAuthToken": true,
 }
 
 // 成员可见资源缺权限返 403（随机 ID 返 404）；deleteEgressRule 不可列但删仍返 403。
@@ -548,7 +557,7 @@ var tenantScoped403 = map[string]bool{
 	"deleteEgressRule": true, "getTarget": true, "listTargetNodes": true,
 	"updateProject": true, "archiveProject": true, "unarchiveProject": true, "deleteProject": true, "removeProjectMember": true,
 	"addProjectMember": true, "updateProjectMember": true, "setLifecyclePolicy": true, "deleteLifecyclePolicy": true,
-	"updateSecret": true, "deleteSecret": true, "setProjectQuota": true,
+	"updateSecret": true, "deleteSecret": true, "setProjectQuota": true, "updateProjectLlmBudget": true,
 }
 
 var platformKeys = []string{"runtime_version", "agent_version", "gw_plugin", "rollout", "signup_request", "pool_grant", "renewal", "asset", "plan"}
@@ -557,6 +566,7 @@ var platformKeys = []string{"runtime_version", "agent_version", "gw_plugin", "ro
 var configBeforeLookup = map[string]bool{
 	"createRegistrationToken": true, "createSSHInstall": true, "openInstanceIde": true, "openInstancePreview": true,
 	"listModelGatewayProviderUpstreamModels": true, "syncModelGatewayProviderModels": true, "testModelGatewayProvider": true,
+	"authorizeMcpServerOAuth": true,
 }
 
 var adminEntry = []string{"connectInstance", "openInstanceIde", "createGatewayTicket", "openInstancePreview", "createMcpConnection"}

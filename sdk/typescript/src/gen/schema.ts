@@ -5825,6 +5825,50 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/model-gateway/provider-plugins/{plugin}:approve-eval": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        plugin: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144 */
+    post: operations["approveModelGatewayProviderPluginEval"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/provider-plugins/{plugin}:revoke-eval": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        plugin: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144 */
+    post: operations["revokeModelGatewayProviderPluginEval"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/provider-plugins/{plugin}:create-provider": {
     parameters: {
       query?: never;
@@ -15936,6 +15980,35 @@ export interface components {
       synced_at?: string | null;
       /** Format: date-time */
       updated_at: string;
+    };
+    ApproveModelGatewayProviderPluginEvalRequest: {
+      /** @description 必须显式为 true，确认租户管理员承担上游订阅条款与数据治理责任（D-144 */
+      tos_ack: boolean;
+    };
+    RevokeModelGatewayProviderPluginEvalRequest: {
+      reason?: string;
+    };
+    RevokeModelGatewayProviderPluginEvalResponse: {
+      /** Format: int64 */
+      revoked_approvals: number;
+      /** Format: int64 */
+      blocked_trials: number;
+    };
+    PluginEvalApproval: {
+      id: string;
+      tenant_id: string;
+      plugin_id: string;
+      spec: string;
+      version: string;
+      integrity_digest: string;
+      tos_ack_actor: string;
+      approved_by: string;
+      /** Format: date-time */
+      approved_at: string;
+      /** Format: date-time */
+      revoked_at?: string | null;
+      revoked_by: string;
+      revoke_reason: string;
     };
     ModelGatewayProviderPluginList: {
       items: components["schemas"]["ModelGatewayProviderPlugin"][];
@@ -32344,6 +32417,107 @@ export interface operations {
           "application/json": components["schemas"]["ModelGatewayProviderPlugin"];
         };
       };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  approveModelGatewayProviderPluginEval: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        plugin: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "tos_ack": true
+         *     }
+         */
+        "application/json": components["schemas"]["ApproveModelGatewayProviderPluginEvalRequest"];
+      };
+    };
+    responses: {
+      /** @description 只追加的 Eval 审批记录（锁定 spec、version 与 package_digest） */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "pea_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "plugin_id": "mpp_01j9example0000000000000001",
+           *       "spec": "@magpie-community/opencode-copilot-auth@0.2.0",
+           *       "version": "0.2.0",
+           *       "integrity_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+           *       "tos_ack_actor": "usr_01j9example0000000000000001",
+           *       "approved_by": "usr_01j9example0000000000000001",
+           *       "approved_at": "2026-12-13T00:00:00Z",
+           *       "revoked_by": "",
+           *       "revoke_reason": ""
+           *     }
+           */
+          "application/json": components["schemas"]["PluginEvalApproval"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  revokeModelGatewayProviderPluginEval: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        plugin: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "reason": "manual_revoke"
+         *     }
+         */
+        "application/json": components["schemas"]["RevokeModelGatewayProviderPluginEvalRequest"];
+      };
+    };
+    responses: {
+      /** @description 撤销与受阻试炼计数 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "revoked_approvals": 1,
+           *       "blocked_trials": 0
+           *     }
+           */
+          "application/json": components["schemas"]["RevokeModelGatewayProviderPluginEvalResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

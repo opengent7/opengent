@@ -908,6 +908,11 @@ export const operations = {
       path: "/platform/model-gateway/plugins/{plugin}:allow",
       operationId: "allowModelGatewayPlugin",
     },
+    approveModelGatewayProviderPluginEval: {
+      method: "post",
+      path: "/model-gateway/provider-plugins/{plugin}:approve-eval",
+      operationId: "approveModelGatewayProviderPluginEval",
+    },
     createProviderFromMagpiePlugin: {
       method: "post",
       path: "/model-gateway/provider-plugins/{plugin}:create-provider",
@@ -963,6 +968,11 @@ export const operations = {
       method: "get",
       path: "/platform/model-gateway/plugins",
       operationId: "listPlatformModelGatewayPlugins",
+    },
+    revokeModelGatewayProviderPluginEval: {
+      method: "post",
+      path: "/model-gateway/provider-plugins/{plugin}:revoke-eval",
+      operationId: "revokeModelGatewayProviderPluginEval",
     },
     setDedicatedManagement: {
       method: "post",

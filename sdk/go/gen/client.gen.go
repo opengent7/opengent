@@ -12673,6 +12673,12 @@ type ApproveAgentPluginVersionRequest struct {
 	AllowDomains *[]string `json:"allow_domains,omitempty"`
 }
 
+// ApproveModelGatewayProviderPluginEvalRequest defines model for ApproveModelGatewayProviderPluginEvalRequest.
+type ApproveModelGatewayProviderPluginEvalRequest struct {
+	// TosAck 必须显式为 true，确认租户管理员承担上游订阅条款与数据治理责任（D-144
+	TosAck bool `json:"tos_ack"`
+}
+
 // ApproveProviderEnableRequest defines model for ApproveProviderEnableRequest.
 type ApproveProviderEnableRequest struct {
 	// ApplyEgressPreset 仅 requested_mode=personal_login 生效，默认 true：自动同步写入该驱动官方认证/API 域名出站规则（source=provider_preset）
@@ -19458,6 +19464,22 @@ type PlatformUserTenant struct {
 // PlatformUserTenantRole defines model for PlatformUserTenant.Role.
 type PlatformUserTenantRole string
 
+// PluginEvalApproval defines model for PluginEvalApproval.
+type PluginEvalApproval struct {
+	ApprovedAt      time.Time  `json:"approved_at"`
+	ApprovedBy      string     `json:"approved_by"`
+	Id              string     `json:"id"`
+	IntegrityDigest string     `json:"integrity_digest"`
+	PluginId        string     `json:"plugin_id"`
+	RevokeReason    string     `json:"revoke_reason"`
+	RevokedAt       *time.Time `json:"revoked_at,omitempty"`
+	RevokedBy       string     `json:"revoked_by"`
+	Spec            string     `json:"spec"`
+	TenantId        string     `json:"tenant_id"`
+	TosAckActor     string     `json:"tos_ack_actor"`
+	Version         string     `json:"version"`
+}
+
 // PluginHook defines model for PluginHook.
 type PluginHook struct {
 	Command string `json:"command"`
@@ -20179,6 +20201,17 @@ type ResetModelRouteGroupCooldownResponse struct {
 type RestoreInstanceRequest struct {
 	// TargetId 恢复到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标
 	TargetId *string `json:"target_id,omitempty"`
+}
+
+// RevokeModelGatewayProviderPluginEvalRequest defines model for RevokeModelGatewayProviderPluginEvalRequest.
+type RevokeModelGatewayProviderPluginEvalRequest struct {
+	Reason *string `json:"reason,omitempty"`
+}
+
+// RevokeModelGatewayProviderPluginEvalResponse defines model for RevokeModelGatewayProviderPluginEvalResponse.
+type RevokeModelGatewayProviderPluginEvalResponse struct {
+	BlockedTrials    int64 `json:"blocked_trials"`
+	RevokedApprovals int64 `json:"revoked_approvals"`
 }
 
 // RoleMapping defines model for RoleMapping.
@@ -24952,8 +24985,26 @@ type StartModelGatewayProviderPluginOAuthParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ApproveModelGatewayProviderPluginEvalParams defines parameters for ApproveModelGatewayProviderPluginEval.
+type ApproveModelGatewayProviderPluginEvalParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // CreateProviderFromMagpiePluginParams defines parameters for CreateProviderFromMagpiePlugin.
 type CreateProviderFromMagpiePluginParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// RevokeModelGatewayProviderPluginEvalParams defines parameters for RevokeModelGatewayProviderPluginEval.
+type RevokeModelGatewayProviderPluginEvalParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -27262,8 +27313,14 @@ type FinishModelGatewayProviderPluginOAuthJSONRequestBody = FinishProviderPlugin
 // StartModelGatewayProviderPluginOAuthJSONRequestBody defines body for StartModelGatewayProviderPluginOAuth for application/json ContentType.
 type StartModelGatewayProviderPluginOAuthJSONRequestBody = StartProviderPluginOAuthRequest
 
+// ApproveModelGatewayProviderPluginEvalJSONRequestBody defines body for ApproveModelGatewayProviderPluginEval for application/json ContentType.
+type ApproveModelGatewayProviderPluginEvalJSONRequestBody = ApproveModelGatewayProviderPluginEvalRequest
+
 // CreateProviderFromMagpiePluginJSONRequestBody defines body for CreateProviderFromMagpiePlugin for application/json ContentType.
 type CreateProviderFromMagpiePluginJSONRequestBody = CreateProviderFromMagpiePluginRequest
+
+// RevokeModelGatewayProviderPluginEvalJSONRequestBody defines body for RevokeModelGatewayProviderPluginEval for application/json ContentType.
+type RevokeModelGatewayProviderPluginEvalJSONRequestBody = RevokeModelGatewayProviderPluginEvalRequest
 
 // CreateModelGatewayProviderJSONRequestBody defines body for CreateModelGatewayProvider for application/json ContentType.
 type CreateModelGatewayProviderJSONRequestBody = CreateModelGatewayProviderRequest
@@ -30133,6 +30190,34 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
 	ListModelGatewayPresets(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveModelGatewayProviderPluginEvalWithBody 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
+	ApproveModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveModelGatewayProviderPluginEval 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
+	ApproveModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeModelGatewayProviderPluginEvalWithBody 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
+	RevokeModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeModelGatewayProviderPluginEval 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
+	RevokeModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListModelGatewayProviders 模型网关供应商配置与外部连接列表
 	//
@@ -39149,6 +39234,40 @@ func (c *Client) StartModelGatewayProviderPluginOAuth(ctx context.Context, plugi
 	return c.Client.Do(req)
 }
 
+// ApproveModelGatewayProviderPluginEvalWithBody 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
+func (c *Client) ApproveModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveModelGatewayProviderPluginEvalRequestWithBody(c.Server, plugin, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveModelGatewayProviderPluginEval 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
+func (c *Client) ApproveModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveModelGatewayProviderPluginEvalRequest(c.Server, plugin, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // CreateProviderFromMagpiePluginWithBody 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
 //
 // Takes any type of body and a specified content type.
@@ -39173,6 +39292,40 @@ func (c *Client) CreateProviderFromMagpiePluginWithBody(ctx context.Context, plu
 // Corresponds with POST /model-gateway/provider-plugins/{plugin}:create-provider (the `CreateProviderFromMagpiePlugin` operationId).
 func (c *Client) CreateProviderFromMagpiePlugin(ctx context.Context, plugin string, params *CreateProviderFromMagpiePluginParams, body CreateProviderFromMagpiePluginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateProviderFromMagpiePluginRequest(c.Server, plugin, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeModelGatewayProviderPluginEvalWithBody 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
+func (c *Client) RevokeModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeModelGatewayProviderPluginEvalRequestWithBody(c.Server, plugin, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeModelGatewayProviderPluginEval 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
+func (c *Client) RevokeModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeModelGatewayProviderPluginEvalRequest(c.Server, plugin, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -59766,6 +59919,77 @@ func NewStartModelGatewayProviderPluginOAuthRequestWithBody(server string, plugi
 	return req, nil
 }
 
+// NewApproveModelGatewayProviderPluginEvalRequest calls the generic ApproveModelGatewayProviderPluginEval builder with application/json body
+func NewApproveModelGatewayProviderPluginEvalRequest(server string, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewApproveModelGatewayProviderPluginEvalRequestWithBody(server, plugin, params, "application/json", bodyReader)
+}
+
+// NewApproveModelGatewayProviderPluginEvalRequestWithBody constructs an http.Request for the ApproveModelGatewayProviderPluginEval method, with any body, and a specified content type
+func NewApproveModelGatewayProviderPluginEvalRequestWithBody(server string, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "plugin", plugin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/provider-plugins/%s:approve-eval", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
 // NewCreateProviderFromMagpiePluginRequest calls the generic CreateProviderFromMagpiePlugin builder with application/json body
 func NewCreateProviderFromMagpiePluginRequest(server string, plugin string, params *CreateProviderFromMagpiePluginParams, body CreateProviderFromMagpiePluginJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -59794,6 +60018,77 @@ func NewCreateProviderFromMagpiePluginRequestWithBody(server string, plugin stri
 	}
 
 	operationPath := fmt.Sprintf("/model-gateway/provider-plugins/%s:create-provider", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewRevokeModelGatewayProviderPluginEvalRequest calls the generic RevokeModelGatewayProviderPluginEval builder with application/json body
+func NewRevokeModelGatewayProviderPluginEvalRequest(server string, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRevokeModelGatewayProviderPluginEvalRequestWithBody(server, plugin, params, "application/json", bodyReader)
+}
+
+// NewRevokeModelGatewayProviderPluginEvalRequestWithBody constructs an http.Request for the RevokeModelGatewayProviderPluginEval method, with any body, and a specified content type
+func NewRevokeModelGatewayProviderPluginEvalRequestWithBody(server string, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "plugin", plugin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/model-gateway/provider-plugins/%s:revoke-eval", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -78324,6 +78619,34 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /model-gateway/presets (the `ListModelGatewayPresets` operationId).
 	ListModelGatewayPresetsWithResponse(ctx context.Context, params *ListModelGatewayPresetsParams, reqEditors ...RequestEditorFn) (*ListModelGatewayPresetsResp, error)
 
+	// ApproveModelGatewayProviderPluginEvalWithBodyWithResponse 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
+	ApproveModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error)
+
+	// ApproveModelGatewayProviderPluginEvalWithResponse 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
+	ApproveModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error)
+
+	// RevokeModelGatewayProviderPluginEvalWithBodyWithResponse 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
+	RevokeModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
+
+	// RevokeModelGatewayProviderPluginEvalWithResponse 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
+	RevokeModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
+
 	// ListModelGatewayProvidersWithResponse 模型网关供应商配置与外部连接列表
 	//
 	// 租户管理员（`model_gateway.manage`）。列出自有供应商配置（`plugin_key=opengent`）与外部模型网关连接（CLIProxyAPI / New API /
@@ -95981,6 +96304,75 @@ func (r StartModelGatewayProviderPluginOAuthResp) ContentType() string {
 	return ""
 }
 
+type ApproveModelGatewayProviderPluginEvalResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *PluginEvalApproval
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r ApproveModelGatewayProviderPluginEvalResp) GetJSON201() *PluginEvalApproval {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ApproveModelGatewayProviderPluginEvalResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ApproveModelGatewayProviderPluginEvalResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ApproveModelGatewayProviderPluginEvalResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ApproveModelGatewayProviderPluginEvalResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveModelGatewayProviderPluginEvalResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveModelGatewayProviderPluginEvalResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveModelGatewayProviderPluginEvalResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveModelGatewayProviderPluginEvalResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CreateProviderFromMagpiePluginResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -96051,6 +96443,75 @@ func (r CreateProviderFromMagpiePluginResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateProviderFromMagpiePluginResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeModelGatewayProviderPluginEvalResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RevokeModelGatewayProviderPluginEvalResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeModelGatewayProviderPluginEvalResp) GetJSON200() *RevokeModelGatewayProviderPluginEvalResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r RevokeModelGatewayProviderPluginEvalResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r RevokeModelGatewayProviderPluginEvalResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RevokeModelGatewayProviderPluginEvalResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RevokeModelGatewayProviderPluginEvalResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeModelGatewayProviderPluginEvalResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeModelGatewayProviderPluginEvalResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeModelGatewayProviderPluginEvalResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeModelGatewayProviderPluginEvalResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -118813,6 +119274,32 @@ func (c *ClientWithResponses) StartModelGatewayProviderPluginOAuthWithResponse(c
 	return ParseStartModelGatewayProviderPluginOAuthResp(rsp)
 }
 
+// ApproveModelGatewayProviderPluginEvalWithBodyWithResponse 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
+func (c *ClientWithResponses) ApproveModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error) {
+	rsp, err := c.ApproveModelGatewayProviderPluginEvalWithBody(ctx, plugin, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveModelGatewayProviderPluginEvalResp(rsp)
+}
+
+// ApproveModelGatewayProviderPluginEvalWithResponse 批准已安装的 Magpie 供应商插件用于租户 AgentEval（D-144
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/provider-plugins/{plugin}:approve-eval (the `ApproveModelGatewayProviderPluginEval` operationId).
+func (c *ClientWithResponses) ApproveModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error) {
+	rsp, err := c.ApproveModelGatewayProviderPluginEval(ctx, plugin, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveModelGatewayProviderPluginEvalResp(rsp)
+}
+
 // CreateProviderFromMagpiePluginWithBodyWithResponse 一键从 Magpie 插件创建模型网关供应商并导入发现的模型
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -118837,6 +119324,32 @@ func (c *ClientWithResponses) CreateProviderFromMagpiePluginWithResponse(ctx con
 		return nil, err
 	}
 	return ParseCreateProviderFromMagpiePluginResp(rsp)
+}
+
+// RevokeModelGatewayProviderPluginEvalWithBodyWithResponse 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
+func (c *ClientWithResponses) RevokeModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error) {
+	rsp, err := c.RevokeModelGatewayProviderPluginEvalWithBody(ctx, plugin, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeModelGatewayProviderPluginEvalResp(rsp)
+}
+
+// RevokeModelGatewayProviderPluginEvalWithResponse 撤销插件的活跃 AgentEval 审批并在同事务阻断在途试炼（D-144
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /model-gateway/provider-plugins/{plugin}:revoke-eval (the `RevokeModelGatewayProviderPluginEval` operationId).
+func (c *ClientWithResponses) RevokeModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error) {
+	rsp, err := c.RevokeModelGatewayProviderPluginEval(ctx, plugin, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeModelGatewayProviderPluginEvalResp(rsp)
 }
 
 // SyncModelGatewayProviderPluginWithResponse 重新探测 Magpie 供应商插件元数据与模型清单
@@ -136123,6 +136636,60 @@ func ParseStartModelGatewayProviderPluginOAuthResp(rsp *http.Response) (*StartMo
 	return response, nil
 }
 
+// ParseApproveModelGatewayProviderPluginEvalResp parses an HTTP response from a ApproveModelGatewayProviderPluginEvalWithResponse call
+func ParseApproveModelGatewayProviderPluginEvalResp(rsp *http.Response) (*ApproveModelGatewayProviderPluginEvalResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveModelGatewayProviderPluginEvalResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest PluginEvalApproval
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseCreateProviderFromMagpiePluginResp parses an HTTP response from a CreateProviderFromMagpiePluginWithResponse call
 func ParseCreateProviderFromMagpiePluginResp(rsp *http.Response) (*CreateProviderFromMagpiePluginResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -136178,6 +136745,60 @@ func ParseCreateProviderFromMagpiePluginResp(rsp *http.Response) (*CreateProvide
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeModelGatewayProviderPluginEvalResp parses an HTTP response from a RevokeModelGatewayProviderPluginEvalWithResponse call
+func ParseRevokeModelGatewayProviderPluginEvalResp(rsp *http.Response) (*RevokeModelGatewayProviderPluginEvalResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeModelGatewayProviderPluginEvalResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RevokeModelGatewayProviderPluginEvalResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

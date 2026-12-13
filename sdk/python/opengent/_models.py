@@ -3744,6 +3744,11 @@ class ApproveAgentPluginVersionRequest(_ExtraModel[Any]):
 
 
 @define
+class ApproveModelGatewayProviderPluginEvalRequest(_ExtraModel[Any]):
+    tos_ack: bool
+
+
+@define
 class ApproveProviderEnableRequest(_ExtraModel[Any]):
     apply_egress_preset: Unset | bool = UNSET
     egress_to_tenant: Unset | bool = UNSET
@@ -7978,6 +7983,22 @@ class PlatformUserTenant(_ExtraModel[Any]):
 
 
 @define
+class PluginEvalApproval(_ExtraModel[Any]):
+    id: str
+    tenant_id: str
+    plugin_id: str
+    spec: str
+    version: str
+    integrity_digest: str
+    tos_ack_actor: str
+    approved_by: str
+    approved_at: datetime.datetime
+    revoked_by: str
+    revoke_reason: str
+    revoked_at: Unset | datetime.datetime | None = UNSET
+
+
+@define
 class PluginHook(_ExtraModel[Any]):
     event: str
     matcher: str
@@ -8488,6 +8509,17 @@ class ResetModelRouteGroupCooldownResponse(_ExtraModel[Any]):
 @define
 class RestoreInstanceRequest(_ExtraModel[Any]):
     target_id: Unset | str = UNSET
+
+
+@define
+class RevokeModelGatewayProviderPluginEvalRequest(_ExtraModel[Any]):
+    reason: Unset | str = UNSET
+
+
+@define
+class RevokeModelGatewayProviderPluginEvalResponse(_ExtraModel[Any]):
+    revoked_approvals: int
+    blocked_trials: int
 
 
 @define
@@ -10102,6 +10134,7 @@ __all__ = [
     "ApiToken",
     "ApiTokenScopesItem",
     "ApproveAgentPluginVersionRequest",
+    "ApproveModelGatewayProviderPluginEvalRequest",
     "ApproveProviderEnableRequest",
     "ArchiveInstanceRequest",
     "AuditLog",
@@ -10845,6 +10878,7 @@ __all__ = [
     "PlatformUserStatus",
     "PlatformUserTenant",
     "PlatformUserTenantRole",
+    "PluginEvalApproval",
     "PluginHook",
     "PluginManifest",
     "PluginMcpServer",
@@ -10926,6 +10960,8 @@ __all__ = [
     "ResetModelRouteGroupCooldownRequestProtocol",
     "ResetModelRouteGroupCooldownResponse",
     "RestoreInstanceRequest",
+    "RevokeModelGatewayProviderPluginEvalRequest",
+    "RevokeModelGatewayProviderPluginEvalResponse",
     "RoleMapping",
     "RoleMappingRole",
     "RotateModelVirtualKeyRequest",

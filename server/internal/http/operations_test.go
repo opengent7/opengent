@@ -106,6 +106,8 @@ func TestOpenAPIAuditClassificationInvariants(t *testing.T) {
 		"VerifySignup":                 "service audits signup verification directly",
 		"RenderCustomImageSpec":        "stateless pure-render dry-run preview (no DB mutation)",
 		"EvaluateModelGatewayPolicies": "stateless policy simulation preview (no DB mutation)",
+		"PreviewDeleteInstances":       "stateless batch delete impact dry-run preview (no DB mutation)",
+		"SimulateModelGatewayRouting":  "stateless model gateway routing dry-run simulation (no DB mutation)",
 	}
 
 	for opName := range selfAudited {

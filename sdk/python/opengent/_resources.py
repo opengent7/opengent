@@ -25,6 +25,7 @@ from ._models import (
     AlertDeliveryList,
     AllowCapabilityEgressRequest,
     ApproveAgentPluginVersionRequest,
+    ApproveModelGatewayProviderPluginEvalRequest,
     ApproveProviderEnableRequest,
     ArchiveInstanceRequest,
     AuditLogList,
@@ -295,6 +296,7 @@ from ._models import (
     PlatformProjectList,
     PlatformProviderPolicy,
     PlatformUserList,
+    PluginEvalApproval,
     PoolGrant,
     PoolGrantList,
     PreviewDeleteInstancesRequest,
@@ -336,6 +338,8 @@ from ._models import (
     ResetModelRouteGroupCooldownRequest,
     ResetModelRouteGroupCooldownResponse,
     RestoreInstanceRequest,
+    RevokeModelGatewayProviderPluginEvalRequest,
+    RevokeModelGatewayProviderPluginEvalResponse,
     RotateModelVirtualKeyRequest,
     RuntimeCliOverride,
     RuntimeRegistrationSettings,
@@ -2761,6 +2765,18 @@ class ModelGatewayPluginsResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
+    def approve_model_gateway_provider_plugin_eval(
+        self, plugin: str, *, body: ApproveModelGatewayProviderPluginEvalRequest, idempotency_key: Unset | str = UNSET
+    ) -> PluginEvalApproval:
+        """approveModelGatewayProviderPluginEval (POST /model-gateway/provider-plugins/{plugin}:approve-eval)."""
+        return self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}:approve-eval",
+            PluginEvalApproval,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def create_provider_from_magpie_plugin(
         self,
         plugin: str,
@@ -2856,6 +2872,22 @@ class ModelGatewayPluginsResource:
     def list_platform(self) -> ModelGatewayPlatformPluginList:
         """listPlatformModelGatewayPlugins (GET /platform/model-gateway/plugins)."""
         return self._c._call("GET", "/platform/model-gateway/plugins", ModelGatewayPlatformPluginList)
+
+    def revoke_model_gateway_provider_plugin_eval(
+        self,
+        plugin: str,
+        *,
+        body: Unset | RevokeModelGatewayProviderPluginEvalRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> RevokeModelGatewayProviderPluginEvalResponse:
+        """revokeModelGatewayProviderPluginEval (POST /model-gateway/provider-plugins/{plugin}:revoke-eval)."""
+        return self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}:revoke-eval",
+            RevokeModelGatewayProviderPluginEvalResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=RevokeModelGatewayProviderPluginEvalRequest() if isinstance(body, Unset) else body,
+        )
 
     def set_dedicated_management(
         self, plugin: str, *, body: ModelGatewayPluginDedicatedManagementRequest, idempotency_key: Unset | str = UNSET
@@ -7137,6 +7169,18 @@ class AsyncModelGatewayPluginsResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
+    async def approve_model_gateway_provider_plugin_eval(
+        self, plugin: str, *, body: ApproveModelGatewayProviderPluginEvalRequest, idempotency_key: Unset | str = UNSET
+    ) -> PluginEvalApproval:
+        """approveModelGatewayProviderPluginEval (POST /model-gateway/provider-plugins/{plugin}:approve-eval)."""
+        return await self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}:approve-eval",
+            PluginEvalApproval,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def create_provider_from_magpie_plugin(
         self,
         plugin: str,
@@ -7232,6 +7276,22 @@ class AsyncModelGatewayPluginsResource:
     async def list_platform(self) -> ModelGatewayPlatformPluginList:
         """listPlatformModelGatewayPlugins (GET /platform/model-gateway/plugins)."""
         return await self._c._call("GET", "/platform/model-gateway/plugins", ModelGatewayPlatformPluginList)
+
+    async def revoke_model_gateway_provider_plugin_eval(
+        self,
+        plugin: str,
+        *,
+        body: Unset | RevokeModelGatewayProviderPluginEvalRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> RevokeModelGatewayProviderPluginEvalResponse:
+        """revokeModelGatewayProviderPluginEval (POST /model-gateway/provider-plugins/{plugin}:revoke-eval)."""
+        return await self._c._call(
+            "POST",
+            f"/model-gateway/provider-plugins/{_q(plugin)}:revoke-eval",
+            RevokeModelGatewayProviderPluginEvalResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=RevokeModelGatewayProviderPluginEvalRequest() if isinstance(body, Unset) else body,
+        )
 
     async def set_dedicated_management(
         self, plugin: str, *, body: ModelGatewayPluginDedicatedManagementRequest, idempotency_key: Unset | str = UNSET
@@ -9475,6 +9535,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateModelGatewayProviderPlugin": ("PATCH", "/model-gateway/provider-plugins/{plugin}"),
     "deleteModelGatewayProviderPlugin": ("DELETE", "/model-gateway/provider-plugins/{plugin}"),
     "syncModelGatewayProviderPlugin": ("POST", "/model-gateway/provider-plugins/{plugin}:sync"),
+    "approveModelGatewayProviderPluginEval": ("POST", "/model-gateway/provider-plugins/{plugin}:approve-eval"),
+    "revokeModelGatewayProviderPluginEval": ("POST", "/model-gateway/provider-plugins/{plugin}:revoke-eval"),
     "createProviderFromMagpiePlugin": ("POST", "/model-gateway/provider-plugins/{plugin}:create-provider"),
     "startModelGatewayProviderPluginOAuth": ("POST", "/model-gateway/provider-plugins/{plugin}/oauth/start"),
     "finishModelGatewayProviderPluginOAuth": ("POST", "/model-gateway/provider-plugins/{plugin}/oauth/finish"),

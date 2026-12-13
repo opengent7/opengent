@@ -267,6 +267,9 @@ func (s *ProviderPolicyService) ListTenantProvidersView(ctx context.Context) (Te
 }
 
 func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver string, in UpdateTenantProviderInput) (TenantProviderView, error) {
+	if _, _, err := tenantAuth(ctx, authz.AgentManage); err != nil {
+		return TenantProviderView{}, err
+	}
 	driver = strings.TrimSpace(driver)
 	acpKey := strings.TrimSpace(in.ACPKey)
 	def, err := domain.ValidateTenantProviderKey(driver, acpKey)

@@ -1,0 +1,187 @@
+-- D-144 M3: Append-only #31 plugin_eval_approvals and AgentEval MVP queries.
+
+-- name: CreatePluginEvalApproval :one
+INSERT INTO plugin_eval_approvals (
+    id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8
+)
+RETURNING id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason;
+
+-- name: GetActivePluginEvalApproval :one
+SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
+FROM plugin_eval_approvals
+WHERE tenant_id = $1
+  AND plugin_id = $2
+  AND integrity_digest = $3
+  AND revoked_at IS NULL;
+
+-- name: GetPluginEvalApprovalByID :one
+SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
+FROM plugin_eval_approvals
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: ListPluginEvalApprovalsByPlugin :many
+SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
+FROM plugin_eval_approvals
+WHERE tenant_id = $1 AND plugin_id = $2
+ORDER BY approved_at DESC, id DESC;
+
+-- name: RevokeActivePluginEvalApprovalsForPlugin :many
+UPDATE plugin_eval_approvals
+SET revoked_at = now(),
+    revoked_by = sqlc.arg('revoked_by'),
+    revoke_reason = sqlc.arg('revoke_reason')
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND plugin_id = sqlc.arg('plugin_id')
+  AND revoked_at IS NULL
+RETURNING id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason;
+
+-- name: BlockActiveEvalTrialsForApprovals :execrows
+UPDATE eval_trials
+SET status = 'blocked',
+    block_reason = sqlc.arg('block_reason'),
+    finished_at = COALESCE(finished_at, now()),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND eval_approval_id = ANY(sqlc.arg('approval_ids')::text[])
+  AND status IN ('queued', 'running');
+
+-- name: CreateEvalSuite :one
+INSERT INTO eval_suites (
+    id, tenant_id, project_id, name, description, seed_kind, seed_ref, seed_digest, verify_recipe, capture_enabled, created_by
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+)
+RETURNING id, tenant_id, project_id, name, description, seed_kind, seed_ref, seed_digest, verify_recipe, capture_enabled, capture_epoch, created_by, created_at, updated_at;
+
+-- name: GetEvalSuite :one
+SELECT id, tenant_id, project_id, name, description, seed_kind, seed_ref, seed_digest, verify_recipe, capture_enabled, capture_epoch, created_by, created_at, updated_at
+FROM eval_suites
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: SetEvalSuiteCaptureEnabled :one
+UPDATE eval_suites
+SET capture_enabled = sqlc.arg('capture_enabled'),
+    capture_epoch = CASE WHEN capture_enabled AND NOT sqlc.arg('capture_enabled')::boolean THEN capture_epoch + 1 ELSE capture_epoch END,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING id, tenant_id, project_id, name, description, seed_kind, seed_ref, seed_digest, verify_recipe, capture_enabled, capture_epoch, created_by, created_at, updated_at;
+
+-- name: CreateEvalRun :one
+INSERT INTO eval_runs (
+    id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+)
+RETURNING id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at, finished_at, created_at, updated_at;
+
+-- name: FinishEvalRun :one
+UPDATE eval_runs
+SET status = $3,
+    summary = $4,
+    finished_at = now(),
+    updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at, finished_at, created_at, updated_at;
+
+-- name: CreateEvalTrial :one
+INSERT INTO eval_trials (
+    id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+    instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, started_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9,
+    $10, $11, $12, $13, $14, $15
+)
+RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+          instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at;
+
+-- name: GetEvalTrial :one
+SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+       instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+FROM eval_trials
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetEvalTrialByInstance :one
+SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+       instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+FROM eval_trials
+WHERE tenant_id = $1 AND instance_id = $2
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: ListEvalTrialsByRun :many
+SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+       instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+FROM eval_trials
+WHERE tenant_id = $1 AND run_id = $2
+ORDER BY created_at, id;
+
+-- name: CountActiveEvalTrialsForRoute :one
+SELECT count(*)::bigint
+FROM eval_trials
+WHERE tenant_id = $1
+  AND route_group_id = $2
+  AND status IN ('queued', 'running');
+
+-- name: FinishEvalTrial :one
+UPDATE eval_trials
+SET status = $3,
+    block_reason = $4,
+    grader_results = $5,
+    ledger_summary = $6,
+    finished_at = now(),
+    updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+          instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at;
+
+-- name: ResolveEvalTrialGatewayBinding :one
+-- Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + suite capture lookup (D-144 M3/M4).
+SELECT
+    t.id AS trial_id,
+    t.run_id,
+    t.suite_id,
+    t.eval_approval_id,
+    t.eval_approval_digest,
+    COALESCE(a.plugin_id, '') AS approval_plugin_id,
+    COALESCE(a.integrity_digest, '') AS approval_digest,
+    (a.id IS NOT NULL AND a.revoked_at IS NULL AND p.id IS NOT NULL AND p.status <> 'disabled' AND p.package_digest = t.eval_approval_digest AND a.integrity_digest = t.eval_approval_digest) AS approval_active,
+    s.capture_enabled,
+    s.capture_epoch
+FROM eval_trials t
+JOIN eval_suites s ON s.tenant_id = t.tenant_id AND s.id = t.suite_id
+LEFT JOIN plugin_eval_approvals a ON a.tenant_id = t.tenant_id AND a.id = t.eval_approval_id
+LEFT JOIN model_gateway_provider_plugins p ON p.tenant_id = a.tenant_id AND p.id = a.plugin_id
+WHERE t.tenant_id = $1 AND t.id = $2;
+
+-- name: SummarizeInstanceLLMLedgerForEval :one
+-- Strictly aggregates metadata from mTLS instance traffic (caller_kind = 'instance'); virtual_key traffic is structurally excluded (D-144 M3).
+SELECT
+    count(*)::bigint AS request_count,
+    COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+    COALESCE(sum(reasoning_tokens), 0)::bigint AS reasoning_tokens,
+    COALESCE(sum(latency_ms), 0)::bigint AS total_latency_ms,
+    COALESCE(sum(cost_amount), 0)::text AS total_cost_amount,
+    count(*) FILTER (WHERE status <> 'succeeded')::bigint AS error_count
+FROM llm_usage_events
+WHERE tenant_id = $1
+  AND instance_id = $2
+  AND caller_kind = 'instance';
+
+-- name: SummarizeInstanceLLMAttemptsForEval :one
+SELECT
+    count(*)::bigint AS attempt_count,
+    count(*) FILTER (WHERE attempt_no > 1)::bigint AS failover_count
+FROM llm_attempts
+WHERE tenant_id = $1
+  AND instance_id = $2
+  AND caller_kind = 'instance';
