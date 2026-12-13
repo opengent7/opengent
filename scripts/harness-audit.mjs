@@ -139,6 +139,22 @@ export const SURFACE_ROUTES = Object.freeze([
     redLine: "D-068 / PRD §18.2 #29, #30",
   },
   {
+    id: "agent-eval",
+    match: (p) => p.startsWith("server/internal/eval/"),
+    surface: "AgentEval (D-144 M3/M4)",
+    verdict: "AgentEval (advisory by default; strictly isolated from RuntimeVerification & Fleet)",
+    invariants: [
+      "双向 depguard 隔离：internal/eval 禁止导入 Fleet/Provider/Operator/Service，RV 禁止导入 internal/eval",
+      "#31 社区订阅插件仅经只追加 plugin_eval_approvals 固定摘要准入，默认并发 1，撤销/摘要漂移立即阻断试炼",
+      "三层正文采集（platform.allow_body_capture && tenant.eval_body_capture && suite.capture_enabled）仅限 mTLS ephemeral 试炼，排除虚拟 Key，关闭同事务清库 + epoch fencing",
+    ],
+    commands: [
+      "cd server && go test -race ./internal/eval/...",
+      "cd server && go tool golangci-lint run ./internal/eval/...",
+    ],
+    redLine: "D-129 / D-142 / D-144 / PRD §18.2 #28-#30",
+  },
+  {
     id: "snapshots-secrets",
     match: (p) => p.startsWith("server/internal/snapshot/") || p.startsWith("server/internal/secret/"),
     surface: "Snapshots / Secrets",
@@ -503,9 +519,9 @@ export function collectInventory(repoRoot) {
     : [];
 
   const golangciPath = join(repoRoot, "server/.golangci.yml");
-  const evalGuardPresent = existsSync(golangciPath)
-    ? readFileSync(golangciPath, "utf8").includes("runtime-verification-no-eval")
-    : false;
+  const golangciRaw = existsSync(golangciPath) ? readFileSync(golangciPath, "utf8") : "";
+  const evalGuardPresent = golangciRaw.includes("runtime-verification-no-eval");
+  const evalFleetGuardPresent = golangciRaw.includes("eval-no-fleet-or-infra");
 
   const agentsSkillsDir = join(repoRoot, ".agents/skills");
   const claudeSkillsDir = join(repoRoot, ".claude/skills");
@@ -551,13 +567,18 @@ export function collectInventory(repoRoot) {
       adminWebTestFilesCount: adminWebSrcTests.length,
       adminWebE2ESpecsCount: adminWebE2ESpecs.length,
       evalImportGuardPresent: evalGuardPresent,
+      evalFleetGuardPresent,
+      providerFaultyPresent: existsSync(join(repoRoot, "server/internal/provider/faulty")),
+      weeklyHarnessWorkflowPresent: existsSync(join(repoRoot, ".github/workflows/harness-weekly.yml")),
     },
     productTrack: {
       sandboxDrivers,
       optInSwitchCount,
       prdOpenItems,
       selfcheckExists: existsSync(selfcheckPath),
+      runVerifyPresent: existsSync(join(repoRoot, "server/internal/oginit/verify.go")),
       replayGatewayPluginPresent: existsSync(join(repoRoot, "server/internal/modelgateway/replay")),
+      evalPackagePresent: existsSync(join(repoRoot, "server/internal/eval")),
       designPlanDocs,
       skillSymlinks,
     },
@@ -896,12 +917,19 @@ function printMarkdown(report) {
     console.log(`- Property tests: ${ct.propTestFilesCount} Go \`*_prop_test.go\`, admin-web \`proptest.ts\`=${ct.adminWebPropTestPresent}`);
     console.log(`- Fuzz targets: ${ct.fuzzTargetsCount} | Model checkers: ${ct.modelCheckFiles.length} | DocContract docs: ${ct.docContractDocs.length}`);
     console.log(`- Admin Web: ${ct.adminWebTestFilesCount} Vitest files, ${ct.adminWebE2ESpecsCount} Playwright specs`);
-    console.log(`- Eval→Promotion depguard rule present: ${ct.evalImportGuardPresent}\n`);
+    console.log(
+      `- Bidirectional depguard rules: RV->Eval blocked=${ct.evalImportGuardPresent}, Eval->Fleet/Infra blocked=${ct.evalFleetGuardPresent}`,
+    );
+    console.log(
+      `- Fault injection wrapper (provider/faulty)=${ct.providerFaultyPresent} | Weekly deep sweep workflow=${ct.weeklyHarnessWorkflowPresent}\n`,
+    );
     console.log("## Product Track (Runtime / Sandbox / Eval Readiness Facts)");
     console.log(`- Sandbox drivers (${pt.sandboxDrivers.length}): ${pt.sandboxDrivers.join(", ")}`);
     console.log(`- D-129/D-142 opt-in switches documented: ${pt.optInSwitchCount}`);
     console.log(`- PRD §18.2 open items (do not unilaterally resolve): ${pt.prdOpenItems.join(", ")}`);
-    console.log(`- Gateway Replay plugin present: ${pt.replayGatewayPluginPresent} | og-init selfcheck present: ${pt.selfcheckExists}`);
+    console.log(
+      `- Gateway Replay plugin=${pt.replayGatewayPluginPresent} | og-init selfcheck=${pt.selfcheckExists} | run_verify=${pt.runVerifyPresent} | internal/eval=${pt.evalPackagePresent}`,
+    );
     console.log(`- Active design plans: ${pt.designPlanDocs.map((d) => `${d.file} (${d.status})`).join("; ")}`);
     console.log(`- Skill symlinks (.agents -> .claude): ${pt.skillSymlinks.map((s) => `${s.skill}=${s.claudeSymlinkValid}`).join(", ")}`);
     return;

@@ -77,11 +77,12 @@ test("classifyChangedFiles maps dual-loop product and codebase surfaces", () => 
   const res = classifyChangedFiles([
     "server/internal/gateway/preview.go",
     "server/internal/oginit/selfcheck.go",
+    "server/internal/eval/scheduler.go",
     "server/internal/store/migrations/20261213_example.sql",
     "docs/design/plan-verification-harness.md",
   ]);
   const ids = res.matched.map((m) => m.id).sort();
-  assert.deepEqual(ids, ["docs-harness-ci", "gateway-egress", "migrations-store", "runtime-oginit"]);
+  assert.deepEqual(ids, ["agent-eval", "docs-harness-ci", "gateway-egress", "migrations-store", "runtime-oginit"]);
   assert.deepEqual(res.unmatched, []);
 });
 
@@ -92,6 +93,12 @@ test("collectInventory extracts real dual-track facts from OpenGent repo", () =>
   assert.ok(inv.codeTrack.propTestFilesCount >= 10);
   assert.ok(inv.codeTrack.fuzzTargetsCount >= 10);
   assert.equal(inv.codeTrack.evalImportGuardPresent, true);
+  assert.equal(inv.codeTrack.evalFleetGuardPresent, true);
+  assert.equal(inv.codeTrack.providerFaultyPresent, true);
+  assert.equal(inv.codeTrack.weeklyHarnessWorkflowPresent, true);
+  assert.equal(inv.productTrack.runVerifyPresent, true);
+  assert.equal(inv.productTrack.replayGatewayPluginPresent, true);
+  assert.equal(inv.productTrack.evalPackagePresent, true);
   assert.ok(inv.productTrack.sandboxDrivers.includes("e2b"));
   assert.ok(inv.productTrack.sandboxDrivers.includes("opensandbox"));
   assert.deepEqual(inv.productTrack.prdOpenItems, ["#28", "#29", "#30"]);

@@ -1,8 +1,8 @@
 # 实例快照
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；明确区分快照 v1 与 v2 的密钥/对象路径/配额及计量口径差异）
-> 关联代码：`server/internal/snapshot/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/oginit/`、`server/internal/runtimeagent/`、`server/internal/store/queries/snapshots.sql`
+> 最后核对：2026-12-13（基线提交 42a7a515；同步 D-144 对 D-058 同实例复合外键加固与跨实例 Fork 一次性恢复授权 `snapshot_restore_grants`）
+> 关联代码：`server/internal/snapshot/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/oginit/`、`server/internal/runtimeagent/`、`server/internal/store/queries/snapshots.sql`、`server/internal/store/queries/ephemeral_and_fork.sql`
 
 需求来源：PRD §5.3.7；数据驻留规则见 D-017、D-047。接口以 `openapi.yaml` 的 `snapshots` 标签为准，表结构以迁移为准。本文只写语义。实例侧的打包、加密与直传（S3）见下文"实例侧格式与流程"；`:snapshot`、`:rebuild` 的生命周期操作（S4）见"快照与重建操作"。
 
@@ -108,3 +108,8 @@
 
 实例所有者转移在事务内同步更新快照索引及所有 pack 的所有者（含 `deleting` pack）。
 - **已知限制**：v2 中仍被其他快照引用的共享 pack 不会因单份快照删除而立即部分回收（pack 紧缩 / repack 为后续优化项）。
+
+## D-058 同实例加固与跨实例 Fork 一次性恢复授权（D-144）
+
+- **数据库层强制不跨实例共享 pack**：`snapshot_pack_refs` 携带 `instance_id` 并通过触发器与复合外键 `(tenant_id, instance_id, snapshot_id)` / `(tenant_id, instance_id, pack_id)` 强制保证快照与其引用的所有 pack 属于同一实例，D-058 保持不变。
+- **跨实例 Fork 一次性授权（`snapshot_restore_grants`）**：仅允许同租户同 `owner_id` 发起，由 `SnapshotService.IssueRestoreGrant` 签发 `scope='restore'`、一次性、带 TTL 且全量审计的短期授权；数据库 `BEFORE DELETE ON snapshots` 触发器在活跃授权消费/取消前自动钉住源快照防止 GC 误删。恢复期间仅向新实例临时下发解包密钥并永不持久化父密钥，子实例后续快照使用独立 `snapshot_key` 重加密；`ephemeral` Eval 种子仅支持 `read_only=true` 只读恢复且禁止写子快照。

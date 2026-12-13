@@ -1,8 +1,8 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；统一 6 沙箱驱动能力表、Daytona 真机验证状态与内部动态 mTLS 证书轮换）
-> 关联代码：`server/internal/provider/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/domain/`、`server/internal/pki/`、`server/test/`
+> 最后核对：2026-12-13（基线提交 42a7a515；同步 D-144 `data_class=ephemeral` 崩溃安全清理租约、扩展 `provider.Capabilities` 与故障注入包装器 `provider/faulty`）
+> 关联代码：`server/internal/provider/`、`server/internal/provider/faulty/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/domain/`、`server/internal/pki/`、`server/test/`
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
 
@@ -176,3 +176,9 @@
 | `docs/runtime/ops-sandbox-target.md` | 接入该平台时平台侧的配置、已知限制与验证状态 |
 
 新注册的驱动默认提供给所有租户（`hidden_drivers` 记录隐藏的驱动）；只在替身上验证过时，在 `ops-sandbox-target.md` 中写明，超级管理员可以在平台设置中隐藏。
+
+## 临时验证与评测实例（`data_class=ephemeral`，D-144）
+
+- **不可变数据分级与租约表**：`agent_instances.data_class`（默认 `durable`，由 `BEFORE UPDATE` 触发器锁死创建后不可变）仅允许控制面内部构造器（`RuntimeVerification` / `AgentEval`）创建 `ephemeral` 实例，公开 Create Instance API 绝不暴露该字段；所有临时实例同步写入 `ephemeral_instance_leases`（`FORCE RLS`、`owner_kind`/`owner_ref_id` 不可变触发器、复合外键 `ON DELETE RESTRICT`），从成员实例列表与周期快照候选中排除，且手动快照/转移返回 `409 EPHEMERAL_ACTION_NOT_ALLOWED`。
+- **两阶段崩溃安全清理（修订 D-068 仅适用于 `ephemeral`）**：清理巡检（`EphemeralLeaseSweeper`）先在数据库提交 `state='deleting'` 与 `provider_handle` 意图后再调用 Provider Delete；进入 `purged` 前必须通过 `VerifyEphemeralAbsent` 取得 Provider 实证缺席并写入 `purge_verified_at`（数据库 `CHECK (state <> 'purged' OR purge_verified_at IS NOT NULL)` 强制保证）。OpenSandbox 对 `ephemeral` 卷显式设置 `deleteOnSandboxTermination=true` 与 `opengent.storage=ephemeral-v1` 标签并做删除后复核；达到有界重试上限仍无法确认缺席时转入 `cleanup_required` 并保留配额与审计错误 `DATA_CLEANUP_REQUIRED`。
+- **能力声明与确定性故障注入**：`provider.Capabilities` 新增 `Ephemeral`、`Fork`、`WarmPool`、`EgressProfiles` 并由 `providertest` 校验；`server/internal/provider/faulty/` 提供带假时钟的丢弃/重复/延迟/乱序/注入错误包装器，用于确定性生命周期围栏模型测试。

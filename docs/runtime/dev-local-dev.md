@@ -1,8 +1,8 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-12-13（基线 main@4e64e9b4；新增 make harness-fast/inventory/changed/int 入口说明并关联 scripts/harness-audit.mjs）
-> 关联代码：Makefile、scripts/go-fuzz.sh、scripts/harness-audit.mjs、server/go.mod、server/README.md、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
+> 最后核对：2026-12-13（基线提交 42a7a515；同步 D-144 M1–M5 工程与产品验证入口、Track C3 跨组件故障模型、诊断模式死代码报告与周期深度巡检工作流）
+> 关联代码：`Makefile`、`scripts/go-fuzz.sh`、`scripts/harness-audit.mjs`、`scripts/deadcode-report.mjs`、`.github/workflows/harness-weekly.yml`、`server/internal/provider/faulty/`、`server/internal/eval/`、`server/test/`、`server/internal/config/config.go`
 
 ## 工具链
 
@@ -103,3 +103,13 @@ OPENGENT_TUNNEL__HUB_LISTEN_ADDR=127.0.0.1:8444 OPENGENT_TUNNEL__CONTROL_LISTEN_
 ## 系统代理
 
 本机若设置了 `http_proxy` / `https_proxy`，`curl` 等工具访问 `localhost` 与 `*.localhost` 时可能经过代理；使用 `curl --noproxy '*'`。Playwright 的 `webServer` 检查同样会经过代理而超时，运行 `make e2e` 时去掉这两个变量（`env -u http_proxy -u https_proxy make e2e`）。shadcn CLI 不支持 `all_proxy` 中的 SOCKS 代理，运行时去掉 `all_proxy` 并设置 `HTTPS_PROXY`。`ogctl` 访问实例时把请求发往 Gateway 地址并只改写 `Host`，不受影响。
+
+## 7 层验证与周期深度巡检（D-144）
+
+- **快速内循环**：`make harness-fast`（离线秒级门禁，零假绿，支持 `BASE=main` 叠加 git 迁移不可变性核验）、`make harness-changed`（按变更面路由到双轨不变量与验证命令）、`make harness-inventory`（双轨客观事实盘点，不打主观分）。
+- **风险分片集成测试**：`make harness-int PROFILE=security|provider|recovery|runtime`（基于白名单锚定正则与 `go test -json` 终态校验，显式区分 `[real-pg]` / `[real-docker]` / `[fake]`）。
+- **Track C3 跨组件故障模型（`-race`）**：
+  - `cd server && go test -race -count=1 ./internal/provider/faulty -run '^TestLifecycleDrainToStopFencingModel$'`
+  - `cd server && go test -race -count=1 ./internal/tunnel -run '^TestTunnelSessionHandoffFaultModel$'`
+  - `cd server && go test -race -count=1 ./internal/gateway -run '^TestModelGatewayAttemptLedgerDifferentialModel$'`
+- **周期深度巡检**：`.github/workflows/harness-weekly.yml`（每周一 04:17 北京时间与手动触发，不进入 PR `ci-ok`），执行限时 `make fuzz FUZZTIME=15s`、Track C3 故障模型与诊断模式 `make harness-deadcode`（仅产出事实报告，工具缺失报 `BLOCKED` 而非假绿）。

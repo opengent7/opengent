@@ -1,8 +1,8 @@
 # 能力中心、Runtime 镜像目录与 Provider 策略架构
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；新建能力中心、7-Agent 适配与 D-131 Runtime/Provider 架构文档）
-> 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/runtimeagent/`、`server/internal/gateway/`、`server/internal/oginit/`
+> 最后核对：2026-12-13（基线提交 42a7a515；同步 D-144 Gate B 四态覆盖与统一必过门禁评估器、`og-init run_verify` 及 `AgentEval` 双向硬隔离）
+> 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/eval/`、`server/internal/runtimeagent/`、`server/internal/gateway/`、`server/internal/oginit/`
 
 本文沉淀 OpenGent 两套紧密耦合的能力治理子系统：
 1. **能力中心（Capability Center，D-126 / D-133 / D-134）**：5 类托管能力的发布、安全扫描、跨 7 个 Coding Agent 下发、以及远程 MCP 网关代理与工具级治理；
@@ -109,3 +109,9 @@ Runtime 镜像构建时写入双份自描述清单：
 3. **成员自助开通审批流（`provider_enable_requests`）**：
    - 当租户 `allow_member_provider_requests=true`（默认）时，成员可在客户端 Provider 目录卡片一键发起开通申请（`requested_mode`: `gateway` 或 `personal_login`，附带 ≤1000 字申请理由）。
    - 租户管理员在 Admin Web 审批通过后自动更新对应租户/项目 Provider 策略并记录审计日志；若申请 `personal_login`，仍受 [spec-opt-in-switches.md](spec-opt-in-switches.md) 的平台总闸门与驱动白名单约束。
+
+## 4. Runtime Gate B 验证、`run_verify` 与 `AgentEval` 隔离（D-144）
+
+- **Gate B 四态覆盖与统一必过门禁评估器**：`RuntimeVerificationReport` 报告 `coverage.{selfcheck,gate_b} ∈ {passed, failed, not_run, blocked}`，自动晋升、手动设默认与灰度发布统一调用 `domain.EvaluateRuntimePromotionGates`；默认 `promotion_requires=["selfcheck"]` 与 `manual` 模式兼容历史 D-070 报告，开启 Gate B 需绑定合成 Replay 夹具覆盖 PRD §9.4 全部 8 项协议步骤（含显式 `restart_t3`）并断言零正文写入。
+- **沙箱内确定性验证（`og-init run_verify`）**：通过 `POST /v1/run-verify` 以非特权 `agent` 用户执行声明式验证配方（支持 `hermetic` 断网出站配置与默认关闭的 `PrePRGate` 环境变量），仅向控制面回传元数据（退出码、计数、耗时、配方摘要、实例内日志路径），原始 stdout/stderr 留在实例卷内。
+- **`AgentEval` 双向硬隔离（`server/internal/eval/`）**：通过 `server/.golangci.yml` 的 `runtime-verification-no-eval` 与 `eval-no-fleet-or-infra` 两条 `depguard` 规则保证发布验证不依赖随机 Eval、且 Eval 不调用 Compute Fleet 供给/删盘（仅复用现有租户目标与配额，默认 `advisory` 裁决态与元数据级 OTLP 导出）。租户私有录制夹具仅限来自三层开启的 `eval_trial`（MVP 拒绝成员交互会话），经密钥扫描 + 人工审批 + SHA-256 摘要锁定后仅限本租户使用，严禁进入平台 `RuntimeVerification`。

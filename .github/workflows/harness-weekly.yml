@@ -1,0 +1,70 @@
+# 隔离周期深度巡检工作流（D-144 M5；不进入 PR 必需检查 ci-ok，绝不污染日常内循环）。
+# 每周一 04:17（北京时间）及手动触发时运行：
+#   1) 离线快速基线与双轨事实盘点（make harness-fast / make harness-inventory）
+#   2) 跨组件故障模型校验（Track C3 -race）
+#   3) 全量限时 Go Fuzz（scripts/go-fuzz.sh，默认每目标 15s）
+#   4) 诊断模式死代码报告（make harness-deadcode；仅产出诊断事实，不自动删除代码）
+name: harness-weekly
+
+on:
+  schedule:
+    # 每周一 04:17 Asia/Shanghai (UTC+8) = 周日 20:17 UTC
+    - cron: "17 20 * * 0"
+  workflow_dispatch:
+    inputs:
+      fuzz_time:
+        description: "Per-target fuzz duration (e.g. 15s, 30s)"
+        required: false
+        default: "15s"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harness-weekly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deep-sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            sdk/go/go.sum
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Harness CLI self-tests & fast audit
+        run: |
+          node --test scripts/harness-audit.test.mjs
+          make harness-fast
+
+      - name: Dual-track harness inventory
+        run: make harness-inventory
+
+      - name: Track C3 cross-component fault models (-race)
+        run: |
+          cd server
+          go test -race -count=1 ./internal/provider/faulty -run '^TestLifecycleDrainToStopFencingModel$'
+          go test -race -count=1 ./internal/tunnel -run '^TestTunnelSessionHandoffFaultModel$'
+          go test -race -count=1 ./internal/gateway -run '^TestModelGatewayAttemptLedgerDifferentialModel$'
+
+      - name: Timed Go fuzzing sweep
+        env:
+          FUZZTIME: ${{ inputs.fuzz_time || '15s' }}
+        run: make fuzz FUZZTIME="$FUZZTIME"
+
+      - name: Diagnose-only deadcode scavenger report (non-blocking)
+        continue-on-error: true
+        run: make harness-deadcode

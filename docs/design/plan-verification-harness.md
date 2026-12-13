@@ -1,8 +1,8 @@
 # 7 层验证体系与双循环产品推进计划（D-144：Code Track × Runtime / Sandbox / Eval）
 
 > 状态：进行中
-> 最后核对：2026-12-13（基线提交 4e64e9b4；D-144 拍板 #28–#31 与 5 项产品契约，升级为 M0–M5 + 并行 Track C 可执行推进计划）
-> 关联代码：`scripts/harness-audit.mjs`、`.agents/skills/opengent-harness/`、`server/internal/pkg/proptest/`、`server/internal/store/`、`server/internal/gateway/`、`server/internal/service/`、`server/internal/oginit/`、`server/internal/provider/sandbox/`、`server/internal/modelgateway/`、`server/test/`、`server/.golangci.yml`、`Makefile`
+> 最后核对：2026-12-13（基线提交 42a7a515；Track C1–C4 与 M0–M5 仓库内代码/契约/真实 PG/Docker 集成均已落地，真实 K8s 集群 M2 矩阵与 PRD §18.2 `#28–#30` Compute Fleet 保持 `NOT RUN`，状态维持 `进行中`）
+> 关联代码：`Makefile`、`scripts/harness-audit.mjs`、`scripts/deadcode-report.mjs`、`.github/workflows/harness-weekly.yml`、`server/.golangci.yml`、`server/internal/eval/`、`server/internal/modelgateway/replay/`、`server/internal/provider/faulty/`、`server/internal/oginit/verify.go`、`server/internal/service/runtime_gate_b.go`、`docs/runtime/spec-opt-in-switches.md`
 
 ## 1. 目标与已锁定决策摘要（D-144 / PRD v1.58）
 
@@ -189,3 +189,20 @@ flowchart TD
 1. **PRD §18.2 `#28`、`#29`、`#30` 未决前不得越界**：Compute Fleet 云主机账务、自动扩容与自动删盘在本计划 M0–M5 全程标记为 `NOT RUN`，绝不以租户目标验收替代 Fleet 验收。
 2. **`#31` 各供应商法务/条款风险**：D-144 仅解决平台/租户技术治理与隔离边界；每个社区订阅插件的上游服务条款与合规责任由显式批准该插件的管理员逐供应商承担。
 3. **重型检查绝不污染内循环**：Fuzz、Mutation、死代码全量扫描与真实云沙箱验收仅在隔离周期 runner 或发布前执行；`make harness-fast` 保持离线秒级与零假绿口径。
+
+---
+
+## 5. 执行进度与实测矩阵（2026-12-13）
+
+| 里程碑 / 轨道 | 状态 | 关键提交 / 交付物 | 实测验证结论 | 剩余外部依赖 / 未跑边界 |
+| --- | --- | --- | --- | --- |
+| **M0 决策锁盘** | 已完成 | `b727adaf`（D-144 + PRD v1.58 + 修订抬头） | `make lint`、`make harness-fast` PASS | — |
+| **Track C1/C2 形态与审计守卫** | 已完成 | `5208a47c`（`variantretry`、Gateway 剥离统一、OpenAPI 审计精准断言） | `golangci-lint` 0 issues、真实 PG `TestHighSensitivityAuditPrecision` PASS | — |
+| **Track C3/C4 跨组件故障模型与死代码巡检** | 已完成 | `86cd8981`（3 个 `-race` 故障模型、`knip.json`、`deadcode-report.mjs`） | 3 项 `-race` 模型全绿（≤3s） | 本机未装 `deadcode`/`knip` 二进制（显式报 `BLOCKED`） |
+| **M1-T1 `#31` 社区订阅双层准入** | 已完成 | `29e93998`（域逻辑/200 次 proptest、同事务清除 OAuth、Admin Web + i18n） | 真实 PG 集成 + Playwright 7/7 + `api-compat` PASS | 各供应商法务/条款责任由租户管理员逐项确认 |
+| **M1-T2 `data_class=ephemeral` 与 Fork 授权** | 已完成 | `511c6d78`（不可变触发器、两阶段清理、`snapshot_restore_grants`） | 真实 PG 崩溃安全与 D-058 复合 FK + `PROFILE=recovery` 4/4 PASS | 真实云 OpenSandbox/Daytona/Vercel 沙箱 `NOT RUN` |
+| **M1-T3 `run_verify` / `replay` / `faulty`** | 已完成 | `d39c0fde`（`OpRunVerify`、`replay_verification_sessions`、`provider/faulty`、不变量指标） | `-race` 7 包 + 真实 PG Replay 跨重启 RLS PASS | — |
+| **M2 Gate B 与统一必过评估器** | 仓库代码已完成；K8s 矩阵待跑 | `f5f97f0f`（4 态覆盖、8 步脚本化 Gate B、统一 `EvaluateRuntimePromotionGates`、修复 legacy `access.go` 回退） | 真实 PG Gate B + `PROFILE=runtime` 3/3（含真实 Docker 加固容器）PASS | **真实 K8s 集群 `full`/`base` 连续 5 次矩阵 `NOT RUN`**（故本计划暂不归档为 `已完成`） |
+| **M3 `AgentEval` MVP 与 `#31` Eval 审批** | 已完成 | `cf655513`（`internal/eval/`、双向 `depguard`、`plugin_eval_approvals`、`:approve-eval`/`:revoke-eval`、L2/L3/L5/Trial A/B、并顺带修复 `ListRequestAttempts` / `UpdateTenantProvider` 权限缺陷） | 真实 PG Eval/RLS/撤销阻断 + `PROFILE=security` 6/6（453 操作权限矩阵）PASS | PRD §18.2 `#28–#30` Compute Fleet 账务/扩缩容/删盘 `NOT RUN` |
+| **M4 Eval 三层正文采集与录制流水线** | 已完成 | `42a7a515`（`eval_body_capture`、`eval_trial_payloads`、`eval_recorded_fixtures`、三层 epoch fencing + 同事务清库、Admin Web + `doccontract`） | 真实 PG 三层清库/零明文/拒绝成员会话录制 + Admin Web 216 文件/1343 测试 + Playwright 7/7 PASS | — |
+| **M5 周期巡检、Skill 自举与文档沉淀** | 仓库内已完成；待 M2 K8s 后归档 | `.github/workflows/harness-weekly.yml`、`harness_skill_bootstrap_test.go`、`harness-audit.mjs`、6 篇 `docs/runtime/*` | `TestGitHubWorkflowsStaticValidity`、`skillscan` 自举扫描、`harness-audit.test.mjs` 6/6、`check-doc-links` PASS | 本计划保持 `进行中`，待真实 K8s Gate B 连续 5 次验收通过后再移入 `docs/archive/` |
