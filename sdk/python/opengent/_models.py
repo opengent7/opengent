@@ -4894,6 +4894,13 @@ class DetectModelGatewayProtocolsResponse(_ExtraModel[Any]):
 
 
 @define
+class DriveEvalTrialRequest(_ExtraModel[Any]):
+    task_prompt: Unset | str = UNSET
+    task_recipe: Unset | EvalVerifyRecipe = UNSET
+    auto_complete: Unset | bool = UNSET
+
+
+@define
 class EffectiveLifecyclePolicy(_ExtraModel[Any]):
     values: LifecycleValues
     sources: EffectiveLifecyclePolicySources
@@ -5105,10 +5112,16 @@ class EvalArmSpec(_ExtraModel[Any]):
     route_group_id: str
     requested_model: Unset | str = UNSET
     agent_version: Unset | str = UNSET
+    agent_versions: Unset | EvalArmSpecAgentVersions = UNSET
     plugin_id: Unset | str = UNSET
     eval_approval_id: Unset | str = UNSET
     max_concurrency: Unset | int = UNSET
     shadow_duplicate: Unset | bool = UNSET
+
+
+@define
+class EvalArmSpecAgentVersions(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -5255,7 +5268,11 @@ class EvalTrial(_ExtraModel[Any]):
     ledger_summary: EvalLedgerSummary
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    requested_model: Unset | str = UNSET
     instance_id: Unset | str = UNSET
+    instance_state: Unset | str = UNSET
+    seed_status: Unset | str = UNSET
+    seed_digest_observed: Unset | str = UNSET
     eval_approval_id: Unset | str = UNSET
     eval_approval_digest: Unset | str = UNSET
     block_reason: Unset | str = UNSET
@@ -10630,6 +10647,7 @@ __all__ = [
     "DetectModelGatewayProtocolsRequestBaseApi",
     "DetectModelGatewayProtocolsRequestUpstreamProvider",
     "DetectModelGatewayProtocolsResponse",
+    "DriveEvalTrialRequest",
     "EffectiveLifecyclePolicy",
     "EffectiveLifecyclePolicyMemberIdleTimeout",
     "EffectiveLifecyclePolicySources",
@@ -10663,6 +10681,7 @@ __all__ = [
     "ErrorCode",
     "EvalArmComparison",
     "EvalArmSpec",
+    "EvalArmSpecAgentVersions",
     "EvalContractCheckSummary",
     "EvalGraderResults",
     "EvalLedgerSummary",

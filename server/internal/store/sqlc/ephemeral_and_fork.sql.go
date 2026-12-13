@@ -315,6 +315,40 @@ func (q *Queries) GetEphemeralLeaseByInstance(ctx context.Context, arg GetEpheme
 	return i, err
 }
 
+const getLatestSnapshotRestoreGrantByDestInstance = `-- name: GetLatestSnapshotRestoreGrantByDestInstance :one
+SELECT id, tenant_id, owner_id, source_snapshot_id, source_instance_id, dest_instance_id, operation_id, scope, read_only, expires_at, consumed_at, cancelled_at, created_at, updated_at FROM snapshot_restore_grants
+WHERE tenant_id = $1 AND dest_instance_id = $2
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetLatestSnapshotRestoreGrantByDestInstanceParams struct {
+	TenantID       string
+	DestInstanceID string
+}
+
+func (q *Queries) GetLatestSnapshotRestoreGrantByDestInstance(ctx context.Context, arg GetLatestSnapshotRestoreGrantByDestInstanceParams) (SnapshotRestoreGrant, error) {
+	row := q.db.QueryRow(ctx, getLatestSnapshotRestoreGrantByDestInstance, arg.TenantID, arg.DestInstanceID)
+	var i SnapshotRestoreGrant
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.OwnerID,
+		&i.SourceSnapshotID,
+		&i.SourceInstanceID,
+		&i.DestInstanceID,
+		&i.OperationID,
+		&i.Scope,
+		&i.ReadOnly,
+		&i.ExpiresAt,
+		&i.ConsumedAt,
+		&i.CancelledAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getSnapshotRestoreGrantByOperation = `-- name: GetSnapshotRestoreGrantByOperation :one
 SELECT id, tenant_id, owner_id, source_snapshot_id, source_instance_id, dest_instance_id, operation_id, scope, read_only, expires_at, consumed_at, cancelled_at, created_at, updated_at FROM snapshot_restore_grants
 WHERE tenant_id = $1 AND operation_id = $2

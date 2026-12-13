@@ -27,7 +27,7 @@ func (a *Agent) runVerify(w http.ResponseWriter, r *http.Request) {
 		timeout = 5*time.Minute + 15*time.Second
 	}
 	var extraEnv map[string]string
-	if strings.HasPrefix(req.RecipeID, "gate-b-") {
+	if strings.HasPrefix(req.RecipeID, "gate-b-") || strings.HasPrefix(req.RecipeID, "eval-") {
 		extraEnv = map[string]string{}
 		if a.cfg.RuntimeAddr != "" {
 			extraEnv["OPENGENT_T3_ADDR"] = a.cfg.RuntimeAddr

@@ -55,6 +55,7 @@ IDEMPOTENT_WRITES: tuple[tuple[str, str], ...] = (
     ("POST", "/eval/suites/{suite}/fixtures"),
     ("POST", "/eval/suites/{suite}/runs"),
     ("POST", "/eval/trials/{trial}:complete"),
+    ("POST", "/eval/trials/{trial}:drive"),
     ("POST", "/instance-classes"),
     ("DELETE", "/instance-classes/{class}"),
     ("PUT", "/instance-classes/{class}"),

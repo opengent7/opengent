@@ -1,0 +1,185 @@
+#!/bin/sh
+set -eu
+exec python3 - "$@" <<'__OPENGENT_EVAL_SEED_PY__'
+"""OpenGent deterministic AgentEval git seed checkout (/opt/opengent/bin/og-eval-seed).
+
+Safely clones a pinned git repository into the trial workspace, checks out the
+requested ref, and verifies either the commit SHA or deterministic tracked-tree
+SHA-256 digest before placing files into --dest (default /workspace).
+
+Security:
+- Blocks git option injection (leading '-') and ext:: remote helpers
+  (protocol.ext.allow=never, GIT_TERMINAL_PROMPT=0).
+- Fail-closed on digest mismatch: removes staging directory and exits non-zero.
+- Emits strictly metadata (no credentials, tokens, or file contents).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ALLOWED_SCHEMES = ("https://", "http://", "file://", "ssh://", "git://")
+HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")
+
+
+def fail(msg: str, code: int = 1) -> None:
+    sys.stderr.write(f"og-eval-seed: {msg}\n")
+    sys.exit(code)
+
+
+def split_ref(raw: str) -> tuple[str, str]:
+    ref = raw.strip()
+    if not ref:
+        fail("empty seed ref")
+    if any(ch in ref for ch in ("\x00", "\n", "\r", "\t", " ")):
+        fail("seed ref contains unsafe whitespace or control characters")
+    if ref.startswith("-"):
+        fail("seed ref must not start with '-'")
+    low = ref.lower()
+    if "ext::" in low:
+        fail("git ext:: protocol is forbidden")
+    if not any(low.startswith(s) for s in ALLOWED_SCHEMES):
+        fail("unsupported seed ref scheme")
+
+    # Split optional '@rev' suffix without colliding with user@host in ssh:// URLs.
+    scheme_end = ref.find("://") + 3
+    path_start = ref.find("/", scheme_end)
+    at_idx = ref.rfind("@")
+    if at_idx > path_start and path_start != -1:
+        url = ref[:at_idx]
+        rev = ref[at_idx + 1 :]
+    else:
+        url = ref
+        rev = ""
+    if rev.startswith("-"):
+        fail("seed revision must not start with '-'")
+    return url, rev
+
+
+def run_git(args: list[str], cwd: pathlib.Path | None = None) -> str:
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_ALLOW_PROTOCOL"] = "http:https:file:ssh:git"
+    cmd = ["git", "-c", "protocol.ext.allow=never", *args]
+    res = subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        fail(f"git {' '.join(args[:2])} failed (exit {res.returncode})")
+    return res.stdout
+
+
+def compute_tree_sha256(repo: pathlib.Path) -> str:
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    res = subprocess.run(
+        ["git", "-c", "protocol.ext.allow=never", "ls-files", "-z"],
+        cwd=str(repo),
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        fail("git ls-files failed")
+    paths = sorted(p for p in res.stdout.split(b"\x00") if p)
+    h = hashlib.sha256()
+    for rel_b in paths:
+        rel = rel_b.decode("utf-8", errors="surrogateescape")
+        fp = repo / rel
+        h.update(rel_b)
+        h.update(b"\x00")
+        if fp.is_symlink():
+            target = os.readlink(fp).encode("utf-8", errors="surrogateescape")
+            h.update(b"L")
+            h.update(str(len(target)).encode("ascii"))
+            h.update(b"\x00")
+            h.update(target)
+        elif fp.is_file():
+            data = fp.read_bytes()
+            h.update(b"F")
+            h.update(str(len(data)).encode("ascii"))
+            h.update(b"\x00")
+            h.update(data)
+    return "sha256:" + h.hexdigest()
+
+
+def verify_digest(expected: str, head: str, tree_sha256: str) -> None:
+    exp = expected.strip()
+    if not exp:
+        return
+    low = exp.lower()
+    if low.startswith("sha256:"):
+        if low != tree_sha256.lower():
+            fail(f"seed tree digest mismatch: got {tree_sha256}, want {exp}", code=2)
+        return
+    if low.startswith("git:"):
+        want = low[4:]
+        if not HEX_SHA_RE.match(want) or head.lower() != want:
+            fail(f"seed commit sha mismatch: got {head}, want {want}", code=2)
+        return
+    if HEX_SHA_RE.match(exp):
+        if head.lower() != low:
+            fail(f"seed commit sha mismatch: got {head}, want {exp}", code=2)
+        return
+    fail("unsupported seed digest format (expected sha256:<hex> or git commit SHA)", code=2)
+
+
+def replace_workspace(stage: pathlib.Path, dest: pathlib.Path) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    # Preserve .opengent metadata directory (verify logs / eval outputs) inside dest.
+    for entry in list(dest.iterdir()):
+        if entry.name == ".opengent":
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    for entry in list(stage.iterdir()):
+        if entry.name == ".opengent":
+            continue
+        shutil.move(str(entry), str(dest / entry.name))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="OpenGent AgentEval deterministic git seed checkout")
+    parser.add_argument("--ref", required=True, help="Git repository URL with optional @rev suffix")
+    parser.add_argument("--digest", default="", help="Expected sha256:<tree> or 40-char git commit SHA")
+    parser.add_argument("--dest", default=os.environ.get("OPENGENT_EVAL_WORKSPACE", "/workspace"))
+    args = parser.parse_args()
+
+    url, rev = split_ref(args.ref)
+    dest = pathlib.Path(args.dest).resolve()
+    dest.mkdir(parents=True, exist_ok=True)
+
+    stage_root = pathlib.Path(tempfile.mkdtemp(prefix=".og-seed-stage-", dir=str(dest.parent)))
+    stage = stage_root / "repo"
+    try:
+        clone_args = ["clone", "--no-checkout", "--", url, str(stage)]
+        run_git(clone_args)
+        checkout_target = rev if rev else "HEAD"
+        run_git(["checkout", "--detach", checkout_target], cwd=stage)
+        head = run_git(["rev-parse", "HEAD"], cwd=stage).strip()
+        tree_sha256 = compute_tree_sha256(stage)
+        verify_digest(args.digest, head, tree_sha256)
+        replace_workspace(stage, dest)
+        print(f"PASS eval_seed_checkout head={head} tree_sha256={tree_sha256}")
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
+__OPENGENT_EVAL_SEED_PY__

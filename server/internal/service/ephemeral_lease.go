@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -47,6 +48,8 @@ type EphemeralInstanceInput struct {
 	MaxLifetime      time.Duration
 	SkipQuota        bool
 	CustomImage      *instanceCustomImage
+	AgentVersions    map[string]string
+	ForkSnapshotID   string
 }
 
 // CreateEphemeralInTx creates a data_class='ephemeral' instance and its immutable lease
@@ -89,6 +92,7 @@ func (s *InstanceService) CreateEphemeralInTx(
 			InstanceClass: in.InstanceClass,
 			TargetID:      in.TargetID,
 			OwnerID:       in.OwnerID,
+			AgentVersions: in.AgentVersions,
 			customImage:   in.CustomImage,
 			skipQuota:     in.SkipQuota,
 			ephemeralLease: &ephemeralLeaseSpec{
@@ -96,6 +100,7 @@ func (s *InstanceService) CreateEphemeralInTx(
 				ownerRefID:  in.OwnerRefID,
 				maxLifetime: ttl,
 			},
+			forkSnapshotID: in.ForkSnapshotID,
 		},
 		in.OwnerID,
 		in.RuntimeVersionID,
@@ -325,6 +330,9 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 		}); qerr != nil {
 			return qerr
 		}
+		if qerr = s.reconcileAbandonedEvalTrialInTx(ctx, q, lease, "lease_expired_reclaimed"); qerr != nil {
+			return qerr
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID:     tenantID,
 			ActorType:    audit.ActorSystem,
@@ -372,6 +380,9 @@ func (s *EphemeralLeaseSweeper) handleFailure(
 		if qerr != nil {
 			return qerr
 		}
+		if qerr = s.reconcileAbandonedEvalTrialInTx(ctx, q, updated, "lease_cleanup_required"); qerr != nil {
+			return qerr
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID:     lease.TenantID,
 			ActorType:    audit.ActorSystem,
@@ -392,6 +403,46 @@ func (s *EphemeralLeaseSweeper) handleFailure(
 		return lease, fmt.Errorf("mark cleanup_required after %w: %w", cause, err)
 	}
 	return updated, errs.Wrap(errs.CodeDataCleanupRequired, "ephemeral cleanup could not be verified; quota retained", cause)
+}
+
+func (s *EphemeralLeaseSweeper) reconcileAbandonedEvalTrialInTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	lease sqlc.EphemeralInstanceLease,
+	reason string,
+) error {
+	if lease.OwnerKind != domain.EphemeralOwnerAgentEval || lease.OwnerRefID == "" {
+		return nil
+	}
+	graderJSON, _ := json.Marshal(struct {
+		Passed        bool   `json:"passed"`
+		FailureReason string `json:"failure_reason"`
+	}{Passed: false, FailureReason: reason})
+	n, err := q.ReconcileAbandonedEvalTrial(ctx, sqlc.ReconcileAbandonedEvalTrialParams{
+		TenantID:      lease.TenantID,
+		ID:            lease.OwnerRefID,
+		BlockReason:   reason,
+		GraderResults: graderJSON,
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 || s.audit == nil {
+		return nil
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		TenantID:     lease.TenantID,
+		ActorType:    audit.ActorSystem,
+		ActorID:      "ephemeral-sweeper",
+		Action:       "reconcileAbandonedEvalTrial",
+		ResourceType: "eval_trial",
+		ResourceID:   lease.OwnerRefID,
+		Params: map[string]any{
+			"lease_id":    lease.ID,
+			"instance_id": lease.InstanceID,
+			"reason":      reason,
+		},
+	})
 }
 
 type durableLeaseKey struct {
@@ -618,6 +669,8 @@ func (r *DBEphemeralLeaseResolver) lookupDB(ctx context.Context, tenantID, insta
 				b.TrialID = row.TrialID
 				b.RunID = row.RunID
 				b.SuiteID = row.SuiteID
+				b.RouteGroupID = row.RouteGroupID
+				b.RequestedModel = row.RequestedModel
 				b.EvalApprovalID = row.EvalApprovalID.String
 				b.EvalApprovalPlugin = row.ApprovalPluginID
 				b.EvalApprovalDigest = row.EvalApprovalDigest

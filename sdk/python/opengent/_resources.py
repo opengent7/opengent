@@ -106,6 +106,7 @@ from ._models import (
     DesktopReleaseList,
     DetectModelGatewayProtocolsRequest,
     DetectModelGatewayProtocolsResponse,
+    DriveEvalTrialRequest,
     EffectiveLifecyclePolicy,
     EgressBlockList,
     EgressPresetList,
@@ -585,6 +586,18 @@ class AgentEvalResource:
         """createEvalSuite (POST /eval/suites)."""
         return self._c._call("POST", "/eval/suites", EvalSuite, headers={"Idempotency-Key": idempotency_key}, body=body)
 
+    def drive_eval_trial(
+        self, trial: str, *, body: Unset | DriveEvalTrialRequest = UNSET, idempotency_key: Unset | str = UNSET
+    ) -> EvalTrial:
+        """driveEvalTrial (POST /eval/trials/{trial}:drive)."""
+        return self._c._call(
+            "POST",
+            f"/eval/trials/{_q(trial)}:drive",
+            EvalTrial,
+            headers={"Idempotency-Key": idempotency_key},
+            body=DriveEvalTrialRequest() if isinstance(body, Unset) else body,
+        )
+
     def finish_eval_run(self, run: str, *, idempotency_key: Unset | str = UNSET) -> EvalRun:
         """finishEvalRun (POST /eval/runs/{run}:finish)."""
         return self._c._call(
@@ -598,6 +611,10 @@ class AgentEvalResource:
     def get_eval_suite(self, suite: str) -> EvalSuite:
         """getEvalSuite (GET /eval/suites/{suite})."""
         return self._c._call("GET", f"/eval/suites/{_q(suite)}", EvalSuite)
+
+    def get_eval_trial(self, trial: str) -> EvalTrial:
+        """getEvalTrial (GET /eval/trials/{trial})."""
+        return self._c._call("GET", f"/eval/trials/{_q(trial)}", EvalTrial)
 
     def list_eval_recorded_fixtures(self, suite: str) -> EvalRecordedFixtureList:
         """listEvalRecordedFixtures (GET /eval/suites/{suite}/fixtures)."""
@@ -5046,6 +5063,18 @@ class AsyncAgentEvalResource:
             "POST", "/eval/suites", EvalSuite, headers={"Idempotency-Key": idempotency_key}, body=body
         )
 
+    async def drive_eval_trial(
+        self, trial: str, *, body: Unset | DriveEvalTrialRequest = UNSET, idempotency_key: Unset | str = UNSET
+    ) -> EvalTrial:
+        """driveEvalTrial (POST /eval/trials/{trial}:drive)."""
+        return await self._c._call(
+            "POST",
+            f"/eval/trials/{_q(trial)}:drive",
+            EvalTrial,
+            headers={"Idempotency-Key": idempotency_key},
+            body=DriveEvalTrialRequest() if isinstance(body, Unset) else body,
+        )
+
     async def finish_eval_run(self, run: str, *, idempotency_key: Unset | str = UNSET) -> EvalRun:
         """finishEvalRun (POST /eval/runs/{run}:finish)."""
         return await self._c._call(
@@ -5059,6 +5088,10 @@ class AsyncAgentEvalResource:
     async def get_eval_suite(self, suite: str) -> EvalSuite:
         """getEvalSuite (GET /eval/suites/{suite})."""
         return await self._c._call("GET", f"/eval/suites/{_q(suite)}", EvalSuite)
+
+    async def get_eval_trial(self, trial: str) -> EvalTrial:
+        """getEvalTrial (GET /eval/trials/{trial})."""
+        return await self._c._call("GET", f"/eval/trials/{_q(trial)}", EvalTrial)
 
     async def list_eval_recorded_fixtures(self, suite: str) -> EvalRecordedFixtureList:
         """listEvalRecordedFixtures (GET /eval/suites/{suite}/fixtures)."""
@@ -9982,6 +10015,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getEvalRun": ("GET", "/eval/runs/{run}"),
     "finishEvalRun": ("POST", "/eval/runs/{run}:finish"),
     "claimEvalTrial": ("POST", "/eval/runs/{run}/trials"),
+    "getEvalTrial": ("GET", "/eval/trials/{trial}"),
+    "driveEvalTrial": ("POST", "/eval/trials/{trial}:drive"),
     "completeEvalTrial": ("POST", "/eval/trials/{trial}:complete"),
     "listEvalTrialPayloads": ("GET", "/eval/trials/{trial}/payloads"),
     "listEvalRecordedFixtures": ("GET", "/eval/suites/{suite}/fixtures"),

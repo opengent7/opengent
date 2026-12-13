@@ -24,6 +24,9 @@ type TrialInstanceRequest struct {
 	TrialID       string
 	TargetID      string
 	InstanceClass string
+	SeedKind      string
+	SeedRef       string
+	AgentVersions map[string]string
 	MaxLifetime   time.Duration
 }
 
@@ -76,4 +79,19 @@ func trialInstanceLeaseBound(ctx context.Context, q *sqlc.Queries, tenantID, ins
 		return false, err
 	}
 	return lease.OwnerKind == domain.EphemeralOwnerAgentEval && lease.OwnerRefID == trialID, nil
+}
+
+// loadTrialInstanceState returns the live agent_instances.state for a trial's instance, or "" if absent.
+func loadTrialInstanceState(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (string, error) {
+	if instanceID == "" {
+		return "", nil
+	}
+	inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return inst.State, nil
 }

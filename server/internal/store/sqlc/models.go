@@ -625,6 +625,9 @@ type EvalTrial struct {
 	FinishedAt         pgtype.Timestamptz
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	RequestedModel     string
+	SeedStatus         string
+	SeedDigestObserved string
 }
 
 type EvalTrialPayload struct {

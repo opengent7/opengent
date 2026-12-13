@@ -516,6 +516,12 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	rec.gateway.RequestedModel = meta.Model
+	if ephLease != nil && ephLease.OwnerKind == domain.EphemeralOwnerAgentEval &&
+		ephLease.RequestedModel != "" && meta.Model != ephLease.RequestedModel {
+		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodePermissionDenied,
+			"eval trial is pinned to a different model")
+		return
+	}
 	streamVal := meta.Stream
 	rec.gateway.Stream = &streamVal
 	rec.gateway.SessionHash = computeSessionHash(g.SessionHMACKey, caller.TenantID, mc.stickyScope(), r.Header, p.now())
@@ -569,6 +575,12 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	case err != nil:
 		p.Logger.ErrorContext(r.Context(), "resolve model route", "instance_id", instanceID, "tenant_id", caller.TenantID, "error", err)
 		fail(http.StatusServiceUnavailable, domain.LLMStatusFailed, domain.LLMErrorInternal, errs.CodeUnavailable, "model gateway unavailable")
+		return
+	}
+	if ephLease != nil && ephLease.OwnerKind == domain.EphemeralOwnerAgentEval &&
+		ephLease.RouteGroupID != "" && rt.RouteGroupID != ephLease.RouteGroupID {
+		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodePermissionDenied,
+			"eval trial is pinned to a different model route group")
 		return
 	}
 	rec.gateway.RouteGroupID, rec.gateway.RevisionID = rt.RouteGroupID, rt.RevisionID

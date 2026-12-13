@@ -115,3 +115,9 @@ SELECT EXISTS (
     WHERE tenant_id = $1 AND source_instance_id = $2
       AND consumed_at IS NULL AND cancelled_at IS NULL
 )::boolean;
+
+-- name: GetLatestSnapshotRestoreGrantByDestInstance :one
+SELECT * FROM snapshot_restore_grants
+WHERE tenant_id = $1 AND dest_instance_id = $2
+ORDER BY created_at DESC, id DESC
+LIMIT 1;

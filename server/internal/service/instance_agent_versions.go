@@ -16,6 +16,10 @@ import (
 )
 
 func checkMemberAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID string, in map[string]string) (map[string]string, error) {
+	return checkAgentVersions(ctx, q, tenantID, in, true)
+}
+
+func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID string, in map[string]string, requireMemberChoice bool) (map[string]string, error) {
 	out, err := domain.NormalizeMemberAgentVersions(in)
 	if err != nil {
 		return nil, invalidArgument("agent_versions", err)
@@ -23,17 +27,19 @@ func checkMemberAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID str
 	if len(out) == 0 {
 		return out, nil
 	}
-	raw, err := q.GetTenantAgentPackagePolicy(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	policy, err := domain.ParseTenantAgentPackagePolicy(raw)
-	if err != nil {
-		return nil, err
-	}
-	if !policy.MemberVersionChoice {
-		return nil, errs.Wrap(errs.CodePermissionDenied, domain.ErrMemberVersionChoiceOff.Error(), domain.ErrMemberVersionChoiceOff).
-			WithDetails(map[string]any{"field": "agent_versions", "reason": "member_version_choice_disabled"})
+	if requireMemberChoice {
+		raw, err := q.GetTenantAgentPackagePolicy(ctx, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		policy, err := domain.ParseTenantAgentPackagePolicy(raw)
+		if err != nil {
+			return nil, err
+		}
+		if !policy.MemberVersionChoice {
+			return nil, errs.Wrap(errs.CodePermissionDenied, domain.ErrMemberVersionChoiceOff.Error(), domain.ErrMemberVersionChoiceOff).
+				WithDetails(map[string]any{"field": "agent_versions", "reason": "member_version_choice_disabled"})
+		}
 	}
 	for key, version := range out {
 		a, err := q.GetAgentDefinition(ctx, key)

@@ -25,6 +25,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -243,6 +244,7 @@ type fakeRuntime struct {
 	mcpGateway              atomic.Bool
 	modelsRestart           atomic.Bool
 	models                  []runtimeagent.ModelsRequest
+	onRunVerify             func(oginit.VerifyRequest) (*oginit.VerifyResult, error)
 }
 
 func (r *fakeRuntime) modelPushes() []runtimeagent.ModelsRequest {
@@ -430,6 +432,26 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.mu.Unlock()
 		res := runtimeagent.SyncResult{RestartRequired: rt.modelsRestart.Load()}
 		res.ModelsTrimmed = res.RestartRequired && req.ApplyRemovals
+		_ = json.NewEncoder(w).Encode(res)
+	})
+	mux.HandleFunc("POST /v1/run-verify", func(w http.ResponseWriter, r *http.Request) {
+		rt.mu.Lock()
+		fn := rt.onRunVerify
+		rt.mu.Unlock()
+		if fn == nil {
+			http.NotFound(w, r)
+			return
+		}
+		var req oginit.VerifyRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			http.Error(w, "bad verify", http.StatusBadRequest)
+			return
+		}
+		res, err := fn(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(res)
 	})
 	mux.HandleFunc("POST /v1/ide", func(w http.ResponseWriter, r *http.Request) {

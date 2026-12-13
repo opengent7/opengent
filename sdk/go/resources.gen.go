@@ -135,6 +135,11 @@ func (r *AgentEvalResource) CreateEvalSuite(ctx context.Context, body gen.Create
 	return doJSON[gen.EvalSuite](r.c.raw.CreateEvalSuite(ctx, nil, body, reqEditors...))
 }
 
+// DriveEvalTrial 调用 driveEvalTrial（POST /eval/trials/{trial}:drive）。
+func (r *AgentEvalResource) DriveEvalTrial(ctx context.Context, trial string, body gen.DriveEvalTrialJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EvalTrial, error) {
+	return doJSON[gen.EvalTrial](r.c.raw.DriveEvalTrial(ctx, trial, nil, body, reqEditors...))
+}
+
 // FinishEvalRun 调用 finishEvalRun（POST /eval/runs/{run}:finish）。
 func (r *AgentEvalResource) FinishEvalRun(ctx context.Context, run string, reqEditors ...gen.RequestEditorFn) (*gen.EvalRun, error) {
 	return doJSON[gen.EvalRun](r.c.raw.FinishEvalRun(ctx, run, nil, reqEditors...))
@@ -148,6 +153,11 @@ func (r *AgentEvalResource) GetEvalRun(ctx context.Context, run string, reqEdito
 // GetEvalSuite 调用 getEvalSuite（GET /eval/suites/{suite}）。
 func (r *AgentEvalResource) GetEvalSuite(ctx context.Context, suite string, reqEditors ...gen.RequestEditorFn) (*gen.EvalSuite, error) {
 	return doJSON[gen.EvalSuite](r.c.raw.GetEvalSuite(ctx, suite, nil, reqEditors...))
+}
+
+// GetEvalTrial 调用 getEvalTrial（GET /eval/trials/{trial}）。
+func (r *AgentEvalResource) GetEvalTrial(ctx context.Context, trial string, reqEditors ...gen.RequestEditorFn) (*gen.EvalTrial, error) {
+	return doJSON[gen.EvalTrial](r.c.raw.GetEvalTrial(ctx, trial, nil, reqEditors...))
 }
 
 // ListEvalRecordedFixtures 调用 listEvalRecordedFixtures（GET /eval/suites/{suite}/fixtures）。
@@ -2859,6 +2869,7 @@ var operationTable = map[string]struct {
 	"disableTenantMember":                      {"DELETE", "/tenants/{tenant}/members/{user}", true},
 	"discoverMcpServerOAuth":                   {"POST", "/mcp-servers/{mcp_server}/oauth:discover", true},
 	"drainNode":                                {"POST", "/targets/{target}/nodes/{node}:drain", true},
+	"driveEvalTrial":                           {"POST", "/eval/trials/{trial}:drive", true},
 	"enableModelGatewayPlugin":                 {"POST", "/model-gateway/plugins/{plugin}:enable", true},
 	"enterTenantView":                          {"POST", "/tenants/{tenant}:enter-view", true},
 	"evaluateModelGatewayPolicies":             {"POST", "/model-gateway/policies:evaluate", false},
@@ -2887,6 +2898,7 @@ var operationTable = map[string]struct {
 	"getEffectiveLifecyclePolicy":              {"GET", "/lifecycle-policies:effective", false},
 	"getEvalRun":                               {"GET", "/eval/runs/{run}", false},
 	"getEvalSuite":                             {"GET", "/eval/suites/{suite}", false},
+	"getEvalTrial":                             {"GET", "/eval/trials/{trial}", false},
 	"getHealth":                                {"GET", "/healthz", false},
 	"getImageBuildSettings":                    {"GET", "/platform/image-build-settings", false},
 	"getInstance":                              {"GET", "/instances/{instance}", false},

@@ -447,6 +447,7 @@ type Querier interface {
 	GetLatestRevisionBuild(ctx context.Context, arg GetLatestRevisionBuildParams) (CustomImageBuild, error)
 	GetLatestRuntimeVerification(ctx context.Context, runtimeVersionID string) (RuntimeVerification, error)
 	GetLatestSnapshotCompletedAt(ctx context.Context, arg GetLatestSnapshotCompletedAtParams) (pgtype.Timestamptz, error)
+	GetLatestSnapshotRestoreGrantByDestInstance(ctx context.Context, arg GetLatestSnapshotRestoreGrantByDestInstanceParams) (SnapshotRestoreGrant, error)
 	GetLifecyclePolicy(ctx context.Context, arg GetLifecyclePolicyParams) (LifecyclePolicy, error)
 	// 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125a）。
 	GetLocalLockTimeout(ctx context.Context) (string, error)
@@ -1150,6 +1151,7 @@ type Querier interface {
 	PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error)
 	// 同一（镜像、修订、Runtime、架构）已有进行中构建时幂等忽略（返回 no rows）。
 	QueueImageBuild(ctx context.Context, arg QueueImageBuildParams) (CustomImageBuild, error)
+	ReconcileAbandonedEvalTrial(ctx context.Context, arg ReconcileAbandonedEvalTrialParams) (int64, error)
 	RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error)
 	RecordEphemeralLeaseProviderHandle(ctx context.Context, arg RecordEphemeralLeaseProviderHandleParams) (EphemeralInstanceLease, error)
 	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
@@ -1201,7 +1203,7 @@ type Querier interface {
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
 	// scope: platform 发布命令 complete：所有实例重置为待确认并更换运行标识，旧版本写下的确认结果因此作废。
 	ResetInstanceEnvironmentRuns(ctx context.Context, runID pgtype.Text) (int64, error)
-	// Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + suite capture lookup (D-144 M3/M4).
+	// Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + Arm route/model pinning + suite capture lookup (D-144 M3/M4).
 	ResolveEvalTrialGatewayBinding(ctx context.Context, arg ResolveEvalTrialGatewayBindingParams) (ResolveEvalTrialGatewayBindingRow, error)
 	ResolveLLMUsageRequestID(ctx context.Context, arg ResolveLLMUsageRequestIDParams) (string, error)
 	RestoreDeletingTenant(ctx context.Context, arg RestoreDeletingTenantParams) (Tenant, error)
@@ -1384,6 +1386,7 @@ type Querier interface {
 	UpdateAlertDeliveryResult(ctx context.Context, arg UpdateAlertDeliveryResultParams) error
 	UpdateCustomImage(ctx context.Context, arg UpdateCustomImageParams) (CustomImage, error)
 	UpdateDesktopChannelPolicy(ctx context.Context, arg UpdateDesktopChannelPolicyParams) (DesktopChannelPolicy, error)
+	UpdateEvalTrialSeedStatus(ctx context.Context, arg UpdateEvalTrialSeedStatusParams) (EvalTrial, error)
 	UpdateInstanceClass(ctx context.Context, arg UpdateInstanceClassParams) (InstanceClass, error)
 	UpdateInstanceState(ctx context.Context, arg UpdateInstanceStateParams) (AgentInstance, error)
 	UpdateInstruction(ctx context.Context, arg UpdateInstructionParams) (Instruction, error)

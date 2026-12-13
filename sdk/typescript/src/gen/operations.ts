@@ -23,6 +23,11 @@ export const operations = {
       operationId: "createEvalRecordedFixture",
     },
     createEvalSuite: { method: "post", path: "/eval/suites", operationId: "createEvalSuite" },
+    driveEvalTrial: {
+      method: "post",
+      path: "/eval/trials/{trial}:drive",
+      operationId: "driveEvalTrial",
+    },
     finishEvalRun: {
       method: "post",
       path: "/eval/runs/{run}:finish",
@@ -30,6 +35,7 @@ export const operations = {
     },
     getEvalRun: { method: "get", path: "/eval/runs/{run}", operationId: "getEvalRun" },
     getEvalSuite: { method: "get", path: "/eval/suites/{suite}", operationId: "getEvalSuite" },
+    getEvalTrial: { method: "get", path: "/eval/trials/{trial}", operationId: "getEvalTrial" },
     listEvalRecordedFixtures: {
       method: "get",
       path: "/eval/suites/{suite}/fixtures",

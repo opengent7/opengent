@@ -64,6 +64,8 @@ type ClientInterfaceExtended interface {
 	DeleteSubagent(ctx context.Context, subagent string, params *DeleteSubagentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	DeleteTenantOtlpExporter(ctx context.Context, exporter string, params *DeleteTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	DiscoverMcpServerOAuth(ctx context.Context, mcpServer string, params *DiscoverMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DriveEvalTrial(ctx context.Context, trial string, params *DriveEvalTrialParams, body DriveEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DriveEvalTrialWithBody(ctx context.Context, trial string, params *DriveEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	EvaluateModelGatewayPolicies(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	EvaluateModelGatewayPoliciesWithBody(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	FinishEvalRun(ctx context.Context, run string, params *FinishEvalRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -72,6 +74,7 @@ type ClientInterfaceExtended interface {
 	GetAlertChannel(ctx context.Context, channel string, params *GetAlertChannelParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetEvalRun(ctx context.Context, run string, params *GetEvalRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetEvalSuite(ctx context.Context, suite string, params *GetEvalSuiteParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetEvalTrial(ctx context.Context, trial string, params *GetEvalTrialParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetInstruction(ctx context.Context, instruction string, params *GetInstructionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetK8sRbacManifest(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetLlmUsageRequestPayload(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -223,6 +226,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	DeleteSubagentWithResponse(ctx context.Context, subagent string, params *DeleteSubagentParams, reqEditors ...RequestEditorFn) (*DeleteSubagentResp, error)
 	DeleteTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *DeleteTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*DeleteTenantOtlpExporterResp, error)
 	DiscoverMcpServerOAuthWithResponse(ctx context.Context, mcpServer string, params *DiscoverMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*DiscoverMcpServerOAuthResp, error)
+	DriveEvalTrialWithBodyWithResponse(ctx context.Context, trial string, params *DriveEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DriveEvalTrialResp, error)
+	DriveEvalTrialWithResponse(ctx context.Context, trial string, params *DriveEvalTrialParams, body DriveEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*DriveEvalTrialResp, error)
 	EvaluateModelGatewayPoliciesWithBodyWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error)
 	EvaluateModelGatewayPoliciesWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error)
 	FinishEvalRunWithResponse(ctx context.Context, run string, params *FinishEvalRunParams, reqEditors ...RequestEditorFn) (*FinishEvalRunResp, error)
@@ -231,6 +236,7 @@ type ClientWithResponsesInterfaceExtended interface {
 	GetAlertChannelWithResponse(ctx context.Context, channel string, params *GetAlertChannelParams, reqEditors ...RequestEditorFn) (*GetAlertChannelResp, error)
 	GetEvalRunWithResponse(ctx context.Context, run string, params *GetEvalRunParams, reqEditors ...RequestEditorFn) (*GetEvalRunResp, error)
 	GetEvalSuiteWithResponse(ctx context.Context, suite string, params *GetEvalSuiteParams, reqEditors ...RequestEditorFn) (*GetEvalSuiteResp, error)
+	GetEvalTrialWithResponse(ctx context.Context, trial string, params *GetEvalTrialParams, reqEditors ...RequestEditorFn) (*GetEvalTrialResp, error)
 	GetInstructionWithResponse(ctx context.Context, instruction string, params *GetInstructionParams, reqEditors ...RequestEditorFn) (*GetInstructionResp, error)
 	GetK8sRbacManifestWithResponse(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*GetK8sRbacManifestResp, error)
 	GetLlmUsageRequestPayloadWithResponse(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*GetLlmUsageRequestPayloadResp, error)
@@ -786,6 +792,24 @@ func (c *ClientWithResponses) DiscoverMcpServerOAuth(ctx context.Context, mcpSer
 	return ext.DiscoverMcpServerOAuth(ctx, mcpServer, params, reqEditors...)
 }
 
+// DriveEvalTrial delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) DriveEvalTrial(ctx context.Context, trial string, params *DriveEvalTrialParams, body DriveEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.DriveEvalTrial(ctx, trial, params, body, reqEditors...)
+}
+
+// DriveEvalTrialWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) DriveEvalTrialWithBody(ctx context.Context, trial string, params *DriveEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.DriveEvalTrialWithBody(ctx, trial, params, contentType, body, reqEditors...)
+}
+
 // EvaluateModelGatewayPolicies delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) EvaluateModelGatewayPolicies(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -856,6 +880,15 @@ func (c *ClientWithResponses) GetEvalSuite(ctx context.Context, suite string, pa
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.GetEvalSuite(ctx, suite, params, reqEditors...)
+}
+
+// GetEvalTrial delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetEvalTrial(ctx context.Context, trial string, params *GetEvalTrialParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetEvalTrial(ctx, trial, params, reqEditors...)
 }
 
 // GetInstruction delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.

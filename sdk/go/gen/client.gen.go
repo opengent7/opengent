@@ -14557,6 +14557,16 @@ type DetectModelGatewayProtocolsResponse struct {
 	Results     []ProtocolProbeResult    `json:"results"`
 }
 
+// DriveEvalTrialRequest defines model for DriveEvalTrialRequest.
+type DriveEvalTrialRequest struct {
+	// AutoComplete 是否在种子与任务完成后立即执行 verify_recipe 裁决、账本聚合与沙箱回收（默认 true）
+	AutoComplete *bool `json:"auto_complete,omitempty"`
+
+	// TaskPrompt 可选任务提示词；通过 /opt/opengent/bin/og-eval-run 经沙箱本地模型网关代理以 Arm 钉死模型执行（原文不跨越 init.sock）
+	TaskPrompt *string           `json:"task_prompt,omitempty"`
+	TaskRecipe *EvalVerifyRecipe `json:"task_recipe,omitempty"`
+}
+
 // EffectiveLifecyclePolicy defines model for EffectiveLifecyclePolicy.
 type EffectiveLifecyclePolicy struct {
 	// HibernateAt 按 instance_id 查询且实例运行中、会自动休眠时，按最近活跃时间与存活时间预计的休眠时间；实例内仍有回合、终端命令等活跃时会推迟
@@ -14844,14 +14854,18 @@ type EvalArmComparison struct {
 
 // EvalArmSpec defines model for EvalArmSpec.
 type EvalArmSpec struct {
-	AgentVersion    *string `json:"agent_version,omitempty"`
-	ArmKey          string  `json:"arm_key"`
-	EvalApprovalId  *string `json:"eval_approval_id,omitempty"`
-	MaxConcurrency  *int32  `json:"max_concurrency,omitempty"`
-	PluginId        *string `json:"plugin_id,omitempty"`
-	RequestedModel  *string `json:"requested_model,omitempty"`
-	RouteGroupId    string  `json:"route_group_id"`
-	ShadowDuplicate *bool   `json:"shadow_duplicate,omitempty"`
+	// AgentVersion 面向单/多内置 Agent 的版本钉死表达式（如 claude-code=2.1.300）；也可使用结构化 agent_versions
+	AgentVersion *string `json:"agent_version,omitempty"`
+
+	// AgentVersions 供给临时沙箱时写入的内置 Agent 版本映射（如 {"claude-code":"2.1.300"}）
+	AgentVersions   *map[string]string `json:"agent_versions,omitempty"`
+	ArmKey          string             `json:"arm_key"`
+	EvalApprovalId  *string            `json:"eval_approval_id,omitempty"`
+	MaxConcurrency  *int32             `json:"max_concurrency,omitempty"`
+	PluginId        *string            `json:"plugin_id,omitempty"`
+	RequestedModel  *string            `json:"requested_model,omitempty"`
+	RouteGroupId    string             `json:"route_group_id"`
+	ShadowDuplicate *bool              `json:"shadow_duplicate,omitempty"`
 }
 
 // EvalContractCheckSummary defines model for EvalContractCheckSummary.
@@ -15002,17 +15016,27 @@ type EvalTrial struct {
 	GraderResults      EvalGraderResults `json:"grader_results"`
 	Id                 string            `json:"id"`
 	InstanceId         *string           `json:"instance_id,omitempty"`
-	LedgerSummary      EvalLedgerSummary `json:"ledger_summary"`
-	MaxConcurrency     int32             `json:"max_concurrency"`
-	RouteGroupId       string            `json:"route_group_id"`
-	RunId              string            `json:"run_id"`
-	RunKind            string            `json:"run_kind"`
-	StartedAt          *time.Time        `json:"started_at,omitempty"`
-	Status             string            `json:"status"`
-	SuiteId            string            `json:"suite_id"`
-	TargetId           string            `json:"target_id"`
-	TenantId           string            `json:"tenant_id"`
-	UpdatedAt          time.Time         `json:"updated_at"`
+
+	// InstanceState 关联临时沙箱实例的实时生命周期状态（pending/provisioning/starting/running/failed/deleting/purged）
+	InstanceState  *string           `json:"instance_state,omitempty"`
+	LedgerSummary  EvalLedgerSummary `json:"ledger_summary"`
+	MaxConcurrency int32             `json:"max_concurrency"`
+	RequestedModel *string           `json:"requested_model,omitempty"`
+	RouteGroupId   string            `json:"route_group_id"`
+	RunId          string            `json:"run_id"`
+	RunKind        string            `json:"run_kind"`
+
+	// SeedDigestObserved 实测校验通过的种子摘要或源快照 ID
+	SeedDigestObserved *string `json:"seed_digest_observed,omitempty"`
+
+	// SeedStatus 种子仓库/快照准备状态（pending/ready/failed）
+	SeedStatus *string    `json:"seed_status,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	Status     string     `json:"status"`
+	SuiteId    string     `json:"suite_id"`
+	TargetId   string     `json:"target_id"`
+	TenantId   string     `json:"tenant_id"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 // EvalTrialPayload defines model for EvalTrialPayload.
@@ -24432,6 +24456,12 @@ type StartEvalRunParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetEvalTrialParams defines parameters for GetEvalTrial.
+type GetEvalTrialParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListEvalTrialPayloadsParams defines parameters for ListEvalTrialPayloads.
 type ListEvalTrialPayloadsParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
@@ -24440,6 +24470,15 @@ type ListEvalTrialPayloadsParams struct {
 
 // CompleteEvalTrialParams defines parameters for CompleteEvalTrial.
 type CompleteEvalTrialParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DriveEvalTrialParams defines parameters for DriveEvalTrial.
+type DriveEvalTrialParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -27719,6 +27758,9 @@ type StartEvalRunJSONRequestBody = StartEvalRunRequest
 
 // CompleteEvalTrialJSONRequestBody defines body for CompleteEvalTrial for application/json ContentType.
 type CompleteEvalTrialJSONRequestBody = CompleteEvalTrialRequest
+
+// DriveEvalTrialJSONRequestBody defines body for DriveEvalTrial for application/json ContentType.
+type DriveEvalTrialJSONRequestBody = DriveEvalTrialRequest
 
 // CreateInstanceClassJSONRequestBody defines body for CreateInstanceClass for application/json ContentType.
 type CreateInstanceClassJSONRequestBody = InstanceClassInput
@@ -36544,6 +36586,21 @@ func (c *Client) StartEvalRun(ctx context.Context, suite string, params *StartEv
 	return c.Client.Do(req)
 }
 
+// GetEvalTrial 查询单次 AgentEval 试炼及其临时沙箱就绪状态与种子状态
+//
+// Corresponds with GET /eval/trials/{trial} (the `GetEvalTrial` operationId).
+func (c *Client) GetEvalTrial(ctx context.Context, trial string, params *GetEvalTrialParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetEvalTrialRequest(c.Server, trial, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListEvalTrialPayloads 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计）
 //
 // Corresponds with GET /eval/trials/{trial}/payloads (the `ListEvalTrialPayloads` operationId).
@@ -36583,6 +36640,40 @@ func (c *Client) CompleteEvalTrialWithBody(ctx context.Context, trial string, pa
 // Corresponds with POST /eval/trials/{trial}:complete (the `CompleteEvalTrial` operationId).
 func (c *Client) CompleteEvalTrial(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCompleteEvalTrialRequest(c.Server, trial, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DriveEvalTrialWithBody 在就绪的临时沙箱内自动执行种子检出/校验、可选任务提示词或命令配方并默认完成试炼与回收
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /eval/trials/{trial}:drive (the `DriveEvalTrial` operationId).
+func (c *Client) DriveEvalTrialWithBody(ctx context.Context, trial string, params *DriveEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDriveEvalTrialRequestWithBody(c.Server, trial, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DriveEvalTrial 在就绪的临时沙箱内自动执行种子检出/校验、可选任务提示词或命令配方并默认完成试炼与回收
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /eval/trials/{trial}:drive (the `DriveEvalTrial` operationId).
+func (c *Client) DriveEvalTrial(ctx context.Context, trial string, params *DriveEvalTrialParams, body DriveEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDriveEvalTrialRequest(c.Server, trial, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -53605,6 +53696,53 @@ func NewStartEvalRunRequestWithBody(server string, suite string, params *StartEv
 	return req, nil
 }
 
+// NewGetEvalTrialRequest constructs an http.Request for the GetEvalTrial method
+func NewGetEvalTrialRequest(server string, trial string, params *GetEvalTrialParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "trial", trial, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/trials/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListEvalTrialPayloadsRequest constructs an http.Request for the ListEvalTrialPayloads method
 func NewListEvalTrialPayloadsRequest(server string, trial string, params *ListEvalTrialPayloadsParams) (*http.Request, error) {
 	var err error
@@ -53680,6 +53818,77 @@ func NewCompleteEvalTrialRequestWithBody(server string, trial string, params *Co
 	}
 
 	operationPath := fmt.Sprintf("/eval/trials/%s:complete", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewDriveEvalTrialRequest calls the generic DriveEvalTrial builder with application/json body
+func NewDriveEvalTrialRequest(server string, trial string, params *DriveEvalTrialParams, body DriveEvalTrialJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDriveEvalTrialRequestWithBody(server, trial, params, "application/json", bodyReader)
+}
+
+// NewDriveEvalTrialRequestWithBody constructs an http.Request for the DriveEvalTrial method, with any body, and a specified content type
+func NewDriveEvalTrialRequestWithBody(server string, trial string, params *DriveEvalTrialParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "trial", trial, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/trials/%s:drive", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -90459,6 +90668,75 @@ func (r StartEvalRunResp) ContentType() string {
 	return ""
 }
 
+type GetEvalTrialResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalTrial
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetEvalTrialResp) GetJSON200() *EvalTrial {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetEvalTrialResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetEvalTrialResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetEvalTrialResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetEvalTrialResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetEvalTrialResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetEvalTrialResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetEvalTrialResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetEvalTrialResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListEvalTrialPayloadsResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -90584,6 +90862,82 @@ func (r CompleteEvalTrialResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CompleteEvalTrialResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DriveEvalTrialResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalTrial
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DriveEvalTrialResp) GetJSON200() *EvalTrial {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DriveEvalTrialResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DriveEvalTrialResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DriveEvalTrialResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DriveEvalTrialResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DriveEvalTrialResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DriveEvalTrialResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DriveEvalTrialResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DriveEvalTrialResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DriveEvalTrialResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -119136,6 +119490,19 @@ func (c *ClientWithResponses) StartEvalRunWithResponse(ctx context.Context, suit
 	return ParseStartEvalRunResp(rsp)
 }
 
+// GetEvalTrialWithResponse 查询单次 AgentEval 试炼及其临时沙箱就绪状态与种子状态
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /eval/trials/{trial} (the `GetEvalTrial` operationId).
+func (c *ClientWithResponses) GetEvalTrialWithResponse(ctx context.Context, trial string, params *GetEvalTrialParams, reqEditors ...RequestEditorFn) (*GetEvalTrialResp, error) {
+	rsp, err := c.GetEvalTrial(ctx, trial, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetEvalTrialResp(rsp)
+}
+
 // ListEvalTrialPayloadsWithResponse 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计）
 //
 // Returns a wrapper object for the known response body format(s).
@@ -119173,6 +119540,32 @@ func (c *ClientWithResponses) CompleteEvalTrialWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseCompleteEvalTrialResp(rsp)
+}
+
+// DriveEvalTrialWithBodyWithResponse 在就绪的临时沙箱内自动执行种子检出/校验、可选任务提示词或命令配方并默认完成试炼与回收
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/trials/{trial}:drive (the `DriveEvalTrial` operationId).
+func (c *ClientWithResponses) DriveEvalTrialWithBodyWithResponse(ctx context.Context, trial string, params *DriveEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DriveEvalTrialResp, error) {
+	rsp, err := c.DriveEvalTrialWithBody(ctx, trial, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDriveEvalTrialResp(rsp)
+}
+
+// DriveEvalTrialWithResponse 在就绪的临时沙箱内自动执行种子检出/校验、可选任务提示词或命令配方并默认完成试炼与回收
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/trials/{trial}:drive (the `DriveEvalTrial` operationId).
+func (c *ClientWithResponses) DriveEvalTrialWithResponse(ctx context.Context, trial string, params *DriveEvalTrialParams, body DriveEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*DriveEvalTrialResp, error) {
+	rsp, err := c.DriveEvalTrial(ctx, trial, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDriveEvalTrialResp(rsp)
 }
 
 // StreamEventsWithResponse 实例事件流（SSE）
@@ -133620,6 +134013,60 @@ func ParseStartEvalRunResp(rsp *http.Response) (*StartEvalRunResp, error) {
 	return response, nil
 }
 
+// ParseGetEvalTrialResp parses an HTTP response from a GetEvalTrialWithResponse call
+func ParseGetEvalTrialResp(rsp *http.Response) (*GetEvalTrialResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetEvalTrialResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalTrial
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListEvalTrialPayloadsResp parses an HTTP response from a ListEvalTrialPayloadsWithResponse call
 func ParseListEvalTrialPayloadsResp(rsp *http.Response) (*ListEvalTrialPayloadsResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -133715,6 +134162,67 @@ func ParseCompleteEvalTrialResp(rsp *http.Response) (*CompleteEvalTrialResp, err
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDriveEvalTrialResp parses an HTTP response from a DriveEvalTrialWithResponse call
+func ParseDriveEvalTrialResp(rsp *http.Response) (*DriveEvalTrialResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DriveEvalTrialResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalTrial
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 

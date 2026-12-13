@@ -9900,6 +9900,50 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/eval/trials/{trial}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        trial: string;
+      };
+      cookie?: never;
+    };
+    /** 查询单次 AgentEval 试炼及其临时沙箱就绪状态与种子状态 */
+    get: operations["getEvalTrial"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/trials/{trial}:drive": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        trial: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 在就绪的临时沙箱内自动执行种子检出/校验、可选任务提示词或命令配方并默认完成试炼与回收 */
+    post: operations["driveEvalTrial"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/eval/trials/{trial}:complete": {
     parameters: {
       query?: never;
@@ -19772,7 +19816,12 @@ export interface components {
       arm_key: string;
       route_group_id: string;
       requested_model?: string;
+      /** @description 面向单/多内置 Agent 的版本钉死表达式（如 claude-code=2.1.300）；也可使用结构化 agent_versions */
       agent_version?: string;
+      /** @description 供给临时沙箱时写入的内置 Agent 版本映射（如 {"claude-code":"2.1.300"}） */
+      agent_versions?: {
+        [key: string]: string;
+      };
       plugin_id?: string;
       eval_approval_id?: string;
       /** Format: int32 */
@@ -19895,8 +19944,15 @@ export interface components {
       arm_key: string;
       target_id: string;
       route_group_id: string;
+      requested_model?: string;
       agent_version: string;
       instance_id?: string;
+      /** @description 关联临时沙箱实例的实时生命周期状态（pending/provisioning/starting/running/failed/deleting/purged） */
+      instance_state?: string;
+      /** @description 种子仓库/快照准备状态（pending/ready/failed） */
+      seed_status?: string;
+      /** @description 实测校验通过的种子摘要或源快照 ID */
+      seed_digest_observed?: string;
       eval_approval_id?: string;
       eval_approval_digest?: string;
       /** Format: int32 */
@@ -19930,6 +19986,13 @@ export interface components {
       mutation?: components["schemas"]["EvalMutationSummary"];
       contract?: components["schemas"]["EvalContractCheckSummary"];
       infra_error?: string;
+    };
+    DriveEvalTrialRequest: {
+      /** @description 可选任务提示词；通过 /opt/opengent/bin/og-eval-run 经沙箱本地模型网关代理以 Arm 钉死模型执行（原文不跨越 init.sock） */
+      task_prompt?: string;
+      task_recipe?: components["schemas"]["EvalVerifyRecipe"];
+      /** @description 是否在种子与任务完成后立即执行 verify_recipe 裁决、账本聚合与沙箱回收（默认 true） */
+      auto_complete?: boolean;
     };
     EvalTrialPayload: {
       id: string;
@@ -44248,6 +44311,151 @@ export interface operations {
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
       422: components["responses"]["Error"];
+    };
+  };
+  getEvalTrial: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        trial: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 试炼详情 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evt_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "run_id": "evr_01j9example0000000000000001",
+           *       "suite_id": "evs_01j9example0000000000000001",
+           *       "run_kind": "agent_eval",
+           *       "arm_key": "control",
+           *       "target_id": "tgt_01j9example0000000000000001",
+           *       "route_group_id": "mrg_01j9example0000000000000001",
+           *       "requested_model": "claude-sonnet",
+           *       "agent_version": "",
+           *       "instance_id": "ins_01j9example0000000000000001",
+           *       "instance_state": "running",
+           *       "seed_status": "ready",
+           *       "max_concurrency": 1,
+           *       "status": "running",
+           *       "grader_results": {
+           *         "passed": false
+           *       },
+           *       "ledger_summary": {
+           *         "request_count": 0,
+           *         "attempt_count": 0,
+           *         "failover_count": 0,
+           *         "error_count": 0,
+           *         "input_tokens": 0,
+           *         "output_tokens": 0,
+           *         "cache_read_tokens": 0,
+           *         "cache_write_tokens": 0,
+           *         "reasoning_tokens": 0,
+           *         "total_latency_ms": 0,
+           *         "total_cost_amount": "0"
+           *       },
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalTrial"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  driveEvalTrial: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        trial: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "task_prompt": "Run unit tests and summarize failures.",
+         *       "auto_complete": true
+         *     }
+         */
+        "application/json": components["schemas"]["DriveEvalTrialRequest"];
+      };
+    };
+    responses: {
+      /** @description 驱动执行后的试炼记录 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evt_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "run_id": "evr_01j9example0000000000000001",
+           *       "suite_id": "evs_01j9example0000000000000001",
+           *       "run_kind": "agent_eval",
+           *       "arm_key": "control",
+           *       "target_id": "tgt_01j9example0000000000000001",
+           *       "route_group_id": "mrg_01j9example0000000000000001",
+           *       "requested_model": "claude-sonnet",
+           *       "agent_version": "",
+           *       "instance_id": "ins_01j9example0000000000000001",
+           *       "instance_state": "deleting",
+           *       "seed_status": "ready",
+           *       "max_concurrency": 1,
+           *       "status": "passed",
+           *       "grader_results": {
+           *         "passed": true
+           *       },
+           *       "ledger_summary": {
+           *         "request_count": 1,
+           *         "attempt_count": 1,
+           *         "failover_count": 0,
+           *         "error_count": 0,
+           *         "input_tokens": 100,
+           *         "output_tokens": 50,
+           *         "cache_read_tokens": 0,
+           *         "cache_write_tokens": 0,
+           *         "reasoning_tokens": 0,
+           *         "total_latency_ms": 120,
+           *         "total_cost_amount": "0.001"
+           *       },
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalTrial"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   completeEvalTrial: {

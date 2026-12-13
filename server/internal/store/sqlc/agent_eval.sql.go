@@ -169,15 +169,16 @@ func (q *Queries) CreateEvalSuite(ctx context.Context, arg CreateEvalSuiteParams
 
 const createEvalTrial = `-- name: CreateEvalTrial :one
 INSERT INTO eval_trials (
-    id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
-    instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, started_at
+    id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, requested_model, agent_version,
+    instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, seed_status, started_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9,
-    $10, $11, $12, $13, $14, $15
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+    $11, $12, $13, $14, $15, $16, $17
 )
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed
 `
 
 type CreateEvalTrialParams struct {
@@ -189,12 +190,14 @@ type CreateEvalTrialParams struct {
 	ArmKey             string
 	TargetID           string
 	RouteGroupID       string
+	RequestedModel     string
 	AgentVersion       string
 	InstanceID         pgtype.Text
 	EvalApprovalID     pgtype.Text
 	EvalApprovalDigest string
 	MaxConcurrency     int32
 	Status             string
+	SeedStatus         string
 	StartedAt          pgtype.Timestamptz
 }
 
@@ -208,12 +211,14 @@ func (q *Queries) CreateEvalTrial(ctx context.Context, arg CreateEvalTrialParams
 		arg.ArmKey,
 		arg.TargetID,
 		arg.RouteGroupID,
+		arg.RequestedModel,
 		arg.AgentVersion,
 		arg.InstanceID,
 		arg.EvalApprovalID,
 		arg.EvalApprovalDigest,
 		arg.MaxConcurrency,
 		arg.Status,
+		arg.SeedStatus,
 		arg.StartedAt,
 	)
 	var i EvalTrial
@@ -239,6 +244,9 @@ func (q *Queries) CreateEvalTrial(ctx context.Context, arg CreateEvalTrialParams
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestedModel,
+		&i.SeedStatus,
+		&i.SeedDigestObserved,
 	)
 	return i, err
 }
@@ -348,7 +356,8 @@ SET status = $3,
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed
 `
 
 type FinishEvalTrialParams struct {
@@ -392,6 +401,9 @@ func (q *Queries) FinishEvalTrial(ctx context.Context, arg FinishEvalTrialParams
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestedModel,
+		&i.SeedStatus,
+		&i.SeedDigestObserved,
 	)
 	return i, err
 }
@@ -499,7 +511,8 @@ func (q *Queries) GetEvalSuite(ctx context.Context, arg GetEvalSuiteParams) (Eva
 const getEvalTrial = `-- name: GetEvalTrial :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed
 FROM eval_trials
 WHERE tenant_id = $1 AND id = $2
 `
@@ -534,6 +547,9 @@ func (q *Queries) GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (Eva
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestedModel,
+		&i.SeedStatus,
+		&i.SeedDigestObserved,
 	)
 	return i, err
 }
@@ -541,7 +557,8 @@ func (q *Queries) GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (Eva
 const getEvalTrialByInstance = `-- name: GetEvalTrialByInstance :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed
 FROM eval_trials
 WHERE tenant_id = $1 AND instance_id = $2
 ORDER BY created_at DESC
@@ -578,6 +595,9 @@ func (q *Queries) GetEvalTrialByInstance(ctx context.Context, arg GetEvalTrialBy
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RequestedModel,
+		&i.SeedStatus,
+		&i.SeedDigestObserved,
 	)
 	return i, err
 }
@@ -712,7 +732,8 @@ func (q *Queries) ListEvalSuites(ctx context.Context, arg ListEvalSuitesParams) 
 const listEvalTrialsByRun = `-- name: ListEvalTrialsByRun :many
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed
 FROM eval_trials
 WHERE tenant_id = $1 AND run_id = $2
 ORDER BY created_at, id
@@ -754,6 +775,9 @@ func (q *Queries) ListEvalTrialsByRun(ctx context.Context, arg ListEvalTrialsByR
 			&i.FinishedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RequestedModel,
+			&i.SeedStatus,
+			&i.SeedDigestObserved,
 		); err != nil {
 			return nil, err
 		}
@@ -810,11 +834,46 @@ func (q *Queries) ListPluginEvalApprovalsByPlugin(ctx context.Context, arg ListP
 	return items, nil
 }
 
+const reconcileAbandonedEvalTrial = `-- name: ReconcileAbandonedEvalTrial :execrows
+UPDATE eval_trials
+SET status = 'infra_error',
+    block_reason = $3,
+    grader_results = $4,
+    finished_at = COALESCE(finished_at, now()),
+    updated_at = now()
+WHERE tenant_id = $1
+  AND id = $2
+  AND status IN ('queued', 'running')
+`
+
+type ReconcileAbandonedEvalTrialParams struct {
+	TenantID      string
+	ID            string
+	BlockReason   string
+	GraderResults []byte
+}
+
+func (q *Queries) ReconcileAbandonedEvalTrial(ctx context.Context, arg ReconcileAbandonedEvalTrialParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reconcileAbandonedEvalTrial,
+		arg.TenantID,
+		arg.ID,
+		arg.BlockReason,
+		arg.GraderResults,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const resolveEvalTrialGatewayBinding = `-- name: ResolveEvalTrialGatewayBinding :one
 SELECT
     t.id AS trial_id,
     t.run_id,
     t.suite_id,
+    t.route_group_id,
+    t.requested_model,
+    COALESCE(rg.model_slug, '')::text AS route_group_model_slug,
     t.eval_approval_id,
     t.eval_approval_digest,
     COALESCE(a.plugin_id, '') AS approval_plugin_id,
@@ -824,6 +883,7 @@ SELECT
     s.capture_epoch
 FROM eval_trials t
 JOIN eval_suites s ON s.tenant_id = t.tenant_id AND s.id = t.suite_id
+LEFT JOIN model_route_groups rg ON rg.tenant_id = t.tenant_id AND rg.id = t.route_group_id
 LEFT JOIN plugin_eval_approvals a ON a.tenant_id = t.tenant_id AND a.id = t.eval_approval_id
 LEFT JOIN model_gateway_provider_plugins p ON p.tenant_id = a.tenant_id AND p.id = a.plugin_id
 WHERE t.tenant_id = $1 AND t.id = $2
@@ -835,19 +895,22 @@ type ResolveEvalTrialGatewayBindingParams struct {
 }
 
 type ResolveEvalTrialGatewayBindingRow struct {
-	TrialID            string
-	RunID              string
-	SuiteID            string
-	EvalApprovalID     pgtype.Text
-	EvalApprovalDigest string
-	ApprovalPluginID   string
-	ApprovalDigest     string
-	ApprovalActive     pgtype.Bool
-	CaptureEnabled     bool
-	CaptureEpoch       int64
+	TrialID             string
+	RunID               string
+	SuiteID             string
+	RouteGroupID        string
+	RequestedModel      string
+	RouteGroupModelSlug string
+	EvalApprovalID      pgtype.Text
+	EvalApprovalDigest  string
+	ApprovalPluginID    string
+	ApprovalDigest      string
+	ApprovalActive      pgtype.Bool
+	CaptureEnabled      bool
+	CaptureEpoch        int64
 }
 
-// Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + suite capture lookup (D-144 M3/M4).
+// Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + Arm route/model pinning + suite capture lookup (D-144 M3/M4).
 func (q *Queries) ResolveEvalTrialGatewayBinding(ctx context.Context, arg ResolveEvalTrialGatewayBindingParams) (ResolveEvalTrialGatewayBindingRow, error) {
 	row := q.db.QueryRow(ctx, resolveEvalTrialGatewayBinding, arg.TenantID, arg.ID)
 	var i ResolveEvalTrialGatewayBindingRow
@@ -855,6 +918,9 @@ func (q *Queries) ResolveEvalTrialGatewayBinding(ctx context.Context, arg Resolv
 		&i.TrialID,
 		&i.RunID,
 		&i.SuiteID,
+		&i.RouteGroupID,
+		&i.RequestedModel,
+		&i.RouteGroupModelSlug,
 		&i.EvalApprovalID,
 		&i.EvalApprovalDigest,
 		&i.ApprovalPluginID,
@@ -1034,6 +1100,62 @@ func (q *Queries) SummarizeInstanceLLMLedgerForEval(ctx context.Context, arg Sum
 		&i.TotalLatencyMs,
 		&i.TotalCostAmount,
 		&i.ErrorCount,
+	)
+	return i, err
+}
+
+const updateEvalTrialSeedStatus = `-- name: UpdateEvalTrialSeedStatus :one
+UPDATE eval_trials
+SET seed_status = $3,
+    seed_digest_observed = $4,
+    updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+          instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed
+`
+
+type UpdateEvalTrialSeedStatusParams struct {
+	TenantID           string
+	ID                 string
+	SeedStatus         string
+	SeedDigestObserved string
+}
+
+func (q *Queries) UpdateEvalTrialSeedStatus(ctx context.Context, arg UpdateEvalTrialSeedStatusParams) (EvalTrial, error) {
+	row := q.db.QueryRow(ctx, updateEvalTrialSeedStatus,
+		arg.TenantID,
+		arg.ID,
+		arg.SeedStatus,
+		arg.SeedDigestObserved,
+	)
+	var i EvalTrial
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.RunID,
+		&i.SuiteID,
+		&i.RunKind,
+		&i.ArmKey,
+		&i.TargetID,
+		&i.RouteGroupID,
+		&i.AgentVersion,
+		&i.InstanceID,
+		&i.EvalApprovalID,
+		&i.EvalApprovalDigest,
+		&i.MaxConcurrency,
+		&i.Status,
+		&i.BlockReason,
+		&i.GraderResults,
+		&i.LedgerSummary,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequestedModel,
+		&i.SeedStatus,
+		&i.SeedDigestObserved,
 	)
 	return i, err
 }

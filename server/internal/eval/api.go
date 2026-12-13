@@ -172,7 +172,13 @@ func (s *Service) TenantGetRun(ctx context.Context, runID string) (RunDetail, er
 		out.Run = mapRunRow(row)
 		out.Trials = make([]Trial, 0, len(trows))
 		for _, tr := range trows {
-			out.Trials = append(out.Trials, mapTrialRow(tr))
+			m := mapTrialRow(tr)
+			if m.InstanceID != "" {
+				if st, serr := loadTrialInstanceState(ctx, q, tid, m.InstanceID); serr == nil {
+					m.InstanceState = st
+				}
+			}
+			out.Trials = append(out.Trials, m)
 		}
 		return nil
 	})
@@ -225,6 +231,68 @@ func (s *Service) TenantClaimTrial(ctx context.Context, runID string, in ClaimTr
 	in.SuiteID = suiteID
 	in.ActorID = uid
 	return s.ClaimTrial(ctx, in)
+}
+
+// TenantGetTrial authorizes tenant admin and loads a single trial including live sandbox state.
+func (s *Service) TenantGetTrial(ctx context.Context, trialID string) (Trial, error) {
+	tid, uid, err := authorizeTenantAdmin(ctx)
+	if err != nil {
+		return Trial{}, err
+	}
+	var out Trial
+	err = s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
+		row, qerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tid, ID: trialID})
+		if qerr != nil {
+			if errors.Is(qerr, pgx.ErrNoRows) {
+				return errs.NotFound("eval trial")
+			}
+			return qerr
+		}
+		out = mapTrialRow(row)
+		if out.InstanceID != "" {
+			st, serr := loadTrialInstanceState(ctx, q, tid, out.InstanceID)
+			if serr != nil {
+				return serr
+			}
+			out.InstanceState = st
+		}
+		return nil
+	})
+	if err != nil {
+		return Trial{}, fmt.Errorf("get eval trial %s: %w", trialID, err)
+	}
+	return out, nil
+}
+
+// TenantDriveTrial authorizes tenant admin and drives a claimed trial (seed checkout -> task -> optional complete).
+func (s *Service) TenantDriveTrial(ctx context.Context, trialID string, in DriveTrialInput) (Trial, error) {
+	tid, uid, err := authorizeTenantAdmin(ctx)
+	if err != nil {
+		return Trial{}, err
+	}
+	var projectID string
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
+		tr, qerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tid, ID: trialID})
+		if qerr != nil {
+			if errors.Is(qerr, pgx.ErrNoRows) {
+				return errs.NotFound("eval trial")
+			}
+			return qerr
+		}
+		suite, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: tr.SuiteID})
+		if qerr != nil {
+			return qerr
+		}
+		projectID = suite.ProjectID
+		return nil
+	}); err != nil {
+		return Trial{}, err
+	}
+	in.TenantID = tid
+	in.ProjectID = projectID
+	in.TrialID = trialID
+	in.ActorID = uid
+	return s.DriveTrial(ctx, in)
 }
 
 // TenantCompleteTrial authorizes tenant admin, derives project_id from the trial's suite, and completes the trial.

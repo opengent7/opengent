@@ -14559,6 +14559,16 @@ type DetectModelGatewayProtocolsResponse struct {
 	Results     []ProtocolProbeResult    `json:"results"`
 }
 
+// DriveEvalTrialRequest defines model for DriveEvalTrialRequest.
+type DriveEvalTrialRequest struct {
+	// AutoComplete 是否在种子与任务完成后立即执行 verify_recipe 裁决、账本聚合与沙箱回收（默认 true）
+	AutoComplete *bool `json:"auto_complete,omitempty"`
+
+	// TaskPrompt 可选任务提示词；通过 /opt/opengent/bin/og-eval-run 经沙箱本地模型网关代理以 Arm 钉死模型执行（原文不跨越 init.sock）
+	TaskPrompt *string           `json:"task_prompt,omitempty"`
+	TaskRecipe *EvalVerifyRecipe `json:"task_recipe,omitempty"`
+}
+
 // EffectiveLifecyclePolicy defines model for EffectiveLifecyclePolicy.
 type EffectiveLifecyclePolicy struct {
 	// HibernateAt 按 instance_id 查询且实例运行中、会自动休眠时，按最近活跃时间与存活时间预计的休眠时间；实例内仍有回合、终端命令等活跃时会推迟
@@ -14836,14 +14846,18 @@ type EvalArmComparison struct {
 
 // EvalArmSpec defines model for EvalArmSpec.
 type EvalArmSpec struct {
-	AgentVersion    *string `json:"agent_version,omitempty"`
-	ArmKey          string  `json:"arm_key"`
-	EvalApprovalId  *string `json:"eval_approval_id,omitempty"`
-	MaxConcurrency  *int32  `json:"max_concurrency,omitempty"`
-	PluginId        *string `json:"plugin_id,omitempty"`
-	RequestedModel  *string `json:"requested_model,omitempty"`
-	RouteGroupId    string  `json:"route_group_id"`
-	ShadowDuplicate *bool   `json:"shadow_duplicate,omitempty"`
+	// AgentVersion 面向单/多内置 Agent 的版本钉死表达式（如 claude-code=2.1.300）；也可使用结构化 agent_versions
+	AgentVersion *string `json:"agent_version,omitempty"`
+
+	// AgentVersions 供给临时沙箱时写入的内置 Agent 版本映射（如 {"claude-code":"2.1.300"}）
+	AgentVersions   *map[string]string `json:"agent_versions,omitempty"`
+	ArmKey          string             `json:"arm_key"`
+	EvalApprovalId  *string            `json:"eval_approval_id,omitempty"`
+	MaxConcurrency  *int32             `json:"max_concurrency,omitempty"`
+	PluginId        *string            `json:"plugin_id,omitempty"`
+	RequestedModel  *string            `json:"requested_model,omitempty"`
+	RouteGroupId    string             `json:"route_group_id"`
+	ShadowDuplicate *bool              `json:"shadow_duplicate,omitempty"`
 }
 
 // EvalContractCheckSummary defines model for EvalContractCheckSummary.
@@ -14994,17 +15008,27 @@ type EvalTrial struct {
 	GraderResults      EvalGraderResults `json:"grader_results"`
 	Id                 string            `json:"id"`
 	InstanceId         *string           `json:"instance_id,omitempty"`
-	LedgerSummary      EvalLedgerSummary `json:"ledger_summary"`
-	MaxConcurrency     int32             `json:"max_concurrency"`
-	RouteGroupId       string            `json:"route_group_id"`
-	RunId              string            `json:"run_id"`
-	RunKind            string            `json:"run_kind"`
-	StartedAt          *time.Time        `json:"started_at,omitempty"`
-	Status             string            `json:"status"`
-	SuiteId            string            `json:"suite_id"`
-	TargetId           string            `json:"target_id"`
-	TenantId           string            `json:"tenant_id"`
-	UpdatedAt          time.Time         `json:"updated_at"`
+
+	// InstanceState 关联临时沙箱实例的实时生命周期状态（pending/provisioning/starting/running/failed/deleting/purged）
+	InstanceState  *string           `json:"instance_state,omitempty"`
+	LedgerSummary  EvalLedgerSummary `json:"ledger_summary"`
+	MaxConcurrency int32             `json:"max_concurrency"`
+	RequestedModel *string           `json:"requested_model,omitempty"`
+	RouteGroupId   string            `json:"route_group_id"`
+	RunId          string            `json:"run_id"`
+	RunKind        string            `json:"run_kind"`
+
+	// SeedDigestObserved 实测校验通过的种子摘要或源快照 ID
+	SeedDigestObserved *string `json:"seed_digest_observed,omitempty"`
+
+	// SeedStatus 种子仓库/快照准备状态（pending/ready/failed）
+	SeedStatus *string    `json:"seed_status,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	Status     string     `json:"status"`
+	SuiteId    string     `json:"suite_id"`
+	TargetId   string     `json:"target_id"`
+	TenantId   string     `json:"tenant_id"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 // EvalTrialPayload defines model for EvalTrialPayload.
@@ -24421,8 +24445,23 @@ type StartEvalRunParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// GetEvalTrialParams defines parameters for GetEvalTrial.
+type GetEvalTrialParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // CompleteEvalTrialParams defines parameters for CompleteEvalTrial.
 type CompleteEvalTrialParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DriveEvalTrialParams defines parameters for DriveEvalTrial.
+type DriveEvalTrialParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -27709,6 +27748,9 @@ type StartEvalRunJSONRequestBody = StartEvalRunRequest
 // CompleteEvalTrialJSONRequestBody defines body for CompleteEvalTrial for application/json ContentType.
 type CompleteEvalTrialJSONRequestBody = CompleteEvalTrialRequest
 
+// DriveEvalTrialJSONRequestBody defines body for DriveEvalTrial for application/json ContentType.
+type DriveEvalTrialJSONRequestBody = DriveEvalTrialRequest
+
 // CreateInstanceClassJSONRequestBody defines body for CreateInstanceClass for application/json ContentType.
 type CreateInstanceClassJSONRequestBody = InstanceClassInput
 
@@ -28458,9 +28500,15 @@ type ServerInterface interface {
 	// StartEvalRun 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量）
 	// (POST /eval/suites/{suite}/runs)
 	StartEvalRun(c *gin.Context, suite string, params StartEvalRunParams)
+	// GetEvalTrial 查询单次 AgentEval 试炼及其临时沙箱就绪状态与种子状态
+	// (GET /eval/trials/{trial})
+	GetEvalTrial(c *gin.Context, trial string, params GetEvalTrialParams)
 	// CompleteEvalTrial 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本
 	// (POST /eval/trials/{trial}/_actions/complete)
 	CompleteEvalTrial(c *gin.Context, trial string, params CompleteEvalTrialParams)
+	// DriveEvalTrial 在就绪的临时沙箱内自动执行种子检出/校验、可选任务提示词或命令配方并默认完成试炼与回收
+	// (POST /eval/trials/{trial}/_actions/drive)
+	DriveEvalTrial(c *gin.Context, trial string, params DriveEvalTrialParams)
 	// ListEvalTrialPayloads 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计）
 	// (GET /eval/trials/{trial}/payloads)
 	ListEvalTrialPayloads(c *gin.Context, trial string, params ListEvalTrialPayloadsParams)
@@ -35434,6 +35482,58 @@ func (siw *ServerInterfaceWrapper) StartEvalRun(c *gin.Context) {
 	siw.Handler.StartEvalRun(c, suite, params)
 }
 
+// GetEvalTrial operation middleware
+func (siw *ServerInterfaceWrapper) GetEvalTrial(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "trial" -------------
+	var trial string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "trial", c.Param("trial"), &trial, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter trial: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetEvalTrialParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetEvalTrial(c, trial, params)
+}
+
 // CompleteEvalTrial operation middleware
 func (siw *ServerInterfaceWrapper) CompleteEvalTrial(c *gin.Context) {
 
@@ -35503,6 +35603,77 @@ func (siw *ServerInterfaceWrapper) CompleteEvalTrial(c *gin.Context) {
 	}
 
 	siw.Handler.CompleteEvalTrial(c, trial, params)
+}
+
+// DriveEvalTrial operation middleware
+func (siw *ServerInterfaceWrapper) DriveEvalTrial(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "trial" -------------
+	var trial string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "trial", c.Param("trial"), &trial, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter trial: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DriveEvalTrialParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DriveEvalTrial(c, trial, params)
 }
 
 // ListEvalTrialPayloads operation middleware
@@ -58026,6 +58197,8 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/eval/runs/:run", wrapper.GetEvalRun)
 	router.POST(options.BaseURL+"/eval/runs/:run/_actions/finish", wrapper.FinishEvalRun)
 	router.POST(options.BaseURL+"/eval/runs/:run/trials", wrapper.ClaimEvalTrial)
+	router.GET(options.BaseURL+"/eval/trials/:trial", wrapper.GetEvalTrial)
+	router.POST(options.BaseURL+"/eval/trials/:trial/_actions/drive", wrapper.DriveEvalTrial)
 	router.POST(options.BaseURL+"/eval/trials/:trial/_actions/complete", wrapper.CompleteEvalTrial)
 	router.GET(options.BaseURL+"/eval/trials/:trial/payloads", wrapper.ListEvalTrialPayloads)
 	router.GET(options.BaseURL+"/eval/suites/:suite/fixtures", wrapper.ListEvalRecordedFixtures)
@@ -60523,6 +60696,29 @@ func (response StartEvalRun201JSONResponse) VisitStartEvalRunResponse(w http.Res
 	return err
 }
 
+type GetEvalTrialRequestObject struct {
+	Trial  string `json:"trial"`
+	Params GetEvalTrialParams
+}
+
+type GetEvalTrialResponseObject interface {
+	VisitGetEvalTrialResponse(w http.ResponseWriter) error
+}
+
+type GetEvalTrial200JSONResponse EvalTrial
+
+func (response GetEvalTrial200JSONResponse) VisitGetEvalTrialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CompleteEvalTrialRequestObject struct {
 	Trial  string `json:"trial"`
 	Params CompleteEvalTrialParams
@@ -60536,6 +60732,30 @@ type CompleteEvalTrialResponseObject interface {
 type CompleteEvalTrial200JSONResponse EvalTrial
 
 func (response CompleteEvalTrial200JSONResponse) VisitCompleteEvalTrialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DriveEvalTrialRequestObject struct {
+	Trial  string `json:"trial"`
+	Params DriveEvalTrialParams
+	Body   *DriveEvalTrialJSONRequestBody
+}
+
+type DriveEvalTrialResponseObject interface {
+	VisitDriveEvalTrialResponse(w http.ResponseWriter) error
+}
+
+type DriveEvalTrial200JSONResponse EvalTrial
+
+func (response DriveEvalTrial200JSONResponse) VisitDriveEvalTrialResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -69651,9 +69871,15 @@ type StrictServerInterface interface {
 	// StartEvalRun 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量）
 	// (POST /eval/suites/{suite}/runs)
 	StartEvalRun(ctx context.Context, request StartEvalRunRequestObject) (StartEvalRunResponseObject, error)
+	// GetEvalTrial 查询单次 AgentEval 试炼及其临时沙箱就绪状态与种子状态
+	// (GET /eval/trials/{trial})
+	GetEvalTrial(ctx context.Context, request GetEvalTrialRequestObject) (GetEvalTrialResponseObject, error)
 	// CompleteEvalTrial 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本
 	// (POST /eval/trials/{trial}/_actions/complete)
 	CompleteEvalTrial(ctx context.Context, request CompleteEvalTrialRequestObject) (CompleteEvalTrialResponseObject, error)
+	// DriveEvalTrial 在就绪的临时沙箱内自动执行种子检出/校验、可选任务提示词或命令配方并默认完成试炼与回收
+	// (POST /eval/trials/{trial}/_actions/drive)
+	DriveEvalTrial(ctx context.Context, request DriveEvalTrialRequestObject) (DriveEvalTrialResponseObject, error)
 	// ListEvalTrialPayloads 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计）
 	// (GET /eval/trials/{trial}/payloads)
 	ListEvalTrialPayloads(ctx context.Context, request ListEvalTrialPayloadsRequestObject) (ListEvalTrialPayloadsResponseObject, error)
@@ -73931,6 +74157,33 @@ func (sh *strictHandler) StartEvalRun(ctx *gin.Context, suite string, params Sta
 	}
 }
 
+// GetEvalTrial operation middleware
+func (sh *strictHandler) GetEvalTrial(ctx *gin.Context, trial string, params GetEvalTrialParams) {
+	var request GetEvalTrialRequestObject
+
+	request.Trial = trial
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetEvalTrial(ctx, request.(GetEvalTrialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetEvalTrial")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetEvalTrialResponseObject); ok {
+		if err := validResponse.VisitGetEvalTrialResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CompleteEvalTrial operation middleware
 func (sh *strictHandler) CompleteEvalTrial(ctx *gin.Context, trial string, params CompleteEvalTrialParams) {
 	var request CompleteEvalTrialRequestObject
@@ -73961,6 +74214,43 @@ func (sh *strictHandler) CompleteEvalTrial(ctx *gin.Context, trial string, param
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(CompleteEvalTrialResponseObject); ok {
 		if err := validResponse.VisitCompleteEvalTrialResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DriveEvalTrial operation middleware
+func (sh *strictHandler) DriveEvalTrial(ctx *gin.Context, trial string, params DriveEvalTrialParams) {
+	var request DriveEvalTrialRequestObject
+
+	request.Trial = trial
+	request.Params = params
+
+	var body DriveEvalTrialJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DriveEvalTrial(ctx, request.(DriveEvalTrialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DriveEvalTrial")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DriveEvalTrialResponseObject); ok {
+		if err := validResponse.VisitDriveEvalTrialResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

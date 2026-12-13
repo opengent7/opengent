@@ -162,7 +162,61 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 }
 
 func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (instanceGatewayRoutes, error) {
-	return listProjectGatewayRoutes(ctx, q, inst.TenantID, inst.ProjectID)
+	routes, err := listProjectGatewayRoutes(ctx, q, inst.TenantID, inst.ProjectID)
+	if err != nil || !domain.IsEphemeral(inst.DataClass) {
+		return routes, err
+	}
+	lease, err := q.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{
+		TenantID: inst.TenantID, InstanceID: inst.ID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return routes, nil
+		}
+		return routes, err
+	}
+	if lease.OwnerKind != domain.EphemeralOwnerAgentEval {
+		return routes, nil
+	}
+	trial, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: inst.TenantID, ID: lease.OwnerRefID})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return routes, nil
+		}
+		return routes, err
+	}
+	return filterInstanceGatewayRoutesForEvalArm(routes, trial.RouteGroupID, trial.RequestedModel), nil
+}
+
+// filterInstanceGatewayRoutesForEvalArm narrows the model list pushed via PUT /v1/models
+// to an AgentEval trial sandbox strictly to its Arm's route_group_id (and requested_model when pinned).
+func filterInstanceGatewayRoutesForEvalArm(routes instanceGatewayRoutes, routeGroupID, requestedModel string) instanceGatewayRoutes {
+	if routeGroupID == "" && requestedModel == "" {
+		return routes
+	}
+	out := instanceGatewayRoutes{
+		Models:           map[string][]adapter.Model{},
+		RouteGroupBySlug: map[string]string{},
+	}
+	for proto, models := range routes.Models {
+		for _, m := range models {
+			rg := routes.RouteGroupBySlug[m.Slug]
+			if routeGroupID != "" && rg != routeGroupID {
+				continue
+			}
+			if requestedModel != "" && m.Slug != requestedModel {
+				continue
+			}
+			out.Models[proto] = append(out.Models[proto], m)
+			if rg != "" {
+				out.RouteGroupBySlug[m.Slug] = rg
+				if !slices.Contains(out.RouteGroupIDs, rg) {
+					out.RouteGroupIDs = append(out.RouteGroupIDs, rg)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // 可用性判定须与 CredentialService.ResolveModelRoute 一致（只读元数据，不读凭据）。

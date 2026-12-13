@@ -21483,6 +21483,141 @@ paths:
         "422":
           $ref: "#/components/responses/Error"
 
+  /eval/trials/{trial}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: trial
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    get:
+      operationId: getEvalTrial
+      summary: 查询单次 AgentEval 试炼及其临时沙箱就绪状态与种子状态
+      tags: [agent-eval]
+      responses:
+        "200":
+          description: 试炼详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalTrial"
+              example:
+                id: evt_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                run_id: evr_01j9example0000000000000001
+                suite_id: evs_01j9example0000000000000001
+                run_kind: agent_eval
+                arm_key: control
+                target_id: tgt_01j9example0000000000000001
+                route_group_id: mrg_01j9example0000000000000001
+                requested_model: claude-sonnet
+                agent_version: ""
+                instance_id: ins_01j9example0000000000000001
+                instance_state: running
+                seed_status: ready
+                max_concurrency: 1
+                status: running
+                grader_results:
+                  passed: false
+                ledger_summary:
+                  request_count: 0
+                  attempt_count: 0
+                  failover_count: 0
+                  error_count: 0
+                  input_tokens: 0
+                  output_tokens: 0
+                  cache_read_tokens: 0
+                  cache_write_tokens: 0
+                  reasoning_tokens: 0
+                  total_latency_ms: 0
+                  total_cost_amount: "0"
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /eval/trials/{trial}:drive:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: trial
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: driveEvalTrial
+      summary: 在就绪的临时沙箱内自动执行种子检出/校验、可选任务提示词或命令配方并默认完成试炼与回收
+      tags: [agent-eval]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DriveEvalTrialRequest"
+            example:
+              task_prompt: "Run unit tests and summarize failures."
+              auto_complete: true
+      responses:
+        "200":
+          description: 驱动执行后的试炼记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalTrial"
+              example:
+                id: evt_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                run_id: evr_01j9example0000000000000001
+                suite_id: evs_01j9example0000000000000001
+                run_kind: agent_eval
+                arm_key: control
+                target_id: tgt_01j9example0000000000000001
+                route_group_id: mrg_01j9example0000000000000001
+                requested_model: claude-sonnet
+                agent_version: ""
+                instance_id: ins_01j9example0000000000000001
+                instance_state: deleting
+                seed_status: ready
+                max_concurrency: 1
+                status: passed
+                grader_results:
+                  passed: true
+                ledger_summary:
+                  request_count: 1
+                  attempt_count: 1
+                  failover_count: 0
+                  error_count: 0
+                  input_tokens: 100
+                  output_tokens: 50
+                  cache_read_tokens: 0
+                  cache_write_tokens: 0
+                  reasoning_tokens: 0
+                  total_latency_ms: 120
+                  total_cost_amount: "0.001"
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /eval/trials/{trial}:complete:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -37401,6 +37536,12 @@ components:
           type: string
         agent_version:
           type: string
+          description: 面向单/多内置 Agent 的版本钉死表达式（如 claude-code=2.1.300）；也可使用结构化 agent_versions
+        agent_versions:
+          type: object
+          additionalProperties:
+            type: string
+          description: 供给临时沙箱时写入的内置 Agent 版本映射（如 {"claude-code":"2.1.300"}）
         plugin_id:
           type: string
         eval_approval_id:
@@ -37682,10 +37823,21 @@ components:
           type: string
         route_group_id:
           type: string
+        requested_model:
+          type: string
         agent_version:
           type: string
         instance_id:
           type: string
+        instance_state:
+          type: string
+          description: 关联临时沙箱实例的实时生命周期状态（pending/provisioning/starting/running/failed/deleting/purged）
+        seed_status:
+          type: string
+          description: 种子仓库/快照准备状态（pending/ready/failed）
+        seed_digest_observed:
+          type: string
+          description: 实测校验通过的种子摘要或源快照 ID
         eval_approval_id:
           type: string
         eval_approval_digest:
@@ -37748,6 +37900,17 @@ components:
           $ref: "#/components/schemas/EvalContractCheckSummary"
         infra_error:
           type: string
+    DriveEvalTrialRequest:
+      type: object
+      properties:
+        task_prompt:
+          type: string
+          description: 可选任务提示词；通过 /opt/opengent/bin/og-eval-run 经沙箱本地模型网关代理以 Arm 钉死模型执行（原文不跨越 init.sock）
+        task_recipe:
+          $ref: "#/components/schemas/EvalVerifyRecipe"
+        auto_complete:
+          type: boolean
+          description: 是否在种子与任务完成后立即执行 verify_recipe 裁决、账本聚合与沙箱回收（默认 true）
     EvalTrialPayload:
       type: object
       required: [id, trial_id, request_id, request_body, response_body, truncated, occurred_at, expires_at]

@@ -72,6 +72,9 @@ var allowedVerifyExtraEnv = map[string]bool{
 	"OPENGENT_T3_ADDR":             true,
 	"OPENGENT_MODEL_GATEWAY_URL":   true,
 	"OPENGENT_MODEL_GATEWAY_TOKEN": true,
+	"OPENGENT_EVAL_MODEL":          true,
+	"OPENGENT_EVAL_ROUTE_GROUP":    true,
+	"OPENGENT_EVAL_AGENT_VERSION":  true,
 }
 
 var recipeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)

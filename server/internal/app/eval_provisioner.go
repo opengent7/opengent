@@ -41,16 +41,22 @@ func (p evalTrialProvisioner) ProvisionTrialInstance(ctx context.Context, q *sql
 		}
 		return "", err
 	}
+	var forkSnap string
+	if req.SeedKind == eval.SeedKindForkSnapshotRO {
+		forkSnap = req.SeedRef
+	}
 	op, err := p.instances.CreateEphemeralInTx(ctx, q, tx, principal, service.EphemeralInstanceInput{
-		TenantID:      req.TenantID,
-		ProjectID:     req.ProjectID,
-		OwnerID:       req.OwnerID,
-		Name:          "eval-" + req.TrialID,
-		InstanceClass: req.InstanceClass,
-		TargetID:      req.TargetID,
-		OwnerKind:     domain.EphemeralOwnerAgentEval,
-		OwnerRefID:    req.TrialID,
-		MaxLifetime:   req.MaxLifetime,
+		TenantID:       req.TenantID,
+		ProjectID:      req.ProjectID,
+		OwnerID:        req.OwnerID,
+		Name:           "eval-" + req.TrialID,
+		InstanceClass:  req.InstanceClass,
+		TargetID:       req.TargetID,
+		OwnerKind:      domain.EphemeralOwnerAgentEval,
+		OwnerRefID:     req.TrialID,
+		MaxLifetime:    req.MaxLifetime,
+		AgentVersions:  req.AgentVersions,
+		ForkSnapshotID: forkSnap,
 	}, lifecycle.Actor{UserID: req.OwnerID})
 	if err != nil {
 		return "", err

@@ -117,6 +117,8 @@ var extendedOperationPrefixes = []string{
 	"GetEvalRun",
 	"FinishEvalRun",
 	"ClaimEvalTrial",
+	"GetEvalTrial",
+	"DriveEvalTrial",
 	"CompleteEvalTrial",
 	"ListEvalTrialPayloads",
 	"ListEvalRecordedFixtures",

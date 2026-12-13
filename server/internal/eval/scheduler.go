@@ -29,8 +29,12 @@ func ValidateSuiteSeed(seedKind, seedRef string) (string, error) {
 	default:
 		return "", errs.New(errs.CodeInvalidArgument, fmt.Sprintf("unsupported eval seed_kind %q (want %q or %q)", kind, SeedKindGitRef, SeedKindForkSnapshotRO))
 	}
-	if strings.TrimSpace(seedRef) == "" {
+	ref := strings.TrimSpace(seedRef)
+	if ref == "" {
 		return "", errs.New(errs.CodeInvalidArgument, "eval suite seed_ref is required")
+	}
+	if strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, "\x00\r\n\t ") || strings.Contains(strings.ToLower(ref), "ext::") {
+		return "", errs.New(errs.CodeInvalidArgument, "eval suite seed_ref contains forbidden characters or protocol")
 	}
 	return kind, nil
 }

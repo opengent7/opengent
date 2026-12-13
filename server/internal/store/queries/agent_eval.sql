@@ -107,27 +107,30 @@ RETURNING id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary
 
 -- name: CreateEvalTrial :one
 INSERT INTO eval_trials (
-    id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
-    instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, started_at
+    id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, requested_model, agent_version,
+    instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, seed_status, started_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9,
-    $10, $11, $12, $13, $14, $15
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+    $11, $12, $13, $14, $15, $16, $17
 )
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at;
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed;
 
 -- name: GetEvalTrial :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed
 FROM eval_trials
 WHERE tenant_id = $1 AND id = $2;
 
 -- name: GetEvalTrialByInstance :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed
 FROM eval_trials
 WHERE tenant_id = $1 AND instance_id = $2
 ORDER BY created_at DESC
@@ -136,10 +139,33 @@ LIMIT 1;
 -- name: ListEvalTrialsByRun :many
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed
 FROM eval_trials
 WHERE tenant_id = $1 AND run_id = $2
 ORDER BY created_at, id;
+
+-- name: UpdateEvalTrialSeedStatus :one
+UPDATE eval_trials
+SET seed_status = $3,
+    seed_digest_observed = $4,
+    updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+          instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed;
+
+-- name: ReconcileAbandonedEvalTrial :execrows
+UPDATE eval_trials
+SET status = 'infra_error',
+    block_reason = $3,
+    grader_results = $4,
+    finished_at = COALESCE(finished_at, now()),
+    updated_at = now()
+WHERE tenant_id = $1
+  AND id = $2
+  AND status IN ('queued', 'running');
 
 -- name: CountActiveEvalTrialsForRoute :one
 SELECT count(*)::bigint
@@ -159,14 +185,18 @@ SET status = $3,
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at;
+          grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+          requested_model, seed_status, seed_digest_observed;
 
 -- name: ResolveEvalTrialGatewayBinding :one
--- Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + suite capture lookup (D-144 M3/M4).
+-- Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + Arm route/model pinning + suite capture lookup (D-144 M3/M4).
 SELECT
     t.id AS trial_id,
     t.run_id,
     t.suite_id,
+    t.route_group_id,
+    t.requested_model,
+    COALESCE(rg.model_slug, '')::text AS route_group_model_slug,
     t.eval_approval_id,
     t.eval_approval_digest,
     COALESCE(a.plugin_id, '') AS approval_plugin_id,
@@ -176,6 +206,7 @@ SELECT
     s.capture_epoch
 FROM eval_trials t
 JOIN eval_suites s ON s.tenant_id = t.tenant_id AND s.id = t.suite_id
+LEFT JOIN model_route_groups rg ON rg.tenant_id = t.tenant_id AND rg.id = t.route_group_id
 LEFT JOIN plugin_eval_approvals a ON a.tenant_id = t.tenant_id AND a.id = t.eval_approval_id
 LEFT JOIN model_gateway_provider_plugins p ON p.tenant_id = a.tenant_id AND p.id = a.plugin_id
 WHERE t.tenant_id = $1 AND t.id = $2;

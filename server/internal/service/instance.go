@@ -399,6 +399,7 @@ type CreateInstanceInput struct {
 	customImage      *instanceCustomImage
 	skipQuota        bool
 	ephemeralLease   *ephemeralLeaseSpec
+	forkSnapshotID   string
 }
 
 type ephemeralLeaseSpec struct {
@@ -1377,7 +1378,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 			return err
 		}
 	}
-	agentVersions, err := checkMemberAgentVersions(ctx, q, sc.TenantID, in.AgentVersions)
+	agentVersions, err := checkAgentVersions(ctx, q, sc.TenantID, in.AgentVersions, in.ephemeralLease == nil)
 	if err != nil {
 		return err
 	}
@@ -1388,10 +1389,47 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 			return err
 		}
 	}
-	op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpCreate, domain.StatePending,
-		actor, in.IdempotencyKey)
-	if err != nil {
-		return err
+	var op sqlc.Operation
+	if in.ephemeralLease != nil && in.forkSnapshotID != "" {
+		if err := s.requireSnapshots(); err != nil {
+			return err
+		}
+		op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestore, domain.StateProvisioning,
+			actor, in.IdempotencyKey)
+		if err != nil {
+			return err
+		}
+		if op, err = q.SetOperationSnapshotParams(ctx, sqlc.SetOperationSnapshotParamsParams{
+			TenantID:          op.TenantID,
+			ID:                op.ID,
+			RestoreSnapshotID: text(in.forkSnapshotID),
+			ResumeState:       string(domain.StatePending),
+			RebuildTargetID:   targetID,
+		}); err != nil {
+			return err
+		}
+		actorType, actorID := audit.ActorUser, ownerID
+		if actor.System {
+			actorType, actorID = audit.ActorSystem, "agent-eval"
+		}
+		if _, err := issueRestoreGrantInTx(ctx, q, s.clock, s.audit, CrossInstanceRestoreGrantInput{
+			TenantID:         sc.TenantID,
+			OwnerID:          ownerID,
+			SourceSnapshotID: in.forkSnapshotID,
+			DestInstanceID:   inst.ID,
+			OperationID:      op.ID,
+			ReadOnly:         true,
+			ActorType:        actorType,
+			ActorID:          actorID,
+		}); err != nil {
+			return err
+		}
+	} else {
+		op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpCreate, domain.StatePending,
+			actor, in.IdempotencyKey)
+		if err != nil {
+			return err
+		}
 	}
 	if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {
 		return err

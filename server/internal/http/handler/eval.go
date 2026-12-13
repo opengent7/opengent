@@ -148,6 +148,37 @@ func (a *API) ClaimEvalTrial(ctx context.Context, req gen.ClaimEvalTrialRequestO
 	return gen.ClaimEvalTrial201JSONResponse(evalTrialDTO(tr)), nil
 }
 
+func (a *API) GetEvalTrial(ctx context.Context, req gen.GetEvalTrialRequestObject) (gen.GetEvalTrialResponseObject, error) {
+	if err := a.requireEvals(); err != nil {
+		return nil, err
+	}
+	tr, err := a.Evals.TenantGetTrial(ctx, req.Trial)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetEvalTrial200JSONResponse(evalTrialDTO(tr)), nil
+}
+
+func (a *API) DriveEvalTrial(ctx context.Context, req gen.DriveEvalTrialRequestObject) (gen.DriveEvalTrialResponseObject, error) {
+	if err := a.requireEvals(); err != nil {
+		return nil, err
+	}
+	var in eval.DriveTrialInput
+	if req.Body != nil {
+		in.TaskPrompt = deref(req.Body.TaskPrompt)
+		in.AutoComplete = req.Body.AutoComplete
+		if req.Body.TaskRecipe != nil {
+			r := evalVerifyRecipeFromDTO(req.Body.TaskRecipe)
+			in.TaskRecipe = &r
+		}
+	}
+	tr, err := a.Evals.TenantDriveTrial(ctx, req.Trial, in)
+	if err != nil {
+		return nil, err
+	}
+	return gen.DriveEvalTrial200JSONResponse(evalTrialDTO(tr)), nil
+}
+
 func (a *API) CompleteEvalTrial(ctx context.Context, req gen.CompleteEvalTrialRequestObject) (gen.CompleteEvalTrialResponseObject, error) {
 	if err := a.requireEvals(); err != nil {
 		return nil, err
@@ -272,11 +303,19 @@ func evalSuiteDTO(s eval.Suite) gen.EvalSuite {
 }
 
 func evalArmFromDTO(a gen.EvalArmSpec) eval.ArmSpec {
+	var agentVersions map[string]string
+	if a.AgentVersions != nil && len(*a.AgentVersions) > 0 {
+		agentVersions = make(map[string]string, len(*a.AgentVersions))
+		for k, v := range *a.AgentVersions {
+			agentVersions[k] = v
+		}
+	}
 	return eval.ArmSpec{
 		ArmKey:          a.ArmKey,
 		RouteGroupID:    a.RouteGroupId,
 		RequestedModel:  deref(a.RequestedModel),
 		AgentVersion:    deref(a.AgentVersion),
+		AgentVersions:   agentVersions,
 		PluginID:        deref(a.PluginId),
 		EvalApprovalID:  deref(a.EvalApprovalId),
 		MaxConcurrency:  deref(a.MaxConcurrency),
@@ -285,11 +324,20 @@ func evalArmFromDTO(a gen.EvalArmSpec) eval.ArmSpec {
 }
 
 func evalArmDTO(a eval.ArmSpec) gen.EvalArmSpec {
+	var agentVersions *map[string]string
+	if len(a.AgentVersions) > 0 {
+		cp := make(map[string]string, len(a.AgentVersions))
+		for k, v := range a.AgentVersions {
+			cp[k] = v
+		}
+		agentVersions = &cp
+	}
 	return gen.EvalArmSpec{
 		ArmKey:          a.ArmKey,
 		RouteGroupId:    a.RouteGroupID,
 		RequestedModel:  optStr(a.RequestedModel),
 		AgentVersion:    optStr(a.AgentVersion),
+		AgentVersions:   agentVersions,
 		PluginId:        optStr(a.PluginID),
 		EvalApprovalId:  optStr(a.EvalApprovalID),
 		MaxConcurrency:  optPos(a.MaxConcurrency),
@@ -396,8 +444,12 @@ func evalTrialDTO(tr eval.Trial) gen.EvalTrial {
 		ArmKey:             tr.ArmKey,
 		TargetId:           tr.TargetID,
 		RouteGroupId:       tr.RouteGroupID,
+		RequestedModel:     optStr(tr.RequestedModel),
 		AgentVersion:       tr.AgentVersion,
 		InstanceId:         optStr(tr.InstanceID),
+		InstanceState:      optStr(tr.InstanceState),
+		SeedStatus:         optStr(tr.SeedStatus),
+		SeedDigestObserved: optStr(tr.SeedDigestObserved),
 		EvalApprovalId:     optStr(tr.EvalApprovalID),
 		EvalApprovalDigest: optStr(tr.EvalApprovalDigest),
 		MaxConcurrency:     tr.MaxConcurrency,

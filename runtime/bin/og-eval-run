@@ -1,0 +1,97 @@
+#!/bin/sh
+set -eu
+exec python3 - "$@" <<'__OPENGENT_EVAL_RUN_PY__'
+"""OpenGent AgentEval task runner (/opt/opengent/bin/og-eval-run).
+
+Executes a single AgentEval prompt turn inside the ephemeral trial sandbox
+against the local runtime-agent Model Gateway loopback proxy
+($OPENGENT_MODEL_GATEWAY_URL/m/chat/v1/chat/completions) using the sandbox's
+placeholder bearer token ($OPENGENT_MODEL_GATEWAY_TOKEN).
+
+Security (D-144 R2):
+- Never prints prompts, model responses, or tokens to stdout/stderr.
+- Persists raw response strictly inside /workspace/.opengent/eval/task-output.json (0600).
+- Emits strictly metadata on stdout: PASS eval_task_run status=200
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import pathlib
+import sys
+import urllib.error
+import urllib.request
+
+
+def fail(msg: str, code: int = 1) -> None:
+    sys.stderr.write(f"og-eval-run: {msg}\n")
+    sys.exit(code)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="OpenGent AgentEval prompt turn runner")
+    parser.add_argument("--model", required=True, help="Arm model slug to send to Model Gateway")
+    parser.add_argument("--prompt-b64", required=True, help="Base64-encoded user prompt")
+    parser.add_argument("--workspace", default=os.environ.get("OPENGENT_EVAL_WORKSPACE", "/workspace"))
+    args = parser.parse_args()
+
+    gw_url = (os.environ.get("OPENGENT_MODEL_GATEWAY_URL") or "").strip().rstrip("/")
+    gw_token = (os.environ.get("OPENGENT_MODEL_GATEWAY_TOKEN") or "").strip()
+    if not gw_url or not gw_token:
+        fail("OPENGENT_MODEL_GATEWAY_URL and OPENGENT_MODEL_GATEWAY_TOKEN are required")
+
+    try:
+        prompt = base64.b64decode(args.prompt_b64.encode("ascii"), validate=True).decode("utf-8")
+    except Exception:
+        fail("invalid --prompt-b64 payload")
+    if not prompt.strip():
+        fail("prompt must not be empty")
+
+    payload = json.dumps(
+        {
+            "model": args.model,
+            "stream": False,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+    req = urllib.request.Request(
+        f"{gw_url}/m/chat/v1/chat/completions",
+        data=payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {gw_token}",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            status = resp.status
+            body = resp.read()
+    except urllib.error.HTTPError as exc:
+        fail(f"model gateway returned HTTP {exc.code}", code=2)
+    except Exception as exc:
+        fail(f"model gateway call failed: {type(exc).__name__}", code=2)
+
+    if status < 200 or status >= 300:
+        fail(f"model gateway returned unexpected status {status}", code=2)
+
+    out_dir = pathlib.Path(args.workspace) / ".opengent" / "eval"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "task-output.json"
+    fd = os.open(str(out_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, body)
+    finally:
+        os.close(fd)
+
+    print(f"PASS eval_task_run status={status}")
+
+
+if __name__ == "__main__":
+    main()
+__OPENGENT_EVAL_RUN_PY__

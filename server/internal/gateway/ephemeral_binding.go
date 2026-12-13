@@ -22,10 +22,12 @@ type EphemeralLeaseBinding struct {
 	// FixtureDigest pins the synthetic Gate B fixture when OwnerKind == runtime_verification.
 	FixtureDigest string
 
-	// Eval attribution & live #31 approval fields (M3/M4, populated only when OwnerKind == agent_eval).
+	// Eval attribution, Arm pinning & live #31 approval fields (M3/M4, populated only when OwnerKind == agent_eval).
 	SuiteID            string
 	RunID              string
 	TrialID            string
+	RouteGroupID       string
+	RequestedModel     string
 	EvalApprovalID     string
 	EvalApprovalPlugin string
 	EvalApprovalDigest string

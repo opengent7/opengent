@@ -276,12 +276,27 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 		}
 		var instArg pgtype.Text
 		trialID := ids.New(ids.EvalTrial)
+		suite, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: in.SuiteID})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.NotFound("eval suite")
+			}
+			return err
+		}
+		seedStatus := ""
+		if strings.TrimSpace(suite.SeedRef) != "" {
+			seedStatus = SeedStatusPending
+		}
 		if instID := strings.TrimSpace(in.InstanceID); instID != "" {
 			if err := checkTrialInstanceBindable(ctx, q, in.TenantID, in.ProjectID, instID); err != nil {
 				return err
 			}
 			instArg = pgtype.Text{String: instID, Valid: true}
 		} else if s.provisioner != nil {
+			agentVersions, verr := ParseArmAgentVersions(in.Arm, true)
+			if verr != nil {
+				return verr
+			}
 			instID, err := s.provisioner.ProvisionTrialInstance(ctx, q, tx, TrialInstanceRequest{
 				TenantID:      in.TenantID,
 				ProjectID:     in.ProjectID,
@@ -289,6 +304,9 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 				TrialID:       trialID,
 				TargetID:      in.TargetID,
 				InstanceClass: strings.TrimSpace(in.InstanceClass),
+				SeedKind:      suite.SeedKind,
+				SeedRef:       strings.TrimSpace(suite.SeedRef),
+				AgentVersions: agentVersions,
 				MaxLifetime:   DefaultTrialInstanceLifetime,
 			})
 			if err != nil {
@@ -305,22 +323,30 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			ArmKey:             in.Arm.ArmKey,
 			TargetID:           in.TargetID,
 			RouteGroupID:       in.Arm.RouteGroupID,
+			RequestedModel:     strings.TrimSpace(in.Arm.RequestedModel),
 			AgentVersion:       in.Arm.AgentVersion,
 			InstanceID:         instArg,
 			EvalApprovalID:     approvalArg,
 			EvalApprovalDigest: pinnedDigest,
 			MaxConcurrency:     limit,
 			Status:             TrialStatusRunning,
+			SeedStatus:         seedStatus,
 			StartedAt:          pgtype.Timestamptz{Time: now, Valid: true},
 		})
 		if err != nil {
 			return err
 		}
 		out = mapTrialRow(row)
+		if out.InstanceID != "" {
+			if st, serr := loadTrialInstanceState(ctx, q, in.TenantID, out.InstanceID); serr == nil {
+				out.InstanceState = st
+			}
+		}
 		return s.recordAudit(ctx, q, in.TenantID, in.ActorID, "claimEvalTrial", "eval_trial", out.ID, map[string]any{
 			"run_id":           out.RunID,
 			"arm_key":          out.ArmKey,
 			"target_id":        out.TargetID,
+			"requested_model":  out.RequestedModel,
 			"eval_approval_id": out.EvalApprovalID,
 			"max_concurrency":  out.MaxConcurrency,
 			"instance_id":      out.InstanceID,
@@ -350,6 +376,7 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 		tr            Trial
 		suite         Suite
 		instanceBound bool
+		instState     string
 	)
 	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
@@ -371,6 +398,10 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 			if err != nil {
 				return err
 			}
+			instState, err = loadTrialInstanceState(ctx, q, in.TenantID, tr.InstanceID)
+			if err != nil {
+				return err
+			}
 		}
 		return nil
 	}); err != nil {
@@ -380,6 +411,17 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 		// Never execute verify recipes or read ledgers on an instance whose immutable lease does not
 		// prove it is this trial's ephemeral AgentEval sandbox (owner-private red line, D-144).
 		in.InfraErr = "instance_binding_unverified"
+	}
+	if instanceBound && strings.TrimSpace(in.InfraErr) == "" {
+		switch domain.InstanceState(instState) {
+		case domain.StateFailed:
+			in.InfraErr = "trial_sandbox_failed"
+		case domain.StatePending, domain.StateProvisioning, domain.StateStarting:
+			if len(suite.VerifyRecipe.Command) > 0 {
+				return Trial{}, errs.New(errs.CodeInvalidState, "trial sandbox is not running yet").
+					WithDetails(map[string]any{"instance_id": tr.InstanceID, "instance_state": instState})
+			}
+		}
 	}
 
 	var verifyRes *oginit.VerifyResult
@@ -484,6 +526,11 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 			}
 			instanceReleased = released
 		}
+		if out.InstanceID != "" {
+			if st, serr := loadTrialInstanceState(ctx, q, in.TenantID, out.InstanceID); serr == nil {
+				out.InstanceState = st
+			}
+		}
 		return s.recordAudit(ctx, q, in.TenantID, in.ActorID, "completeEvalTrial", "eval_trial", out.ID, map[string]any{
 			"status":            out.Status,
 			"block_reason":      out.BlockReason,
@@ -499,17 +546,20 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 	return out, nil
 }
 
-// FinishRun aggregates all Trial-level A/B arms into a RunSummary (advisory by default).
+// FinishRun reconciles any abandoned/unfinished trials (marking them infra_error and releasing
+// their ephemeral sandboxes in the same transaction) and aggregates all Trial-level A/B arms.
 func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string) (Run, error) {
 	var out Run
 	scope := store.Scope{TenantID: tenantID, UserID: actorID}
-	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if _, err := q.GetEvalRun(ctx, sqlc.GetEvalRunParams{TenantID: tenantID, ID: runID}); err != nil {
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+		runRow, err := q.GetEvalRun(ctx, sqlc.GetEvalRunParams{TenantID: tenantID, ID: runID})
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errs.NotFound("eval run")
 			}
 			return err
 		}
+		runModel := mapRunRow(runRow)
 		trialRows, err := q.ListEvalTrialsByRun(ctx, sqlc.ListEvalTrialsByRunParams{
 			TenantID: tenantID,
 			RunID:    runID,
@@ -520,8 +570,69 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 		trials := make([]Trial, 0, len(trialRows))
 		allBlocked := len(trialRows) > 0
 		anyBlocked := false
+		reconciledTrials := 0
+		releasedInstances := 0
 		for _, r := range trialRows {
 			tr := mapTrialRow(r)
+			if tr.Status == TrialStatusQueued || tr.Status == TrialStatusRunning {
+				const reason = "run_finished_before_trial_completed"
+				var (
+					ledger     LedgerSummary
+					leaseBound bool
+				)
+				if tr.InstanceID != "" {
+					leaseBound, err = trialInstanceLeaseBound(ctx, q, tenantID, tr.InstanceID, tr.ID)
+					if err != nil {
+						return err
+					}
+					if leaseBound {
+						if ev, lerr := q.SummarizeInstanceLLMLedgerForEval(ctx, sqlc.SummarizeInstanceLLMLedgerForEvalParams{
+							TenantID: tenantID, InstanceID: tr.InstanceID,
+						}); lerr == nil {
+							att, _ := q.SummarizeInstanceLLMAttemptsForEval(ctx, sqlc.SummarizeInstanceLLMAttemptsForEvalParams{
+								TenantID: tenantID, InstanceID: tr.InstanceID,
+							})
+							ledger = LedgerSummary{
+								RequestCount:    ev.RequestCount,
+								AttemptCount:    att.AttemptCount,
+								FailoverCount:   att.FailoverCount,
+								ErrorCount:      ev.ErrorCount,
+								InputTokens:     ev.InputTokens,
+								OutputTokens:    ev.OutputTokens,
+								CacheReadTokens: ev.CacheReadTokens,
+								CacheWriteToken: ev.CacheWriteTokens,
+								ReasoningTokens: ev.ReasoningTokens,
+								TotalLatencyMS:  ev.TotalLatencyMs,
+								TotalCostAmount: ev.TotalCostAmount,
+							}
+						}
+					}
+				}
+				graderJSON, _ := json.Marshal(GraderResults{Passed: false, FailureReason: reason})
+				ledgerJSON, _ := json.Marshal(ledger)
+				updated, uerr := q.FinishEvalTrial(ctx, sqlc.FinishEvalTrialParams{
+					TenantID:      tenantID,
+					ID:            tr.ID,
+					Status:        TrialStatusInfraError,
+					BlockReason:   reason,
+					GraderResults: graderJSON,
+					LedgerSummary: ledgerJSON,
+				})
+				if uerr != nil {
+					return uerr
+				}
+				tr = mapTrialRow(updated)
+				reconciledTrials++
+				if leaseBound && s.provisioner != nil {
+					rel, rerr := s.provisioner.ReleaseTrialInstance(ctx, q, tx, tenantID, tr.InstanceID, tr.ID)
+					if rerr != nil {
+						return rerr
+					}
+					if rel {
+						releasedInstances++
+					}
+				}
+			}
 			trials = append(trials, tr)
 			if tr.Status == TrialStatusBlocked {
 				anyBlocked = true
@@ -529,7 +640,7 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 				allBlocked = false
 			}
 		}
-		summary := CompareTrialArms(VerdictModeAdvisory, nil, trials)
+		summary := CompareTrialArms(runModel.VerdictMode, runModel.Arms, trials)
 		status := RunStatusCompleted
 		if allBlocked && anyBlocked {
 			status = RunStatusBlocked
@@ -546,9 +657,11 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 		}
 		out = mapRunRow(row)
 		return s.recordAudit(ctx, q, tenantID, actorID, "finishEvalRun", "eval_run", out.ID, map[string]any{
-			"status":       out.Status,
-			"verdict_mode": out.VerdictMode,
-			"arms":         len(summary.Arms),
+			"status":             out.Status,
+			"verdict_mode":       out.VerdictMode,
+			"arms":               len(summary.Arms),
+			"reconciled_trials":  reconciledTrials,
+			"released_instances": releasedInstances,
 		})
 	})
 	if err != nil {
@@ -638,8 +751,11 @@ func mapTrialRow(r sqlc.EvalTrial) Trial {
 		ArmKey:             r.ArmKey,
 		TargetID:           r.TargetID,
 		RouteGroupID:       r.RouteGroupID,
+		RequestedModel:     r.RequestedModel,
 		AgentVersion:       r.AgentVersion,
 		InstanceID:         r.InstanceID.String,
+		SeedStatus:         r.SeedStatus,
+		SeedDigestObserved: r.SeedDigestObserved,
 		EvalApprovalID:     r.EvalApprovalID.String,
 		EvalApprovalDigest: r.EvalApprovalDigest,
 		MaxConcurrency:     r.MaxConcurrency,

@@ -93,14 +93,15 @@ type Suite struct {
 
 // ArmSpec defines one arm in a Trial-level A/B comparison (D-144 (e): NO /m/ shadow traffic).
 type ArmSpec struct {
-	ArmKey          string `json:"arm_key"`
-	RouteGroupID    string `json:"route_group_id"`
-	RequestedModel  string `json:"requested_model,omitempty"`
-	AgentVersion    string `json:"agent_version,omitempty"`
-	PluginID        string `json:"plugin_id,omitempty"`
-	EvalApprovalID  string `json:"eval_approval_id,omitempty"`
-	MaxConcurrency  int32  `json:"max_concurrency,omitempty"`
-	ShadowDuplicate bool   `json:"shadow_duplicate,omitempty"`
+	ArmKey          string            `json:"arm_key"`
+	RouteGroupID    string            `json:"route_group_id"`
+	RequestedModel  string            `json:"requested_model,omitempty"`
+	AgentVersion    string            `json:"agent_version,omitempty"`
+	AgentVersions   map[string]string `json:"agent_versions,omitempty"`
+	PluginID        string            `json:"plugin_id,omitempty"`
+	EvalApprovalID  string            `json:"eval_approval_id,omitempty"`
+	MaxConcurrency  int32             `json:"max_concurrency,omitempty"`
+	ShadowDuplicate bool              `json:"shadow_duplicate,omitempty"`
 }
 
 type Run struct {
@@ -128,8 +129,12 @@ type Trial struct {
 	ArmKey             string        `json:"arm_key"`
 	TargetID           string        `json:"target_id"`
 	RouteGroupID       string        `json:"route_group_id"`
+	RequestedModel     string        `json:"requested_model,omitempty"`
 	AgentVersion       string        `json:"agent_version"`
 	InstanceID         string        `json:"instance_id,omitempty"`
+	InstanceState      string        `json:"instance_state,omitempty"`
+	SeedStatus         string        `json:"seed_status,omitempty"`
+	SeedDigestObserved string        `json:"seed_digest_observed,omitempty"`
 	EvalApprovalID     string        `json:"eval_approval_id,omitempty"`
 	EvalApprovalDigest string        `json:"eval_approval_digest,omitempty"`
 	MaxConcurrency     int32         `json:"max_concurrency"`
