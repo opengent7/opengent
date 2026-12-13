@@ -209,6 +209,19 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 			if projectIDFilter != "" && actual.ProjectID != projectIDFilter {
 				diffs = append(diffs, fmt.Sprintf("projectId: actual=%q expected=%q", actual.ProjectID, projectIDFilter))
 			}
+			// R22 P2-13: Detect ownership drift or nested non-canonical qualified boundThreadId prefixes!
+			if boundRaw := strings.TrimSpace(actual.BoundThreadID); boundRaw != "" {
+				if berr := validateThreadIDCanonical("boundThreadId", boundRaw); berr != nil {
+					diffs = append(diffs, fmt.Sprintf("boundThreadId: %v", berr))
+				} else if boundEmbProj := embeddedThreadProject(boundRaw); boundEmbProj != "" {
+					actualProj := strings.TrimSpace(actual.ProjectID)
+					if actualProj != "" && boundEmbProj != actualProj {
+						diffs = append(diffs, fmt.Sprintf("boundThreadId: qualified project %q conflicts with schedule projectId %q", boundEmbProj, actualProj))
+					} else if projectIDFilter != "" && boundEmbProj != projectIDFilter {
+						diffs = append(diffs, fmt.Sprintf("boundThreadId: qualified project %q conflicts with expected projectId %q", boundEmbProj, projectIDFilter))
+					}
+				}
+			}
 			if strings.TrimSpace(actual.Title) != strings.TrimSpace(exp.DisplayName) {
 				safeActualTitle := actual.Title
 				if checkNoSecrets(safeActualTitle) != nil {

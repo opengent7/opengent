@@ -860,8 +860,12 @@ func runReport(args []string, stdout io.Writer) error {
 	}
 	state := ComputeLedgerState(loaded, events, corrupt, *projectID, newTasksPtr)
 	if sinceProvided {
-		state.CycleNewTasks = *newTasksPtr
-		state.CycleNewTaskKeys = cycleKeys
+		cnt := *newTasksPtr
+		if cycleKeys == nil {
+			cycleKeys = []string{}
+		}
+		state.CycleNewTasks = &cnt
+		state.CycleNewTaskKeys = &cycleKeys
 	}
 	if *format == "json" {
 		return writeJSON(stdout, state)
