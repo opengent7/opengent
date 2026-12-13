@@ -126,9 +126,14 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		}
 		stopTelemetry := attachGatewayTelemetryAndAlerts(cfg, db, box, queue, proxy, logger)
 		defer stopTelemetry()
-		if proxy.ModelGateway != nil && proxy.ModelGateway.MagpiePlugins != nil {
-			defer func() { _ = proxy.ModelGateway.MagpiePlugins.Close() }()
-		}
+		// 注册于 stopCred / stopHTTP 之前（defer LIFO）：退出时先停接新请求，再排空异步 Eval 正文队列并关闭插件宿主，最后才关闭 db。
+		defer func() {
+			drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := proxy.Close(drainCtx); err != nil {
+				logger.Warn("credential proxy shutdown incomplete", "error", err)
+			}
+		}()
 		stopCred, errc, err := serveCredentialProxy(proxy, cfg, ca, logger.With("component", "credential-proxy"), extra(relayLn.credential)...)
 		if err != nil {
 			return err
@@ -417,7 +422,21 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 	if err != nil {
 		return nil, nil, err
 	}
-	return serveCredentialProxy(proxy, cfg, ca, logger, extra...)
+	stopCred, errc, err := serveCredentialProxy(proxy, cfg, ca, logger, extra...)
+	if err != nil {
+		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = proxy.Close(drainCtx)
+		return nil, nil, err
+	}
+	return func() {
+		stopCred()
+		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := proxy.Close(drainCtx); err != nil && logger != nil {
+			logger.Warn("credential proxy shutdown incomplete", "error", err)
+		}
+	}, errc, nil
 }
 
 func NewModelKeyEntry(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, logger *slog.Logger) (http.Handler, error) {
@@ -562,9 +581,15 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 			AllowedPrivateHosts: allowedPrivateHosts,
 		}
 		evalSvc := eval.NewService(eval.Options{
-			Store: db,
-			Box:   box,
-			Now:   clk.Now,
+			Store:      db,
+			Box:        box,
+			Invariants: metrics.Invariants(),
+			Now:        clk.Now,
+		})
+		evalPayloadQueue := gateway.NewAsyncEvalPayloadQueue(gateway.AsyncEvalPayloadQueueOptions{
+			Sink:    gatewayEvalPayloadSink{svc: evalSvc},
+			Metrics: metrics,
+			Logger:  logger.With("component", "eval-payload-queue"),
 		})
 		proxy.ModelGateway = &gateway.ModelGateway{
 			Limits:            wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
@@ -587,7 +612,7 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 			Continuations: creds, ContinuationTTL: mg.ContinuationTTL,
 			RevisionFencer:         creds,
 			EphemeralLeases:        service.NewDBEphemeralLeaseResolver(db),
-			EvalPayloads:           gatewayEvalPayloadSink{svc: evalSvc},
+			EvalPayloads:           evalPayloadQueue,
 			ProbeClient:            egress.NewGuardedClientWithOptions(nil, nil, transientProbeOpts),
 			SavedNativeProbeClient: egress.NewGuardedClientWithOptions(nil, nil, savedProbeOpts),
 		}

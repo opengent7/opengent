@@ -197,6 +197,15 @@ func (p *CredentialProxy) Clone() *CredentialProxy {
 	}
 }
 
+// Close drains background ModelGateway queues (including the bounded async Eval payload queue)
+// up to ctx deadline and releases plugin resources. Safe to call multiple times.
+func (p *CredentialProxy) Close(ctx context.Context) error {
+	if p == nil || p.ModelGateway == nil {
+		return nil
+	}
+	return p.ModelGateway.Close(ctx)
+}
+
 const forbiddenProviderAddress = "model provider address is not allowed: cloud metadata and link-local destinations are blocked; ask a tenant admin to change the provider's base URL"
 
 var placeholderHeaders = []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Api-Key", "Proxy-Authorization"}

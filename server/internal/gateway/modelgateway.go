@@ -183,6 +183,26 @@ func (g *ModelGateway) instanceID() string {
 	return g.autoInstanceID
 }
 
+// Close drains background ModelGateway workers (such as the bounded async Eval payload queue)
+// up to ctx deadline and closes plugin host processes. Safe to call multiple times.
+func (g *ModelGateway) Close(ctx context.Context) error {
+	if g == nil {
+		return nil
+	}
+	var errsList []error
+	if closer, ok := g.EvalPayloads.(interface{ Close(context.Context) error }); ok && closer != nil {
+		if err := closer.Close(ctx); err != nil {
+			errsList = append(errsList, err)
+		}
+	}
+	if g.MagpiePlugins != nil {
+		if err := g.MagpiePlugins.Close(); err != nil {
+			errsList = append(errsList, err)
+		}
+	}
+	return errors.Join(errsList...)
+}
+
 type ResolvedUpstreamURL struct {
 	URL              *url.URL
 	PathStyle        string

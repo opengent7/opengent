@@ -23,10 +23,13 @@ const blockedLogEvery = time.Minute
 
 // 所有 Prometheus 标签须严格有界，严禁包含 ID、查询串、请求头或正文。
 type ModelGatewayMetrics struct {
-	blocked        *prometheus.CounterVec
-	digestMismatch *prometheus.GaugeVec
-	policyEvals    *prometheus.CounterVec
-	invariants     *telemetry.InvariantMetrics
+	blocked               *prometheus.CounterVec
+	digestMismatch        *prometheus.GaugeVec
+	policyEvals           *prometheus.CounterVec
+	evalPayloadEvents     *prometheus.CounterVec
+	evalPayloadQueueDepth prometheus.Gauge
+	evalPayloadQueueBytes prometheus.Gauge
+	invariants            *telemetry.InvariantMetrics
 
 	mu   sync.Mutex
 	last map[blockedKey]*blockedLog
@@ -57,6 +60,18 @@ func NewModelGatewayMetrics(clk clock.Clock) *ModelGatewayMetrics {
 			Name: "opengent_model_gateway_policy_evaluations_total",
 			Help: "Model gateway declarative policy rule matches by mode and bounded action enum (D-127).",
 		}, []string{"mode", "action"}),
+		evalPayloadEvents: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "opengent_model_gateway_eval_payload_events_total",
+			Help: "Bounded async Eval trial payload queue events by bounded outcome enum (D-144 M4; metadata only).",
+		}, []string{"outcome"}),
+		evalPayloadQueueDepth: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "opengent_model_gateway_eval_payload_queue_depth",
+			Help: "Current number of scrubbed Eval trial payload events buffered in the Gateway async queue.",
+		}),
+		evalPayloadQueueBytes: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "opengent_model_gateway_eval_payload_queue_bytes",
+			Help: "Current total scrubbed body bytes buffered in the Gateway async Eval payload queue.",
+		}),
 		invariants: telemetry.NewInvariantMetrics(),
 		last:       map[blockedKey]*blockedLog{},
 		clk:        clk,
@@ -73,7 +88,50 @@ func (m *ModelGatewayMetrics) Register(reg prometheus.Registerer) error {
 	if err := reg.Register(m.policyEvals); err != nil {
 		return err
 	}
+	if err := reg.Register(m.evalPayloadEvents); err != nil {
+		return err
+	}
+	if err := reg.Register(m.evalPayloadQueueDepth); err != nil {
+		return err
+	}
+	if err := reg.Register(m.evalPayloadQueueBytes); err != nil {
+		return err
+	}
 	return m.invariants.Register(reg)
+}
+
+// Invariants exposes the shared bounded InvariantMetrics collector for co-located services
+// (such as eval.Service epoch-fencing counters).
+func (m *ModelGatewayMetrics) Invariants() *telemetry.InvariantMetrics {
+	if m == nil {
+		return nil
+	}
+	return m.invariants
+}
+
+func (m *ModelGatewayMetrics) evalPayloadEvent(outcome string) {
+	if m == nil {
+		return
+	}
+	switch outcome {
+	case evalPayloadOutcomeEnqueued,
+		evalPayloadOutcomePersisted,
+		evalPayloadOutcomeFenced,
+		evalPayloadOutcomeDroppedFull,
+		evalPayloadOutcomeDroppedClosed,
+		evalPayloadOutcomeError:
+	default:
+		return
+	}
+	m.evalPayloadEvents.WithLabelValues(outcome).Inc()
+}
+
+func (m *ModelGatewayMetrics) evalPayloadQueueState(depth int, bytes int64) {
+	if m == nil {
+		return
+	}
+	m.evalPayloadQueueDepth.Set(float64(depth))
+	m.evalPayloadQueueBytes.Set(float64(bytes))
 }
 
 // RecordInvariantViolation increments opengent_invariant_violation_total{name} with bounded cardinality (D-144 R5).
