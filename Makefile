@@ -235,6 +235,9 @@ harness-changed: ## 按当前变更路由到受影响双轨不变量与建议内
 harness-int: ## 按风险 Profile 运行白名单集成测试并校验 go test -json 终态（PROFILE=security|provider|recovery|runtime，DRY_RUN=1 预览）
 	node scripts/harness-audit.mjs --mode int --profile "$(PROFILE)" $(if $(filter 1,$(DRY_RUN)),--dry-run) $(if $(filter 1,$(JSON)),--json)
 
+harness-deadcode: ## 死代码增量诊断报告（Go deadcode + admin-web knip；仅周期巡检使用，不阻塞内循环）
+	node scripts/deadcode-report.mjs $(if $(filter 1,$(STRICT)),--strict)
+
 PR_PREP_ARGS ?=
 pr-prep: ## 提交 PR 前一键快速准备：按改动范围跳过无关镜像构建，仅在 t3code 变更且远端缺失制品时单次构建推送 t3code:<rev>
 	./scripts/pr-prep.sh $(PR_PREP_ARGS)

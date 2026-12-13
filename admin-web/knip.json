@@ -1,0 +1,36 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "src/routes/**/*.tsx",
+    "e2e/**/*.spec.ts",
+    "e2e-live/**/*.spec.ts",
+    "scripts/*.mjs",
+    "vite.config.ts",
+    "playwright.config.ts",
+    "playwright.live.config.ts"
+  ],
+  "project": ["src/**/*.{ts,tsx}"],
+  "ignore": [
+    "src/routeTree.gen.ts",
+    "src/gen/**"
+  ],
+  "ignoreDependencies": [
+    "@opengent/sdk",
+    "@tailwindcss/vite",
+    "@tanstack/router-plugin",
+    "@rolldown/plugin-babel",
+    "babel-plugin-react-compiler",
+    "tailwindcss",
+    "tw-animate-css",
+    "vite-plus",
+    "@shadcn/lint",
+    "shadcn"
+  ],
+  "vitest": {
+    "entry": ["src/**/*.test.{ts,tsx}", "src/test/**/*.ts"]
+  },
+  "playwright": {
+    "config": ["playwright.config.ts", "playwright.live.config.ts"]
+  }
+}
