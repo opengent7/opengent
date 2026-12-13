@@ -268,8 +268,11 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			approvalArg = pgtype.Text{String: appr.ID, Valid: true}
 		}
 		var instArg pgtype.Text
-		if strings.TrimSpace(in.InstanceID) != "" {
-			instArg = pgtype.Text{String: strings.TrimSpace(in.InstanceID), Valid: true}
+		if instID := strings.TrimSpace(in.InstanceID); instID != "" {
+			if err := checkTrialInstanceBindable(ctx, q, in.TenantID, in.ProjectID, instID); err != nil {
+				return err
+			}
+			instArg = pgtype.Text{String: instID, Valid: true}
 		}
 		row, err := q.CreateEvalTrial(ctx, sqlc.CreateEvalTrialParams{
 			ID:                 ids.New(ids.EvalTrial),
@@ -321,8 +324,9 @@ type CompleteTrialInput struct {
 // revocation/digest drift, persists the final status, and exports metadata-only OTLP telemetry.
 func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Trial, error) {
 	var (
-		tr    Trial
-		suite Suite
+		tr            Trial
+		suite         Suite
+		instanceBound bool
 	)
 	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
@@ -339,13 +343,24 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 		}
 		tr = mapTrialRow(trow)
 		suite = mapSuiteRow(srow)
+		if tr.InstanceID != "" {
+			instanceBound, err = trialInstanceLeaseBound(ctx, q, in.TenantID, tr.InstanceID, tr.ID)
+			if err != nil {
+				return err
+			}
+		}
 		return nil
 	}); err != nil {
 		return Trial{}, fmt.Errorf("load eval trial %s: %w", in.TrialID, err)
 	}
+	if tr.InstanceID != "" && !instanceBound && strings.TrimSpace(in.InfraErr) == "" {
+		// Never execute verify recipes or read ledgers on an instance whose immutable lease does not
+		// prove it is this trial's ephemeral AgentEval sandbox (owner-private red line, D-144).
+		in.InfraErr = "instance_binding_unverified"
+	}
 
 	var verifyRes *oginit.VerifyResult
-	if in.InfraErr == "" && s.verifier != nil && tr.InstanceID != "" && len(suite.VerifyRecipe.Command) > 0 {
+	if in.InfraErr == "" && s.verifier != nil && instanceBound && len(suite.VerifyRecipe.Command) > 0 {
 		vr, verr := s.verifier.RunVerify(ctx, in.TenantID, tr.InstanceID, suite.VerifyRecipe)
 		if verr != nil {
 			in.InfraErr = verr.Error()
@@ -391,7 +406,7 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 		}
 
 		var ledger LedgerSummary
-		if curRow.InstanceID.Valid && curRow.InstanceID.String != "" {
+		if instanceBound && curRow.InstanceID.Valid && curRow.InstanceID.String != "" {
 			ev, err := q.SummarizeInstanceLLMLedgerForEval(ctx, sqlc.SummarizeInstanceLLMLedgerForEvalParams{
 				TenantID:   in.TenantID,
 				InstanceID: curRow.InstanceID.String,

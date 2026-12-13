@@ -167,6 +167,24 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 		return err
 	}))
 
+	// Red line: a tenant admin must never bind a member's durable (owner-private) instance to a trial.
+	durableInstID := ids.New(ids.Instance)
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		_, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
+			ID: durableInstID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: ownerID,
+			Name: "member-" + durableInstID[len(durableInstID)-6:], InstanceClass: "standard-2c4g",
+			TargetID:  pgtype.Text{String: targetID, Valid: true},
+			CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30,
+			RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
+		})
+		return err
+	}))
+	expect(t, c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
+		"arm":         map[string]any{"arm_key": "control", "route_group_id": rgID, "max_concurrency": 1},
+		"target_id":   targetID,
+		"instance_id": durableInstID,
+	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+
 	trialResp := c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
 		"arm":         map[string]any{"arm_key": "control", "route_group_id": rgID, "max_concurrency": 1},
 		"target_id":   targetID,
@@ -316,6 +334,30 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	ledgerMap := compResp.body["ledger_summary"].(map[string]any)
 	require.GreaterOrEqual(t, int64(ledgerMap["request_count"].(float64)), int64(1))
 	require.GreaterOrEqual(t, int64(ledgerMap["input_tokens"].(float64)), int64(18))
+
+	// An ephemeral instance without an agent_eval lease pinned to the trial must never be verified
+	// or have its ledger read: completion fails closed as infra_error with an empty ledger.
+	unboundInstID := ids.New(ids.Instance)
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		_, err := q.CreateEphemeralInstance(ctx, sqlc.CreateEphemeralInstanceParams{
+			ID: unboundInstID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: ownerID,
+			Name: "unbound-" + unboundInstID[len(unboundInstID)-6:], InstanceClass: "standard-2c4g",
+			TargetID:  pgtype.Text{String: targetID, Valid: true},
+			CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30,
+			RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
+		})
+		return err
+	}))
+	unboundTrial := c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
+		"arm":         map[string]any{"arm_key": "control", "route_group_id": rgID, "max_concurrency": 1},
+		"target_id":   targetID,
+		"instance_id": unboundInstID,
+	}, bearer(w.adminA), hA)
+	expect(t, unboundTrial, http.StatusCreated, "")
+	unboundComp := c.do(http.MethodPost, "/eval/trials/"+unboundTrial.str("id")+":complete", map[string]any{}, bearer(w.adminA), hA)
+	expect(t, unboundComp, http.StatusOK, "")
+	require.Equal(t, "infra_error", unboundComp.str("status"))
+	require.Equal(t, float64(0), unboundComp.body["ledger_summary"].(map[string]any)["request_count"])
 
 	finResp := c.do(http.MethodPost, "/eval/runs/"+runID+":finish", nil, bearer(w.adminA), hA)
 	expect(t, finResp, http.StatusOK, "")

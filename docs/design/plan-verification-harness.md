@@ -218,3 +218,8 @@ flowchart TD
 - **仍明确标注 `NOT RUN` 的剩余外部环境 / 未决边界**：
   - 真实 K8s 集群打包新镜像（含 `/opt/opengent/bin/og-gate-b-step`）后的 `full`/`base` 连续 5 次 Gate B 验收矩阵 `NOT RUN`（待实跑后再决定是否将计划归档至 `docs/archive/`）；
   - PRD §18.2 `#28–#30` Compute Fleet 云主机账务、自动扩缩容与删盘 `NOT RUN`；真实云 OpenSandbox / Daytona / Vercel 沙箱实跑 `NOT RUN`。
+- **复核修复（`147e98c5` 之后）**：`ClaimTrial` 原接受任意 `instance_id`，`CompleteTrial` 会在该实例上执行 Suite `verify_recipe` 并读取其 L5 账本——租户管理员可借此在成员私有 `durable` 实例内执行命令（违反 owner-private / Break-glass 红线）。现已限制为仅可绑定 Suite 所属项目内的 `ephemeral` 实例（且不得为非 `agent_eval` 租约），并且仅当不可变租约证明 `owner_kind=agent_eval ∧ owner_ref_id=trial_id` 时才执行验证与账本聚合，否则以 `infra_error`（`instance_binding_unverified`）失败关闭；`TestEvalProductionWiringEndToEnd` 新增两条负向断言。
+- **仍未完成的仓库内工作（完成前 AgentEval 不应对外宣称端到端可用）**：
+  5. **Eval 临时实例供给缺失**：生产代码中无任何路径为 `agent_eval` 调用 `InstanceService.CreateEphemeralInTx` 创建临时实例与租约（`ClaimTrial` 仅登记行，不供给沙箱）。因此 Gateway 试炼正文采集、`verify_recipe` 与账本聚合在生产中只能作用于带外预置的实例，集成测试以 SQL 预置模拟。需设计 Trial → 临时实例的供给/回收流程（复用租户既有目标与配额，Runtime 版本 / 实例规格 / 种子仓库检出，不触碰 Fleet），并由 `EphemeralLeaseSweeper` 回收。
+  6. **Admin Web 无 AgentEval 界面**：14 个 `agent-eval` 接口目前仅可经 SDK / `ogctl tenant agent-eval` 使用（Admin Web 仅有 M4 的 `eval_body_capture` 安全策略开关）。
+  7. **Gateway 正文写入在请求尾部同步执行且绑定 `r.Context()`**：客户端断开时该条正文会被丢弃（失败关闭，可接受），但会为每个开启采集的试炼请求增加一次事务延迟；如需可改为有界异步队列（仍须保留 epoch fencing）。
