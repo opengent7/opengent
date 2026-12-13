@@ -7977,6 +7977,24 @@ func (e RuntimeRegistrationSettingsAutoPromote) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeRegistrationSettingsPromotionRequires.
+const (
+	RuntimeRegistrationSettingsPromotionRequiresGateB     RuntimeRegistrationSettingsPromotionRequires = "gate_b"
+	RuntimeRegistrationSettingsPromotionRequiresSelfcheck RuntimeRegistrationSettingsPromotionRequires = "selfcheck"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeRegistrationSettingsPromotionRequires enum.
+func (e RuntimeRegistrationSettingsPromotionRequires) Valid() bool {
+	switch e {
+	case RuntimeRegistrationSettingsPromotionRequiresGateB:
+		return true
+	case RuntimeRegistrationSettingsPromotionRequiresSelfcheck:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeRolloutStatus.
 const (
 	RuntimeRolloutStatusActive    RuntimeRolloutStatus = "active"
@@ -8064,6 +8082,54 @@ func (e RuntimeVerificationCheckStatus) Valid() bool {
 	case Pass:
 		return true
 	case Skip:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeVerificationCoverageGateB.
+const (
+	RuntimeVerificationCoverageGateBBlocked RuntimeVerificationCoverageGateB = "blocked"
+	RuntimeVerificationCoverageGateBFailed  RuntimeVerificationCoverageGateB = "failed"
+	RuntimeVerificationCoverageGateBNotRun  RuntimeVerificationCoverageGateB = "not_run"
+	RuntimeVerificationCoverageGateBPassed  RuntimeVerificationCoverageGateB = "passed"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeVerificationCoverageGateB enum.
+func (e RuntimeVerificationCoverageGateB) Valid() bool {
+	switch e {
+	case RuntimeVerificationCoverageGateBBlocked:
+		return true
+	case RuntimeVerificationCoverageGateBFailed:
+		return true
+	case RuntimeVerificationCoverageGateBNotRun:
+		return true
+	case RuntimeVerificationCoverageGateBPassed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeVerificationCoverageSelfcheck.
+const (
+	RuntimeVerificationCoverageSelfcheckBlocked RuntimeVerificationCoverageSelfcheck = "blocked"
+	RuntimeVerificationCoverageSelfcheckFailed  RuntimeVerificationCoverageSelfcheck = "failed"
+	RuntimeVerificationCoverageSelfcheckNotRun  RuntimeVerificationCoverageSelfcheck = "not_run"
+	RuntimeVerificationCoverageSelfcheckPassed  RuntimeVerificationCoverageSelfcheck = "passed"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeVerificationCoverageSelfcheck enum.
+func (e RuntimeVerificationCoverageSelfcheck) Valid() bool {
+	switch e {
+	case RuntimeVerificationCoverageSelfcheckBlocked:
+		return true
+	case RuntimeVerificationCoverageSelfcheckFailed:
+		return true
+	case RuntimeVerificationCoverageSelfcheckNotRun:
+		return true
+	case RuntimeVerificationCoverageSelfcheckPassed:
 		return true
 	default:
 		return false
@@ -10812,6 +10878,24 @@ func (e UpdateRuntimeRegistrationSettingsRequestAutoPromote) Valid() bool {
 	case UpdateRuntimeRegistrationSettingsRequestAutoPromoteManual:
 		return true
 	case UpdateRuntimeRegistrationSettingsRequestAutoPromoteOnVerified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateRuntimeRegistrationSettingsRequestPromotionRequires.
+const (
+	UpdateRuntimeRegistrationSettingsRequestPromotionRequiresGateB     UpdateRuntimeRegistrationSettingsRequestPromotionRequires = "gate_b"
+	UpdateRuntimeRegistrationSettingsRequestPromotionRequiresSelfcheck UpdateRuntimeRegistrationSettingsRequestPromotionRequires = "selfcheck"
+)
+
+// Valid indicates whether the value is a known member of the UpdateRuntimeRegistrationSettingsRequestPromotionRequires enum.
+func (e UpdateRuntimeRegistrationSettingsRequestPromotionRequires) Valid() bool {
+	switch e {
+	case UpdateRuntimeRegistrationSettingsRequestPromotionRequiresGateB:
+		return true
+	case UpdateRuntimeRegistrationSettingsRequestPromotionRequiresSelfcheck:
 		return true
 	default:
 		return false
@@ -20173,10 +20257,16 @@ type RuntimeRegistrationSettings struct {
 
 	// AutoVerifyOnRegister 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true）
 	AutoVerifyOnRegister bool `json:"auto_verify_on_register"`
+
+	// PromotionRequires 发布晋升、手动设默认与灰度发布统一要求通过的验证门禁集合（D-144，默认 ["selfcheck"]）
+	PromotionRequires *[]RuntimeRegistrationSettingsPromotionRequires `json:"promotion_requires,omitempty"`
 }
 
 // RuntimeRegistrationSettingsAutoPromote Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
 type RuntimeRegistrationSettingsAutoPromote string
+
+// RuntimeRegistrationSettingsPromotionRequires defines model for RuntimeRegistrationSettings.PromotionRequires.
+type RuntimeRegistrationSettingsPromotionRequires string
 
 // RuntimeRollout defines model for RuntimeRollout.
 type RuntimeRollout struct {
@@ -20247,6 +20337,18 @@ type RuntimeVerificationCheck struct {
 // RuntimeVerificationCheckStatus defines model for RuntimeVerificationCheck.Status.
 type RuntimeVerificationCheckStatus string
 
+// RuntimeVerificationCoverage defines model for RuntimeVerificationCoverage.
+type RuntimeVerificationCoverage struct {
+	GateB     RuntimeVerificationCoverageGateB     `json:"gate_b"`
+	Selfcheck RuntimeVerificationCoverageSelfcheck `json:"selfcheck"`
+}
+
+// RuntimeVerificationCoverageGateB defines model for RuntimeVerificationCoverage.GateB.
+type RuntimeVerificationCoverageGateB string
+
+// RuntimeVerificationCoverageSelfcheck defines model for RuntimeVerificationCoverage.Selfcheck.
+type RuntimeVerificationCoverageSelfcheck string
+
 // RuntimeVerificationOverride defines model for RuntimeVerificationOverride.
 type RuntimeVerificationOverride struct {
 	// Force 省略时为 `false`。
@@ -20258,9 +20360,10 @@ type RuntimeVerificationOverride struct {
 
 // RuntimeVerificationReport defines model for RuntimeVerificationReport.
 type RuntimeVerificationReport struct {
-	Checks     []RuntimeVerificationCheck `json:"checks"`
-	DurationMs *int64                     `json:"duration_ms,omitempty"`
-	StartedAt  *time.Time                 `json:"started_at,omitempty"`
+	Checks     []RuntimeVerificationCheck   `json:"checks"`
+	Coverage   *RuntimeVerificationCoverage `json:"coverage,omitempty"`
+	DurationMs *int64                       `json:"duration_ms,omitempty"`
+	StartedAt  *time.Time                   `json:"started_at,omitempty"`
 }
 
 // RuntimeVerificationSettings 平台运行验证实例的位置；省略时保留已有配置。owner 必须是可在该项目创建实例的有效成员。
@@ -22639,12 +22742,16 @@ type UpdateProjectMemberRequestRole string
 
 // UpdateRuntimeRegistrationSettingsRequest defines model for UpdateRuntimeRegistrationSettingsRequest.
 type UpdateRuntimeRegistrationSettingsRequest struct {
-	AutoPromote          *UpdateRuntimeRegistrationSettingsRequestAutoPromote `json:"auto_promote,omitempty"`
-	AutoVerifyOnRegister *bool                                                `json:"auto_verify_on_register,omitempty"`
+	AutoPromote          *UpdateRuntimeRegistrationSettingsRequestAutoPromote         `json:"auto_promote,omitempty"`
+	AutoVerifyOnRegister *bool                                                        `json:"auto_verify_on_register,omitempty"`
+	PromotionRequires    *[]UpdateRuntimeRegistrationSettingsRequestPromotionRequires `json:"promotion_requires,omitempty"`
 }
 
 // UpdateRuntimeRegistrationSettingsRequestAutoPromote defines model for UpdateRuntimeRegistrationSettingsRequest.AutoPromote.
 type UpdateRuntimeRegistrationSettingsRequestAutoPromote string
+
+// UpdateRuntimeRegistrationSettingsRequestPromotionRequires defines model for UpdateRuntimeRegistrationSettingsRequest.PromotionRequires.
+type UpdateRuntimeRegistrationSettingsRequestPromotionRequires string
 
 // UpdateSandboxTargetRequest 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
 // 修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，

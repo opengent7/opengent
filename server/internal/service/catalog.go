@@ -489,11 +489,24 @@ func requireRuntimeVerification(ctx context.Context, q *sqlc.Queries, runtimeID 
 		return nil
 	}
 	latest, err := q.GetLatestRuntimeVerification(ctx, runtimeID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && latest.Status != "passed") {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.New(errs.CodeInvalidState, "the runtime version's latest verification must pass before release")
 	}
 	if err != nil {
 		return fmt.Errorf("get latest verification of runtime %s: %w", runtimeID, err)
+	}
+	var required []string
+	if rawSettings, serr := q.GetRuntimeRegistrationSettings(ctx); serr == nil {
+		if parsed, perr := domain.ParseRuntimeRegistrationSettings(rawSettings); perr == nil {
+			required = parsed.EffectivePromotionRequires()
+		}
+	}
+	var parsedReport struct {
+		Coverage *domain.RuntimeVerificationCoverage `json:"coverage"`
+	}
+	_ = json.Unmarshal(latest.Report, &parsedReport)
+	if ok, reason := domain.EvaluateRuntimePromotionGates(parsedReport.Coverage, latest.Status, required); !ok {
+		return errs.New(errs.CodeInvalidState, "the runtime version's latest verification does not satisfy required promotion gates: "+reason)
 	}
 	return nil
 }

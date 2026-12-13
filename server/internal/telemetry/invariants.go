@@ -71,3 +71,8 @@ func (m *InvariantMetrics) Inc(name string) {
 	}
 	m.violations.WithLabelValues(NormalizeInvariantName(name)).Inc()
 }
+
+// Counter returns the bounded Prometheus counter for a normalized invariant name.
+func (m *InvariantMetrics) Counter(name string) prometheus.Counter {
+	return m.violations.WithLabelValues(NormalizeInvariantName(name))
+}

@@ -24022,6 +24022,16 @@ components:
         name: {type: string}
         status: {type: string, enum: [pass, fail, skip]}
         detail: {type: string, maxLength: 200}
+    RuntimeVerificationCoverage:
+      type: object
+      required: [selfcheck, gate_b]
+      properties:
+        selfcheck:
+          type: string
+          enum: [passed, failed, not_run, blocked]
+        gate_b:
+          type: string
+          enum: [passed, failed, not_run, blocked]
     RuntimeVerificationReport:
       type: object
       required: [checks]
@@ -24029,6 +24039,8 @@ components:
         checks:
           type: array
           items: {$ref: "#/components/schemas/RuntimeVerificationCheck"}
+        coverage:
+          $ref: "#/components/schemas/RuntimeVerificationCoverage"
         started_at: {type: string, format: date-time}
         duration_ms: {type: integer, format: int64}
     RuntimeVerification:
@@ -24180,6 +24192,12 @@ components:
           type: string
           enum: [manual, on_verified]
           description: Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
+        promotion_requires:
+          type: array
+          description: 发布晋升、手动设默认与灰度发布统一要求通过的验证门禁集合（D-144，默认 ["selfcheck"]）
+          items:
+            type: string
+            enum: [selfcheck, gate_b]
 
     UpdateRuntimeRegistrationSettingsRequest:
       type: object
@@ -24189,6 +24207,11 @@ components:
         auto_promote:
           type: string
           enum: [manual, on_verified]
+        promotion_requires:
+          type: array
+          items:
+            type: string
+            enum: [selfcheck, gate_b]
 
     RuntimeCliOverride:
       type: object

@@ -176,9 +176,18 @@ func (a *API) GetRuntimeRegistrationSettings(ctx context.Context, _ gen.GetRunti
 
 func (a *API) UpdateRuntimeRegistrationSettings(ctx context.Context, req gen.UpdateRuntimeRegistrationSettingsRequestObject) (gen.UpdateRuntimeRegistrationSettingsResponseObject, error) {
 	s, err := requireBody(req.Body, func(b *gen.UpdateRuntimeRegistrationSettingsRequest) (domain.RuntimeRegistrationSettings, error) {
+		var reqGates *[]string
+		if b.PromotionRequires != nil {
+			gates := make([]string, len(*b.PromotionRequires))
+			for i, g := range *b.PromotionRequires {
+				gates[i] = string(g)
+			}
+			reqGates = &gates
+		}
 		return a.Catalog.UpdateRuntimeRegistrationSettings(ctx, domain.RuntimeRegistrationSettingsUpdate{
 			AutoVerifyOnRegister: b.AutoVerifyOnRegister,
 			AutoPromote:          strPtr(b.AutoPromote),
+			PromotionRequires:    reqGates,
 		})
 	})
 	if err != nil {
@@ -188,9 +197,15 @@ func (a *API) UpdateRuntimeRegistrationSettings(ctx context.Context, req gen.Upd
 }
 
 func runtimeRegistrationSettingsDTO(s domain.RuntimeRegistrationSettings) gen.RuntimeRegistrationSettings {
+	eff := s.EffectivePromotionRequires()
+	gates := make([]gen.RuntimeRegistrationSettingsPromotionRequires, len(eff))
+	for i, g := range eff {
+		gates[i] = gen.RuntimeRegistrationSettingsPromotionRequires(g)
+	}
 	return gen.RuntimeRegistrationSettings{
 		AutoVerifyOnRegister: s.AutoVerifyOnRegister,
 		AutoPromote:          gen.RuntimeRegistrationSettingsAutoPromote(s.AutoPromote),
+		PromotionRequires:    &gates,
 	}
 }
 

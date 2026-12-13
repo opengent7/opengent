@@ -37,5 +37,11 @@ func runtimeVerificationDTO(v service.RuntimeVerificationView) gen.RuntimeVerifi
 			out.Report.Checks[i] = gen.RuntimeVerificationCheck{Name: c.Name, Status: gen.RuntimeVerificationCheckStatus(c.Status), Detail: c.Detail}
 		}
 	}
+	if v.Report.Coverage != nil {
+		out.Report.Coverage = &gen.RuntimeVerificationCoverage{
+			Selfcheck: gen.RuntimeVerificationCoverageSelfcheck(v.Report.Coverage.SelfCheck),
+			GateB:     gen.RuntimeVerificationCoverageGateB(v.Report.Coverage.GateB),
+		}
+	}
 	return out
 }

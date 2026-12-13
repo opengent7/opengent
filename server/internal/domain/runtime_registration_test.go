@@ -2,26 +2,27 @@ package domain
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 )
 
 func TestRuntimeRegistrationSettingsDefaultsAndParse(t *testing.T) {
 	def := DefaultRuntimeRegistrationSettings()
-	if !def.AutoVerifyOnRegister || def.AutoPromote != RuntimeAutoPromoteManual {
+	if !def.AutoVerifyOnRegister || def.AutoPromote != RuntimeAutoPromoteManual || !reflect.DeepEqual(def.PromotionRequires, []string{RuntimeGateSelfCheck}) {
 		t.Fatalf("unexpected defaults: %+v", def)
 	}
 	parsed, err := ParseRuntimeRegistrationSettings([]byte(`{}`))
 	if err != nil {
 		t.Fatalf("parse empty: %v", err)
 	}
-	if parsed != def {
+	if !reflect.DeepEqual(parsed, def) {
 		t.Fatalf("parsed empty = %+v, want %+v", parsed, def)
 	}
-	parsedFalse, err := ParseRuntimeRegistrationSettings([]byte(`{"auto_verify_on_register":false,"auto_promote":"on_verified"}`))
+	parsedFalse, err := ParseRuntimeRegistrationSettings([]byte(`{"auto_verify_on_register":false,"auto_promote":"on_verified","promotion_requires":["selfcheck","gate_b"]}`))
 	if err != nil {
 		t.Fatalf("parse explicit false: %v", err)
 	}
-	if parsedFalse.AutoVerifyOnRegister || parsedFalse.AutoPromote != RuntimeAutoPromoteOnVerified {
+	if parsedFalse.AutoVerifyOnRegister || parsedFalse.AutoPromote != RuntimeAutoPromoteOnVerified || !reflect.DeepEqual(parsedFalse.PromotionRequires, []string{RuntimeGateSelfCheck, RuntimeGateB}) {
 		t.Fatalf("unexpected parsed explicit: %+v", parsedFalse)
 	}
 	// Lenient read falls back to manual on unknown persisted enum.
@@ -31,6 +32,32 @@ func TestRuntimeRegistrationSettingsDefaultsAndParse(t *testing.T) {
 	}
 	if lenient.AutoPromote != RuntimeAutoPromoteManual {
 		t.Fatalf("lenient auto_promote = %q, want manual", lenient.AutoPromote)
+	}
+}
+
+func TestEvaluateRuntimePromotionGatesUnifiedMatrix(t *testing.T) {
+	cases := []struct {
+		name     string
+		cov      *RuntimeVerificationCoverage
+		legacy   string
+		required []string
+		wantOK   bool
+	}{
+		{"historical D-070 passed satisfies [selfcheck]", nil, "passed", []string{RuntimeGateSelfCheck}, true},
+		{"historical D-070 passed fails [selfcheck, gate_b]", nil, "passed", []string{RuntimeGateSelfCheck, RuntimeGateB}, false},
+		{"gate_b not_run satisfies [selfcheck]", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoverageNotRun}, "passed", []string{RuntimeGateSelfCheck}, true},
+		{"gate_b not_run NEVER satisfies [selfcheck, gate_b]", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoverageNotRun}, "passed", []string{RuntimeGateSelfCheck, RuntimeGateB}, false},
+		{"gate_b blocked NEVER satisfies [selfcheck, gate_b]", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoverageBlocked}, "passed", []string{RuntimeGateSelfCheck, RuntimeGateB}, false},
+		{"gate_b failed keeps [selfcheck] compat while visible", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoverageFailed}, "passed", []string{RuntimeGateSelfCheck}, true},
+		{"both passed satisfies [selfcheck, gate_b]", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoveragePassed}, "passed", []string{RuntimeGateSelfCheck, RuntimeGateB}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ok, reason := EvaluateRuntimePromotionGates(tc.cov, tc.legacy, tc.required)
+			if ok != tc.wantOK {
+				t.Fatalf("EvaluateRuntimePromotionGates = (%v, %q), want %v", ok, reason, tc.wantOK)
+			}
+		})
 	}
 }
 

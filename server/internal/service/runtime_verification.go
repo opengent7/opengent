@@ -76,10 +76,12 @@ type RuntimeSelfChecker interface {
 
 // Settings are snapshotted for crash-safe creation and omitted from public responses.
 type RuntimeVerificationReport struct {
-	Checks     []runtimeagent.Check  `json:"checks"`
-	StartedAt  *time.Time            `json:"started_at,omitempty"`
-	DurationMS int64                 `json:"duration_ms,omitempty"`
-	Settings   *VerificationSettings `json:"settings,omitempty"`
+	Checks     []runtimeagent.Check                `json:"checks"`
+	Coverage   *domain.RuntimeVerificationCoverage `json:"coverage,omitempty"`
+	GateB      *GateBEvidence                      `json:"gate_b,omitempty"`
+	StartedAt  *time.Time                          `json:"started_at,omitempty"`
+	DurationMS int64                               `json:"duration_ms,omitempty"`
+	Settings   *VerificationSettings               `json:"settings,omitempty"`
 }
 
 type RuntimeVerificationService struct {
@@ -87,11 +89,17 @@ type RuntimeVerificationService struct {
 	audit              *audit.Recorder
 	instances          *InstanceService
 	checker            RuntimeSelfChecker
+	gateB              RuntimeGateBRunner
 	onRuntimePublished func(ctx context.Context, rv sqlc.RuntimeVersion)
 }
 
 func NewRuntimeVerificationService(s Store, rec *audit.Recorder, instances *InstanceService, checker RuntimeSelfChecker) *RuntimeVerificationService {
 	return &RuntimeVerificationService{store: s, audit: rec, instances: instances, checker: checker}
+}
+
+// SetGateBRunner attaches the deterministic Gate B replay runner (D-144 M2).
+func (s *RuntimeVerificationService) SetGateBRunner(r RuntimeGateBRunner) {
+	s.gateB = r
 }
 
 func (s *RuntimeVerificationService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
@@ -372,8 +380,13 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 				} else {
 					err = memberErr
 				}
+				lease := &ephemeralLeaseSpec{
+					ownerKind:   domain.EphemeralOwnerRuntimeVerification,
+					ownerRefID:  v.ID,
+					maxLifetime: 30 * time.Minute,
+				}
 				if err == nil && v.CustomImageBuildID.Valid {
-					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass, skipQuota: true}
+					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass, skipQuota: true, ephemeralLease: lease}
 					var b sqlc.CustomImageBuild
 					b, err = nq.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: v.TenantID, ID: v.CustomImageBuildID.String})
 					if err == nil && (b.Status != domain.BuildVerifying || b.ImageRef == "") {
@@ -384,7 +397,7 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 						err = s.instances.createInTx(ctx, nq, nested, store.Scope{TenantID: cfg.TenantID}, authz.Principal{UserID: cfg.OwnerID, TenantRole: m.Role}, in, cfg.OwnerID, v.RuntimeVersionID, lifecycle.Actor{System: true}, in.Name, "", &op)
 					}
 				} else if err == nil {
-					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass, skipQuota: true}
+					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass, skipQuota: true, ephemeralLease: lease}
 					err = s.instances.createInTx(ctx, nq, nested, store.Scope{TenantID: cfg.TenantID}, authz.Principal{UserID: cfg.OwnerID, TenantRole: m.Role}, in, cfg.OwnerID, v.RuntimeVersionID, lifecycle.Actor{System: true}, in.Name, "", &op)
 				}
 			}
@@ -433,11 +446,28 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 				started := time.Now()
 				report.Checks, err = s.checker.SelfCheck(ctx, inst)
 				now = now.Add(time.Since(started))
+				cov := &domain.RuntimeVerificationCoverage{
+					SelfCheck: domain.GateCoverageFailed,
+					GateB:     domain.GateCoverageNotRun,
+				}
 				if err != nil {
 					failure = "instance selfcheck request failed"
 				} else if !verificationPassed(report.Checks) {
 					failure = "instance selfcheck failed"
+				} else {
+					cov.SelfCheck = domain.GateCoveragePassed
+					if s.gateB != nil && !v.CustomImageBuildID.Valid {
+						rv, rerr := q.GetRuntimeVersion(ctx, v.RuntimeVersionID)
+						if rerr != nil {
+							cov.GateB = domain.GateCoverageBlocked
+						} else {
+							ev, gstatus, _ := s.gateB.RunGateB(ctx, v, rv, inst)
+							cov.GateB = gstatus
+							report.GateB = &ev
+						}
+					}
 				}
+				report.Coverage = cov
 			case !now.Before(v.CreatedAt.Time.Add(15 * time.Minute)):
 				failure = "verification timed out after 15 minutes"
 			default:
@@ -519,10 +549,10 @@ func (s *RuntimeVerificationService) finish(ctx context.Context, q *sqlc.Queries
 	if status != "passed" {
 		return nil, nil
 	}
-	return s.maybeAutoPromoteRuntime(ctx, q, v)
+	return s.maybeAutoPromoteRuntime(ctx, q, v, report)
 }
 
-func (s *RuntimeVerificationService) maybeAutoPromoteRuntime(ctx context.Context, q *sqlc.Queries, v sqlc.RuntimeVerification) (*sqlc.RuntimeVersion, error) {
+func (s *RuntimeVerificationService) maybeAutoPromoteRuntime(ctx context.Context, q *sqlc.Queries, v sqlc.RuntimeVerification, report RuntimeVerificationReport) (*sqlc.RuntimeVersion, error) {
 	raw, err := q.GetRuntimeRegistrationSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -530,6 +560,10 @@ func (s *RuntimeVerificationService) maybeAutoPromoteRuntime(ctx context.Context
 	regSettings, err := domain.ParseRuntimeRegistrationSettings(raw)
 	if err != nil || regSettings.AutoPromote != domain.RuntimeAutoPromoteOnVerified {
 		return nil, err
+	}
+	// D-144: Unified required-gate evaluation shared across auto-promote, manual default, and rollout.
+	if ok, _ := domain.EvaluateRuntimePromotionGates(report.Coverage, "passed", regSettings.EffectivePromotionRequires()); !ok {
+		return nil, nil
 	}
 	rv, err := q.GetRuntimeVersion(ctx, v.RuntimeVersionID)
 	if errors.Is(err, pgx.ErrNoRows) {

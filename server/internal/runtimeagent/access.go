@@ -59,9 +59,15 @@ func (m *accessManager) adminToken(ctx context.Context, renew bool) (string, err
 	}
 	resp, err := m.init.Do(ctx, oginit.Request{Op: oginit.OpIssueAdminSession})
 	if err != nil {
+		// SocketInit.Do returns both (&resp, err) when og-init responds OK=false (e.g. older
+		// og-init or older T3 CLI that does not support issue_admin_session). Treat that as
+		// loopback-unsupported so callers fall back to OpIssuePairing / OpRevokeSessions.
+		if resp != nil && !resp.OK {
+			return "", errLoopbackAccessUnsupported
+		}
 		return "", err
 	}
-	if !resp.OK || resp.Token == "" {
+	if resp == nil || !resp.OK || resp.Token == "" {
 		return "", errLoopbackAccessUnsupported
 	}
 	m.token = resp.Token

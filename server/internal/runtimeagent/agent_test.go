@@ -673,10 +673,11 @@ func TestPutConfigWarmResumeUndrainsAndFallsBackOnFailure(t *testing.T) {
 }
 
 type stubAccessInit struct {
-	mu            sync.Mutex
-	adminTokens   int
-	fallbackPairs int
-	fallbackRevs  int
+	mu               sync.Mutex
+	adminTokens      int
+	failAdminWithErr bool
+	fallbackPairs    int
+	fallbackRevs     int
 }
 
 func (s *stubAccessInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
@@ -684,6 +685,9 @@ func (s *stubAccessInit) Do(_ context.Context, req oginit.Request) (*oginit.Resp
 	defer s.mu.Unlock()
 	switch req.Op {
 	case oginit.OpIssueAdminSession:
+		if s.failAdminWithErr {
+			return &oginit.Response{OK: false, Error: "t3 auth: exit status 2"}, errors.New("og-init: t3 auth: exit status 2")
+		}
 		s.adminTokens++
 		return &oginit.Response{OK: true, Token: fmt.Sprintf("adm-%d", s.adminTokens)}, nil
 	case oginit.OpIssuePairing:
@@ -815,5 +819,18 @@ func TestAccessManagerLoopbackPairingRevokeAndFallback(t *testing.T) {
 	rev3, err := mgr.revokeSessions(context.Background(), "")
 	if err != nil || rev3 != 4 || init.fallbackRevs != 1 {
 		t.Fatalf("404 fallback revoke = (%d, %v), fallbackRevs=%d", rev3, err, init.fallbackRevs)
+	}
+
+	// 5. SocketInit.Do returns (&Response{OK:false}, err) when og-init/T3 lacks issue_admin_session;
+	// accessManager must still fall back to CLI pairing/revoke rather than aborting.
+	legacyInit := &stubAccessInit{failAdminWithErr: true}
+	legacyMgr := newAccessManager(legacyInit, strings.TrimPrefix(rt.URL, "http://"))
+	p4, err := legacyMgr.issuePairing(context.Background(), nil, "")
+	if err != nil || p4.ID != "fb-1" || legacyInit.fallbackPairs != 1 {
+		t.Fatalf("legacy issue_admin_session error fallback pairing = (%+v, %v), fallbackPairs=%d", p4, err, legacyInit.fallbackPairs)
+	}
+	rev4, err := legacyMgr.revokeSessions(context.Background(), "")
+	if err != nil || rev4 != 4 || legacyInit.fallbackRevs != 1 {
+		t.Fatalf("legacy issue_admin_session error fallback revoke = (%d, %v), fallbackRevs=%d", rev4, err, legacyInit.fallbackRevs)
 	}
 }

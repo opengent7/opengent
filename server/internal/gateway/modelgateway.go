@@ -28,6 +28,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
 // 统一 404，不区分路由组不存在或无权限，防跨项目枚举。
@@ -128,6 +129,8 @@ type ModelGateway struct {
 	SessionHMACKey         []byte
 	ProbeClient            *http.Client
 	SavedNativeProbeClient *http.Client
+	// D-144: server-side ephemeral lease resolver for RV replay locking and Eval trial attribution.
+	EphemeralLeases EphemeralLeaseResolver
 	// 仅供测试放行 httptest 回环地址，生产永不启用。
 	AllowLoopbackProbe            bool
 	InstanceID                    string
@@ -272,16 +275,18 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 	if !p.allow(w, instanceID, proto) {
 		return
 	}
+	detectAndStripTrialSpoofHeaders(r.Header, p.ModelGateway.Metrics)
 	stripModelKeyHeaders(r.Header)
 	stripModelKeyQuery(r)
 	start := time.Now()
 	caller, err := p.Resolver.ResolveCaller(r.Context(), instanceID, serial)
-	p.dispatchModel(w, r, proto, path, ModelCaller{Upstream: caller, InstanceID: instanceID}, err, start)
+	p.dispatchModel(w, r, proto, path, ModelCaller{Upstream: caller, InstanceID: instanceID, CertSerial: serial}, err, start)
 }
 
 type ModelCaller struct {
 	Upstream
 	InstanceID        string
+	CertSerial        string
 	VirtualKeyID      string
 	RouteGroupIDs     []string
 	ModelPatterns     []string
@@ -415,6 +420,40 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	if err := wire.RejectAmbiguousRequestKeys(proto, body); err != nil {
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
 			"the request must not contain duplicate or non-canonical JSON fields")
+		return
+	}
+	// D-144: resolve server-side ephemeral lease ONLY for mTLS instance callers (NEVER virtual keys).
+	var ephLease *EphemeralLeaseBinding
+	if g.EphemeralLeases != nil && mc.callerKind() == domain.LLMCallerInstance && instanceID != "" {
+		l, lerr := g.EphemeralLeases.ResolveEphemeralLease(r.Context(), caller.TenantID, instanceID)
+		if lerr != nil {
+			p.Logger.ErrorContext(r.Context(), "resolve ephemeral lease", "instance_id", instanceID, "error", lerr)
+			fail(http.StatusServiceUnavailable, domain.LLMStatusFailed, domain.LLMErrorInternal, errs.CodeUnavailable, "ephemeral lease resolver unavailable")
+			return
+		}
+		ephLease = l
+	}
+	if isRuntimeVerificationLease(mc, ephLease) {
+		// Hard-lock runtime_verification instances to the deterministic replay plugin ONLY:
+		// zero real routes, zero upstream credentials, zero body capture (D-144 M2).
+		res, rerr := g.dispatchRuntimeVerificationReplay(r.Context(), cw, r, proto, path, body, mc, ephLease)
+		wrote = res.Wrote
+		status = res.StatusCode
+		if rerr != nil {
+			outcome, errorClass = domain.LLMStatusFailed, domain.LLMErrorUpstreamHTTP
+			return
+		}
+		outcome, errorClass = domain.LLMStatusSucceeded, domain.LLMErrorNone
+		rec.gateway.UsageStatus = domain.LLMUsageComplete
+		rec.gateway.InputTokens = int64(res.Usage.Input)
+		rec.gateway.OutputTokens = int64(res.Usage.Output)
+		return
+	}
+	if ephLease != nil && ephLease.OwnerKind == domain.EphemeralOwnerAgentEval && ephLease.EvalApprovalID != "" && !ephLease.EvalApprovalActive {
+		// D-144 M3: immediately block trial requests if #31 eval approval was revoked or digest drifted.
+		g.Metrics.RecordInvariantViolation(telemetry.InvariantSubscriptionDriftBlock)
+		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeProviderPluginNotAllowed,
+			"eval subscription plugin approval has been revoked or its digest has changed")
 		return
 	}
 	// 单遍零分配扫描顶层 JSON 字段，供 ReadRequestMeta / measureContextSegments / ReadResponsesState 共享。

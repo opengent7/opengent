@@ -2527,6 +2527,11 @@ class RuntimeRegistrationSettingsAutoPromote(_StrEnum):
     ON_VERIFIED = "on_verified"
 
 
+class RuntimeRegistrationSettingsPromotionRequiresItem(_StrEnum):
+    SELFCHECK = "selfcheck"
+    GATE_B = "gate_b"
+
+
 class RuntimeRolloutStatus(_StrEnum):
     ACTIVE = "active"
     PAUSED = "paused"
@@ -2545,6 +2550,20 @@ class RuntimeVerificationCheckStatus(_StrEnum):
     PASS = "pass"
     FAIL = "fail"
     SKIP = "skip"
+
+
+class RuntimeVerificationCoverageGateB(_StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    NOT_RUN = "not_run"
+    BLOCKED = "blocked"
+
+
+class RuntimeVerificationCoverageSelfcheck(_StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    NOT_RUN = "not_run"
+    BLOCKED = "blocked"
 
 
 class RuntimeVerificationStatus(_StrEnum):
@@ -3350,6 +3369,11 @@ class UpdateProjectMemberRequestRole(_StrEnum):
 class UpdateRuntimeRegistrationSettingsRequestAutoPromote(_StrEnum):
     MANUAL = "manual"
     ON_VERIFIED = "on_verified"
+
+
+class UpdateRuntimeRegistrationSettingsRequestPromotionRequiresItem(_StrEnum):
+    SELFCHECK = "selfcheck"
+    GATE_B = "gate_b"
 
 
 class UpdateSandboxTargetRequestDriver(_StrEnum):
@@ -8514,6 +8538,7 @@ class RuntimeManifestClis(_ExtraModel[str]):
 class RuntimeRegistrationSettings(_ExtraModel[Any]):
     auto_verify_on_register: bool
     auto_promote: RuntimeRegistrationSettingsAutoPromote
+    promotion_requires: Unset | list[RuntimeRegistrationSettingsPromotionRequiresItem] = UNSET
 
 
 @define
@@ -8570,6 +8595,12 @@ class RuntimeVerificationCheck(_ExtraModel[Any]):
 
 
 @define
+class RuntimeVerificationCoverage(_ExtraModel[Any]):
+    selfcheck: RuntimeVerificationCoverageSelfcheck
+    gate_b: RuntimeVerificationCoverageGateB
+
+
+@define
 class RuntimeVerificationOverride(_ExtraModel[Any]):
     force: Unset | bool = UNSET
     reason: Unset | str = UNSET
@@ -8578,6 +8609,7 @@ class RuntimeVerificationOverride(_ExtraModel[Any]):
 @define
 class RuntimeVerificationReport(_ExtraModel[Any]):
     checks: list[RuntimeVerificationCheck]
+    coverage: Unset | RuntimeVerificationCoverage = UNSET
     started_at: Unset | datetime.datetime = UNSET
     duration_ms: Unset | int = UNSET
 
@@ -9829,6 +9861,7 @@ class UpdateProjectMemberRequest(_ExtraModel[Any]):
 class UpdateRuntimeRegistrationSettingsRequest(_ExtraModel[Any]):
     auto_verify_on_register: Unset | bool = UNSET
     auto_promote: Unset | UpdateRuntimeRegistrationSettingsRequestAutoPromote = UNSET
+    promotion_requires: Unset | list[UpdateRuntimeRegistrationSettingsRequestPromotionRequiresItem] = UNSET
 
 
 @define
@@ -10904,6 +10937,7 @@ __all__ = [
     "RuntimeManifestSchema",
     "RuntimeRegistrationSettings",
     "RuntimeRegistrationSettingsAutoPromote",
+    "RuntimeRegistrationSettingsPromotionRequiresItem",
     "RuntimeRollout",
     "RuntimeRolloutList",
     "RuntimeRolloutProgress",
@@ -10912,6 +10946,9 @@ __all__ = [
     "RuntimeVerification",
     "RuntimeVerificationCheck",
     "RuntimeVerificationCheckStatus",
+    "RuntimeVerificationCoverage",
+    "RuntimeVerificationCoverageGateB",
+    "RuntimeVerificationCoverageSelfcheck",
     "RuntimeVerificationOverride",
     "RuntimeVerificationReport",
     "RuntimeVerificationSettings",
@@ -11168,6 +11205,7 @@ __all__ = [
     "UpdateProjectMemberRequestRole",
     "UpdateRuntimeRegistrationSettingsRequest",
     "UpdateRuntimeRegistrationSettingsRequestAutoPromote",
+    "UpdateRuntimeRegistrationSettingsRequestPromotionRequiresItem",
     "UpdateSandboxTargetRequest",
     "UpdateSandboxTargetRequestDriver",
     "UpdateSandboxTargetRequestEgressPolicy",

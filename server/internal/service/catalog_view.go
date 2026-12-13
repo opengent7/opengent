@@ -157,15 +157,19 @@ type RuntimeVerificationView struct {
 
 type RuntimeVerificationReportView struct {
 	Checks     []runtimeagent.Check
+	Coverage   *domain.RuntimeVerificationCoverage
+	GateB      *GateBEvidence
 	StartedAt  *time.Time
 	DurationMS *int64
 }
 
 func newRuntimeVerificationView(v sqlc.RuntimeVerification) (RuntimeVerificationView, error) {
 	var report struct {
-		Checks     []runtimeagent.Check `json:"checks"`
-		StartedAt  *time.Time           `json:"started_at"`
-		DurationMS *int64               `json:"duration_ms"`
+		Checks     []runtimeagent.Check                `json:"checks"`
+		Coverage   *domain.RuntimeVerificationCoverage `json:"coverage"`
+		GateB      *GateBEvidence                      `json:"gate_b"`
+		StartedAt  *time.Time                          `json:"started_at"`
+		DurationMS *int64                              `json:"duration_ms"`
 	}
 	if err := json.Unmarshal(v.Report, &report); err != nil {
 		return RuntimeVerificationView{}, fmt.Errorf("decode report of runtime verification %s: %w", v.ID, err)
@@ -173,7 +177,10 @@ func newRuntimeVerificationView(v sqlc.RuntimeVerification) (RuntimeVerification
 	return RuntimeVerificationView{
 		ID: v.ID, RuntimeVersionID: v.RuntimeVersionID, Status: v.Status, TenantID: v.TenantID,
 		InstanceID: v.InstanceID.String, Error: v.Error, CreatedBy: v.CreatedBy,
-		Report:    RuntimeVerificationReportView{Checks: report.Checks, StartedAt: report.StartedAt, DurationMS: report.DurationMS},
+		Report: RuntimeVerificationReportView{
+			Checks: report.Checks, Coverage: report.Coverage, GateB: report.GateB,
+			StartedAt: report.StartedAt, DurationMS: report.DurationMS,
+		},
 		CreatedAt: v.CreatedAt.Time.UTC(), UpdatedAt: v.UpdatedAt.Time.UTC(), FinishedAt: utcTimePtr(v.FinishedAt),
 	}, nil
 }

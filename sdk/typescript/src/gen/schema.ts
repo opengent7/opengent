@@ -11474,8 +11474,15 @@ export interface components {
       status: "pass" | "fail" | "skip";
       detail: string;
     };
+    RuntimeVerificationCoverage: {
+      /** @enum {string} */
+      selfcheck: "passed" | "failed" | "not_run" | "blocked";
+      /** @enum {string} */
+      gate_b: "passed" | "failed" | "not_run" | "blocked";
+    };
     RuntimeVerificationReport: {
       checks: components["schemas"]["RuntimeVerificationCheck"][];
+      coverage?: components["schemas"]["RuntimeVerificationCoverage"];
       /** Format: date-time */
       started_at?: string;
       /** Format: int64 */
@@ -11572,11 +11579,14 @@ export interface components {
        * @enum {string}
        */
       auto_promote: "manual" | "on_verified";
+      /** @description 发布晋升、手动设默认与灰度发布统一要求通过的验证门禁集合（D-144，默认 ["selfcheck"]） */
+      promotion_requires?: ("selfcheck" | "gate_b")[];
     };
     UpdateRuntimeRegistrationSettingsRequest: {
       auto_verify_on_register?: boolean;
       /** @enum {string} */
       auto_promote?: "manual" | "on_verified";
+      promotion_requires?: ("selfcheck" | "gate_b")[];
     };
     RuntimeCliOverride: {
       /** @example clo_01j9z3k6x8q2w5e7r9t1y3u5i7 */
