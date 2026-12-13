@@ -31,12 +31,19 @@ func TestLoad(t *testing.T) {
 		if !digest.MatchString(m.SHA256) || m.SHA256 != builtDigests[m.PluginKey] {
 			t.Errorf("%s digest %q", m.PluginKey, m.SHA256)
 		}
-		kind, err := domain.GatewayPluginKind(m.PluginKey)
+		kind, err := domain.CatalogPluginKind(m.PluginKey)
 		if err != nil || kind != string(m.Kind) {
 			t.Errorf("%s kind %s, domain %s (%v)", m.PluginKey, m.Kind, kind, err)
 		}
-		if _, ok := domain.GatewayPluginIDs[m.PluginKey]; !ok {
+		_, tenantID := domain.GatewayPluginIDs[m.PluginKey]
+		_, platID := domain.PlatformOnlyGatewayPluginIDs[m.PluginKey]
+		if !tenantID && !platID {
 			t.Errorf("%s has no fixed plugin ID", m.PluginKey)
+		}
+		if domain.IsPlatformOnlyGatewayPlugin(m.PluginKey) {
+			if _, err := domain.GatewayPluginKind(m.PluginKey); err == nil {
+				t.Errorf("platform-only plugin %s must be rejected by tenant GatewayPluginKind", m.PluginKey)
+			}
 		}
 		for _, c := range []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth} {
 			if !slices.Contains(e.Compatibility.VerifiedCapabilities, c) {
@@ -47,7 +54,9 @@ func TestLoad(t *testing.T) {
 			t.Errorf("%s locks no backend version", m.PluginKey)
 		}
 	}
-	want := slices.Sorted(maps.Keys(domain.GatewayPluginIDs))
+	allIDs := maps.Clone(domain.GatewayPluginIDs)
+	maps.Copy(allIDs, domain.PlatformOnlyGatewayPluginIDs)
+	want := slices.Sorted(maps.Keys(allIDs))
 	if !slices.Equal(keys, want) {
 		t.Fatalf("catalog %v, domain %v", keys, want)
 	}

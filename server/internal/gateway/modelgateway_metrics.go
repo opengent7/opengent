@@ -11,6 +11,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
 const (
@@ -25,6 +26,7 @@ type ModelGatewayMetrics struct {
 	blocked        *prometheus.CounterVec
 	digestMismatch *prometheus.GaugeVec
 	policyEvals    *prometheus.CounterVec
+	invariants     *telemetry.InvariantMetrics
 
 	mu   sync.Mutex
 	last map[blockedKey]*blockedLog
@@ -55,8 +57,9 @@ func NewModelGatewayMetrics(clk clock.Clock) *ModelGatewayMetrics {
 			Name: "opengent_model_gateway_policy_evaluations_total",
 			Help: "Model gateway declarative policy rule matches by mode and bounded action enum (D-127).",
 		}, []string{"mode", "action"}),
-		last: map[blockedKey]*blockedLog{},
-		clk:  clk,
+		invariants: telemetry.NewInvariantMetrics(),
+		last:       map[blockedKey]*blockedLog{},
+		clk:        clk,
 	}
 }
 
@@ -67,7 +70,18 @@ func (m *ModelGatewayMetrics) Register(reg prometheus.Registerer) error {
 	if err := reg.Register(m.digestMismatch); err != nil {
 		return err
 	}
-	return reg.Register(m.policyEvals)
+	if err := reg.Register(m.policyEvals); err != nil {
+		return err
+	}
+	return m.invariants.Register(reg)
+}
+
+// RecordInvariantViolation increments opengent_invariant_violation_total{name} with bounded cardinality (D-144 R5).
+func (m *ModelGatewayMetrics) RecordInvariantViolation(name string) {
+	if m == nil {
+		return
+	}
+	m.invariants.Inc(name)
 }
 
 func (m *ModelGatewayMetrics) policyEvaluated(mode, action string) {

@@ -1566,6 +1566,23 @@ type RelayCertRenewal struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type ReplayVerificationSession struct {
+	VerificationRunID  string
+	InstanceCertID     string
+	TenantID           string
+	FixtureDigest      string
+	ExpectedSteps      int32
+	ConsumedSteps      int32
+	DuplicateHits      int32
+	UnmatchedHits      int32
+	FallbackAttempts   int32
+	T3RestartsObserved int32
+	LastSeq            int32
+	LastRequestDigest  string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
 type RiverJob struct {
 	ID           int64
 	State        RiverJobState

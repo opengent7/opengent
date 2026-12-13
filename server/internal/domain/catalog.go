@@ -109,12 +109,30 @@ const RuntimeFeatureIDECodeServer = "ide:code-server"
 
 const RuntimeFeatureManagedPolicy = "managed_policy"
 
+const RuntimeFeatureRunVerify = "run_verify"
+
+const RuntimeFeatureHermeticEgress = "hermetic_egress"
+
+const RuntimeFeaturePrePRGate = "pre_pr_gate"
+
 func RuntimeSupportsIDE(features []string) bool {
 	return slices.Contains(features, RuntimeFeatureIDECodeServer)
 }
 
 func RuntimeSupportsManagedPolicy(features []string) bool {
 	return slices.Contains(features, RuntimeFeatureManagedPolicy)
+}
+
+func RuntimeSupportsRunVerify(features []string) bool {
+	return slices.Contains(features, RuntimeFeatureRunVerify)
+}
+
+func RuntimeSupportsHermeticEgress(features []string) bool {
+	return slices.Contains(features, RuntimeFeatureHermeticEgress)
+}
+
+func RuntimeSupportsPrePRGate(features []string) bool {
+	return slices.Contains(features, RuntimeFeaturePrePRGate)
 }
 
 var ErrUnknownRuntimeFeature = errors.New("unknown runtime feature")
@@ -124,6 +142,7 @@ func NormalizeRuntimeFeatures(in []string) ([]string, error) {
 	for _, f := range in {
 		if f != RuntimeFeatureTrustedIssuer && f != RuntimeFeatureMCPAssertion && f != RuntimeFeatureIDECodeServer &&
 			f != RuntimeFeatureAgentPackages && f != RuntimeFeatureManagedPolicy &&
+			f != RuntimeFeatureRunVerify && f != RuntimeFeatureHermeticEgress && f != RuntimeFeaturePrePRGate &&
 			!slices.Contains(ACPRuntimeFeatures, f) {
 			return nil, fmt.Errorf("%w %q", ErrUnknownRuntimeFeature, f)
 		}

@@ -21,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/replay"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
@@ -111,6 +112,9 @@ type Options struct {
 	ManagementLockoutCooldown time.Duration
 	// 可选：Magpie / OpenCode v1 供应商插件运行时，注入到 native 插件。
 	MagpieHost native.MagpiePluginRunner
+	// 可选：D-144 Gate B 确定性 Replay 插件会话存储与合成夹具。
+	ReplaySessions replay.SessionStore
+	ReplayFixtures []replay.Fixture
 }
 
 func plugins(opt Options) []modelgateway.Plugin {
@@ -127,6 +131,7 @@ func plugins(opt Options) []modelgateway.Plugin {
 		litellm.New(conn(litellm.PluginKey)),
 		newapi.New(conn(newapi.PluginKey)),
 		native.New(native.Options{Client: opt.Client, Clock: opt.Clock, Logger: log(native.PluginKey), MagpieHost: opt.MagpieHost}),
+		replay.New(replay.Options{Clock: opt.Clock, Sessions: opt.ReplaySessions, Fixtures: opt.ReplayFixtures}),
 		sub2api.New(conn(sub2api.PluginKey)),
 	}
 }

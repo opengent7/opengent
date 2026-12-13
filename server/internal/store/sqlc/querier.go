@@ -29,6 +29,7 @@ type Querier interface {
 	// 原子递增 attempts（同步更新 max_dispatched_attempt）并刷新 phase_started_at，分配全新 AttemptID 补发 Stop，
 	// 绝不复用旧 AttemptID（避免后续补发被拒返回 STOP_NOT_DISPATCHED 误清首次未决尝试的 unacked_stop_attempt，D-126）。
 	AdvanceOperationAwaitAttempt(ctx context.Context, arg AdvanceOperationAwaitAttemptParams) (int32, error)
+	AdvanceReplayVerificationStep(ctx context.Context, arg AdvanceReplayVerificationStepParams) (ReplayVerificationSession, error)
 	AgentArtifactObjectReferenced(ctx context.Context, digest string) (bool, error)
 	// 在当前事务内显式放行把 gateway_v1 远程 MCP 配置切回直连模式（配合数据库触发器防御旧版副本静默覆盖，D-126）。
 	AllowMcpGatewayDowngrade(ctx context.Context) error
@@ -503,6 +504,7 @@ type Querier interface {
 	GetRegistryTargetType(ctx context.Context, arg GetRegistryTargetTypeParams) (string, error)
 	GetRelayCertRenewal(ctx context.Context, id string) (RelayCertRenewal, error)
 	GetRelaySettings(ctx context.Context) ([]byte, error)
+	GetReplayVerificationSession(ctx context.Context, arg GetReplayVerificationSessionParams) (ReplayVerificationSession, error)
 	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
 	GetRuntimeCLIOverride(ctx context.Context, id string) (RuntimeCliOverride, error)
 	GetRuntimeRegistrationSettings(ctx context.Context) ([]byte, error)
@@ -964,6 +966,7 @@ type Querier interface {
 	LockProviderEnableRequest(ctx context.Context, arg LockProviderEnableRequestParams) (ProviderEnableRequest, error)
 	// 串行化同一（租户、目标）的机器人凭据签发与轮换。
 	LockRegistryRobots(ctx context.Context, arg LockRegistryRobotsParams) error
+	LockReplayVerificationSession(ctx context.Context, arg LockReplayVerificationSessionParams) (ReplayVerificationSession, error)
 	// 按镜像摘要串行化自动登记，避免多副本启动或并发请求竞争导致重复插入或误报冲突。
 	LockRuntimeImageRef(ctx context.Context, imageRef string) error
 	LockRuntimeRegistrationSettings(ctx context.Context) ([]byte, error)
@@ -1135,6 +1138,10 @@ type Querier interface {
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)
 	// scope: platform 控制面在沙箱平台调用返回后按操作 ID 与命令序号写回结果。
 	RecordOperationProviderResult(ctx context.Context, arg RecordOperationProviderResultParams) (int64, error)
+	RecordReplayDuplicateHit(ctx context.Context, arg RecordReplayDuplicateHitParams) (ReplayVerificationSession, error)
+	RecordReplayFallbackAttempt(ctx context.Context, arg RecordReplayFallbackAttemptParams) (ReplayVerificationSession, error)
+	RecordReplayT3Restart(ctx context.Context, arg RecordReplayT3RestartParams) (ReplayVerificationSession, error)
+	RecordReplayUnmatchedHit(ctx context.Context, arg RecordReplayUnmatchedHitParams) (ReplayVerificationSession, error)
 	// 定期校验的结果写入（平台作用域）。返回写入前的 healthy 与校验结果：与新结果不同说明由这一次翻转（健康状态或告警），由它负责
 	// 通知；行锁让多个控制面副本串行，后到的看到已翻转的值。凭据在校验期间被更换时不写入（没有返回行）。
 	RecordTargetK8sCredentialCheck(ctx context.Context, arg RecordTargetK8sCredentialCheckParams) (RecordTargetK8sCredentialCheckRow, error)
@@ -1393,6 +1400,7 @@ type Querier interface {
 	UpsertProjectLLMBudget(ctx context.Context, arg UpsertProjectLLMBudgetParams) (ProjectLlmBudget, error)
 	// SPKI 变化时作废已有批准并重置为 pending（request_count = 1），供调用方记新申请审计。
 	UpsertRelayCertRenewal(ctx context.Context, arg UpsertRelayCertRenewalParams) (RelayCertRenewal, error)
+	UpsertReplayVerificationSession(ctx context.Context, arg UpsertReplayVerificationSessionParams) (ReplayVerificationSession, error)
 	UpsertRuntimeVersionVariant(ctx context.Context, arg UpsertRuntimeVersionVariantParams) (RuntimeVersionVariant, error)
 	UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error
 	UpsertSchemaInfo(ctx context.Context, arg UpsertSchemaInfoParams) error

@@ -426,6 +426,22 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			c.Status, c.Detail = "fail", "T3 runtime is not running"
 		}
 		return Response{OK: true, Checks: append(checks, c)}
+	case OpRunVerify:
+		if req.Verify == nil {
+			return fail(errors.New("verify request is required"))
+		}
+		if err := ValidateVerifyRequest(*req.Verify); err != nil {
+			return fail(err)
+		}
+		vr, ok := s.Agent.(VerifyRunner)
+		if !ok {
+			return fail(errors.New("run_verify is not supported by this runtime agent"))
+		}
+		res, err := vr.RunVerify(ctx, *req.Verify)
+		if err != nil {
+			return fail(err)
+		}
+		return Response{OK: true, Verify: res}
 	case OpIssuePairing:
 		scopes, label := MemberScopes, "opengent"
 		if len(req.Scopes) > 0 || req.Label != "" {

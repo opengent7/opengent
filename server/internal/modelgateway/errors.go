@@ -23,6 +23,8 @@ const (
 	// 能力不支持时必须显式返回，不得以空结果伪装成功。
 	ErrorUnsupported ErrorClass = "unsupported"
 	ErrorInternal    ErrorClass = "internal"
+	// D-144: 确定性 Replay 插件失配，绝不重试或回退真实模型。
+	ErrorReplayUnmatched ErrorClass = "replay_unmatched"
 
 	// 管理通道专用错误分类，从不用于推理失败切换。
 

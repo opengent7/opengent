@@ -1,0 +1,11 @@
+{
+  "plugin_key": "replay",
+  "source": {
+    "upstream": "opengent7/opengent",
+    "license": "AGPL-3.0-only"
+  },
+  "locked_versions": [],
+  "verified_capabilities": ["inference", "health"],
+  "known_issues": [],
+  "verified_at": "2026-12-13"
+}

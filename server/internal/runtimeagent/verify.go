@@ -1,0 +1,45 @@
+package runtimeagent
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/oginit"
+)
+
+// runVerify proxies declarative verification requests to og-init and returns strictly
+// metadata (exit code, counts, duration, recipe digest, local log path) per D-144 R2.
+func (a *Agent) runVerify(w http.ResponseWriter, r *http.Request) {
+	var req oginit.VerifyRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid verify request"})
+		return
+	}
+	if err := oginit.ValidateVerifyRequest(req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	timeout := time.Duration(req.TimeoutSeconds)*time.Second + 15*time.Second
+	if req.TimeoutSeconds <= 0 {
+		timeout = 5*time.Minute + 15*time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpRunVerify, Verify: &req})
+	if err != nil || resp == nil || !resp.OK || resp.Verify == nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "run_verify failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp.Verify)
+}
+
+// RunVerify invokes POST /v1/run-verify on the runtime agent and returns metadata only.
+func (c *Client) RunVerify(ctx context.Context, req oginit.VerifyRequest) (*oginit.VerifyResult, error) {
+	var out oginit.VerifyResult
+	if err := c.do(ctx, http.MethodPost, "/v1/run-verify", req, &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

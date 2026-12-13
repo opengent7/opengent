@@ -22,6 +22,11 @@ var GatewayPluginIDs = map[string]string{
 	GatewayPluginLiteLLM:     "mgp_00000000000000000000000005",
 }
 
+// PlatformOnlyGatewayPluginIDs holds fixed IDs for platform-only catalog plugins (D-144).
+var PlatformOnlyGatewayPluginIDs = map[string]string{
+	GatewayPluginReplay: "mgp_00000000000000000000000099",
+}
+
 const (
 	GatewayPluginReasonPlatformDenied = "platform_denied"
 	GatewayPluginReasonTenantDisabled = "tenant_disabled"

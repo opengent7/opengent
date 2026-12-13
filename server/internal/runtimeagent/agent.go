@@ -166,6 +166,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("PUT /v1/capabilities", a.platformOnly(a.putCapabilities))
 	mux.HandleFunc("PUT /v1/models", a.platformOnly(a.putModels))
 	mux.HandleFunc("GET /v1/selfcheck", a.platformOnly(a.selfCheck))
+	mux.HandleFunc("POST /v1/run-verify", a.platformOnly(a.runVerify))
 	mux.HandleFunc("GET /v1/logs", a.platformOnly(a.logs))
 	mux.HandleFunc("POST /v1/pairing", a.platformOnly(a.issuePairing))
 	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))

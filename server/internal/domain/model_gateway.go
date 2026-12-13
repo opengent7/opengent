@@ -21,6 +21,9 @@ const (
 	GatewayPluginNewAPI      = "new-api"
 	GatewayPluginSub2API     = "sub2api"
 	GatewayPluginLiteLLM     = "litellm"
+	// GatewayPluginReplay is reserved strictly for platform RuntimeVerification Gate B (D-144).
+	// Tenants can never select or create routes targeting this plugin.
+	GatewayPluginReplay = "replay"
 
 	GatewayKindNative   = "native"
 	GatewayKindExternal = "external_connector"
@@ -185,6 +188,21 @@ func GatewayPluginKind(pluginKey string) (string, error) {
 		return GatewayKindExternal, nil
 	}
 	return "", gatewayErr("plugin_key", "must be opengent, cliproxyapi, new-api, sub2api or litellm")
+}
+
+// IsPlatformOnlyGatewayPlugin returns true for internal verification-only plugins
+// that tenants are structurally prevented from selecting (D-144).
+func IsPlatformOnlyGatewayPlugin(pluginKey string) bool {
+	return pluginKey == GatewayPluginReplay
+}
+
+// CatalogPluginKind validates any catalog-registered plugin key including platform-only
+// plugins such as replay. Tenant APIs must keep using GatewayPluginKind so replay is rejected.
+func CatalogPluginKind(pluginKey string) (string, error) {
+	if pluginKey == GatewayPluginReplay {
+		return GatewayKindNative, nil
+	}
+	return GatewayPluginKind(pluginKey)
 }
 
 var (
