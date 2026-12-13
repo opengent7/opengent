@@ -169,11 +169,11 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 					return nil, errors.New("current schedules JSON rejected: matched secret pattern")
 				}
 			}
-			if t.ScheduledTaskID != "" {
-				if _, dup := byID[t.ScheduledTaskID]; dup {
-					return nil, fmt.Errorf("current schedules JSON contains duplicate scheduledTaskId %q", t.ScheduledTaskID)
+			if schedID := strings.TrimSpace(t.ScheduledTaskID); schedID != "" {
+				if _, dup := byID[schedID]; dup {
+					return nil, fmt.Errorf("current schedules JSON contains duplicate scheduledTaskId %q", safeDiagValue(schedID))
 				}
-				byID[t.ScheduledTaskID] = t
+				byID[schedID] = t
 			}
 			byTitle[t.Title] = append(byTitle[t.Title], t)
 		}
