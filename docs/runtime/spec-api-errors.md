@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；补齐 `EGRESS_APPROVAL_REQUIRED` 细节、被动不唤醒 `409` 及消除旧 `AGENTS.md §` 与待确认编号）
+> 最后核对：2026-12-13（基线提交 2244821a；补充 D-144 临时实例禁止持久化操作 `EPHEMERAL_ACTION_NOT_ALLOWED` 与未确认清理保留配额 `DATA_CLEANUP_REQUIRED`）
 > 关联代码：`server/internal/pkg/errs/`、`server/internal/i18n/locales/`、`server/internal/http/`、`server/internal/gateway/`、`server/internal/service/`
 
 ## 响应格式
@@ -68,7 +68,9 @@
 | `OBJECT_STORAGE_NOT_CONFIGURED` | 409 | 操作需要对象存储而部署没有配置：把平台的"Agent CLI 来源"从 `image` 改为 `package`（配置好对象存储后重试） | `field`（`cli_source`） |
 | `SKILL_SCAN_BLOCKED` | 409 | Skill 静态安全扫描检出高危风险且租户高危 Skill 处置策略为「阻断发布与下发」（D-134），禁止发布或上传该版本 | `field`（`package`）、`scan_status`（`high`）、`score`、`findings_count` |
 | `MCP_SCAN_BLOCKED` | 409 | `stdio` MCP Server 静态安全扫描检出高危风险且租户高危 `stdio` MCP 处置策略为「阻断保存与下发」（D-134），禁止创建或更新该配置 | `field`（`stdio`）、`scan_status`（`high`）、`score`、`findings_count` |
-| `PROVIDER_PLUGIN_NOT_ALLOWED` | 403 | 尝试安装的 Magpie / OpenCode 供应商插件未在平台审批通过的白名单（`provider_plugin_allowed_specs`，D-134）中，或平台/租户未开启 D-129 插件总闸门 | `field`（`spec`）、`reason`（`allowlist` / `platform_disabled` / `tenant_disabled`） |
+| `PROVIDER_PLUGIN_NOT_ALLOWED` | 403 | 尝试安装的 Magpie / OpenCode 供应商插件未在平台审批通过的白名单（`provider_plugin_allowed_specs`，D-134）中，或平台/租户未开启 D-129 插件总闸门；也适用于 `#31` 社区订阅插件未经精确摘要批准或审批已撤销/漂移（D-144） | `field`（`spec` / `integrity`）、`reason`（`allowlist` / `platform_disabled` / `tenant_disabled` / `integrity_mismatch` / `approval_revoked` / `digest_changed`） |
+| `EPHEMERAL_ACTION_NOT_ALLOWED` | 409 | 临时验证或评测实例（`data_class=ephemeral`，D-144）禁止执行手动快照、周期快照、归档或所有权转移等持久化操作 | `instance_id`、`data_class` |
+| `DATA_CLEANUP_REQUIRED` | 409 | 临时实例清理巡检达到有界重试上限后仍无法确认底层 Provider 已清除计算资源与卷（D-144）；保留记录与配额直至清理复核通过 | `lease_id`、`provider_handle`、`attempts` |
 
 ## 实例操作失败原因
 
