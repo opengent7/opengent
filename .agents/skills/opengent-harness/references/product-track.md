@@ -54,11 +54,11 @@ EvalTrial = isolated trial instance -> run -> in-sandbox deterministic graders -
 
 ## 4. 已定案边界（D-144）与剩余未决项
 
-1. **已由 [D-144](../../../../docs/design/decisions.md) 正式拍板（详细推进计划见 [plan-verification-harness.md](../../../../docs/design/plan-verification-harness.md)）**：
+1. **已由 [D-144](../../../../docs/design/decisions.md) 正式拍板（归档推进计划见 [plan-verification-harness.md](../../../../docs/archive/plan-verification-harness.md)）**：
    - **`#31` 社区订阅插件双层准入**：禁通配符、不放开 D-099；平台委托开关 `allow_tenant_subscription_plugin_approval`（默认关）+ 租户精确 `spec@version` & `integrity` 摘要批准 + 只追加 `plugin_eval_approvals` 表（默认单路由并发 1、撤销/digest 变化即阻断、结构性排除出 `RuntimeVerification`）；法务条款责任由批准方承担。
    - **`data_class=ephemeral`（部分修订 D-068 / D-070）**：`agent_instances.data_class` + `ephemeral_instance_leases`（`FORCE RLS` + 不可变触发器 + 先写 `deleting` 意图再删 Provider + `purge_verified_at` 实证防提前释放）；OpenSandbox 用 `deleteOnSandboxTermination=true` + `ephemeral-v1` + 删后核验；`RuntimeVerification` 迁入 `ephemeral`。
    - **Fork 保持 D-058 不变**：拒绝跨实例共享 pack；同租户同所有者一次性带 TTL 经审计 `restore` 密钥授权（期间钉死源快照防 GC，父密钥不落库至子实例）；Eval 默认用 `git ref@sha`。
-   - **Gate B（部分修订 D-070）**：四态覆盖 `passed | failed | not_run | blocked`；DB 持久化 Replay 计数器支持跨 T3/Gateway 重启实证 `restart_t3`；统一 `required-gate` 评估器默认 `manual` + `promotion_requires=["selfcheck"]`。
+   - **Gate B（部分修订 D-070）**：四态覆盖 `passed | failed | not_run | blocked`；DB 持久化 Replay 计数器支持跨 T3/Gateway 重启实证 `restart_t3`；统一 `required-gate` 评估器默认 `manual` + `promotion_requires=["selfcheck", "gate_b"]`（支持显式覆盖 `["selfcheck"]` 兼容旧镜像）。
    - **Eval 正文采集三层门控（补充 D-129 / D-142）**：`platform.allow_body_capture && tenant.eval_body_capture && eval_suite.capture_enabled`；仅凭 mTLS 实例证书 → 租约归因（剥离 `X-OpenGent-Trial*`，排除 `ModelKeyEntry` 虚拟 Key）；独立 `eval_trial_payloads` 接 D-142 epoch fencing 与同事务清库；MVP 拒绝录制成员交互会话。
    - **正式否决 `/m/` 影子流量**：统一走 Trial 级 A/B。
 2. **PRD §18.2 仍未决项（继续受止停规则保护）**：`#28`（本地远程中继，不与本地验证耦合）、`#29`/`#30`（Compute Fleet 账号/计费/自动回收授权，未定前 Eval 仅限现有租户目标与配额，禁止 Fleet 自动扩缩容或自动删盘）。

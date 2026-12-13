@@ -79,7 +79,7 @@ test("classifyChangedFiles maps dual-loop product and codebase surfaces", () => 
     "server/internal/oginit/selfcheck.go",
     "server/internal/eval/scheduler.go",
     "server/internal/store/migrations/20261213_example.sql",
-    "docs/design/plan-verification-harness.md",
+    "docs/archive/plan-verification-harness.md",
   ]);
   const ids = res.matched.map((m) => m.id).sort();
   assert.deepEqual(ids, ["agent-eval", "docs-harness-ci", "gateway-egress", "migrations-store", "runtime-oginit"]);

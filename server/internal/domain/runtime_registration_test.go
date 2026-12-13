@@ -8,7 +8,7 @@ import (
 
 func TestRuntimeRegistrationSettingsDefaultsAndParse(t *testing.T) {
 	def := DefaultRuntimeRegistrationSettings()
-	if !def.AutoVerifyOnRegister || def.AutoPromote != RuntimeAutoPromoteManual || !reflect.DeepEqual(def.PromotionRequires, []string{RuntimeGateSelfCheck}) {
+	if !def.AutoVerifyOnRegister || def.AutoPromote != RuntimeAutoPromoteManual || !reflect.DeepEqual(def.PromotionRequires, []string{RuntimeGateSelfCheck, RuntimeGateB}) {
 		t.Fatalf("unexpected defaults: %+v", def)
 	}
 	parsed, err := ParseRuntimeRegistrationSettings([]byte(`{}`))
@@ -18,11 +18,11 @@ func TestRuntimeRegistrationSettingsDefaultsAndParse(t *testing.T) {
 	if !reflect.DeepEqual(parsed, def) {
 		t.Fatalf("parsed empty = %+v, want %+v", parsed, def)
 	}
-	parsedFalse, err := ParseRuntimeRegistrationSettings([]byte(`{"auto_verify_on_register":false,"auto_promote":"on_verified","promotion_requires":["selfcheck","gate_b"]}`))
+	parsedFalse, err := ParseRuntimeRegistrationSettings([]byte(`{"auto_verify_on_register":false,"auto_promote":"on_verified","promotion_requires":["selfcheck"]}`))
 	if err != nil {
 		t.Fatalf("parse explicit false: %v", err)
 	}
-	if parsedFalse.AutoVerifyOnRegister || parsedFalse.AutoPromote != RuntimeAutoPromoteOnVerified || !reflect.DeepEqual(parsedFalse.PromotionRequires, []string{RuntimeGateSelfCheck, RuntimeGateB}) {
+	if parsedFalse.AutoVerifyOnRegister || parsedFalse.AutoPromote != RuntimeAutoPromoteOnVerified || !reflect.DeepEqual(parsedFalse.PromotionRequires, []string{RuntimeGateSelfCheck}) {
 		t.Fatalf("unexpected parsed explicit: %+v", parsedFalse)
 	}
 	// Lenient read falls back to manual on unknown persisted enum.
@@ -50,6 +50,9 @@ func TestEvaluateRuntimePromotionGatesUnifiedMatrix(t *testing.T) {
 		{"gate_b blocked NEVER satisfies [selfcheck, gate_b]", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoverageBlocked}, "passed", []string{RuntimeGateSelfCheck, RuntimeGateB}, false},
 		{"gate_b failed keeps [selfcheck] compat while visible", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoverageFailed}, "passed", []string{RuntimeGateSelfCheck}, true},
 		{"both passed satisfies [selfcheck, gate_b]", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoveragePassed}, "passed", []string{RuntimeGateSelfCheck, RuntimeGateB}, true},
+		{"default required (nil) blocks gate_b=not_run", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoverageNotRun}, "passed", nil, false},
+		{"default required (nil) blocks gate_b=blocked", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoverageBlocked}, "passed", nil, false},
+		{"default required (nil) passes when selfcheck and gate_b both pass", &RuntimeVerificationCoverage{SelfCheck: GateCoveragePassed, GateB: GateCoveragePassed}, "passed", nil, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

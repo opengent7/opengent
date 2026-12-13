@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-12-13（基线提交 4e64e9b4；同步 D-144 决案、PRD v1.58 与 plan-verification-harness.md 升级为进行中推进计划）
+> 最后核对：2026-12-13（基线提交 118fece6；D-144 M0–M5 与真实 3 节点 k3s + Docker 20/20 Gate B 矩阵收口，默认 `promotion_requires` 切至 `["selfcheck", "gate_b"]` 并将 `plan-verification-harness.md` 归档至 `archive/`）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -108,7 +108,6 @@ flowchart LR
 | [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.58）；§8.9 为项目托管云主机与 K8s 实例扩缩容规划，§18.2 记录未决问题 #28–#30（#31 治理边界经 D-144 结项） |
 | [plan-client-instance-environment.md](design/plan-client-instance-environment.md) | 进行中 | 客户端与平台融合的需求与方案：实例即云端环境、"选 Agent 即开始"、Provider 热生效与休眠缓存只读体验（步骤 4/5/15 与被动 409 已合入） |
 | [plan-model-gateway-chatgpt.md](design/plan-model-gateway-chatgpt.md) | 草稿（暂缓，D-099） | 模型网关的 ChatGPT 订阅账户（D-096）：设备码登录、令牌加密保存与刷新、Codex 后端推理、额度窗口与条款风险（与 PRD §18.2 #31 联动评估） |
-| [plan-verification-harness.md](design/plan-verification-harness.md) | 进行中 | 7 层验证体系与双循环产品推进计划（D-144，M0–M5 + Track C）：三裁决分离、`data_class=ephemeral`、Replay Gate B、Eval 三层采集与 `#31` 租户审批落地路线 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证历史快照：T3 Code 改造可行性、gVisor、出站代理、双模式；部分自研门控后续由原生 `ManagedPolicy` 替代（D-131） |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估历史快照：统一 Provider 接口与实例主动隧道（D-046）；驱动拆分结论后续由 D-128 更新为 6 独立驱动 |
 | [decisions.md](design/decisions.md) | 有效 | 技术决策日志（D-001 起，只追加；顶部附核心有效决策速查表） |
@@ -151,6 +150,7 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
+| [plan-verification-harness.md](archive/plan-verification-harness.md) | 已完成 | 7 层验证体系与双循环产品推进计划（D-144，M0–M5 + Track C）：三裁决分离、`data_class=ephemeral`、Replay Gate B（默认 `promotion_requires=["selfcheck", "gate_b"]`，3 节点 k3s + Docker 20/20 PASS）、Eval 异步闭环/Admin Web/三层采集与 `#31` 租户审批（有效内容已沉淀至 `runtime/` 与 `.agents/skills/opengent-harness/`） |
 | [plan-api-and-data-model.md](archive/plan-api-and-data-model.md) | 已完成 | 初版平台 API、Gateway 代理、隧道协议与数据模型设计（从 PRD v1.18 拆出；现行契约见 `openapi.yaml`、`server/proto/` 与迁移 SQL） |
 | [plan-execution-runtime.md](archive/plan-execution-runtime.md) | 已完成 | 初版 Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（有效内容已沉淀至 `runtime/arch-platform.md` / `arch-provider.md` / `arch-capabilities.md`） |
 | [plan-runtime-provider-catalog.md](archive/plan-runtime-provider-catalog.md) | 已完成 | Runtime 镜像自描述自动登记、核心 CLI 分层预装（`opencode` / `pi` / `antigravity`）、通道收敛与统一声明式 T3 Provider 策略（D-131；Phase 0–4 全部收口并沉淀至 `runtime/arch-capabilities.md`） |
@@ -204,3 +204,4 @@ flowchart LR
 | `docs/runtime/ops-release.md` | [runtime/dev-release.md](runtime/dev-release.md) | 2026-12-12 |
 | `docs/runtime/ops-desktop-release.md` | [runtime/dev-desktop-release.md](runtime/dev-desktop-release.md) | 2026-12-12 |
 | `docs/design/plan-runtime-provider-catalog.md` | [archive/plan-runtime-provider-catalog.md](archive/plan-runtime-provider-catalog.md) | 2026-12-12 |
+| `docs/design/plan-verification-harness.md` | [archive/plan-verification-harness.md](archive/plan-verification-harness.md) | 2026-12-13 |

@@ -1,12 +1,12 @@
 # 7 层验证体系与双循环产品推进计划（D-144：Code Track × Runtime / Sandbox / Eval）
 
-> 状态：进行中
-> 最后核对：2026-12-13（基线提交 42a7a515；Track C1–C4 与 M0–M5 仓库内代码/契约/真实 PG/Docker 集成均已落地，真实 K8s 集群 M2 矩阵与 PRD §18.2 `#28–#30` Compute Fleet 保持 `NOT RUN`，状态维持 `进行中`）
+> 状态：已完成
+> 最后核对：2026-12-13（基线提交 118fece6；M0–M5、Track C1–C4 与真实 3 节点 k3s + Docker 20/20 连续 Gate B 验收全部完成，默认 `promotion_requires` 切换为 `["selfcheck", "gate_b"]` 并按 `docs/README.md` §五归档）
 > 关联代码：`Makefile`、`scripts/harness-audit.mjs`、`scripts/deadcode-report.mjs`、`.github/workflows/harness-weekly.yml`、`server/.golangci.yml`、`server/internal/eval/`、`server/internal/modelgateway/replay/`、`server/internal/provider/faulty/`、`server/internal/oginit/verify.go`、`server/internal/service/runtime_gate_b.go`、`docs/runtime/spec-opt-in-switches.md`
 
 ## 1. 目标与已锁定决策摘要（D-144 / PRD v1.58）
 
-本推进计划落地 [D-144](decisions.md) 与 [prd-opengent.md](prd-opengent.md)（v1.58）拍板的双循环架构：
+本推进计划落地 [D-144](../design/decisions.md) 与 [prd-opengent.md](../design/prd-opengent.md)（v1.58）拍板的双循环架构：
 - **Code Track（Track C，持续并行）**：用 7 层下推棘轮（L7 → L1–L6）收紧 OpenGent 自身代码库形态、静态守卫、测试有效性与跨组件故障模型。
 - **Product Track（M0 → M5，分期推进）**：将验证原语反向沉淀为 OpenGent 的 **Runtime（`run_verify` + Replay Gate B）**、**Sandbox（`ephemeral` + Fork + `provider/faulty`）** 与 **Agent Eval** 产品能力。
 
@@ -62,7 +62,7 @@ flowchart TD
 ### M0 · 决策定案与可执行底座（已完成）
 
 - **已落地交付**：
-  1. [D-144](decisions.md)（并修订 D-068 / D-070 / D-142 与补充 D-058 抬头）、[prd-opengent.md](prd-opengent.md)（v1.58，§18.2 `#31` 结项、`#28–#30` 固化边界）、本推进计划（状态 `进行中`）与 [docs/README.md](../README.md) 索引同步。
+  1. [D-144](../design/decisions.md)（并修订 D-068 / D-070 / D-142 与补充 D-058 抬头）、[prd-opengent.md](../design/prd-opengent.md)（v1.58，§18.2 `#31` 结项、`#28–#30` 固化边界）、本推进计划与 [docs/README.md](../README.md) 索引同步。
   2. 零依赖跨栈执行器 [harness-audit.mjs](../../scripts/harness-audit.mjs) + 自测 [harness-audit.test.mjs](../../scripts/harness-audit.test.mjs)、`Makefile` 入口（`harness-fast` / `harness-inventory` / `harness-changed` / `harness-int`）、CI `scripts-test` 接线。
   3. 仓库绑定 Skill [opengent-harness/SKILL.md](../../.agents/skills/opengent-harness/SKILL.md) 及 `.claude/skills/opengent-harness` 符号链接、`AGENTS.md` 1 行指针。
   4. 5 项首批机械守卫：`proptest` `defer` 诊断与 `PROPTEST_SEED`/`PROPTEST_ITER` 复现、`migrations.sum` + `TestMigrationsImmutable`、`TestMain` `-test.list` 零 PG 启动、Gateway 实例/预览凭据剥离对等测试、`depguard` `runtime-verification-no-eval`。
@@ -202,10 +202,10 @@ flowchart TD
 | **M1-T1 `#31` 社区订阅双层准入** | 已完成 | `29e93998`（域逻辑/200 次 proptest、同事务清除 OAuth、Admin Web + i18n） | 真实 PG 集成 + Playwright 7/7 + `api-compat` PASS | 各供应商法务/条款责任由租户管理员逐项确认 |
 | **M1-T2 `data_class=ephemeral` 与 Fork 授权** | 已完成 | `511c6d78`（不可变触发器、两阶段清理、`snapshot_restore_grants`） | 真实 PG 崩溃安全与 D-058 复合 FK + `PROFILE=recovery` 4/4 PASS | 真实云 OpenSandbox/Daytona/Vercel 沙箱 `NOT RUN` |
 | **M1-T3 `run_verify` / `replay` / `faulty`** | 已完成 | `d39c0fde`（`OpRunVerify`、`replay_verification_sessions`、`provider/faulty`、不变量指标） | `-race` 7 包 + 真实 PG Replay 跨重启 RLS PASS | — |
-| **M2 Gate B 与统一必过评估器** | 已完成 | `f5f97f0f` + 本提交（4 态覆盖、8 步脚本化 Gate B、34 套 D-143 Replay 夹具、统一 `EvaluateRuntimePromotionGates`、`og-gate-b-step` CLI 映射与重启退避余量） | 真实 3 节点 k3s（`v1.37.3+k3s1`，`linux/amd64`）与真实加固 Docker（`linux/arm64`）双矩阵 `full`（5 CLI）+ `base`（0 CLI）各连续 5/5 PASS（合计 20/20 零抖动） | 默认 `promotion_requires` 仍保持 `["selfcheck"]`（待人工确认后切换 `["selfcheck", "gate_b"]`） |
+| **M2 Gate B 与统一必过评估器** | 已完成 | `f5f97f0f` + `118fece6` + 归档收口提交（4 态覆盖、8 步脚本化 Gate B、34 套 D-143 Replay 夹具、统一 `EvaluateRuntimePromotionGates`、默认 `promotion_requires=["selfcheck", "gate_b"]`） | 真实 3 节点 k3s（`v1.37.3+k3s1`，`linux/amd64`）与真实加固 Docker（`linux/arm64`）双矩阵 `full`（5 CLI）+ `base`（0 CLI）各连续 5/5 PASS（合计 20/20 零抖动） | —（旧镜像或历史 D-070 报告可显式覆盖 `promotion_requires=["selfcheck"]`） |
 | **M3 `AgentEval` MVP 与 `#31` Eval 审批** | 已完成 | `cf655513`（`internal/eval/`、双向 `depguard`、`plugin_eval_approvals`、`:approve-eval`/`:revoke-eval`、L2/L3/L5/Trial A/B、并顺带修复 `ListRequestAttempts` / `UpdateTenantProvider` 权限缺陷） | 真实 PG Eval/RLS/撤销阻断 + `PROFILE=security` 6/6（453 操作权限矩阵）PASS | PRD §18.2 `#28–#30` Compute Fleet 账务/扩缩容/删盘 `NOT RUN` |
 | **M4 Eval 三层正文采集与录制流水线** | 已完成 | `42a7a515`（`eval_body_capture`、`eval_trial_payloads`、`eval_recorded_fixtures`、三层 epoch fencing + 同事务清库、Admin Web + `doccontract`） | 真实 PG 三层清库/零明文/拒绝成员会话录制 + Admin Web 216 文件/1343 测试 + Playwright 7/7 PASS | — |
-| **M5 周期巡检、Skill 自举与文档沉淀** | 仓库内与 M2 矩阵均已完成；待确认归档 | `.github/workflows/harness-weekly.yml`、`harness_skill_bootstrap_test.go`、`harness-audit.mjs`、6 篇 `docs/runtime/*` | `TestGitHubWorkflowsStaticValidity`、`skillscan` 自举扫描、`harness-audit.test.mjs` 6/6、`check-doc-links` PASS | M2 真实 K8s + Docker 20/20 连续矩阵已过，待人工确认是否切换默认 `promotion_requires` 并将本计划归档至 `docs/archive/` |
+| **M5 周期巡检、Skill 自举与文档沉淀** | 已完成 | `.github/workflows/harness-weekly.yml`、`harness_skill_bootstrap_test.go`、`harness-audit.mjs`、6 篇 `docs/runtime/*` 与归档收口 | `TestGitHubWorkflowsStaticValidity`、`skillscan` 自举扫描、`harness-audit.test.mjs` 6/6、`check-doc-links` PASS | 本计划已归档至 `docs/archive/` 标为 `已完成` |
 
 ### 5.1 复核与接线进度（2026-12-13）
 
@@ -259,4 +259,4 @@ flowchart TD
   - **实测结果（合计 20/20 连续 PASS，零抖动）**：
     1. **远程 3 节点 k3s（`v1.37.3+k3s1`，`master`/`work1`/`work2`，`linux/amd64`，隔离 `TunnelOnly` 隧道与仅放行测试控制面端口的只增 `NetworkPolicy`，零触碰 `opengent-system`）**：`TestRuntimeGateBMatrixKubernetes` `443.22s` PASS — `full`（5 CLI，`gate-b-antigravity-claude-code-codex-opencode-pi`，`sha256:871b9482a438...`）**5/5 连续 PASS**（`work1:3, work2:2`，单轮 `1m6.9s–1m10.1s`，`consumed=5/5`、`t3_restarts=5/5`、`unmatched=0`、`fallback=0`、`body_rows=0/0`）；`base`（0 CLI → `t3`，`gate-b-t3`，`sha256:15f440bb20a9...`）**5/5 连续 PASS**（`work1:4, work2:1`，单轮 `13.5s–14.3s`，`selfcheck` `claude=skip`/`codex=skip`、`consumed=1/1`、`t3_restarts=1/1`、`body_rows=0/0`）；每轮均实证 K8s `AgentInstance`/`StatefulSet`/`Pod`/`PVC` 彻底清理，且结束后 `opengent-system` 全部 5 个现网 Pod UID 零变更、零重启。
     2. **本机真实加固 Docker（`linux/arm64`）**：`TestRuntimeGateBMatrixDocker` `253.24s` PASS — `full` **5/5 连续 PASS**（`43.7s–46.0s`，`consumed=5/5`、`t3_restarts=5/5`、`body_rows=0/0`）+ `base` **5/5 连续 PASS**（`4.46s–4.54s`，`consumed=1/1`、`t3_restarts=1/1`、`body_rows=0/0`），每轮实证容器与双卷彻底清理。
-- **仓库内与实跑待办状态**：截至 `2026-12-13`，M0–M5（含 M2 真实 3 节点 k3s + Docker `full`/`base` 各连续 5 次 Gate B 验收矩阵）已全部通过；剩余待确认项为两项治理/配置决策（① 是否将默认 `promotion_requires` 从 `["selfcheck"]` 切换为 `["selfcheck", "gate_b"]`；② 是否将本计划归档至 `docs/archive/`），以及两项外部环境/未决边界（PRD §18.2 `#28–#30` Compute Fleet 与真实云 OpenSandbox/Daytona/Vercel 沙箱，保持 `NOT RUN`）。
+- **归档收口状态（M5 完成）**：经产品负责人确认，默认 `promotion_requires` 已正式由 `["selfcheck"]` 切换为 `["selfcheck", "gate_b"]`（显式配置 `["selfcheck"]` 仍保留对历史 D-070 报告与未内置 `og-gate-b-step` 旧镜像的向后兼容，同步更新 `openapi.yaml`、`docs/runtime/arch-capabilities.md` 与 Skill 参考），本推进计划同步迁入 `docs/archive/plan-verification-harness.md` 并标记为 `已完成`。后续长期未决边界（PRD §18.2 `#28–#30` Compute Fleet 与真实云 OpenSandbox/Daytona/Vercel 沙箱）继续按 [prd-opengent.md](../design/prd-opengent.md) §18.2 与 `docs/runtime/` 持续跟踪。

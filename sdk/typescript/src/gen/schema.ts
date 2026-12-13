@@ -11916,7 +11916,7 @@ export interface components {
        * @enum {string}
        */
       auto_promote: "manual" | "on_verified";
-      /** @description 发布晋升、手动设默认与灰度发布统一要求通过的验证门禁集合（D-144，默认 ["selfcheck"]） */
+      /** @description 发布晋升、手动设默认与灰度发布统一要求通过的验证门禁集合（D-144，默认 ["selfcheck", "gate_b"]；可显式设为 ["selfcheck"] 兼容历史 D-070 报告或未内置 og-gate-b-step 的旧镜像） */
       promotion_requires?: ("selfcheck" | "gate_b")[];
     };
     UpdateRuntimeRegistrationSettingsRequest: {

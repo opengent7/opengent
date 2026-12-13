@@ -234,14 +234,26 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		require.True(t, resC.Created)
 		require.NotEmpty(t, resC.VerificationID)
 
-		// Finish verification for newer testing runtime v0.2.2 -> should publish + become default.
+		// Finish verification for newer testing runtime v0.2.2 -> requires both selfcheck and gate_b under default promotion_requires.
+		fullPassedReport := RuntimeVerificationReport{
+			Coverage: &domain.RuntimeVerificationCoverage{
+				SelfCheck: domain.GateCoveragePassed,
+				GateB:     domain.GateCoveragePassed,
+			},
+		}
 		var promotedC *sqlc.RuntimeVersion
 		err = db.WithScopeTx(t.Context(), store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 			v, err := q.GetLatestRuntimeVerification(t.Context(), resC.Runtime.ID)
 			if err != nil {
 				return err
 			}
-			promotedC, err = verifications.finish(t.Context(), q, v, RuntimeVerificationReport{}, time.Now().UTC(), "")
+			// Selfcheck-only / missing gate_b coverage must NOT auto-promote under default ["selfcheck", "gate_b"].
+			notPromoted, err := verifications.maybeAutoPromoteRuntime(t.Context(), q, v, RuntimeVerificationReport{})
+			if err != nil {
+				return err
+			}
+			assert.Nil(t, notPromoted, "selfcheck-only report must not auto-promote when default promotion_requires includes gate_b")
+			promotedC, err = verifications.finish(t.Context(), q, v, fullPassedReport, time.Now().UTC(), "")
 			return err
 		})
 		require.NoError(t, err)
@@ -263,7 +275,7 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			promotedOldPub, err = verifications.finish(t.Context(), q, v, RuntimeVerificationReport{}, time.Now().UTC(), "")
+			promotedOldPub, err = verifications.finish(t.Context(), q, v, fullPassedReport, time.Now().UTC(), "")
 			return err
 		})
 		require.NoError(t, err)
@@ -283,7 +295,7 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			promotedOlderTesting, err = verifications.finish(t.Context(), q, v, RuntimeVerificationReport{}, time.Now().UTC(), "")
+			promotedOlderTesting, err = verifications.finish(t.Context(), q, v, fullPassedReport, time.Now().UTC(), "")
 			return err
 		})
 		require.NoError(t, err)
@@ -321,7 +333,7 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			promotedD, err = verifications.finish(t.Context(), q, v, RuntimeVerificationReport{}, time.Now().UTC(), "")
+			promotedD, err = verifications.finish(t.Context(), q, v, fullPassedReport, time.Now().UTC(), "")
 			return err
 		})
 		require.NoError(t, err)

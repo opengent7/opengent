@@ -39,7 +39,7 @@ type RuntimeVerificationCoverage struct {
 }
 
 func DefaultPromotionRequires() []string {
-	return []string{RuntimeGateSelfCheck}
+	return []string{RuntimeGateSelfCheck, RuntimeGateB}
 }
 
 func NormalizePromotionRequires(in []string) ([]string, error) {
@@ -98,7 +98,8 @@ func EvaluateRuntimePromotionGates(coverage *RuntimeVerificationCoverage, legacy
 }
 
 // RuntimeRegistrationSettings 控制新登记 Runtime 版本的自动验证与默认版本晋升策略（D-131 / D-144）。
-// AutoPromote 默认保持 manual，PromotionRequires 默认保持 ["selfcheck"] 以兼容历史 D-070 报告。
+// AutoPromote 默认保持 manual；M2 K8s + Docker 连续 5 次验收通过后 PromotionRequires 默认切换为 ["selfcheck", "gate_b"]，
+// 仍支持显式配置为 ["selfcheck"] 兼容历史 D-070 报告或未内置 og-gate-b-step 的旧镜像。
 type RuntimeRegistrationSettings struct {
 	AutoVerifyOnRegister bool     `json:"auto_verify_on_register"`
 	AutoPromote          string   `json:"auto_promote"`

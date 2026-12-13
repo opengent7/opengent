@@ -24,7 +24,7 @@ func TestRuntimeVerificationGate(t *testing.T) {
 	original, err := db.Queries().GetPlatformSettings(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := db.Pool().Exec(ctx, `UPDATE platform_settings SET verification=$1 WHERE id='default'`, original.Verification)
+		_, err := db.Pool().Exec(ctx, `UPDATE platform_settings SET verification=$1, runtime_registration=$2 WHERE id='default'`, original.Verification, original.RuntimeRegistration)
 		require.NoError(t, err)
 	})
 	_, err = db.Pool().Exec(ctx, `UPDATE platform_settings SET verification='{}'::jsonb WHERE id='default'`)
@@ -123,6 +123,13 @@ func TestRuntimeVerificationGate(t *testing.T) {
 	passed := run(candidate, false, false, false)
 	require.Equal(t, "passed", passed.Status)
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+candidate+":publish", nil, bearer(lp.w.super)), http.StatusOK, "")
+	// Default promotion_requires is ["selfcheck", "gate_b"]: fake node without /v1/run-verify produces
+	// coverage.gate_b=blocked and must fail closed on :set-default until Gate B passes or policy overrides.
+	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+candidate+":set-default", nil, bearer(lp.w.super)), http.StatusConflict, "INVALID_STATE")
+	// Explicit ["selfcheck"] override retains legacy D-070 compatibility for images/nodes without Gate B.
+	expect(t, lp.c.do(http.MethodPut, "/platform/runtime-registration-settings", map[string]any{
+		"promotion_requires": []string{"selfcheck"},
+	}, bearer(lp.w.super)), http.StatusOK, "")
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+candidate+":set-default", nil, bearer(lp.w.super)), http.StatusOK, "")
 	latest := lp.c.do(http.MethodGet, "/runtimes/"+candidate+"/verifications?page_size=1", nil, bearer(lp.w.super))
 	expect(t, latest, http.StatusOK, "")

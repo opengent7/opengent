@@ -77,4 +77,4 @@ make harness-int PROFILE=security    # 可选：security | provider | recovery |
 - Code Track（P0–P2 工程演进清单）：[references/code-track.md](references/code-track.md)
 - Product Track（Runtime / Sandbox / Eval 反向产品设计）：[references/product-track.md](references/product-track.md)
 - 周期巡检与跨平台执行配方（本地 / GitHub Actions / T3 定时任务 / 平台能力中心自举）：[references/cadence.md](references/cadence.md)
-- 完整双轨演进蓝图：[docs/design/plan-verification-harness.md](../../../docs/design/plan-verification-harness.md)
+- 完整双轨演进归档计划：[docs/archive/plan-verification-harness.md](../../../docs/archive/plan-verification-harness.md)

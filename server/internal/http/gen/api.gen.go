@@ -20764,7 +20764,7 @@ type RuntimeRegistrationSettings struct {
 	// AutoVerifyOnRegister 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true）
 	AutoVerifyOnRegister bool `json:"auto_verify_on_register"`
 
-	// PromotionRequires 发布晋升、手动设默认与灰度发布统一要求通过的验证门禁集合（D-144，默认 ["selfcheck"]）
+	// PromotionRequires 发布晋升、手动设默认与灰度发布统一要求通过的验证门禁集合（D-144，默认 ["selfcheck", "gate_b"]；可显式设为 ["selfcheck"] 兼容历史 D-070 报告或未内置 og-gate-b-step 的旧镜像）
 	PromotionRequires *[]RuntimeRegistrationSettingsPromotionRequires `json:"promotion_requires,omitempty"`
 }
 
