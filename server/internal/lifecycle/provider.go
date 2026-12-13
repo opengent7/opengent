@@ -2,11 +2,14 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -47,13 +50,162 @@ type StopFenceCapability interface {
 }
 
 var (
-	_ Provider            = (*node.Provider)(nil)
-	_ Provider            = (*sandbox.Router)(nil)
-	_ TargetCapabilities  = (*sandbox.Router)(nil)
-	_ StopStateInspector  = (*sandbox.Router)(nil)
-	_ RunInspector        = (*sandbox.Router)(nil)
-	_ StopFenceCapability = (*sandbox.Router)(nil)
+	_ Provider                          = (*node.Provider)(nil)
+	_ Provider                          = (*sandbox.Router)(nil)
+	_ TargetCapabilities                = (*sandbox.Router)(nil)
+	_ StopStateInspector                = (*sandbox.Router)(nil)
+	_ RunInspector                      = (*sandbox.Router)(nil)
+	_ StopFenceCapability               = (*sandbox.Router)(nil)
+	_ provider.EphemeralAbsenceVerifier = (*sandbox.Router)(nil)
 )
+
+// EphemeralCleanupProvider matches service.EphemeralCleanupProvider structurally so
+// lifecycle.Controller can adapt any placed or unplaced instance target without cyclic imports.
+type EphemeralCleanupProvider interface {
+	Delete(ctx context.Context, r provider.DeleteRequest) error
+	VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, providerHandle string) (bool, error)
+}
+
+type syncEphemeralDeleter interface {
+	DeleteEphemeralSync(ctx context.Context, r provider.DeleteRequest) error
+}
+
+type ephemeralAbsenceSupportChecker interface {
+	SupportsEphemeralAbsenceVerification(ctx context.Context, inst provider.Instance) bool
+}
+
+type unplacedEphemeralProvider struct{}
+
+func (unplacedEphemeralProvider) Delete(context.Context, provider.DeleteRequest) error { return nil }
+
+func (unplacedEphemeralProvider) VerifyEphemeralAbsent(context.Context, provider.Instance, string) (bool, error) {
+	return true, nil
+}
+
+type sandboxEphemeralProvider struct {
+	deleter  syncEphemeralDeleter
+	verifier provider.EphemeralAbsenceVerifier
+}
+
+func (s sandboxEphemeralProvider) Delete(ctx context.Context, r provider.DeleteRequest) error {
+	return s.deleter.DeleteEphemeralSync(ctx, r)
+}
+
+func (s sandboxEphemeralProvider) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, providerHandle string) (bool, error) {
+	return s.verifier.VerifyEphemeralAbsent(ctx, inst, providerHandle)
+}
+
+type nodeEphemeralProvider struct {
+	c    *Controller
+	prov Provider
+}
+
+func (n nodeEphemeralProvider) Delete(ctx context.Context, r provider.DeleteRequest) error {
+	var (
+		cur      sqlc.AgentInstance
+		fenceSeq uint64
+	)
+	if n.c.o.Store != nil {
+		if err := n.c.o.Store.WithScope(ctx, store.Scope{TenantID: r.Instance.TenantID}, func(q *sqlc.Queries) error {
+			var qerr error
+			cur, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{
+				TenantID: r.Instance.TenantID, ID: r.Instance.ID,
+			})
+			if qerr != nil {
+				return qerr
+			}
+			seq, serr := q.GetInstanceNodeFenceSeq(ctx, sqlc.GetInstanceNodeFenceSeqParams{
+				TenantID: r.Instance.TenantID, ID: r.Instance.ID,
+			})
+			if serr != nil && !errors.Is(serr, pgx.ErrNoRows) {
+				return serr
+			}
+			if serr == nil && seq > 0 {
+				fenceSeq = uint64(seq)
+			}
+			return nil
+		}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if cur.ActualState == "missing" || (cur.State == string(domain.StatePurged) && cur.ActualState != "running" && cur.ActualState != "starting") {
+			return nil
+		}
+	}
+	if r.FenceSeq == 0 {
+		r.FenceSeq = fenceSeq
+	}
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return n.prov.Delete(dctx, r)
+}
+
+func (n nodeEphemeralProvider) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, _ string) (bool, error) {
+	if n.c.o.Store == nil {
+		return false, errors.New("lifecycle store is not configured for node ephemeral absence verification")
+	}
+	var cur sqlc.AgentInstance
+	err := n.c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		var qerr error
+		cur, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{
+			TenantID: inst.TenantID, ID: inst.ID,
+		})
+		return qerr
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if cur.ActualState == "missing" {
+		return true, nil
+	}
+	if cur.State == string(domain.StatePurged) && cur.ActualState != "running" && cur.ActualState != "starting" {
+		return true, nil
+	}
+	return false, nil
+}
+
+// EphemeralCleanupProvider adapts the real target provider for crash-safe ephemeral reclamation (D-144).
+func (c *Controller) EphemeralCleanupProvider(ctx context.Context, inst sqlc.AgentInstance) EphemeralCleanupProvider {
+	if !c.placed(ctx, inst) {
+		return unplacedEphemeralProvider{}
+	}
+	p := c.providerFor(ctx, inst)
+	if p == nil {
+		return nil
+	}
+	if sd, ok := p.(syncEphemeralDeleter); ok {
+		if v, vok := p.(provider.EphemeralAbsenceVerifier); vok {
+			return sandboxEphemeralProvider{deleter: sd, verifier: v}
+		}
+	}
+	if v, ok := p.(provider.EphemeralAbsenceVerifier); ok {
+		return struct {
+			Provider
+			provider.EphemeralAbsenceVerifier
+		}{Provider: p, EphemeralAbsenceVerifier: v}
+	}
+	return nodeEphemeralProvider{c: c, prov: p}
+}
+
+func (c *Controller) purgeVerifiesEphemeralAbsence(ctx context.Context, inst sqlc.AgentInstance) bool {
+	if !c.placed(ctx, inst) {
+		return true
+	}
+	if inst.NodeID.Valid {
+		return true
+	}
+	p := c.providerFor(ctx, inst)
+	if sc, ok := p.(ephemeralAbsenceSupportChecker); ok {
+		return sc.SupportsEphemeralAbsenceVerification(ctx, instanceRef(inst))
+	}
+	_, ok := p.(provider.EphemeralAbsenceVerifier)
+	return ok
+}
 
 const stopStateInspectTimeout = 10 * time.Second
 

@@ -61,6 +61,14 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 				RestartOpID:        op.ID,
 			})
 		}
+		if sendPhase == phaseDelete && inst.DataClass == domain.DataClassEphemeral {
+			if _, lerr := q.MarkEphemeralLeaseDeleting(ctx, sqlc.MarkEphemeralLeaseDeletingParams{
+				TenantID:   op.TenantID,
+				InstanceID: inst.ID,
+			}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+				return lerr
+			}
+		}
 		return nil
 	}); err != nil {
 		return next{}, fmt.Errorf("begin command %s of %s: %w", awaitPhase, op.ID, err)

@@ -11,6 +11,12 @@ RETURNING *;
 SELECT * FROM replay_verification_sessions
 WHERE tenant_id = $1 AND verification_run_id = $2 AND instance_cert_id = $3;
 
+-- name: GetLatestReplaySessionByRun :one
+SELECT * FROM replay_verification_sessions
+WHERE tenant_id = $1 AND verification_run_id = $2
+ORDER BY updated_at DESC
+LIMIT 1;
+
 -- name: LockReplayVerificationSession :one
 SELECT * FROM replay_verification_sessions
 WHERE tenant_id = $1 AND verification_run_id = $2 AND instance_cert_id = $3

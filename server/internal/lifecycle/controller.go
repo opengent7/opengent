@@ -148,6 +148,10 @@ type BreakGlassSweeper interface {
 	Sweep(ctx context.Context, now time.Time) error
 }
 
+type EphemeralLeaseSweeper interface {
+	Sweep(ctx context.Context, now time.Time) error
+}
+
 type SandboxSessionSweeper interface {
 	SweepSessions(ctx context.Context, now time.Time) error
 }
@@ -170,6 +174,7 @@ type Controller struct {
 	sandboxSessions          SandboxSessionSweeper
 	reclaim                  ReclaimSweeper
 	breakGlass               BreakGlassSweeper
+	ephemeralLeases          EphemeralLeaseSweeper
 	tenantPurger             TenantPurger
 	runtimeVerification      RuntimeVerificationSweeper
 	snapshotSched            SnapshotScheduler

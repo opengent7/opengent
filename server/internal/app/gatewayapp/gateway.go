@@ -30,6 +30,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
 	"github.com/opengent7/opengent/server/internal/modelgateway/magpieplugin"
 	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
+	"github.com/opengent7/opengent/server/internal/modelgateway/replay"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/objectstore"
@@ -522,6 +523,8 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 			ManagementLockoutCooldown: mg.ManagementLockoutCooldownDuration(),
 			Client:                    egress.NewGuardedClientWithOptions(nil, nil, upstreamGuardOpts),
 			MagpieHost:                magpieMgr,
+			ReplaySessions:            replay.NewPGSessionStore(db),
+			ReplayFixtures:            replay.DefaultGateBFixtures(),
 		})
 		if err != nil {
 			_ = magpieMgr.Close()

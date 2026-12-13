@@ -12,6 +12,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -47,6 +48,18 @@ func (c *Controller) sweepBreakGlass(ctx context.Context) error {
 	}
 	return c.breakGlass.Sweep(ctx, timeNow())
 }
+
+func (c *Controller) SetEphemeralLeaseSweeper(s EphemeralLeaseSweeper) { c.ephemeralLeases = s }
+
+func (c *Controller) sweepEphemeralLeases(ctx context.Context) error {
+	if c.ephemeralLeases == nil {
+		return nil
+	}
+	return c.ephemeralLeases.Sweep(ctx, timeNow())
+}
+
+// HasEphemeralLeaseSweeper reports whether periodic ephemeral lease reclamation is wired.
+func (c *Controller) HasEphemeralLeaseSweeper() bool { return c != nil && c.ephemeralLeases != nil }
 
 func (c *Controller) SetReclaimSweeper(s ReclaimSweeper) { c.reclaim = s }
 
@@ -406,6 +419,30 @@ func (c *Controller) SelfCheck(ctx context.Context, inst sqlc.AgentInstance) ([]
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	return c.agent(inst).SelfCheck(ctx)
+}
+
+// RunVerify invokes POST /v1/run-verify on the instance runtime agent over mTLS ControlPort (D-144 R2).
+func (c *Controller) RunVerify(ctx context.Context, inst sqlc.AgentInstance, req oginit.VerifyRequest) (*oginit.VerifyResult, error) {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return nil, errors.New("the instance is not placed on a node")
+	}
+	timeout := time.Duration(req.TimeoutSeconds)*time.Second + 15*time.Second
+	if req.TimeoutSeconds <= 0 {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return c.agent(inst).RunVerify(ctx, req)
+}
+
+// RuntimeStatus reads GET /v1/status on the instance runtime agent over mTLS ControlPort.
+func (c *Controller) RuntimeStatus(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.StatusResponse, error) {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return runtimeagent.StatusResponse{}, errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return c.agent(inst).Status(ctx)
 }
 
 type RuntimeVerificationSweeper interface {

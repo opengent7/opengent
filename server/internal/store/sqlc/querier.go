@@ -110,9 +110,11 @@ type Querier interface {
 	CountCustomImageInstances(ctx context.Context, arg CountCustomImageInstancesParams) (int64, error)
 	CountCustomImages(ctx context.Context, tenantID string) (int64, error)
 	CountEgressRequests(ctx context.Context, arg CountEgressRequestsParams) (int64, error)
+	CountEvalTrialPayloadsByInstance(ctx context.Context, arg CountEvalTrialPayloadsByInstanceParams) (int64, error)
 	CountEvalTrialPayloadsByTenant(ctx context.Context, tenantID string) (int64, error)
 	CountInstanceClasses(ctx context.Context, tenantID string) (int64, error)
 	CountInstancesByState(ctx context.Context, tenantID string) ([]CountInstancesByStateRow, error)
+	CountLLMRequestPayloadsByInstance(ctx context.Context, arg CountLLMRequestPayloadsByInstanceParams) (int64, error)
 	// 同一产物仍被其他未回收的构建引用（重新扫描的构建与源构建共用 manifest）时不删除 manifest。
 	CountLiveBuildsWithImageRef(ctx context.Context, arg CountLiveBuildsWithImageRefParams) (int64, error)
 	// scope: platform 资源池机器上是各使用者租户的实例。
@@ -440,6 +442,7 @@ type Querier interface {
 	GetLatestCustomImageRevision(ctx context.Context, arg GetLatestCustomImageRevisionParams) (CustomImageRevision, error)
 	GetLatestImageBuildFor(ctx context.Context, arg GetLatestImageBuildForParams) (CustomImageBuild, error)
 	GetLatestOperation(ctx context.Context, arg GetLatestOperationParams) (Operation, error)
+	GetLatestReplaySessionByRun(ctx context.Context, arg GetLatestReplaySessionByRunParams) (ReplayVerificationSession, error)
 	GetLatestRevisionBuild(ctx context.Context, arg GetLatestRevisionBuildParams) (CustomImageBuild, error)
 	GetLatestRuntimeVerification(ctx context.Context, runtimeVersionID string) (RuntimeVerification, error)
 	GetLatestSnapshotCompletedAt(ctx context.Context, arg GetLatestSnapshotCompletedAtParams) (pgtype.Timestamptz, error)

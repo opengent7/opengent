@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
+	"github.com/opengent7/opengent/server/internal/modelgateway/replay"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	"github.com/opengent7/opengent/server/internal/version"
@@ -189,6 +190,7 @@ type Server struct {
 	DB                    *store.Store
 	Reclaim               *service.ReclaimService
 	BreakGlass            *service.BreakGlassService
+	EphemeralSweeper      *service.EphemeralLeaseSweeper
 	TenantDeletion        *service.TenantDeletionService
 	SnapshotSchedule      *service.SnapshotScheduleService
 	ModelSync             *service.ModelGatewayService
@@ -616,6 +618,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	})
 	catalog.SetRuntimePublishedHook(onRuntimePublished)
 	runtimeVerifications := service.NewRuntimeVerificationService(db, rec, instances, lc.Controller)
+	runtimeVerifications.SetGateBRunner(&service.ScriptedGateBRunner{
+		Driver:         service.NewRuntimeAgentGateBDriver(lc.Controller),
+		Sessions:       replay.NewPGSessionStore(db),
+		FixtureForCLIs: replay.DefaultGateBFixtureForCLIs,
+		Environment:    cfg.Mode,
+		CountBodies:    service.NewPGGateBBodyCounter(db),
+	})
 	runtimeVerifications.SetRuntimePublishedHook(onRuntimePublished)
 	catalog.SetRuntimeAutoVerifier(runtimeVerifications.StartIfConfigured)
 	lc.Controller.SetRuntimeVerificationSweeper(runtimeVerifications)
@@ -796,6 +805,15 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	lc.Controller.SetReclaimSweeper(reclaim)
 	lc.Controller.SetBreakGlassSweeper(breakGlass)
+	ephemeralSweeper := service.NewEphemeralLeaseSweeper(
+		db,
+		rec,
+		func(ctx context.Context, inst sqlc.AgentInstance) service.EphemeralCleanupProvider {
+			return lc.Controller.EphemeralCleanupProvider(ctx, inst)
+		},
+		logger.With("component", "ephemeral-sweeper"),
+	)
+	lc.Controller.SetEphemeralLeaseSweeper(ephemeralSweeper)
 	tenantDeletion := service.NewTenantDeletionService(db, rec, clk, lc.Queue, instances, snapshots, snapshotObjects, notifier, 0,
 		logger.With("component", "tenant-deletion"))
 	api.TenantDeletion = tenantDeletion
@@ -807,7 +825,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap}, nil
+	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, EphemeralSweeper: ephemeralSweeper, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap}, nil
 }
 
 func buildModelGateway(cfg *config.Server, db *store.Store, credClient *gateway.ConnectionTestClient, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, *gateway.ConnectionTestClient, error) {

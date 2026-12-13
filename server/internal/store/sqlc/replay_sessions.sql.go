@@ -57,6 +57,40 @@ func (q *Queries) AdvanceReplayVerificationStep(ctx context.Context, arg Advance
 	return i, err
 }
 
+const getLatestReplaySessionByRun = `-- name: GetLatestReplaySessionByRun :one
+SELECT verification_run_id, instance_cert_id, tenant_id, fixture_digest, expected_steps, consumed_steps, duplicate_hits, unmatched_hits, fallback_attempts, t3_restarts_observed, last_seq, last_request_digest, created_at, updated_at FROM replay_verification_sessions
+WHERE tenant_id = $1 AND verification_run_id = $2
+ORDER BY updated_at DESC
+LIMIT 1
+`
+
+type GetLatestReplaySessionByRunParams struct {
+	TenantID          string
+	VerificationRunID string
+}
+
+func (q *Queries) GetLatestReplaySessionByRun(ctx context.Context, arg GetLatestReplaySessionByRunParams) (ReplayVerificationSession, error) {
+	row := q.db.QueryRow(ctx, getLatestReplaySessionByRun, arg.TenantID, arg.VerificationRunID)
+	var i ReplayVerificationSession
+	err := row.Scan(
+		&i.VerificationRunID,
+		&i.InstanceCertID,
+		&i.TenantID,
+		&i.FixtureDigest,
+		&i.ExpectedSteps,
+		&i.ConsumedSteps,
+		&i.DuplicateHits,
+		&i.UnmatchedHits,
+		&i.FallbackAttempts,
+		&i.T3RestartsObserved,
+		&i.LastSeq,
+		&i.LastRequestDigest,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getReplayVerificationSession = `-- name: GetReplayVerificationSession :one
 SELECT verification_run_id, instance_cert_id, tenant_id, fixture_digest, expected_steps, consumed_steps, duplicate_hits, unmatched_hits, fallback_attempts, t3_restarts_observed, last_seq, last_request_digest, created_at, updated_at FROM replay_verification_sessions
 WHERE tenant_id = $1 AND verification_run_id = $2 AND instance_cert_id = $3

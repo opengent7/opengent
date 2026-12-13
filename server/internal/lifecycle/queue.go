@@ -147,6 +147,16 @@ func (BreakGlassSweepArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+const EphemeralLeaseSweepInterval = time.Minute
+
+type EphemeralLeaseSweepArgs struct{}
+
+func (EphemeralLeaseSweepArgs) Kind() string { return "ephemeral_lease_sweep" }
+
+func (EphemeralLeaseSweepArgs) InsertOpts() river.InsertOpts {
+	return IdleSweepArgs{}.InsertOpts()
+}
+
 const UsageRollupInterval = 10 * time.Minute
 
 type UsageRollupArgs struct{}
@@ -652,6 +662,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &idleSweepWorker{c: c})
 	river.AddWorker(ws, &reclaimSweepWorker{c: c})
 	river.AddWorker(ws, &breakGlassSweepWorker{c: c})
+	river.AddWorker(ws, &ephemeralLeaseSweepWorker{c: c})
 	river.AddWorker(ws, &tenantPurgeWorker{c: c})
 	river.AddWorker(ws, &snapshotScheduleWorker{c: c})
 	river.AddWorker(ws, &runtimeRolloutWorker{c: c})
@@ -723,6 +734,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(BreakGlassCheckInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return BreakGlassSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(EphemeralLeaseSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return EphemeralLeaseSweepArgs{}, nil },
 				nil,
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(EgressSyncInterval),
@@ -973,6 +988,19 @@ func (w *breakGlassSweepWorker) Work(ctx context.Context, _ *river.Job[BreakGlas
 }
 
 func (w *breakGlassSweepWorker) Timeout(*river.Job[BreakGlassSweepArgs]) time.Duration {
+	return 5 * time.Minute
+}
+
+type ephemeralLeaseSweepWorker struct {
+	river.WorkerDefaults[EphemeralLeaseSweepArgs]
+	c *Controller
+}
+
+func (w *ephemeralLeaseSweepWorker) Work(ctx context.Context, _ *river.Job[EphemeralLeaseSweepArgs]) error {
+	return w.c.sweepEphemeralLeases(ctx)
+}
+
+func (w *ephemeralLeaseSweepWorker) Timeout(*river.Job[EphemeralLeaseSweepArgs]) time.Duration {
 	return 5 * time.Minute
 }
 

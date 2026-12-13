@@ -33,6 +33,13 @@ SELECT count(*)::bigint
 FROM eval_trial_payloads
 WHERE tenant_id = $1;
 
+-- name: CountEvalTrialPayloadsByInstance :one
+SELECT count(*)::bigint
+FROM eval_trial_payloads p
+JOIN eval_trials t
+  ON t.tenant_id = p.tenant_id AND t.id = p.trial_id
+WHERE p.tenant_id = $1 AND t.instance_id = $2;
+
 -- name: DeleteEvalTrialPayloadsBySuite :execrows
 DELETE FROM eval_trial_payloads
 WHERE tenant_id = $1 AND suite_id = $2;

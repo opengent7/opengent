@@ -9,8 +9,14 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/replay"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
+
+// ErrGateBBlocked indicates that Gate B prerequisites (e.g., /v1/run-verify or the
+// runtime-bundled Gate B step runner) are unavailable on the target instance, producing
+// an honest coverage="blocked" verdict rather than a false pass or misclassification.
+var ErrGateBBlocked = errors.New("gate_b prerequisites unavailable")
 
 // PRD §9.4 mandatory deterministic Gate B scenario steps (D-144 M2).
 const (
@@ -80,11 +86,36 @@ type GateBDriver interface {
 // RuntimeVersion variant, validates full replay consumption across scripted T3 restart,
 // and verifies zero body capture rows were written during the verification run.
 type ScriptedGateBRunner struct {
-	Driver      GateBDriver
-	Sessions    replay.SessionStore
-	Fixture     replay.Fixture
-	Environment string
-	CountBodies func(ctx context.Context, tenantID, instanceID string) (llmRows, evalRows int64, err error)
+	Driver         GateBDriver
+	Sessions       replay.SessionStore
+	Fixture        replay.Fixture
+	FixtureForCLIs func(clis []string) replay.Fixture
+	Environment    string
+	CountBodies    func(ctx context.Context, tenantID, instanceID string) (llmRows, evalRows int64, err error)
+}
+
+// NewPGGateBBodyCounter returns a PostgreSQL RLS-scoped verifier asserting zero persisted
+// request/response payload rows across both llm_request_payloads and eval_trial_payloads
+// for the given verification instance (D-144).
+func NewPGGateBBodyCounter(st Store) func(ctx context.Context, tenantID, instanceID string) (int64, int64, error) {
+	return func(ctx context.Context, tenantID, instanceID string) (int64, int64, error) {
+		var llmRows, evalRows int64
+		err := st.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+			var qerr error
+			if llmRows, qerr = q.CountLLMRequestPayloadsByInstance(ctx, sqlc.CountLLMRequestPayloadsByInstanceParams{
+				TenantID:   tenantID,
+				InstanceID: instanceID,
+			}); qerr != nil {
+				return qerr
+			}
+			evalRows, qerr = q.CountEvalTrialPayloadsByInstance(ctx, sqlc.CountEvalTrialPayloadsByInstanceParams{
+				TenantID:   tenantID,
+				InstanceID: text(instanceID),
+			})
+			return qerr
+		})
+		return llmRows, evalRows, err
+	}
 }
 
 func (r *ScriptedGateBRunner) RunGateB(
@@ -96,15 +127,19 @@ func (r *ScriptedGateBRunner) RunGateB(
 	if r.Driver == nil || r.Sessions == nil {
 		return GateBEvidence{}, domain.GateCoverageBlocked, errors.New("gate_b runner is missing driver or replay session store")
 	}
-	fixtureDigest, err := r.Fixture.Digest()
-	if err != nil {
-		return GateBEvidence{}, domain.GateCoverageBlocked, err
-	}
 	clis, cliVersions := extractDeclaredCLIs(rv)
 	variant := "full"
 	if len(clis) == 0 {
 		variant = "base"
 		clis = []string{"t3"}
+	}
+	fixture := r.Fixture
+	if r.FixtureForCLIs != nil {
+		fixture = r.FixtureForCLIs(clis)
+	}
+	fixtureDigest, err := fixture.Digest()
+	if err != nil {
+		return GateBEvidence{}, domain.GateCoverageBlocked, err
 	}
 	certID := inst.TunnelCertSerial
 	if certID == "" {
@@ -115,7 +150,7 @@ func (r *ScriptedGateBRunner) RunGateB(
 		VerificationRunID: v.ID,
 		InstanceCertID:    certID,
 	}
-	if _, err := r.Sessions.EnsureSession(ctx, key, fixtureDigest, len(r.Fixture.Steps)); err != nil {
+	if _, err := r.Sessions.EnsureSession(ctx, key, fixtureDigest, len(fixture.Steps)); err != nil {
 		return GateBEvidence{}, domain.GateCoverageBlocked, fmt.Errorf("ensure replay session: %w", err)
 	}
 
@@ -124,21 +159,33 @@ func (r *ScriptedGateBRunner) RunGateB(
 		RuntimeVariant:     variant,
 		T3Version:          rv.T3Version,
 		CLIVersions:        cliVersions,
-		FixtureID:          r.Fixture.FixtureID,
+		FixtureID:          fixture.FixtureID,
 		FixtureDigest:      fixtureDigest,
 		Environment:        r.Environment,
-		ExpectedSteps:      len(r.Fixture.Steps),
-		RequiredT3Restarts: r.Fixture.RequiredT3Restarts,
+		ExpectedSteps:      len(fixture.Steps),
+		RequiredT3Restarts: fixture.RequiredT3Restarts,
 	}
 
-	allPassed := true
+	var (
+		anyFailed  bool
+		anyBlocked bool
+		firstErr   error
+	)
 	for _, cli := range clis {
 		sc := GateBScenarioResult{CLI: cli, Status: domain.GateCoveragePassed}
 		for _, step := range MandatoryGateBSteps {
 			if err := r.Driver.ExecuteStep(ctx, inst, cli, step); err != nil {
-				sc.Status = domain.GateCoverageFailed
+				if errors.Is(err, ErrGateBBlocked) {
+					sc.Status = domain.GateCoverageBlocked
+					anyBlocked = true
+				} else {
+					sc.Status = domain.GateCoverageFailed
+					anyFailed = true
+				}
 				sc.Error = fmt.Sprintf("step %s failed: %v", step, err)
-				allPassed = false
+				if firstErr == nil {
+					firstErr = err
+				}
 				break
 			}
 			sc.Steps = append(sc.Steps, step)
@@ -146,7 +193,10 @@ func (r *ScriptedGateBRunner) RunGateB(
 				if _, rerr := r.Sessions.RecordT3Restart(ctx, key); rerr != nil {
 					sc.Status = domain.GateCoverageBlocked
 					sc.Error = fmt.Sprintf("record t3 restart: %v", rerr)
-					allPassed = false
+					anyBlocked = true
+					if firstErr == nil {
+						firstErr = rerr
+					}
 					break
 				}
 			}
@@ -176,10 +226,13 @@ func (r *ScriptedGateBRunner) RunGateB(
 		}
 	}
 
-	if !allPassed {
+	if anyFailed {
 		return ev, domain.GateCoverageFailed, errors.New("one or more gate_b CLI scenarios failed")
 	}
-	if err := replay.ValidateCompletion(st, r.Fixture); err != nil {
+	if anyBlocked {
+		return ev, domain.GateCoverageBlocked, firstErr
+	}
+	if err := replay.ValidateCompletion(st, fixture); err != nil {
 		return ev, domain.GateCoverageFailed, err
 	}
 	return ev, domain.GateCoveragePassed, nil

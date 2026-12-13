@@ -73,6 +73,26 @@ func (q *Queries) ClearTenantLLMRequestPayloadFields(ctx context.Context, arg Cl
 	return result.RowsAffected(), nil
 }
 
+const countLLMRequestPayloadsByInstance = `-- name: CountLLMRequestPayloadsByInstance :one
+SELECT count(*)::bigint
+FROM llm_request_payloads p
+JOIN llm_usage_events e
+  ON e.tenant_id = p.tenant_id AND e.request_id = p.request_id
+WHERE p.tenant_id = $1 AND e.instance_id = $2
+`
+
+type CountLLMRequestPayloadsByInstanceParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+func (q *Queries) CountLLMRequestPayloadsByInstance(ctx context.Context, arg CountLLMRequestPayloadsByInstanceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countLLMRequestPayloadsByInstance, arg.TenantID, arg.InstanceID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteAllEmptyLLMRequestPayloads = `-- name: DeleteAllEmptyLLMRequestPayloads :execrows
 DELETE FROM llm_request_payloads
 WHERE request_body IS NULL

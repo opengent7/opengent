@@ -207,11 +207,12 @@ flowchart TD
 | **M4 Eval 三层正文采集与录制流水线** | 已完成 | `42a7a515`（`eval_body_capture`、`eval_trial_payloads`、`eval_recorded_fixtures`、三层 epoch fencing + 同事务清库、Admin Web + `doccontract`） | 真实 PG 三层清库/零明文/拒绝成员会话录制 + Admin Web 216 文件/1343 测试 + Playwright 7/7 PASS | — |
 | **M5 周期巡检、Skill 自举与文档沉淀** | 仓库内已完成；待 M2 K8s 后归档 | `.github/workflows/harness-weekly.yml`、`harness_skill_bootstrap_test.go`、`harness-audit.mjs`、6 篇 `docs/runtime/*` | `TestGitHubWorkflowsStaticValidity`、`skillscan` 自举扫描、`harness-audit.test.mjs` 6/6、`check-doc-links` PASS | 本计划保持 `进行中`，待真实 K8s Gate B 连续 5 次验收通过后再移入 `docs/archive/` |
 
-### 5.1 复核结论（2026-12-13）
+### 5.1 复核与接线进度（2026-12-13）
 
 - **已修复回归**：`ephemeral_instance_leases` 与 `snapshot_restore_grants` 原以 `ON DELETE RESTRICT` 引用 `agent_instances`，导致任何承载过 RuntimeVerification 临时实例或 Fork 授权的项目无法删除（与 BUG-7 同类）。迁移 `20261213190000_d144_instance_fk_cascade_fix.sql` 改为随实例级联，并以触发器保留「Provider 清理未实证（`deleting` / `cleanup_required`）时不得删除实例行」的 R2 本意；回归测试 `TestD144RowsDoNotBlockTenantOrProjectDeletion` 先失败后通过。
-- **尚未接线（库与测试已就绪，生产不可达）**，以下为后续必做项，完成前相关能力不应对外宣称可用：
-  1. `EphemeralLeaseSweeper` 未注册到任何周期任务：RV 临时实例的租约永远停留 `active`，不会走到 `purged`；
-  2. `ScriptedGateBRunner` 未经 `SetGateBRunner` 注入，且 Gateway 未注册 `replay` 插件：生产 Gate B 恒为 `not_run`（默认 `promotion_requires=["selfcheck"]`，不影响现有晋升）；
+- **已补齐生产接线（第 1、2 项）**：
+  1. **`EphemeralLeaseSweeper` 周期调度与 Provider 实证适配器**：在 `lifecycle.Controller` 与 River 队列注册 1 分钟周期任务 `ephemeral_lease_sweep`，通过 `Controller.EphemeralCleanupProvider` 统一适配未放置实例、Node/K8s（带 `fence_seq` 删除 + `actual_state='missing'` 实证）与 Sandbox（`sandbox.Router.DeleteEphemeralSync` 同步脱敏删除 + `VerifyEphemeralAbsent` 实证；无实证能力的驱动 fail-closed 经 5 次重试转 `cleanup_required`），同时在 `OpPurge` 的 `sendDelete`/`purged` 路径遵守先写 `deleting` 意图再确认 `purged` 协议，并已接入 `app.BuildServer`（`TestEphemeralLeaseSweeperProductionWiring` 4 类场景实测 PASS）；
+  2. **生产 Gate B 与 Gateway `replay` 接线**：在 `app/gatewayapp.NewCredentialProxy` 中向 `catalog.New` 注入 `replay.NewPGSessionStore(db)` 与 D-143 全变体内建合成夹具 `replay.DefaultGateBFixtures()`；`DBEphemeralLeaseResolver` 按 `verification_run_id` 从 `replay_verification_sessions` 读取已钉死 `fixture_digest`（未建会话时保持空串，fail-closed 返回 `502 replay_unmatched`）；`app.BuildServer` 向 `RuntimeVerificationService.SetGateBRunner` 注入 `ScriptedGateBRunner`（`RuntimeAgentGateBDriver` 经 mTLS `/v1/run-verify` + `/v1/status` 驱动并实证 T3 重启计数增长，搭配 `NewPGGateBBodyCounter(db)` 联合校验 `llm_request_payloads` / `eval_trial_payloads` 零留存）。未打包 `/opt/opengent/bin/og-gate-b-step` 或不支持 `/v1/run-verify` 的镜像诚实上报 `coverage.gate_b = "blocked"`（绝不假绿，且不破坏默认 `promotion_requires=["selfcheck"]`）；实测 `TestProductionServerAndGatewayD144Wiring`（含模拟 Gateway 重启计数持久化）与 `TestRuntimeVerificationGate` PASS。
+- **尚未接线（剩余必做项，完成前相关能力不应对外宣称可用）**：
   3. `internal/eval.Service` 未在任何应用中构造、无 Suite/Run/Trial HTTP 接口；`RecordEvalTrialPayload` 未被 Gateway `/m/` 调用，`DeleteExpiredEvalTrialPayloads` 无 TTL 清理任务——M3/M4 目前是数据模型、开关、清库语义与服务层，而非可用产品功能；
-  4. `DBEphemeralLeaseResolver` 在每个实例 `/m/` 请求上增加一次数据库查询，接线完成前应评估缓存（租约创建后不可变，适合按实例短 TTL 缓存）。
+  4. `DBEphemeralLeaseResolver` 在每个实例 `/m/` 请求上增加一次数据库查询，高并发上线前应评估缓存（租约创建后不可变，适合按实例短 TTL 缓存；注意 `#31` Eval 审批实时状态不可被长缓存屏蔽）。

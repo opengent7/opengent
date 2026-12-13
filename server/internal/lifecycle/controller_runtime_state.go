@@ -657,11 +657,34 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 }
 
 func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	markLeasePurged := inst.DataClass == domain.DataClassEphemeral && c.purgeVerifiesEphemeralAbsence(ctx, inst)
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if err := q.DeleteCapabilityDrainHoldersByInstance(ctx, sqlc.DeleteCapabilityDrainHoldersByInstanceParams{
 			TenantID: inst.TenantID, InstanceID: inst.ID,
 		}); err != nil {
 			return err
+		}
+		if markLeasePurged {
+			lease, lerr := q.LockEphemeralLeaseByInstance(ctx, sqlc.LockEphemeralLeaseByInstanceParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID,
+			})
+			if lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+				return lerr
+			}
+			if lerr == nil && lease.State != domain.EphemeralLeasePurged && lease.State != domain.EphemeralLeaseCleanupRequired {
+				if lease.State == domain.EphemeralLeaseActive {
+					if _, merr := q.MarkEphemeralLeaseDeleting(ctx, sqlc.MarkEphemeralLeaseDeletingParams{
+						TenantID: inst.TenantID, InstanceID: inst.ID,
+					}); merr != nil {
+						return merr
+					}
+				}
+				if _, perr := q.MarkEphemeralLeasePurged(ctx, sqlc.MarkEphemeralLeasePurgedParams{
+					TenantID: inst.TenantID, InstanceID: inst.ID,
+				}); perr != nil {
+					return perr
+				}
+			}
 		}
 		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
 			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StatePurged),

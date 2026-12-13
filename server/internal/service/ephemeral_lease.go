@@ -374,6 +374,18 @@ func (r *DBEphemeralLeaseResolver) ResolveEphemeralLease(ctx context.Context, te
 			OwnerKind:  lease.OwnerKind,
 			OwnerRefID: lease.OwnerRefID,
 		}
+		if lease.OwnerKind == domain.EphemeralOwnerRuntimeVerification {
+			sess, err := q.GetLatestReplaySessionByRun(ctx, sqlc.GetLatestReplaySessionByRunParams{
+				TenantID:          tenantID,
+				VerificationRunID: lease.OwnerRefID,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				b.FixtureDigest = sess.FixtureDigest
+			}
+		}
 		if lease.OwnerKind == domain.EphemeralOwnerAgentEval {
 			row, err := q.ResolveEvalTrialGatewayBinding(ctx, sqlc.ResolveEvalTrialGatewayBindingParams{
 				TenantID: tenantID,

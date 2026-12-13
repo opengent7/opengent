@@ -54,6 +54,26 @@ func (q *Queries) ApproveEvalRecordedFixture(ctx context.Context, arg ApproveEva
 	return i, err
 }
 
+const countEvalTrialPayloadsByInstance = `-- name: CountEvalTrialPayloadsByInstance :one
+SELECT count(*)::bigint
+FROM eval_trial_payloads p
+JOIN eval_trials t
+  ON t.tenant_id = p.tenant_id AND t.id = p.trial_id
+WHERE p.tenant_id = $1 AND t.instance_id = $2
+`
+
+type CountEvalTrialPayloadsByInstanceParams struct {
+	TenantID   string
+	InstanceID pgtype.Text
+}
+
+func (q *Queries) CountEvalTrialPayloadsByInstance(ctx context.Context, arg CountEvalTrialPayloadsByInstanceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countEvalTrialPayloadsByInstance, arg.TenantID, arg.InstanceID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countEvalTrialPayloadsByTenant = `-- name: CountEvalTrialPayloadsByTenant :one
 SELECT count(*)::bigint
 FROM eval_trial_payloads

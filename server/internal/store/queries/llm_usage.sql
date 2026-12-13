@@ -334,6 +334,13 @@ SELECT request_id, tenant_id, project_id, user_id, occurred_at,
 FROM llm_request_payloads
 WHERE tenant_id = sqlc.arg('tenant_id') AND request_id = sqlc.arg('request_id') AND expires_at > now();
 
+-- name: CountLLMRequestPayloadsByInstance :one
+SELECT count(*)::bigint
+FROM llm_request_payloads p
+JOIN llm_usage_events e
+  ON e.tenant_id = p.tenant_id AND e.request_id = p.request_id
+WHERE p.tenant_id = sqlc.arg('tenant_id') AND e.instance_id = sqlc.arg('instance_id');
+
 -- name: PruneExpiredLLMRequestPayloads :execrows
 DELETE FROM llm_request_payloads t
 WHERE t.tenant_id = sqlc.arg('tenant_id')

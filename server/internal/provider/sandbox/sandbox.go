@@ -303,6 +303,56 @@ func (r *Router) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instan
 	return v.VerifyEphemeralAbsent(ctx, t, inst, providerHandle)
 }
 
+// SupportsEphemeralAbsenceVerification reports whether the target sandbox driver implements
+// positive compute + volume absence verification (D-144).
+func (r *Router) SupportsEphemeralAbsenceVerification(ctx context.Context, inst provider.Instance) bool {
+	if r == nil || inst.TargetID == "" || r.Lookup == nil {
+		return false
+	}
+	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
+	if err != nil {
+		return false
+	}
+	d, ok := r.Drivers[t.Driver]
+	if !ok {
+		return false
+	}
+	_, ok = d.(EphemeralAbsenceVerifier)
+	return ok
+}
+
+// DeleteEphemeralSync synchronously deletes an ephemeral sandbox with secret redaction and
+// stopGate serialization, without invoking async operation result reporting (D-144).
+func (r *Router) DeleteEphemeralSync(ctx context.Context, req provider.DeleteRequest) error {
+	if req.Instance.TargetID == "" {
+		return fmt.Errorf("instance %s is not placed on a sandbox target", req.Instance.ID)
+	}
+	t, err := r.Lookup(ctx, req.Instance.TenantID, req.Instance.TargetID)
+	if err != nil {
+		return fmt.Errorf("load sandbox target %s: %w", req.Instance.TargetID, err)
+	}
+	d, ok := r.Drivers[t.Driver]
+	if !ok {
+		return fmt.Errorf("sandbox driver %s is not available", t.Driver)
+	}
+	if k, has := d.(DataKeeper); req.KeepData && (!has || !k.KeepsData()) {
+		return provider.ErrDataNotProtected
+	}
+	timeout := defaultDeleteDispatchTimeout
+	if r.Timeout > 0 {
+		timeout = min(r.Timeout, defaultDeleteDispatchTimeout)
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	key := ""
+	if req.AttemptID != "" {
+		key = "delete\x00" + t.ID + "\x00" + req.Instance.ID + "\x00" + req.AttemptID
+	}
+	return r.stopGate.Do(cctx, key, func() error {
+		return RedactError(d.Delete(cctx, t, req), t.APIKey)
+	})
+}
+
 func (r *Router) CapabilitiesOf(t Target) provider.Capabilities {
 	d, ok := r.Drivers[t.Driver]
 	if !ok {

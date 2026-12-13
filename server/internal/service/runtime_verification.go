@@ -102,6 +102,11 @@ func (s *RuntimeVerificationService) SetGateBRunner(r RuntimeGateBRunner) {
 	s.gateB = r
 }
 
+// HasGateBRunner reports whether a Gate B deterministic runner is wired.
+func (s *RuntimeVerificationService) HasGateBRunner() bool {
+	return s != nil && s.gateB != nil
+}
+
 func (s *RuntimeVerificationService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
 	s.onRuntimePublished = fn
 }
