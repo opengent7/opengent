@@ -3,6 +3,7 @@
 //
 // 模式：
 //   --mode fast       离线快速门禁（文档链接、Go conventions/domain/doccontract/proptest/migrations/gateway 凭据对等、工具链显式可见性；可选 --base <ref> 检查迁移 git diff）
+//   --mode preflight  按当前变更执行差分内循环预检（支持 --base <ref> 与 --dry-run）
 //   --mode inventory  双轨事实盘点（Code Track L1–L6 + Product Track Runtime/Sandbox/Eval 就绪度；仅输出客观事实，不打主观分）
 //   --mode changed    按当前变更（已提交 + 暂存 + 工作区 + 未跟踪）路由到双轨不变量、内循环命令与未决止停检查（传 --base <ref> 时一并核验合并迁移不可变）
 //   --mode int        按风险 Profile 运行白名单集成测试（--profile security|provider|recovery|runtime；解析 go test -json 防止零匹配假绿；支持 --dry-run）
@@ -14,8 +15,9 @@
 //   NOT RUN     本轮显式未选中的检查项
 
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { devNull } from "node:os";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const EXIT_PASS = 0;
@@ -199,7 +201,7 @@ export const SURFACE_ROUTES = Object.freeze([
       "路由/弹窗/导航流程变更须补跑对应 Playwright E2E spec",
     ],
     commands: [
-      "pnpm -C admin-web typecheck && pnpm -C admin-web lint && pnpm -C admin-web test",
+      "make harness-preflight BASE=origin/main",
     ],
     redLine: "Fast inner-loop / i18n parity",
   },
@@ -264,9 +266,21 @@ function runCmd(cmd, args, { cwd, env } = {}) {
   };
 }
 
-function commandExists(cmd) {
-  const r = spawnSync("which", [cmd], { encoding: "utf8" });
-  return !r.error && r.status === 0 && r.stdout.trim().length > 0;
+function commandExists(cmd, env = process.env) {
+  const rawPath = env && typeof env.PATH === "string" ? env.PATH : "";
+  for (const dir of rawPath.split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, cmd);
+    try {
+      if (statSync(candidate).isFile()) {
+        accessSync(candidate, constants.X_OK);
+        return true;
+      }
+    } catch {
+      // continue scanning PATH entries
+    }
+  }
+  return false;
 }
 
 export function parseGitDiffNameStatusZ(raw) {
@@ -645,6 +659,651 @@ function collectChangedFiles(repoRoot, baseRef) {
   return { ok: true, files: [...files].sort() };
 }
 
+function isT3codePath(filePath) {
+  return filePath === "t3code" || filePath.startsWith("t3code/");
+}
+
+function hasPathUnder(filePath, prefix) {
+  return filePath === prefix || filePath.startsWith(`${prefix}/`);
+}
+
+function hasAnyPath(changedFiles, predicate) {
+  return changedFiles.some(predicate);
+}
+
+function existingRepoPaths(repoRoot, paths) {
+  return [...new Set(paths)].filter((filePath) => existsSync(join(repoRoot, filePath)));
+}
+
+function existingGoPackageDir(repoRoot, dirPath) {
+  const absoluteDir = join(repoRoot, dirPath);
+  if (!existsSync(absoluteDir)) return false;
+  try {
+    return readdirSync(absoluteDir, { withFileTypes: true }).some(
+      (entry) => entry.isFile() && entry.name.endsWith(".go"),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function packageImportPath(dirPath) {
+  if (dirPath === "server") return ".";
+  return `./${dirPath.slice("server/".length)}`;
+}
+
+function collectChangedGoPackages(repoRoot, changedFiles) {
+  const packages = new Set();
+  for (const filePath of changedFiles) {
+    if (!filePath.startsWith("server/") || !filePath.endsWith(".go") || hasPathUnder(filePath, "server/test")) {
+      continue;
+    }
+    const dirPath = dirname(filePath);
+    if (existingGoPackageDir(repoRoot, dirPath)) {
+      packages.add(packageImportPath(dirPath));
+    }
+  }
+  if (
+    changedFiles.includes("server/go.mod") ||
+    changedFiles.includes("server/go.sum") ||
+    changedFiles.includes("server/.golangci.yml")
+  ) {
+    if (existingGoPackageDir(repoRoot, "server")) {
+      packages.add(".");
+    }
+  }
+  if (hasAnyPath(changedFiles, (filePath) => hasPathUnder(filePath, "server/internal/i18n"))) {
+    if (existingGoPackageDir(repoRoot, "server/internal/i18n")) {
+      packages.add("./internal/i18n");
+    }
+  }
+  if (
+    changedFiles.includes("server/api/openapi.yaml") ||
+    hasAnyPath(changedFiles, (filePath) => hasPathUnder(filePath, "server/internal/i18n"))
+  ) {
+    packages.add("./internal/pkg/errs");
+  }
+  return [...packages].sort();
+}
+
+function hasDeletedGoSourcePackage(repoRoot, changedFiles) {
+  for (const filePath of changedFiles) {
+    if (!filePath.startsWith("server/") || !filePath.endsWith(".go") || hasPathUnder(filePath, "server/test")) {
+      continue;
+    }
+    const dirPath = dirname(filePath);
+    if (!existingGoPackageDir(repoRoot, dirPath)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function collectScriptTestFiles(repoRoot, changedFiles) {
+  const scriptChanges = changedFiles.filter((filePath) => hasPathUnder(filePath, "scripts"));
+  if (scriptChanges.length === 0) return [];
+  const directOrColocated = [];
+  for (const filePath of scriptChanges) {
+    if (/\.test\.m?js$/.test(filePath)) {
+      directOrColocated.push(filePath);
+      continue;
+    }
+    const stem = filePath.replace(/\.(mjs|cjs|js|sh)$/, "");
+    if (stem !== filePath) {
+      directOrColocated.push(`${stem}.test.mjs`, `${stem}.test.js`);
+    }
+  }
+  const matched = existingRepoPaths(repoRoot, directOrColocated).sort();
+  if (matched.length > 0) return matched;
+  return walkFiles(join(repoRoot, "scripts"), (_, name) => /\.test\.m?js$/.test(name))
+    .map((fullPath) => relative(repoRoot, fullPath))
+    .sort();
+}
+
+function isMigrationPath(filePath) {
+  return hasPathUnder(filePath, "server/internal/store/migrations") || filePath === "server/internal/store/migrations.sum";
+}
+
+function isDocumentationPath(filePath) {
+  return (
+    hasPathUnder(filePath, "docs") ||
+    hasPathUnder(filePath, ".agents/skills") ||
+    hasPathUnder(filePath, ".claude/skills") ||
+    filePath === "AGENTS.md" ||
+    filePath.endsWith("/AGENTS.md") ||
+    filePath === "README.md" ||
+    filePath.endsWith("/README.md") ||
+    hasPathUnder(filePath, "server/internal/doccontract")
+  );
+}
+
+function isFactoryPath(filePath) {
+  return (
+    hasPathUnder(filePath, ".factory") ||
+    filePath === "Makefile" ||
+    filePath === "AGENTS.md" ||
+    filePath.endsWith("/AGENTS.md") ||
+    hasPathUnder(filePath, "server/internal/tools/factoryctl")
+  );
+}
+
+function isGoChangePath(filePath) {
+  return (
+    (filePath.startsWith("server/") && filePath.endsWith(".go")) ||
+    filePath === "server/go.mod" ||
+    filePath === "server/go.sum" ||
+    filePath === "server/.golangci.yml" ||
+    filePath === "server/api/openapi.yaml" ||
+    hasPathUnder(filePath, "server/internal/i18n")
+  );
+}
+
+function isOpenApiSdkPath(filePath) {
+  return filePath === "server/api/openapi.yaml" || hasPathUnder(filePath, "sdk/go") || hasPathUnder(filePath, "server/internal/tools/gensdk");
+}
+
+function isAdminWebPath(filePath) {
+  return hasPathUnder(filePath, "admin-web");
+}
+
+function isRepoRootGuardPath(filePath) {
+  return (
+    hasPathUnder(filePath, ".github/workflows") ||
+    filePath === "Makefile" ||
+    hasPathUnder(filePath, "scripts") ||
+    /^server\/[^/]+_test\.go$/.test(filePath)
+  );
+}
+
+function isAdminScriptPath(filePath) {
+  return /\.(ts|tsx|js|mjs|cjs)$/.test(filePath) && /^(src|e2e|e2e-live)\//.test(filePath);
+}
+
+function isAdminFormatPath(filePath) {
+  if (!/\.(ts|tsx|js|mjs|cjs|json|css)$/.test(filePath)) return false;
+  if (filePath === "routeTree.gen.ts" || filePath.endsWith("/routeTree.gen.ts")) return false;
+  return !hasPathUnder(filePath, "dist") && !hasPathUnder(filePath, "node_modules");
+}
+
+function isAdminTestPath(filePath) {
+  return /^src\/.*\.(test|prop\.test)\.(ts|tsx)$/.test(filePath);
+}
+
+function adminWebRelativePath(filePath) {
+  return filePath.slice("admin-web/".length);
+}
+
+function collectAdminWebTestFiles(repoRoot, changedFiles) {
+  const adminChangedFiles = changedFiles.filter(isAdminWebPath);
+  const guardFiles = [
+    "admin-web/src/conventions.test.ts",
+    "admin-web/src/api/queryKeys.test.ts",
+    "admin-web/src/features/audit/auditLabels.test.ts",
+    "admin-web/src/i18n/noLiteralText.test.ts",
+  ];
+  const changedTests = adminChangedFiles
+    .filter((filePath) => isAdminTestPath(adminWebRelativePath(filePath)))
+    .filter((filePath) => existsSync(join(repoRoot, filePath)));
+  const colocatedTests = [];
+  for (const filePath of adminChangedFiles) {
+    const relativePath = adminWebRelativePath(filePath);
+    if (!relativePath.startsWith("src/") || !/\.(ts|tsx)$/.test(relativePath) || isAdminTestPath(relativePath)) {
+      continue;
+    }
+    const stem = relativePath.replace(/\.(ts|tsx)$/, "");
+    const candidates = [
+      `${stem}.test.ts`,
+      `${stem}.test.tsx`,
+      `${stem}.prop.test.ts`,
+      `${stem}.prop.test.tsx`,
+    ].map((candidate) => `admin-web/${candidate}`);
+    colocatedTests.push(...candidates);
+  }
+  return existingRepoPaths(repoRoot, [...guardFiles, ...changedTests, ...colocatedTests]).map(adminWebRelativePath);
+}
+
+function commandText(command, args = []) {
+  const renderedArgs = args.map((arg) => {
+    if (/^[A-Za-z0-9_./=-]+$/.test(arg)) return arg;
+    return `'${String(arg).replaceAll("'", "'\\''")}'`;
+  });
+  return [command, ...renderedArgs].join(" ");
+}
+
+function plannedCheck(fields, runner) {
+  const check = { ...fields };
+  Object.defineProperty(check, "runner", { value: runner, enumerable: false });
+  return check;
+}
+
+function runCommandSequence(repoRoot, commands, { env = process.env } = {}) {
+  const started = Date.now();
+  let firstFailure = null;
+  for (const command of commands) {
+    const result = runCmd(command.command, command.args, { cwd: command.cwd || repoRoot, env });
+    if (!result.ok && !firstFailure) {
+      firstFailure = {
+        status: result.notFound ? "BLOCKED" : "FAIL",
+        reason: `${commandText(command.displayCommand || command.command, command.displayArgs || command.args)} failed: ${summarizeStderr(result)}`,
+      };
+    }
+  }
+  return {
+    status: firstFailure?.status || "PASS",
+    durationMs: Date.now() - started,
+    reason: firstFailure?.reason || "all planned commands passed",
+  };
+}
+
+function goBlockedResult() {
+  return { status: "BLOCKED", durationMs: 0, reason: "go toolchain not found in PATH" };
+}
+
+function buildGoChangedPackagesCheck(repoRoot, changedFiles) {
+  const unitPackages = collectChangedGoPackages(repoRoot, changedFiles).filter((pkg) => pkg !== "./test");
+  const deletedUnitPackage = hasDeletedGoSourcePackage(repoRoot, changedFiles);
+  const integrationChanged =
+    hasAnyPath(changedFiles, (filePath) => hasPathUnder(filePath, "server/test")) &&
+    existingGoPackageDir(repoRoot, "server/test");
+  const commands = [];
+  const subcommandsDisplay = [];
+  if (unitPackages.length > 0) {
+    commands.push({
+      command: "go",
+      args: ["tool", "golangci-lint", "run", ...unitPackages],
+      cwd: join(repoRoot, "server"),
+      displayCommand: "cd server && go tool golangci-lint run",
+      displayArgs: unitPackages,
+    });
+    subcommandsDisplay.push(commandText("go tool golangci-lint run", unitPackages));
+    commands.push({
+      command: "go",
+      args: ["test", "-short", ...unitPackages],
+      cwd: join(repoRoot, "server"),
+      displayCommand: "cd server && go test -short",
+      displayArgs: unitPackages,
+    });
+    subcommandsDisplay.push(commandText("go test -short", unitPackages));
+  }
+  if (deletedUnitPackage) {
+    commands.push({
+      command: "go",
+      args: ["build", "./..."],
+      cwd: join(repoRoot, "server"),
+      displayCommand: "cd server && go build ./...",
+      displayArgs: [],
+    });
+    subcommandsDisplay.push("go build ./...");
+  }
+  if (integrationChanged) {
+    commands.push({
+      command: "go",
+      args: ["tool", "golangci-lint", "run", "--build-tags=integration", "./test"],
+      cwd: join(repoRoot, "server"),
+      displayCommand: "cd server && go tool golangci-lint run --build-tags=integration ./test",
+      displayArgs: [],
+    });
+    subcommandsDisplay.push("go tool golangci-lint run --build-tags=integration ./test");
+    commands.push({
+      command: "go",
+      args: ["test", "-tags=integration", "-c", "-o", devNull, "./test"],
+      cwd: join(repoRoot, "server"),
+      displayCommand: `cd server && go test -tags=integration -c -o ${devNull} ./test`,
+      displayArgs: [],
+    });
+    subcommandsDisplay.push(`go test -tags=integration -c -o ${devNull} ./test`);
+  }
+  const command = subcommandsDisplay.length
+    ? `cd server && ${subcommandsDisplay.join(" && ")}`
+    : "no changed Go package directories with existing .go files";
+  return plannedCheck(
+    {
+      id: "go-changed-packages",
+      layer: "L2/L3",
+      command,
+      reason:
+        commands.length > 0
+          ? `changed unit packages: ${unitPackages.join(", ") || "<none>"}; deletedPkg=${deletedUnitPackage}; integration=${integrationChanged}`
+          : "Go-related files changed without an existing package directory to test",
+    },
+    (root, { env = process.env } = {}) => {
+      if (!commands.length) return { status: "NOT RUN", durationMs: 0, reason: "no existing changed Go package directories to test" };
+      if (!commandExists("go", env)) return goBlockedResult();
+      return runCommandSequence(root, commands, { env });
+    },
+  );
+}
+
+function buildAdminWebPreflightCheck(repoRoot, changedFiles) {
+  const changedAdminFiles = changedFiles
+    .filter(isAdminWebPath)
+    .map(adminWebRelativePath);
+  const existingAdminFiles = changedAdminFiles.filter((filePath) => existsSync(join(repoRoot, "admin-web", filePath)));
+  const lintFiles = existingAdminFiles.filter(isAdminScriptPath);
+  const formatFiles = existingAdminFiles.filter(isAdminFormatPath);
+  const testFiles = collectAdminWebTestFiles(repoRoot, changedFiles);
+  const commands = [
+    {
+      command: "pnpm",
+      args: ["-C", "admin-web", "typecheck"],
+      displayCommand: "pnpm -C admin-web typecheck",
+      displayArgs: [],
+    },
+    {
+      command: process.execPath,
+      args: ["admin-web/scripts/check-i18n.mjs"],
+      displayCommand: "node admin-web/scripts/check-i18n.mjs",
+      displayArgs: [],
+    },
+  ];
+  if (lintFiles.length > 0) {
+    commands.push({
+      command: "pnpm",
+      args: ["-C", "admin-web", "exec", "vp", "lint", ...lintFiles],
+      displayCommand: "pnpm -C admin-web exec vp lint",
+      displayArgs: lintFiles,
+    });
+  }
+  if (formatFiles.length > 0) {
+    commands.push({
+      command: "pnpm",
+      args: ["-C", "admin-web", "exec", "vp", "fmt", "--check", ...formatFiles],
+      displayCommand: "pnpm -C admin-web exec vp fmt --check",
+      displayArgs: formatFiles,
+    });
+  }
+  commands.push({
+    command: "pnpm",
+    args: ["-C", "admin-web", "exec", "vp", "test", "run", "--passWithNoTests", ...testFiles],
+    displayCommand: "pnpm -C admin-web exec vp test run --passWithNoTests",
+    displayArgs: testFiles,
+  });
+  return plannedCheck(
+    {
+      id: "admin-web-preflight",
+      layer: "L2/L3",
+      command: commands.map((item) => commandText(item.displayCommand, item.displayArgs)).join(" && "),
+      reason: `existing changed Admin Web files=${existingAdminFiles.length}, lint=${lintFiles.length}, format=${formatFiles.length}, tests=${testFiles.length}`,
+    },
+    (root, { env = process.env } = {}) => {
+      if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
+      return runCommandSequence(root, commands, { env });
+    },
+  );
+}
+
+export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null } = {}) {
+  const mainChangedFiles = changedFiles.filter((filePath) => !isT3codePath(filePath));
+  const checks = [];
+  if (changedFiles.length === 0) return checks;
+
+  const migrationChanged = mainChangedFiles.some(isMigrationPath);
+  if (baseRef) {
+    checks.push(
+      plannedCheck(
+        {
+          id: "git-migrations-immutable",
+          layer: "L2",
+          command: `git diff --no-renames --name-status -z ${baseRef} -- server/internal/store/migrations`,
+          reason: `verify merged migration immutability against ${baseRef}`,
+        },
+        (root) => checkGitMigrationImmutability(root, baseRef),
+      ),
+    );
+  }
+  if (migrationChanged) {
+    checks.push(
+      plannedCheck(
+        {
+          id: "go-migrations-guards",
+          layer: "L2",
+          command: "cd server && go test -short ./internal/store -run '^TestMigrations(Static|Immutable)'",
+          reason: "migration SQL or migrations.sum changed",
+        },
+        (root, { env = process.env } = {}) => {
+          if (!commandExists("go", env)) return goBlockedResult();
+          const result = runCmd("go", ["test", "-short", "./internal/store", "-run", "^TestMigrations(Static|Immutable)"], {
+            cwd: join(root, "server"),
+            env,
+          });
+          return {
+            status: result.ok ? "PASS" : result.notFound ? "BLOCKED" : "FAIL",
+            durationMs: result.durationMs,
+            reason: result.ok ? "migration static and immutability guards passed" : summarizeStderr(result),
+          };
+        },
+      ),
+    );
+  }
+
+  const documentationChanged = mainChangedFiles.some(isDocumentationPath);
+  const docContractChanged = mainChangedFiles.some(
+    (filePath) => hasPathUnder(filePath, "docs") || hasPathUnder(filePath, "server/internal/doccontract"),
+  );
+  if (documentationChanged) {
+    checks.push(
+      plannedCheck(
+        {
+          id: "doc-links-and-headers",
+          layer: "L2",
+          command: "node scripts/check-doc-links.mjs",
+          reason: "documentation, skill, README, AGENTS.md, or doccontract files changed",
+        },
+        (root) => {
+          const result = runCmd(process.execPath, ["scripts/check-doc-links.mjs"], { cwd: root });
+          return {
+            status: result.ok ? "PASS" : result.notFound ? "BLOCKED" : "FAIL",
+            durationMs: result.durationMs,
+            reason: result.ok ? "documentation links and headers passed" : summarizeStderr(result),
+          };
+        },
+      ),
+    );
+  }
+  if (docContractChanged) {
+    checks.push(
+      plannedCheck(
+        {
+          id: "doccontract-go-tests",
+          layer: "L2/L3",
+          command: "cd server && go test -short ./internal/doccontract",
+          reason: "docs or server/internal/doccontract files changed",
+        },
+        (root, { env = process.env } = {}) => {
+          if (!commandExists("go", env)) return goBlockedResult();
+          const result = runCmd("go", ["test", "-short", "./internal/doccontract"], { cwd: join(root, "server"), env });
+          return {
+            status: result.ok ? "PASS" : result.notFound ? "BLOCKED" : "FAIL",
+            durationMs: result.durationMs,
+            reason: result.ok ? "doccontract tests passed" : summarizeStderr(result),
+          };
+        },
+      ),
+    );
+  }
+
+  if (mainChangedFiles.some(isFactoryPath)) {
+    checks.push(
+      plannedCheck(
+        {
+          id: "factory-spec-check",
+          layer: "L2",
+          command: "cd server && go run ./internal/tools/factoryctl check --repo ..",
+          reason: "Factory spec, Makefile, AGENTS.md, or factoryctl files changed",
+        },
+        (root, { env = process.env } = {}) => {
+          if (!commandExists("go", env)) return goBlockedResult();
+          const result = runCmd("go", ["run", "./internal/tools/factoryctl", "check", "--repo", ".."], {
+            cwd: join(root, "server"),
+            env,
+          });
+          return {
+            status: result.ok ? "PASS" : result.notFound ? "BLOCKED" : "FAIL",
+            durationMs: result.durationMs,
+            reason: result.ok ? "Factory spec check passed" : summarizeStderr(result),
+          };
+        },
+      ),
+    );
+  }
+
+  if (mainChangedFiles.some(isGoChangePath)) {
+    checks.push(buildGoChangedPackagesCheck(repoRoot, mainChangedFiles));
+  }
+
+  if (mainChangedFiles.some(isOpenApiSdkPath)) {
+    const tags = runCmd("git", ["tag", "--list", "v*", "--sort=-v:refname"], { cwd: repoRoot });
+    const latestTag = tags.ok ? tags.stdout.split("\n").map((value) => value.trim()).filter(Boolean)[0] || null : null;
+    const compatCommand = latestTag
+      ? `make api-compat API_BASE=${latestTag} && (cd sdk/go && go test -short ./...)`
+      : "make api-compat API_BASE=<latest-v*-tag> && (cd sdk/go && go test -short ./...)";
+    checks.push(
+      plannedCheck(
+        {
+          id: "openapi-and-sdk-go-compat",
+          layer: "L2/L3",
+          command: compatCommand,
+          reason: latestTag
+            ? `verify OpenAPI compatibility against ${latestTag} and preserve sdk/go ClientInterface compatibility`
+            : "no v* release tag found, so OpenAPI compatibility cannot be verified",
+        },
+        (root, { env = process.env } = {}) => {
+          if (!commandExists("go", env)) return goBlockedResult();
+          if (!latestTag) return { status: "BLOCKED", durationMs: 0, reason: "no v* release tag found in local git refs" };
+          const commands = [
+            {
+              command: "make",
+              args: ["api-compat", `API_BASE=${latestTag}`],
+              displayCommand: "make api-compat",
+              displayArgs: [`API_BASE=${latestTag}`],
+            },
+            {
+              command: "go",
+              args: ["test", "-short", "./..."],
+              cwd: join(root, "sdk/go"),
+              displayCommand: "(cd sdk/go && go test -short ./...)",
+              displayArgs: [],
+            },
+          ];
+          return runCommandSequence(root, commands, { env });
+        },
+      ),
+    );
+  }
+
+  if (mainChangedFiles.some(isAdminWebPath) || mainChangedFiles.includes("server/api/openapi.yaml")) {
+    checks.push(buildAdminWebPreflightCheck(repoRoot, mainChangedFiles));
+  }
+
+  const scriptTestFiles = collectScriptTestFiles(repoRoot, mainChangedFiles);
+  if (scriptTestFiles.length > 0) {
+    checks.push(
+      plannedCheck(
+        {
+          id: "scripts-node-tests",
+          layer: "L3",
+          command: commandText("node --test", scriptTestFiles),
+          reason: `scripts changed; running ${scriptTestFiles.length} Node script test file(s)`,
+        },
+        (root, { env = process.env } = {}) => {
+          const result = runCmd(process.execPath, ["--test", ...scriptTestFiles], { cwd: root, env });
+          return {
+            status: result.ok ? "PASS" : result.notFound ? "BLOCKED" : "FAIL",
+            durationMs: result.durationMs,
+            reason: result.ok ? `${scriptTestFiles.length} script test file(s) passed` : summarizeStderr(result),
+          };
+        },
+      ),
+    );
+  }
+
+  const rootGuardChanged = mainChangedFiles.some(isRepoRootGuardPath);
+  const rootPackageAlreadyChecked =
+    mainChangedFiles.some(isGoChangePath) && collectChangedGoPackages(repoRoot, mainChangedFiles).includes(".");
+  if (rootGuardChanged && !rootPackageAlreadyChecked) {
+    checks.push(
+      plannedCheck(
+        {
+          id: "repo-root-guards",
+          layer: "L3",
+          command: "cd server && go test -short .",
+          reason: "workflow, Makefile, scripts, or server root test files changed",
+        },
+        (root, { env = process.env } = {}) => {
+          if (!commandExists("go", env)) return goBlockedResult();
+          const result = runCmd("go", ["test", "-short", "."], { cwd: join(root, "server"), env });
+          return {
+            status: result.ok ? "PASS" : result.notFound ? "BLOCKED" : "FAIL",
+            durationMs: result.durationMs,
+            reason: result.ok ? "server root guard tests passed" : summarizeStderr(result),
+          };
+        },
+      ),
+    );
+  }
+
+  if (changedFiles.some(isT3codePath)) {
+    checks.push(
+      plannedCheck(
+        {
+          id: "t3code-preflight",
+          layer: "L2/L3",
+          status: "NOT RUN",
+          command: "cd t3code && vp run check:changed",
+          reason: "t3code changes are excluded from main-repository preflight; run the t3code check in its own toolchain",
+        },
+        () => ({ status: "NOT RUN", durationMs: 0, reason: "t3code check is informational only" }),
+      ),
+    );
+  }
+  return checks;
+}
+
+export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = process.env } = {}) {
+  const changed = collectChangedFiles(repoRoot, baseRef);
+  if (!changed.ok) {
+    return {
+      mode: "preflight",
+      base: baseRef,
+      status: "BLOCKED",
+      exitCode: EXIT_BLOCKED,
+      dryRun,
+      reason: changed.reason,
+      changedFiles: [],
+      checks: [],
+    };
+  }
+  if (changed.files.length === 0) {
+    return {
+      mode: "preflight",
+      base: baseRef,
+      status: dryRun ? "NOT RUN" : "PASS",
+      exitCode: EXIT_PASS,
+      dryRun,
+      changedFiles: [],
+      checks: [],
+    };
+  }
+
+  const plan = buildPreflightPlan(repoRoot, changed.files, { baseRef });
+  const checks = dryRun
+    ? plan.map((check) => ({ ...check, status: "NOT RUN", durationMs: 0 }))
+    : plan.map((check) => {
+        const result = check.runner(repoRoot, { env });
+        return { ...check, ...result };
+      });
+  const exitCode = computeExitCode(checks);
+  return {
+    mode: "preflight",
+    base: baseRef,
+    status: dryRun ? "NOT RUN" : exitCode === EXIT_PASS ? "PASS" : exitCode === EXIT_BLOCKED ? "BLOCKED" : "FAIL",
+    exitCode,
+    dryRun,
+    changedFiles: changed.files,
+    checks,
+  };
+}
+
 function summarizeStderr(res) {
   const combined = `${res.stderr}\n${res.stdout}`.trim();
   if (!combined) return `exit code ${res.status}`;
@@ -907,6 +1566,22 @@ function printMarkdown(report) {
     }
     return;
   }
+  if (report.mode === "preflight") {
+    console.log(`# OpenGent Harness Preflight (${report.status})\n`);
+    if (report.reason) console.log(`> ${report.reason}\n`);
+    console.log(`Changed files (${report.changedFiles.length}): ${report.changedFiles.slice(0, 20).join(", ") || "<none>"}\n`);
+    if (report.checks.length === 0) {
+      console.log("No affected preflight checks.\n");
+      return;
+    }
+    console.log("| Check | Layer | Status | Duration | Detail |");
+    console.log("| --- | --- | --- | ---: | --- |");
+    for (const check of report.checks) {
+      const detail = String(check.reason || "").replaceAll("\n", " ").replaceAll("|", "\\|").slice(0, 180);
+      console.log(`| \`${check.id}\` | ${check.layer} | **${check.status}** | ${check.durationMs}ms | ${detail} |`);
+    }
+    return;
+  }
   if (report.mode === "inventory") {
     const { repo, codeTrack: ct, productTrack: pt } = report.inventory;
     console.log(`# OpenGent Dual-Track Harness Inventory (HEAD: \`${repo.gitHead || "unknown"}\`)\n`);
@@ -975,7 +1650,7 @@ function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(
-      "Usage: node scripts/harness-audit.mjs --mode <fast|inventory|changed|int> [--base <ref>] [--profile <security|provider|recovery|runtime>] [--dry-run] [--json]",
+      "Usage: node scripts/harness-audit.mjs --mode <fast|preflight|inventory|changed|int> [--base <ref>] [--profile <security|provider|recovery|runtime>] [--dry-run] [--json]",
     );
     process.exit(EXIT_PASS);
   }
@@ -992,6 +1667,9 @@ function main() {
     exitCode = computeExitCode(res.checks);
     const status = exitCode === EXIT_PASS ? "PASS" : exitCode === EXIT_BLOCKED ? "BLOCKED" : "FAIL";
     report = { mode: "fast", status, exitCode, checks: res.checks, tools: res.tools };
+  } else if (opts.mode === "preflight") {
+    report = runPreflight(opts.root, { baseRef: opts.base, dryRun: opts.dryRun });
+    exitCode = report.exitCode;
   } else if (opts.mode === "inventory") {
     const inv = collectInventory(opts.root);
     report = { mode: "inventory", status: "PASS", exitCode: EXIT_PASS, inventory: inv };

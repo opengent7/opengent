@@ -19,13 +19,16 @@ description: Applies OpenGent's 7-layer verification harness and dual-loop engin
 # 1) 非平凡改动前/后：离线快速门禁（文档、符号链接、conventions/domain/doccontract/proptest、migrations.sum、Gateway 凭据剥离对等）
 make harness-fast
 
-# 2) 按当前 git 变更自动路由到受影响曲面、必守不变量与内循环命令（传 BASE=origin/main 一并跑迁移 git diff 不可变检查）
+# 2) 按当前 git 变更执行差分内循环预检（变更 Go 包、OpenAPI/Go SDK 兼容、Admin Web 规范守卫与同目录单测、文档契约）
+make harness-preflight BASE=origin/main
+
+# 3) 按当前 git 变更自动路由到受影响曲面、必守不变量与内循环命令（传 BASE=origin/main 一并跑迁移 git diff 不可变检查）
 make harness-changed BASE=origin/main
 
-# 3) 输出双轨客观事实盘点（不打主观分、不自动刷新基线）
+# 4) 输出双轨客观事实盘点（不打主观分、不自动刷新基线）
 make harness-inventory
 
-# 4) 按风险 Profile 跑白名单集成测试（解析 go test -json 防零匹配假绿；支持 DRY_RUN=1 预览）
+# 5) 按风险 Profile 跑白名单集成测试（解析 go test -json 防零匹配假绿；支持 DRY_RUN=1 预览）
 make harness-int PROFILE=security    # 可选：security | provider | recovery | runtime
 ```
 
@@ -53,13 +56,14 @@ make harness-int PROFILE=security    # 可选：security | provider | recovery |
 
 ---
 
-## 3. Shift-Down Ratchet 工作流（5 步）
+## 3. Shift-Down Ratchet 工作流（6 步）
 
 1. **先盘点再动手**：运行 `make harness-changed`（或 `make harness-fast`），确认基线提交、脏文件与受影响曲面（保留既有无关改动，例如 `t3code` 子模块）。
 2. **下推优先于加提示词**：每遇到一类回归或评审意见，先按 [layers-and-ratchet.md](references/layers-and-ratchet.md) 追问“L1–L6 哪一层能机械判定？”——只有 L1–L6 无法判定的问题才留在 L7。
 3. **验证与复现闭环**：Go 属性测试失败后直接用日志输出的 `PROPTEST_SEED=... PROPTEST_ITER=...` 单次复现；新增迁移只向 `server/internal/store/migrations.sum` 追加新行，严禁改写已有行。
-4. **双轨反哺检查**：改动 Runtime / Sandbox / Gateway / Snapshot 时，对照 [product-track.md](references/product-track.md) 检查是否可沉淀为平台原语（且严守三裁决分离）。
-5. **诚实汇报剩余风险**：输出每项检查的 `PASS / FAIL / BLOCKED / NOT RUN`，并明确标注尚未覆盖的真实环境或待拍板项。
+4. **差分预检与有界收敛**：在完整 `make lint && make test` 或跨模型评审前必须运行 `make harness-preflight BASE=origin/main`；每轮评审合并处理全部发现，中间修复轮运行 `make harness-preflight`，不要重复运行完整套件；临时跨模型评审最多进行 2 轮修复与复检，仍有非阻塞问题或取舍时提交用户裁决。
+5. **双轨反哺检查**：改动 Runtime / Sandbox / Gateway / Snapshot 时，对照 [product-track.md](references/product-track.md) 检查是否可沉淀为平台原语（且严守三裁决分离）。
+6. **最终验证与诚实汇报**：收敛后的最终差异只运行一次完整 `make lint && make test`，并输出每项检查的 `PASS / FAIL / BLOCKED / NOT RUN`，明确标注尚未覆盖的真实环境或待拍板项。
 
 ---
 
