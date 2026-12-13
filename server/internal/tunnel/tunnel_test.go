@@ -664,3 +664,270 @@ func TestNodeInfoRefresh(t *testing.T) {
 		}
 	}
 }
+
+func TestLongLivedDataStreamsDoNotExhaustOpenCapacityOrControlPort(t *testing.T) {
+	p := startPlatform(t)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dialMu sync.Mutex
+	var serverConns []net.Conn
+	defer func() {
+		dialMu.Lock()
+		for _, c := range serverConns {
+			_ = c.Close()
+		}
+		dialMu.Unlock()
+	}()
+	_, _, _ = p.startAgent(e, nil, func(c *AgentConfig) {
+		c.Dial = func(_ context.Context, _ string, port uint32) (net.Conn, error) {
+			a, b := net.Pipe()
+			dialMu.Lock()
+			serverConns = append(serverConns, b)
+			dialMu.Unlock()
+			go func() {
+				buf := make([]byte, 32)
+				if port == 7444 {
+					n, rerr := b.Read(buf)
+					if rerr == nil {
+						_, _ = b.Write(buf[:n])
+					}
+					return
+				}
+				_, _ = io.Copy(io.Discard, b)
+			}()
+			return a, nil
+		}
+	})
+	waitFor(t, p.rec.connected, "connect")
+
+	// Hold >128 simultaneous long-lived data streams open (exceeding maxConcurrentDataOpens=128).
+	const held = 135
+	conns := make([]net.Conn, 0, held)
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for i := range held {
+		conn, oerr := p.hub.OpenStream(ctx, e.NodeID, "ins_1", 3774)
+		if oerr != nil {
+			t.Fatalf("OpenStream #%d failed with %d streams open: %v", i, len(conns), oerr)
+		}
+		conns = append(conns, conn)
+	}
+
+	// Opening control port 7444 while 135 long-lived data streams remain active must succeed immediately.
+	ctrl, err := p.hub.OpenStream(ctx, e.NodeID, "ins_1", 7444)
+	if err != nil {
+		t.Fatalf("control port 7444 OpenStream failed while %d data streams active: %v", held, err)
+	}
+	defer func() { _ = ctrl.Close() }()
+	if _, err := ctrl.Write([]byte("ping")); err != nil {
+		t.Fatalf("write control stream: %v", err)
+	}
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(ctrl, got); err != nil {
+		t.Fatalf("read control stream: %v", err)
+	}
+	if string(got) != "ping" {
+		t.Fatalf("control echo = %q, want ping", got)
+	}
+}
+
+func TestSaturatedDataHandshakesReturnBusyErrorWhileControlPortSucceeds(t *testing.T) {
+	p := startPlatform(t)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseDials := make(chan struct{})
+	defer close(releaseDials)
+	dialStarted := make(chan struct{}, 200)
+	_, _, _ = p.startAgent(e, nil, func(c *AgentConfig) {
+		c.Dial = func(dctx context.Context, _ string, port uint32) (net.Conn, error) {
+			if port == 7444 {
+				a, b := net.Pipe()
+				go func() {
+					defer func() { _ = b.Close() }()
+					buf := make([]byte, 4)
+					if _, rerr := io.ReadFull(b, buf); rerr == nil {
+						_, _ = b.Write(buf)
+					}
+				}()
+				return a, nil
+			}
+			dialStarted <- struct{}{}
+			select {
+			case <-releaseDials:
+				return nil, errors.New("aborted")
+			case <-dctx.Done():
+				return nil, dctx.Err()
+			}
+		}
+	})
+	waitFor(t, p.rec.connected, "connect")
+
+	// Fill all 128 concurrent data open handshake slots simultaneously.
+	const dataLimit = 128
+	openCtx, cancelOpens := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelOpens()
+	var wg sync.WaitGroup
+	for range dataLimit {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = p.hub.OpenStream(openCtx, e.NodeID, "ins_1", 3774)
+		}()
+	}
+	for i := range dataLimit {
+		select {
+		case <-dialStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d/%d concurrent data dials started", i, dataLimit)
+		}
+	}
+
+	// Burst >32 overflow data streams concurrently (exceeding the old 32-stream reject cap):
+	// every excess request must fail fast with an explicit busy error frame rather than hanging.
+	const overflowBurst = 40
+	busyCtx, cancelBusy := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelBusy()
+	overflowErrs := make([]error, overflowBurst)
+	var overflowWg sync.WaitGroup
+	for i := range overflowBurst {
+		overflowWg.Add(1)
+		go func(idx int) {
+			defer overflowWg.Done()
+			_, overflowErrs[idx] = p.hub.OpenStream(busyCtx, e.NodeID, "ins_1", 3774)
+		}(i)
+	}
+	overflowWg.Wait()
+	for i, busyErr := range overflowErrs {
+		if busyErr == nil || !bytes.Contains([]byte(busyErr.Error()), []byte("busy")) {
+			t.Fatalf("overflow data OpenStream #%d err = %v, want explicit busy error", i, busyErr)
+		}
+	}
+
+	// Control port 7444 must still open immediately via dedicated controlOpenSem despite saturated data handshakes.
+	ctrlCtx, cancelCtrl := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelCtrl()
+	ctrl, err := p.hub.OpenStream(ctrlCtx, e.NodeID, "ins_1", 7444)
+	if err != nil {
+		t.Fatalf("control port 7444 OpenStream failed while data handshakes saturated: %v", err)
+	}
+	defer func() { _ = ctrl.Close() }()
+	if _, err := ctrl.Write([]byte("ok74")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(ctrl, got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "ok74" {
+		t.Fatalf("control echo = %q, want ok74", got)
+	}
+	cancelOpens()
+	wg.Wait()
+}
+
+func TestSaturatedRejectQueueFallsBackToControlChannelRejection(t *testing.T) {
+	p := startPlatform(t)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseDials := make(chan struct{})
+	defer close(releaseDials)
+	dialStarted := make(chan struct{}, 200)
+	_, _, _ = p.startAgent(e, nil, func(c *AgentConfig) {
+		// 使用完全未改动的生产默认参数；若错误地试图新建 OpenData 拒绝流则直接阻塞，验证控制流快速拒绝路径独立于数据流控。
+		c.rejectOpenDataFn = func(rctx context.Context) error {
+			<-rctx.Done()
+			return rctx.Err()
+		}
+		c.Dial = func(dctx context.Context, _ string, port uint32) (net.Conn, error) {
+			if port == 7444 {
+				a, b := net.Pipe()
+				go func() {
+					defer func() { _ = b.Close() }()
+					buf := make([]byte, 4)
+					if _, rerr := io.ReadFull(b, buf); rerr == nil {
+						_, _ = b.Write(buf)
+					}
+				}()
+				return a, nil
+			}
+			dialStarted <- struct{}{}
+			select {
+			case <-releaseDials:
+				return nil, errors.New("aborted")
+			case <-dctx.Done():
+				return nil, dctx.Err()
+			}
+		}
+	})
+	waitFor(t, p.rec.connected, "connect")
+
+	const dataLimit = 128
+	openCtx, cancelOpens := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelOpens()
+	var wg sync.WaitGroup
+	for range dataLimit {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = p.hub.OpenStream(openCtx, e.NodeID, "ins_1", 3774)
+		}()
+	}
+	for i := range dataLimit {
+		select {
+		case <-dialStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d/%d concurrent data dials started", i, dataLimit)
+		}
+	}
+
+	// 生产默认参数下突发 200 个并发溢出请求（远超原 32 拒绝上限），全部必须在 3 秒内（远低于 15 秒控制面超时）经控制流收到 busy 拒绝。
+	const overflowBurst = 200
+	busyCtx, cancelBusy := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelBusy()
+	errs := make([]error, overflowBurst)
+	var owg sync.WaitGroup
+	for i := range overflowBurst {
+		owg.Add(1)
+		go func(idx int) {
+			defer owg.Done()
+			_, errs[idx] = p.hub.OpenStream(busyCtx, e.NodeID, "ins_1", 3774)
+		}(i)
+	}
+	owg.Wait()
+	for i, busyErr := range errs {
+		if busyErr == nil || !bytes.Contains([]byte(busyErr.Error()), []byte("busy")) {
+			t.Fatalf("control-channel overflow #%d err = %v, want explicit busy error", i, busyErr)
+		}
+	}
+
+	ctrlCtx, cancelCtrl := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelCtrl()
+	ctrl, err := p.hub.OpenStream(ctrlCtx, e.NodeID, "ins_1", 7444)
+	if err != nil {
+		t.Fatalf("control port 7444 OpenStream failed after 200-burst reject saturation: %v", err)
+	}
+	defer func() { _ = ctrl.Close() }()
+	if _, err := ctrl.Write([]byte("ok74")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(ctrl, got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "ok74" {
+		t.Fatalf("control echo = %q, want ok74", got)
+	}
+	cancelOpens()
+	wg.Wait()
+}

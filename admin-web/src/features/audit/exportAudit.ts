@@ -74,7 +74,11 @@ export async function collectAuditLogsForExport(
   tenant: string | undefined,
   search: AuditSearch,
   currentPage?: { items: Entry[]; next_page_token?: string },
+  signal?: AbortSignal,
 ): Promise<{ items: Entry[]; truncated: boolean }> {
+  if (signal?.aborted) {
+    throw new DOMException("Audit export aborted", "AbortError");
+  }
   if (currentPage && !search.cursor && !currentPage.next_page_token) {
     return { items: currentPage.items, truncated: false };
   }
@@ -84,6 +88,9 @@ export async function collectAuditLogsForExport(
   let truncated = false;
 
   while (collected.length < MAX_AUDIT_EXPORT_ROWS) {
+    if (signal?.aborted) {
+      throw new DOMException("Audit export aborted", "AbortError");
+    }
     const remaining = MAX_AUDIT_EXPORT_ROWS - collected.length;
     const filter = {
       page_size: Math.min(EXPORT_PAGE_SIZE, remaining),
@@ -94,9 +101,20 @@ export async function collectAuditLogsForExport(
       resource_type: search.resource_type || undefined,
       result: search.result,
     };
+    // 显式固定导出起始租户头，防止翻页期间切换租户导致跨租户审计数据混入同一导出文件。
     const res = tenant
-      ? await api.auditLogs.list({ query: filter })
-      : await api.auditLogs.listPlatform({ query: { ...filter, tenant_id: search.tenant } });
+      ? await api.auditLogs.list({
+          query: filter,
+          headers: { "X-OpenGent-Tenant": tenant },
+          signal,
+        })
+      : await api.auditLogs.listPlatform({
+          query: { ...filter, tenant_id: search.tenant },
+          signal,
+        });
+    if (signal?.aborted) {
+      throw new DOMException("Audit export aborted", "AbortError");
+    }
     collected.push(...res.items);
     if (!res.next_page_token || res.items.length === 0) {
       break;

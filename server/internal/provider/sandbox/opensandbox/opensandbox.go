@@ -464,6 +464,26 @@ func (d *Driver) deleteCompute(ctx context.Context, t sandbox.Target, id string)
 	}
 }
 
+// pauseKnown 直接按已定位的沙箱 ID 暂停计算资源并确认状态，禁止经 AllowAbsent 二次列表查询把瞬态缺失误判为已停机。
+func (d *Driver) pauseKnown(ctx context.Context, t sandbox.Target, s *sandboxInfo) error {
+	switch s.Status.State {
+	case "Paused", "Terminated", "Failed":
+		return nil
+	case "Pausing":
+		return d.wait(ctx, t, s.ID, "Paused")
+	}
+	if err := d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.ID)+"/pause", nil, nil); err != nil {
+		if notFound(err) {
+			var cur sandboxInfo
+			if gerr := d.do(ctx, t, http.MethodGet, "/sandboxes/"+url.PathEscape(s.ID), nil, &cur); notFound(gerr) || (gerr == nil && cur.Status.State == "Terminated") {
+				return nil
+			}
+		}
+		return err
+	}
+	return d.wait(ctx, t, s.ID, "Paused")
+}
+
 // 重建仅删计算资源；彻底销毁因无法删卷返 ErrDataCleanupRequired。
 // KeepData 仅删独立保留卷的计算，旧式非独立卷沙箱原样保留并拒删。
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
@@ -482,6 +502,11 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	}
 	if s != nil {
 		if !r.Rebuild && s.Metadata[metaStorage] == retainedStorage {
+			// 立即删除（默认零宽限）直接进入 phaseDelete；在返回 ErrDataCleanupRequired 保留卷供 D-068
+			// 核验清理前必须直接按已知 ID 暂停运行中的计算资源，避免控制面释放配额后沙箱继续运行。
+			if err := d.pauseKnown(ctx, t, s); err != nil {
+				return err
+			}
 			return ErrDataCleanupRequired
 		}
 		if err := d.deleteCompute(ctx, t, s.ID); err != nil {

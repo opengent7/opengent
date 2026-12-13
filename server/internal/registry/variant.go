@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -97,9 +99,12 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 			srcTr = sharedPublicInspectTransport()
 		}
 	}
+	// 元数据阶段严格限制 Manifest（4 MiB）与 Config（1 MiB）响应体积，防恶意或损坏仓库 OOM；
+	// 仅在推流阶段放开层 blob 传输限制。
+	srcLimitedTr := newVariantMetaLimitedTransport(srcTr, maxInspectResponseBytes)
 	srcRemoteOpts := []remote.Option{
 		remote.WithContext(ctx),
-		remote.WithTransport(srcTr),
+		remote.WithTransport(srcLimitedTr),
 	}
 	switch {
 	case opts.Auth != nil:
@@ -126,12 +131,30 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	}
 
 	// 2. 校验源镜像满足 D-143 模块化拆层契约（cli_order 标签 + 尾部历史条目与 cli-<key> 一一对应）。
-	cfgFile, err := srcImg.ConfigFile()
+	srcManifest, err := srcImg.Manifest()
+	if err != nil {
+		return SynthesizedVariant{}, fmt.Errorf("%w: read source manifest: %w", ErrRegistryInspect, err)
+	}
+	if srcManifest.Config.Size > maxImageConfigBytes {
+		return SynthesizedVariant{}, fmt.Errorf("%w: source image config blob size %d exceeds %d bytes", ErrRegistryInspect, srcManifest.Config.Size, maxImageConfigBytes)
+	}
+	srcLimitedTr.setPhaseLimit(maxImageConfigBytes)
+	rawCfg, err := srcImg.RawConfigFile()
 	if err != nil {
 		return SynthesizedVariant{}, fmt.Errorf("%w: read source config: %w", ErrRegistryInspect, err)
 	}
+	if len(rawCfg) > maxImageConfigBytes {
+		return SynthesizedVariant{}, fmt.Errorf("%w: source image config blob exceeds %d bytes", ErrRegistryInspect, maxImageConfigBytes)
+	}
+	cfgFile, err := srcImg.ConfigFile()
+	if err != nil {
+		return SynthesizedVariant{}, fmt.Errorf("%w: decode source config: %w", ErrRegistryInspect, err)
+	}
 	if cfgFile == nil {
 		return SynthesizedVariant{}, fmt.Errorf("%w: source image config is empty", ErrRegistryInspect)
+	}
+	if cfgFile.OS != "linux" || cfgFile.Architecture != arch {
+		return SynthesizedVariant{}, fmt.Errorf("%w: source image config platform is %s/%s, want linux/%s", ErrRegistryInspect, cfgFile.OS, cfgFile.Architecture, arch)
 	}
 	manifest, err := domain.ParseRuntimeManifestLabels(cfgFile.Config.Labels)
 	if err != nil {
@@ -167,9 +190,8 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	}
 	for i, cliKey := range manifest.CLIOrder {
 		h := nonEmptyHistory[baseLayerCount+i]
-		wantPrefix := "COPY /out-" + cliKey + "/ /"
-		if !strings.HasPrefix(h.CreatedBy, wantPrefix) {
-			return SynthesizedVariant{}, fmt.Errorf("%w: trailing layer %d history %q does not match %q", ErrRuntimeVariantsUnsupported, i, h.CreatedBy, wantPrefix)
+		if !matchesCLIOutLayerHistory(h.CreatedBy, cliKey) {
+			return SynthesizedVariant{}, fmt.Errorf("%w: trailing layer %d history %q does not match %q", ErrRuntimeVariantsUnsupported, i, h.CreatedBy, "COPY /out-"+cliKey+"/ /")
 		}
 	}
 
@@ -177,6 +199,9 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	for _, key := range normalizedCLIs {
 		if !slices.Contains(manifest.CLIOrder, key) {
 			return SynthesizedVariant{}, fmt.Errorf("%w: provider %q is not present in runtime cli_order %v", ErrRuntimeVariantsUnsupported, key, manifest.CLIOrder)
+		}
+		if ver := strings.TrimSpace(manifest.CLIs[key]); ver == "" {
+			return SynthesizedVariant{}, fmt.Errorf("%w: provider %q in cli_order is missing a valid version label", ErrRuntimeVariantsUnsupported, key)
 		}
 		selectedSet[key] = true
 	}
@@ -272,6 +297,8 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	if dstTr == nil {
 		dstTr = sharedPrivateInspectTransport()
 	}
+	// 所有源端 manifest/config 已读取并校验完毕，进入层 blob 流式复制阶段（manifest 响应仍保留上限）。
+	srcLimitedTr.enterLayerStreaming()
 	if err := remote.Write(dstTag, outImg,
 		remote.WithContext(ctx),
 		remote.WithTransport(dstTr),
@@ -291,6 +318,24 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 		InstalledCLIs: installedCLIs,
 		Features:      slices.Clone(manifest.Features),
 	}, nil
+}
+
+// matchesCLIOutLayerHistory 校验 BuildKit 尾部 CLI 拆层历史严格匹配 "COPY /out-<key>/ /"（可选末尾 "# buildkit" 注释），
+// 拒绝目标路径漂移（如 "COPY /out-codex/ /other"）。
+func matchesCLIOutLayerHistory(createdBy, cliKey string) bool {
+	want := "COPY /out-" + cliKey + "/ /"
+	if createdBy == want {
+		return true
+	}
+	if !strings.HasPrefix(createdBy, want) {
+		return false
+	}
+	suffix := createdBy[len(want):]
+	if len(suffix) == 0 || (suffix[0] != ' ' && suffix[0] != '\t') {
+		return false
+	}
+	rest := strings.TrimSpace(suffix)
+	return rest == "" || rest == "# buildkit"
 }
 
 func parseLinuxPlatform(platformStr string) (string, error) {
@@ -315,7 +360,7 @@ func resolveRuntimeImageForArch(desc *remote.Descriptor, arch string) (v1.Image,
 			return nil, fmt.Errorf("read index manifest: %w", err)
 		}
 		for _, m := range im.Manifests {
-			if m.Platform != nil && strings.EqualFold(m.Platform.OS, "linux") && strings.EqualFold(m.Platform.Architecture, arch) {
+			if m.Platform != nil && m.Platform.OS == "linux" && m.Platform.Architecture == arch {
 				img, err := idx.Image(m.Digest)
 				if err != nil {
 					return nil, fmt.Errorf("read linux/%s manifest from index: %w", arch, err)
@@ -330,16 +375,68 @@ func resolveRuntimeImageForArch(desc *remote.Descriptor, arch string) (v1.Image,
 		if err != nil {
 			return nil, fmt.Errorf("read image manifest: %w", err)
 		}
-		cfg, err := img.ConfigFile()
-		if err != nil {
-			return nil, fmt.Errorf("read image config: %w", err)
-		}
-		if cfg != nil && cfg.Architecture != "" && (!strings.EqualFold(cfg.OS, "linux") || !strings.EqualFold(cfg.Architecture, arch)) {
-			return nil, fmt.Errorf("single-arch image is %s/%s, want linux/%s", cfg.OS, cfg.Architecture, arch)
-		}
 		return img, nil
 	}
 	return nil, fmt.Errorf("unsupported OCI media type %q", desc.MediaType)
+}
+
+type variantMetaLimitedTransport struct {
+	base            http.RoundTripper
+	phaseLimit      atomic.Int64
+	streamingLayers atomic.Bool
+}
+
+func newVariantMetaLimitedTransport(base http.RoundTripper, initialLimit int64) *variantMetaLimitedTransport {
+	t := &variantMetaLimitedTransport{base: base}
+	t.phaseLimit.Store(initialLimit)
+	return t
+}
+
+func (t *variantMetaLimitedTransport) setPhaseLimit(limit int64) {
+	t.phaseLimit.Store(limit)
+}
+
+func (t *variantMetaLimitedTransport) enterLayerStreaming() {
+	t.streamingLayers.Store(true)
+}
+
+func (t *variantMetaLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || resp == nil || resp.Body == nil {
+		return resp, err
+	}
+	var limit int64
+	switch {
+	case !t.streamingLayers.Load():
+		limit = t.phaseLimit.Load()
+	case req != nil && req.URL != nil && isOCIManifestPath(req.URL.Path):
+		limit = maxInspectResponseBytes
+	default:
+		return resp, nil
+	}
+	if limit <= 0 {
+		return resp, nil
+	}
+	if resp.ContentLength > limit {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("registry response size %d exceeds %d bytes", resp.ContentLength, limit)
+	}
+	resp.Body = &strictLimitReadCloser{rc: resp.Body, remain: limit}
+	return resp, nil
+}
+
+// isOCIManifestPath 严格匹配 OCI Distribution 规范的 /v2/<name>/manifests/<reference> 路径，
+// 防止源仓库名本身包含 "/manifests/"（如 team/manifests/runtime）时误对 /blobs/<digest> 层流施加 manifest 上限。
+func isOCIManifestPath(p string) bool {
+	if !strings.HasPrefix(p, "/v2/") {
+		return false
+	}
+	idx := strings.LastIndex(p, "/manifests/")
+	if idx <= len("/v2/") {
+		return false
+	}
+	ref := p[idx+len("/manifests/"):]
+	return ref != "" && !strings.Contains(ref, "/")
 }
 
 func resolvePlatformPushHost(opts InspectOptions) (host string, insecure bool, err error) {

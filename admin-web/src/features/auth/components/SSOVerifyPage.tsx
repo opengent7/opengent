@@ -102,6 +102,7 @@ export function SSOVerifyPage() {
       }
       window.location.assign(destination);
     } catch (err) {
+      if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
       setError(err);
     } finally {
       setVerifying(false);

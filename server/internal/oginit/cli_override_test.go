@@ -106,3 +106,30 @@ func TestOpInstallCLIHandler(t *testing.T) {
 		t.Fatalf("expected invalid CLI install rejected, got %+v", resp)
 	}
 }
+
+func TestListInstalledCLIOverrides(t *testing.T) {
+	home := t.TempDir()
+	if got := ListInstalledCLIOverrides(home); len(got) != 0 {
+		t.Fatalf("empty home overrides = %v, want empty", got)
+	}
+	// Valid executable entry for codex.
+	codexDir := filepath.Join(home, filepath.FromSlash(CLIRoot), "codex", "current")
+	if err := os.MkdirAll(codexDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(codexDir, acpEntry), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // test executable CLI override entry
+		t.Fatal(err)
+	}
+	// Non-executable entry for claude-code must be ignored.
+	claudeDir := filepath.Join(home, filepath.FromSlash(CLIRoot), "claude-code", "current")
+	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, acpEntry), []byte("not-exec"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := ListInstalledCLIOverrides(home)
+	if len(got) != 1 || got[0] != "codex" {
+		t.Fatalf("ListInstalledCLIOverrides = %v, want [codex]", got)
+	}
+}

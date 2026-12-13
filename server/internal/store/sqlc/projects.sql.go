@@ -216,6 +216,24 @@ func (q *Queries) GetProjectMemberRole(ctx context.Context, arg GetProjectMember
 	return role, err
 }
 
+const getProjectMemberRoleForShare = `-- name: GetProjectMemberRoleForShare :one
+SELECT role FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 FOR SHARE
+`
+
+type GetProjectMemberRoleForShareParams struct {
+	TenantID  string
+	ProjectID string
+	UserID    string
+}
+
+// 创建实例分享前对项目成员行加共享锁，与移除项目成员的 DELETE project_members 串行化，防止并发创建分享逃逸吊销。
+func (q *Queries) GetProjectMemberRoleForShare(ctx context.Context, arg GetProjectMemberRoleForShareParams) (string, error) {
+	row := q.db.QueryRow(ctx, getProjectMemberRoleForShare, arg.TenantID, arg.ProjectID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const getProjectModelGatewayDefaults = `-- name: GetProjectModelGatewayDefaults :one
 SELECT model_gateway_defaults FROM projects WHERE tenant_id = $1 AND id = $2
 `

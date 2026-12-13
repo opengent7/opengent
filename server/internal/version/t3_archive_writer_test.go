@@ -3,6 +3,8 @@ package version_test
 import (
 	"archive/tar"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -76,6 +78,12 @@ func (f *archiveFixture) seedPublishArchive(t *testing.T, shortRev, pubVer strin
 	}
 	if err := os.WriteFile(filepath.Join(f.archiveDir, ".t3code-version"), []byte(pubVer+"\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if recipeBytes, err := os.ReadFile(filepath.Join(f.dir, "runtime", "t3", "build.Dockerfile")); err == nil {
+		sum := sha256.Sum256(recipeBytes)
+		if err := os.WriteFile(filepath.Join(f.archiveDir, ".t3code-recipe-sha"), []byte(hex.EncodeToString(sum[:])+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	x64Path = filepath.Join(f.archiveDir, "t3-"+pubVer+"-linux-x64.tar.gz")
 	webPath = filepath.Join(f.archiveDir, "t3-web-opengent-"+pubVer+".tar.gz")
@@ -172,10 +180,13 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		scriptsDir := filepath.Join(tmp, "scripts")
 		binDir := filepath.Join(tmp, "bin")
 		pyHookDir := filepath.Join(tmp, "pyhook")
-		for _, d := range []string{scriptsDir, binDir, pyHookDir, filepath.Join(tmp, "runtime", ".build")} {
+		for _, d := range []string{scriptsDir, binDir, pyHookDir, filepath.Join(tmp, "runtime", ".build"), filepath.Join(tmp, "runtime", "t3")} {
 			if err := os.MkdirAll(d, 0o750); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "runtime", "t3", "build.Dockerfile"), []byte("FROM scratch\n"), 0o600); err != nil {
+			t.Fatal(err)
 		}
 		for name, raw := range scriptContents {
 			dst := filepath.Join(scriptsDir, name)
@@ -189,12 +200,22 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		invokedMarker := filepath.Join(tmp, "docker-invoked")
 		mockDocker := filepath.Join(binDir, "docker")
 		mockDockerSrc := `#!/usr/bin/env python3
-import io, os, sys, tarfile
+import hashlib, io, json, os, sys, tarfile
 with open(` + strconvQuote(invokedMarker) + `, "a", encoding="utf-8") as fp:
     fp.write("1\n")
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "buildx" and len(sys.argv) > 2 and sys.argv[2] == "imagetools" and len(sys.argv) > 3 and sys.argv[3] == "inspect":
-    sys.exit(0 if os.environ.get("MOCK_ARTIFACT_EXISTS") == "1" else 1)
+    if os.environ.get("MOCK_ARTIFACT_EXISTS") != "1":
+        sys.exit(1)
+    if "--format" in sys.argv:
+        recipe = os.environ.get("MOCK_ARTIFACT_RECIPE")
+        if recipe is None and os.path.isfile("runtime/t3/build.Dockerfile"):
+            recipe = hashlib.sha256(open("runtime/t3/build.Dockerfile", "rb").read()).hexdigest()
+        labels = {}
+        if recipe:
+            labels["org.opengent.t3code.recipe"] = recipe
+        print(json.dumps({"config": {"Labels": labels}}))
+    sys.exit(0)
 if cmd == "manifest" and len(sys.argv) > 2 and sys.argv[2] == "inspect":
     sys.exit(0 if os.environ.get("MOCK_ARTIFACT_EXISTS") == "1" else 1)
 if cmd == "buildx" and len(sys.argv) > 2 and sys.argv[2] == "inspect":
@@ -219,7 +240,13 @@ if cmd == "image" and sys.argv[2] == "inspect":
     label = os.environ.get("MOCK_COMMIT_LABEL")
     if label is None:
         label = os.environ["T3_REV"] + "000000000000000000000000000000"
-    print(f"sha256:deadbeef|{label}")
+    recipe = os.environ.get("MOCK_RECIPE_LABEL", "")
+    labels = {}
+    if label:
+        labels["org.opengent.t3code.commit"] = label
+    if recipe:
+        labels["org.opengent.t3code.recipe"] = recipe
+    print(json.dumps({"Id": "sha256:deadbeef", "Config": {"Labels": labels}}))
     sys.exit(0)
 if cmd == "create":
     print("cid-123")
@@ -953,6 +980,22 @@ sys.exit(1)
 			t.Fatalf("expected build-t3-runtime.sh cache hit not to invoke docker")
 		}
 		fx.assertNoStrayBuildFiles(t)
+
+		// Modifying runtime/t3/build.Dockerfile must invalidate the local cache and invoke docker build.
+		if err := os.WriteFile(filepath.Join(fx.dir, "runtime", "t3", "build.Dockerfile"), []byte("FROM scratch\n# updated\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rebuilt := exec.Command("bash", "scripts/build-t3-runtime.sh", "all")
+		rebuilt.Dir = fx.dir
+		rebuilt.Env = append([]string{}, fx.baseEnv...)
+		out2, _ := rebuilt.CombinedOutput()
+		if strings.Contains(string(out2), "reusing verified local t3") || !strings.Contains(string(out2), "building t3") {
+			t.Fatalf("expected Dockerfile change to bypass local cache and invoke docker build, got: %s", out2)
+		}
+		if _, err := os.Stat(fx.invokedMarker); err != nil {
+			t.Fatalf("expected docker build invocation after Dockerfile change: %v", err)
+		}
+		fx.assertNoStrayBuildFiles(t)
 	})
 
 	t.Run("fetch-t3-runtime-reuses-verified-local-cache", func(t *testing.T) {
@@ -1053,6 +1096,18 @@ sys.exit(1)
 		}
 		if count := len(strings.Split(strings.TrimSpace(string(invocations)), "\n")); count != 1 {
 			t.Fatalf("expected only 1 docker invocation (imagetools inspect), got %d", count)
+		}
+
+		// When remote artifact exists with a STALE recipe label, publish must NOT skip (P2 #30).
+		stalePublish := exec.Command("bash", "scripts/publish-t3-runtime.sh")
+		stalePublish.Dir = fx.dir
+		stalePublish.Env = append(envWithoutForce, "T3_PUBLISH_SKIP_SDK_CHECK=1", "MOCK_ARTIFACT_EXISTS=1", "MOCK_ARTIFACT_RECIPE=stale0000000")
+		staleOut, err := stalePublish.CombinedOutput()
+		if err != nil {
+			t.Fatalf("publish-t3-runtime.sh failed on stale recipe: %v (%s)", err, staleOut)
+		}
+		if !strings.Contains(string(staleOut), "republishing") || !strings.Contains(string(staleOut), "published ") {
+			t.Fatalf("expected republish on stale remote recipe, got: %s", staleOut)
 		}
 	})
 }

@@ -10,6 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Spinner } from "~/components/ui/spinner";
 import {
   type AffectedRouteGroup,
   computeAffectedRouteGroups,
@@ -32,45 +33,80 @@ type DeleteProviderDialogProps = {
   onDeleted?: () => unknown;
 };
 
+let deleteProviderPreviewSeq = 0;
+
 export function DeleteProviderDialog({
   tenant,
   provider,
   onClose,
   onDeleted,
 }: DeleteProviderDialogProps) {
+  if (!provider) return null;
+  return (
+    <DeleteProviderDialogContent
+      key={provider.id}
+      tenant={tenant}
+      provider={provider}
+      onClose={onClose}
+      onDeleted={onDeleted}
+    />
+  );
+}
+
+function DeleteProviderDialogContent({
+  tenant,
+  provider,
+  onClose,
+  onDeleted,
+}: {
+  tenant: string;
+  provider: GatewayProvider;
+  onClose: () => void;
+  onDeleted?: () => unknown;
+}) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
+  const [openSeq] = useState(() => ++deleteProviderPreviewSeq);
   const [error, setError] = useState<unknown>(null);
   const [deleteKeys, setDeleteKeys] = useState(false);
-  const external = provider?.provider_kind === "external_connector";
+  const external = provider.provider_kind === "external_connector";
   const caps = useQuery({
-    ...providerCapabilitiesQuery(tenant, provider?.id ?? ""),
-    enabled: !!provider && external,
+    ...providerCapabilitiesQuery(tenant, provider.id),
+    enabled: external,
   });
   const routeGroups = useQuery({
     ...allRouteGroupsQuery(tenant),
-    enabled: provider !== null,
+    enabled: true,
   });
   const serverPreview = useQuery({
-    queryKey: [...modelGatewayKeys.providers(tenant), provider?.id ?? "", "delete-preview"],
-    queryFn: () =>
-      api.modelGateway.previewDeleteProvider({ path: { provider: provider?.id ?? "" } }),
-    enabled: provider !== null,
+    queryKey: [...modelGatewayKeys.providers(tenant), provider.id, "delete-preview", openSeq],
+    queryFn: ({ signal }) =>
+      api.modelGateway.previewDeleteProvider({
+        path: { provider: provider.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+        signal,
+      }),
+    networkMode: "always",
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
     retry: false,
   });
+  const previewPending =
+    serverPreview.isPending || serverPreview.isFetching || serverPreview.isPaused;
+  const previewBlocked = previewPending || serverPreview.isError || !serverPreview.data;
   const affected: AffectedRouteGroup[] = serverPreview.data
     ? serverPreview.data.affected_route_groups.map((g) => ({
         id: g.id,
         name: g.name,
         modelSlug: g.model_slug,
         impact: !g.published ? "draft" : g.will_disable ? "disable" : "republish",
+        decisionModelCleared: g.decision_model_cleared,
       }))
-    : provider
-      ? computeAffectedRouteGroups(
-          routeGroups.data,
-          (m) => m.provider_id === provider.id,
-          (dm) => dm.provider_id === provider.id,
-        )
-      : [];
+    : computeAffectedRouteGroups(
+        routeGroups.data,
+        (m) => m.provider_id === provider.id,
+        (dm) => dm.provider_id === provider.id,
+      );
   const affectedPolicies = serverPreview.data?.affected_policies ?? [];
   const capability = caps.data?.items.find((c) => c.capability === "tokens.issue");
   const canDeleteKeys = capability?.status === "supported";
@@ -84,6 +120,7 @@ export function DeleteProviderDialog({
     mutationFn: (vars: { p: GatewayProvider; keys: boolean; affectedCount: number }) =>
       api.modelGateway.deleteProvider({
         path: { provider: vars.p.id },
+        headers: { "X-OpenGent-Tenant": tenant },
         query: vars.keys ? { delete_managed_keys: true } : undefined,
       }) as Promise<ProviderDeletion | undefined>,
     invalidate: [
@@ -119,20 +156,20 @@ export function DeleteProviderDialog({
 
   return (
     <ConfirmDialog
-      open={provider !== null}
+      open
       onOpenChange={(o) => !o && close()}
       title={t("modelGateway:providers.deleteTitle")}
-      description={t("modelGateway:providers.deleteDescription", { name: provider?.name ?? "" })}
+      description={t("modelGateway:providers.deleteDescription", { name: provider.name })}
       error={
         error ? (
           <ErrorAlert error={error} message={gatewayErrorMessage(error, "providerDelete")} />
         ) : null
       }
       confirmLabel={t("common:actions.delete")}
+      confirmDisabled={previewBlocked}
       destructive
-      typeToConfirm={provider?.name}
+      typeToConfirm={provider.name}
       onConfirm={async () => {
-        if (!provider) return;
         setError(null);
         try {
           await remove.mutateAsync({
@@ -147,6 +184,17 @@ export function DeleteProviderDialog({
         }
       }}
     >
+      {previewPending ? (
+        <div
+          className="flex items-center gap-2 text-xs text-muted-foreground"
+          data-testid="delete-preview-loading"
+        >
+          <Spinner />
+          <span>{t("common:status.loading")}</span>
+        </div>
+      ) : serverPreview.isError ? (
+        <ErrorAlert error={serverPreview.error} onRetry={() => void serverPreview.refetch()} />
+      ) : null}
       <AffectedRouteGroupsAlert items={affected} />
       {affectedPolicies.length > 0 ? (
         <Alert data-testid="affected-policies">

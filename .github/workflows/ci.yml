@@ -2,20 +2,9 @@ name: ci
 on:
   push:
     branches: [main]
-    # main 上只改文档的提交不运行 CI（.factory/**/*.md 属于可执行 Factory 规范，不忽略；GitHub Actions 不允许在 paths-ignore 中使用 `!`，改用 paths 顺序匹配）。
-    # 拉取请求不在工作流层过滤：被跳过的工作流不上报检查，设为必需的检查会一直等待；
-    # 改由 changes 任务按改动范围跳过任务（跳过的任务算通过），ci-ok 汇总结果，必需检查只设 ci-ok。
-    paths:
-      - '**'
-      - '!docs/**'
-      - '!**/*.md'
-      - '.factory/**'
-      - '.agents/skills/**'
-      - 'docs/runtime/dev-local-dev.md'
-      - 'docs/runtime/dev-t3code-sync.md'
-      - 'docs/runtime/dev-release.md'
-      - 'docs/runtime/dev-desktop-release.md'
-      - '!LICENSE'
+    # 仅在纯 LICENSE 变更时跳过整条工作流；docs/runtime、docs/design 与 .factory/** 受 check-doc-links、doccontract 与 factory-check 契约测试守护，
+    # 改由 changes 任务按改动范围精确分流（跳过的任务算通过），ci-ok 汇总结果。
+    paths-ignore: ["LICENSE"]
   pull_request:
 # 同一个拉取请求只跑最新一次推送，旧的直接取消；main 上每个提交单独成组、不取消，保证发版前每个提交都完整跑过。
 concurrency:
@@ -40,6 +29,7 @@ jobs:
       sdk-ts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-ts == 'true' }}
       sdk-py: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-py == 'true' }}
       t3: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.t3 == 'true' }}
+      scripts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.scripts == 'true' }}
       e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.e2e == 'true' }}
       factory: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.factory == 'true' }}
     steps:
@@ -54,11 +44,12 @@ jobs:
           filters: |
             ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
             js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
-            go: [*ci, ".github/workflows/images.yml", "server/**", "sdk/go/**", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh", "scripts/build-image-binaries.sh", "scripts/pr-prep.sh", "scripts/detect-publish-targets.sh", "scripts/publish-changed.sh", "scripts/desktop-dev-signing.*"]
+            go: [*ci, ".github/workflows/images.yml", "server/**", "sdk/go/**", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/bin/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"]
             web: [*ci, *js, "admin-web/**", "sdk/typescript/**"]
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
             t3: [*ci, "t3code", "runtime/t3/build.Dockerfile", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
+            scripts: [*ci, "scripts/**", "deploy/offline/**", "deploy/helm/**", "deploy/compose/**"]
             factory: [*ci, ".factory/**", "server/internal/tools/factoryctl/**", ".github/CODEOWNERS", ".agents/skills/**", "docs/runtime/dev-local-dev.md", "docs/runtime/dev-t3code-sync.md", "docs/runtime/dev-release.md", "docs/runtime/dev-desktop-release.md"]
             e2e:
               - *ci
@@ -447,6 +438,21 @@ jobs:
           name: e2e-live-playwright-report
           path: admin-web/test-results
 
+  # 离线打包、增量发布与 Helm/脚本回归测试（仅依赖 Node 内置 test runner，无需额外依赖）。
+  scripts-test:
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: offline and publish script tests
+        run: node --test scripts/offline-and-publish.test.mjs
+
   # 统一 Software Factory 规范校验（Open Factory Spec v0.1 Schema、图连通性与 factoryctl 单元测试）。
   factory-check:
     needs: changes
@@ -467,7 +473,7 @@ jobs:
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
     if: always()
-    needs: [changes, docs, gen, go-lint, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b, factory-check]
+    needs: [changes, docs, scripts-test, factory-check, gen, go-lint, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
     runs-on: ubuntu-latest
     steps:
       - name: all required jobs passed or were skipped

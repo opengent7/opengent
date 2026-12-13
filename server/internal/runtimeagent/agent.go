@@ -452,7 +452,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
 		cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
 	}
-	if installedCLIs := a.resolveInstalledCLIs(cliStatuses, pkgStatuses, skipInstallCalls && req.PreserveCLIOverrides); installedCLIs != nil {
+	if installedCLIs := a.resolveInstalledCLIs(r.Context(), cliStatuses, pkgStatuses, req.PreserveCLIOverrides); installedCLIs != nil {
 		req.InstalledCLIs = installedCLIs
 		ex, err = Expand(req)
 		if err != nil {
@@ -520,7 +520,11 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.acp.Store(&acpStatuses)
-	a.cliOverrides.Store(&cliStatuses)
+	storedCLIStatuses := cliStatuses
+	if req.PreserveCLIOverrides {
+		storedCLIStatuses = mergePreservedCLIOverrides(a.cliOverrides.Load(), cliStatuses)
+	}
+	a.cliOverrides.Store(&storedCLIStatuses)
 	a.agentPackages.Store(&pkgStatuses)
 	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.capBaseline = &baseline
@@ -539,7 +543,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 
 // resolveInstalledCLIs 结合镜像只读清单、已就绪的通道 C / 旧版包覆盖及 /usr/local/bin 真实二进制（支持租户经 spec.npm 在 base 上自装 CLI），
 // 返回本机可用 CLI 集合（D-143）。若为旧版无清单镜像（a.manifest == nil），返回 nil 以保持原有不过滤行为。
-func (a *Agent) resolveInstalledCLIs(cliStatuses []ACPAgentStatus, pkgStatuses []AgentPackageStatus, reusePrevOverrides bool) map[string]bool {
+func (a *Agent) resolveInstalledCLIs(ctx context.Context, cliStatuses []ACPAgentStatus, pkgStatuses []AgentPackageStatus, reusePrevOverrides bool) map[string]bool {
 	if a.manifest == nil {
 		return nil
 	}
@@ -552,6 +556,20 @@ func (a *Agent) resolveInstalledCLIs(cliStatuses []ACPAgentStatus, pkgStatuses [
 			for _, st := range *prev {
 				if st.State == ACPReady && st.Key != "" {
 					installed[st.Key] = true
+				}
+			}
+		}
+		// runtime-agent 以 UID 10002 运行，无权直接 stat 0700 的 /home/agent；
+		// 须经 og-init（以 agent UID 重入）枚举持久卷上既有的通道 C CLI 覆盖。
+		if a.cfg.Init != nil {
+			resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpListCLIOverrides})
+			if err != nil {
+				a.cfg.Logger.Warn("list preserved cli overrides via og-init", "error", err)
+			} else if resp != nil && resp.OK {
+				for _, key := range resp.InstalledCLIOverrides {
+					if key != "" {
+						installed[key] = true
+					}
 				}
 			}
 		}

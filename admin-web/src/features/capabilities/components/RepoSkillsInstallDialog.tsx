@@ -79,6 +79,7 @@ export function RepoSkillsInstallDialog({
   useEffect(() => {
     let active = true;
     void probeSkillSource({
+      tenant,
       kind: "git",
       scope: projectId ? "project" : "tenant",
       projectId,
@@ -130,7 +131,7 @@ export function RepoSkillsInstallDialog({
     return () => {
       active = false;
     };
-  }, [group.items, group.repo, projectId, t]);
+  }, [group.items, group.repo, projectId, t, tenant]);
 
   const rows = probed
     ? probed.candidates.map((c) => ({
@@ -164,9 +165,11 @@ export function RepoSkillsInstallDialog({
 
   const installMut = useMutation({
     mutationFn: async () => {
+      const targetTenant = tenant;
       const picked = rows.filter((r) => selected.has(r.key));
       if (probed) {
         const res = await batchImportSkills({
+          tenant: targetTenant,
           kind: "git",
           body: {
             scope: projectId ? "project" : "tenant",
@@ -192,7 +195,8 @@ export function RepoSkillsInstallDialog({
           error: it.error,
         }));
       }
-      // Fallback: install listed marketplace items sequentially.
+      // Fallback: install listed marketplace items sequentially with pinned tenant header.
+      const headers = { "X-OpenGent-Tenant": targetTenant };
       const out: {
         key: string;
         name: string;
@@ -212,6 +216,7 @@ export function RepoSkillsInstallDialog({
               mode,
               applicable_agents: agents,
             },
+            headers,
           });
           out.push({ key: r.key, name: targetName, status: "created" });
         } catch (e) {

@@ -158,19 +158,7 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 				return err
 			}
 
-			remainingMembers := make([]domain.RouteMember, 0, len(draftMembers))
-			manualPickRemoved := false
-			draftAffected := false
-			for i, m := range draftMembers {
-				if matchMember(m) {
-					draftAffected = true
-					if isActiveManualPick(g.Strategy, g.ManualMemberRef, draftMembers, i) {
-						manualPickRemoved = true
-					}
-					continue
-				}
-				remainingMembers = append(remainingMembers, m)
-			}
+			draftMemberMatched := slices.ContainsFunc(draftMembers, matchMember)
 			decisionCleared := draftCR != nil && matchDecision(draftCR.DecisionModel)
 
 			publishedAffected := false
@@ -187,9 +175,13 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 				}
 			}
 
-			if !draftAffected && !decisionCleared && !publishedAffected {
+			// Match routeGroupAffected prefilter in detachFromRouteGroupsTx so unrelated groups
+			// with stale content-routing references or priority gaps are never reported as affected.
+			if !draftMemberMatched && !decisionCleared && !publishedAffected {
 				continue
 			}
+
+			pruned := pruneRouteGroupDraft(g.Strategy, g.ManualMemberRef, draftCR, draftMembers, matchMember, matchDecision)
 
 			if g.ManagedMode == domain.RouteGroupManagedAuto && !loadedAutoMin {
 				secPolicy, perr := loadSecurityPolicy(ctx, q, tenantID)
@@ -202,9 +194,27 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 				loadedAutoMin = true
 			}
 
-			enabledCount, distinctProviders := countEnabledMembersAndProviders(remainingMembers)
-			willDisable := published && (manualPickRemoved || enabledCount == 0 ||
-				(g.ManagedMode == domain.RouteGroupManagedAuto && distinctProviders < minAutoProviders))
+			enabledCount, distinctProviders := countEnabledMembersAndProviders(pruned.Members)
+			willDisable := false
+			if published {
+				canRepublish := !pruned.ManualPickRemoved && enabledCount > 0 &&
+					(g.ManagedMode != domain.RouteGroupManagedAuto || distinctProviders >= minAutoProviders)
+				if !canRepublish {
+					willDisable = true
+				} else {
+					prunedGroup := g
+					if pruned.ManualRefChanged {
+						prunedGroup.ManualMemberRef = pruned.ManualMemberRef
+					}
+					if _, _, verr := validateRouteGroupPublishCandidates(ctx, q, tenantID, prunedGroup, pruned.Members, pruned.ContentRouting); verr != nil {
+						if isPublishFallbackErr(verr) {
+							willDisable = true
+						} else {
+							return verr
+						}
+					}
+				}
+			}
 
 			out.AffectedRouteGroups = append(out.AffectedRouteGroups, DeletePreviewRouteGroupImpact{
 				ID:                   g.ID,

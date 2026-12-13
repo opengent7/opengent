@@ -48,13 +48,19 @@ type UsageSink interface {
 
 // ModelRequestPayload 仅在平台与租户双层开启 D-129 对应开关时生成，正文与错误摘要均已完成密钥清洗与截断。
 type ModelRequestPayload struct {
-	RequestBodyPreview  string
-	ResponseBodyPreview string
-	RequestTruncated    bool
-	ResponseTruncated   bool
-	PIIRecords          []pii.AuditRecord
-	UpstreamErrorDetail string
-	ExpiresAt           time.Time
+	RequestBodyPreview             string
+	ResponseBodyPreview            string
+	RequestTruncated               bool
+	ResponseTruncated              bool
+	PIIRecords                     []pii.AuditRecord
+	UpstreamErrorDetail            string
+	ExpiresAt                      time.Time
+	PlatformBodyCaptureEpoch       int64
+	TenantBodyCaptureEpoch         int64
+	PlatformPIIAuditEpoch          int64
+	TenantPIIAuditEpoch            int64
+	PlatformUpstreamErrorEchoEpoch int64
+	TenantUpstreamErrorEchoEpoch   int64
 }
 
 // 仅含终态元数据，严禁包含正文、请求头值与完整路径（D-129 显式双层 opt-in 时才附加已清洗截断的 Payload）。

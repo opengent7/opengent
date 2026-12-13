@@ -20,18 +20,38 @@ const TAIL = 200;
 
 export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
   const { t } = useTranslation(["instances", "visibilitySwitches"]);
+  if (instance.state !== "running") {
+    return (
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between gap-4">
+          <CardTitle>{t("instances:logs.title")}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="py-4 text-xs text-muted-foreground">{t("instances:logs.notRunning")}</p>
+        </CardContent>
+      </Card>
+    );
+  }
+  return (
+    <RunningInstanceLogsCard
+      key={`${tenant}:${instance.id}`}
+      tenant={tenant}
+      instanceId={instance.id}
+    />
+  );
+}
+
+function RunningInstanceLogsCard({ tenant, instanceId }: { tenant: string; instanceId: string }) {
+  const { t } = useTranslation(["instances", "visibilitySwitches"]);
   const { formatDateTime } = useTimeZoneFormats();
   const [requested, setRequested] = useState(false);
-  const running = instance.state === "running";
   const query = useQuery({
-    ...instanceLogsQuery(tenant, instance.id, TAIL),
-    enabled: requested && running,
+    ...instanceLogsQuery(tenant, instanceId, TAIL),
+    enabled: requested,
   });
 
   let body;
-  if (!running) {
-    body = <p className="py-4 text-xs text-muted-foreground">{t("instances:logs.notRunning")}</p>;
-  } else if (!requested) {
+  if (!requested) {
     body = (
       <div className="py-2">
         <Button variant="outline" size="sm" onClick={() => setRequested(true)}>
@@ -75,7 +95,7 @@ export function InstanceLogsCard({ tenant, instance }: InstanceLogsCardProps) {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-4">
         <CardTitle>{t("instances:logs.title")}</CardTitle>
-        {requested && running ? (
+        {requested ? (
           <div className="flex items-center gap-1">
             {query.data && query.data.lines.length > 0 ? (
               <CopyButton value={query.data.lines.join("\n")} label={t("instances:logs.title")} />

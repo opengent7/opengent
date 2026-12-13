@@ -23,7 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { signOut } from "~/features/auth/session";
+import { signOutAndRedirect } from "~/features/auth/session";
 import { useMe } from "~/features/shell/context";
 import { useShellStore } from "~/features/shell/store";
 import { initials } from "~/lib/format";
@@ -36,11 +36,7 @@ export function UserMenu() {
   const setProfileOpen = useShellStore((s) => s.setProfileOpen);
   const setTimeZoneOpen = useShellStore((s) => s.setTimeZoneOpen);
 
-  const onSignOut = async () => {
-    await signOut().catch(() => undefined);
-    queryClient.clear();
-    await navigate({ to: "/login" });
-  };
+  const onSignOut = () => signOutAndRedirect(queryClient, navigate);
 
   return (
     <DropdownMenu>
@@ -78,23 +74,23 @@ export function UserMenu() {
             <Clock3Icon />
             {t("shell:userMenu.timeZone")}
           </DropdownMenuItem>
-          <DropdownMenuItem render={<Link to="/account/api-tokens" />}>
+          <DropdownMenuItem render={<Link to="/account/api-tokens" preload={false} />}>
             <KeyIcon />
             {t("shell:userMenu.apiTokens")}
           </DropdownMenuItem>
-          <DropdownMenuItem render={<Link to="/account/model-keys" />}>
+          <DropdownMenuItem render={<Link to="/account/model-keys" preload={false} />}>
             <BotIcon />
             {t("shell:userMenu.modelKeys")}
           </DropdownMenuItem>
-          <DropdownMenuItem render={<Link to="/account/llm-usage" />}>
+          <DropdownMenuItem render={<Link to="/account/llm-usage" preload={false} />}>
             <BarChart3Icon />
             {t("shell:userMenu.myLlmUsage")}
           </DropdownMenuItem>
-          <DropdownMenuItem render={<Link to="/account/sessions" />}>
+          <DropdownMenuItem render={<Link to="/account/sessions" preload={false} />}>
             <MonitorSmartphoneIcon />
             {t("shell:userMenu.sessions")}
           </DropdownMenuItem>
-          <DropdownMenuItem render={<Link to="/account/password" />}>
+          <DropdownMenuItem render={<Link to="/account/password" preload={false} />}>
             <KeyRoundIcon />
             {t("shell:userMenu.changePassword")}
           </DropdownMenuItem>

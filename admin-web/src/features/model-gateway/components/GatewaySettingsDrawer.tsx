@@ -1,8 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { ArrowRightIcon, SlidersHorizontalIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -121,18 +121,36 @@ export function GatewaySettingsDrawer({
   const navigate = useNavigate();
   const detail = useQuery({ ...tenantQuery(tenant), enabled: open });
   const [formState, setFormState] = useState({ dirty: false, saving: false });
+  const pendingActionRef = useRef<(() => void) | null>(null);
   const closeNow = () => {
+    pendingActionRef.current = null;
     setFormState({ dirty: false, saving: false });
     onOpenChange(false);
+  };
+  const closeAndRun = () => {
+    const after = pendingActionRef.current;
+    pendingActionRef.current = null;
+    closeNow();
+    after?.();
   };
   const guard = useDirtyGuard({
     dirty: formState.dirty,
     blocked: formState.saving,
-    onClose: closeNow,
+    onClose: closeAndRun,
   });
+  const requestCloseOrNavigate = (after?: () => void) => {
+    if (formState.saving) return;
+    pendingActionRef.current = after ?? null;
+    guard.requestClose();
+  };
   if (!open) return null;
   return (
-    <Sheet open={open} onOpenChange={guard.onOpenChange}>
+    <Sheet
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) requestCloseOrNavigate();
+      }}
+    >
       <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-xl">
         {detail.data ? (
           <GatewaySettingsForm
@@ -141,7 +159,7 @@ export function GatewaySettingsDrawer({
             policy={detail.data.security_policy}
             focusSection={focusSection}
             onClose={closeNow}
-            onRequestClose={guard.requestClose}
+            onRequestClose={() => requestCloseOrNavigate()}
             onDirtyChange={(dirty, saving) =>
               setFormState((prev) =>
                 prev.dirty === dirty && prev.saving === saving ? prev : { dirty, saving },
@@ -155,6 +173,15 @@ export function GatewaySettingsDrawer({
                 search: { tab: "pii" },
               });
             }}
+            onOpenLegacy={() =>
+              requestCloseOrNavigate(
+                () =>
+                  void navigate({
+                    to: "/t/$tenantSlug/config/model-providers",
+                    params: { tenantSlug: tenant },
+                  }),
+              )
+            }
           />
         ) : detail.isError ? (
           <div className="p-6">
@@ -166,7 +193,13 @@ export function GatewaySettingsDrawer({
           </div>
         )}
       </SheetContent>
-      <ConfirmDialog {...guard.confirmProps} />
+      <ConfirmDialog
+        {...guard.confirmProps}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) pendingActionRef.current = null;
+          guard.confirmProps.onOpenChange(nextOpen);
+        }}
+      />
     </Sheet>
   );
 }
@@ -188,6 +221,7 @@ export function GatewaySettingsForm({
   onRequestClose,
   onDirtyChange,
   onOpenPii,
+  onOpenLegacy,
 }: {
   tenant: string;
   policy: Policy;
@@ -196,6 +230,7 @@ export function GatewaySettingsForm({
   onRequestClose?: () => void;
   onDirtyChange?: (dirty: boolean, saving: boolean) => void;
   onOpenPii?: () => void;
+  onOpenLegacy?: () => void;
 }) {
   const { t } = useTranslation(["modelGateway", "settings", "gatewaySwitches", "common"]);
   const queryClient = useQueryClient();
@@ -357,6 +392,7 @@ export function GatewaySettingsForm({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={save.isPending}
                   onClick={() => {
                     if (dirty) {
                       setConfirmLeavePii(true);
@@ -591,16 +627,11 @@ export function GatewaySettingsForm({
                 {t("modelGateway:gatewaySettings.legacyHint")}
               </span>
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
-                nativeButton={false}
-                render={
-                  <Link
-                    to="/t/$tenantSlug/config/model-providers"
-                    params={{ tenantSlug: tenant }}
-                    onClick={onClose}
-                  />
-                }
+                disabled={save.isPending}
+                onClick={() => (onOpenLegacy ? onOpenLegacy() : (onRequestClose ?? onClose)())}
               >
                 {t("modelGateway:gatewaySettings.openLegacy")}
                 <ArrowRightIcon data-icon="inline-end" />

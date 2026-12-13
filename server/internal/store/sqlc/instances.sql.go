@@ -997,6 +997,92 @@ func (q *Queries) GetInstanceAnyState(ctx context.Context, arg GetInstanceAnySta
 	return i, err
 }
 
+const getInstanceForShare = `-- name: GetInstanceForShare :one
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR SHARE
+`
+
+type GetInstanceForShareParams struct {
+	TenantID string
+	ID       string
+}
+
+// 创建实例分享时对实例行加共享锁，与实例所有权变更及停机清理串行化。
+func (q *Queries) GetInstanceForShare(ctx context.Context, arg GetInstanceForShareParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, getInstanceForShare, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+		&i.PendingRuntimeVersionID,
+		&i.NextScheduledRunAt,
+		&i.DataGeneration,
+		&i.CustomImageID,
+		&i.CustomImageBuildID,
+		&i.PendingImage,
+		&i.PlatformEntry,
+		&i.ImageWarning,
+		&i.SessionDeadline,
+		&i.SessionCheckedAt,
+		&i.SandboxImage,
+		&i.SandboxRuntimeVersionID,
+		&i.EgressWarning,
+		&i.SessionWarnedAt,
+		&i.RebuildWarning,
+		&i.ModelRestartRequiredAt,
+		&i.AgentVersions,
+		&i.ModelPlatformRestartedAt,
+		&i.EnvironmentIDStatus,
+		&i.EnvironmentIDRunOpID,
+		&i.Revision,
+		&i.CapabilityRestartRequiredAt,
+		&i.CapabilityPlatformRestartedAt,
+		&i.DeliveredDirectMcpRunOpID,
+		&i.DeliveredDirectMcpEnvKeys,
+		&i.McpGatewayUnsupportedServers,
+		&i.CapabilitySyncRevision,
+		&i.RuntimeRunOpID,
+		&i.LastEnsureOpID,
+	)
+	return i, err
+}
+
 const getInstanceNodeFenceSeq = `-- name: GetInstanceNodeFenceSeq :one
 SELECT revision FROM agent_instances
 WHERE tenant_id = $1 AND id = $2
@@ -1452,23 +1538,28 @@ func (q *Queries) InstanceHasPlacementHistory(ctx context.Context, arg InstanceH
 
 const instanceUsage = `-- name: InstanceUsage :one
 SELECT
-    count(*) FILTER (WHERE state = ANY($1::text[]))::bigint AS tenant_instances,
-    count(*) FILTER (WHERE state = ANY($2::text[]))::bigint AS tenant_running,
-    coalesce(sum(cpu_millis) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_cpu_millis,
-    coalesce(sum(memory_bytes) FILTER (WHERE state = ANY($2::text[])), 0)::bigint AS tenant_memory_bytes,
-    coalesce(sum(disk_bytes) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS tenant_disk_bytes,
-    count(*) FILTER (WHERE project_id = $3 AND state = ANY($1::text[]))::bigint AS project_instances,
-    count(*) FILTER (WHERE project_id = $3 AND state = ANY($2::text[]))::bigint AS project_running,
-    coalesce(sum(cpu_millis) FILTER (WHERE project_id = $3 AND state = ANY($2::text[])), 0)::bigint AS project_cpu_millis,
-    coalesce(sum(memory_bytes) FILTER (WHERE project_id = $3 AND state = ANY($2::text[])), 0)::bigint AS project_memory_bytes,
-    coalesce(sum(disk_bytes) FILTER (WHERE project_id = $3 AND state = ANY($1::text[])), 0)::bigint AS project_disk_bytes,
-    count(*) FILTER (WHERE owner_id = $4 AND state = ANY($1::text[]))::bigint AS member_instances,
-    count(*) FILTER (WHERE owner_id = $4 AND state = ANY($2::text[]))::bigint AS member_running,
-    coalesce(sum(cpu_millis) FILTER (WHERE owner_id = $4 AND state = ANY($2::text[])), 0)::bigint AS member_cpu_millis,
-    coalesce(sum(memory_bytes) FILTER (WHERE owner_id = $4 AND state = ANY($2::text[])), 0)::bigint AS member_memory_bytes,
-    coalesce(sum(disk_bytes) FILTER (WHERE owner_id = $4 AND state = ANY($1::text[])), 0)::bigint AS member_disk_bytes
-FROM agent_instances
-WHERE tenant_id = $5
+    count(*) FILTER (WHERE i.state = ANY($1::text[]))::bigint AS tenant_instances,
+    count(*) FILTER (WHERE i.state = ANY($2::text[]))::bigint AS tenant_running,
+    coalesce(sum(i.cpu_millis) FILTER (WHERE i.state = ANY($2::text[])), 0)::bigint AS tenant_cpu_millis,
+    coalesce(sum(i.memory_bytes) FILTER (WHERE i.state = ANY($2::text[])), 0)::bigint AS tenant_memory_bytes,
+    coalesce(sum(i.disk_bytes) FILTER (WHERE i.state = ANY($1::text[])), 0)::bigint AS tenant_disk_bytes,
+    count(*) FILTER (WHERE i.project_id = $3 AND i.state = ANY($1::text[]))::bigint AS project_instances,
+    count(*) FILTER (WHERE i.project_id = $3 AND i.state = ANY($2::text[]))::bigint AS project_running,
+    coalesce(sum(i.cpu_millis) FILTER (WHERE i.project_id = $3 AND i.state = ANY($2::text[])), 0)::bigint AS project_cpu_millis,
+    coalesce(sum(i.memory_bytes) FILTER (WHERE i.project_id = $3 AND i.state = ANY($2::text[])), 0)::bigint AS project_memory_bytes,
+    coalesce(sum(i.disk_bytes) FILTER (WHERE i.project_id = $3 AND i.state = ANY($1::text[])), 0)::bigint AS project_disk_bytes,
+    count(*) FILTER (WHERE i.owner_id = $4 AND i.state = ANY($1::text[]))::bigint AS member_instances,
+    count(*) FILTER (WHERE i.owner_id = $4 AND i.state = ANY($2::text[]))::bigint AS member_running,
+    coalesce(sum(i.cpu_millis) FILTER (WHERE i.owner_id = $4 AND i.state = ANY($2::text[])), 0)::bigint AS member_cpu_millis,
+    coalesce(sum(i.memory_bytes) FILTER (WHERE i.owner_id = $4 AND i.state = ANY($2::text[])), 0)::bigint AS member_memory_bytes,
+    coalesce(sum(i.disk_bytes) FILTER (WHERE i.owner_id = $4 AND i.state = ANY($1::text[])), 0)::bigint AS member_disk_bytes
+FROM agent_instances i
+WHERE i.tenant_id = $5
+  AND NOT EXISTS (
+      SELECT 1 FROM runtime_verifications rv
+      WHERE rv.tenant_id = i.tenant_id
+        AND rv.instance_id = i.id
+  )
 `
 
 type InstanceUsageParams struct {
@@ -1497,6 +1588,8 @@ type InstanceUsageRow struct {
 	MemberDiskBytes    int64
 }
 
+// 排除平台/自定义镜像验证临时实例（runtime_verifications），避免跳过配额创建的验证实例挤占指定所有者/项目/租户的业务配额；
+// 基础设施节点/目标容量核算由 TargetAllocation / NodeAllocation 独立统计，不受此处影响。
 func (q *Queries) InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error) {
 	row := q.db.QueryRow(ctx, instanceUsage,
 		arg.CountedStates,
@@ -2606,17 +2699,32 @@ const listStuckDeletingInstances = `-- name: ListStuckDeletingInstances :many
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id
 FROM agent_instances i
 WHERE i.state = 'deleting'
-  AND NOT EXISTS (
-      SELECT 1 FROM operations o
-      WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running')
+  AND (
+      NOT EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running')
+      )
+      OR EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running') AND o.type = 'purge'
+      )
   )
+  AND ($1::timestamptz IS NULL
+       OR (i.state_changed_at, i.id) > ($1::timestamptz, $2::text))
 ORDER BY i.state_changed_at ASC, i.id ASC
-LIMIT $1
+LIMIT $3
 `
 
-// scope: platform 扫描卡在 deleting 且无活跃操作（如节点曾离线导致清除失败）的实例以补偿重试。
-func (q *Queries) ListStuckDeletingInstances(ctx context.Context, maxRows int32) ([]AgentInstance, error) {
-	rows, err := q.db.Query(ctx, listStuckDeletingInstances, maxRows)
+type ListStuckDeletingInstancesParams struct {
+	AfterStateChangedAt pgtype.Timestamptz
+	AfterID             pgtype.Text
+	MaxRows             int32
+}
+
+// scope: platform 按 (state_changed_at, id) 游标分页扫描卡在 deleting 的实例（含无活跃操作或活跃 purge 作业可能已被 River 丢弃的实例），
+// 避免队首 100+ 退避中实例饿死后续可执行候选。
+func (q *Queries) ListStuckDeletingInstances(ctx context.Context, arg ListStuckDeletingInstancesParams) ([]AgentInstance, error) {
+	rows, err := q.db.Query(ctx, listStuckDeletingInstances, arg.AfterStateChangedAt, arg.AfterID, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,18 +34,19 @@ type NodeSender interface {
 }
 
 type EgressService struct {
-	store          Store
-	audit          *audit.Recorder
-	clock          clock.Clock
-	queue          *lifecycle.Queue
-	nodes          NodeSender
-	notifier       *notify.Notifier
-	logger         *slog.Logger
-	platform       []domain.EgressRule
-	substitution   bool
-	npmRegistry    string
-	platformDriver PlatformEgressDriver
-	platformAddrs  func(entry string) (PlatformAddrs, error)
+	store             Store
+	audit             *audit.Recorder
+	clock             clock.Clock
+	queue             *lifecycle.Queue
+	nodes             NodeSender
+	notifier          *notify.Notifier
+	logger            *slog.Logger
+	platform          []domain.EgressRule
+	substitution      bool
+	npmRegistry       string
+	platformDriver    PlatformEgressDriver
+	platformAddrs     func(entry string) (PlatformAddrs, error)
+	platformSyncLocks sync.Map // instanceID -> *sync.Mutex（远端 20s API 调用期间本副本按实例轻量互斥，不占 DB 连接）
 }
 
 func (s *EgressService) SetAgentPackageRegistry(registry string) { s.npmRegistry = registry }
@@ -563,27 +565,49 @@ func (s *EgressService) SyncNodeEgressNow(ctx context.Context, nodeID string, no
 	})
 }
 
-// SyncTunnelInstanceEgressNow 在向实例主动隧道下发 PUT /v1/config 前即时注入本实例出站策略，
-// 防止 PUT /v1/config 内的包下载早于后台 egress_sync 到达 Gateway Hub 被误判拒绝。
+// SyncTunnelInstanceEgressNow 在向实例主动隧道下发 PUT /v1/config 前持 egress_sync advisory lock 即时注入本实例出站策略，
+// 既免去包下载等待后台周期同步，又与后台 egress_sync 串行防止旧快照覆盖刚撤销的出站规则（ABA）。
 func (s *EgressService) SyncTunnelInstanceEgressNow(ctx context.Context, tenantID, projectID, instanceID string, now time.Time) error {
 	if s.nodes == nil || instanceID == "" || tenantID == "" || projectID == "" {
 		return nil
 	}
-	all, err := s.nodePolicy(ctx, []sqlc.ListNodeEgressInstancesRow{{
-		ID: instanceID, TenantID: tenantID, ProjectID: projectID,
-	}}, now, true)
-	if err != nil {
-		return err
-	}
-	for _, in := range all.GetInstances() {
-		msg := &tunnelv1.EgressPolicy{
-			Version:   all.GetVersion(),
-			Instances: []*tunnelv1.EgressInstance{in},
-			Policies:  map[string]*tunnelv1.EgressRules{in.GetPolicy(): all.GetPolicies()[in.GetPolicy()]},
+	return s.withEgressSyncLock(ctx, func(runner store.SessionTxRunner) error {
+		var (
+			inst  sqlc.AgentInstance
+			found bool
+		)
+		if err := runner.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+			got, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instanceID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(egressInstanceStates(), got.State) {
+				return nil
+			}
+			inst, found = got, true
+			return nil
+		}); err != nil || !found {
+			return err
 		}
-		return s.nodes.SendControl(ctx, in.GetInstanceId(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg}})
-	}
-	return nil
+		all, err := s.nodePolicyWith(ctx, runner, []sqlc.ListNodeEgressInstancesRow{{
+			ID: inst.ID, TenantID: inst.TenantID, ProjectID: inst.ProjectID,
+		}}, now, true)
+		if err != nil {
+			return err
+		}
+		for _, in := range all.GetInstances() {
+			msg := &tunnelv1.EgressPolicy{
+				Version:   all.GetVersion(),
+				Instances: []*tunnelv1.EgressInstance{in},
+				Policies:  map[string]*tunnelv1.EgressRules{in.GetPolicy(): all.GetPolicies()[in.GetPolicy()]},
+			}
+			return s.nodes.SendControl(ctx, in.GetInstanceId(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg}})
+		}
+		return nil
+	})
 }
 
 func (s *EgressService) nodePolicy(ctx context.Context, insts []sqlc.ListNodeEgressInstancesRow, now time.Time, stripPrivateCIDRAllow bool) (*tunnelv1.EgressPolicy, error) {

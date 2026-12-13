@@ -16,6 +16,7 @@ func TestClassifyInstanceDelete(t *testing.T) {
 		force       bool
 		graceHours  int64
 		hasRecovery bool
+		hasActiveOp bool
 		wantOutcome DeletePreviewOutcome
 		wantGrace   int64
 	}{
@@ -58,12 +59,65 @@ func TestClassifyInstanceDelete(t *testing.T) {
 			wantGrace:   0,
 		},
 		{
+			name:        "delete_pending force with active op -> ineligible",
+			state:       domain.StateDeletePending,
+			admin:       true,
+			force:       true,
+			hasActiveOp: true,
+			wantOutcome: DeleteOutcomeIneligible,
+			wantGrace:   0,
+		},
+		{
+			name:        "delete_pending force with recovery and active op -> recovery blocked",
+			state:       domain.StateDeletePending,
+			admin:       true,
+			force:       true,
+			hasRecovery: true,
+			hasActiveOp: true,
+			wantOutcome: DeleteOutcomeRecoveryBlocked,
+			wantGrace:   0,
+		},
+		{
 			name:        "delete_pending force with recovery -> recovery blocked",
 			state:       domain.StateDeletePending,
 			admin:       true,
 			force:       true,
 			hasRecovery: true,
 			wantOutcome: DeleteOutcomeRecoveryBlocked,
+			wantGrace:   0,
+		},
+		{
+			name:        "stopped positive grace with active op -> grace period via Complete",
+			state:       domain.StateStopped,
+			graceHours:  24,
+			hasActiveOp: true,
+			wantOutcome: DeleteOutcomeGracePeriod,
+			wantGrace:   24,
+		},
+		{
+			name:        "stopped zero grace with recovery and active op -> recovery protected via Complete",
+			state:       domain.StateStopped,
+			graceHours:  0,
+			hasRecovery: true,
+			hasActiveOp: true,
+			wantOutcome: DeleteOutcomeRecoveryProtected,
+			wantGrace:   24,
+		},
+		{
+			name:        "stopped force without recovery and active op -> ineligible",
+			state:       domain.StateStopped,
+			admin:       true,
+			force:       true,
+			hasActiveOp: true,
+			wantOutcome: DeleteOutcomeIneligible,
+			wantGrace:   0,
+		},
+		{
+			name:        "running positive grace with active op -> ineligible",
+			state:       domain.StateRunning,
+			graceHours:  24,
+			hasActiveOp: true,
+			wantOutcome: DeleteOutcomeIneligible,
 			wantGrace:   0,
 		},
 		{
@@ -103,7 +157,7 @@ func TestClassifyInstanceDelete(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotOutcome, gotGrace := classifyInstanceDelete(tc.state, tc.admin, tc.force, tc.graceHours, tc.hasRecovery)
+			gotOutcome, gotGrace := classifyInstanceDelete(tc.state, tc.admin, tc.force, tc.graceHours, tc.hasRecovery, tc.hasActiveOp)
 			if gotOutcome != tc.wantOutcome || gotGrace != tc.wantGrace {
 				t.Fatalf("classifyInstanceDelete() = (%q, %d), want (%q, %d)", gotOutcome, gotGrace, tc.wantOutcome, tc.wantGrace)
 			}

@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-12-12（基线 main@978e594c；按 D-140 将常规上游同步收口到本文基线台账表与 Commit Trailer，不再写入 decisions.md 或递增 PRD 版本号）
+> 最后核对：2026-12-13（基线 main@950094de；同步上游 2f9b3d97e9 / v0.1.16+100，按 D-140 记录于本文基线台账与 Commit Trailer）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/t3code-preflight.sh、scripts/pr-prep.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、runtime/t3/build.Dockerfile、runtime/Dockerfile、t3code/、.gitmodules
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前上游基线为上游 `main` 的 `726c83dd12`（2026-12-12，版本仍为 `0.1.15`，`v0.1.16-nightly.20261211.6068`（`98a435d242`）之后 47 个提交），经 t3code#118（`dde1fef17e`）以 merge commit 合并进镜像 `main`（D-139），TypeScript SDK 副本与主仓 `sdk/typescript` 核对一致（`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `dde1fef17e`。`runtime/Dockerfile` 的 npm 回退版本仍为 `t3@0.1.15`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:dde1fef17e`）。
+当前上游基线为上游 `main` 的 `2f9b3d97e9`（2026-12-13，版本已升至 `0.1.16`，`v0.1.16`（`64fe9a63cd`）之后 100 个提交、`v0.1.17-nightly.20261212.6120`（`5637ac704f`）之后 30 个提交），经 t3code#119（`a67ff93a60`）以 merge commit 合并进镜像 `main`，TypeScript SDK 副本与主仓 `sdk/typescript` 核对一致（`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `a67ff93a60`。`runtime/Dockerfile` 的 npm 回退版本同步更新为 `t3@0.1.16`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:a67ff93a60`）。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
@@ -75,6 +75,7 @@ scripts/sync-t3code-upstream.sh
 
 | 日期 | 上游基线（`pingdotgg/t3code`） | 私有镜像 PR / gitlink | 跨仓边界 / 备注 |
 | --- | --- | --- | --- |
+| 2026-12-13 | `2f9b3d97e9`（v0.1.16+100 / nightly.20261212+30） | t3code#119 / `a67ff93a60` | 常规同步（D-140）；`apps/server` 升级 `0.1.16` 同步 `runtime/Dockerfile` 回退版本，跨仓边界 3a–3c 无变更 |
 | 2026-12-12 | `726c83dd12`（0.1.15 / nightly.20261211+47） | t3code#118 / `dde1fef17e` | 重构 `runtime/t3/build.Dockerfile` 单图双架构构建 + `make pr-prep`（D-139） |
 | 2026-12-11 | `5693969761` | t3code#115 / `3d7a131205` | 常规同步（D-138） |
 | 2026-12-10 | `03aa57aa65` | t3code#114 / `53977ef5e2` | 桌面端 Origin 保留、平台模式修复 + `make check-t3-sync`（D-135） |

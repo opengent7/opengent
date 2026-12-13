@@ -18,7 +18,10 @@ vi.mock("~/features/auth/components/AuthLayout", () => ({
   AuthLayout: ({ children }: { children: (product: string) => ReactNode }) => children("OpenGent"),
 }));
 
-vi.mock("~/features/auth/session", () => ({ signOut: vi.fn() }));
+vi.mock("~/features/auth/session", () => ({
+  signOut: vi.fn(),
+  signOutAndRedirect: vi.fn(),
+}));
 
 type Me = components["schemas"]["Me"];
 

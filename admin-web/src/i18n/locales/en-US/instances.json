@@ -165,6 +165,7 @@
     "title": "Operation details",
     "description": "Execution status for operation {id}.",
     "view": "View details",
+    "pollFailed": "Could not confirm operation status for “{name}”",
     "type": "Operation",
     "instance": "Instance",
     "created": "Created",
@@ -412,6 +413,8 @@
     "running": "Running “{action}” on {count, plural, one {# instance} other {# instances}}…",
     "done": "Completed “{action}” on {count, plural, one {# instance} other {# instances}}",
     "partial": "“{action}” finished: {succeeded} succeeded, {failed} failed",
+    "partialUnknown": "“{action}” finished: {succeeded} succeeded, {failed} failed, {unknown} unconfirmed",
+    "pollUnknown": "Could not confirm “{action}” status for {count, plural, one {# instance} other {# instances}}",
     "failed": "“{action}” failed for {count, plural, one {# instance} other {# instances}}",
     "hibernate": {
       "title": "Hibernate {count, plural, one {# instance} other {# instances}}?",

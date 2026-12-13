@@ -132,6 +132,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<unknown>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteOpenSeq, setDeleteOpenSeq] = useState(0);
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const published = useQuery({
     ...routeRevisionQuery(tenant, g.id, g.published_revision_id ?? ""),
@@ -178,7 +179,11 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
     error: (err) => gatewayErrorMessage(err, "routeGroupDraft"),
   });
   const remove = useApiMutation({
-    mutationFn: () => api.modelRouteGroups.delete({ path: { route_group: g.id } }),
+    mutationFn: () =>
+      api.modelRouteGroups.delete({
+        path: { route_group: g.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
     invalidate: [
       modelGatewayKeys.routeGroups(tenant),
       modelGatewayKeys.globalHealth(tenant),
@@ -191,11 +196,23 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
       navigate({ to: "/t/$tenantSlug/config/route-groups", params: { tenantSlug: tenant } }),
   });
   const deletePreview = useQuery({
-    queryKey: [...modelGatewayKeys.routeGroup(tenant, g.id), "delete-preview"],
-    queryFn: () => api.modelRouteGroups.previewDelete({ path: { route_group: g.id } }),
-    enabled: deleting,
+    queryKey: [...modelGatewayKeys.routeGroup(tenant, g.id), "delete-preview", deleteOpenSeq],
+    queryFn: ({ signal }) =>
+      api.modelRouteGroups.previewDelete({
+        path: { route_group: g.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+        signal,
+      }),
+    enabled: deleting && deleteOpenSeq > 0,
+    networkMode: "always",
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
     retry: false,
   });
+  const deletePreviewPending =
+    deletePreview.isPending || deletePreview.isFetching || deletePreview.isPaused;
+  const deletePreviewBlocked = deletePreviewPending || deletePreview.isError || !deletePreview.data;
   const hasDeleteImpact = Boolean(
     deletePreview.data &&
     (deletePreview.data.affected_policies.length > 0 ||
@@ -250,6 +267,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
           size="sm"
           onClick={() => {
             setDeleteError(null);
+            setDeleteOpenSeq((n) => n + 1);
             setDeleting(true);
           }}
         >
@@ -308,6 +326,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
           ) : null
         }
         confirmLabel={t("common:actions.delete")}
+        confirmDisabled={deletePreviewBlocked}
         destructive
         typeToConfirm={g.name}
         onConfirm={async () => {
@@ -320,6 +339,17 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
           }
         }}
       >
+        {deletePreviewPending ? (
+          <div
+            className="flex items-center gap-2 text-xs text-muted-foreground"
+            data-testid="route-group-delete-preview-loading"
+          >
+            <Spinner />
+            <span>{t("common:status.loading")}</span>
+          </div>
+        ) : deletePreview.isError ? (
+          <ErrorAlert error={deletePreview.error} onRetry={() => void deletePreview.refetch()} />
+        ) : null}
         {hasDeleteImpact && deletePreview.data ? (
           <Alert data-testid="route-group-delete-preview">
             <TriangleAlertIcon />

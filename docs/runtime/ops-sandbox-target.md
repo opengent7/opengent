@@ -341,12 +341,12 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 
 `deploy/relay/` 提供两种运行方式，共用配置模板 `relay.env.example`（只有 `OPENGENT_RELAY_SERVER_NAME`、`OPENGENT_RELAY_PLATFORM_CA_FINGERPRINT` 必须填写，其余为默认值）：
 
-- `docker-compose.yml`：镜像 `registry.cn-hangzhou.aliyuncs.com/opengent/relay:${OPENGENT_RELAY_IMAGE_TAG:-latest}`（生产环境固定版本），发布 8443 / 8444 / 8446 / 7443，指标与 `/healthz` 只发布到主机 `127.0.0.1:9464`；`./data` 挂载为 `/var/lib/opengent-relay`；只读根文件系统、`cap_drop: ALL`、`restart: unless-stopped`、2 CPU / 1 GiB、`nofile` 65536。健康检查运行 `opengent-relay health`（请求本机 `/healthz`），没有 Gateway 连接器会话时为 unhealthy，只作提示，不会触发重启。沙箱经 IPv6 访问而容器没有 IPv6 时，Docker 用户态代理会改写来源地址（每 IP 限额与 `allow_cidrs` 失效），改用 `network_mode: host`。
+- `docker-compose.yml`：镜像 `registry.cn-hangzhou.aliyuncs.com/opengent/relay:${OPENGENT_RELAY_IMAGE_TAG:?...}`（必填，例如 `OPENGENT_RELAY_IMAGE_TAG=v0.1.15`，固定与平台控制面一致的版本标签），发布 8443 / 8444 / 8446 / 7443，指标与 `/healthz` 只发布到主机 `127.0.0.1:9464`；`./data` 挂载为 `/var/lib/opengent-relay`；只读根文件系统、`cap_drop: ALL`、`restart: unless-stopped`、2 CPU / 1 GiB、`nofile` 65536。健康检查运行 `opengent-relay health`（请求本机 `/healthz`），没有 Gateway 连接器会话时为 unhealthy，只作提示，不会触发重启。沙箱经 IPv6 访问而容器没有 IPv6 时，Docker 用户态代理会改写来源地址（每 IP 限额与 `allow_cidrs` 失效），改用 `network_mode: host`。
 - `opengent-relay.service`：systemd 单元，直接运行静态二进制 `/usr/local/bin/opengent-relay`（`make build` 的 `bin/relay`，或从镜像取出：`docker create` 后 `docker cp <容器>:/usr/local/bin/opengent-relay .`），用户 `opengent-relay`，配置 `/etc/opengent-relay/relay.env`，状态目录 `/var/lib/opengent-relay`（0700）；配置无效（退出码 2）时不重启。
 
 端到端步骤（以 Compose、中继名 `hk-1` 为例；systemd 方式把 `docker compose run --rm -T relay` 换成 `sudo -u opengent-relay opengent-relay`）：
 
-1. 中继主机：`cp relay.env.example relay.env`，`install -d -m 0700 -o 65532 -g 65532 data`（镜像以 65532 运行），然后 `docker compose run --rm -T relay init --name hk-1 > hk-1.csr`，记下 stderr 的 `spki_sha256`。
+1. 中继主机：`cp relay.env.example relay.env`，设置版本标签（例如 `export OPENGENT_RELAY_IMAGE_TAG=v0.1.15` 或写入同目录 `.env`），`install -d -m 0700 -o 65532 -g 65532 data`（镜像以 65532 运行），然后 `docker compose run --rm -T relay init --name hk-1 > hk-1.csr`，记下 stderr 的 `spki_sha256`。
 2. 控制面：按上文"首次签发"运行 `opengent-server relay sign --name hk-1`，得到 `hk-1.pem`、平台 CA 证书（`--ca-out`）与 stderr 中的 `spki_sha256`、`platform_ca_fingerprint`；核对 `spki_sha256` 与第 1 步相同。
 3. 中继主机：`install -m 0644 -o 65532 -g 65532 hk-1.pem data/relay.pem`、`install -m 0644 platform-ca.pem data/platform-ca.pem`；在 `relay.env` 中填写 `OPENGENT_RELAY_SERVER_NAME`（平台的 `tunnel.server_name`）与 `OPENGENT_RELAY_PLATFORM_CA_FINGERPRINT`。
 4. 启动：`docker compose up -d`；日志出现 `relay started`（带证书到期时间）。防火墙对公网开放 8443 / 8444 / 8446，7443 只放行平台出口地址。

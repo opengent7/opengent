@@ -74,6 +74,16 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 func (s *Store) Queries() *sqlc.Queries { return sqlc.New(s.pool) }
 
+const (
+	// preProjectDeleteCascadesVersion 是 20261212120000_project_delete_cascades.sql 的紧邻前序迁移。
+	// 该已合并迁移误设 app.platform_scope='true'（RLS 函数仅认 'on'），在 NOSUPERUSER NOBYPASSRLS
+	// 表所有者环境下执行历史孤儿清理时会受 FORCE RLS 屏蔽。遵循已合并迁移不可改写约束，由 Migrate 在
+	// 执行 20261212120000 前以正确的 app.platform_scope='on' 幂等清理相同 6 张表的历史孤儿行。
+	preProjectDeleteCascadesVersion = int64(20261211120000)
+	projectDeleteCascadesVersion    = int64(20261212120000)
+	migrateOrchestrationAdvisoryKey = "opengent.store.migrate"
+)
+
 // 以表所有者独立连接执行 goose 迁移；应用角色由迁移创建，须先 Migrate 再 Open。
 func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
 	connCfg, err := pgx.ParseConfig(url)
@@ -83,7 +93,22 @@ func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
 	}
 	db := stdlib.OpenDB(*connCfg)
 	defer func() { _ = db.Close() }()
-	// PG advisory lock 保证多副本同时启动时仅一副本执行迁移。
+	// 外层会话锁串行化整个“前序迁移 → RLS 孤儿清理 → 后续迁移”流程，防止多副本在间隙穿插执行 20261212120000。
+	lockConn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration orchestration connection: %w", err)
+	}
+	if _, err := lockConn.ExecContext(ctx, "SELECT pg_advisory_lock(hashtextextended($1::text, 0))", migrateOrchestrationAdvisoryKey); err != nil {
+		_ = lockConn.Close()
+		return fmt.Errorf("acquire migration orchestration lock: %w", err)
+	}
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = lockConn.ExecContext(uctx, "SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", migrateOrchestrationAdvisoryKey)
+		_ = lockConn.Close()
+	}()
+	// PG advisory lock 保证多副本同时启动（含与旧版副本共存）时仅一副本执行迁移。
 	locker, err := lock.NewPostgresSessionLocker()
 	if err != nil {
 		return fmt.Errorf("create migration lock: %w", err)
@@ -91,6 +116,47 @@ func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"), goose.WithSessionLocker(locker))
 	if err != nil {
 		return fmt.Errorf("create migration provider: %w", err)
+	}
+	curVer, err := provider.GetDBVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("read migration version: %w", err)
+	}
+	if curVer < projectDeleteCascadesVersion {
+		preResults, err := provider.UpTo(ctx, preProjectDeleteCascadesVersion)
+		if err != nil {
+			return fmt.Errorf("run pre-cascade migrations: %w", err)
+		}
+		for _, r := range preResults {
+			logger.InfoContext(ctx, "migration applied", "version", r.Source.Version, "duration", r.Duration)
+		}
+		// 在无停机滚动升级窗口内，旧版副本可能在清理事务提交后、20261212120000 建外键前再删除项目并制造孤儿行（23503），
+		// 或与 DeleteProject 在 agent_instances / projects 锁序上发生死锁（40P01）；有限退避重试清理与迁移，仍保持已合并迁移原文不动。
+		const maxCascadeAttempts = 5
+		for attempt := 1; attempt <= maxCascadeAttempts; attempt++ {
+			err := cleanupProjectOrphansBeforeCascadeMigration(ctx, db)
+			if err == nil {
+				var cascadeResults []*goose.MigrationResult
+				cascadeResults, err = provider.UpTo(ctx, projectDeleteCascadesVersion)
+				if err == nil {
+					for _, r := range cascadeResults {
+						logger.InfoContext(ctx, "migration applied", "version", r.Source.Version, "duration", r.Duration)
+					}
+					break
+				}
+			}
+			var pgErr *pgconn.PgError
+			if attempt < maxCascadeAttempts && errors.As(err, &pgErr) && (pgErr.Code == "23503" || pgErr.Code == "40P01") {
+				logger.WarnContext(ctx, "retrying project orphan cleanup before cascade migration after concurrent write conflict",
+					"attempt", attempt, "sqlstate", pgErr.Code, "error", err)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Duration(attempt) * 150 * time.Millisecond):
+				}
+				continue
+			}
+			return fmt.Errorf("run cascade migration: %w", err)
+		}
 	}
 	results, err := provider.Up(ctx)
 	if err != nil {
@@ -100,6 +166,34 @@ func Migrate(ctx context.Context, url string, logger *slog.Logger) error {
 		logger.InfoContext(ctx, "migration applied", "version", r.Source.Version, "duration", r.Duration)
 	}
 	return nil
+}
+
+func cleanupProjectOrphansBeforeCascadeMigration(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, "SELECT set_config('app.platform_scope', 'on', true)"); err != nil {
+		return fmt.Errorf("enable platform scope: %w", err)
+	}
+	for _, tbl := range []string{
+		"secrets",
+		"capability_assignments",
+		"skills",
+		"mcp_servers",
+		"instructions",
+		"subagents",
+	} {
+		q := fmt.Sprintf( //nolint:gosec // hardcoded allowlist of table names sanitized via pgx.Identifier
+			"DELETE FROM %s r WHERE r.project_id <> '' AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.tenant_id = r.tenant_id AND p.id = r.project_id)",
+			pgx.Identifier{tbl}.Sanitize(),
+		)
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("cleanup orphan rows in %s: %w", tbl, err)
+		}
+	}
+	return tx.Commit()
 }
 
 // 对应 RLS 事务级设置（app.tenant_id/user_id/platform_scope）；零值读不到任何租户行。

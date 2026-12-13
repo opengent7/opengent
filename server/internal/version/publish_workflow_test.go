@@ -174,6 +174,15 @@ func TestDetectPublishTargetsScenarioMatrix(t *testing.T) {
 			wantAnyImage:     true,
 		},
 		{
+			name:             "t3-build-dockerfile-triggers-artifact-gateway-and-runtime",
+			files:            []string{"runtime/t3/build.Dockerfile"},
+			wantPlatform:     []string{"gateway"},
+			wantT3:           true,
+			wantRuntime:      true,
+			wantT3ForGateway: true,
+			wantAnyImage:     true,
+		},
+		{
 			name:             "operator-chart-embeds-into-gateway",
 			files:            []string{"deploy/helm/opengent-operator/values.yaml"},
 			wantPlatform:     []string{"gateway"},
@@ -376,7 +385,7 @@ func TestPublishChangedIncrementalExecution(t *testing.T) {
 		}
 
 		// 复制真实增量检测、发布与 PR 准备脚本。
-		for _, name := range []string{"detect-publish-targets.sh", "publish-changed.sh", "pr-prep.sh"} {
+		for _, name := range []string{"detect-publish-targets.sh", "publish-changed.sh", "pr-prep.sh", "t3-version.sh"} {
 			raw, readErr := os.ReadFile(filepath.Join(repoRoot, "scripts", name)) //nolint:gosec // 读取仓库内固定脚本
 			if readErr != nil {
 				t.Fatal(readErr)
@@ -424,11 +433,15 @@ import os, sys
 log_path = ` + strconvQuote(logFile) + `
 args = sys.argv[1:]
 if len(args) >= 3 and args[0] == "buildx" and args[1] == "imagetools" and args[2] == "inspect":
-    img = args[3] if len(args) > 3 else ""
+    img = args[-1] if len(args) > 3 else ""
     missing = {x.strip() for x in os.environ.get("MOCK_MISSING_IMAGES", "").split(",") if x.strip()}
-    sys.exit(1 if any(m in img for m in missing) else 0)
+    if any(m in img for m in missing):
+        sys.exit(1)
+    if "--format" in args:
+        print("{}")
+    sys.exit(0)
 if len(args) >= 2 and args[0] == "manifest" and args[1] == "inspect":
-    img = args[2] if len(args) > 2 else ""
+    img = args[-1] if len(args) > 2 else ""
     missing = {x.strip() for x in os.environ.get("MOCK_MISSING_IMAGES", "").split(",") if x.strip()}
     sys.exit(1 if any(m in img for m in missing) else 0)
 with open(log_path, "a", encoding="utf-8") as fh:

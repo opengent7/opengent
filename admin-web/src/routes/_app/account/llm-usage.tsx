@@ -1,14 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { setCurrentTenant } from "~/api/client";
 import { MyLlmUsagePage } from "~/features/usage/components/MyLlmUsagePage";
 import {
   LLM_ERROR_CLASSES,
   LLM_GRANULARITIES,
   LLM_REQUEST_STATUSES,
 } from "~/features/usage/search";
-import { setCurrentTimeZone } from "~/lib/format";
 
 export const Route = createFileRoute("/_app/account/llm-usage")({
   validateSearch: z.object({
@@ -22,10 +20,6 @@ export const Route = createFileRoute("/_app/account/llm-usage")({
     retried: z.boolean().optional().catch(undefined),
     cursor: z.string().optional().catch(undefined),
   }),
-  beforeLoad: ({ context }) => {
-    setCurrentTenant(undefined);
-    setCurrentTimeZone(context.me.user.timezone);
-  },
   component: MyLlmUsageRoute,
 });
 

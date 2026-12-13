@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { getSessionEpoch } from "~/features/auth/session";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type BreakGlassGrant = components["schemas"]["BreakGlassGrant"];
@@ -53,7 +54,9 @@ export function useCreateBreakGlassGrant(tenantId: string, instanceId: string) {
         headers: { "X-OpenGent-Tenant": tenantId },
         body,
       }),
-    onSuccess: async (grant) => {
+    onMutate: () => getSessionEpoch(),
+    onSuccess: async (grant, _vars, epoch) => {
+      if (getSessionEpoch() !== epoch) return;
       client.setQueryData(breakGlassKeys.detail(tenantId, grant.id), grant);
       await client.invalidateQueries({ queryKey: breakGlassKeys.list(tenantId, instanceId) });
     },
@@ -76,11 +79,14 @@ export function useBreakGlassAction(tenantId: string) {
         headers: { "X-OpenGent-Tenant": tenantId },
       });
     },
-    onSuccess: (grant) => {
+    onMutate: () => getSessionEpoch(),
+    onSuccess: (grant, _vars, epoch) => {
+      if (getSessionEpoch() !== epoch) return;
       client.setQueryData(breakGlassKeys.detail(tenantId, grant.id), grant);
     },
     // Refresh conflicts too: the grant may have expired or been decided in another tab.
-    onSettled: async (_data, _error, { grant }) => {
+    onSettled: async (_data, _error, { grant }, epoch) => {
+      if (getSessionEpoch() !== epoch) return;
       await Promise.all([
         client.invalidateQueries({
           queryKey: breakGlassKeys.detail(tenantId, grant.id),

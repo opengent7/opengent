@@ -162,7 +162,15 @@ message AgentMessage {
     // 连接期间能力发生变化（例如注册了 runsc、增删了 RuntimeClass）时重新上报的节点信息，内容与 Hello 相同；
     // 控制面据此更新沙箱运行时、容量与集群信息，不需要重连。旧版控制面忽略该消息。
     NodeInfo node_info = 10;
+    // 节点拒绝打开数据流（例如握手并发已满且拒绝数据流饱和/不可达）时，经既有控制流直接回传失败原因，
+    // 避免 Hub 在流控拥塞时无限等待。旧版控制面忽略该消息。
+    OpenStreamRejected open_stream_rejected = 11;
   }
+}
+
+message OpenStreamRejected {
+  string stream_id = 1;
+  string error = 2;
 }
 
 // ImageBuildLog 是一次自定义镜像构建的日志分块（自定义镜像 CI3）：seq 从 0 递增，每块不超过 64 KiB。节点对日志做掩码，
@@ -438,6 +446,8 @@ message EgressRule {
 message HelloAck {
   string node_id = 1;
   int32 heartbeat_interval_seconds = 2;
+  // 控制面支持通过控制流接收 OpenStreamRejected 快速拒绝帧，无需新建 OpenData 数据流。
+  bool supports_control_reject = 3;
 }
 
 // EnsureInstance 声明实例的期望状态；节点据此幂等地创建或更新资源（B3 扩展规格字段）。

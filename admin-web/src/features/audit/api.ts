@@ -88,7 +88,7 @@ export const auditQuery = (tenant: string | undefined, search: AuditSearch) => {
         result: search.result,
       };
       return tenant
-        ? api.auditLogs.list({ query: filter })
+        ? api.auditLogs.list({ query: filter, headers: { "X-OpenGent-Tenant": tenant } })
         : api.auditLogs.listPlatform({ query: { ...filter, tenant_id: search.tenant } });
     },
     placeholderData: keepPreviousData,

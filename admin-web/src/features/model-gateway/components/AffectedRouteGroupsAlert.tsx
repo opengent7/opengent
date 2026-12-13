@@ -25,12 +25,19 @@ export function AffectedRouteGroupsAlert({ items }: AffectedRouteGroupsAlertProp
                 <span className="font-medium text-foreground">{g.name}</span>{" "}
                 <span className="font-mono text-muted-foreground">({g.modelSlug})</span>
               </span>
-              <Badge
-                variant={g.impact === "disable" ? "destructive" : "secondary"}
-                className="shrink-0 text-[11px]"
-              >
-                {t(`modelGateway:routeDetach.impacts.${g.impact}`)}
-              </Badge>
+              <span className="flex shrink-0 flex-wrap items-center gap-1">
+                {g.decisionModelCleared ? (
+                  <Badge variant="outline" className="shrink-0 text-[11px]">
+                    {t("modelGateway:routeDetach.decisionModelCleared")}
+                  </Badge>
+                ) : null}
+                <Badge
+                  variant={g.impact === "disable" ? "destructive" : "secondary"}
+                  className="shrink-0 text-[11px]"
+                >
+                  {t(`modelGateway:routeDetach.impacts.${g.impact}`)}
+                </Badge>
+              </span>
             </li>
           ))}
         </ul>

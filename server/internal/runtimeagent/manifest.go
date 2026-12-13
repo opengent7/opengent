@@ -64,12 +64,15 @@ func loadRuntimeManifest(path string) (*domain.RuntimeManifest, string, error) {
 		}
 	}
 	if err := mergeRuntimeCLIFragments(&manifest, filepath.Join(filepath.Dir(path), "runtime.d", "cli")); err != nil {
+		if errors.Is(err, domain.ErrRuntimeManifestTooLarge) {
+			return nil, ManifestErrorTooLarge, err
+		}
 		return nil, ManifestErrorInvalid, err
 	}
 	return &manifest, "", nil
 }
 
-// mergeRuntimeCLIFragments 读取模块化 CLI 镜像层写入的 runtime.d/cli/*.json 片段并合并到 manifest.CLIs（D-143）。
+// mergeRuntimeCLIFragments 读取模块化 CLI 镜像层写入的 runtime.d/cli/*.json 片段并经 domain.MergeRuntimeCLIFragments 校验合并（D-143）。
 // 目录不存在时静默跳过，兼容单文件 runtime.json 旧版镜像。
 func mergeRuntimeCLIFragments(manifest *domain.RuntimeManifest, dir string) error {
 	entries, err := os.ReadDir(dir)
@@ -79,6 +82,7 @@ func mergeRuntimeCLIFragments(manifest *domain.RuntimeManifest, dir string) erro
 		}
 		return fmt.Errorf("read runtime cli fragments dir: %w", err)
 	}
+	var frags []domain.RuntimeCLIFragment
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -106,14 +110,19 @@ func mergeRuntimeCLIFragments(manifest *domain.RuntimeManifest, dir string) erro
 		if readErr != nil {
 			return fmt.Errorf("read cli fragment %s: %w", entry.Name(), readErr)
 		}
+		if len(raw) > domain.MaxRuntimeCLIFragmentBytes {
+			return fmt.Errorf("cli fragment %s: %w", entry.Name(), domain.ErrRuntimeManifestTooLarge)
+		}
 		frag, parseErr := domain.ParseRuntimeCLIFragmentJSON(raw)
 		if parseErr != nil {
 			return fmt.Errorf("parse cli fragment %s: %w", entry.Name(), parseErr)
 		}
-		if manifest.CLIs == nil {
-			manifest.CLIs = make(map[string]string, len(entries))
-		}
-		manifest.CLIs[frag.Key] = frag.Version
+		frags = append(frags, frag)
 	}
+	merged, err := domain.MergeRuntimeCLIFragments(*manifest, frags)
+	if err != nil {
+		return err
+	}
+	*manifest = merged
 	return nil
 }

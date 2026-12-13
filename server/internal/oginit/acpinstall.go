@@ -22,6 +22,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -792,4 +793,46 @@ func (a *AgentExec) InstallCLI(ctx context.Context, in []ACPInstall, sync bool, 
 		return fail(fmt.Errorf("install-cli output: %w", err))
 	}
 	return res
+}
+
+// ListInstalledCLIOverrides 扫描 agent 主目录内已就绪的通道 C CLI 覆盖 key 列表（须以 agent 身份执行以访问 0700 家目录）。
+func ListInstalledCLIOverrides(home string) []string {
+	root := filepath.Join(home, filepath.FromSlash(CLIRoot))
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var keys []string
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		entry := filepath.Join(root, name, "current", acpEntry)
+		if info, serr := os.Stat(entry); serr == nil && !info.IsDir() && info.Mode()&0o111 != 0 { //nolint:gosec // 仅探测固定通道 C 覆盖目录入口
+			keys = append(keys, name)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func ListCLIOverridesCommand(home string) error {
+	keys := ListInstalledCLIOverrides(home)
+	if keys == nil {
+		keys = []string{}
+	}
+	return json.NewEncoder(os.Stdout).Encode(keys)
+}
+
+func (a *AgentExec) ListCLIOverrides(ctx context.Context) ([]string, error) {
+	out, err := a.run(ctx, nil, a.Self, "list-cli-overrides")
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	if err := json.Unmarshal(lastJSON(out), &keys); err != nil {
+		return nil, fmt.Errorf("list-cli-overrides output: %w", err)
+	}
+	return keys, nil
 }

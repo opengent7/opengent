@@ -141,6 +141,8 @@ func (a *API) RegisterRuntimeFromImage(ctx context.Context, req gen.RegisterRunt
 				Version:          b.Manifest.Version,
 				T3Version:        b.Manifest.T3Version,
 				MinClientVersion: deref(b.Manifest.MinClientVersion),
+				Variant:          deref(b.Manifest.Variant),
+				CLIOrder:         deref(b.Manifest.CliOrder),
 				Features:         strs(b.Manifest.Features),
 				CLIs:             deref(b.Manifest.Clis),
 			}

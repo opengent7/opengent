@@ -457,6 +457,8 @@ else:
 
             if path in ("runtime/t3/build.Dockerfile", "scripts/build-t3-runtime.sh", "scripts/publish-t3-runtime.sh"):
                 add_target("t3-artifact", path)
+                add_target("gateway", f"{path} (t3 user-web artifact)")
+                add_target("runtime", f"{path} (t3 cli artifact)")
                 continue
 
             if path == "scripts/t3-version.sh":

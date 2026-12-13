@@ -73,12 +73,13 @@ func (e *StatusError) Error() string {
 func (c *Client) http() *http.Client {
 	c.once.Do(func() {
 		c.tr = &http.Transport{
-			DisableKeepAlives:     !c.ReuseConnections,
-			MaxIdleConns:          8,
-			MaxIdleConnsPerHost:   4,
-			IdleConnTimeout:       30 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
+			DisableKeepAlives:   !c.ReuseConnections,
+			MaxIdleConns:        8,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     30 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+			// 不设全局 ResponseHeaderTimeout：PUT /v1/config 同步执行 ACP 安装与启动（预算最高 8m）、SelfCheck 45s，
+			// 完成前不发响应头，统一由调用方 context deadline 控制超时。
 			DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				raw, err := c.Dial(ctx)
 				if err != nil {

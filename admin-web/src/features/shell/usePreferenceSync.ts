@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 
 import { api } from "~/api/client";
 import { meKeys } from "~/features/auth/api";
+import { getSessionEpoch } from "~/features/auth/session";
 import { useMe } from "~/features/shell/context";
 import { i18n, isLocale, onUserLocaleChange, setLocale } from "~/i18n";
 import { useThemeStore } from "~/stores/theme";
@@ -29,11 +30,17 @@ export function usePreferenceSync(): void {
   }, [userID, prefs, locale]);
 
   useEffect(() => {
-    const save = (body: Parameters<typeof api.me.update>[0]) =>
-      api.me
+    let active = true;
+    const save = (body: Parameters<typeof api.me.update>[0]) => {
+      const epoch = getSessionEpoch();
+      return api.me
         .update(body)
-        .then((next) => queryClient.setQueryData(meKeys.me(), next))
+        .then((next) => {
+          if (!active || getSessionEpoch() !== epoch || next.user.id !== userID) return;
+          queryClient.setQueryData(meKeys.me(), next);
+        })
         .catch(() => undefined);
+    };
     const unsubTheme = useThemeStore.subscribe((s, prev) => {
       if (s.mode !== prev.mode || s.color !== prev.color) {
         void save({ body: { preferences: { theme: s.mode, color_theme: s.color } } });
@@ -41,8 +48,9 @@ export function usePreferenceSync(): void {
     });
     const unsubLocale = onUserLocaleChange((l) => void save({ body: { locale: l } }));
     return () => {
+      active = false;
       unsubTheme();
       unsubLocale();
     };
-  }, [queryClient]);
+  }, [queryClient, userID]);
 }

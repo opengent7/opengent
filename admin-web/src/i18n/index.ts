@@ -85,10 +85,16 @@ export function detectLocale(opts: { user?: string; tenant?: string } = {}): Loc
 
 let localeReqSeq = 0;
 
-export async function setLocale(locale: Locale, remember = true): Promise<void> {
+const userLocaleListeners = new Set<(locale: Locale) => void>();
+
+async function applyLocale(
+  locale: Locale,
+  remember: boolean,
+  notifyUserListeners: boolean,
+): Promise<boolean> {
   const seq = ++localeReqSeq;
   await loadLocale(locale);
-  if (seq !== localeReqSeq) return;
+  if (seq !== localeReqSeq) return false;
   if (remember) {
     try {
       localStorage.setItem(LOCALE_STORAGE_KEY, locale);
@@ -98,13 +104,22 @@ export async function setLocale(locale: Locale, remember = true): Promise<void> 
   }
   if (typeof document !== "undefined") document.documentElement.lang = locale;
   await i18n.changeLanguage(locale);
+  if (seq !== localeReqSeq) return false;
+  if (notifyUserListeners) {
+    for (const l of Array.from(userLocaleListeners)) {
+      if (seq !== localeReqSeq) return false;
+      l(locale);
+    }
+  }
+  return true;
 }
 
-const userLocaleListeners = new Set<(locale: Locale) => void>();
+export function setLocale(locale: Locale, remember = true): Promise<boolean> {
+  return applyLocale(locale, remember, false);
+}
 
 export async function chooseLocale(locale: Locale): Promise<void> {
-  await setLocale(locale, true);
-  for (const l of userLocaleListeners) l(locale);
+  await applyLocale(locale, true, true);
 }
 
 export function onUserLocaleChange(listener: (locale: Locale) => void): () => void {

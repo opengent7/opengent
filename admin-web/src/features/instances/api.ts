@@ -17,6 +17,9 @@ export const instanceKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "instances"] as const,
   list: (tenant: string, f: InstanceFilters) => [...instanceKeys.all(tenant), "list", f] as const,
   detail: (tenant: string, id: string) => [...instanceKeys.all(tenant), "detail", id] as const,
+  /** 独立命名空间（不挂在 instances / detail 下），避免常规刷新或重命名/注销会话触发写审计日志的日志读取。 */
+  logs: (tenant: string, id: string, tail: number) =>
+    [...tenantKeys.all(tenant), "instance-logs", id, tail] as const,
 };
 
 const pollWhileTransitional = (states: string[]) =>
@@ -107,11 +110,19 @@ export const instanceEventsQuery = (tenant: string, id: string, transitional: bo
 /** 读取会写审计日志，调用方须仅在用户主动请求时启用查询。 */
 export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>
   queryOptions({
-    queryKey: [...instanceKeys.detail(tenant, id), "logs", tail] as const,
+    queryKey: instanceKeys.logs(tenant, id, tail),
     queryFn: ({ signal }) =>
-      api.instances.getLogs({ path: { instance: id }, query: { tail }, signal }),
+      api.instances.getLogs({
+        path: { instance: id },
+        query: { tail },
+        headers: { "X-OpenGent-Tenant": tenant },
+        signal,
+      }),
     staleTime: Infinity,
     gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
   });
 
 export const instanceCapabilitiesQuery = (tenant: string, id: string) =>

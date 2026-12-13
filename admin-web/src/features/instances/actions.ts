@@ -78,6 +78,13 @@ export function isTransitional(state: InstanceState): boolean {
   return TRANSITIONAL.has(state);
 }
 
+/** 与后端 service/instance.go UpdateInstance 对齐：不可重命名状态一律禁用。 */
+export function canRenameInstanceState(state: InstanceState): boolean {
+  return (
+    state !== "deleting" && state !== "reclaiming" && state !== "archived" && state !== "purged"
+  );
+}
+
 export function canRun(
   state: InstanceState,
   action: InstanceAction,

@@ -207,23 +207,26 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 
 func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInstanceRouteRow, userID string, wake bool) (InstanceRoute, error) {
 	instanceID := r.ID
-	breakGlass := false
+	grant := false
+	adminBreakGlass := false
 	if r.OwnerID != userID {
-		ok, err := s.activeBreakGlass(ctx, r.TenantID, r.ID, r.OwnerID, userID)
+		ok, kind, err := s.activeBreakGlass(ctx, r.TenantID, r.ID, r.OwnerID, userID)
 		if err != nil {
 			return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
 		}
 		if !ok {
 			return InstanceRoute{}, errs.NotFound("instance")
 		}
-		breakGlass = true
+		grant = true
+		adminBreakGlass = kind == domain.GrantKindBreakGlass
 	}
 	switch {
 	case r.TenantStatus != "active":
 		return InstanceRoute{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
 	case r.ProjectStatus != "active":
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "project is archived")
-	case !breakGlass && (r.MembershipStatus != "active" || !r.OwnerInProject):
+	// 仅管理员 break_glass 独立于所有者成员资格；成员间 share 与所有者直连一样要求所有者仍具备有效租户及项目成员身份。
+	case !adminBreakGlass && (r.MembershipStatus != "active" || !r.OwnerInProject):
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 	}
 	// 仅在完成上述授权后才触发休眠实例自动唤醒。
@@ -250,11 +253,12 @@ func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInsta
 		return InstanceRoute{}, err
 	}
 	// 无节点的运行中实例（沙箱等 API 型目标）经实例主动隧道到达，Gateway 以实例 ID 为隧道键。
-	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID, Grant: breakGlass}, nil
+	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID, Grant: grant}, nil
 }
 
-func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, ownerID, userID string) (bool, error) {
+func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, ownerID, userID string) (bool, string, error) {
 	ok := false
+	kind := ""
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		g, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
 			TenantID: tenantID, InstanceID: instanceID, RequesterID: userID, Now: ts(s.clock.Now()),
@@ -265,6 +269,7 @@ func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, 
 		if g.OwnerID != ownerID {
 			return nil
 		}
+		kind = g.Kind
 		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			// 超级管理员可能在目标租户中无 memberships 行，但仍可持有 break_glass 授权。
@@ -317,9 +322,15 @@ func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, 
 		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return false, "", nil
 	}
-	return ok, err
+	if err != nil {
+		return false, "", err
+	}
+	if !ok {
+		return false, "", nil
+	}
+	return true, kind, nil
 }
 
 func InstanceReachable(instanceID string, state domain.InstanceState) error {

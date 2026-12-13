@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/com
 import { Spinner } from "~/components/ui/spinner";
 import { meQuery } from "~/features/auth/api";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
-import { signOut } from "~/features/auth/session";
+import { signOutAndRedirect } from "~/features/auth/session";
 
 export type NativeLoginRequest = {
   code_challenge: string;
@@ -31,11 +31,7 @@ export function NativeLoginPage({ request }: { request: NativeLoginRequest }) {
     onSuccess: (r) => window.location.assign(r.redirect_url),
   });
   const switchAccount = useMutation({
-    mutationFn: async () => {
-      await signOut();
-      queryClient.clear();
-    },
-    onSettled: () => void navigate({ to: "/login", search: { redirect: here } }),
+    mutationFn: () => signOutAndRedirect(queryClient, navigate, { redirect: here }),
   });
   const email = me.data?.user.email;
 

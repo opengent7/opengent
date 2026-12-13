@@ -8,7 +8,7 @@ metadata:
     {{- include "opengent.labels" . | nindent 4 }}
     app.kubernetes.io/component: server
 spec:
-  minAvailable: {{ .Values.server.pdb.minAvailable | default 1 }}
+  minAvailable: {{ if or (kindIs "invalid" .Values.server.pdb.minAvailable) (eq (toString .Values.server.pdb.minAvailable) "") }}1{{ else }}{{ .Values.server.pdb.minAvailable }}{{ end }}
   selector:
     matchLabels:
       {{- include "opengent.selector" . | nindent 6 }}
@@ -24,7 +24,7 @@ metadata:
     {{- include "opengent.labels" . | nindent 4 }}
     app.kubernetes.io/component: gateway
 spec:
-  minAvailable: {{ .Values.gateway.pdb.minAvailable | default 1 }}
+  minAvailable: {{ if or (kindIs "invalid" .Values.gateway.pdb.minAvailable) (eq (toString .Values.gateway.pdb.minAvailable) "") }}1{{ else }}{{ .Values.gateway.pdb.minAvailable }}{{ end }}
   selector:
     matchLabels:
       {{- include "opengent.selector" . | nindent 6 }}

@@ -515,7 +515,9 @@ describe("events", () => {
       let activeListeners = 0;
       const origAdd = ac.signal.addEventListener.bind(ac.signal);
       const origRemove = ac.signal.removeEventListener.bind(ac.signal);
-      vi.spyOn(ac.signal, "addEventListener").mockImplementation(((...args: Parameters<typeof origAdd>) => {
+      vi.spyOn(ac.signal, "addEventListener").mockImplementation(((
+        ...args: Parameters<typeof origAdd>
+      ) => {
         if (args[0] === "abort") activeListeners += 1;
         return origAdd(...args);
       }) as typeof origAdd);
@@ -744,6 +746,807 @@ describe("events", () => {
       await iter.return?.();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("pins initial tenant header across 503 retries and 401 token refreshes", async () => {
+    let activeTenant: string | undefined = "tenant-a";
+    let calls = 0;
+    const seenTenants: (string | null)[] = [];
+    const { fetch } = mockFetch((req) => {
+      if (req.url.endsWith("/auth/refresh")) {
+        return json(200, { access_token: "tok-2", refresh_token: "ref-2" });
+      }
+      calls++;
+      seenTenants.push(req.headers.get("X-OpenGent-Tenant"));
+      if (calls === 1) {
+        activeTenant = "tenant-b";
+        return new Response("busy", { status: 503 });
+      }
+      if (calls === 2) {
+        return new Response("expired", { status: 401 });
+      }
+      return json(200, instance);
+    });
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "tok-1",
+      refreshToken: "ref-1",
+      tenant: () => activeTenant,
+      retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 2 },
+      fetch,
+    });
+    const got = await client.instances.get({ path: { instance: "ins_1" } });
+    expect(got.id).toBe("ins_1");
+    expect(seenTenants).toEqual(["tenant-a", "tenant-a", "tenant-a"]);
+
+    // Platform request started with no tenant must never inherit a later tenant switch on retry.
+    activeTenant = undefined;
+    let platformCalls = 0;
+    const platformSeen: (string | null)[] = [];
+    const { fetch: platformFetch } = mockFetch((req) => {
+      platformCalls++;
+      platformSeen.push(req.headers.get("X-OpenGent-Tenant"));
+      if (platformCalls === 1) {
+        activeTenant = "tenant-b";
+        return new Response("busy", { status: 503 });
+      }
+      return json(200, instance);
+    });
+    const platformClient = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "tok-1",
+      tenant: () => activeTenant,
+      retry: { attempts: 2, baseDelayMs: 1, maxDelayMs: 2 },
+      fetch: platformFetch,
+    });
+    await platformClient.instances.get({ path: { instance: "ins_1" } });
+    expect(platformSeen).toEqual([null, null]);
+  });
+
+  it("drops a stale in-flight 401 refresh after sign-out and new sign-in without overwriting the new token", async () => {
+    let releaseRefresh!: () => void;
+    let refreshStarted!: () => void;
+    const refreshReady = new Promise<void>((r) => {
+      refreshStarted = r;
+    });
+    const expired = vi.fn();
+    let getCalls = 0;
+
+    const { fetch } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/auth/refresh")) {
+        refreshStarted();
+        await new Promise<void>((r) => {
+          releaseRefresh = r;
+        });
+        return json(200, { access_token: "stale-user-a-token" });
+      }
+      getCalls += 1;
+      return new Response("expired", { status: 401 });
+    });
+
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "old-user-a",
+      refreshToken: "ref-a",
+      onSessionExpired: expired,
+      fetch,
+    });
+
+    const staleReq = client.instances.get({ path: { instance: "ins_1" } });
+    await refreshReady;
+
+    // Sign out User A and sign in User B while User A's refresh is still in flight.
+    client.session.accessToken = undefined;
+    client.setTokens({ accessToken: "fresh-user-b", refreshToken: "ref-b" });
+
+    releaseRefresh();
+    await expect(staleReq).rejects.toBeInstanceOf(OpenGentApiError);
+
+    expect(client.session.accessToken).toBe("fresh-user-b");
+    expect(getCalls).toBe(1);
+    expect(expired).not.toHaveBeenCalled();
+  });
+
+  it("never replays PATCH /me across a session switch on 503, network error, or post-refresh 503", async () => {
+    const sentAuths: (string | null)[] = [];
+    // Path 1: 503 then session switches to User B during retry backoff.
+    const { fetch: fetch503 } = mockFetch(async (req) => {
+      sentAuths.push(req.headers.get("Authorization"));
+      if (sentAuths.length === 1) {
+        client503.setTokens({ accessToken: "tok-b" });
+        return new Response("busy", { status: 503 });
+      }
+      return json(200, { user: { id: "usr_b" }, tenants: [] });
+    });
+    const client503 = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "tok-a",
+      retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 2 },
+      fetch: fetch503,
+    });
+    await expect(client503.me.update({ body: { name: "A" } })).rejects.toBeInstanceOf(
+      OpenGentApiError,
+    );
+    expect(sentAuths).toEqual(["Bearer tok-a"]);
+
+    // Path 2: network error then session switches to User B.
+    const netAuths: (string | null)[] = [];
+    const { fetch: fetchNet } = mockFetch(async (req) => {
+      netAuths.push(req.headers.get("Authorization"));
+      clientNet.setTokens({ accessToken: "tok-b" });
+      throw new TypeError("network down");
+    });
+    const clientNet = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "tok-a",
+      retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 2 },
+      fetch: fetchNet,
+    });
+    await expect(clientNet.me.update({ body: { name: "A" } })).rejects.toThrow("network down");
+    expect(netAuths).toEqual(["Bearer tok-a"]);
+
+    // Path 3: 401 -> same-user refresh -> post-refresh 503 -> session switches to User B.
+    const postAuths: (string | null)[] = [];
+    let attempt = 0;
+    const { fetch: fetchPost } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/auth/refresh")) {
+        return json(200, { access_token: "tok-a-2" });
+      }
+      attempt += 1;
+      postAuths.push(req.headers.get("Authorization"));
+      if (attempt === 1) return new Response("expired", { status: 401 });
+      clientPost.setTokens({ accessToken: "tok-b" });
+      return new Response("busy", { status: 503 });
+    });
+    const clientPost = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "tok-a-1",
+      refreshToken: "ref-a",
+      retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 2 },
+      fetch: fetchPost,
+    });
+    await expect(clientPost.me.update({ body: { name: "A" } })).rejects.toBeInstanceOf(
+      OpenGentApiError,
+    );
+    expect(postAuths).toEqual(["Bearer tok-a-1", "Bearer tok-a-2"]);
+  });
+
+  it("rejects cross-tab refresh cookie subject switch and clears stale body refreshToken on setTokens", async () => {
+    const fakeJwt = (sub: string) => {
+      const payload = btoa(JSON.stringify({ sub, sid: "ses_1" }))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      return `eyJhbGciOiJFZERTQSJ9.${payload}.sig`;
+    };
+
+    const expired = vi.fn();
+    const patchAuths: (string | null)[] = [];
+    const { fetch } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/auth/refresh")) {
+        // Another tab switched the shared HttpOnly refresh cookie to usr_b.
+        return json(200, { access_token: fakeJwt("usr_b") });
+      }
+      patchAuths.push(req.headers.get("Authorization"));
+      return new Response("expired", { status: 401 });
+    });
+
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: fakeJwt("usr_a"),
+      credentials: "include",
+      onSessionExpired: expired,
+      fetch,
+    });
+
+    await expect(client.me.update({ body: { name: "Admin A" } })).rejects.toBeInstanceOf(
+      OpenGentApiError,
+    );
+    expect(patchAuths).toEqual([`Bearer ${fakeJwt("usr_a")}`]);
+    expect(client.session.accessToken).toBeUndefined();
+    expect(expired).toHaveBeenCalledTimes(1);
+
+    // Setting a new accessToken without a refreshToken must clear any prior body refreshToken.
+    const c2 = createClient({
+      baseUrl: "https://og.test",
+      accessToken: fakeJwt("usr_a"),
+      refreshToken: "ogrt_old_a",
+      fetch,
+    });
+    c2.setTokens({ accessToken: fakeJwt("usr_b") });
+    expect(c2.session.refreshToken).toBeUndefined();
+
+    // Explicit per-request Authorization must never auto-refresh or replay under another account.
+    let explicitRefreshCalls = 0;
+    const explicitPatchAuths: (string | null)[] = [];
+    const { fetch: explicitFetch } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/auth/refresh")) {
+        explicitRefreshCalls += 1;
+        return json(200, { access_token: fakeJwt("usr_b") });
+      }
+      explicitPatchAuths.push(req.headers.get("Authorization"));
+      return new Response("expired", { status: 401 });
+    });
+    const c3 = createClient({
+      baseUrl: "https://og.test",
+      credentials: "include",
+      fetch: explicitFetch,
+    });
+    await expect(
+      c3.me.update({
+        headers: { Authorization: `Bearer ${fakeJwt("usr_a")}` },
+        body: { name: "Admin A" },
+      }),
+    ).rejects.toBeInstanceOf(OpenGentApiError);
+    expect(explicitRefreshCalls).toBe(0);
+    expect(explicitPatchAuths).toEqual([`Bearer ${fakeJwt("usr_a")}`]);
+
+    // 401 on public/auth endpoints (contract paths) must never trigger /auth/refresh or onSessionExpired.
+    const loginExpired = vi.fn();
+    let loginRefreshCalls = 0;
+    const { fetch: loginFetch } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/auth/refresh")) {
+        loginRefreshCalls += 1;
+        return new Response("unauthorized", { status: 401 });
+      }
+      return json(401, { error: { code: "INVALID_CREDENTIALS", message: "unauthorized" } });
+    });
+    const c4 = createClient({
+      baseUrl: "https://og.test",
+      credentials: "include",
+      onSessionExpired: loginExpired,
+      fetch: loginFetch,
+    });
+    await expect(
+      c4.auth.login({
+        body: { email: "a@acme.test", password: "wrong", device: "Web" },
+      }),
+    ).rejects.toMatchObject({ status: 401, code: "INVALID_CREDENTIALS" });
+    await expect(c4.auth.verifyOIDCEmail({ body: { token: "bad" } })).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(c4.auth.verifySignup({ body: { token: "bad" } })).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(c4.auth.getOIDCVerificationInfo({ body: { token: "bad" } })).rejects.toMatchObject(
+      { status: 401 },
+    );
+    await expect(
+      c4.auth.exchangeNativeAuthorization({
+        body: { code: "bad", code_verifier: "v", redirect_uri: "opengent://cb" },
+      }),
+    ).rejects.toMatchObject({ status: 401 });
+    await expect(c4.desktopReleases.getPolicy()).rejects.toMatchObject({ status: 401 });
+    await expect(c4.registry.issueToken()).rejects.toMatchObject({ status: 401 });
+    await expect(c4.system.getHealth()).rejects.toMatchObject({ status: 401 });
+    expect(loginRefreshCalls).toBe(0);
+    expect(loginExpired).not.toHaveBeenCalled();
+
+    // Public client.login() AND generated client.auth.login() both abort in-flight SDK auto-refresh
+    // and serialize strictly behind it on the wire (guaranteeing Set-Cookie B lands last).
+    const wireOrder: string[] = [];
+    let refreshSignal: AbortSignal | undefined;
+    let resolveAutoRefresh!: () => void;
+    let autoRefreshStarted!: () => void;
+    const autoRefreshReady = new Promise<void>((r) => {
+      autoRefreshStarted = r;
+    });
+    const { fetch: serialFetch } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      // Internal lock header must never leak onto the wire.
+      expect(req.headers.has("X-OpenGent-Internal-Cookie-Lock")).toBe(false);
+      if (url.pathname.endsWith("/auth/refresh")) {
+        wireOrder.push("start:auto-refresh");
+        refreshSignal = req.signal;
+        autoRefreshStarted();
+        // Intentionally wait for manual release even after abort to assert strict FIFO wire ordering.
+        await new Promise<void>((r) => {
+          resolveAutoRefresh = r;
+        });
+        wireOrder.push("end:auto-refresh");
+        return json(200, { access_token: fakeJwt("usr_a") });
+      }
+      if (url.pathname.endsWith("/auth/login")) {
+        wireOrder.push("start:login-b");
+        wireOrder.push("end:login-b");
+        return json(200, { access_token: fakeJwt("usr_b"), must_change_password: false });
+      }
+      return new Response("expired", { status: 401 });
+    });
+    const c5 = createClient({
+      baseUrl: "https://og.test",
+      accessToken: fakeJwt("usr_a"),
+      credentials: "include",
+      fetch: serialFetch,
+    });
+    const staleCall = c5.instances.get({ path: { instance: "ins_1" } });
+    await autoRefreshReady;
+
+    // Calling public client.login() directly (NOT manual runCookieAuth) aborts auto-refresh and waits FIFO.
+    const loginB = c5.login("b@acme.test", "secret-b");
+    expect(refreshSignal?.aborted).toBe(true);
+    await Promise.resolve();
+    expect(wireOrder).toEqual(["start:auto-refresh"]);
+
+    resolveAutoRefresh();
+    await expect(staleCall).rejects.toBeInstanceOf(OpenGentApiError);
+    await loginB;
+    expect(wireOrder).toEqual([
+      "start:auto-refresh",
+      "end:auto-refresh",
+      "start:login-b",
+      "end:login-b",
+    ]);
+    expect(c5.session.accessToken).toBe(fakeJwt("usr_b"));
+
+    // Generated client.auth.login() called directly also aborts in-flight SDK auto-refresh and waits FIFO.
+    const wireOrder2: string[] = [];
+    let refreshSignal2: AbortSignal | undefined;
+    let resolveAutoRefresh2!: () => void;
+    let autoRefreshStarted2!: () => void;
+    const autoRefreshReady2 = new Promise<void>((r) => {
+      autoRefreshStarted2 = r;
+    });
+    const { fetch: serialFetch2 } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      expect(req.headers.has("X-OpenGent-Internal-Cookie-Lock")).toBe(false);
+      if (url.pathname.endsWith("/auth/refresh")) {
+        wireOrder2.push("start:auto-refresh");
+        refreshSignal2 = req.signal;
+        autoRefreshStarted2();
+        await new Promise<void>((r) => {
+          resolveAutoRefresh2 = r;
+        });
+        wireOrder2.push("end:auto-refresh");
+        return json(200, { access_token: fakeJwt("usr_a") });
+      }
+      if (url.pathname.endsWith("/auth/login")) {
+        wireOrder2.push("start:auth-login-b");
+        wireOrder2.push("end:auth-login-b");
+        return json(200, { access_token: fakeJwt("usr_b"), must_change_password: false });
+      }
+      return new Response("expired", { status: 401 });
+    });
+    const c6 = createClient({
+      baseUrl: "https://og.test",
+      accessToken: fakeJwt("usr_a"),
+      credentials: "include",
+      fetch: serialFetch2,
+    });
+    const staleCall2 = c6.instances.get({ path: { instance: "ins_1" } });
+    await autoRefreshReady2;
+
+    const directAuthLogin = c6.auth.login({
+      body: { email: "b@acme.test", password: "secret-b", device: "Web" },
+    });
+    await Promise.resolve();
+    expect(refreshSignal2?.aborted).toBe(true);
+    expect(wireOrder2).toEqual(["start:auto-refresh"]);
+
+    resolveAutoRefresh2();
+    await expect(staleCall2).rejects.toBeInstanceOf(OpenGentApiError);
+    await directAuthLogin;
+    expect(wireOrder2).toEqual([
+      "start:auto-refresh",
+      "end:auto-refresh",
+      "start:auth-login-b",
+      "end:auth-login-b",
+    ]);
+    // Direct unmanaged auth.login 200 clears stale account A token so memory never lags behind cookie B.
+    expect(c6.session.accessToken).toBeUndefined();
+  });
+
+  it("keeps memory aligned with latest committed login cookie when a queued login fails with 401", async () => {
+    const fakeJwt = (sub: string) => {
+      const payload = btoa(JSON.stringify({ sub, sid: `ses_${sub}` }))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      return `eyJhbGciOiJFZERTQSJ9.${payload}.sig`;
+    };
+    const tokA = fakeJwt("usr_a");
+    const tokB = fakeJwt("usr_b");
+
+    let resolveLoginB!: () => void;
+    let loginBStarted!: () => void;
+    const loginBReady = new Promise<void>((r) => {
+      loginBStarted = r;
+    });
+    const wireOrder: string[] = [];
+    const seenMeAuth: (string | null)[] = [];
+
+    const { fetch } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/auth/login")) {
+        const body = (await req.json()) as { email: string };
+        if (body.email === "b@acme.test") {
+          wireOrder.push("start:login-b");
+          loginBStarted();
+          await new Promise<void>((r) => {
+            resolveLoginB = r;
+          });
+          wireOrder.push("end:login-b");
+          return json(200, { access_token: tokB, must_change_password: false });
+        }
+        wireOrder.push("start:login-c");
+        wireOrder.push("end:login-c");
+        return json(401, { error: { code: "INVALID_CREDENTIALS", message: "bad credentials" } });
+      }
+      if (url.pathname.endsWith("/me")) {
+        seenMeAuth.push(req.headers.get("Authorization"));
+        return json(200, { user: { id: "usr_b" }, tenants: [] });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: tokA,
+      credentials: "include",
+      fetch,
+    });
+
+    const pB = client.login("b@acme.test", "good-pw");
+    await loginBReady;
+    const pC = client.login("c@acme.test", "wrong-pw");
+    await Promise.resolve();
+    expect(wireOrder).toEqual(["start:login-b"]);
+
+    resolveLoginB();
+    await expect(pB).resolves.toEqual({ accessToken: tokB, refreshToken: undefined });
+    await expect(pC).rejects.toMatchObject({ status: 401, code: "INVALID_CREDENTIALS" });
+
+    expect(wireOrder).toEqual(["start:login-b", "end:login-b", "start:login-c", "end:login-c"]);
+    expect(client.session.accessToken).toBe(tokB);
+    await client.me.get();
+    expect(seenMeAuth).toEqual([`Bearer ${tokB}`]);
+  });
+
+  it("serializes raw GET OIDC callback behind in-flight auto-refresh, aborts refresh, and clears stale token", async () => {
+    const fakeJwt = (sub: string) => {
+      const payload = btoa(JSON.stringify({ sub, sid: `ses_${sub}` }))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      return `eyJhbGciOiJFZERTQSJ9.${payload}.sig`;
+    };
+
+    const wireOrder: string[] = [];
+    let refreshSignal: AbortSignal | undefined;
+    let resolveAutoRefresh!: () => void;
+    let autoRefreshStarted!: () => void;
+    const autoRefreshReady = new Promise<void>((r) => {
+      autoRefreshStarted = r;
+    });
+
+    const { fetch } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      expect(req.headers.has("X-OpenGent-Internal-Cookie-Lock")).toBe(false);
+      if (url.pathname.endsWith("/auth/refresh")) {
+        wireOrder.push("start:auto-refresh");
+        refreshSignal = req.signal;
+        autoRefreshStarted();
+        await new Promise<void>((r) => {
+          resolveAutoRefresh = r;
+        });
+        wireOrder.push("end:auto-refresh");
+        return json(200, { access_token: fakeJwt("usr_a") });
+      }
+      if (url.pathname === "/api/v1/auth/oidc/acme/callback") {
+        wireOrder.push("start:oidc-callback");
+        wireOrder.push("end:oidc-callback");
+        return new Response(null, { status: 302, headers: { Location: "/admin" } });
+      }
+      return new Response("expired", { status: 401 });
+    });
+
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: fakeJwt("usr_a"),
+      credentials: "include",
+      fetch,
+    });
+
+    const staleCall = client.instances.get({ path: { instance: "ins_1" } });
+    await autoRefreshReady;
+
+    const cbPromise = client.raw.GET("/auth/oidc/{tenant_slug}/callback", {
+      params: { path: { tenant_slug: "acme" }, query: { code: "c1", state: "s1" } },
+    });
+    await Promise.resolve();
+    expect(refreshSignal?.aborted).toBe(true);
+    expect(wireOrder).toEqual(["start:auto-refresh"]);
+
+    resolveAutoRefresh();
+    await expect(staleCall).rejects.toBeInstanceOf(OpenGentApiError);
+    await cbPromise;
+
+    expect(wireOrder).toEqual([
+      "start:auto-refresh",
+      "end:auto-refresh",
+      "start:oidc-callback",
+      "end:oidc-callback",
+    ]);
+    expect(client.session.accessToken).toBeUndefined();
+  });
+
+  it("never deadlocks authCookieQueue if crypto.randomUUID throws or is unavailable", async () => {
+    let loginCalls = 0;
+    const { fetch } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/auth/login")) {
+        loginCalls += 1;
+        return json(200, { access_token: `tok-${loginCalls}`, must_change_password: false });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const client = createClient({
+      baseUrl: "https://og.test",
+      credentials: "include",
+      fetch,
+    });
+
+    // 1. Throwing randomUUID rejects the first login without deadlocking subsequent logins.
+    const spy = vi.spyOn(globalThis.crypto, "randomUUID").mockImplementationOnce(() => {
+      throw new Error("randomUUID boom");
+    });
+    try {
+      await expect(client.login("a@acme.test", "pw")).rejects.toThrow("randomUUID boom");
+      await expect(client.login("b@acme.test", "pw")).resolves.toEqual({
+        accessToken: "tok-1",
+        refreshToken: undefined,
+      });
+      expect(loginCalls).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+
+    // 2. Missing randomUUID (e.g. non-secure HTTP browser context) falls back cleanly.
+    const desc = Object.getOwnPropertyDescriptor(globalThis.crypto, "randomUUID");
+    Object.defineProperty(globalThis.crypto, "randomUUID", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      await expect(client.login("c@acme.test", "pw")).resolves.toEqual({
+        accessToken: "tok-2",
+        refreshToken: undefined,
+      });
+      expect(loginCalls).toBe(2);
+    } finally {
+      if (desc) Object.defineProperty(globalThis.crypto, "randomUUID", desc);
+      else Reflect.deleteProperty(globalThis.crypto, "randomUUID");
+    }
+    expect(typeof globalThis.crypto.randomUUID).toBe("function");
+  });
+
+  it("clears stale tokens on login body-read error, blocks tokenless cookie auto-refresh, and never retries OIDC callback", async () => {
+    const fakeJwt = (sub: string) => {
+      const payload = btoa(JSON.stringify({ sub, sid: `ses_${sub}` }))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      return `eyJhbGciOiJFZERTQSJ9.${payload}.sig`;
+    };
+    const tokA = fakeJwt("usr_a");
+    const tokB = fakeJwt("usr_b");
+
+    // 1. Existing A + login(B) returns 200 headers (committing cookie B) then body read throws TypeError + login(C) returns 401.
+    //    Memory must NOT retain A, and a subsequent tokenless PATCH /me must NOT auto-refresh into B.
+    let refreshCalls = 0;
+    const seenMeAuths: (string | null)[] = [];
+    let resolveLoginB!: () => void;
+    let loginBStarted!: () => void;
+    const loginBReady = new Promise<void>((r) => {
+      loginBStarted = r;
+    });
+    const { fetch: fetch1 } = mockFetch(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/auth/login")) {
+        const body = (await req.json()) as { email: string };
+        if (body.email === "b@acme.test") {
+          loginBStarted();
+          await new Promise<void>((r) => {
+            resolveLoginB = r;
+          });
+          // Simulate browser committing 200 Set-Cookie headers before body stream fails.
+          const brokenRes = new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.error(new TypeError("network stream interrupted"));
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+          return brokenRes;
+        }
+        return json(401, { error: { code: "INVALID_CREDENTIALS", message: "wrong pw" } });
+      }
+      if (url.pathname.endsWith("/auth/refresh")) {
+        refreshCalls += 1;
+        return json(200, { access_token: tokB });
+      }
+      if (url.pathname.endsWith("/me")) {
+        seenMeAuths.push(req.headers.get("Authorization"));
+        return json(401, { error: { code: "UNAUTHENTICATED", message: "missing token" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const c1 = createClient({
+      baseUrl: "https://og.test",
+      accessToken: tokA,
+      credentials: "include",
+      fetch: fetch1,
+    });
+    const pB = c1.login("b@acme.test", "pw-b");
+    await loginBReady;
+    const pC = c1.login("c@acme.test", "wrong-pw");
+    resolveLoginB();
+    await expect(pB).rejects.toThrow(TypeError);
+    await expect(pC).rejects.toMatchObject({ status: 401 });
+    expect(c1.session.accessToken).toBeUndefined();
+
+    // Tokenless PATCH /me under credentials:"include" must fail 401 without auto-refreshing cookie B.
+    await expect(c1.me.update({ body: { name: "Hijack" } })).rejects.toMatchObject({ status: 401 });
+    expect(seenMeAuths).toEqual([null]);
+    expect(refreshCalls).toBe(0);
+    expect(c1.session.accessToken).toBeUndefined();
+
+    // 2. Queued login(B) succeeds (sets B) + login(C) gets 200 headers then body read throws -> clears B before body read.
+    let resolveLoginB2!: () => void;
+    let loginB2Started!: () => void;
+    const loginB2Ready = new Promise<void>((r) => {
+      loginB2Started = r;
+    });
+    const { fetch: fetch2 } = mockFetch(async (req) => {
+      const body = (await req.json()) as { email: string };
+      if (body.email === "b@acme.test") {
+        loginB2Started();
+        await new Promise<void>((r) => {
+          resolveLoginB2 = r;
+        });
+        return json(200, { access_token: tokB, must_change_password: false });
+      }
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new TypeError("truncated body C"));
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    const c2 = createClient({
+      baseUrl: "https://og.test",
+      accessToken: tokA,
+      credentials: "include",
+      fetch: fetch2,
+    });
+    const pB2 = c2.login("b@acme.test", "pw-b");
+    await loginB2Ready;
+    const pC2 = c2.login("c@acme.test", "pw-c");
+    resolveLoginB2();
+    await expect(pB2).resolves.toEqual({ accessToken: tokB, refreshToken: undefined });
+    await expect(pC2).rejects.toThrow(TypeError);
+    expect(c2.session.accessToken).toBeUndefined();
+
+    // 3. Raw GET OIDC callback landing on 500 or network error after 302 clears A and executes ONLY ONCE (no 3x retry).
+    let callbackAttempts = 0;
+    const { fetch: fetch3 } = mockFetch(async () => {
+      callbackAttempts += 1;
+      if (callbackAttempts === 1) return new Response("landing error", { status: 500 });
+      throw new TypeError("redirect landing network failure");
+    });
+    const c3 = createClient({
+      baseUrl: "https://og.test",
+      accessToken: tokA,
+      credentials: "include",
+      retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 2 },
+      fetch: fetch3,
+    });
+    const cb500 = await c3.raw.GET("/auth/oidc/{tenant_slug}/callback", {
+      params: { path: { tenant_slug: "acme" }, query: { code: "c1", state: "s1" } },
+    });
+    expect(cb500.response.status).toBe(500);
+    expect(c3.session.accessToken).toBeUndefined();
+    expect(callbackAttempts).toBe(1);
+
+    c3.setTokens({ accessToken: tokA });
+    await expect(
+      c3.raw.GET("/auth/oidc/{tenant_slug}/callback", {
+        params: { path: { tenant_slug: "acme" }, query: { code: "c2", state: "s2" } },
+      }),
+    ).rejects.toThrow("redirect landing network failure");
+    expect(c3.session.accessToken).toBeUndefined();
+    expect(callbackAttempts).toBe(2);
+
+    // 4. Direct auth.logout() clears stale token A upfront even if lock nonce generation throws inside runCookieAuth.
+    const { fetch: fetch4 } = mockFetch(() => new Response(null, { status: 204 }));
+    const c4 = createClient({
+      baseUrl: "https://og.test",
+      accessToken: tokA,
+      credentials: "include",
+      fetch: fetch4,
+    });
+    const spy = vi.spyOn(globalThis.crypto, "randomUUID").mockImplementationOnce(() => {
+      throw new Error("lock boom");
+    });
+    try {
+      await expect(c4.auth.logout({ body: {} })).rejects.toThrow("lock boom");
+      expect(c4.session.accessToken).toBeUndefined();
+      // Queue must still be usable afterwards.
+      await expect(c4.auth.logout({ body: {} })).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+
+    // 5. Combined counterexample: login(B) in flight -> queued auth.logout() / OIDC callback / OIDC authorize
+    //    -> login(B) succeeds -> queued op's lock nonce throws -> token B MUST be cleared BEFORE nonce generation.
+    for (const kind of ["logout", "oidc-callback", "oidc-authorize"] as const) {
+      let resolveB!: () => void;
+      let bStarted!: () => void;
+      const bReady = new Promise<void>((r) => {
+        bStarted = r;
+      });
+      const patchAuths: (string | null)[] = [];
+      const { fetch: fetch5 } = mockFetch(async (req) => {
+        const url = new URL(req.url);
+        if (url.pathname.endsWith("/auth/login")) {
+          bStarted();
+          await new Promise<void>((r) => {
+            resolveB = r;
+          });
+          return json(200, { access_token: tokB, must_change_password: false });
+        }
+        if (url.pathname.endsWith("/me")) {
+          patchAuths.push(req.headers.get("Authorization"));
+          return json(401, { error: { code: "UNAUTHENTICATED", message: "missing" } });
+        }
+        return new Response(null, { status: 204 });
+      });
+      const c5 = createClient({
+        baseUrl: "https://og.test",
+        credentials: "include",
+        fetch: fetch5,
+      });
+      const pLoginB = c5.login("b@acme.test", "pw-b");
+      await bReady;
+
+      const spyQueued = vi.spyOn(globalThis.crypto, "randomUUID").mockImplementationOnce(() => {
+        throw new Error(`queued ${kind} nonce boom`);
+      });
+      try {
+        const queuedOp =
+          kind === "logout"
+            ? c5.auth.logout({ body: {} })
+            : kind === "oidc-callback"
+              ? c5.raw.GET("/auth/oidc/{tenant_slug}/callback", {
+                  params: { path: { tenant_slug: "acme" }, query: { code: "c", state: "s" } },
+                })
+              : c5.raw.GET("/auth/oidc/{tenant_slug}/authorize", {
+                  params: { path: { tenant_slug: "acme" } },
+                });
+        resolveB();
+        await expect(pLoginB).resolves.toEqual({ accessToken: tokB, refreshToken: undefined });
+        await expect(queuedOp).rejects.toThrow(`queued ${kind} nonce boom`);
+        expect(c5.session.accessToken).toBeUndefined();
+
+        await expect(c5.me.update({ body: { name: "AfterFailedOp" } })).rejects.toMatchObject({
+          status: 401,
+        });
+        expect(patchAuths).toEqual([null]);
+      } finally {
+        spyQueued.mockRestore();
+      }
     }
   });
 });

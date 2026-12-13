@@ -46,9 +46,7 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
     if (!access || !hasAdminAccess(access)) {
       throw redirect({ to: "/no-access", search: { tenant: slug } });
     }
-    setCurrentTenant(tenant.slug);
-    setCurrentTimeZone(me.user.timezone, tenant.default_timezone);
-    if (access.viaPlatform) await recordTenantView(tenant.id);
+    // beforeLoad 保持纯读无副作用：绝不在异步加载中修改全局租户/时区或写审计，防止慢请求被取消后晚到污染当前租户。
     return { access, tenant };
   },
   pendingMs: 150,
@@ -92,11 +90,19 @@ function TenantRoutePending() {
 }
 
 function TenantLayout() {
-  const { tenant, me } = Route.useRouteContext();
+  const { access, tenant, me } = Route.useRouteContext();
   const liveTenant = useQuery({ ...tenantQuery(tenant.slug), initialData: tenant });
   const activeTenant = liveTenant.data ?? tenant;
   const setBrandColor = useThemeStore((s) => s.setBrandColor);
   const brandColor = activeTenant.branding.primary_color;
+
+  useEffect(() => {
+    setCurrentTenant(tenant.slug);
+    setCurrentTimeZone(me.user.timezone, activeTenant.default_timezone);
+    if (access.viaPlatform) {
+      void recordTenantView(tenant.id).catch(() => undefined);
+    }
+  }, [access.viaPlatform, activeTenant.default_timezone, me.user.timezone, tenant.id, tenant.slug]);
 
   useEffect(() => {
     setBrandColor(brandColor);

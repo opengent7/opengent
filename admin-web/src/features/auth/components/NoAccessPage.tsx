@@ -15,7 +15,7 @@ import {
 } from "~/components/ui/card";
 import { membershipHasAdminAccess } from "~/features/access/permissions";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
-import { signOut } from "~/features/auth/session";
+import { signOutAndRedirect } from "~/features/auth/session";
 
 type NoAccessPageProps = { me: components["schemas"]["Me"]; tenantSlug?: string };
 
@@ -28,11 +28,7 @@ export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
     (m) => m.slug !== tenantSlug && m.status === "active" && membershipHasAdminAccess(m),
   );
 
-  const onSignOut = async () => {
-    await signOut().catch(() => undefined);
-    queryClient.clear();
-    await navigate({ to: "/login" });
-  };
+  const onSignOut = () => signOutAndRedirect(queryClient, navigate);
 
   return (
     <AuthLayout>

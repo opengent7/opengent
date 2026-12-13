@@ -8495,6 +8495,8 @@ class RuntimeManifest(_ExtraModel[Any]):
     t3_version: str
     features: list[RuntimeFeature]
     min_client_version: Unset | str = UNSET
+    variant: Unset | str = UNSET
+    cli_order: Unset | list[str] = UNSET
     clis: Unset | RuntimeManifestClis = UNSET
 
 

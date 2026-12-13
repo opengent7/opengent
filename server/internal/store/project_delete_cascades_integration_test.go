@@ -5,7 +5,9 @@ package store
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -301,5 +303,87 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 	}
 	if _, err := migrator.UpTo(ctx, cascadeVersion); err != nil {
 		t.Fatalf("re-migrate up to %d: %v", cascadeVersion, err)
+	}
+}
+
+func TestProjectDeleteCascadesMigrateUnderNoBypassRLSOwner(t *testing.T) {
+	const previousVersion = int64(20261211120000)
+	ctx := context.Background()
+	adminURL := startEmptyPostgres(t)
+
+	// 1. Initialize database up to pre-cascade version using privileged role (historical 20261020070000 seeds platform pool under FORCE RLS).
+	adminCfg, err := pgx.ParseConfig(adminURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminDB := stdlib.OpenDB(*adminCfg)
+	defer func() { _ = adminDB.Close() }()
+	migrator, err := goose.NewProvider(goose.DialectPostgres, adminDB, mustSub(migrations, "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrator.UpTo(ctx, previousVersion); err != nil {
+		t.Fatalf("up to previous version: %v", err)
+	}
+
+	// 2. Create a NOSUPERUSER NOBYPASSRLS role and transfer ownership of all objects in public so it represents a non-superuser table owner upgrading to 20261212120000.
+	adminConn, err := pgx.Connect(ctx, adminURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = adminConn.Close(ctx) }()
+	for _, stmt := range []string{
+		`CREATE ROLE og_nobypass LOGIN PASSWORD 'secret' NOSUPERUSER NOBYPASSRLS`,
+		`GRANT CREATE, USAGE ON SCHEMA public TO og_nobypass`,
+		`DO $$ DECLARE r record; BEGIN
+			FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+				EXECUTE format('ALTER TABLE public.%I OWNER TO og_nobypass', r.tablename);
+			END LOOP;
+			FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' LOOP
+				EXECUTE format('ALTER SEQUENCE public.%I OWNER TO og_nobypass', r.sequencename);
+			END LOOP;
+			FOR r IN SELECT p.oid::regprocedure AS sig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' LOOP
+				EXECUTE format('ALTER FUNCTION %s OWNER TO og_nobypass', r.sig);
+			END LOOP;
+		END $$`,
+	} {
+		if _, err := adminConn.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+
+	// 3. Seed historical orphan rows across all 6 FORCE RLS sentinel tables.
+	tx, err := adminDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenantA, orphanProj, userID := ids.New(ids.Tenant), ids.New(ids.Project), ids.New(ids.User)
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`SELECT set_config('app.platform_scope', 'on', true)`, nil},
+		{`INSERT INTO users (id, email, name) VALUES ($1, 'u@example.com', 'U')`, []any{userID}},
+		{`INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone) VALUES ($1, 'ta', 'ta', 'pln_default', 'zh-CN', 'Asia/Shanghai')`, []any{tenantA}},
+		{`INSERT INTO secrets (id, tenant_id, scope, project_id, name, type, env_name, value_enc, last4, allowed_project_ids) VALUES ('sec_o', $1, 'project', $2, 'O', 'env', 'E', '\x01', '1234', '{}')`, []any{tenantA, orphanProj}},
+		{`INSERT INTO capability_assignments (tenant_id, project_id, capability_type, capability_id, mode) VALUES ($1, $2, 'skill', 'cap_o', 'default')`, []any{tenantA, orphanProj}},
+		{`INSERT INTO skills (id, tenant_id, scope, project_id, name) VALUES ('skl_o', $1, 'project', $2, 'o-skill')`, []any{tenantA, orphanProj}},
+		{`INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, kind, config) VALUES ('mcp_o', $1, 'project', $2, 'o-mcp', 'remote', '{}')`, []any{tenantA, orphanProj}},
+		{`INSERT INTO instructions (id, tenant_id, scope, project_id, name, content, created_by) VALUES ('ist_o', $1, 'project', $2, 'o-ins', 'x', $3)`, []any{tenantA, orphanProj, userID}},
+		{`INSERT INTO subagents (id, tenant_id, scope, project_id, name, prompt, created_by) VALUES ('sba_o', $1, 'project', $2, 'o-sub', 'x', $3)`, []any{tenantA, orphanProj, userID}},
+	} {
+		if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("seed %s: %v", q.sql, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. store.Migrate must succeed as NOSUPERUSER NOBYPASSRLS table owner despite historical orphan rows.
+	ownerURL := "postgres://og_nobypass:secret@" + adminCfg.Host + ":" + strconv.Itoa(int(adminCfg.Port)) + "/" + adminCfg.Database + "?sslmode=disable"
+	if err := Migrate(ctx, ownerURL, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatalf("Migrate under NOBYPASSRLS owner failed: %v", err)
 	}
 }

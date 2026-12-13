@@ -91,6 +91,7 @@ describe("CapabilityDiscoverSection", () => {
       expect(installMarketplaceItem).toHaveBeenCalledTimes(1);
     });
     expect(installMarketplaceItem).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: {
         id: "mcp:io.github.upstash/context7",
         scope: "tenant",
@@ -135,6 +136,7 @@ describe("CapabilityDiscoverSection", () => {
 
     await waitFor(() => {
       expect(installMarketplaceItem).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         body: {
           id: "plugin:acme/review-bot",
           scope: "tenant",

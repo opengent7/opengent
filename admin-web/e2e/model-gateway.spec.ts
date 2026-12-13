@@ -776,7 +776,9 @@ test.describe("model gateway administration", () => {
     await expect
       .poll(() => state.writes.find((w) => w.key === "PUT /tenants/acme/security-policy")?.body)
       .toMatchObject({ instance_model_gateway: false });
+    await expect(toggle).toHaveCount(0);
     await page.reload();
+    await page.getByRole("button", { name: "网关设置", exact: true }).click();
     await expect(
       page.getByRole("dialog").getByRole("switch", { name: "实例经模型网关使用模型" }),
     ).not.toBeChecked();

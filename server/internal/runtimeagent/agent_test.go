@@ -97,6 +97,10 @@ func (*directCapabilityAgent) InstallCLI(context.Context, []oginit.ACPInstall, b
 	return nil
 }
 
+func (*directCapabilityAgent) ListCLIOverrides(context.Context) ([]string, error) {
+	return nil, nil
+}
+
 func (*directCapabilityAgent) IssueSession(context.Context, []string, string, string) (string, error) {
 	return "", nil
 }
