@@ -146,6 +146,14 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "run-verify" {
+		// 以 agent 身份执行，确保在无 CAP_DAC_OVERRIDE 加固容器内可读写 /workspace 与 .opengent/verify。
+		if err := oginit.RunVerifyFromStdin(context.Background(), workspaceDir); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
 	cfg, cfgErr := config.LoadOGInitEnv()
 	logs := oginit.NewLogRing(oginit.LogRingLines, oginit.LogLineMax)
 	out := oginit.Tee(oginit.Stdout, logs)
@@ -167,7 +175,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 		return err
 	}
 	agent := &oginit.AgentExec{
-		UID: uint32(cfg.AgentUID), GID: uint32(cfg.AgentGID), Home: agentHome, T3Home: t3Home, //nolint:gosec // 已校验范围
+		UID: uint32(cfg.AgentUID), GID: uint32(cfg.AgentGID), Home: agentHome, Workspace: workspaceDir, T3Home: t3Home, //nolint:gosec // 已校验范围
 		T3Bin: cfg.T3Bin, Self: self, Port: cfg.T3Port,
 	}
 	t3 := oginit.NewProc("t3", out, logger)

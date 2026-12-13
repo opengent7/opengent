@@ -845,6 +845,27 @@ func DeleteUnregisteredSnapshotObjects(ctx context.Context, st SnapshotStorage, 
 	return st.DeleteKeys(ctx, tenantID, keys)
 }
 
+func (c *Controller) protectRestoreSource(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) error {
+	if op.Type == OpRebuild {
+		return c.protectRecovery(ctx, op, inst)
+	}
+	id := restoreSnapshotID(op)
+	if id == "" {
+		return fmt.Errorf("the operation has no snapshot to restore: %w", domain.ErrInvalidState)
+	}
+	snap, err := c.loadSnapshot(ctx, op.TenantID, id)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && snap.Status != "available") {
+		return fmt.Errorf("the snapshot %s is not available: %w", id, domain.ErrInvalidState)
+	}
+	if err != nil {
+		return fmt.Errorf("load snapshot %s: %w", id, err)
+	}
+	if snap.InstanceID != inst.ID {
+		return c.verifyCrossInstanceRestoreGrant(ctx, op, inst, snap)
+	}
+	return c.protectRecovery(ctx, op, inst)
+}
+
 func (c *Controller) verifyCrossInstanceRestoreGrant(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, snap sqlc.Snapshot) error {
 	return c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		grant, err := q.GetSnapshotRestoreGrantByOperation(ctx, sqlc.GetSnapshotRestoreGrantByOperationParams{

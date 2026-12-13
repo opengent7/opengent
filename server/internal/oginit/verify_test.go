@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -79,5 +80,32 @@ func TestRunVerifyTimeoutAndValidation(t *testing.T) {
 	env := RenderPrePRGateEnv(PrePRGateConfig{Enabled: true, VerifyCommand: "make harness-fast", HermeticEgress: true})
 	if env["OPENGENT_PRE_PR_GATE"] != "1" || env["OPENGENT_PRE_PR_HERMETIC"] != "1" || env["OPENGENT_PRE_PR_VERIFY_CMD"] != "make harness-fast" {
 		t.Fatalf("unexpected enabled PrePRGate env: %v", env)
+	}
+}
+
+func TestRunVerifyPrefersWorkspaceOverHome(t *testing.T) {
+	home := t.TempDir()
+	ws := t.TempDir()
+	repoDir := filepath.Join(ws, "repo")
+	if err := os.MkdirAll(repoDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "marker.txt"), []byte("from-workspace\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ae := &AgentExec{Home: home, Workspace: ws}
+	res, err := ae.RunVerify(context.Background(), VerifyRequest{
+		RecipeID: "ws-check",
+		Workdir:  "repo",
+		Command:  []string{"/bin/sh", "-c", `grep -q from-workspace marker.txt && [ "$HOME" = "` + home + `" ]`},
+	})
+	if err != nil {
+		t.Fatalf("RunVerify err = %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("expected exit 0 in workspace/repo, got %+v", res)
+	}
+	if !strings.HasPrefix(res.LogPath, filepath.Join(ws, ".opengent", "verify")) {
+		t.Fatalf("log path %q not under workspace %q", res.LogPath, ws)
 	}
 }

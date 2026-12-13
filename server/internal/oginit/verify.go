@@ -176,6 +176,36 @@ func RenderPrePRGateEnv(cfg PrePRGateConfig) map[string]string {
 	return env
 }
 
+type runVerifySubcommandInput struct {
+	Request  VerifyRequest     `json:"request"`
+	ExtraEnv map[string]string `json:"extra_env,omitempty"`
+}
+
+func (a *AgentExec) verifyWorkspace() string {
+	if a.Workspace != "" {
+		return a.Workspace
+	}
+	if a.Home != "" {
+		return a.Home
+	}
+	return "/workspace"
+}
+
+// RunVerifyFromStdin executes the internal "og-init run-verify" subcommand already running
+// as the unprivileged agent UID/GID (required in hardened containers without CAP_DAC_OVERRIDE
+// so .opengent/verify and workspace paths are accessed natively as agent:agent).
+func RunVerifyFromStdin(ctx context.Context, workspace string) error {
+	var in runVerifySubcommandInput
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, MaxRequestBytes)).Decode(&in); err != nil {
+		return fmt.Errorf("decode verify request: %w", err)
+	}
+	res, err := runVerifyDirect(ctx, workspace, os.Environ(), in.Request, in.ExtraEnv, 0, 0)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(res)
+}
+
 // RunVerify executes a declarative verification recipe inside the instance workspace as the
 // agent user, keeping raw output strictly in an instance-local log file and returning metadata only.
 func (a *AgentExec) RunVerify(ctx context.Context, req VerifyRequest) (*VerifyResult, error) {
@@ -188,7 +218,47 @@ func (a *AgentExec) RunVerifyWithEnv(ctx context.Context, req VerifyRequest, ext
 	if err := ValidateVerifyRequest(req); err != nil {
 		return nil, err
 	}
-	workspace := a.Home
+	filtered := make(map[string]string, len(extraEnv))
+	for k, v := range extraEnv {
+		if allowedVerifyEnvEntry(k, v) {
+			filtered[k] = v
+		}
+	}
+	if a.Self != "" && (a.UID != 0 || a.GID != 0) {
+		payload, err := json.Marshal(runVerifySubcommandInput{Request: req, ExtraEnv: filtered})
+		if err != nil {
+			return nil, fmt.Errorf("encode verify request: %w", err)
+		}
+		timeout := time.Duration(req.TimeoutSeconds) * time.Second
+		if timeout <= 0 {
+			timeout = defaultVerifyTimeoutSec * time.Second
+		}
+		// Give the re-execed helper a small grace margin past the inner command timeout so it can
+		// flush the VerifyResult JSON (including TimedOut=true) cleanly on timeout.
+		out, err := a.runFor(ctx, timeout+10*time.Second, payload, a.Self, "run-verify")
+		if err != nil {
+			return nil, err
+		}
+		var res VerifyResult
+		if err := json.Unmarshal(out, &res); err != nil {
+			return nil, fmt.Errorf("decode verify result: %w", err)
+		}
+		return &res, nil
+	}
+	return runVerifyDirect(ctx, a.verifyWorkspace(), a.baseEnv(), req, filtered, a.UID, a.GID)
+}
+
+func runVerifyDirect(
+	ctx context.Context,
+	workspace string,
+	baseEnv []string,
+	req VerifyRequest,
+	extraEnv map[string]string,
+	uid, gid uint32,
+) (*VerifyResult, error) {
+	if err := ValidateVerifyRequest(req); err != nil {
+		return nil, err
+	}
 	if workspace == "" {
 		workspace = "/workspace"
 	}
@@ -221,7 +291,7 @@ func (a *AgentExec) RunVerifyWithEnv(ctx context.Context, req VerifyRequest, ext
 
 	cmd := exec.CommandContext(runCtx, req.Command[0], req.Command[1:]...) //nolint:gosec // bounded declarative recipe executed as agent user
 	cmd.Dir = workdir
-	env := a.baseEnv()
+	env := append([]string(nil), baseEnv...)
 	env = append(env, "OPENGENT_VERIFY_RECIPE_ID="+req.RecipeID, "OPENGENT_EGRESS_PROFILE="+profile)
 	for k, v := range extraEnv {
 		if allowedVerifyEnvEntry(k, v) {
@@ -240,13 +310,19 @@ func (a *AgentExec) RunVerifyWithEnv(ctx context.Context, req VerifyRequest, ext
 		)
 	}
 	cmd.Env = env
-	if a.UID != 0 || a.GID != 0 {
+	if uid != 0 || gid != 0 {
 		cmd.SysProcAttr = &syscall.SysProcAttr{
-			Credential: &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: []uint32{}},
+			Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}},
 			Setpgid:    true,
 		}
 	} else {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil && cmd.Process.Pid > 0 {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
 	}
 
 	lw := &boundedLogWriter{w: logFile, limit: maxVerifyLogBytes}

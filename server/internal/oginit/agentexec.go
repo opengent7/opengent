@@ -22,12 +22,13 @@ import (
 
 // root 无 CAP_DAC_OVERRIDE 无法访问 agent 的 0700 家目录，须以 agent 身份重入子命令。
 type AgentExec struct {
-	UID, GID uint32
-	Home     string
-	T3Home   string
-	T3Bin    string
-	Self     string
-	Port     int
+	UID, GID  uint32
+	Home      string
+	Workspace string
+	T3Home    string
+	T3Bin     string
+	Self      string
+	Port      int
 }
 
 // 适配器部分失败：冷启动可继续拉起 T3，热同步须返回错误触发重试。

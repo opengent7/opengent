@@ -160,7 +160,7 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 	}
 	if sendPhase != phaseSnapshotEnsure && ((op.Type == OpRebuild && inst.State == string(domain.StateRebuilding)) ||
 		(op.Type == OpRestore && inst.State == string(domain.StateProvisioning))) {
-		if err := c.protectRecovery(ctx, op, inst); err != nil {
+		if err := c.protectRestoreSource(ctx, op, inst); err != nil {
 			if errors.Is(err, domain.ErrInvalidState) {
 				return c.fail(ctx, op, inst, ReasonRestoreFailed, err.Error())
 			}
