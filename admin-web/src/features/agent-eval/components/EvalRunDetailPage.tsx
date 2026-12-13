@@ -49,6 +49,7 @@ import { ClaimTrialDialog } from "~/features/agent-eval/components/ClaimTrialDia
 import { CompleteTrialDialog } from "~/features/agent-eval/components/CompleteTrialDialog";
 import { DriveTrialDialog } from "~/features/agent-eval/components/DriveTrialDialog";
 import { TrialDetailSheet } from "~/features/agent-eval/components/TrialDetailSheet";
+import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatNumber } from "~/lib/format";
 
@@ -68,6 +69,8 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
     ...evalSuiteQuery(tenant, run?.suite_id ?? ""),
     enabled: Boolean(run?.suite_id),
   });
+  const routeGroupsQuery = useQuery(allRouteGroupsQuery(tenant));
+  const routeGroupById = new Map((routeGroupsQuery.data ?? []).map((rg) => [rg.id, rg]));
 
   const [claiming, setClaiming] = useState(false);
   const [confirmFinish, setConfirmFinish] = useState(false);
@@ -114,7 +117,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
     run.summary.arms.length > 0 ? run.summary.arms : computeLiveArmComparisons(run.arms, trials);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-2">
         <BackLink
           to="/t/$tenantSlug/eval/suites/$suiteId"
@@ -175,44 +178,73 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{t("agentEval:runDetail.armColumns.arm")}</TableHead>
-                <TableHead>{t("agentEval:runDetail.armColumns.routeGroup")}</TableHead>
-                <TableHead>{t("agentEval:runDetail.armColumns.agentVersion")}</TableHead>
-                <TableHead>{t("agentEval:runDetail.armColumns.passRate")}</TableHead>
-                <TableHead>{t("agentEval:runDetail.armColumns.breakdown")}</TableHead>
-                <TableHead>{t("agentEval:runDetail.armColumns.tokens")}</TableHead>
-                <TableHead>{t("agentEval:runDetail.armColumns.failovers")}</TableHead>
-                <TableHead>{t("agentEval:runDetail.armColumns.avgLatency")}</TableHead>
-                <TableHead>{t("agentEval:runDetail.armColumns.cost")}</TableHead>
+                <TableHead className="px-2.5">{t("agentEval:runDetail.armColumns.arm")}</TableHead>
+                <TableHead className="px-2.5">
+                  {t("agentEval:runDetail.armColumns.routeGroup")}
+                </TableHead>
+                <TableHead className="px-2.5">
+                  {t("agentEval:runDetail.armColumns.agentVersion")}
+                </TableHead>
+                <TableHead className="px-2.5">
+                  {t("agentEval:runDetail.armColumns.passRate")}
+                </TableHead>
+                <TableHead className="px-2.5">
+                  {t("agentEval:runDetail.armColumns.breakdown")}
+                </TableHead>
+                <TableHead className="px-2.5">
+                  {t("agentEval:runDetail.armColumns.tokens")}
+                </TableHead>
+                <TableHead className="px-2.5">
+                  {t("agentEval:runDetail.armColumns.failovers")}
+                </TableHead>
+                <TableHead className="px-2.5">
+                  {t("agentEval:runDetail.armColumns.avgLatency")}
+                </TableHead>
+                <TableHead className="px-2.5 text-right">
+                  {t("agentEval:runDetail.armColumns.cost")}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {armComparisons.map((arm) => (
-                <TableRow key={arm.arm_key}>
-                  <TableCell className="font-medium">{arm.arm_key}</TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {arm.route_group_id}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">{arm.agent_version || "—"}</TableCell>
-                  <TableCell className="font-mono font-medium">
-                    {Math.round(arm.pass_rate * 100)}%
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {arm.trials_passed} / {arm.trials_failed} / {arm.trials_blocked} /{" "}
-                    {arm.trials_infra_error}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {formatNumber(arm.total_tokens)}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {formatNumber(arm.total_failovers)}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {formatNumber(arm.avg_latency_ms)} ms
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">${arm.total_cost_amount}</TableCell>
-                </TableRow>
-              ))}
+              {armComparisons.map((arm) => {
+                const rg = routeGroupById.get(arm.route_group_id);
+                return (
+                  <TableRow key={arm.arm_key}>
+                    <TableCell className="px-2.5 font-medium">{arm.arm_key}</TableCell>
+                    <TableCell className="max-w-[160px] px-2.5" title={arm.route_group_id}>
+                      {rg ? (
+                        <span className="block truncate text-xs font-medium">{rg.name}</span>
+                      ) : (
+                        <span className="block truncate font-mono text-xs text-muted-foreground">
+                          {arm.route_group_id}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="max-w-[120px] truncate px-2.5 font-mono text-xs">
+                      {arm.agent_version || "—"}
+                    </TableCell>
+                    <TableCell className="px-2.5 font-mono font-medium tabular-nums">
+                      {Math.round(arm.pass_rate * 100)}%
+                    </TableCell>
+                    <TableCell className="px-2.5 font-mono text-xs tabular-nums">
+                      {arm.trials_passed} / {arm.trials_failed} / {arm.trials_blocked} /{" "}
+                      {arm.trials_infra_error}
+                    </TableCell>
+                    <TableCell className="px-2.5 font-mono text-xs tabular-nums">
+                      {formatNumber(arm.total_tokens)}
+                    </TableCell>
+                    <TableCell className="px-2.5 font-mono text-xs tabular-nums">
+                      {formatNumber(arm.total_failovers)}
+                    </TableCell>
+                    <TableCell className="px-2.5 font-mono text-xs tabular-nums">
+                      {formatNumber(arm.avg_latency_ms)} ms
+                    </TableCell>
+                    <TableCell className="px-2.5 text-right font-mono text-xs tabular-nums">
+                      ${arm.total_cost_amount}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </CardContent>
@@ -249,14 +281,28 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t("agentEval:runDetail.trialColumns.trial")}</TableHead>
-                  <TableHead>{t("agentEval:runDetail.trialColumns.arm")}</TableHead>
-                  <TableHead>{t("agentEval:runDetail.trialColumns.sandbox")}</TableHead>
-                  <TableHead>{t("agentEval:runDetail.trialColumns.seed")}</TableHead>
-                  <TableHead>{t("agentEval:runDetail.trialColumns.drive")}</TableHead>
-                  <TableHead>{t("agentEval:runDetail.trialColumns.status")}</TableHead>
-                  <TableHead>{t("agentEval:runDetail.trialColumns.ledger")}</TableHead>
-                  <TableHead className="text-right">
+                  <TableHead className="px-2.5">
+                    {t("agentEval:runDetail.trialColumns.trial")}
+                  </TableHead>
+                  <TableHead className="px-2.5">
+                    {t("agentEval:runDetail.trialColumns.arm")}
+                  </TableHead>
+                  <TableHead className="px-2.5">
+                    {t("agentEval:runDetail.trialColumns.sandbox")}
+                  </TableHead>
+                  <TableHead className="px-2.5">
+                    {t("agentEval:runDetail.trialColumns.seed")}
+                  </TableHead>
+                  <TableHead className="px-2.5">
+                    {t("agentEval:runDetail.trialColumns.drive")}
+                  </TableHead>
+                  <TableHead className="px-2.5">
+                    {t("agentEval:runDetail.trialColumns.status")}
+                  </TableHead>
+                  <TableHead className="px-2.5">
+                    {t("agentEval:runDetail.trialColumns.ledger")}
+                  </TableHead>
+                  <TableHead className="px-2.5 text-right">
                     {t("agentEval:runDetail.trialColumns.actions")}
                   </TableHead>
                 </TableRow>
@@ -266,20 +312,25 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
                   const canMutate = tr.status === "queued" || tr.status === "running";
                   return (
                     <TableRow key={tr.id}>
-                      <TableCell>
+                      <TableCell className="max-w-[132px] px-2.5">
                         <div className="flex flex-col gap-0.5">
-                          <span className="font-mono text-xs">{tr.id}</span>
+                          <span className="truncate font-mono text-xs" title={tr.id}>
+                            {tr.id}
+                          </span>
                           {tr.requested_model ? (
-                            <span className="font-mono text-[11px] text-muted-foreground">
+                            <span
+                              className="truncate font-mono text-[11px] text-muted-foreground"
+                              title={tr.requested_model}
+                            >
                               {tr.requested_model}
                             </span>
                           ) : null}
                         </div>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="px-2.5">
                         <Badge variant="secondary">{tr.arm_key}</Badge>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-w-[120px] px-2.5">
                         <div className="flex flex-col gap-1">
                           {tr.instance_state ? (
                             <StatusBadge kind="instance" status={tr.instance_state} />
@@ -287,20 +338,23 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
                             <span className="text-xs text-muted-foreground">—</span>
                           )}
                           {tr.instance_id ? (
-                            <span className="font-mono text-[11px] text-muted-foreground">
+                            <span
+                              className="truncate font-mono text-[11px] text-muted-foreground"
+                              title={tr.instance_id}
+                            >
                               {tr.instance_id}
                             </span>
                           ) : null}
                         </div>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="px-2.5">
                         {tr.seed_status ? (
                           <StatusBadge kind="evalSeed" status={tr.seed_status} />
                         ) : (
                           <span className="text-xs text-muted-foreground">—</span>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-w-[156px] px-2.5">
                         <div className="flex flex-col gap-0.5">
                           {tr.drive_state ? (
                             <StatusBadge kind="evalDrive" status={tr.drive_state} />
@@ -315,24 +369,27 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
                             </span>
                           ) : null}
                           {tr.drive_last_error ? (
-                            <span className="max-w-[180px] truncate font-mono text-[11px] text-destructive">
+                            <span
+                              className="truncate font-mono text-[11px] text-destructive"
+                              title={tr.drive_last_error}
+                            >
                               {tr.drive_last_error}
                             </span>
                           ) : null}
                         </div>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="px-2.5">
                         <StatusBadge kind="evalTrial" status={tr.status} />
                       </TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
+                      <TableCell className="px-2.5 font-mono text-xs text-muted-foreground tabular-nums">
                         {t("agentEval:runDetail.ledgerSummary", {
                           requests: formatNumber(tr.ledger_summary.request_count),
                           tokens: formatNumber(trialTotalTokens(tr)),
                           cost: tr.ledger_summary.total_cost_amount,
                         })}
                       </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex flex-wrap justify-end gap-1.5">
+                      <TableCell className="px-2.5 text-right">
+                        <div className="flex justify-end gap-1">
                           <Button
                             size="xs"
                             variant="outline"

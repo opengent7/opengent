@@ -212,4 +212,46 @@ describe("InstanceDetailPage revokeSessions", () => {
     await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(3));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("hides redundant forceDelete when effective deletion grace period is 0 and shows it when > 0", async () => {
+    const user = userEvent.setup();
+    const baseInst = {
+      id: "ins_1",
+      name: "dev-box",
+      project_id: "prj_1",
+      owner_id: "usr_1",
+      state: "running",
+      desired_state: "running",
+      instance_class: "standard-2c4g",
+      resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
+      runtime_version_id: "rt_1",
+      pinned: false,
+      created_at: "2026-10-10T08:00:00Z",
+    };
+    vi.spyOn(api.instances, "get").mockResolvedValue(baseInst as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    const effSpy = vi
+      .spyOn(api.lifecyclePolicies, "getEffective")
+      .mockResolvedValue({ values: { deletion_grace_hours: 0 } } as never);
+
+    const qc = renderPage();
+    expect(await screen.findByText("dev-box")).toBeVisible();
+    await waitFor(() => expect(effSpy).toHaveBeenCalled());
+
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    expect(await screen.findByRole("menuitem", { name: "删除" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "立即删除" })).not.toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    effSpy.mockResolvedValue({ values: { deletion_grace_hours: 24 } } as never);
+    await qc.invalidateQueries();
+    await waitFor(() => expect(effSpy).toHaveBeenCalledTimes(2));
+
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    expect(await screen.findByRole("menuitem", { name: "删除" })).toBeVisible();
+    expect(await screen.findByRole("menuitem", { name: "立即删除" })).toBeVisible();
+  });
 });

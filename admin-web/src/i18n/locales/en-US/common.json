@@ -98,7 +98,9 @@
         "plugin_disabled": "This provider plugin is disabled. Enable it before proceeding.",
         "plugin_install_failed": "Plugin installation or metadata inspection failed. Check the package spec, version pin, and gateway connectivity.",
         "plugin_oauth_failed": "Plugin OAuth sign-in failed. Restart sign-in and verify the authorization code.",
-        "plugin_apikey_failed": "Plugin API key validation failed. Check the credential and options."
+        "plugin_apikey_failed": "Plugin API key validation failed. Check the credential and options.",
+        "eval_capture_platform_disabled": "Platform gate allow_body_capture (D-129) is off. Ask a super admin to enable it in Platform Settings → Model Gateway.",
+        "eval_capture_tenant_disabled": "Tenant AgentEval body capture (eval_body_capture) is off. Enable it in Models → Gateway Settings first."
       }
     },
     "unexpected": "Something went wrong",

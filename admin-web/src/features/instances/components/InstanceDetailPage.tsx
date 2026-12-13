@@ -26,6 +26,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { can, isTenantAdmin } from "~/features/access/permissions";
 import { useCan } from "~/features/access/useCan";
 import { InstanceBreakGlassCard } from "~/features/breakGlass/components/InstanceBreakGlassCard";
+import { effectivePolicyQuery } from "~/features/config/api";
 import {
   InstanceImage,
   InstanceImageAlert,
@@ -117,6 +118,20 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
     loadedInst !== undefined &&
     access !== null &&
     can(access, "project.manage", { projectId: loadedInst.project_id });
+  const loadedTenantAdmin = access !== null && isTenantAdmin(access);
+  const canQueryEffectiveGrace =
+    loadedInst !== undefined &&
+    loadedInst.state !== "delete_pending" &&
+    canRun(loadedInst.state, "delete", loadedAdmin, loadedTenantAdmin) &&
+    canRun(loadedInst.state, "forceDelete", loadedAdmin, loadedTenantAdmin);
+  const effectivePolicy = useQuery({
+    ...effectivePolicyQuery(tenant, {
+      project_id: loadedInst?.project_id ?? "",
+      target_id: loadedInst?.target_id ?? undefined,
+      instance_class: loadedInst?.instance_class ?? undefined,
+    }),
+    enabled: canQueryEffectiveGrace,
+  });
   const canRename =
     loadedInst !== undefined &&
     canRenameInstanceState(loadedInst.state) &&
@@ -184,8 +199,12 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
     ),
   ];
   const canRevokeSessions = s !== "purged" && (admin || me.user.id === inst.owner_id);
+  const hideRedundantForceDelete =
+    s !== "delete_pending" &&
+    canRun(s, "delete", admin, tenantAdmin) &&
+    effectivePolicy.data?.values.deletion_grace_hours === 0;
   const destructiveOverflowActions: InstanceAction[] = (["delete", "forceDelete"] as const).filter(
-    (a) => canRun(s, a, admin, tenantAdmin),
+    (a) => canRun(s, a, admin, tenantAdmin) && !(a === "forceDelete" && hideRedundantForceDelete),
   );
   const hasOverflowActions =
     canRename ||

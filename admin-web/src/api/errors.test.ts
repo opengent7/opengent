@@ -60,5 +60,29 @@ describe("errorMessage", () => {
     expect(errorMessage(managedEnvErr)).not.toBe(
       errorMessage(new OpenGentApiError(400, "INVALID_ARGUMENT", "generic")),
     );
+
+    const metadataErr = new OpenGentApiError(400, "INVALID_ARGUMENT", "cloud metadata blocked", {
+      field: "cidr",
+      reason: "metadata",
+    });
+    expect(errorMessage(metadataErr)).toBe(
+      errorMessage(new OpenGentApiError(400, "ADDRESS_NOT_ALLOWED", "metadata")),
+    );
+    expect(errorMessage(metadataErr)).not.toBe(
+      errorMessage(new OpenGentApiError(400, "INVALID_ARGUMENT", "generic")),
+    );
+
+    const evalPlatformOff = new OpenGentApiError(409, "INVALID_STATE", "platform off", {
+      field: "capture_enabled",
+      reason: "eval_capture_platform_disabled",
+    });
+    const evalTenantOff = new OpenGentApiError(409, "INVALID_STATE", "tenant off", {
+      field: "capture_enabled",
+      reason: "eval_capture_tenant_disabled",
+    });
+    const genericState = errorMessage(new OpenGentApiError(409, "INVALID_STATE", "generic"));
+    expect(errorMessage(evalPlatformOff)).not.toBe(genericState);
+    expect(errorMessage(evalTenantOff)).not.toBe(genericState);
+    expect(errorMessage(evalPlatformOff)).not.toBe(errorMessage(evalTenantOff));
   });
 });

@@ -116,6 +116,18 @@ func loadGateSettings(ctx context.Context, q *sqlc.Queries, tenantID string) (do
 	return plat, sec, nil
 }
 
+func evalCaptureGateError(platformAllowBodyCapture, _ bool) error {
+	reason := "eval_capture_tenant_disabled"
+	if !platformAllowBodyCapture {
+		reason = "eval_capture_platform_disabled"
+	}
+	return errs.New(errs.CodeInvalidState, "eval suite body capture requires both platform allow_body_capture and tenant eval_body_capture enabled").
+		WithDetails(map[string]any{
+			"field":  "capture_enabled",
+			"reason": reason,
+		})
+}
+
 // SetSuiteCaptureEnabled toggles the 3rd-level Eval Suite body-capture gate.
 // Enabling requires platform.allow_body_capture && tenant.eval_body_capture.
 // Disabling follows the D-142 lock order, increments eval_suites.capture_epoch, physically purges
@@ -148,8 +160,7 @@ func (s *Service) SetSuiteCaptureEnabled(ctx context.Context, tenantID, suiteID,
 			return err
 		}
 		if enabled && (!plat.AllowBodyCapture || !sec.EvalBodyCapture) {
-			return errs.New(errs.CodeInvalidState, "eval suite body capture requires both platform allow_body_capture and tenant eval_body_capture enabled").
-				WithDetails(map[string]any{"field": "capture_enabled"})
+			return evalCaptureGateError(plat.AllowBodyCapture, sec.EvalBodyCapture)
 		}
 		updated, err := q.SetEvalSuiteCaptureEnabled(ctx, sqlc.SetEvalSuiteCaptureEnabledParams{
 			TenantID:       tenantID,

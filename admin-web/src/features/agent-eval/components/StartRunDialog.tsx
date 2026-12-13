@@ -58,10 +58,14 @@ function makeArm(id: number, key: string): ArmDraft {
 }
 
 export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRunDialogProps) {
-  const { t } = useTranslation(["agentEval", "common"]);
+  const { t } = useTranslation(["agentEval", "common", "status"]);
   const queryClient = useQueryClient();
   const routeGroupsQuery = useQuery(allRouteGroupsQuery(tenant));
   const routeGroups = routeGroupsQuery.data ?? [];
+  const sortedRouteGroups = [
+    ...routeGroups.filter((rg) => rg.status === "published"),
+    ...routeGroups.filter((rg) => rg.status !== "published"),
+  ];
 
   const [verdictMode, setVerdictMode] = useState<EvalRunVerdictMode>("advisory");
   const [nextId, setNextId] = useState(3);
@@ -194,10 +198,16 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
                         label={`${t("agentEval:startRun.routeGroup")} #${idx + 1}`}
                         value={arm.route_group_id || undefined}
                         placeholder={t("agentEval:startRun.routeGroupPlaceholder")}
-                        options={routeGroups.map((rg) => ({
-                          value: rg.id,
-                          label: `${rg.name} (${rg.model_slug})`,
-                        }))}
+                        options={sortedRouteGroups.map((rg) => {
+                          const published = rg.status === "published";
+                          return {
+                            value: rg.id,
+                            label: published
+                              ? `${rg.name} (${rg.model_slug})`
+                              : `${rg.name} (${rg.model_slug}) — ${t(`status:routeGroup.${rg.status}`)}`,
+                            disabled: !published,
+                          };
+                        })}
                         onChange={(rgId) => {
                           const found = routeGroups.find((g) => g.id === rgId);
                           updateArm(arm.id, {

@@ -98,7 +98,9 @@
         "plugin_disabled": "该供应商插件当前已停用，请先启用后再操作。",
         "plugin_install_failed": "插件安装或元数据校验失败，请检查包名、版本号及网络连通性后重试。",
         "plugin_oauth_failed": "插件 OAuth 授权失败，请重新发起授权并核对授权码。",
-        "plugin_apikey_failed": "插件 API Key 校验失败，请检查凭据与选项后重试。"
+        "plugin_apikey_failed": "插件 API Key 校验失败，请检查凭据与选项后重试。",
+        "eval_capture_platform_disabled": "平台总闸门 allow_body_capture（D-129）未开启，请联系超级管理员在「平台设置 → 模型网关」中放开。",
+        "eval_capture_tenant_disabled": "本租户尚未开启 AgentEval 试炼加密正文留存开关，请先在「模型 → 网关设置」中启用。"
       }
     },
     "unexpected": "页面出错了",

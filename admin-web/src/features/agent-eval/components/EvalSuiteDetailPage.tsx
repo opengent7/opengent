@@ -49,6 +49,7 @@ import {
 } from "~/features/agent-eval/api";
 import { RecordFixtureDialog } from "~/features/agent-eval/components/RecordFixtureDialog";
 import { StartRunDialog } from "~/features/agent-eval/components/StartRunDialog";
+import { useCurrentTenant } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatDateTime } from "~/lib/format";
 
@@ -61,6 +62,7 @@ type EvalSuiteDetailPageProps = {
 export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPageProps) {
   const { t } = useTranslation(["agentEval", "common"]);
   const navigate = useNavigate();
+  const currentTenant = useCurrentTenant();
 
   const suiteQuery = useQuery(evalSuiteQuery(tenant, suiteId));
   const runsQuery = useQuery(evalRunsQuery(tenant, suiteId));
@@ -120,6 +122,17 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
   }
 
   const verifyCmd = suite.verify_recipe?.command?.join(" ");
+  const securityPolicy = currentTenant?.security_policy;
+  const platformD129 = securityPolicy?.platform_model_gateway_d129;
+  const platformCaptureBlocked = platformD129 !== undefined && !platformD129.allow_body_capture;
+  const tenantCaptureBlocked = securityPolicy?.eval_body_capture === false;
+  const captureBlockedReason = suite.capture_enabled
+    ? null
+    : platformCaptureBlocked
+      ? "platform"
+      : tenantCaptureBlocked
+        ? "tenant"
+        : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -178,25 +191,45 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
             </CardTitle>
             <CardDescription>{t("agentEval:suiteDetail.captureDescription")}</CardDescription>
           </CardHeader>
-          <CardContent className="flex items-center justify-between gap-4">
-            <div className="flex flex-col gap-1">
-              <span className="text-sm font-medium">{t("agentEval:suiteDetail.captureLabel")}</span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {t("agentEval:suiteDetail.captureEpoch", { epoch: suite.capture_epoch })}
-              </span>
+          <CardContent className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-col gap-1">
+                <span className="text-sm font-medium">
+                  {t("agentEval:suiteDetail.captureLabel")}
+                </span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {t("agentEval:suiteDetail.captureEpoch", { epoch: suite.capture_epoch })}
+                </span>
+              </div>
+              <Switch
+                aria-label={t("agentEval:suiteDetail.captureLabel")}
+                checked={suite.capture_enabled}
+                disabled={toggleCapture.isPending || captureBlockedReason !== null}
+                onCheckedChange={(checked) => {
+                  if (checked) {
+                    toggleCapture.mutate(true);
+                  } else {
+                    setConfirmDisableCapture(true);
+                  }
+                }}
+              />
             </div>
-            <Switch
-              aria-label={t("agentEval:suiteDetail.captureLabel")}
-              checked={suite.capture_enabled}
-              disabled={toggleCapture.isPending}
-              onCheckedChange={(checked) => {
-                if (checked) {
-                  toggleCapture.mutate(true);
-                } else {
-                  setConfirmDisableCapture(true);
-                }
-              }}
-            />
+            {captureBlockedReason === "platform" ? (
+              <p className="text-xs text-muted-foreground">
+                {t("agentEval:suiteDetail.capturePlatformGateHint")}
+              </p>
+            ) : captureBlockedReason === "tenant" ? (
+              <p className="text-xs text-muted-foreground">
+                {t("agentEval:suiteDetail.captureTenantGateHint")}{" "}
+                <Link
+                  to="/t/$tenantSlug/config/model-gateway"
+                  params={{ tenantSlug: tenant }}
+                  className="underline underline-offset-4 hover:text-foreground"
+                >
+                  {t("agentEval:suiteDetail.openGatewaySettings")}
+                </Link>
+              </p>
+            ) : null}
           </CardContent>
         </Card>
       </div>

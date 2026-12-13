@@ -46,6 +46,9 @@ export function errorMessage(err: unknown): string {
       }
     }
     if (err.code === "INVALID_ARGUMENT" && reason) {
+      if (reason === "metadata") {
+        return i18n.t("common:errors.codes.ADDRESS_NOT_ALLOWED");
+      }
       const envName = detailString(err.details, "env_name");
       if (reason === "managed_model_env") {
         return envName
