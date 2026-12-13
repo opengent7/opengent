@@ -1,8 +1,12 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -187,5 +191,97 @@ func TestMigrationsStaticGuardResistsCommentStringSmuggling(t *testing.T) {
 	}
 	if m := pgPlatformScopeLiteralRE.FindStringSubmatch("SELECT set_config('app.platform_scope', 'true', true);"); len(m) < 2 || m[1] != "true" {
 		t.Fatalf("expected platform_scope literal guard to capture 'true', got %v", m)
+	}
+}
+
+func parseMigrationsSum(raw string) (map[string]string, error) {
+	sums := make(map[string]string)
+	for lineNo, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) != 2 {
+			return nil, fs.ErrInvalid
+		}
+		digest, name := fields[0], fields[1]
+		if len(digest) != 64 {
+			return nil, fs.ErrInvalid
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			return nil, err
+		}
+		if _, dup := sums[name]; dup {
+			return nil, fs.ErrExist
+		}
+		if lineNo < 0 {
+			return nil, fs.ErrInvalid
+		}
+		sums[name] = digest
+	}
+	return sums, nil
+}
+
+// TestMigrationsImmutable 校验已入库迁移的 SHA-256 与 append-only 清单 server/internal/store/migrations.sum 一致。
+// 不依赖 git 历史，浅克隆与 tarball 构建均可直接拦截对已合并迁移的改写、删除或重命名。
+func TestMigrationsImmutable(t *testing.T) {
+	rawSum, err := os.ReadFile("migrations.sum")
+	if err != nil {
+		t.Fatalf("read migrations.sum: %v", err)
+	}
+	recorded, err := parseMigrationsSum(string(rawSum))
+	if err != nil {
+		t.Fatalf("parse migrations.sum: %v", err)
+	}
+	if len(recorded) == 0 {
+		t.Fatal("migrations.sum is empty")
+	}
+
+	entries, err := fs.ReadDir(migrations, "migrations")
+	if err != nil {
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	actual := make(map[string]string, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		content, readErr := fs.ReadFile(migrations, "migrations/"+e.Name())
+		if readErr != nil {
+			t.Fatalf("read migrations/%s: %v", e.Name(), readErr)
+		}
+		sum := sha256.Sum256(content)
+		actual[e.Name()] = hex.EncodeToString(sum[:])
+	}
+
+	// 1. 禁止修改、删除或重命名任何已登记迁移。
+	recordedNames := make([]string, 0, len(recorded))
+	for name := range recorded {
+		recordedNames = append(recordedNames, name)
+	}
+	slices.Sort(recordedNames)
+	for _, name := range recordedNames {
+		want := recorded[name]
+		got, ok := actual[name]
+		if !ok {
+			t.Errorf("merged migration %s was deleted or renamed; never remove merged migrations", name)
+			continue
+		}
+		if got != want {
+			t.Errorf("merged migration %s was modified (want sha256 %s, got %s); never edit merged migrations — add a new forward migration instead", name, want, got)
+		}
+	}
+
+	// 2. 新迁移必须显式追加到 migrations.sum（只追加，不改写既有行）。
+	actualNames := make([]string, 0, len(actual))
+	for name := range actual {
+		actualNames = append(actualNames, name)
+	}
+	slices.Sort(actualNames)
+	for _, name := range actualNames {
+		if _, ok := recorded[name]; !ok {
+			t.Errorf("new migration %s is missing from server/internal/store/migrations.sum; append this line:\n%s  %s", name, actual[name], name)
+		}
 	}
 }

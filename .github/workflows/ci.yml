@@ -49,7 +49,7 @@ jobs:
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
             t3: [*ci, "t3code", "runtime/t3/build.Dockerfile", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
-            scripts: [*ci, "scripts/**", "deploy/offline/**", "deploy/helm/**", "deploy/compose/**"]
+            scripts: [*ci, "scripts/**", ".agents/skills/**", "AGENTS.md", "deploy/offline/**", "deploy/helm/**", "deploy/compose/**"]
             factory: [*ci, ".factory/**", "server/internal/tools/factoryctl/**", ".github/CODEOWNERS", ".agents/skills/**", "docs/runtime/dev-local-dev.md", "docs/runtime/dev-t3code-sync.md", "docs/runtime/dev-release.md", "docs/runtime/dev-desktop-release.md"]
             e2e:
               - *ci
@@ -452,6 +452,8 @@ jobs:
           node-version: 26
       - name: offline and publish script tests
         run: node --test scripts/offline-and-publish.test.mjs
+      - name: harness audit script tests
+        run: node --test scripts/harness-audit.test.mjs
 
   # 统一 Software Factory 规范校验（Open Factory Spec v0.1 Schema、图连通性与 factoryctl 单元测试）。
   factory-check:

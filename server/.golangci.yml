@@ -116,6 +116,12 @@ linters:
               desc: agent-specific adapter logic belongs under internal/runtimeagent/adapter/<agent>
             - pkg: github.com/opengent7/opengent/server/internal/runtimeagent/adapter/qwencode
               desc: agent-specific adapter logic belongs under internal/runtimeagent/adapter/<agent>
+        # RuntimeVerification 与 AgentEval 裁决面硬隔离：发布验证与灰度晋升代码禁止依赖随机 Eval 包。
+        runtime-verification-no-eval:
+          files: ["**/internal/service/runtime_verification*.go", "**/internal/service/runtime_rollout*.go"]
+          deny:
+            - pkg: github.com/opengent7/opengent/server/internal/eval
+              desc: deterministic runtime verification/rollout must not depend on stochastic AgentEval packages
         store:
           files: ["**/internal/store/**", "!$test"]
           deny:

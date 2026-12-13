@@ -22,4 +22,5 @@ Multi-tenant remote Coding Agent platform (`server/` Go + Gin + PostgreSQL, `adm
 - **Migrations**: Never edit merged migrations. Destructive schema changes must be two-step and stay forward-compatible with the previous server release.
 - **`t3code/` submodule**: Follow its own `AGENTS.md` and toolchain. Keep local mode independent of platform services, gate platform behavior on `OPENGENT_REMOTE`, keep desktop signing material out of git, and preserve upstream MIT license notices.
 - **Open decisions**: Do not unilaterally resolve open items in `docs/design/prd-opengent.md` §18.2; ask first.
+- **Verification harness & shift-down**: Run `make harness-fast` on non-trivial changes and follow `.agents/skills/opengent-harness/SKILL.md` to push invariants down to layers 1–6 (never auto-refresh baselines or claim skipped/blocked checks passed).
 - **Workspace hygiene**: 开发完成后清理不再需要的临时 worktree 与 `/tmp` 日志，**目标未完成不要删除**。

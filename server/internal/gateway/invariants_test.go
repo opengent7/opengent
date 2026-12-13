@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"strings"
 	"sync"
@@ -688,5 +689,103 @@ func TestFormalCredentialProxyPathQueryAndLogInvariants(t *testing.T) {
 	}
 	if !bytes.Contains([]byte(logs), []byte("host=")) {
 		t.Fatalf("unreachable error log missing sanitized host:\n%s", logs)
+	}
+}
+
+// TestInstanceAndPreviewStripIdenticalPlatformCredentials 校验实例转发与预览转发两条独立路径
+// 对平台凭据（X-OpenGent-Authorization、og_ticket、og_gw、og_pv）执行完全等价的剥离契约，
+// 同时保留业务请求头、业务 Cookie 与业务查询参数。
+func TestInstanceAndPreviewStripIdenticalPlatformCredentials(t *testing.T) {
+	instID := ids.New(ids.Instance)
+	instP := &instanceProxy{o: InstanceOptions{PublicScheme: "https"}}
+	prevP := &previewProxy{o: PreviewOptions{PublicScheme: "https"}}
+
+	cases := []struct {
+		name           string
+		rawURL         string
+		cookies        string
+		platformAuth   string
+		customAuth     string
+		wantQuery      string
+		wantCookiePart string
+	}{
+		{
+			name:           "strips all platform credentials while preserving user auth and app cookies",
+			rawURL:         "/api/v1/items?og_ticket=secret_ticket_1&keep=yes&foo=bar",
+			cookies:        "og_gw=secret_gw; og_pv=secret_pv; app_session=keep_me",
+			platformAuth:   "Bearer platform-jwt-secret",
+			customAuth:     "Bearer app-user-token",
+			wantQuery:      "foo=bar&keep=yes",
+			wantCookiePart: "app_session=keep_me",
+		},
+		{
+			name:           "case-insensitive cookie names and duplicate og_ticket params are all stripped",
+			rawURL:         "/ws?og_ticket=t1&og_ticket=t2&tab=1",
+			cookies:        "OG_GW=upper_gw; Og_Pv=mixed_pv; theme=dark",
+			platformAuth:   "Bearer platform-jwt-2",
+			customAuth:     "",
+			wantQuery:      "tab=1",
+			wantCookiePart: "theme=dark",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			buildReq := func() *http.Request {
+				r := httptest.NewRequest(http.MethodGet, "https://env.example.com"+tc.rawURL, nil)
+				r.Header.Set(AuthorizationHeader, tc.platformAuth)
+				if tc.customAuth != "" {
+					r.Header.Set("Authorization", tc.customAuth)
+				}
+				r.Header.Set("Cookie", tc.cookies)
+				return r
+			}
+
+			inInst := buildReq()
+			inInst = inInst.WithContext(context.WithValue(inInst.Context(), routeKey{}, Route{InstanceID: instID}))
+			prInst := &httputil.ProxyRequest{In: inInst, Out: inInst.Clone(inInst.Context())}
+			instP.rewrite(prInst)
+
+			inPrev := buildReq()
+			inPrev = inPrev.WithContext(context.WithValue(inPrev.Context(), previewRouteKey{}, previewRoute{
+				Route: Route{InstanceID: instID},
+				port:  5173,
+			}))
+			prPrev := &httputil.ProxyRequest{In: inPrev, Out: inPrev.Clone(inPrev.Context())}
+			prevP.rewrite(prPrev)
+
+			for label, out := range map[string]*http.Request{"instance": prInst.Out, "preview": prPrev.Out} {
+				if got := out.Header.Get(AuthorizationHeader); got != "" {
+					t.Errorf("%s: leaked %s=%q", label, AuthorizationHeader, got)
+				}
+				if out.URL.Query().Has(TicketParam) {
+					t.Errorf("%s: leaked %s in query %q", label, TicketParam, out.URL.RawQuery)
+				}
+				if out.URL.RawQuery != tc.wantQuery {
+					t.Errorf("%s: query = %q, want %q", label, out.URL.RawQuery, tc.wantQuery)
+				}
+				if got := out.Header.Get("Authorization"); got != tc.customAuth {
+					t.Errorf("%s: Authorization = %q, want %q", label, got, tc.customAuth)
+				}
+				cookieHdr := out.Header.Get("Cookie")
+				if strings.Contains(strings.ToLower(cookieHdr), strings.ToLower(SessionCookie)+"=") ||
+					strings.Contains(strings.ToLower(cookieHdr), strings.ToLower(PreviewCookie)+"=") {
+					t.Errorf("%s: leaked platform cookie in %q", label, cookieHdr)
+				}
+				if !strings.Contains(cookieHdr, tc.wantCookiePart) {
+					t.Errorf("%s: lost app cookie %q in %q", label, tc.wantCookiePart, cookieHdr)
+				}
+			}
+
+			// Verify both paths produce identical stripped credential state.
+			if prInst.Out.Header.Get("Cookie") != prPrev.Out.Header.Get("Cookie") {
+				t.Errorf("cookie parity mismatch: instance=%q preview=%q",
+					prInst.Out.Header.Get("Cookie"), prPrev.Out.Header.Get("Cookie"))
+			}
+			if prInst.Out.URL.RawQuery != prPrev.Out.URL.RawQuery {
+				t.Errorf("query parity mismatch: instance=%q preview=%q",
+					prInst.Out.URL.RawQuery, prPrev.Out.URL.RawQuery)
+			}
+		})
 	}
 }

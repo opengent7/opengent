@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -43,6 +44,11 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	flag.Parse()
+	// 仅枚举用例（go test -list）时不启动 PostgreSQL / Docker，供 CI 分片与盘点工具毫秒级枚举。
+	if f := flag.Lookup("test.list"); f != nil && f.Value.String() != "" {
+		os.Exit(m.Run())
+	}
 	os.Exit(run(m))
 }
 
