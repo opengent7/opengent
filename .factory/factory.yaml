@@ -1,0 +1,204 @@
+schemaVersion: "0.1"
+name: opengent
+description: OpenGent unified Software Factory specification covering daily engineering delivery, upstream T3 Code synchronization, quality scoring, and gated self-improvement.
+
+codeForges:
+  - github
+
+repositories:
+  - owner: opengent7
+    name: opengent
+    x-opengent:
+      path: .
+  - owner: opengent7
+    name: t3code
+    deferred: true
+    x-opengent:
+      gitlink: t3code
+
+workerDefaults:
+  harness:
+    type: t3
+    model: ""
+
+scorerDefaults:
+  model: gemini-4-carbon
+
+x-opengent:
+  version: 1
+  timeZone: Asia/Shanghai
+  skillRoot: .agents/skills
+  runbooks:
+    localDev: docs/runtime/dev-local-dev.md
+    sync: docs/runtime/dev-t3code-sync.md
+    release: docs/runtime/dev-release.md
+    desktopRelease: docs/runtime/dev-desktop-release.md
+  modules:
+    - server
+    - admin-web
+    - sdk/go
+    - sdk/python
+    - sdk/typescript
+    - t3code
+    - runtime
+    - deploy
+  automations:
+    - self-improvement
+    - t3-sync
+  scorers:
+    - efficiency
+    - test-quality
+  maxRevisionsPerLeg: 2
+  judgeDriver: antigravity
+  selfImprovement:
+    ledgerDir: ~/.opengent/factory-self-improvement
+    statuses:
+      - completed
+      - failed
+      - interrupted
+    batchSize: 20
+    windowSize: 20
+    sameCauseMin: 3
+    unresolvedTasksMin: 10
+    commonCauseMin: 2
+    allowedAreas:
+      - skills
+      - instructions
+      - tooling
+      - ci
+      - build
+      - test-fixtures
+    forbiddenAreas:
+      - security-red-lines
+      - merged-migrations
+      - prd-open-decisions
+      - self-improvement-thresholds
+      - historical-ledger-evidence
+      - factory-control-plane
+    mode: propose-pr
+    autoMerge: false
+    owners: .github/CODEOWNERS
+
+blueprint:
+  worker: foreman
+  start:
+    to: triage
+  stages:
+    triage:
+      displayName: Triage
+      description: Classify scope, inspect repository baselines, gather primary evidence, and confirm authorization boundaries.
+      worker: foreman
+      inputs: Incoming user request or automation work order, plus current authorization scope.
+      outputs: Task classification, affected repositories and modules, risk level, acceptance matrix, and explicit delivery permissions.
+      prompt:
+        file: stages/triage.md
+      to:
+        - stage: handoff
+          when: Read-only request is answered completely, or prerequisites/authorization are missing.
+        - stage: spec
+          when: Design request, API/schema/migration change, security/isolation change, cross-repo change, or factory self-improvement proposal.
+        - stage: implement
+          when: Well-scoped authorized change with clear boundaries requiring no separate spec.
+
+    spec:
+      displayName: Spec & Design
+      description: Produce design plan, compatibility and security checks, verification matrix, and rollback path before coding.
+      worker: foreman
+      inputs: Triage output, affected modules/contracts, and relevant runtime runbooks.
+      outputs: Concise technical design, verification matrix, rollback plan, and human gate decision (if triggered).
+      prompt:
+        file: stages/spec.md
+      gates:
+        decision:
+          when: Implementation depends on an unresolved PRD §18.2 open decision or an irreversible/unauthorized action.
+          prompt: Summarize impact, options, and trade-offs, and ask the decision maker to choose before implementation.
+          outputs: "'approve' to proceed, 'revise' with requested adjustments, or 'stop' to halt without code edits."
+      to:
+        - stage: spec
+          when: Reviewer or human gate requested revisions and revision budget remains.
+        - stage: implement
+          when: Implementation is authorized and any required human gate returned approve.
+        - stage: handoff
+          when: Design-only request is complete, gate returned stop, or revision budget is exhausted.
+
+    implement:
+      displayName: Implement & Verify
+      description: Execute minimal, well-tested changes using fast inner-loop verification followed by targeted full gates.
+      worker: builder
+      inputs: Work order, target repository and base revision, acceptance matrix, and any prior review findings.
+      outputs: Base revision, diff/commit fingerprint, structured per-check verification statuses (PASS/FAIL/BLOCKED/NOT_RUN/SKIPPED), and remaining risks.
+      prompt:
+        file: stages/implement.md
+      to:
+        - stage: review
+          when: Changes are ready and required verification checks have recorded results.
+        - stage: handoff
+          when: No changes are needed or execution is blocked on an external dependency/missing authorization.
+
+    review:
+      displayName: Independent Review
+      description: Perform independent cross-model read-only review bound to the exact diff or commit fingerprint.
+      worker: reviewer
+      inputs: Task scope, acceptance matrix, reviewed revision/diff fingerprint, and verification outputs.
+      outputs: Bound reviewedRevision, structured verdict (approved / changes_requested / blocked), and evidence-backed findings.
+      prompt:
+        file: stages/review.md
+      to:
+        - stage: implement
+          when: Verdict is changes_requested for fixable defects and revision budget remains.
+        - stage: deliver
+          when: Verdict is approved on the current fingerprint and delivery (PR/merge/publish/deploy) is authorized.
+        - stage: handoff
+          when: Local-only task is approved, review is blocked, or revision budget is exhausted.
+
+    deliver:
+      displayName: Deliver & Sync
+      description: Execute authorized PR creation, CI verification, artifact publication, or cross-repo submodule sequencing.
+      worker: foreman
+      inputs: Approved revision fingerprint, explicit delivery authorization, and verified gate outputs.
+      outputs: PR URLs, CI status, published artifact digests, deployment/sync status, or blocking reason.
+      prompt:
+        file: stages/deliver.md
+      to:
+        - stage: implement
+          when: Submodule PR merged and new artifact passed forced round-trip fetch; switch to main-repo gitlink & adaptation leg.
+        - stage: handoff
+          when: Authorized delivery leg is complete or blocked.
+
+    handoff:
+      displayName: Handoff
+      description: Produce concise evidence-backed final report and enforce workspace hygiene cleanup.
+      worker: foreman
+      inputs: Outputs from completed stages, remaining risks, and temporary worktree/log inventory.
+      outputs: Structured completion summary with verified evidence, explicit unverified boundaries, and workspace cleanup status.
+      prompt:
+        file: stages/handoff.md
+      to: end
+
+    measure:
+      displayName: Measure & Self-Improve
+      description: Collect incremental completed project threads, score against versioned rubrics, update v2 ledger, and gate improvement proposals.
+      worker: foreman
+      inputs: Schedule or manual inspection trigger, local v2 ledger, and recent terminal project threads.
+      outputs: Per-task scores, non-overlapping window trends, PR lifecycle updates, and optional gated improvement work order.
+      prompt:
+        file: stages/measure.md
+      to:
+        - stage: triage
+          when: Deterministic factoryctl gate triggers and a deduplicated, in-scope improvement work order is ready.
+        - stage: handoff
+          when: Reporting only (no new threads, threshold not met, or active PR already covers recurring causes).
+
+    sync:
+      displayName: Upstream T3 Code Sync
+      description: Check pingdotgg/t3code upstream delta against fork baseline and prepare authorized cross-repo sync work order.
+      worker: foreman
+      inputs: Schedule or manual sync trigger, registered dev-t3code-sync runbook, and remote fork/main refs.
+      outputs: Verified upstream baseline delta and cross-repo work order (or no-update summary).
+      prompt:
+        file: stages/sync.md
+      to:
+        - stage: triage
+          when: Upstream has new commits or an incomplete cross-repo delivery leg needs resumption.
+        - stage: handoff
+          when: Upstream has no new commits or sync prerequisites are blocked.

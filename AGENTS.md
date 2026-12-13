@@ -18,6 +18,7 @@ Multi-tenant remote Coding Agent platform (`server/` Go + Gin + PostgreSQL, `adm
 
 ## Workflow & Hygiene
 - **Spec-first APIs**: Edit `server/api/openapi.yaml` → `make gen` → implement. Never rename or remove published `operationId`s.
+- **Software Factory**: Unified delivery, scoring, and scheduled automation specs live in `.factory/factory.yaml` (Open Factory Spec v0.1 + `x-opengent`). Validate changes with `make factory-check` (included in `make lint`).
 - **Migrations**: Never edit merged migrations. Destructive schema changes must be two-step and stay forward-compatible with the previous server release.
 - **`t3code/` submodule**: Follow its own `AGENTS.md` and toolchain. Keep local mode independent of platform services, gate platform behavior on `OPENGENT_REMOTE`, keep desktop signing material out of git, and preserve upstream MIT license notices.
 - **Open decisions**: Do not unilaterally resolve open items in `docs/design/prd-opengent.md` §18.2; ask first.
