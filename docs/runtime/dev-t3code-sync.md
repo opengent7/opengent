@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前上游基线为上游 `main` 的 `2f9b3d97e9`（2026-12-13，版本已升至 `0.1.16`，`v0.1.16`（`64fe9a63cd`）之后 100 个提交、`v0.1.17-nightly.20261212.6120`（`5637ac704f`）之后 30 个提交），经 t3code#119（`a67ff93a60`）以 merge commit 合并进镜像 `main`，TypeScript SDK 副本与主仓 `sdk/typescript` 核对一致（`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `a67ff93a60`。`runtime/Dockerfile` 的 npm 回退版本同步更新为 `t3@0.1.16`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:a67ff93a60`）。
+当前上游基线为上游 `main` 的 `2f9b3d97e9`（2026-12-13，版本已升至 `0.1.16`，`v0.1.16`（`64fe9a63cd`）之后 100 个提交、`v0.1.17-nightly.20261212.6120`（`5637ac704f`）之后 30 个提交），经 t3code#119（`a67ff93a60`）以 merge commit 合并进镜像 `main`，后续补充 `OPENGENT_REMOTE` 禁 star 提示（`158780d211`）并同步 `0.1.16` TypeScript SDK 副本（`a3855417bf`，`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `a3855417bf`。`runtime/Dockerfile` 的 npm 回退版本同步更新为 `t3@0.1.16`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:a3855417bf`）。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
