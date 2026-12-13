@@ -495,6 +495,13 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 		t.Fatalf("seed notification: %v", err)
 	}
 
+	// Trial claims provision an ephemeral sandbox owned by the claiming admin, who must be a project member.
+	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		_, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{ProjectID: w.p1, TenantID: w.tenantA, UserID: adminA, Role: "project_member"})
+		return err
+	}); err != nil {
+		t.Fatalf("add admin to project: %v", err)
+	}
 	evSuite := create("suite", "/eval/suites", map[string]any{
 		"project_id": w.p1, "name": "matrix-eval-suite", "description": "authz matrix eval fixture",
 		"seed_kind": "git_ref", "seed_ref": "https://example.com/repo.git@v1", "seed_digest": "sha256:matrixseed0001",

@@ -24,6 +24,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/eval"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -52,10 +53,12 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 		_, _ = db.Pool().Exec(ctx, `UPDATE platform_settings SET model_gateway_settings = $1 WHERE id = 'default'`, origMGSettings)
 	})
 
-	// 1. Seed a real execution target, runtime, upstream fake LLM, and published Model Gateway route group.
-	targetID := createTargetOfType(t, w.tenantA, "docker")
+	// 1. Seed a real execution target backed by a fake node (so provisioned trial sandboxes truly reach
+	//    running and are purged on release), runtime, upstream fake LLM, and published route group.
+	_, targetID, _ := lp.setupFakeNode(t)
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	ownerID := mustUserID(t, c, w.memberA)
+	adminID := mustUserID(t, c, w.adminA)
 
 	const leakedUpstreamSecret = "sk-proj-evalSecret1234567890"
 	const leakedPromptSecret = "ghp_evalPromptSecret0123456789abcdef"
@@ -151,23 +154,8 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 		"target_id": ids.New(ids.Target),
 	}, bearer(w.adminA), hA), http.StatusConflict, "INVALID_STATE")
 
-	// Provision an ephemeral agent_eval instance + lease and claim the trial bound to it.
-	evalInstID := ids.New(ids.Instance)
-	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := q.CreateEphemeralInstance(ctx, sqlc.CreateEphemeralInstanceParams{
-			ID: evalInstID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: ownerID,
-			Name: "eval-" + evalInstID[len(evalInstID)-6:], InstanceClass: "standard-2c4g",
-			TargetID:  pgtype.Text{String: targetID, Valid: true},
-			CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30,
-			RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
-		}); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running' WHERE id = $1`, evalInstID)
-		return err
-	}))
-
-	// Red line: a tenant admin must never bind a member's durable (owner-private) instance to a trial.
+	// Red line: even the internal (non-HTTP) binding path must never accept a member's durable
+	// (owner-private) instance; the HTTP API no longer accepts instance_id at all.
 	durableInstID := ids.New(ids.Instance)
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		_, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
@@ -179,31 +167,52 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 		})
 		return err
 	}))
-	expect(t, c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
-		"arm":         map[string]any{"arm_key": "control", "route_group_id": rgID, "max_concurrency": 1},
-		"target_id":   targetID,
-		"instance_id": durableInstID,
-	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
+	controlArm := eval.ArmSpec{ArmKey: "control", RouteGroupID: rgID, MaxConcurrency: 1}
+	_, err = lp.built.Evals.ClaimTrial(ctx, eval.ClaimTrialInput{
+		TenantID: w.tenantA, ProjectID: w.p1, RunID: runID, SuiteID: suiteID, ActorID: adminID,
+		Arm: controlArm, TargetID: targetID, InstanceID: durableInstID,
+	})
+	require.Error(t, err)
+	require.Equal(t, errs.CodeInvalidArgument, errs.From(err).Code)
 
-	trialResp := c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
-		"arm":         map[string]any{"arm_key": "control", "route_group_id": rgID, "max_concurrency": 1},
-		"target_id":   targetID,
-		"instance_id": evalInstID,
-	}, bearer(w.adminA), hA)
-	expect(t, trialResp, http.StatusCreated, "")
-	trialID := trialResp.str("id")
-
-	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		_, err := q.CreateEphemeralLease(ctx, sqlc.CreateEphemeralLeaseParams{
-			ID:         ids.New(ids.EphemeralLease),
-			TenantID:   w.tenantA,
-			InstanceID: evalInstID,
-			OwnerKind:  domain.EphemeralOwnerAgentEval,
-			OwnerRefID: trialID,
-			ExpiresAt:  pgtype.Timestamptz{Time: time.Now().UTC().Add(30 * time.Minute), Valid: true},
-		})
+	// Production path: claiming a trial provisions a fresh ephemeral sandbox on the existing target,
+	// with its immutable lease pinned to (agent_eval, trial_id) in the same transaction. The claiming
+	// admin owns the sandbox and must be a project member (Gateway owner_in_project rule).
+	claimBody := map[string]any{
+		"arm":       map[string]any{"arm_key": "control", "route_group_id": rgID, "max_concurrency": 1},
+		"target_id": targetID,
+	}
+	expect(t, c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", claimBody, bearer(w.adminA), hA), http.StatusConflict, "INVALID_STATE")
+	require.NoError(t, db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		_, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{ProjectID: w.p1, TenantID: w.tenantA, UserID: adminID, Role: "project_member"})
 		return err
 	}))
+	trialResp := c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", claimBody, bearer(w.adminA), hA)
+	expect(t, trialResp, http.StatusCreated, "")
+	trialID := trialResp.str("id")
+	evalInstID := trialResp.str("instance_id")
+	require.NotEmpty(t, evalInstID, "claimEvalTrial must provision a trial sandbox")
+	var provisioned sqlc.AgentInstance
+	var provLease sqlc.EphemeralInstanceLease
+	require.NoError(t, db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
+		var qerr error
+		if provisioned, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: w.tenantA, ID: evalInstID}); qerr != nil {
+			return qerr
+		}
+		provLease, qerr = q.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{TenantID: w.tenantA, InstanceID: evalInstID})
+		return qerr
+	}))
+	require.Equal(t, domain.DataClassEphemeral, provisioned.DataClass)
+	require.Equal(t, adminID, provisioned.OwnerID, "trial sandbox is owned by the claiming admin, never a member")
+	require.Equal(t, targetID, provisioned.TargetID.String)
+	require.Equal(t, domain.EphemeralOwnerAgentEval, provLease.OwnerKind)
+	require.Equal(t, trialID, provLease.OwnerRefID)
+	require.WithinDuration(t, time.Now().Add(eval.DefaultTrialInstanceLifetime), provLease.ExpiresAt.Time, 5*time.Minute)
+	lp.waitState(t, evalInstID, "running")
+	// Trial sandboxes never show up in the member-facing instance list.
+	for _, it := range items(c.do(http.MethodGet, "/instances?project_id="+w.p1, nil, bearer(w.adminA), hA)) {
+		require.NotEqual(t, evalInstID, it["id"])
+	}
 
 	// 6. Real Gateway /m/ call from mTLS ephemeral agent_eval instance + real virtual-key /m/ call.
 	credAddr := freeLocalAddr(t)
@@ -252,9 +261,9 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := credClient.Do(req)
 	require.NoError(t, err)
-	_, _ = io.Copy(io.Discard, resp.Body)
+	gwBody, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(gwBody))
 
 	// Virtual key call through ModelKeyEntry must NEVER be written to eval_trial_payloads.
 	proxy, err := app.NewCredentialProxy(gcfg, db, lp.built.CA, clock.Real{}, discard)
@@ -335,6 +344,26 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	require.GreaterOrEqual(t, int64(ledgerMap["request_count"].(float64)), int64(1))
 	require.GreaterOrEqual(t, int64(ledgerMap["input_tokens"].(float64)), int64(18))
 
+	// Completion releases the trial sandbox in the same transaction; the purge runs through the normal
+	// lifecycle (fake node) and the lease leaves the active state.
+	eventually(t, "trial sandbox released after completion", func() bool {
+		var st string
+		var leaseState string
+		_ = db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if err := tx.QueryRow(ctx, `SELECT state FROM agent_instances WHERE id = $1`, evalInstID).Scan(&st); err != nil {
+				return err
+			}
+			return tx.QueryRow(ctx, `SELECT state FROM ephemeral_instance_leases WHERE instance_id = $1`, evalInstID).Scan(&leaseState)
+		})
+		return (st == string(domain.StateDeleting) || st == string(domain.StatePurged)) && leaseState != domain.EphemeralLeaseActive
+	})
+	var releasedAudit int64
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT COUNT(*) FROM audit_logs WHERE tenant_id = $1 AND action = 'completeEvalTrial' AND resource_id = $2 AND params_digest->>'instance_released' = 'true'`,
+			w.tenantA, trialID).Scan(&releasedAudit)
+	}))
+	require.Equal(t, int64(1), releasedAudit)
 	// An ephemeral instance without an agent_eval lease pinned to the trial must never be verified
 	// or have its ledger read: completion fails closed as infra_error with an empty ledger.
 	unboundInstID := ids.New(ids.Instance)
@@ -348,13 +377,12 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 		})
 		return err
 	}))
-	unboundTrial := c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
-		"arm":         map[string]any{"arm_key": "control", "route_group_id": rgID, "max_concurrency": 1},
-		"target_id":   targetID,
-		"instance_id": unboundInstID,
-	}, bearer(w.adminA), hA)
-	expect(t, unboundTrial, http.StatusCreated, "")
-	unboundComp := c.do(http.MethodPost, "/eval/trials/"+unboundTrial.str("id")+":complete", map[string]any{}, bearer(w.adminA), hA)
+	unboundTrial, err := lp.built.Evals.ClaimTrial(ctx, eval.ClaimTrialInput{
+		TenantID: w.tenantA, ProjectID: w.p1, RunID: runID, SuiteID: suiteID, ActorID: adminID,
+		Arm: controlArm, TargetID: targetID, InstanceID: unboundInstID,
+	})
+	require.NoError(t, err)
+	unboundComp := c.do(http.MethodPost, "/eval/trials/"+unboundTrial.ID+":complete", map[string]any{}, bearer(w.adminA), hA)
 	expect(t, unboundComp, http.StatusOK, "")
 	require.Equal(t, "infra_error", unboundComp.str("status"))
 	require.Equal(t, float64(0), unboundComp.body["ledger_summary"].(map[string]any)["request_count"])

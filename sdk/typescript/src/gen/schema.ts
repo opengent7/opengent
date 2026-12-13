@@ -9892,7 +9892,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验 */
+    /** 认领单次 AgentEval 试炼并为其供给临时沙箱实例（仅使用既有租户目标、规格与配额，校验 */
     post: operations["claimEvalTrial"];
     delete?: never;
     options?: never;
@@ -19919,8 +19919,10 @@ export interface components {
       trials: components["schemas"]["EvalTrial"][];
     };
     ClaimEvalTrialRequest: {
+      /** @description 既有租户执行目标；平台在同一事务内于该目标上为本试炼创建临时（ephemeral）沙箱实例，租约不可变地钉死到本试炼 */
       target_id: string;
-      instance_id?: string;
+      /** @description 临时沙箱实例规格键，省略时使用租户默认规格（仍受租户/项目配额约束） */
+      instance_class?: string;
       eval_approval_id?: string;
       arm: components["schemas"]["EvalArmSpec"];
     };

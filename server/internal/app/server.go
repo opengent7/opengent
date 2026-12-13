@@ -670,13 +670,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	providerPlugins := service.NewModelGatewayProviderPluginService(db, rec, box, modelGateway, providerPluginRuntime, cfg.ModelGateway.PluginCatalogURL)
 	evals := eval.NewService(eval.Options{
-		Store:    db,
-		Audit:    rec,
-		Box:      box,
-		Targets:  evalTargetLookup{db: db},
-		Quotas:   evalQuotaChecker{db: db},
-		Verifier: evalVerifyExecutor{db: db, controller: lc.Controller},
-		Now:      clk.Now,
+		Store:       db,
+		Audit:       rec,
+		Box:         box,
+		Targets:     evalTargetLookup{db: db},
+		Quotas:      evalQuotaChecker{db: db},
+		Verifier:    evalVerifyExecutor{db: db, controller: lc.Controller},
+		Provisioner: evalTrialProvisioner{instances: instances},
+		Now:         clk.Now,
 	})
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec).SetPortPreviewsEnabled(cfg.HTTP.PreviewDomain != ""), Clock: clk,

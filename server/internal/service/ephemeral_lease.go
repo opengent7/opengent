@@ -110,6 +110,51 @@ func (s *InstanceService) CreateEphemeralInTx(
 	return out, nil
 }
 
+// ReleaseEphemeralInTx force-deletes an ephemeral instance owned by an internal workflow
+// (RuntimeVerification / AgentEval) inside the caller's transaction. It refuses anything whose
+// immutable lease does not match (ownerKind, ownerRefID), so it can never touch durable,
+// member-private instances. It returns released=false without error when the instance is already
+// deleting/purged, gone, or busy with another operation (the EphemeralLeaseSweeper reclaims it
+// after max_lifetime).
+func (s *InstanceService) ReleaseEphemeralInTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tx pgx.Tx,
+	tenantID, instanceID, ownerKind, ownerRefID string,
+) (bool, error) {
+	lease, err := q.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{TenantID: tenantID, InstanceID: instanceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, errs.New(errs.CodePermissionDenied, "instance is not an internally leased ephemeral instance")
+	}
+	if err != nil {
+		return false, err
+	}
+	if lease.OwnerKind != ownerKind || lease.OwnerRefID != ownerRefID {
+		return false, errs.New(errs.CodePermissionDenied, "ephemeral lease owner mismatch")
+	}
+	inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !domain.IsEphemeral(inst.DataClass) {
+		return false, errs.New(errs.CodePermissionDenied, "refusing to release a durable instance")
+	}
+	if inst.State == string(domain.StateDeleting) || inst.State == string(domain.StatePurged) ||
+		domain.CheckAction(domain.InstanceState(inst.State), domain.ActionForceDelete, true) != nil {
+		return false, nil
+	}
+	if _, _, err := s.delete(ctx, q, tx, inst, true, lifecycle.Actor{System: true}, ""); err != nil {
+		if errors.Is(err, domain.ErrOperationInProgress) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 // EphemeralCleanupProvider abstracts provider compute/volume deletion and positive
 // absence verification required by D-144 before marking an ephemeral lease purged.
 type EphemeralCleanupProvider interface {

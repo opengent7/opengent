@@ -26,27 +26,29 @@ import (
 // It runs strictly on existing tenant execution targets and quotas, defaults to advisory verdicts,
 // and never imports RuntimeVerification, Compute Fleet, or concrete Provider packages.
 type Service struct {
-	store      Store
-	audit      *audit.Recorder
-	box        *secret.Box
-	targets    TargetLookup
-	quotas     QuotaChecker
-	verifier   VerifyExecutor
-	telemetry  TelemetryRecorder
-	invariants *telemetry.InvariantMetrics
-	now        func() time.Time
+	store       Store
+	audit       *audit.Recorder
+	box         *secret.Box
+	targets     TargetLookup
+	quotas      QuotaChecker
+	verifier    VerifyExecutor
+	provisioner TrialInstanceProvisioner
+	telemetry   TelemetryRecorder
+	invariants  *telemetry.InvariantMetrics
+	now         func() time.Time
 }
 
 type Options struct {
-	Store      Store
-	Audit      *audit.Recorder
-	Box        *secret.Box
-	Targets    TargetLookup
-	Quotas     QuotaChecker
-	Verifier   VerifyExecutor
-	Telemetry  TelemetryRecorder
-	Invariants *telemetry.InvariantMetrics
-	Now        func() time.Time
+	Store       Store
+	Audit       *audit.Recorder
+	Box         *secret.Box
+	Targets     TargetLookup
+	Quotas      QuotaChecker
+	Verifier    VerifyExecutor
+	Provisioner TrialInstanceProvisioner
+	Telemetry   TelemetryRecorder
+	Invariants  *telemetry.InvariantMetrics
+	Now         func() time.Time
 }
 
 func NewService(opts Options) *Service {
@@ -55,15 +57,16 @@ func NewService(opts Options) *Service {
 		nowFn = time.Now
 	}
 	return &Service{
-		store:      opts.Store,
-		audit:      opts.Audit,
-		box:        opts.Box,
-		targets:    opts.Targets,
-		quotas:     opts.Quotas,
-		verifier:   opts.Verifier,
-		telemetry:  opts.Telemetry,
-		invariants: opts.Invariants,
-		now:        nowFn,
+		store:       opts.Store,
+		audit:       opts.Audit,
+		box:         opts.Box,
+		targets:     opts.Targets,
+		quotas:      opts.Quotas,
+		verifier:    opts.Verifier,
+		provisioner: opts.Provisioner,
+		telemetry:   opts.Telemetry,
+		invariants:  opts.Invariants,
+		now:         nowFn,
 	}
 }
 
@@ -202,13 +205,17 @@ func (s *Service) StartRun(ctx context.Context, in StartRunInput) (Run, error) {
 }
 
 type ClaimTrialInput struct {
-	TenantID       string
-	ProjectID      string
-	RunID          string
-	SuiteID        string
-	ActorID        string
-	Arm            ArmSpec
-	TargetID       string
+	TenantID      string
+	ProjectID     string
+	RunID         string
+	SuiteID       string
+	ActorID       string
+	Arm           ArmSpec
+	TargetID      string
+	InstanceClass string
+	// InstanceID binds a pre-provisioned ephemeral AgentEval instance (internal use only; never
+	// exposed over HTTP). When empty and a provisioner is configured, ClaimTrial provisions a fresh
+	// ephemeral instance whose immutable lease is pinned to the new trial in the same transaction.
 	InstanceID     string
 	EvalApprovalID string
 }
@@ -227,7 +234,7 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 	now := s.now().UTC()
 	var out Trial
 	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
-	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		active, err := q.CountActiveEvalTrialsForRoute(ctx, sqlc.CountActiveEvalTrialsForRouteParams{
 			TenantID:     in.TenantID,
 			RouteGroupID: in.Arm.RouteGroupID,
@@ -268,14 +275,29 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			approvalArg = pgtype.Text{String: appr.ID, Valid: true}
 		}
 		var instArg pgtype.Text
+		trialID := ids.New(ids.EvalTrial)
 		if instID := strings.TrimSpace(in.InstanceID); instID != "" {
 			if err := checkTrialInstanceBindable(ctx, q, in.TenantID, in.ProjectID, instID); err != nil {
 				return err
 			}
 			instArg = pgtype.Text{String: instID, Valid: true}
+		} else if s.provisioner != nil {
+			instID, err := s.provisioner.ProvisionTrialInstance(ctx, q, tx, TrialInstanceRequest{
+				TenantID:      in.TenantID,
+				ProjectID:     in.ProjectID,
+				OwnerID:       in.ActorID,
+				TrialID:       trialID,
+				TargetID:      in.TargetID,
+				InstanceClass: strings.TrimSpace(in.InstanceClass),
+				MaxLifetime:   DefaultTrialInstanceLifetime,
+			})
+			if err != nil {
+				return err
+			}
+			instArg = pgtype.Text{String: instID, Valid: true}
 		}
 		row, err := q.CreateEvalTrial(ctx, sqlc.CreateEvalTrialParams{
-			ID:                 ids.New(ids.EvalTrial),
+			ID:                 trialID,
 			TenantID:           in.TenantID,
 			RunID:              in.RunID,
 			SuiteID:            in.SuiteID,
@@ -301,6 +323,7 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			"target_id":        out.TargetID,
 			"eval_approval_id": out.EvalApprovalID,
 			"max_concurrency":  out.MaxConcurrency,
+			"instance_id":      out.InstanceID,
 		})
 	})
 	if err != nil {
@@ -371,7 +394,8 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 
 	grader := EvaluateDeterministicGraders(verifyRes, in.Mutation, in.Contract)
 	var out Trial
-	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+	instanceReleased := false
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		// Re-load current trial state in case concurrent revocation already transitioned it to blocked.
 		curRow, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
 		if err != nil {
@@ -450,11 +474,22 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 			return err
 		}
 		out = mapTrialRow(updated)
+		// Release the trial's ephemeral sandbox in the same transaction once its ledger is aggregated.
+		// Only instances whose immutable lease proves agent_eval + this trial are ever released; the
+		// EphemeralLeaseSweeper reclaims anything left behind once max_lifetime expires.
+		if instanceBound && s.provisioner != nil {
+			released, rerr := s.provisioner.ReleaseTrialInstance(ctx, q, tx, in.TenantID, tr.InstanceID, tr.ID)
+			if rerr != nil {
+				return rerr
+			}
+			instanceReleased = released
+		}
 		return s.recordAudit(ctx, q, in.TenantID, in.ActorID, "completeEvalTrial", "eval_trial", out.ID, map[string]any{
-			"status":       out.Status,
-			"block_reason": out.BlockReason,
-			"requests":     out.LedgerSummary.RequestCount,
-			"failovers":    out.LedgerSummary.FailoverCount,
+			"status":            out.Status,
+			"block_reason":      out.BlockReason,
+			"requests":          out.LedgerSummary.RequestCount,
+			"failovers":         out.LedgerSummary.FailoverCount,
+			"instance_released": instanceReleased,
 		})
 	})
 	if err != nil {

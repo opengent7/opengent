@@ -13137,8 +13137,12 @@ type CheckSandboxDriverRequest struct {
 type ClaimEvalTrialRequest struct {
 	Arm            EvalArmSpec `json:"arm"`
 	EvalApprovalId *string     `json:"eval_approval_id,omitempty"`
-	InstanceId     *string     `json:"instance_id,omitempty"`
-	TargetId       string      `json:"target_id"`
+
+	// InstanceClass 临时沙箱实例规格键，省略时使用租户默认规格（仍受租户/项目配额约束）
+	InstanceClass *string `json:"instance_class,omitempty"`
+
+	// TargetId 既有租户执行目标；平台在同一事务内于该目标上为本试炼创建临时（ephemeral）沙箱实例，租约不可变地钉死到本试炼
+	TargetId string `json:"target_id"`
 }
 
 // ClusterInfo K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
@@ -28427,7 +28431,7 @@ type ServerInterface interface {
 	// FinishEvalRun 汇总 Trial 级 A/B 结果并结束评测运行
 	// (POST /eval/runs/{run}/_actions/finish)
 	FinishEvalRun(c *gin.Context, run string, params FinishEvalRunParams)
-	// ClaimEvalTrial 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验
+	// ClaimEvalTrial 认领单次 AgentEval 试炼并为其供给临时沙箱实例（仅使用既有租户目标、规格与配额，校验
 	// (POST /eval/runs/{run}/trials)
 	ClaimEvalTrial(c *gin.Context, run string, params ClaimEvalTrialParams)
 	// ListEvalSuites 列出租户 AgentEval 套件
@@ -69620,7 +69624,7 @@ type StrictServerInterface interface {
 	// FinishEvalRun 汇总 Trial 级 A/B 结果并结束评测运行
 	// (POST /eval/runs/{run}/_actions/finish)
 	FinishEvalRun(ctx context.Context, request FinishEvalRunRequestObject) (FinishEvalRunResponseObject, error)
-	// ClaimEvalTrial 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验
+	// ClaimEvalTrial 认领单次 AgentEval 试炼并为其供给临时沙箱实例（仅使用既有租户目标、规格与配额，校验
 	// (POST /eval/runs/{run}/trials)
 	ClaimEvalTrial(ctx context.Context, request ClaimEvalTrialRequestObject) (ClaimEvalTrialResponseObject, error)
 	// ListEvalSuites 列出租户 AgentEval 套件

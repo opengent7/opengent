@@ -137,7 +137,7 @@ func (a *API) ClaimEvalTrial(ctx context.Context, req gen.ClaimEvalTrialRequestO
 	tr, err := requireBody(req.Body, func(b *gen.ClaimEvalTrialRequest) (eval.Trial, error) {
 		return a.Evals.TenantClaimTrial(ctx, req.Run, eval.ClaimTrialInput{
 			TargetID:       b.TargetId,
-			InstanceID:     deref(b.InstanceId),
+			InstanceClass:  deref(b.InstanceClass),
 			EvalApprovalID: deref(b.EvalApprovalId),
 			Arm:            evalArmFromDTO(b.Arm),
 		})

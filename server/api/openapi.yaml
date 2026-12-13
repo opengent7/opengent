@@ -21420,7 +21420,7 @@ paths:
           minLength: 1
     post:
       operationId: claimEvalTrial
-      summary: 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验 #31 审批与每路由并发）
+      summary: 认领单次 AgentEval 试炼并为其供给临时沙箱实例（仅使用既有租户目标、规格与配额，校验 #31 审批与每路由并发）
       tags: [agent-eval]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -37731,8 +37731,10 @@ components:
       properties:
         target_id:
           type: string
-        instance_id:
+          description: 既有租户执行目标；平台在同一事务内于该目标上为本试炼创建临时（ephemeral）沙箱实例，租约不可变地钉死到本试炼
+        instance_class:
           type: string
+          description: 临时沙箱实例规格键，省略时使用租户默认规格（仍受租户/项目配额约束）
         eval_approval_id:
           type: string
         arm:

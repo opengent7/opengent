@@ -4027,7 +4027,7 @@ class CheckSandboxDriverRequest(_ExtraModel[Any]):
 class ClaimEvalTrialRequest(_ExtraModel[Any]):
     target_id: str
     arm: EvalArmSpec
-    instance_id: Unset | str = UNSET
+    instance_class: Unset | str = UNSET
     eval_approval_id: Unset | str = UNSET
 
 
