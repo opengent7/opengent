@@ -734,6 +734,8 @@ func TestInstanceAndPreviewStripIdenticalPlatformCredentials(t *testing.T) {
 			buildReq := func() *http.Request {
 				r := httptest.NewRequest(http.MethodGet, "https://env.example.com"+tc.rawURL, nil)
 				r.Header.Set(AuthorizationHeader, tc.platformAuth)
+				r.Header.Set("X-OpenGent-Trial-Id", "spoofed_trial_1")
+				r.Header.Set("X-OpenGent-Trial-Run", "spoofed_run_1")
 				if tc.customAuth != "" {
 					r.Header.Set("Authorization", tc.customAuth)
 				}
@@ -757,6 +759,12 @@ func TestInstanceAndPreviewStripIdenticalPlatformCredentials(t *testing.T) {
 			for label, out := range map[string]*http.Request{"instance": prInst.Out, "preview": prPrev.Out} {
 				if got := out.Header.Get(AuthorizationHeader); got != "" {
 					t.Errorf("%s: leaked %s=%q", label, AuthorizationHeader, got)
+				}
+				if got := out.Header.Get("X-OpenGent-Trial-Id"); got != "" {
+					t.Errorf("%s: leaked X-OpenGent-Trial-Id=%q", label, got)
+				}
+				if got := out.Header.Get("X-OpenGent-Trial-Run"); got != "" {
+					t.Errorf("%s: leaked X-OpenGent-Trial-Run=%q", label, got)
 				}
 				if out.URL.Query().Has(TicketParam) {
 					t.Errorf("%s: leaked %s in query %q", label, TicketParam, out.URL.RawQuery)

@@ -503,6 +503,36 @@ func (p *instanceProxy) acquireWebSocket(id string) (func(), bool) {
 	}, true
 }
 
+// scrubInstanceForwardRequest enforces the shared Gateway-to-instance credential
+// scrubbing contract across both instanceProxy and previewProxy:
+//   - strips X-OpenGent-Authorization, any client-supplied X-OpenGent-Trial* headers (D-144),
+//   - removes og_ticket from query parameters,
+//   - strips non-WebSocket Upgrade headers,
+//   - strips platform cookies og_gw and og_pv while keeping app cookies intact.
+func scrubInstanceForwardRequest(in, out *http.Request) {
+	out.Header.Del(AuthorizationHeader)
+	stripPrefixedHeaders(out.Header, "X-OpenGent-Trial")
+	q := out.URL.Query()
+	if q.Has(TicketParam) {
+		q.Del(TicketParam)
+		out.URL.RawQuery = q.Encode()
+	}
+	if !isWebSocketUpgrade(in) {
+		out.Header.Del("Upgrade")
+	}
+	stripCookie(out.Header, SessionCookie)
+	stripCookie(out.Header, PreviewCookie)
+}
+
+func stripPrefixedHeaders(h http.Header, prefix string) {
+	lowerPrefix := strings.ToLower(prefix)
+	for k := range h {
+		if strings.HasPrefix(strings.ToLower(k), lowerPrefix) {
+			h.Del(k)
+		}
+	}
+}
+
 func (p *instanceProxy) rewrite(pr *httputil.ProxyRequest) {
 	route, _ := pr.In.Context().Value(routeKey{}).(Route)
 	pr.SetURL(&url.URL{Scheme: "https", Host: route.InstanceID})
@@ -510,17 +540,7 @@ func (p *instanceProxy) rewrite(pr *httputil.ProxyRequest) {
 	pr.Out.Host = pr.In.Host
 	pr.SetXForwarded()
 	pr.Out.Header.Set("X-Forwarded-Proto", p.o.PublicScheme)
-	pr.Out.Header.Del(AuthorizationHeader)
-	q := pr.Out.URL.Query()
-	if q.Has(TicketParam) {
-		q.Del(TicketParam)
-		pr.Out.URL.RawQuery = q.Encode()
-	}
-	if !isWebSocketUpgrade(pr.In) {
-		pr.Out.Header.Del("Upgrade")
-	}
-	stripCookie(pr.Out.Header, SessionCookie)
-	stripCookie(pr.Out.Header, PreviewCookie)
+	scrubInstanceForwardRequest(pr.In, pr.Out)
 }
 
 func stripCookie(h http.Header, name string) {

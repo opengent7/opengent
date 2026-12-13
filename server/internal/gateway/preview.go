@@ -347,18 +347,7 @@ func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 	pr.SetXForwarded()
 	pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
 	pr.Out.Header.Set("X-Forwarded-Proto", p.o.PublicScheme)
-	pr.Out.Header.Del(AuthorizationHeader)
-	// 任意路径上携带的 og_ticket 均须剥离，不转发给实例内服务。
-	q := pr.Out.URL.Query()
-	if q.Has(TicketParam) {
-		q.Del(TicketParam)
-		pr.Out.URL.RawQuery = q.Encode()
-	}
-	if !isWebSocketUpgrade(pr.In) {
-		pr.Out.Header.Del("Upgrade")
-	}
-	stripCookie(pr.Out.Header, PreviewCookie)
-	stripCookie(pr.Out.Header, SessionCookie)
+	scrubInstanceForwardRequest(pr.In, pr.Out)
 }
 
 // 以 ALPN 声明预览、SNI 传端口；旧版 Runtime Agent 不协商预览协议时拒绝，防误送到 T3。

@@ -481,6 +481,15 @@ type ActionOptions struct {
 	IdempotencyKey string
 }
 
+// NormalizeAction collapses legacy ActionDelete+Force options into the single
+// canonical domain.ActionForceDelete action at the service boundary.
+func NormalizeAction(action domain.InstanceAction, opts ActionOptions) domain.InstanceAction {
+	if action == domain.ActionDelete && opts.Force {
+		return domain.ActionForceDelete
+	}
+	return action
+}
+
 var auditActions = map[domain.InstanceAction]string{
 	domain.ActionStart: "startInstance", domain.ActionStop: "stopInstance", domain.ActionDelete: "deleteInstance",
 	domain.ActionForceDelete: "deleteInstance", domain.ActionUndelete: "undeleteInstance", domain.ActionRetry: "retryInstance",
@@ -488,9 +497,7 @@ var auditActions = map[domain.InstanceAction]string{
 }
 
 func (s *InstanceService) Act(ctx context.Context, instanceID string, action domain.InstanceAction, opts ActionOptions) (*InstanceOp, error) {
-	if action == domain.ActionDelete && opts.Force {
-		action = domain.ActionForceDelete
-	}
+	action = NormalizeAction(action, opts)
 	if _, ok := auditActions[action]; !ok {
 		return nil, fmt.Errorf("unsupported instance action %q", action)
 	}

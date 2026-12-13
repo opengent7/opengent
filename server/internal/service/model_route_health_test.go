@@ -149,9 +149,9 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 		}
 	}
 
-	snaps, drainKey, gwInstID, _, batches, ok := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
-	if !ok || len(snaps) != len(cands) || batches < 2 || client.healthCalls != batches || drainKey != "2001|mgw_last/acct_last" || gwInstID != "mgwinst_fake_batch" {
-		t.Fatalf("byte-bounded health batching mismatch: ok=%v len=%d batches=%d calls=%d key=%q inst=%q", ok, len(snaps), batches, client.healthCalls, drainKey, gwInstID)
+	fetched := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
+	if !fetched.Reachable || len(fetched.Candidates) != len(cands) || fetched.BatchCount < 2 || client.healthCalls != fetched.BatchCount || fetched.DrainActiveKey != "2001|mgw_last/acct_last" || fetched.GatewayInstanceID != "mgwinst_fake_batch" {
+		t.Fatalf("byte-bounded health batching mismatch: fetched=%+v calls=%d", fetched, client.healthCalls)
 	}
 	const gatewayMaxBody = 2 << 20
 	for i, req := range client.healthReqs {
@@ -222,11 +222,11 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 
 	realClient := gateway.NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 	realSvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).WithHealthClient(realClient)
-	realSnaps, _, realInstID, _, realBatches, realOK := realSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
-	if !realOK || len(realSnaps) != len(cands) || realBatches < 2 || realInstID == "" {
-		t.Fatalf("real Gateway mTLS multibyte health failed: ok=%v len=%d batches=%d inst=%q", realOK, len(realSnaps), realBatches, realInstID)
+	realFetched := realSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
+	if !realFetched.Reachable || len(realFetched.Candidates) != len(cands) || realFetched.BatchCount < 2 || realFetched.GatewayInstanceID == "" {
+		t.Fatalf("real Gateway mTLS multibyte health failed: fetched=%+v", realFetched)
 	}
-	if _, err := realSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", realInstID, "usr_1", "aud_1", targets, true); err != nil {
+	if _, err := realSvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", realFetched.GatewayInstanceID, "usr_1", "aud_1", targets, true); err != nil {
 		t.Fatalf("real Gateway mTLS multibyte reset failed: %v", err)
 	}
 }
@@ -299,8 +299,7 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 		t.Run("multi-batch-health/"+tc.name, func(t *testing.T) {
 			s := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
 				WithHealthClient(&sequenceHealthClient{healthIDs: tc.ids})
-			_, _, _, _, _, ok := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "order", cands)
-			if ok {
+			if res := s.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "order", cands); res.Reachable {
 				t.Fatalf("%s: fetchHealthSnapshots must refuse to splice unidentified/mismatched replicas", tc.name)
 			}
 		})
@@ -308,9 +307,9 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 
 	singleSvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).
 		WithHealthClient(&sequenceHealthClient{healthIDs: []string{""}})
-	snaps, _, instID, _, batches, ok := singleSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "order", cands[:1])
-	if !ok || len(snaps) != 1 || batches != 1 || instID != "" {
-		t.Fatalf("single-batch legacy read should remain compatible: ok=%v len=%d batches=%d inst=%q", ok, len(snaps), batches, instID)
+	singleFetched := singleSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "order", cands[:1])
+	if !singleFetched.Reachable || len(singleFetched.Candidates) != 1 || singleFetched.BatchCount != 1 || singleFetched.GatewayInstanceID != "" {
+		t.Fatalf("single-batch legacy read should remain compatible: fetched=%+v", singleFetched)
 	}
 
 	s := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).

@@ -295,7 +295,7 @@ func TestProjectPagination(t *testing.T) {
 }
 
 type auditRow struct {
-	tenantID, actorRole, result, code, requestedTenant string
+	tenantID, actorID, actorRole, resourceType, resourceID, result, code, requestedTenant string
 }
 
 func auditRows(t *testing.T, action, resourceID, altResourceID string) []auditRow {
@@ -310,7 +310,8 @@ func auditRows(t *testing.T, action, resourceID, altResourceID string) []auditRo
 		t.Fatal(err)
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT coalesce(tenant_id, ''), actor_role, result,
+		SELECT coalesce(tenant_id, ''), coalesce(actor_id, ''), actor_role,
+		       coalesce(resource_type, ''), coalesce(resource_id, ''), result,
 		       coalesce(params_digest->>'code', ''), coalesce(params_digest->>'requested_tenant', '')
 		FROM audit_logs WHERE action = $1 AND (resource_id IN ($2, $3) OR tenant_id = $2)
 		ORDER BY created_at, id`, action, resourceID, altResourceID)
@@ -321,7 +322,7 @@ func auditRows(t *testing.T, action, resourceID, altResourceID string) []auditRo
 	var out []auditRow
 	for rows.Next() {
 		var r auditRow
-		if err := rows.Scan(&r.tenantID, &r.actorRole, &r.result, &r.code, &r.requestedTenant); err != nil {
+		if err := rows.Scan(&r.tenantID, &r.actorID, &r.actorRole, &r.resourceType, &r.resourceID, &r.result, &r.code, &r.requestedTenant); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, r)

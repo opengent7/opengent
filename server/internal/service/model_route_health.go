@@ -545,18 +545,18 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 	gatewayInstanceID := ""
 	checkedAt := now
 	if s.healthClient != nil {
-		snaps, drainActiveKey, gwInstanceID, gwCheckedAt, batchCount, gwOK := s.fetchHealthSnapshots(ctx, tenantID, rev.ID, strategy.Strategy, queryCands)
-		if gwOK && len(snaps) == len(refs) {
+		fetched := s.fetchHealthSnapshots(ctx, tenantID, rev.ID, strategy.Strategy, queryCands)
+		if fetched.Reachable && len(fetched.Candidates) == len(refs) {
 			gatewayReachable = true
-			gatewayInstanceID = gwInstanceID
-			if !gwCheckedAt.IsZero() {
-				checkedAt = gwCheckedAt.UTC()
+			gatewayInstanceID = fetched.GatewayInstanceID
+			if !fetched.CheckedAt.IsZero() {
+				checkedAt = fetched.CheckedAt.UTC()
 			}
-			if batchCount > 1 && strategy.Strategy == domain.RouteStrategyDrain {
-				reconcileBatchedDrainActive(queryCands, snaps, drainActiveKey)
+			if fetched.BatchCount > 1 && strategy.Strategy == domain.RouteStrategyDrain {
+				reconcileBatchedDrainActive(queryCands, fetched.Candidates, fetched.DrainActiveKey)
 			}
 			for i, ref := range refs {
-				sn := snaps[i]
+				sn := fetched.Candidates[i]
 				ac := &outMembers[ref.memberIdx].Accounts[ref.acctIdx]
 				ac.Inflight = sn.Inflight
 				ac.Queued = sn.Queued
@@ -697,11 +697,22 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 	}
 }
 
+// healthSnapshotFetch unifies batched Gateway health reads into one typed result,
+// preventing callers from mixing partial candidates with an unreachable or mismatched replica.
+type healthSnapshotFetch struct {
+	Candidates        []gateway.RouteHealthCandidateResult
+	DrainActiveKey    string
+	GatewayInstanceID string
+	CheckedAt         time.Time
+	BatchCount        int
+	Reachable         bool
+}
+
 func (s *ModelRouteGroupService) fetchHealthSnapshots(
 	ctx context.Context,
 	tenantID, revisionID, execStrategy string,
 	queryCands []gateway.RouteHealthCandidateQuery,
-) ([]gateway.RouteHealthCandidateResult, string, string, time.Time, int, bool) {
+) healthSnapshotFetch {
 	if len(queryCands) == 0 {
 		gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
 			TenantID:   tenantID,
@@ -710,9 +721,16 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 			Candidates: nil,
 		})
 		if gwErr != nil {
-			return nil, "", "", time.Time{}, 0, false
+			return healthSnapshotFetch{}
 		}
-		return []gateway.RouteHealthCandidateResult{}, gwResp.DrainActiveKey, gwResp.GatewayInstanceID, gwResp.CheckedAt, 1, true
+		return healthSnapshotFetch{
+			Candidates:        []gateway.RouteHealthCandidateResult{},
+			DrainActiveKey:    gwResp.DrainActiveKey,
+			GatewayInstanceID: gwResp.GatewayInstanceID,
+			CheckedAt:         gwResp.CheckedAt,
+			BatchCount:        1,
+			Reachable:         true,
+		}
 	}
 	chunks := splitByCountAndJSONBytes(queryCands, maxRouteHealthBatchSize, maxRouteHealthBatchBytes)
 	all := make([]gateway.RouteHealthCandidateResult, 0, len(queryCands))
@@ -730,14 +748,14 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 			Candidates: chunk,
 		})
 		if gwErr != nil || len(gwResp.Candidates) != len(chunk) {
-			return nil, "", "", time.Time{}, 0, false
+			return healthSnapshotFetch{}
 		}
 		if multiBatch {
 			// 多批次读取必须每批都返回非空且一致的 gateway_instance_id，防止滚动升级期间把旧版与新版或不同副本快照混拼。
 			if gwResp.GatewayInstanceID == "" {
 				slog.WarnContext(ctx, "multi-batch route group health response missing gateway_instance_id; refusing to splice unidentified replicas",
 					"tenant_id", tenantID, "revision_id", revisionID, "batch", i)
-				return nil, "", "", time.Time{}, 0, false
+				return healthSnapshotFetch{}
 			}
 			if firstInstanceID == "" {
 				firstInstanceID = gwResp.GatewayInstanceID
@@ -745,7 +763,7 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 				slog.WarnContext(ctx, "route group health batch hit different gateway replica; refusing to splice mixed snapshots",
 					"tenant_id", tenantID, "revision_id", revisionID, "batch", i,
 					"first_gateway_instance_id", firstInstanceID, "gateway_instance_id", gwResp.GatewayInstanceID)
-				return nil, "", "", time.Time{}, 0, false
+				return healthSnapshotFetch{}
 			}
 		} else if gwResp.GatewayInstanceID != "" {
 			firstInstanceID = gwResp.GatewayInstanceID
@@ -758,7 +776,14 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 		}
 		all = append(all, gwResp.Candidates...)
 	}
-	return all, drainKey, firstInstanceID, checkedAt, len(chunks), true
+	return healthSnapshotFetch{
+		Candidates:        all,
+		DrainActiveKey:    drainKey,
+		GatewayInstanceID: firstInstanceID,
+		CheckedAt:         checkedAt,
+		BatchCount:        len(chunks),
+		Reachable:         true,
+	}
 }
 
 func splitByCountAndJSONBytes[T any](items []T, maxCount, maxBytes int) [][]T {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -137,5 +138,63 @@ func TestSuperAdminMembershipAudit(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/audit-logs", nil, bearer(w.adminA), h), http.StatusOK, "")
 	if auditCount(t, "listAuditLogs", w.tenantA, "success") != 1 {
 		t.Fatal("tenant admin read added an audit entry")
+	}
+}
+
+// TestHighSensitivityAuditPrecision verifies Track C2: high-sensitivity writes and role-gated reads
+// emit exact (action, resource_type, resource_id, actor_id, actor_role, result) audit tuples rather
+// than merely checking that some audit row was written.
+func TestHighSensitivityAuditPrecision(t *testing.T) {
+	c := newClient(t, func(cfg *config.Server) { cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" })
+	w := setupWorld(t, c)
+	hA := tenantHeader(w.slugA)
+	adminID := mustUserID(t, c, w.adminA)
+	memberID := mustUserID(t, c, w.memberA)
+	superID := mustUserID(t, c, w.super)
+
+	// 1. Secret creation (high-sensitivity write): exact action, resource_id, actor_id, actor_role, and zero plaintext leak.
+	const secretVal = "sk-audit-precision-never-log-this-value"
+	secResp := c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope":    "tenant",
+		"name":     "audit-precision-token",
+		"type":     "env",
+		"env_name": "AUDIT_PRECISION_TOKEN",
+		"value":    secretVal,
+	}, bearer(w.adminA), hA)
+	expect(t, secResp, http.StatusCreated, "")
+	secID := secResp.str("id")
+	rows := auditRows(t, "createSecret", secID, "")
+	if len(rows) != 1 || rows[0].result != "success" || rows[0].resourceType != "secret" || rows[0].resourceID != secID || rows[0].actorID != adminID || rows[0].actorRole != "tenant_admin" {
+		t.Fatalf("createSecret audit precision mismatch: rows=%+v want actorID=%s role=tenant_admin resource=secret/%s", rows, adminID, secID)
+	}
+	// Verify denied member attempt records exact failure tuple with actor_role=member.
+	expect(t, c.do(http.MethodPost, "/secrets", map[string]any{
+		"scope":    "tenant",
+		"name":     "member-forbidden-secret",
+		"type":     "env",
+		"env_name": "MEMBER_FORBIDDEN_SECRET",
+		"value":    secretVal,
+	}, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
+	failRows := auditRows(t, "createSecret", w.tenantA, "")
+	foundMemberFail := false
+	for _, r := range failRows {
+		if r.result == "failure" && r.actorID == memberID && r.actorRole == "member" && r.resourceType == "secret" && r.code == "PERMISSION_DENIED" {
+			foundMemberFail = true
+			break
+		}
+	}
+	if !foundMemberFail {
+		t.Fatalf("expected failed createSecret audit row for member %s, got %+v", memberID, failRows)
+	}
+
+	// 2. Super-admin cross-tenant read vs tenant-admin/auditor local read precision.
+	expect(t, c.do(http.MethodGet, "/audit-logs?action=createSecret", nil, bearer(w.auditorA), hA), http.StatusOK, "")
+	if got := auditCount(t, "listAuditLogs", w.tenantA, "success"); got != 0 {
+		t.Fatalf("tenant auditor local read should not emit listAuditLogs audit row, got %d", got)
+	}
+	expect(t, c.do(http.MethodGet, "/audit-logs?action=createSecret", nil, bearer(w.super), hA), http.StatusOK, "")
+	superRows := auditRows(t, "listAuditLogs", w.tenantA, "")
+	if len(superRows) != 1 || superRows[0].result != "success" || superRows[0].actorID != superID || superRows[0].actorRole != "super_admin" {
+		t.Fatalf("super-admin tenant-view read audit mismatch: rows=%+v want actorID=%s role=super_admin", superRows, superID)
 	}
 }

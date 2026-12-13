@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/service/variantretry"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -38,92 +39,86 @@ func TestFailVariantBuildPreservesRetryStateOnDBError(t *testing.T) {
 	wantErr := errors.New("db write timeout")
 	svc := &ImageBuildService{
 		store: errStore{err: wantErr},
-		variantFails: map[string]variantFailState{
-			"cib_1": {attempts: 5, firstAttempt: now.Add(-10 * time.Minute), nextRetry: now},
-		},
 	}
+	svc.variantRetries.Seed("cib_1", variantretry.State{Attempts: 5, FirstAttempt: now.Add(-10 * time.Minute), NextRetry: now})
 	err := svc.failVariantBuild(context.Background(), sqlc.CustomImageBuild{ID: "cib_1", TenantID: "tnt_1"}, "failed", now)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("failVariantBuild err = %v, want %v", err, wantErr)
 	}
-	fs, ok := svc.variantFails["cib_1"]
-	if !ok || fs.attempts != 5 {
-		t.Fatalf("variantFails should be preserved after DB failure, got ok=%v state=%+v", ok, fs)
+	fs, ok := svc.variantRetries.Lookup("cib_1")
+	if !ok || fs.Attempts != 5 {
+		t.Fatalf("variantRetries should be preserved after DB failure, got ok=%v state=%+v", ok, fs)
 	}
 }
 
 func TestRecordVariantFailSkippedAfterConcurrentCancel(t *testing.T) {
 	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
-	svc := &ImageBuildService{
-		variantFails:    map[string]variantFailState{},
-		variantInFlight: map[string]uint64{},
-	}
+	svc := &ImageBuildService{}
 	b := sqlc.CustomImageBuild{ID: "cib_cancel_mid_synth", TenantID: "tnt_1"}
-	tok := svc.beginVariantSynth(b.ID)
-	defer svc.endVariantSynth(b.ID, tok)
+	tok := svc.variantRetries.Begin(b.ID)
+	defer svc.variantRetries.End(b.ID, tok)
 
 	// CancelBuild runs while synthesis is in flight.
 	svc.clearVariantFail(b.ID)
 
-	recorded, cancelled := svc.recordVariantFailIfQueued(context.Background(), b, tok, variantFailState{
-		tenantID:     b.TenantID,
-		attempts:     1,
-		firstAttempt: now,
-		nextRetry:    now.Add(30 * time.Second),
+	outcome := svc.recordVariantFailIfQueued(context.Background(), b, tok, variantretry.State{
+		TenantID:     b.TenantID,
+		Attempts:     1,
+		FirstAttempt: now,
+		NextRetry:    now.Add(30 * time.Second),
 	}, now)
-	if recorded || !cancelled {
-		t.Fatalf("expected cancelled in-flight synthesis not to re-record failure state, got recorded=%v cancelled=%v", recorded, cancelled)
+	if outcome != variantretry.OutcomeCancelled {
+		t.Fatalf("expected cancelled in-flight synthesis not to re-record failure state, got outcome=%v", outcome)
 	}
-	if _, exists := svc.variantFails[b.ID]; exists {
-		t.Fatalf("variantFails should remain empty for cancelled build %s", b.ID)
+	if _, exists := svc.variantRetries.Lookup(b.ID); exists {
+		t.Fatalf("variantRetries should remain empty for cancelled build %s", b.ID)
 	}
 }
 
 func TestRecordVariantFailDoesNotInsertOnStatusQueryError(t *testing.T) {
 	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
-	existing := variantFailState{
-		tenantID:     "tnt_1",
-		attempts:     2,
-		firstAttempt: now.Add(-2 * time.Minute),
-		nextRetry:    now.Add(1 * time.Minute),
+	existing := variantretry.State{
+		TenantID:     "tnt_1",
+		Attempts:     2,
+		FirstAttempt: now.Add(-2 * time.Minute),
+		NextRetry:    now.Add(1 * time.Minute),
 	}
 	svc := &ImageBuildService{
-		store:           errStore{err: errors.New("db timeout")},
-		variantFails:    map[string]variantFailState{"cib_existing": existing},
-		variantInFlight: map[string]uint64{},
+		store: errStore{err: errors.New("db timeout")},
 	}
+	svc.variantRetries.Seed("cib_existing", existing)
 
 	// Unknown status for a build without an entry must NOT insert a new record (prevents cross-replica cancel leak).
 	bNew := sqlc.CustomImageBuild{ID: "cib_new", TenantID: "tnt_1"}
-	tokNew := svc.beginVariantSynth(bNew.ID)
-	defer svc.endVariantSynth(bNew.ID, tokNew)
-	recorded, cancelled := svc.recordVariantFailIfQueued(context.Background(), bNew, tokNew, variantFailState{
-		tenantID:     bNew.TenantID,
-		attempts:     1,
-		firstAttempt: now,
-		nextRetry:    now.Add(30 * time.Second),
+	tokNew := svc.variantRetries.Begin(bNew.ID)
+	defer svc.variantRetries.End(bNew.ID, tokNew)
+	outcome := svc.recordVariantFailIfQueued(context.Background(), bNew, tokNew, variantretry.State{
+		TenantID:     bNew.TenantID,
+		Attempts:     1,
+		FirstAttempt: now,
+		NextRetry:    now.Add(30 * time.Second),
 	}, now)
-	if recorded || cancelled {
-		t.Fatalf("new build on status error: got recorded=%v cancelled=%v, want false/false", recorded, cancelled)
+	if outcome != variantretry.OutcomeUnknownStatus {
+		t.Fatalf("new build on status error: got outcome=%v, want OutcomeUnknownStatus", outcome)
 	}
-	if _, exists := svc.variantFails[bNew.ID]; exists {
-		t.Fatalf("variantFails must not insert entry when queued status could not be confirmed")
+	if _, exists := svc.variantRetries.Lookup(bNew.ID); exists {
+		t.Fatalf("variantRetries must not insert entry when queued status could not be confirmed")
 	}
 
 	// Unknown status for a build that already has backoff state must preserve the existing state.
 	bExisting := sqlc.CustomImageBuild{ID: "cib_existing", TenantID: "tnt_1"}
-	tokExisting := svc.beginVariantSynth(bExisting.ID)
-	defer svc.endVariantSynth(bExisting.ID, tokExisting)
-	recorded, cancelled = svc.recordVariantFailIfQueued(context.Background(), bExisting, tokExisting, variantFailState{
-		tenantID:     bExisting.TenantID,
-		attempts:     3,
-		firstAttempt: existing.firstAttempt,
-		nextRetry:    now.Add(5 * time.Minute),
+	tokExisting := svc.variantRetries.Begin(bExisting.ID)
+	defer svc.variantRetries.End(bExisting.ID, tokExisting)
+	outcome = svc.recordVariantFailIfQueued(context.Background(), bExisting, tokExisting, variantretry.State{
+		TenantID:     bExisting.TenantID,
+		Attempts:     3,
+		FirstAttempt: existing.FirstAttempt,
+		NextRetry:    now.Add(5 * time.Minute),
 	}, now)
-	if recorded || cancelled {
-		t.Fatalf("existing build on status error: got recorded=%v cancelled=%v, want false/false", recorded, cancelled)
+	if outcome != variantretry.OutcomeUnknownStatus {
+		t.Fatalf("existing build on status error: got outcome=%v, want OutcomeUnknownStatus", outcome)
 	}
-	got, exists := svc.variantFails[bExisting.ID]
+	got, exists := svc.variantRetries.Lookup(bExisting.ID)
 	if !exists || got != existing {
 		t.Fatalf("existing backoff state should be preserved on status error, got exists=%v state=%+v want=%+v", exists, got, existing)
 	}
@@ -131,18 +126,14 @@ func TestRecordVariantFailDoesNotInsertOnStatusQueryError(t *testing.T) {
 
 func TestPruneVariantFailsRemovesExpiredEntriesOnSweep(t *testing.T) {
 	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
-	svc := &ImageBuildService{
-		variantFails: map[string]variantFailState{
-			"cib_old":   {tenantID: "tnt_1", attempts: 2, firstAttempt: now.Add(-25 * time.Hour), nextRetry: now},
-			"cib_fresh": {tenantID: "tnt_1", attempts: 1, firstAttempt: now.Add(-10 * time.Minute), nextRetry: now},
-		},
-		variantInFlight: map[string]uint64{},
-	}
+	svc := &ImageBuildService{}
+	svc.variantRetries.Seed("cib_old", variantretry.State{TenantID: "tnt_1", Attempts: 2, FirstAttempt: now.Add(-25 * time.Hour), NextRetry: now})
+	svc.variantRetries.Seed("cib_fresh", variantretry.State{TenantID: "tnt_1", Attempts: 1, FirstAttempt: now.Add(-10 * time.Minute), NextRetry: now})
 	svc.pruneVariantFails(context.Background(), now)
-	if _, exists := svc.variantFails["cib_old"]; exists {
+	if _, exists := svc.variantRetries.Lookup("cib_old"); exists {
 		t.Fatalf("expected expired entry cib_old to be pruned on sweep")
 	}
-	if _, exists := svc.variantFails["cib_fresh"]; !exists {
+	if _, exists := svc.variantRetries.Lookup("cib_fresh"); !exists {
 		t.Fatalf("expected fresh entry cib_fresh to remain")
 	}
 }
