@@ -16,7 +16,10 @@ import (
 // og-init OpRunVerify inside ephemeral runtime verification instances (D-144 R2 / M2).
 const GateBStepRunnerBinary = "/opt/opengent/bin/og-gate-b-step"
 
-const gateBStepTimeoutSeconds = 30
+const (
+	gateBStepTimeoutSeconds        = 30
+	gateBRestartStepTimeoutSeconds = 60
+)
 
 // RuntimeGateBInstanceClient is the minimal mTLS ControlPort client satisfied by *lifecycle.Controller.
 type RuntimeGateBInstanceClient interface {
@@ -53,10 +56,14 @@ func (d *RuntimeAgentGateBDriver) ExecuteStep(ctx context.Context, inst sqlc.Age
 		beforeRestarts = st.Restarts
 	}
 
+	timeoutSeconds := gateBStepTimeoutSeconds
+	if step == GateBStepRestartT3 {
+		timeoutSeconds = gateBRestartStepTimeoutSeconds
+	}
 	req := oginit.VerifyRequest{
 		RecipeID:       gateBRecipeID(cli, step),
 		Command:        []string{GateBStepRunnerBinary, "--cli", cli, "--step", step},
-		TimeoutSeconds: gateBStepTimeoutSeconds,
+		TimeoutSeconds: timeoutSeconds,
 		EgressProfile:  oginit.EgressProfileDefault,
 	}
 	res, err := d.client.RunVerify(ctx, inst, req)

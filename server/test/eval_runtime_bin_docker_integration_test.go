@@ -727,17 +727,25 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 			GateB     string `json:"gate_b"`
 		} `json:"coverage"`
 		GateB *struct {
-			Status             string `json:"status"`
+			RuntimeVariant     string `json:"runtime_variant"`
+			ExpectedSteps      int    `json:"expected_steps"`
+			ConsumedSteps      int    `json:"consumed_steps"`
+			UnmatchedHits      int    `json:"unmatched_hits"`
+			FallbackAttempts   int    `json:"fallback_attempts"`
 			T3RestartsObserved int    `json:"t3_restarts_observed"`
-			BodyRowsObserved   int64  `json:"body_rows_observed"`
-			FallbackAttempts   int64  `json:"fallback_attempts"`
+			RequiredT3Restarts int    `json:"required_t3_restarts"`
+			BodyPayloadRows    int64  `json:"body_payload_rows"`
+			EvalPayloadRows    int64  `json:"eval_payload_rows"`
 		} `json:"gate_b"`
 	}
 	require.NoError(t, json.Unmarshal(latestVer.Report, &report))
 	require.Equal(t, "passed", report.Coverage.SelfCheck)
 	require.Equal(t, "passed", report.Coverage.GateB, "expected real Gate B passed inside full hardened Docker container; report=%s", string(latestVer.Report))
 	require.NotNil(t, report.GateB)
-	require.GreaterOrEqual(t, report.GateB.T3RestartsObserved, 1, "Gate B must observe real t3 SIGTERM restart PID change")
-	require.Equal(t, int64(0), report.GateB.BodyRowsObserved, "RuntimeVerification Gate B must persist ZERO body rows")
-	require.Equal(t, int64(0), report.GateB.FallbackAttempts, "RuntimeVerification Gate B must have ZERO fallback attempts")
+	require.Equal(t, report.GateB.ExpectedSteps, report.GateB.ConsumedSteps, "Gate B must consume all replay steps")
+	require.Equal(t, 0, report.GateB.UnmatchedHits, "Gate B must have ZERO unmatched replay hits")
+	require.GreaterOrEqual(t, report.GateB.T3RestartsObserved, report.GateB.RequiredT3Restarts, "Gate B must observe real t3 SIGTERM restart PID change")
+	require.Equal(t, int64(0), report.GateB.BodyPayloadRows, "RuntimeVerification Gate B must persist ZERO llm_request_payloads rows")
+	require.Equal(t, int64(0), report.GateB.EvalPayloadRows, "RuntimeVerification Gate B must persist ZERO eval_trial_payloads rows")
+	require.Equal(t, 0, report.GateB.FallbackAttempts, "RuntimeVerification Gate B must have ZERO fallback attempts")
 }

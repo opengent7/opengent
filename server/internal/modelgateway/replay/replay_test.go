@@ -221,3 +221,83 @@ func TestReplayPropertyUnmatchedNeverAdvances(t *testing.T) {
 		}
 	})
 }
+
+func TestDefaultGateBFixturesCoversAllD143Variants(t *testing.T) {
+	fixtures := DefaultGateBFixtures()
+	// 2^5 = 32 D-143 subsets (including base/t3 + full 5-CLI) + 2 legacy aliases (claude, claude+codex).
+	if len(fixtures) != 34 {
+		t.Fatalf("DefaultGateBFixtures count = %d, want 34", len(fixtures))
+	}
+
+	store := NewMemorySessionStore()
+	p := New(Options{Sessions: store, Fixtures: fixtures})
+
+	cases := []struct {
+		name      string
+		clis      []string
+		wantSteps int
+	}{
+		{name: "base-empty", clis: nil, wantSteps: 1},
+		{name: "base-t3", clis: []string{"t3"}, wantSteps: 1},
+		{name: "full-d143", clis: []string{"claude-code", "codex", "opencode", "pi", "antigravity"}, wantSteps: 5},
+		{name: "subset-claude-code-codex", clis: []string{"codex", "claude-code"}, wantSteps: 2},
+		{name: "legacy-claude-codex", clis: []string{"claude", "codex"}, wantSteps: 2},
+	}
+
+	seenDigests := make(map[string]string, len(cases))
+	for _, tc := range cases {
+		f := DefaultGateBFixtureForCLIs(tc.clis)
+		if len(f.Steps) != tc.wantSteps || f.RequiredT3Restarts != tc.wantSteps {
+			t.Fatalf("%s: steps=%d restarts=%d, want %d", tc.name, len(f.Steps), f.RequiredT3Restarts, tc.wantSteps)
+		}
+		d, err := f.Digest()
+		if err != nil {
+			t.Fatalf("%s: digest err=%v", tc.name, err)
+		}
+		if prev, ok := seenDigests[d]; ok && (prev != "base-empty" || tc.name != "base-t3") {
+			t.Fatalf("digest collision between %s and %s: %s", prev, tc.name, d)
+		}
+		seenDigests[d] = tc.name
+
+		key := SessionKey{TenantID: "tnt_v", VerificationRunID: "rvf_" + tc.name, InstanceCertID: "cert_" + tc.name}
+		if _, err := store.EnsureSession(context.Background(), key, d, len(f.Steps)); err != nil {
+			t.Fatalf("%s: ensure session: %v", tc.name, err)
+		}
+		ctx := WithSessionContext(context.Background(), SessionContext{Key: key, FixtureDigest: d})
+		clis := tc.clis
+		if len(clis) == 0 {
+			clis = []string{"t3"}
+		}
+		sorted := append([]string(nil), clis...)
+		// Replay fixture steps are canonically sorted by CLI name.
+		for i := range sorted {
+			for j := i + 1; j < len(sorted); j++ {
+				if sorted[j] < sorted[i] {
+					sorted[i], sorted[j] = sorted[j], sorted[i]
+				}
+			}
+		}
+		for _, cli := range sorted {
+			w := httptest.NewRecorder()
+			res, err := p.Call(ctx, modelgateway.CallRequest{
+				Protocol: wire.Chat,
+				Method:   http.MethodPost,
+				Path:     "v1/chat/completions",
+				Body:     GateBStepRequestBody(cli),
+			}, w)
+			if err != nil || res.StatusCode != http.StatusOK {
+				t.Fatalf("%s cli=%s: replay call failed status=%d err=%v", tc.name, cli, res.StatusCode, err)
+			}
+			if _, err := store.RecordT3Restart(context.Background(), key); err != nil {
+				t.Fatalf("%s cli=%s: record restart: %v", tc.name, cli, err)
+			}
+		}
+		st, err := store.GetSession(context.Background(), key)
+		if err != nil {
+			t.Fatalf("%s: get session: %v", tc.name, err)
+		}
+		if err := ValidateCompletion(st, f); err != nil {
+			t.Fatalf("%s: ValidateCompletion: %v", tc.name, err)
+		}
+	}
+}

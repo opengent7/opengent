@@ -12,8 +12,8 @@ import (
 
 func TestDefaultGateBFixturesDeterministicAndReplayable(t *testing.T) {
 	fixtures := DefaultGateBFixtures()
-	if len(fixtures) != 4 {
-		t.Fatalf("expected 4 standard variant fixtures, got %d", len(fixtures))
+	if len(fixtures) != 34 {
+		t.Fatalf("expected 34 standard D-143 + legacy variant fixtures, got %d", len(fixtures))
 	}
 
 	// Normalization & order invariance.

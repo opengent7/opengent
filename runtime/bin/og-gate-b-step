@@ -151,15 +151,26 @@ def issue_t3_reader_token() -> str:
     return parts[-1] if parts else ""
 
 
+CLI_BINARY_MAP = {
+    "claude-code": "claude",
+    "claude": "claude",
+    "codex": "codex",
+    "opencode": "opencode",
+    "pi": "pi",
+    "antigravity": "antigravity",
+}
+
+
 def check_cli_binary(cli: str) -> None:
     if cli == "t3":
         t3 = t3_bin()
         if not (os.path.isfile(t3) and os.access(t3, os.X_OK)) and not shutil.which("t3"):
             fail("t3 binary not found in runtime image")
         return
-    resolved = shutil.which(cli)
+    binary = CLI_BINARY_MAP.get(cli, cli)
+    resolved = shutil.which(binary)
     if not resolved:
-        fail(f"declared CLI {cli!r} is not on PATH")
+        fail(f"declared CLI {cli!r} (binary {binary!r}) is not on PATH")
     proc = subprocess.run(
         [resolved, "--version"],
         stdout=subprocess.DEVNULL,
@@ -168,7 +179,7 @@ def check_cli_binary(cli: str) -> None:
         check=False,
     )
     if proc.returncode != 0:
-        fail(f"declared CLI {cli!r} failed --version (exit={proc.returncode})")
+        fail(f"declared CLI {cli!r} (binary {binary!r}) failed --version (exit={proc.returncode})")
 
 
 def git_run(repo: pathlib.Path, *args: str) -> str:
@@ -439,7 +450,9 @@ def step_restart_t3(cli: str) -> None:
     except OSError as exc:
         fail(f"failed to signal t3 pid {old_pid}: {exc}")
 
-    deadline = time.monotonic() + 20.0
+    # og-init supervises T3 with exponential backoff capped at 30s across rapid consecutive restarts
+    # (e.g. 5 CLIs in a D-143 full runtime: 1s -> 2s -> 4s -> 8s -> 16s), so allow 50s headroom.
+    deadline = time.monotonic() + 50.0
     new_pid: int | None = None
     while time.monotonic() < deadline:
         cur = find_t3_pid()

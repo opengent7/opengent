@@ -95,10 +95,15 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 	}))
 	defer modelSrv.Close()
 
-	// 3. Fake t3 binary on PATH so `t3 auth session issue` succeeds and a real supervised process respawns on SIGTERM.
+	// 3. Fake t3 and claude binaries on PATH so `t3 auth session issue` and `--cli claude-code`
+	// binary mapping succeed, and a real supervised process respawns on SIGTERM.
 	tmp := t.TempDir()
 	fakeT3 := filepath.Join(tmp, "t3")
 	if err := os.WriteFile(fakeT3, []byte("#!/bin/sh\necho tok-gateb-123\n"), 0o755); err != nil { //nolint:gosec // test helper script
+		t.Fatal(err)
+	}
+	fakeClaude := filepath.Join(tmp, "claude")
+	if err := os.WriteFile(fakeClaude, []byte("#!/bin/sh\necho '2.1.300 (Claude Code)'\n"), 0o755); err != nil { //nolint:gosec // test helper script
 		t.Fatal(err)
 	}
 	pidFile := filepath.Join(tmp, "t3.pid")
@@ -183,6 +188,19 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 	}
 	if err := replay.ValidateCompletion(st, fixture); err != nil {
 		t.Fatalf("replay.ValidateCompletion failed after og-gate-b-step run: %v (state=%+v)", err, st)
+	}
+
+	// 5. Verify D-143 CLI key mapping (`claude-code` -> `claude` binary on PATH).
+	ccCmd := exec.Command(scriptPath, "--cli", "claude-code", "--step", "thread_create") //nolint:gosec // repo script path
+	ccCmd.Env = append(os.Environ(),
+		"HOME="+tmp,
+		"PATH="+tmp+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"OPENGENT_T3_BIN="+fakeT3,
+		"OPENGENT_T3_ADDR="+strings.TrimPrefix(t3Srv.URL, "http://"),
+		"OPENGENT_GATE_B_STATE_DIR="+stateDir,
+	)
+	if out, err := ccCmd.CombinedOutput(); err != nil {
+		t.Fatalf("claude-code thread_create failed: %v\noutput:\n%s", err, out)
 	}
 }
 

@@ -25,7 +25,11 @@ func PostgresImage() string {
 }
 
 // 返回超级用户连接串供迁移；应用查询须经 store.Open 切换 opengent_app 才触发 RLS。
+// 若显式设置 OPENGENT_TEST_DATABASE_URL（例如无本地 Docker 守护进程的纯 K8s 节点执行编译好的集成测试），直接复用该库。
 func StartPostgres(ctx context.Context) (url string, terminate func(), err error) {
+	if ext := strings.TrimSpace(os.Getenv("OPENGENT_TEST_DATABASE_URL")); ext != "" {
+		return ext, func() {}, nil
+	}
 	ctr, err := postgres.Run(ctx, PostgresImage(),
 		postgres.WithDatabase("opengent"), postgres.WithUsername("opengent"), postgres.WithPassword("opengent"),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").

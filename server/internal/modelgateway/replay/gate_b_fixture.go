@@ -70,13 +70,36 @@ func DefaultGateBFixtureForCLIs(clis []string) Fixture {
 	}
 }
 
+// StandardD143CLIs lists all canonical modular CLI keys defined by D-143 in deterministic sorted order.
+var StandardD143CLIs = []string{"antigravity", "claude-code", "codex", "opencode", "pi"}
+
 // DefaultGateBFixtures returns the canonical built-in synthetic Gate B fixtures registered in
-// Model Gateway's replay plugin for all standard D-143 runtime variants.
+// Model Gateway's replay plugin for all standard D-143 runtime variants (base + all 2^5 CLI
+// subsets including full) as well as legacy test aliases (claude, claude+codex).
 func DefaultGateBFixtures() []Fixture {
-	return []Fixture{
-		DefaultGateBFixtureForCLIs([]string{"t3"}),
-		DefaultGateBFixtureForCLIs([]string{"claude"}),
-		DefaultGateBFixtureForCLIs([]string{"codex"}),
-		DefaultGateBFixtureForCLIs([]string{"claude", "codex"}),
+	n := len(StandardD143CLIs)
+	totalSubsets := 1 << n
+	fixtures := make([]Fixture, 0, totalSubsets+2)
+	seen := make(map[string]struct{}, totalSubsets+2)
+	add := func(clis []string) {
+		f := DefaultGateBFixtureForCLIs(clis)
+		if _, dup := seen[f.FixtureID]; dup {
+			return
+		}
+		seen[f.FixtureID] = struct{}{}
+		fixtures = append(fixtures, f)
 	}
+	for mask := range totalSubsets {
+		var subset []string
+		for bit := range n {
+			if mask&(1<<bit) != 0 {
+				subset = append(subset, StandardD143CLIs[bit])
+			}
+		}
+		add(subset)
+	}
+	// Legacy aliases retained for existing unit/integration tests.
+	add([]string{"claude"})
+	add([]string{"claude", "codex"})
+	return fixtures
 }
