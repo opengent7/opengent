@@ -311,7 +311,7 @@ jobs:
           name: admin-web-dist
           path: admin-web/dist
       # 不加 --with-deps：runner 镜像预装了 Google Chrome 及其系统库；apt 镜像源实测多次以约 20 kB/s 卡住十分钟以上。
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
@@ -414,7 +414,7 @@ jobs:
           cache: pnpm
       - uses: astral-sh/setup-uv@v10.4.2
       - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
