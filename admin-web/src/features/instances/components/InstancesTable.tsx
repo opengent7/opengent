@@ -16,12 +16,14 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -60,6 +62,7 @@ type Instance = components["schemas"]["Instance"];
 type BulkAction = "hibernate" | "stop" | "delete";
 const STATES = Object.keys(STATUS_STYLES.instance).filter((s) => s !== "purged");
 const BULK: BulkAction[] = ["hibernate", "stop", "delete"];
+let bulkDeletePreviewSeq = 0;
 
 type InstancesTableProps = {
   tenant: string;
@@ -91,6 +94,7 @@ export function InstancesTable({
     action: BulkAction;
     eligible: Instance[];
     skipped: number;
+    openSeq: number;
   } | null>(null);
   const imageName = useImageNames(tenant, (query.data?.items ?? []).some(involvesCustomImage));
   const [selection, setSelection] = useState<RowSelectionState>({});
@@ -288,16 +292,39 @@ export function InstancesTable({
   const deletePreviewIds =
     bulkPending?.action === "delete" ? bulkPending.eligible.map((i) => i.id) : [];
   const deletePreview = useQuery({
-    queryKey: [...instanceKeys.all(tenant), "delete-preview", deletePreviewIds],
-    queryFn: () =>
-      api.instances.previewDelete({ body: { instance_ids: deletePreviewIds, force: false } }),
+    queryKey: [
+      ...instanceKeys.all(tenant),
+      "delete-preview",
+      bulkPending?.openSeq ?? 0,
+      deletePreviewIds,
+    ],
+    queryFn: ({ signal }) =>
+      api.instances.previewDelete({
+        body: { instance_ids: deletePreviewIds, force: false },
+        headers: { "X-OpenGent-Tenant": tenant },
+        signal,
+      }),
     enabled: deletePreviewIds.length > 0,
+    networkMode: "always",
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
     retry: false,
   });
+  const deletePreviewPending =
+    deletePreview.isPending || deletePreview.isFetching || deletePreview.isPaused;
+  const deletePreviewBlocked =
+    bulkPending?.action === "delete" &&
+    (deletePreviewPending || deletePreview.isError || !deletePreview.data);
   const requestBulk = (action: BulkAction) => {
     const eligible = selected.filter((i) => canRun(i.state, action));
     if (eligible.length === 0) return;
-    setBulkPending({ action, eligible, skipped: selected.length - eligible.length });
+    setBulkPending({
+      action,
+      eligible,
+      skipped: selected.length - eligible.length,
+      openSeq: ++bulkDeletePreviewSeq,
+    });
   };
   const bulkDescription = (req: { action: BulkAction; eligible: Instance[]; skipped: number }) => {
     const preview = req.eligible
@@ -487,6 +514,7 @@ export function InstancesTable({
             action: t(`instances:actions.${bulkPending.action}.label`),
             count: bulkPending.eligible.length,
           })}
+          confirmDisabled={deletePreviewBlocked}
           destructive={bulkPending.action === "stop" || bulkPending.action === "delete"}
           onConfirm={async () => {
             const { action, eligible } = bulkPending;
@@ -494,6 +522,17 @@ export function InstancesTable({
             void runBulkAction(action, eligible);
           }}
         >
+          {bulkPending.action === "delete" && deletePreviewPending ? (
+            <div
+              className="flex items-center gap-2 text-xs text-muted-foreground"
+              data-testid="bulk-delete-preview-loading"
+            >
+              <Spinner />
+              <span>{t("common:status.loading")}</span>
+            </div>
+          ) : bulkPending.action === "delete" && deletePreview.isError ? (
+            <ErrorAlert error={deletePreview.error} onRetry={() => void deletePreview.refetch()} />
+          ) : null}
           {bulkPending.action === "delete" && deletePreview.data ? (
             <Alert data-testid="bulk-delete-preview">
               <TriangleAlertIcon />

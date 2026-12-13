@@ -11,6 +11,54 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const backfillRuntimeVersionManifestMetadata = `-- name: BackfillRuntimeVersionManifestMetadata :one
+UPDATE runtime_versions
+SET installed_clis = CASE
+        WHEN installed_clis = '{}'::jsonb AND $1::jsonb <> '{}'::jsonb
+        THEN $1::jsonb
+        ELSE installed_clis
+    END,
+    cli_order = CASE
+        WHEN COALESCE(array_length(cli_order, 1), 0) = 0 AND COALESCE(array_length($2::text[], 1), 0) > 0
+        THEN $2::text[]
+        ELSE cli_order
+    END,
+    updated_at = now()
+WHERE id = $3
+RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order
+`
+
+type BackfillRuntimeVersionManifestMetadataParams struct {
+	InstalledClis []byte
+	CliOrder      []string
+	ID            string
+}
+
+// 仅在同 digest 已有记录缺失 installed_clis 或 cli_order 时安全补齐元数据，不覆盖已有非空字段或变更状态。
+func (q *Queries) BackfillRuntimeVersionManifestMetadata(ctx context.Context, arg BackfillRuntimeVersionManifestMetadataParams) (RuntimeVersion, error) {
+	row := q.db.QueryRow(ctx, backfillRuntimeVersionManifestMetadata, arg.InstalledClis, arg.CliOrder, arg.ID)
+	var i RuntimeVersion
+	err := row.Scan(
+		&i.ID,
+		&i.Version,
+		&i.ImageRef,
+		&i.T3Version,
+		&i.RuntimeAgentVersion,
+		&i.MinClientVersion,
+		&i.AgentConstraints,
+		&i.Status,
+		&i.IsDefault,
+		&i.BlockedReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Features,
+		&i.InstalledClis,
+		&i.ManifestSource,
+		&i.CliOrder,
+	)
+	return i, err
+}
+
 const clearDefaultRuntimeVersion = `-- name: ClearDefaultRuntimeVersion :exec
 UPDATE runtime_versions SET is_default = false, updated_at = now() WHERE is_default
 `

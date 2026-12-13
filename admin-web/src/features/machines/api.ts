@@ -8,6 +8,7 @@ import {
 import { useEffect, useRef } from "react";
 
 import { api } from "~/api/client";
+import { getSessionEpoch } from "~/features/auth/session";
 import { tenantKeys } from "~/features/tenants/api";
 import type { SSHInstallRequest } from "~/features/machines/schema";
 
@@ -111,7 +112,9 @@ export function useCreateSSHInstall(tenant: string, target: string) {
       api.targets.createSSHInstall({ path: { target }, headers: tenantHeaders(tenant), body }),
     gcTime: 0,
     retry: false,
-    onSuccess: (install) => {
+    onMutate: () => getSessionEpoch(),
+    onSuccess: (install, _vars, epoch) => {
+      if (getSessionEpoch() !== epoch) return;
       queryClient.setQueryData(machineKeys.sshInstall(tenant, target, install.id), install);
     },
   });

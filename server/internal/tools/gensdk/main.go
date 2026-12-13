@@ -412,7 +412,24 @@ func run(specPath, dir string) error {
 	return writeErrorCodes(dir, s.Components.Schemas.ErrorCode.Enum)
 }
 
+// 在已发布 Go SDK 后才新增可选 query 参数的操作：保留原无 params 方法签名（内部传 nil）以维护源码兼容，
+// 并额外生成 <Name>WithOptions 供需要显式传 params 的新调用方使用。
+var compatOptionalParamsOps = map[string]bool{
+	"connectInstance":        true,
+	"connectBreakGlassGrant": true,
+}
+
 func (g *genClient) writeMethod(w *bytes.Buffer, o operation, used map[string]bool) error {
+	if compatOptionalParamsOps[o.operationID] {
+		if err := g.writeMethodVariant(w, o, o.name, true, used); err != nil {
+			return err
+		}
+		return g.writeMethodVariant(w, o, o.name+"WithOptions", false, used)
+	}
+	return g.writeMethodVariant(w, o, o.name, false, used)
+}
+
+func (g *genClient) writeMethodVariant(w *bytes.Buffer, o operation, methodName string, omitParams bool, used map[string]bool) error {
 	base := pascal(o.operationID)
 	ft, ok := g.methods[base+"WithResponse"]
 	if !ok {
@@ -424,7 +441,7 @@ func (g *genClient) writeMethod(w *bytes.Buffer, o operation, used map[string]bo
 	var params, args []string
 	for _, f := range ft.Params.List {
 		if star, ok := f.Type.(*ast.StarExpr); ok && len(f.Names) == 1 && f.Names[0].Name == "params" {
-			if id, ok := star.X.(*ast.Ident); ok && g.headerOnly(id.Name) {
+			if id, ok := star.X.(*ast.Ident); ok && (omitParams || g.headerOnly(id.Name)) {
 				args = append(args, "nil")
 				continue
 			}
@@ -459,23 +476,23 @@ func (g *genClient) writeMethod(w *bytes.Buffer, o operation, used map[string]bo
 	if _, ok := g.rawMethods[base]; !ok {
 		return fmt.Errorf("raw client method %s not found", base)
 	}
-	fmt.Fprintf(w, "// %s 调用 %s（%s %s）。\n", o.name, o.operationID, strings.ToUpper(o.method), o.path)
+	fmt.Fprintf(w, "// %s 调用 %s（%s %s）。\n", methodName, o.operationID, strings.ToUpper(o.method), o.path)
 	call := fmt.Sprintf("r.c.raw.%s(%s)", base, strings.Join(args, ", "))
 	if len(fields) == 0 {
 		fmt.Fprintf(w, "func (r *%sResource) %s(%s) error {\n\treturn doNoContent(%s)\n}\n\n",
-			o.ns, o.name, strings.Join(params, ", "), call)
+			o.ns, methodName, strings.Join(params, ", "), call)
 		return nil
 	}
 	rt := g.expr(g.qualify(fields[0].typ, used))
 	if star, ok := fields[0].typ.(*ast.StarExpr); ok {
 		if _, isStruct := star.X.(*ast.StructType); isStruct {
 			fmt.Fprintf(w, "func (r *%sResource) %s(%s) (out %s, err error) {\n\tresp, err := %s\n\treturn doJSONFor(out, resp, err)\n}\n\n",
-				o.ns, o.name, strings.Join(params, ", "), rt, call)
+				o.ns, methodName, strings.Join(params, ", "), rt, call)
 			return nil
 		}
 		elem := g.expr(g.qualify(star.X, used))
 		fmt.Fprintf(w, "func (r *%sResource) %s(%s) (%s, error) {\n\treturn doJSON[%s](%s)\n}\n\n",
-			o.ns, o.name, strings.Join(params, ", "), rt, elem, call)
+			o.ns, methodName, strings.Join(params, ", "), rt, elem, call)
 		return nil
 	}
 	return fmt.Errorf("response field %s.%s has non-pointer type %s", base+"Resp", fields[0].name, rt)

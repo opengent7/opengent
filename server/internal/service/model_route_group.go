@@ -899,43 +899,9 @@ func publishRouteGroupTx(ctx context.Context, q *sqlc.Queries, clk clock.Clock, 
 	if err != nil {
 		return nil, nil, err
 	}
-	cands := make([]domain.PublishCandidate, 0, len(draft.Members))
-	pluginByProvider := make(map[string]string, len(draft.Members))
-	for _, m := range draft.Members {
-		p, e, err := lookupCatalog(ctx, q, tenantID, m)
-		if err != nil {
-			return nil, nil, err
-		}
-		c := domain.PublishCandidate{
-			Member: m, ProviderFound: p.ID != "", ProviderStatus: p.Status, ProviderAllowed: p.AllowedProjectIds,
-			ProviderPluginKey: p.PluginKey,
-		}
-		if p.ID != "" {
-			hasURL := providerHasProtocolURL(p, m.Protocol)
-			c.ProviderHasURL = &hasURL
-			pluginByProvider[p.ID] = p.PluginKey
-		}
-		if e != nil {
-			c.EntryFound, c.EntryEnabled, c.EntryProtocols = true, e.Enabled, e.Protocols
-		}
-		cands = append(cands, c)
-	}
-	if err := domain.ValidatePublishWithManual(cur.Status, cur.Strategy, cur.ManualMemberRef, cur.AllowedProjectIds, cands); err != nil {
-		details := map[string]any{"status": cur.Status}
-		var problem domain.PublishProblem
-		if errors.As(err, &problem) {
-			details["member_index"] = problem.Index
-		}
-		return nil, nil, errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(details)
-	}
-	var normalizedCR *domain.ContentRoutingPolicy
-	if draft.ContentRouting.Active() && cur.Strategy != domain.RouteStrategyManual {
-		if normalizedCR, err = domain.NormalizeContentRouting(draft.ContentRouting, len(draft.Members)); err != nil {
-			return nil, nil, gatewayFieldErr(err)
-		}
-		if err := validateDecisionModelPublish(ctx, q, tenantID, normalizedCR); err != nil {
-			return nil, nil, err
-		}
+	pluginByProvider, normalizedCR, err := validateRouteGroupPublishCandidates(ctx, q, tenantID, cur, draft.Members, draft.ContentRouting)
+	if err != nil {
+		return nil, nil, err
 	}
 	stratSnap, snapMembers := domain.CompilePublishSnapshot(
 		cur.Strategy, cur.AffinityMode, cur.SinkMode,
@@ -1135,6 +1101,56 @@ func validateDecisionModelDraft(ctx context.Context, q *sqlc.Queries, tenantID s
 		return invalidArgument("content_routing.decision_model.protocol", fmt.Errorf("the catalog entry does not support protocol %s", d.Protocol))
 	}
 	return nil
+}
+
+func validateRouteGroupPublishCandidates(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID string,
+	cur sqlc.ModelRouteGroup,
+	members []domain.RouteMember,
+	contentRouting *domain.ContentRoutingPolicy,
+) (map[string]string, *domain.ContentRoutingPolicy, error) {
+	cands := make([]domain.PublishCandidate, 0, len(members))
+	pluginByProvider := make(map[string]string, len(members))
+	for _, m := range members {
+		p, e, err := lookupCatalog(ctx, q, tenantID, m)
+		if err != nil {
+			return nil, nil, err
+		}
+		c := domain.PublishCandidate{
+			Member: m, ProviderFound: p.ID != "", ProviderStatus: p.Status, ProviderAllowed: p.AllowedProjectIds,
+			ProviderPluginKey: p.PluginKey,
+		}
+		if p.ID != "" {
+			hasURL := providerHasProtocolURL(p, m.Protocol)
+			c.ProviderHasURL = &hasURL
+			pluginByProvider[p.ID] = p.PluginKey
+		}
+		if e != nil {
+			c.EntryFound, c.EntryEnabled, c.EntryProtocols = true, e.Enabled, e.Protocols
+		}
+		cands = append(cands, c)
+	}
+	if err := domain.ValidatePublishWithManual(cur.Status, cur.Strategy, cur.ManualMemberRef, cur.AllowedProjectIds, cands); err != nil {
+		details := map[string]any{"status": cur.Status}
+		var problem domain.PublishProblem
+		if errors.As(err, &problem) {
+			details["member_index"] = problem.Index
+		}
+		return nil, nil, errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(details)
+	}
+	var normalizedCR *domain.ContentRoutingPolicy
+	if contentRouting.Active() && cur.Strategy != domain.RouteStrategyManual {
+		var err error
+		if normalizedCR, err = domain.NormalizeContentRouting(contentRouting, len(members)); err != nil {
+			return nil, nil, gatewayFieldErr(err)
+		}
+		if err := validateDecisionModelPublish(ctx, q, tenantID, normalizedCR); err != nil {
+			return nil, nil, err
+		}
+	}
+	return pluginByProvider, normalizedCR, nil
 }
 
 func validateDecisionModelPublish(ctx context.Context, q *sqlc.Queries, tenantID string, cr *domain.ContentRoutingPolicy) error {

@@ -1,12 +1,14 @@
 package tunnel
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"strconv"
@@ -320,7 +322,11 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	h.mu.Unlock()
 	log.InfoContext(ctx, "node connected", "hostname", hello.GetNode().GetHostname(), "agent_version", hello.GetNode().GetAgentVersion())
 	ownerDone := h.claim(ctx, nodeID, log)
-	var msgWg sync.WaitGroup
+	var (
+		msgMu     sync.Mutex
+		msgClosed bool
+		msgWg     sync.WaitGroup
+	)
 	defer func() {
 		close(s.done)
 		// 写流循环退出后排空未触碰 Send 的同步请求并回报离线拒绝，防调用方永久阻塞。
@@ -343,7 +349,10 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		h.mu.Unlock()
 		cancel() // defer LIFO：须先取消归属续期并删记录，不能等外层 cancel
 		<-ownerDone
-		// 等待在途的 ev.message 处理完成后再回调 disconnected，防止离线状态被乱序覆盖。
+		// 与 recv 协程共享 msgMu 关闭准入，确保所有已准入的 ev.message 完成后再回调 disconnected，且绝不会与 Wait 竞态 Add。
+		msgMu.Lock()
+		msgClosed = true
+		msgMu.Unlock()
 		msgWg.Wait()
 		if instance && h.cfg.Egress != nil && !h.Connected(nodeID) {
 			h.cfg.Egress.Forget(nodeID)
@@ -361,6 +370,7 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 
 	if err := stream.Send(&tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_HelloAck{HelloAck: &tunnelv1.HelloAck{
 		NodeId: nodeID, HeartbeatIntervalSeconds: int32(min(h.cfg.HeartbeatInterval/time.Second, 3600)), //nolint:gosec // 已限制在 1 小时以内
+		SupportsControlReject: true,
 	}}}); err != nil {
 		return err
 	}
@@ -384,11 +394,18 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			if ni := msg.GetNodeInfo(); ni != nil {
 				s.durableStopAck.Store(ni.GetDurableStopAck())
 			}
-			if ctx.Err() != nil {
-				recvErr <- ctx.Err()
+			if rej := msg.GetOpenStreamRejected(); rej != nil {
+				h.failPendingStream(nodeID, rej.GetStreamId(), rej.GetError())
+				continue
+			}
+			msgMu.Lock()
+			if msgClosed || ctx.Err() != nil {
+				msgMu.Unlock()
+				recvErr <- cmp.Or(ctx.Err(), io.EOF)
 				return
 			}
 			msgWg.Add(1)
+			msgMu.Unlock()
 			err = ev.message(msgCtx, nodeID, msg)
 			msgWg.Done()
 			if errors.Is(err, ErrNodeRemoved) {
@@ -468,6 +485,9 @@ func checkInstanceMessage(instanceID string, msg *tunnelv1.AgentMessage) error {
 			}
 		}
 		return nil
+	case *tunnelv1.AgentMessage_OpenStreamRejected:
+		// failPendingStream 会按 p.nodeID == nodeID 校验归属，实例只能拒绝自己的挂起流。
+		return nil
 	case *tunnelv1.AgentMessage_Reconcile:
 		for _, st := range m.Reconcile.GetInstances() {
 			if st.GetInstanceId() != instanceID {
@@ -537,6 +557,28 @@ func (h *Hub) Owner(ctx context.Context, nodeID string) (string, bool, error) {
 	octx, cancel := context.WithTimeout(ctx, ownerOpTimeout)
 	defer cancel()
 	return h.cfg.Owners.Get(octx, ownerKey(nodeID))
+}
+
+func (h *Hub) failPendingStream(nodeID, streamID, errText string) {
+	if streamID == "" {
+		return
+	}
+	h.mu.Lock()
+	p, ok := h.pending[streamID]
+	if ok && p.nodeID == nodeID {
+		delete(h.pending, streamID)
+	}
+	h.mu.Unlock()
+	if !ok || p.nodeID != nodeID {
+		return
+	}
+	if errText == "" {
+		errText = "agent rejected open stream"
+	}
+	select {
+	case p.ready <- openResult{err: fmt.Errorf("node %s could not open stream: %s", nodeID, errText)}:
+	case <-p.done:
+	}
 }
 
 func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {

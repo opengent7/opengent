@@ -77,5 +77,27 @@ describe("exportAudit", () => {
     expect(res.items.map((x) => x.id)).toEqual(["aud_1", "aud_2"]);
     expect(res.truncated).toBe(false);
     expect(listSpy).toHaveBeenCalledTimes(2);
+    for (const call of listSpy.mock.calls) {
+      expect(call[0]?.headers).toEqual({ "X-OpenGent-Tenant": "acme" });
+    }
+  });
+
+  it("aborts multi-page export when signal aborts between pages", async () => {
+    const controller = new AbortController();
+    const listSpy = vi.spyOn(api.auditLogs, "list").mockImplementationOnce(async () => {
+      controller.abort();
+      return { items: [SAMPLE], next_page_token: "p2" };
+    });
+
+    await expect(
+      collectAuditLogsForExport(
+        "acme",
+        { range: "7d" },
+        { items: [SAMPLE], next_page_token: "p2" },
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy.mock.calls[0]?.[0]?.headers).toEqual({ "X-OpenGent-Tenant": "acme" });
   });
 });

@@ -255,3 +255,38 @@ export const idempotentWrites: readonly (readonly [string, string])[] = [
   ["PUT", "/tenants/{tenant}/sso"],
   ["POST", "/tenants/{tenant}/sso:test"],
 ];
+
+/** 契约声明了 security: [] 的公开/无会话操作（方法与路径模板）：401 不触发会话自动刷新或 onSessionExpired。 */
+export const publicOperations: readonly (readonly [string, string])[] = [
+  ["POST", "/auth/login"],
+  ["POST", "/auth/logout"],
+  ["POST", "/auth/native/token"],
+  ["POST", "/auth/oidc:verification-info"],
+  ["POST", "/auth/oidc:verify"],
+  ["GET", "/auth/oidc/{tenant_slug}/authorize"],
+  ["GET", "/auth/oidc/{tenant_slug}/callback"],
+  ["POST", "/auth/refresh"],
+  ["POST", "/auth/signup"],
+  ["GET", "/auth/signup-options"],
+  ["POST", "/auth/signup:verify"],
+  ["GET", "/auth/sso-route"],
+  ["GET", "/brand-assets/{asset}"],
+  ["GET", "/branding"],
+  ["GET", "/desktop-releases/policy"],
+  ["GET", "/healthz"],
+  ["POST", "/invitations:accept"],
+  ["POST", "/invitations:preview"],
+  ["GET", "/mcp-oauth/callback"],
+  ["GET", "/registry/token"],
+];
+
+/** 契约声明通过 Set-Cookie 写入或清除 __Host-og_refresh 的认证操作（方法与路径模板）：串行化防串号。 */
+export const refreshCookieOperations: readonly (readonly [string, string])[] = [
+  ["POST", "/auth/login"],
+  ["POST", "/auth/logout"],
+  ["POST", "/auth/oidc:verify"],
+  ["GET", "/auth/oidc/{tenant_slug}/authorize"],
+  ["GET", "/auth/oidc/{tenant_slug}/callback"],
+  ["POST", "/auth/refresh"],
+  ["POST", "/auth/signup:verify"],
+];

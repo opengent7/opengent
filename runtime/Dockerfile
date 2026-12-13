@@ -45,7 +45,7 @@ RUN --mount=type=cache,id=runtime-npm-claude-${TARGETARCH},target=/root/.npm \
     mkdir -p /out-claude-code/usr/local /out-claude-code/opt/opengent/runtime.d/cli \
  && npm install -g --prefix /out-claude-code/usr/local "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && /out-claude-code/usr/local/bin/claude --version \
- && printf '{"key":"claude-code","version":"%s"}\n' "${CLAUDE_CODE_VERSION}" > /out-claude-code/opt/opengent/runtime.d/cli/claude-code.json \
+ && printf '{"key":"claude-code","version":"%s","order":1}\n' "${CLAUDE_CODE_VERSION}" > /out-claude-code/opt/opengent/runtime.d/cli/claude-code.json \
  && chmod -R a+rX /out-claude-code && chmod 0644 /out-claude-code/opt/opengent/runtime.d/cli/claude-code.json \
  && rm -rf /root/.config /root/.cache /root/.local /root/.claude*
 
@@ -56,7 +56,7 @@ RUN --mount=type=cache,id=runtime-npm-codex-${TARGETARCH},target=/root/.npm \
     mkdir -p /out-codex/usr/local /out-codex/opt/opengent/runtime.d/cli \
  && npm install -g --prefix /out-codex/usr/local "@openai/codex@${CODEX_VERSION}" \
  && /out-codex/usr/local/bin/codex --version \
- && printf '{"key":"codex","version":"%s"}\n' "${CODEX_VERSION}" > /out-codex/opt/opengent/runtime.d/cli/codex.json \
+ && printf '{"key":"codex","version":"%s","order":2}\n' "${CODEX_VERSION}" > /out-codex/opt/opengent/runtime.d/cli/codex.json \
  && chmod -R a+rX /out-codex && chmod 0644 /out-codex/opt/opengent/runtime.d/cli/codex.json \
  && rm -rf /root/.config /root/.cache /root/.local /root/.codex
 
@@ -77,7 +77,7 @@ RUN --mount=type=cache,id=runtime-npm-opencode-${TARGETARCH},target=/root/.npm \
     fi \
  && rm -rf /out-opencode/usr/local/lib/node_modules/@opencode/cli/node_modules/@opencode \
  && /out-opencode/usr/local/bin/opencode --version \
- && printf '{"key":"opencode","version":"%s"}\n' "${OPENCODE_VERSION}" > /out-opencode/opt/opengent/runtime.d/cli/opencode.json \
+ && printf '{"key":"opencode","version":"%s","order":3}\n' "${OPENCODE_VERSION}" > /out-opencode/opt/opengent/runtime.d/cli/opencode.json \
  && chmod -R a+rX /out-opencode && chmod 0644 /out-opencode/opt/opengent/runtime.d/cli/opencode.json \
  && rm -rf /root/.config /root/.cache /root/.local /root/.opencode
 
@@ -88,7 +88,7 @@ RUN --mount=type=cache,id=runtime-npm-pi-${TARGETARCH},target=/root/.npm \
     mkdir -p /out-pi/usr/local /out-pi/opt/opengent/runtime.d/cli \
  && npm install -g --prefix /out-pi/usr/local "@earendil-works/pi-coding-agent@${PI_VERSION}" \
  && /out-pi/usr/local/bin/pi --version \
- && printf '{"key":"pi","version":"%s"}\n' "${PI_VERSION}" > /out-pi/opt/opengent/runtime.d/cli/pi.json \
+ && printf '{"key":"pi","version":"%s","order":4}\n' "${PI_VERSION}" > /out-pi/opt/opengent/runtime.d/cli/pi.json \
  && chmod -R a+rX /out-pi && chmod 0644 /out-pi/opt/opengent/runtime.d/cli/pi.json \
  && rm -rf /root/.config /root/.cache /root/.local /root/.pi
 
@@ -115,7 +115,7 @@ RUN set -eu; case "$(uname -m)" in \
     chmod -R a+rX /out-antigravity/opt/antigravity && chmod a+rx "$bin"; \
     AGY_CLI_DISABLE_AUTO_UPDATE=true "$bin" --version >/dev/null; \
     ln -sf "$rel" /out-antigravity/usr/local/bin/antigravity && ln -sf "$rel" /out-antigravity/usr/local/bin/agy; \
-    printf '{"key":"antigravity","version":"%s"}\n' "${ANTIGRAVITY_VERSION}" > /out-antigravity/opt/opengent/runtime.d/cli/antigravity.json; \
+    printf '{"key":"antigravity","version":"%s","order":5}\n' "${ANTIGRAVITY_VERSION}" > /out-antigravity/opt/opengent/runtime.d/cli/antigravity.json; \
     chmod 0644 /out-antigravity/opt/opengent/runtime.d/cli/antigravity.json
 
 # ---------------------------------------------------------------------------

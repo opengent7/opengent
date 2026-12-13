@@ -140,6 +140,7 @@ export function NotificationsMenu() {
                         to={dest.to as never}
                         params={("params" in dest ? dest.params : undefined) as never}
                         search={("search" in dest ? dest.search : undefined) as never}
+                        preload={false}
                         className={rowClass}
                         onClick={() => {
                           if (!n.read_at) markRead.mutate(n.id);

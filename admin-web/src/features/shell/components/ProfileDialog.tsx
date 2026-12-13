@@ -18,6 +18,7 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { meKeys } from "~/features/auth/api";
+import { getSessionEpoch } from "~/features/auth/session";
 import { useMe } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -38,9 +39,14 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
   const dirty = trimmed !== initialName.trim();
 
   const save = useApiMutation({
-    mutationFn: () => api.me.update({ body: { name: trimmed } }),
+    mutationFn: async () => {
+      const epoch = getSessionEpoch();
+      const next = await api.me.update({ body: { name: trimmed } });
+      return { next, epoch };
+    },
     success: t("shell:profile.saved"),
-    onSuccess: (next) => {
+    onSuccess: ({ next, epoch }) => {
+      if (getSessionEpoch() !== epoch || next.user.id !== me.user.id) return;
       queryClient.setQueryData(meKeys.me(), next);
       onOpenChange(false);
     },

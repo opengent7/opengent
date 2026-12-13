@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -458,6 +459,131 @@ func revokeBreakGlassGrantsFor(
 	return revoked, nil
 }
 
+type connectLockHint struct {
+	kind      string
+	ownerID   string
+	projectID string
+}
+
+func sortedUniqueUsers(ids ...string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" || slices.Contains(out, id) {
+			continue
+		}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (s *BreakGlassService) validateConnectGrant(ctx context.Context, q *sqlc.Queries, tenantID, grantID string, p authz.Principal, now time.Time, lockHint *connectLockHint) (sqlc.BreakGlassGrant, sqlc.AgentInstance, error) {
+	lockForCommit := lockHint != nil
+	if lockForCommit {
+		// 严格与成员禁用（member.go）、移出项目（project.go）、创建分享（instance_share.go）保持一致的全局锁序：
+		// memberships（按 user_id 升序）→ project_members（按 user_id 升序）→ break_glass_grants，杜绝 AB-BA 死锁。
+		if lockHint.kind == domain.GrantKindShare {
+			users := sortedUniqueUsers(p.UserID, lockHint.ownerID)
+			for _, uid := range users {
+				m, merr := q.GetMembershipForShare(ctx, sqlc.GetMembershipForShareParams{TenantID: tenantID, UserID: uid})
+				if errors.Is(merr, pgx.ErrNoRows) || (merr == nil && m.Status != "active") {
+					return sqlc.BreakGlassGrant{}, sqlc.AgentInstance{}, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
+				} else if merr != nil {
+					return sqlc.BreakGlassGrant{}, sqlc.AgentInstance{}, merr
+				}
+			}
+			for _, uid := range users {
+				if _, perr := q.GetProjectMemberRoleForShare(ctx, sqlc.GetProjectMemberRoleForShareParams{
+					TenantID: tenantID, ProjectID: lockHint.projectID, UserID: uid,
+				}); errors.Is(perr, pgx.ErrNoRows) {
+					if uid == p.UserID {
+						return sqlc.BreakGlassGrant{}, sqlc.AgentInstance{}, errs.New(errs.CodePermissionDenied, "you are no longer a member of the instance's project")
+					}
+					return sqlc.BreakGlassGrant{}, sqlc.AgentInstance{}, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
+				} else if perr != nil {
+					return sqlc.BreakGlassGrant{}, sqlc.AgentInstance{}, perr
+				}
+			}
+		} else if !p.SuperAdmin {
+			m, merr := q.GetMembershipForShare(ctx, sqlc.GetMembershipForShareParams{TenantID: tenantID, UserID: p.UserID})
+			if errors.Is(merr, pgx.ErrNoRows) || (merr == nil && m.Status != "active") {
+				return sqlc.BreakGlassGrant{}, sqlc.AgentInstance{}, errs.New(errs.CodePermissionDenied, "only tenant admins and project admins can use break-glass access")
+			} else if merr != nil {
+				return sqlc.BreakGlassGrant{}, sqlc.AgentInstance{}, merr
+			}
+			if _, perr := q.GetProjectMemberRoleForShare(ctx, sqlc.GetProjectMemberRoleForShareParams{
+				TenantID: tenantID, ProjectID: lockHint.projectID, UserID: p.UserID,
+			}); perr != nil && !errors.Is(perr, pgx.ErrNoRows) {
+				return sqlc.BreakGlassGrant{}, sqlc.AgentInstance{}, perr
+			}
+		}
+	}
+	g, err := s.load(ctx, q, tenantID, grantID, p, lockForCommit)
+	if err != nil {
+		return sqlc.BreakGlassGrant{}, sqlc.AgentInstance{}, err
+	}
+	if g.RequesterID != p.UserID {
+		return g, sqlc.AgentInstance{}, errs.New(errs.CodePermissionDenied, "only the requester can use the grant")
+	}
+	if g.Status != domain.BreakGlassActive || !g.ExpiresAt.Time.After(now) {
+		return g, sqlc.AgentInstance{}, errs.New(errs.CodeInvalidState, "the grant is not active").WithDetails(map[string]any{"status": g.Status})
+	}
+	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: g.InstanceID})
+	if err != nil {
+		return g, sqlc.AgentInstance{}, err
+	}
+	if g.OwnerID != inst.OwnerID {
+		return g, inst, errs.New(errs.CodePermissionDenied, "the grant is no longer valid after instance transfer")
+	}
+	if lockForCommit && (g.Kind != lockHint.kind || inst.OwnerID != lockHint.ownerID || inst.ProjectID != lockHint.projectID) {
+		return g, inst, errs.New(errs.CodePermissionDenied, "the grant is no longer valid")
+	}
+	proj, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: inst.ProjectID})
+	if err != nil {
+		return g, inst, notFoundOr(err, "project")
+	}
+	if err := projectActive(proj); err != nil {
+		return g, inst, err
+	}
+	if g.Kind == domain.GrantKindShare {
+		if !lockForCommit {
+			if _, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: tenantID, ProjectID: inst.ProjectID, UserID: p.UserID,
+			}); errors.Is(err, pgx.ErrNoRows) {
+				return g, inst, errs.New(errs.CodePermissionDenied, "you are no longer a member of the instance's project")
+			} else if err != nil {
+				return g, inst, err
+			}
+			ownerMem, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: inst.OwnerID})
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && ownerMem.Status != "active") {
+				return g, inst, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
+			} else if err != nil {
+				return g, inst, err
+			}
+			if _, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: tenantID, ProjectID: inst.ProjectID, UserID: inst.OwnerID,
+			}); errors.Is(err, pgx.ErrNoRows) {
+				return g, inst, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
+			} else if err != nil {
+				return g, inst, err
+			}
+		}
+	} else {
+		admin, err := instanceAccess(ctx, q, inst, p)
+		if err != nil {
+			var e *errs.Error
+			if errors.As(err, &e) && (e.Code == errs.CodeNotFound || e.Code == errs.CodePermissionDenied) {
+				return g, inst, errs.New(errs.CodePermissionDenied, "only tenant admins and project admins can use break-glass access")
+			}
+			return g, inst, err
+		}
+		if !admin {
+			return g, inst, errs.New(errs.CodePermissionDenied, "only tenant admins and project admins can use break-glass access")
+		}
+	}
+	return g, inst, nil
+}
+
 func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bool) (*ConnectResult, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -469,48 +595,9 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 		inst sqlc.AgentInstance
 	)
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		if g, err = s.load(ctx, q, sc.TenantID, grantID, p, false); err != nil {
-			return err
-		}
-		if g.RequesterID != p.UserID {
-			return errs.New(errs.CodePermissionDenied, "only the requester can use the grant")
-		}
-		if g.Status != domain.BreakGlassActive || !g.ExpiresAt.Time.After(now) {
-			return errs.New(errs.CodeInvalidState, "the grant is not active").WithDetails(map[string]any{"status": g.Status})
-		}
-		if inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: g.InstanceID}); err != nil {
-			return err
-		}
-		if g.OwnerID != inst.OwnerID {
-			return errs.New(errs.CodePermissionDenied, "the grant is no longer valid after instance transfer")
-		}
-		proj, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: inst.ProjectID})
+		g, inst, err = s.validateConnectGrant(ctx, q, sc.TenantID, grantID, p, now, nil)
 		if err != nil {
-			return notFoundOr(err, "project")
-		}
-		if err := projectActive(proj); err != nil {
 			return err
-		}
-		if g.Kind == domain.GrantKindShare {
-			if _, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
-				TenantID: sc.TenantID, ProjectID: inst.ProjectID, UserID: p.UserID,
-			}); errors.Is(err, pgx.ErrNoRows) {
-				return errs.New(errs.CodePermissionDenied, "you are no longer a member of the instance's project")
-			} else if err != nil {
-				return err
-			}
-		} else {
-			admin, err := instanceAccess(ctx, q, inst, p)
-			if err != nil {
-				var e *errs.Error
-				if errors.As(err, &e) && (e.Code == errs.CodeNotFound || e.Code == errs.CodePermissionDenied) {
-					return errs.New(errs.CodePermissionDenied, "only tenant admins and project admins can use break-glass access")
-				}
-				return err
-			}
-			if !admin {
-				return errs.New(errs.CodePermissionDenied, "only tenant admins and project admins can use break-glass access")
-			}
 		}
 		if inst.State == string(domain.StateHibernated) {
 			if !wake {
@@ -538,18 +625,33 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 		return nil, errs.Wrap(errs.CodeInstanceUnavailable, "the instance could not issue a read-only pairing credential", err).
 			WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
 	}
-	env := s.instances.environmentURL(inst.ID)
-	pair, _ := url.Parse(env)
-	pair.Path = "/pair"
-	pair.Fragment = url.Values{"token": {pairing.Credential}}.Encode()
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	// 签发凭据后在事务内锁定授权并复核双方成员身份与所有权；若校验或审计失败，仅在 Runtime 侧补偿吊销已发会话，
+	// 绝不对可能仍为 active 的授权写入终态 sessions_revoked=true，避免破坏后续到期回收。
+	recheckErr := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		hint := &connectLockHint{kind: g.Kind, ownerID: inst.OwnerID, projectID: inst.ProjectID}
+		if _, _, verr := s.validateConnectGrant(ctx, q, sc.TenantID, grantID, p, s.clock.Now(), hint); verr != nil {
+			return verr
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "connectBreakGlassGrant", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{"grant_id": g.ID, "kind": g.Kind, "pairing_id": pairing.ID, "scopes": pairing.Scopes},
 		})
-	}); err != nil {
-		return nil, fmt.Errorf("audit break-glass connect %s: %w", grantID, err)
+	})
+	if recheckErr != nil {
+		if s.runtime != nil && inst.State == string(domain.StateRunning) {
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			if rerr := s.runtime.RevokeBreakGlassSessions(rctx, inst, grantLabel(g)); rerr != nil {
+				s.logger.WarnContext(rctx, "compensate revoke break-glass sessions after connect failure",
+					"grant_id", g.ID, "instance_id", inst.ID, "error", rerr)
+			}
+			rcancel()
+		}
+		return nil, fmt.Errorf("break-glass connect %s: %w", grantID, recheckErr)
 	}
+	env := s.instances.environmentURL(inst.ID)
+	pair, _ := url.Parse(env)
+	pair.Path = "/pair"
+	pair.Fragment = url.Values{"token": {pairing.Credential}}.Encode()
 	return &ConnectResult{EnvironmentURL: env, PairingURL: pair.String(), Credential: pairing.Credential, ExpiresAt: pairing.ExpiresAt}, nil
 }
 

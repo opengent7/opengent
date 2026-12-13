@@ -99,6 +99,8 @@ describe("InstancesTable bulk actions", () => {
     await waitFor(() =>
       expect(previewSpy).toHaveBeenCalledWith({
         body: { instance_ids: ["ins_1", "ins_2"], force: false },
+        headers: { "X-OpenGent-Tenant": "acme" },
+        signal: expect.any(AbortSignal),
       }),
     );
     const previewAlert = await within(dialog).findByTestId("bulk-delete-preview");

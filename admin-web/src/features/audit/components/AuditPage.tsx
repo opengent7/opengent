@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DownloadIcon, ScrollTextIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CopyButton } from "~/components/CopyButton";
@@ -119,20 +119,108 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     },
   );
   const [open, setOpen] = useState<Entry | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  // 纳入平台租户筛选与查询条件，切换租户或筛选项时立即中止在途/离线排队导出，防止旧条件/跨租户结果落盘。
+  const exportScopeKey = JSON.stringify([
+    platform,
+    tenant ?? "",
+    search.tenant ?? "",
+    search.range ?? "",
+    search.actor ?? "",
+    search.action ?? "",
+    search.resource_type ?? "",
+    search.result ?? "",
+  ]);
+  const activeScopeRef = useRef(exportScopeKey);
+  useEffect(() => {
+    mountedRef.current = true;
+    activeScopeRef.current = exportScopeKey;
+    return () => {
+      mountedRef.current = false;
+      exportAbortRef.current?.abort();
+      exportAbortRef.current = null;
+    };
+  }, [exportScopeKey]);
+  type ExportRequest = {
+    format: "csv" | "json";
+    scopeKey: string;
+    tenant: string | undefined;
+    platform: boolean;
+    search: AuditSearch;
+    controller: AbortController;
+    reusablePage: { items: Entry[]; next_page_token?: string } | undefined;
+  };
   const exportAudit = useApiMutation({
-    mutationFn: async (format: "csv" | "json") => {
-      const { items, truncated } = await collectAuditLogsForExport(tenant, search, query.data);
-      const content =
-        format === "csv"
-          ? formatAuditCsv(items, { includeTenant: platform })
-          : formatAuditJson(items);
-      const mime = format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8";
-      saveDownload(new Blob([content], { type: mime }), auditExportFilename(tenant, format));
-      return { count: items.length, truncated };
+    mutationFn: async (req: ExportRequest) => {
+      const isCancelled = () =>
+        req.controller.signal.aborted ||
+        !mountedRef.current ||
+        activeScopeRef.current !== req.scopeKey;
+      if (isCancelled()) {
+        return { count: 0, truncated: false, aborted: true };
+      }
+      try {
+        const { items, truncated } = await collectAuditLogsForExport(
+          req.tenant,
+          req.search,
+          req.reusablePage,
+          req.controller.signal,
+        );
+        if (isCancelled()) {
+          return { count: 0, truncated: false, aborted: true };
+        }
+        const content =
+          req.format === "csv"
+            ? formatAuditCsv(items, { includeTenant: req.platform })
+            : formatAuditJson(items);
+        const mime =
+          req.format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8";
+        saveDownload(
+          new Blob([content], { type: mime }),
+          auditExportFilename(req.tenant, req.format),
+        );
+        return { count: items.length, truncated, aborted: false };
+      } catch (err) {
+        if (isCancelled()) {
+          return { count: 0, truncated: false, aborted: true };
+        }
+        throw err;
+      } finally {
+        if (exportAbortRef.current === req.controller) {
+          exportAbortRef.current = null;
+        }
+      }
     },
-    success: ({ count, truncated }) =>
-      t(truncated ? "audit:export.truncated" : "audit:export.done", { count }),
+    success: ({ count, truncated, aborted }) =>
+      aborted
+        ? undefined
+        : t(truncated ? "audit:export.truncated" : "audit:export.done", { count }),
   });
+  const startExport = (format: "csv" | "json") => {
+    if (
+      exportAudit.isPending ||
+      query.isPending ||
+      query.isPlaceholderData ||
+      (query.data?.items.length ?? 0) === 0
+    ) {
+      return;
+    }
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    // 占位数据或仍在拉取当前筛选页时绝不复用旧 query.data，点击时固定作用域与 AbortController，防止离线暂停后卸载又恢复执行。
+    const reusablePage = !query.isPlaceholderData && !query.isFetching ? query.data : undefined;
+    exportAudit.mutate({
+      format,
+      scopeKey: exportScopeKey,
+      tenant,
+      platform,
+      search,
+      controller,
+      reusablePage,
+    });
+  };
   const actorName = (e: Entry) => {
     if (e.actor_type === "system") return t("audit:system");
     return members.name(e.actor_id);
@@ -437,6 +525,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                     disabled={
                       exportAudit.isPending ||
                       query.isPending ||
+                      query.isPlaceholderData ||
                       (query.data?.items.length ?? 0) === 0
                     }
                   />
@@ -451,10 +540,10 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-36">
                 <DropdownMenuGroup>
-                  <DropdownMenuItem onClick={() => exportAudit.mutate("csv")}>
+                  <DropdownMenuItem onClick={() => startExport("csv")}>
                     {t("audit:export.csv")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => exportAudit.mutate("json")}>
+                  <DropdownMenuItem onClick={() => startExport("json")}>
                     {t("audit:export.json")}
                   </DropdownMenuItem>
                 </DropdownMenuGroup>

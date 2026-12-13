@@ -13,6 +13,8 @@ import (
 type Querier interface {
 	// 多副本同时首次启动时，只有一个副本创建超级管理员。
 	AcquireBootstrapLock(ctx context.Context) error
+	// 按实例跨副本租约：仅在无租约、租约已过期或同一持有者续期时获取成功，并递增单调围栏版本号 lease_version。
+	AcquireInstancePlatformEgressLease(ctx context.Context, arg AcquireInstancePlatformEgressLeaseParams) (int64, error)
 	AddInstanceSecretBinding(ctx context.Context, arg AddInstanceSecretBindingParams) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
@@ -33,6 +35,8 @@ type Querier interface {
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
 	AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error)
+	// 仅在同 digest 已有记录缺失 installed_clis 或 cli_order 时安全补齐元数据，不覆盖已有非空字段或变更状态。
+	BackfillRuntimeVersionManifestMetadata(ctx context.Context, arg BackfillRuntimeVersionManifestMetadataParams) (RuntimeVersion, error)
 	// 下发节点 / Provider 指令前推进阶段并按 GREATEST(attempts, max_dispatched_attempt) + 1 递增命令序号：
 	// 即使上一版本副本在 restart / HOST_FIREWALL_UNHEALTHY 路径把 attempts 重置为 0，也不会复用已下发过的序号。
 	BeginOperationCommand(ctx context.Context, arg BeginOperationCommandParams) (Operation, error)
@@ -251,6 +255,7 @@ type Querier interface {
 	DeleteInstanceCapability(ctx context.Context, arg DeleteInstanceCapabilityParams) error
 	DeleteInstanceClass(ctx context.Context, arg DeleteInstanceClassParams) (int64, error)
 	DeleteInstancePlatformEgress(ctx context.Context, arg DeleteInstancePlatformEgressParams) error
+	DeleteInstancePlatformEgressFenced(ctx context.Context, arg DeleteInstancePlatformEgressFencedParams) (int64, error)
 	DeleteInstanceSecretBindings(ctx context.Context, arg DeleteInstanceSecretBindingsParams) error
 	DeleteInstanceUserSecretBindings(ctx context.Context, arg DeleteInstanceUserSecretBindingsParams) error
 	DeleteInstruction(ctx context.Context, arg DeleteInstructionParams) (int64, error)
@@ -380,6 +385,8 @@ type Querier interface {
 	// 每次请求实时校验租户、项目与成员状态，成员停用或项目归档立即生效（不等实例停止）。
 	GetInstanceCredentialIdentity(ctx context.Context, id string) (GetInstanceCredentialIdentityRow, error)
 	GetInstanceEntryMigration(ctx context.Context, arg GetInstanceEntryMigrationParams) (GetInstanceEntryMigrationRow, error)
+	// 创建实例分享时对实例行加共享锁，与实例所有权变更及停机清理串行化。
+	GetInstanceForShare(ctx context.Context, arg GetInstanceForShareParams) (AgentInstance, error)
 	GetInstanceNode(ctx context.Context, arg GetInstanceNodeParams) (TargetNode, error)
 	// 读取同事务内由基线触发器 agent_instances_bump_revision 严格单调递增的 revision 作为节点围栏序号：
 	// 不依赖墙钟、不受多副本时钟偏差影响，且在迁移回滚与再升级期间持续单调存续（D-126）。
@@ -410,6 +417,8 @@ type Querier interface {
 	GetMcpServerForUpdate(ctx context.Context, arg GetMcpServerForUpdateParams) (McpServer, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (GetMemberRow, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (Membership, error)
+	// 创建实例分享前对成员行加共享锁，与成员禁用/离职的 UPDATE memberships 串行化，防止并发创建分享逃逸离职吊销。
+	GetMembershipForShare(ctx context.Context, arg GetMembershipForShareParams) (Membership, error)
 	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
 	GetModelCatalogEntry(ctx context.Context, arg GetModelCatalogEntryParams) (ModelCatalogEntry, error)
 	GetModelContinuationBinding(ctx context.Context, arg GetModelContinuationBindingParams) (GetModelContinuationBindingRow, error)
@@ -460,6 +469,9 @@ type Querier interface {
 	GetPlanByKey(ctx context.Context, key string) (Plan, error)
 	// scope: platform 校验平台级品牌素材（tenant_id IS NULL）。
 	GetPlatformBrandAssetMeta(ctx context.Context, id string) (string, error)
+	GetPlatformEgressInstance(ctx context.Context, arg GetPlatformEgressInstanceParams) (GetPlatformEgressInstanceRow, error)
+	// 重试路径（上一次提交或失效 UPSERT 失败）绕过状态行存在性过滤，确保切回 tunnel 并删行后的迟到写入仍能被强制收敛回最小策略。
+	GetPlatformEgressInstanceForce(ctx context.Context, arg GetPlatformEgressInstanceForceParams) (GetPlatformEgressInstanceForceRow, error)
 	// scope: platform 读取平台级 D-129 个人订阅登录总闸门设置。
 	GetPlatformProviderPolicy(ctx context.Context) ([]byte, error)
 	GetPlatformSettings(ctx context.Context) (PlatformSetting, error)
@@ -468,6 +480,8 @@ type Querier interface {
 	GetProjectLLMBudget(ctx context.Context, arg GetProjectLLMBudgetParams) (ProjectLlmBudget, error)
 	GetProjectLLMUsageBudgetWindow(ctx context.Context, arg GetProjectLLMUsageBudgetWindowParams) (GetProjectLLMUsageBudgetWindowRow, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
+	// 创建实例分享前对项目成员行加共享锁，与移除项目成员的 DELETE project_members 串行化，防止并发创建分享逃逸吊销。
+	GetProjectMemberRoleForShare(ctx context.Context, arg GetProjectMemberRoleForShareParams) (string, error)
 	GetProjectModelGatewayDefaults(ctx context.Context, arg GetProjectModelGatewayDefaultsParams) ([]byte, error)
 	GetPublishableBuild(ctx context.Context, arg GetPublishableBuildParams) (CustomImageBuild, error)
 	GetPublishedModelRoute(ctx context.Context, arg GetPublishedModelRouteParams) (GetPublishedModelRouteRow, error)
@@ -574,7 +588,12 @@ type Querier interface {
 	InstanceHasPlacementHistory(ctx context.Context, arg InstanceHasPlacementHistoryParams) (bool, error)
 	InstanceOnPool(ctx context.Context, arg InstanceOnPoolParams) (bool, error)
 	InstancePoolGrantRevoked(ctx context.Context, arg InstancePoolGrantRevokedParams) (bool, error)
+	// 排除平台/自定义镜像验证临时实例（runtime_verifications），避免跳过配额创建的验证实例挤占指定所有者/项目/租户的业务配额；
+	// 基础设施节点/目标容量核算由 TargetAllocation / NodeAllocation 独立统计，不受此处影响。
 	InstanceUsage(ctx context.Context, arg InstanceUsageParams) (InstanceUsageRow, error)
+	// 迟到副本发现租约失活或提交不确定后以原子 UPSERT 递增 lease_version 并置非空 pending_digest：
+	// 即使目标刚切回 tunnel 且新副本已删除状态行，只要实例仍存在也会重建未决行，迫使下一轮重新下发最小策略收敛。
+	InvalidateInstancePlatformEgressOnLeaseLoss(ctx context.Context, arg InvalidateInstancePlatformEgressOnLeaseLossParams) error
 	// FOR SHARE 与排空事务的 UPDATE 串行化，避免排空提交前读到旧值、而排空又已跳过休眠中的实例。
 	IsNodeDraining(ctx context.Context, arg IsNodeDrainingParams) (bool, error)
 	// 跨副本沙箱 Stop 围栏查询：仅当该 (op_id, attempt) 仍处于运行中的 await_stop 阶段且未写入 node_result 时返回 true；
@@ -829,8 +848,9 @@ type Querier interface {
 	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
 	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
 	ListSnapshotPacks(ctx context.Context, arg ListSnapshotPacksParams) ([]SnapshotPack, error)
-	// scope: platform 扫描卡在 deleting 且无活跃操作（如节点曾离线导致清除失败）的实例以补偿重试。
-	ListStuckDeletingInstances(ctx context.Context, maxRows int32) ([]AgentInstance, error)
+	// scope: platform 按 (state_changed_at, id) 游标分页扫描卡在 deleting 的实例（含无活跃操作或活跃 purge 作业可能已被 River 丢弃的实例），
+	// 避免队首 100+ 退避中实例饿死后续可执行候选。
+	ListStuckDeletingInstances(ctx context.Context, arg ListStuckDeletingInstancesParams) ([]AgentInstance, error)
 	ListSubagents(ctx context.Context, tenantID string) ([]Subagent, error)
 	ListSuperAdmins(ctx context.Context) ([]ListSuperAdminsRow, error)
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
@@ -912,6 +932,10 @@ type Querier interface {
 	LockOIDCEmail(ctx context.Context, email string) error
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
+	// scope: platform 平台关闭 D-129 留存开关并清库时与在途请求正文写入互斥（D-142）。
+	LockPlatformD129Retention(ctx context.Context) error
+	// scope: platform 在途请求写入 D-129 留存正文时持共享锁，并发写入互不阻塞且与平台关闸清库严格串行。
+	LockPlatformD129RetentionShared(ctx context.Context) error
 	// scope: platform 串行化平台级 D-129 个人订阅登录策略修改。
 	LockPlatformProviderPolicy(ctx context.Context) ([]byte, error)
 	// 部分更新平台设置前加行锁：串行化并发修改，确保 READ COMMITTED 下后到者读到已提交的新值。
@@ -942,6 +966,10 @@ type Querier interface {
 	LockTenantAdmins(ctx context.Context, tenantID string) error
 	// 修改租户的 Agent 制品策略前加行锁读取：省略的字段保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
 	LockTenantAgentPackagePolicy(ctx context.Context, id string) ([]byte, error)
+	// 租户关闭 D-129 留存开关并清库时与本租户在途请求正文写入互斥（D-142）。
+	LockTenantD129Retention(ctx context.Context, tenantID string) error
+	// 在途请求写入本租户 D-129 留存正文时持共享锁，与租户关闸清库严格串行。
+	LockTenantD129RetentionShared(ctx context.Context, tenantID string) error
 	// 同一租户内创建 / 启动实例时串行化配额检查（事务级 advisory lock，事务结束自动释放）。
 	LockTenantInstances(ctx context.Context, tenantID string) error
 	// 同一租户内创建策略时串行化数量上限（100）检查；事务结束自动释放。
@@ -964,6 +992,8 @@ type Querier interface {
 	MarkImageInstancesForRevision(ctx context.Context, arg MarkImageInstancesForRevisionParams) (int64, error)
 	MarkInstanceCapabilityRestartRequired(ctx context.Context, arg MarkInstanceCapabilityRestartRequiredParams) (int32, error)
 	MarkInstanceModelRestartRequired(ctx context.Context, arg MarkInstanceModelRestartRequiredParams) (int32, error)
+	// 远端推送前核验租约归属与围栏版本并递增值，同时写入在途 pending_digest 并续租；若租约已失活返回 no rows。
+	MarkInstancePlatformEgressInFlight(ctx context.Context, arg MarkInstancePlatformEgressInFlightParams) (int64, error)
 	MarkInstanceSessionRevokePending(ctx context.Context, arg MarkInstanceSessionRevokePendingParams) error
 	// 仅对同一次运行首次标记，返回 1 的副本负责发送提醒（多副本只发一次）。
 	MarkInstanceSessionWarned(ctx context.Context, arg MarkInstanceSessionWarnedParams) (int64, error)
@@ -1064,7 +1094,10 @@ type Querier interface {
 	RecordInstanceCapabilityPlatformRestart(ctx context.Context, arg RecordInstanceCapabilityPlatformRestartParams) error
 	RecordInstanceModelPlatformRestart(ctx context.Context, arg RecordInstanceModelPlatformRestartParams) error
 	RecordInstancePlatformEgressApplied(ctx context.Context, arg RecordInstancePlatformEgressAppliedParams) error
+	// 仅在租约持有者与围栏版本均匹配时落库并清空 pending_digest；若期间有迟到写入令版本递增，返回 0 行阻止抹除未决标记。
+	RecordInstancePlatformEgressAppliedFenced(ctx context.Context, arg RecordInstancePlatformEgressAppliedFencedParams) (int64, error)
 	RecordInstancePlatformEgressFailure(ctx context.Context, arg RecordInstancePlatformEgressFailureParams) error
+	RecordInstancePlatformEgressFailureFenced(ctx context.Context, arg RecordInstancePlatformEgressFailureFencedParams) (int64, error)
 	// 仅当仍处于读取时的同一次运行（state_changed_at 未变）才写入，避免覆盖重启后的新会话。
 	RecordInstanceSessionDeadline(ctx context.Context, arg RecordInstanceSessionDeadlineParams) error
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
@@ -1086,6 +1119,7 @@ type Querier interface {
 	// 等待镜像的实例也可能已经升级（例如成员手动 :upgrade）。
 	RefreshPendingRuntimeRolloutProgress(ctx context.Context, arg RefreshPendingRuntimeRolloutProgressParams) error
 	RefreshRuntimeRolloutProgress(ctx context.Context, arg RefreshRuntimeRolloutProgressParams) error
+	ReleaseInstancePlatformEgressLease(ctx context.Context, arg ReleaseInstancePlatformEgressLeaseParams) error
 	RemoveProjectMember(ctx context.Context, arg RemoveProjectMemberParams) (int64, error)
 	RemoveUserProjectMemberships(ctx context.Context, arg RemoveUserProjectMembershipsParams) error
 	RenameInstance(ctx context.Context, arg RenameInstanceParams) (AgentInstance, error)
@@ -1354,6 +1388,8 @@ type Querier interface {
 	UsageTargetLabels(ctx context.Context, arg UsageTargetLabelsParams) ([]UsageTargetLabelsRow, error)
 	UserInAnyProject(ctx context.Context, arg UserInAnyProjectParams) (bool, error)
 	UserManagesProjects(ctx context.Context, arg UserManagesProjectsParams) (bool, error)
+	// 在回退停机事务内加行锁并复核租约持有者、围栏版本及未过期，防止失活副本误停已被新副本收敛的实例。
+	VerifyInstancePlatformEgressLease(ctx context.Context, arg VerifyInstancePlatformEgressLeaseParams) (int64, error)
 	VerifyTenantDomain(ctx context.Context, arg VerifyTenantDomainParams) (TenantDomain, error)
 	WaiveImageBuildScan(ctx context.Context, arg WaiveImageBuildScanParams) (CustomImageBuild, error)
 	// 取消等待调度或等待调度超时未确认撤回时转入停止阶段：保留单调递增序号，重置 phase_attempts 并持久记录 withdraw_reason / withdraw_message。

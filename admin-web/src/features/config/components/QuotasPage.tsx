@@ -78,7 +78,8 @@ function TenantCard({
     : undefined;
   const [draft, setDraft] = useState<QuotaLimits | null>(null);
   const save = useApiMutation({
-    mutationFn: (v: QuotaLimits) => api.quotas.setMemberDefaults({ body: v }),
+    mutationFn: (v: QuotaLimits) =>
+      api.quotas.setMemberDefaults({ body: v, headers: { "X-OpenGent-Tenant": tenant } }),
     invalidate: [configKeys.quotas(tenant)],
     success: t("config:quotas.saved"),
     onSuccess: () => setDraft(null),
@@ -204,7 +205,13 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
           title={t("config:quotas.editProject", { name: editing.name })}
           description={t("config:quotas.editProjectHelp")}
           initial={editing.limits ?? {}}
-          save={(v) => api.quotas.setProject({ path: { project: editing.id }, body: v })}
+          save={(v) =>
+            api.quotas.setProject({
+              path: { project: editing.id },
+              body: v,
+              headers: { "X-OpenGent-Tenant": tenant },
+            })
+          }
           invalidate={configKeys.quotas(tenant)}
           onClose={() => setEditing(null)}
           keys={PROJECT_QUOTA_KEYS}
@@ -275,7 +282,13 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
           description={t("config:quotas.editMemberHelp")}
           initial={editing.override ?? {}}
           placeholders={tenantQuota.data?.member_defaults}
-          save={(v) => api.quotas.setMember({ path: { tenant, user: editing.id }, body: v })}
+          save={(v) =>
+            api.quotas.setMember({
+              path: { tenant, user: editing.id },
+              body: v,
+              headers: { "X-OpenGent-Tenant": tenant },
+            })
+          }
           invalidate={configKeys.quotas(tenant)}
           onClose={() => setEditing(null)}
         />

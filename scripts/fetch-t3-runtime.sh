@@ -14,11 +14,13 @@ rev=${T3_REV:-$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')}
 
 stage=${_T3_STAGE_DIR:?_T3_STAGE_DIR must be provided by exec_t3_archive_writer}
 
-# 本地已有同提交且校验通过的归档时直接复用，避免重复拉取 ~200 MB 制品镜像（设置 T3_FORCE_FETCH=1 强制重拉）。
+# 本地已有同提交、同配方且校验通过的归档时直接复用，避免重复拉取 ~200 MB 制品镜像（设置 T3_FORCE_FETCH=1 强制重拉）。
 existing_dir="runtime/.build/t3-archive"
 existing_rev=$(cat "$existing_dir/.t3code-rev" 2>/dev/null || true)
 existing_ver=$(cat "$existing_dir/.t3code-version" 2>/dev/null || true)
-if [ "${T3_FORCE_FETCH:-}" != "1" ] && [ "$existing_rev" = "$rev" ] && [ -n "$existing_ver" ] && [ -d "$existing_dir" ]; then
+existing_recipe=$(cat "$existing_dir/.t3code-recipe-sha" 2>/dev/null || true)
+recipe_sha=$(t3_recipe_sha)
+if [ "${T3_FORCE_FETCH:-}" != "1" ] && [ "$existing_rev" = "$rev" ] && [ -n "$existing_ver" ] && { [ -z "$recipe_sha" ] || [ "$existing_recipe" = "$recipe_sha" ]; } && [ -d "$existing_dir" ]; then
   if [ -f "$existing_dir/t3-${existing_ver}-linux-x64.tar.gz" ] \
     && [ -f "$existing_dir/t3-${existing_ver}-linux-arm64.tar.gz" ] \
     && [ -f "$existing_dir/t3-web-opengent-${existing_ver}.tar.gz" ] \
@@ -32,6 +34,7 @@ if [ "${T3_FORCE_FETCH:-}" != "1" ] && [ "$existing_rev" = "$rev" ] && [ -n "$ex
     done
     printf '%s\n' "$rev" > "$stage/.t3code-rev"
     printf '%s\n' "$existing_ver" > "$stage/.t3code-version"
+    [ -n "$recipe_sha" ] && printf '%s\n' "$recipe_sha" > "$stage/.t3code-recipe-sha"
     commit_t3_archive_stage "$stage"
     exit 0
   fi
@@ -39,15 +42,45 @@ fi
 
 docker pull -q "$repo:$rev" >/dev/null
 
-# 一次读取不可变镜像 ID 与提交标签，按 ID 创建容器消除可变标签竞态。
-meta=$(docker image inspect -f '{{.Id}}|{{if .Config.Labels}}{{index .Config.Labels "org.opengent.t3code.commit"}}{{end}}' "$repo:$rev")
-image_id=${meta%%|*}
-commit_label=${meta#*|}
-[ -n "$image_id" ] || { echo "failed to resolve image ID for $repo:$rev" >&2; exit 1; }
-if [ -n "$commit_label" ] && [ "${commit_label:0:10}" != "$rev" ]; then
-  echo "artifact $repo:$rev ($image_id) records commit $commit_label, expected prefix $rev" >&2
-  exit 1
-fi
+# 一次读取不可变镜像 ID、提交标签与配方标签（JSON 解析防标签值含分隔符歧义），按 ID 创建容器消除可变标签竞态。
+inspect_json=$(docker image inspect -f '{{json .}}' "$repo:$rev")
+meta_out=$(INSPECT_JSON="$inspect_json" python3 - "$rev" "$recipe_sha" "${T3_REQUIRE_RECIPE_MATCH:-0}" "$repo:$rev" <<'PY'
+import json, os, sys
+rev, recipe_sha, require_match, img_ref = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
+data = json.loads(os.environ.get("INSPECT_JSON") or "{}")
+if isinstance(data, list):
+    data = data[0] if data else {}
+labels = (data.get("Config") or {}).get("Labels") or {}
+raw_image_id = str(data.get("Id") or "")
+raw_commit = str(labels.get("org.opengent.t3code.commit") or "")
+raw_recipe = str(labels.get("org.opengent.t3code.recipe") or "")
+if any(ch in val for val in (raw_image_id, raw_commit, raw_recipe) for ch in ("\n", "\r")):
+    sys.stderr.write(f"artifact {img_ref} contains invalid multiline metadata\n")
+    sys.exit(1)
+image_id = raw_image_id.strip()
+if not image_id:
+    sys.stderr.write(f"failed to resolve image ID for {img_ref}\n")
+    sys.exit(1)
+commit_label = raw_commit.strip()
+recipe_label = raw_recipe.strip()
+if commit_label and commit_label[:10] != rev:
+    sys.stderr.write(f"artifact {img_ref} ({image_id}) records commit {commit_label}, expected prefix {rev}\n")
+    sys.exit(1)
+if recipe_sha:
+    if recipe_label and recipe_label != recipe_sha:
+        sys.stderr.write(f"artifact {img_ref} ({image_id}) records recipe {recipe_label}, expected {recipe_sha} (run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish)\n")
+        sys.exit(1)
+    if require_match and recipe_label != recipe_sha:
+        sys.stderr.write(f"artifact {img_ref} ({image_id}) is missing matching org.opengent.t3code.recipe={recipe_sha} after build.Dockerfile change (run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish)\n")
+        sys.exit(1)
+sys.stdout.write(f"{image_id}\n{commit_label}\n{recipe_label}\n")
+PY
+)
+{
+  IFS= read -r image_id || true
+  IFS= read -r commit_label || true
+  IFS= read -r recipe_label || true
+} <<< "$meta_out"
 
 id=""
 cleanup() {
@@ -57,6 +90,8 @@ trap cleanup EXIT
 
 id=$(docker create "$image_id" /none)
 docker cp "$id:/t3-archive/." "$stage/"
+# 清除镜像内嵌元数据文件，防止无 org.opengent.t3code.recipe 标签的镜像借内嵌 .t3code-recipe-sha 伪造严格校验缓存。
+rm -f "$stage/.t3code-rev" "$stage/.t3code-version" "$stage/.t3code-recipe-sha"
 
 shopt -s nullglob
 x64_list=("$stage"/t3-*-linux-x64.tar.gz)
@@ -90,4 +125,8 @@ verify_t3_archive_contents "$stage" "$ver" "$rev"
 
 printf '%s\n' "$rev" > "$stage/.t3code-rev"
 printf '%s\n' "$ver" > "$stage/.t3code-version"
+# 仅在拉取镜像真实携带 org.opengent.t3code.recipe 标签时落盘，严禁把无标签旧制品伪装为当前配方。
+if [ -n "$recipe_label" ]; then
+  printf '%s\n' "$recipe_label" > "$stage/.t3code-recipe-sha"
+fi
 commit_t3_archive_stage "$stage"

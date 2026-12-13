@@ -7,6 +7,7 @@ export type AffectedRouteGroup = {
   name: string;
   modelSlug: string;
   impact: RouteGroupDetachImpact;
+  decisionModelCleared?: boolean;
 };
 
 type DecisionModel = NonNullable<NonNullable<RouteGroup["content_routing"]>["decision_model"]>;
@@ -48,6 +49,7 @@ export function computeAffectedRouteGroups(
       name: g.name,
       modelSlug: g.model_slug,
       impact,
+      decisionModelCleared: decisionMatched,
     });
   }
   return out;

@@ -13,6 +13,8 @@ var (
 	pgCreateEnumRE       = regexp.MustCompile(`(?is)\bCREATE\s+TYPE\b[^;]*\bAS\s+ENUM\b`)
 	pgBareTimestampRE    = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\b`)
 	pgTimestampTZRE      = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\s+WITH\s+TIME\s+ZONE\b`)
+	// set_config('app.platform_scope', '<val>', ...) 只允许 'on' 或 ''（app_platform_scope() 严格比对 'on'）。
+	pgPlatformScopeLiteralRE = regexp.MustCompile(`(?is)\bset_config\s*\(\s*'app\.platform_scope'\s*,\s*'([^']*)'`)
 )
 
 // stripSQLCommentsAndStrings 在单次词法扫描中同步剥离 -- 行注释、嵌套 /* ... */ 块注释与单引号字符串字面量，
@@ -104,6 +106,12 @@ func TestMigrationsStaticConventions(t *testing.T) {
 	allowEnum := map[string]bool{
 		"00009_river.sql": true, // upstream riverqueue/river schema
 	}
+	// 已合并历史迁移保持不可修改；新迁移严禁使用除 'on' / '' 以外的 app.platform_scope 值。
+	allowLegacyPlatformScopeTrue := map[string]bool{
+		"20261015161847_lifecycle_policy_scope_references.sql": true,
+		"20261019180000_snapshot_pack_owner.sql":               true,
+		"20261212120000_project_delete_cascades.sql":           true,
+	}
 
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
@@ -139,6 +147,13 @@ func TestMigrationsStaticConventions(t *testing.T) {
 		if pgBareTimestampRE.MatchString(strippedTZ) {
 			t.Errorf("%s: uses bare TIMESTAMP without time zone; use timestamptz instead", name)
 		}
+		if !allowLegacyPlatformScopeTrue[name] {
+			for _, m := range pgPlatformScopeLiteralRE.FindAllStringSubmatch(text, -1) {
+				if val := m[1]; val != "on" && val != "" {
+					t.Errorf("%s: sets app.platform_scope=%q; app_platform_scope() strictly requires 'on' (or '' to clear)", name, val)
+				}
+			}
+		}
 	}
 }
 
@@ -169,5 +184,8 @@ func TestMigrationsStaticGuardResistsCommentStringSmuggling(t *testing.T) {
 		if pgCreateEnumRE.MatchString(code) || pgBareTimestampRE.MatchString(strippedTZ) {
 			t.Fatalf("false positive on valid SQL:\nsql:  %s\ncode: %s", sql, code)
 		}
+	}
+	if m := pgPlatformScopeLiteralRE.FindStringSubmatch("SELECT set_config('app.platform_scope', 'true', true);"); len(m) < 2 || m[1] != "true" {
+		t.Fatalf("expected platform_scope literal guard to capture 'true', got %v", m)
 	}
 }

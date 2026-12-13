@@ -49,6 +49,7 @@ func classifyInstanceDelete(
 	admin, force bool,
 	graceHours int64,
 	hasRecovery bool,
+	hasActiveOp bool,
 ) (DeletePreviewOutcome, int64) {
 	action := domain.ActionDelete
 	if force {
@@ -65,13 +66,23 @@ func classifyInstanceDelete(
 		effectiveGrace = 0
 	}
 	immediate := force || state == domain.StateDeletePending || effectiveGrace <= 0
-	if immediate {
-		if hasRecovery {
-			if state == domain.StateDeletePending {
-				return DeleteOutcomeRecoveryBlocked, 0
-			}
-			return DeleteOutcomeRecoveryProtected, max(effectiveGrace, recoveryProtectionGraceHours)
+	recoveryProtected := false
+	if immediate && hasRecovery {
+		if state == domain.StateDeletePending {
+			return DeleteOutcomeRecoveryBlocked, 0
 		}
+		immediate = false
+		recoveryProtected = true
+		effectiveGrace = max(effectiveGrace, recoveryProtectionGraceHours)
+	}
+	// 实际删除进入 lifecycle.Begin（立即清除或非 stopped 软删）时会受 operations_one_active 唯一索引限制返回 ErrOperationInProgress。
+	if hasActiveOp && (immediate || state != domain.StateStopped) {
+		return DeleteOutcomeIneligible, 0
+	}
+	if recoveryProtected {
+		return DeleteOutcomeRecoveryProtected, effectiveGrace
+	}
+	if immediate {
 		return DeleteOutcomeImmediatePurge, 0
 	}
 	return DeleteOutcomeGracePeriod, effectiveGrace
@@ -141,7 +152,18 @@ func (s *InstanceService) PreviewDelete(ctx context.Context, instanceIDs []strin
 				}
 			}
 
-			outcome, effectiveGrace := classifyInstanceDelete(state, admin, force, graceHours, hasRecovery)
+			hasActiveOp := false
+			if state != domain.StateArchived {
+				if _, oerr := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{
+					TenantID: inst.TenantID, InstanceID: inst.ID,
+				}); oerr == nil {
+					hasActiveOp = true
+				} else if !errors.Is(oerr, pgx.ErrNoRows) {
+					return oerr
+				}
+			}
+
+			outcome, effectiveGrace := classifyInstanceDelete(state, admin, force, graceHours, hasRecovery, hasActiveOp)
 			switch outcome {
 			case DeleteOutcomeImmediatePurge:
 				out.ImmediatePurgeCount++

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver"
@@ -25,8 +26,16 @@ const QueueOperationV2 = "instance_operation_v2"
 // 隔离自动能力重启队列，防滚动升级期间旧版 worker 跳过停机前复核。
 const QueueCapabilityAutoRestart = "instance_capability_restart_v1"
 
-// 高频周期队列（15s/30s 构建调度、出站同步），避免被长耗时 GC/汇总任务饿死。
+// 高频周期队列（30s 出站同步），仅承载毫秒~秒级策略同步，避免被慢镜像变体合成或 GC 阻塞（满足 60s 生效 SLA）。
 const QueuePeriodicFast = "periodic_fast_v1"
+
+// 独立自定义镜像构建与 D-143 变体合成调度队列，避免长达数分钟的镜像变体合成阻塞出站规则同步。
+const QueueImageBuild = "image_build_v1"
+
+// 独立外部平台原生出站策略同步队列：远端 20s API 调用期间不持有数据库连接，提供足够并发槽位避免默认 10-worker 部署退化为单槽串行。
+const QueuePlatformEgress = "platform_egress_v1"
+
+const platformEgressWorkers = 32
 
 type CapabilityAutoRestartOpArgs struct {
 	TenantID    string `json:"tenant_id"`
@@ -50,12 +59,20 @@ type OperationArgs struct {
 
 func (OperationArgs) Kind() string { return "instance_operation" }
 
-// ByQueue 隔离旧版 default 在途任务防阻塞交接；等待用 JobSnooze 不消耗重试。
+var liveOperationJobStates = []rivertype.JobState{
+	rivertype.JobStateAvailable,
+	rivertype.JobStatePending,
+	rivertype.JobStateRetryable,
+	rivertype.JobStateRunning,
+	rivertype.JobStateScheduled,
+}
+
+// ByQueue 隔离旧版 default 在途任务防阻塞交接；仅对在途状态去重，避免已终结作业阻塞孤儿操作重新入队；等待用 JobSnooze 不消耗重试。
 func (OperationArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
 		Queue:       QueueOperationV2,
 		MaxAttempts: 10,
-		UniqueOpts:  river.UniqueOpts{ByArgs: true, ByQueue: true},
+		UniqueOpts:  river.UniqueOpts{ByArgs: true, ByQueue: true, ByState: liveOperationJobStates},
 	}
 }
 
@@ -186,11 +203,10 @@ func (ImageBuildSweepArgs) Kind() string { return "image_build_sweep" }
 
 func (ImageBuildSweepArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
-		Queue:       QueuePeriodicFast,
+		Queue:       QueueImageBuild,
 		MaxAttempts: 1,
 		UniqueOpts: river.UniqueOpts{
-			ByArgs:  true,
-			ByQueue: true,
+			ByArgs: true,
 			ByState: []rivertype.JobState{
 				rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
 			},
@@ -320,6 +336,38 @@ func (EgressSyncArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{Queue: QueuePeriodicFast, MaxAttempts: 3}
 }
 
+type PlatformEgressSyncArgs struct{}
+
+func (PlatformEgressSyncArgs) Kind() string { return "platform_egress_sync" }
+
+// 故意不设 UniqueOpts：River v0.49 要求 UniqueOpts 必须包含 running 态，会丢弃执行期间新提交的策略撤销；
+// 改由 platformEgressSyncWorker 在独立 QueuePlatformEgress 队列消费前合并等待队列，并按实例扇出 PlatformInstanceEgressSyncArgs 并发执行。
+func (PlatformEgressSyncArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: QueuePlatformEgress, MaxAttempts: 3}
+}
+
+type PlatformInstanceEgressSyncArgs struct {
+	TenantID   string `json:"tenant_id"`
+	InstanceID string `json:"instance_id"`
+}
+
+func (PlatformInstanceEgressSyncArgs) Kind() string { return "platform_instance_egress_sync" }
+
+// 按实例独立在 QueuePlatformEgress 并发执行（远端调用期间不持有数据库连接），不设 UniqueOpts 避免丢弃在途撤销。
+func (PlatformInstanceEgressSyncArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: QueuePlatformEgress, MaxAttempts: 5}
+}
+
+func (q *Queue) EnqueuePlatformEgressSyncNow(ctx context.Context) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.Insert(ctx, PlatformEgressSyncArgs{}, nil); err != nil {
+		return fmt.Errorf("enqueue platform egress sync: %w", err)
+	}
+	return nil
+}
+
 const EgressSyncInterval = 30 * time.Second
 
 func (q *Queue) EnqueueEgressSync(ctx context.Context, tx pgx.Tx) error {
@@ -445,6 +493,71 @@ func (q *Queue) EnqueueOperation(ctx context.Context, tx pgx.Tx, tenantID, opera
 	return nil
 }
 
+// OperationJobState 描述某个生命周期操作在 River 队列中的任务存活与终态历史。
+type OperationJobState struct {
+	Live            bool
+	DeadCount       int64
+	LastFinalizedAt time.Time
+}
+
+// OperationJobState 查询指定操作是否仍有未终结（available/pending/retryable/running/scheduled）的 River 任务。
+func (q *Queue) OperationJobState(ctx context.Context, tx pgx.Tx, tenantID, operationID string) (OperationJobState, error) {
+	if q == nil || (tx == nil && q.pool == nil) {
+		return OperationJobState{}, ErrQueueNotStarted
+	}
+	const querySQL = `
+SELECT
+	COALESCE(bool_or(state IN ('available', 'pending', 'retryable', 'running', 'scheduled')), false) AS live,
+	count(*) FILTER (WHERE state IN ('discarded', 'cancelled', 'completed'))::bigint AS dead_count,
+	max(finalized_at) FILTER (WHERE state IN ('discarded', 'cancelled', 'completed')) AS last_finalized_at
+FROM river_job
+WHERE kind = $1
+  AND args @> jsonb_build_object('tenant_id', $2::text, 'operation_id', $3::text)`
+	var (
+		st            OperationJobState
+		lastFinalized pgtype.Timestamptz
+		row           pgx.Row
+	)
+	if tx != nil {
+		row = tx.QueryRow(ctx, querySQL, OperationArgs{}.Kind(), tenantID, operationID)
+	} else {
+		row = q.pool.QueryRow(ctx, querySQL, OperationArgs{}.Kind(), tenantID, operationID)
+	}
+	if err := row.Scan(&st.Live, &st.DeadCount, &lastFinalized); err != nil {
+		return OperationJobState{}, fmt.Errorf("query river job state for operation %s: %w", operationID, err)
+	}
+	if lastFinalized.Valid {
+		st.LastFinalizedAt = lastFinalized.Time
+	}
+	return st, nil
+}
+
+// ReenqueueOperation 为仍处于活跃状态但 River 任务已 discarded/cancelled/completed 的操作重新入队，
+// 先清除升级前遗留 completed V2 任务上的默认 unique_states 掩码，再仅对在途状态去重，防阻塞且防并发重复入队。
+func (q *Queue) ReenqueueOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) (bool, error) {
+	if q == nil || q.client == nil {
+		return false, ErrQueueNotStarted
+	}
+	const clearCompletedUniqueSQL = `
+UPDATE river_job
+SET unique_states = NULL
+WHERE kind = $1
+  AND queue = $2
+  AND args @> jsonb_build_object('tenant_id', $3::text, 'operation_id', $4::text)
+  AND state = 'completed'
+  AND unique_states IS NOT NULL`
+	if _, err := tx.Exec(ctx, clearCompletedUniqueSQL, OperationArgs{}.Kind(), QueueOperationV2, tenantID, operationID); err != nil {
+		return false, fmt.Errorf("clear completed unique mask for operation %s: %w", operationID, err)
+	}
+	opts := OperationArgs{}.InsertOpts()
+	opts.UniqueOpts.ByState = liveOperationJobStates
+	res, err := q.client.InsertTx(ctx, tx, OperationArgs{TenantID: tenantID, OperationID: operationID}, &opts)
+	if err != nil {
+		return false, fmt.Errorf("reenqueue operation %s: %w", operationID, err)
+	}
+	return !res.UniqueSkippedAsDuplicate, nil
+}
+
 func (q *Queue) EnqueueCapabilityAutoRestartOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error {
 	if q == nil || q.client == nil {
 		return ErrQueueNotStarted
@@ -544,6 +657,8 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &runtimeRolloutWorker{c: c})
 	river.AddWorker(ws, &runtimeVerificationWorker{c: c})
 	river.AddWorker(ws, &egressSyncWorker{c: c, pool: pool})
+	river.AddWorker(ws, &platformEgressSyncWorker{c: c, pool: pool})
+	river.AddWorker(ws, &platformInstanceEgressSyncWorker{c: c})
 	river.AddWorker(ws, &egressExpiryWorker{c: c})
 	river.AddWorker(ws, &usageRollupWorker{c: c})
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
@@ -572,10 +687,12 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 			}
 		} else {
-			defaultWorkers, fastWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
+			defaultWorkers, fastWorkers, imageBuildWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
 			cfg.Queues = map[string]river.QueueConfig{
 				river.QueueDefault:         {MaxWorkers: defaultWorkers},
 				QueuePeriodicFast:          {MaxWorkers: fastWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
+				QueueImageBuild:            {MaxWorkers: imageBuildWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
+				QueuePlatformEgress:        {MaxWorkers: platformEgressWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 			}
@@ -610,6 +727,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(EgressSyncInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return EgressSyncArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(EgressSyncInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return PlatformEgressSyncArgs{}, nil },
 				nil,
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(CapabilitySyncInterval),
@@ -712,15 +833,17 @@ type operationWorker struct {
 	c *Controller
 }
 
-// workers >= 4 时四队列之和严格等于 workers，不突破数据库连接预算。
-func splitLifecycleWorkers(workers int) (defaultWorkers, fastWorkers, v2Workers, capRestartWorkers int) {
-	if workers <= 3 {
-		return 1, 1, 1, 1
+// workers >= 5 时五队列之和严格等于 workers，不突破数据库连接预算，且为出站同步与镜像变体合成各自保留独立槽位。
+func splitLifecycleWorkers(workers int) (defaultWorkers, fastWorkers, imageBuildWorkers, v2Workers, capRestartWorkers int) {
+	if workers <= 4 {
+		return 1, 1, 1, 1, 1
 	}
 	fastWorkers = max(1, workers/8)
-	defaultWorkers = max(1, workers/4-fastWorkers)
+	imageBuildWorkers = 1
 	capRestartWorkers = max(1, workers/8)
-	return defaultWorkers, fastWorkers, max(1, workers-defaultWorkers-fastWorkers-capRestartWorkers), capRestartWorkers
+	defaultWorkers = max(1, workers/4-fastWorkers)
+	v2Workers = max(1, workers-defaultWorkers-fastWorkers-imageBuildWorkers-capRestartWorkers)
+	return defaultWorkers, fastWorkers, imageBuildWorkers, v2Workers, capRestartWorkers
 }
 
 func splitDrainV2Workers(workers int) (v2Workers, capRestartWorkers int) {
@@ -1002,6 +1125,8 @@ func NewInsertOnlyQueue(pool *pgxpool.Pool, logger *slog.Logger) (*Queue, error)
 
 const egressSyncLockID = `hashtextextended('opengent.egress_sync', 0)`
 
+const egressPlatformSyncLockID = `hashtextextended('opengent.egress_platform_sync', 0)`
+
 const egressSyncLockWait = time.Second
 
 type egressSyncWorker struct {
@@ -1010,8 +1135,8 @@ type egressSyncWorker struct {
 	pool *pgxpool.Pool
 }
 
-// 持会话级 advisory lock 串行防旧策略覆盖新摘要：拿锁后先删其余待执行任务再读状态，
-// 确保已删除任务对应的已提交变更被本次覆盖。
+// 持会话级 advisory lock 串行防旧策略覆盖新摘要：拿锁后先删其余待执行任务再同步本地节点与主动隧道，
+// 完成后立即释放 egress_sync 锁，再以独立锁执行耗时较长的外部平台原生出站同步，避免阻塞实例启动前的即时同步。
 func (w *egressSyncWorker) Work(ctx context.Context, job *river.Job[EgressSyncArgs]) error {
 	conn, err := w.pool.Acquire(ctx)
 	if err != nil {
@@ -1025,14 +1150,20 @@ func (w *egressSyncWorker) Work(ctx context.Context, job *river.Job[EgressSyncAr
 	if !locked {
 		return river.JobSnooze(egressSyncLockWait)
 	}
-	defer func() {
+	unlocked := false
+	unlock := func() {
+		if unlocked {
+			return
+		}
+		unlocked = true
 		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock(`+egressSyncLockID+`)`); err != nil {
 			// 解锁失败时关闭连接（不放回连接池），锁随会话释放。
 			_ = conn.Conn().Close(uctx)
 		}
-	}()
+	}
+	defer unlock()
 	if w.c.queue != nil && w.c.queue.client != nil {
 		if _, err := w.c.queue.client.JobDeleteMany(ctx, river.NewJobDeleteManyParams().
 			Kinds(job.Kind).States(rivertype.JobStateAvailable, rivertype.JobStateScheduled, rivertype.JobStateRetryable).
@@ -1040,12 +1171,12 @@ func (w *egressSyncWorker) Work(ctx context.Context, job *river.Job[EgressSyncAr
 			return fmt.Errorf("coalesce queued egress syncs: %w", err)
 		}
 	}
-	return w.sync(ctx)
+	return w.sync(ctx, conn, unlock)
 }
 
 const egressSyncCoalesceLimit = 1000
 
-func (w *egressSyncWorker) sync(ctx context.Context) error {
+func (w *egressSyncWorker) sync(ctx context.Context, _ *pgxpool.Conn, releaseFastLock func()) error {
 	if w.c.nodeSettings != nil {
 		if err := w.c.nodeSettings.SyncNodeSettings(ctx, timeNow()); err != nil && ctx.Err() == nil {
 			w.c.o.Logger.WarnContext(ctx, "sync node settings", "error", err)
@@ -1053,6 +1184,17 @@ func (w *egressSyncWorker) sync(ctx context.Context) error {
 	}
 	if w.c.egress == nil {
 		return nil
+	}
+	if _, ok := w.c.egress.(PlatformEgressSyncer); ok {
+		err := w.c.egress.SyncEgress(ctx, timeNow())
+		releaseFastLock()
+		// 立即释放快速队列槽位，把耗时较长的外部平台原生出站同步交由默认队列异步执行。
+		if w.c.queue != nil {
+			if qerr := w.c.queue.EnqueuePlatformEgressSyncNow(ctx); qerr != nil && ctx.Err() == nil && w.c.o.Logger != nil {
+				w.c.o.Logger.WarnContext(ctx, "enqueue platform egress sync", "error", qerr)
+			}
+		}
+		return err
 	}
 	if rs, ok := w.c.egress.(EgressRetrySyncer); ok {
 		retry, err := rs.SyncEgressRetry(ctx, timeNow())
@@ -1065,6 +1207,98 @@ func (w *egressSyncWorker) sync(ctx context.Context) error {
 }
 
 func (w *egressSyncWorker) Timeout(*river.Job[EgressSyncArgs]) time.Duration { return 2 * time.Minute }
+
+type platformEgressSyncWorker struct {
+	river.WorkerDefaults[PlatformEgressSyncArgs]
+	c    *Controller
+	pool *pgxpool.Pool
+}
+
+func (w *platformEgressSyncWorker) Work(ctx context.Context, job *river.Job[PlatformEgressSyncArgs]) error {
+	// 合并此前积压的待执行扇出触发；之后新提交的变更可新入队并在本轮扇出后独立执行。
+	if w.c.queue != nil && w.c.queue.client != nil {
+		if _, err := w.c.queue.client.JobDeleteMany(ctx, river.NewJobDeleteManyParams().
+			Kinds(job.Kind).States(rivertype.JobStateAvailable, rivertype.JobStateScheduled, rivertype.JobStateRetryable).
+			First(egressSyncCoalesceLimit)); err != nil {
+			return fmt.Errorf("coalesce queued platform egress syncs: %w", err)
+		}
+	}
+	// 优先按实例扇出独立任务（无全局锁，避免慢实例拖延其它实例的 60s 收紧窗口）。
+	if pis, ok := w.c.egress.(PlatformInstanceEgressSyncer); ok && w.c.queue != nil && w.c.queue.client != nil {
+		targets, err := pis.ListPlatformEgressTargets(ctx)
+		if err != nil {
+			return err
+		}
+		if len(targets) == 0 {
+			return nil
+		}
+		params := make([]river.InsertManyParams, 0, len(targets))
+		for _, t := range targets {
+			params = append(params, river.InsertManyParams{
+				Args: PlatformInstanceEgressSyncArgs(t),
+			})
+		}
+		if _, err := w.c.queue.client.InsertMany(ctx, params); err != nil {
+			return fmt.Errorf("fan out platform instance egress syncs: %w", err)
+		}
+		return nil
+	}
+	ps, ok := w.c.egress.(PlatformEgressSyncer)
+	if !ok {
+		return nil
+	}
+	conn, err := w.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire a connection for the platform egress sync lock: %w", err)
+	}
+	defer conn.Release()
+	var locked bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(`+egressPlatformSyncLockID+`)`).Scan(&locked); err != nil {
+		return fmt.Errorf("take the platform egress sync lock: %w", err)
+	}
+	if !locked {
+		return river.JobSnooze(egressSyncLockWait)
+	}
+	defer func() {
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock(`+egressPlatformSyncLockID+`)`); err != nil {
+			_ = conn.Conn().Close(uctx)
+		}
+	}()
+	retry, err := ps.SyncPlatformEgress(ctx, timeNow())
+	if err == nil && retry > 0 {
+		return river.JobSnooze(retry)
+	}
+	return err
+}
+
+func (w *platformEgressSyncWorker) Timeout(*river.Job[PlatformEgressSyncArgs]) time.Duration {
+	return 5 * time.Minute
+}
+
+type platformInstanceEgressSyncWorker struct {
+	river.WorkerDefaults[PlatformInstanceEgressSyncArgs]
+	c *Controller
+}
+
+func (w *platformInstanceEgressSyncWorker) Work(ctx context.Context, job *river.Job[PlatformInstanceEgressSyncArgs]) error {
+	pis, ok := w.c.egress.(PlatformInstanceEgressSyncer)
+	if !ok {
+		return nil
+	}
+	// 远端 20s API 调用期间不持有数据库连接；River 失败重试（job.Attempt > 1）启用 force 模式，
+	// 绕过 tunnel 状态行存在性过滤与摘要相同跳过条件，防止首次失效 UPSERT 遇短暂 DB 故障后重试直接成功退出。
+	retry, err := pis.SyncPlatformEgressInstance(ctx, job.Args.TenantID, job.Args.InstanceID, timeNow(), job.Attempt > 1)
+	if err == nil && retry > 0 {
+		return river.JobSnooze(retry)
+	}
+	return err
+}
+
+func (w *platformInstanceEgressSyncWorker) Timeout(*river.Job[PlatformInstanceEgressSyncArgs]) time.Duration {
+	return 2 * time.Minute
+}
 
 type egressExpiryWorker struct {
 	river.WorkerDefaults[EgressExpiryArgs]

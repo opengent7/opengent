@@ -394,6 +394,7 @@
   "routeDetach": {
     "title": "将自动从 {count} 个路由组解绑",
     "description": "无需手动逐个修改路由组；删除时将按以下方式自动处理关联路由组：",
+    "decisionModelCleared": "清空判定模型",
     "impacts": {
       "republish": "移除成员并重新发布",
       "disable": "自动停用",
@@ -403,7 +404,7 @@
   "cascadePreview": {
     "policiesTitle": "将同步清理 {count} 条关联策略规则",
     "policyWillDisable": "动作/条件清空，自动停用",
-    "policyWillClean": "移除引用并保持启用",
+    "policyWillClean": "移除引用",
     "routeGroupTitle": "删除该路由组将级联影响以下资源",
     "virtualKeysUpdated": "将从 {count} 个活跃模型 API Key 中移除此路由组绑定",
     "virtualKeysFailClosed": "{count} 个活跃模型 API Key 仅绑定此路由组，删除后将保持拒绝状态（不放宽权限）"

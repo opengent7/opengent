@@ -383,12 +383,17 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	}
 	if !inst.NodeID.Valid && inst.TunnelCertSerial != "" {
 		if ts, ok := c.egress.(TunnelInstanceEgressSyncer); ok {
-			ectx, ecancel := context.WithTimeout(ctx, 3*time.Second)
-			if serr := ts.SyncTunnelInstanceEgressNow(ectx, inst.TenantID, inst.ProjectID, inst.ID, timeNow()); serr != nil {
-				c.o.Logger.DebugContext(ctx, "pre-configure tunnel egress sync skipped; background sync remains queued",
-					"instance_id", inst.ID, "error", serr)
-			}
+			ectx, ecancel := context.WithTimeout(ctx, 10*time.Second)
+			serr := ts.SyncTunnelInstanceEgressNow(ectx, inst.TenantID, inst.ProjectID, inst.ID, timeNow())
 			ecancel()
+			if serr != nil {
+				if timeNow().Sub(op.PhaseStartedAt.Time) <= c.o.ReadyTimeout {
+					c.o.Logger.WarnContext(ctx, "pre-configure tunnel egress sync failed; retrying configure before PUT /v1/config",
+						"instance_id", inst.ID, "error", serr)
+					return waitFor(c.startupPollInterval(op)), nil
+				}
+				return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not synchronize instance egress policy in time")
+			}
 		}
 	}
 	cfg, err := c.configFor(ctx, op.ID, inst, opts)

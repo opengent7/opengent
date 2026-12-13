@@ -32,7 +32,7 @@ import {
   involvesCustomImage,
   useImageNames,
 } from "~/features/custom-images/components/InstanceImage";
-import { canRun, type InstanceAction } from "~/features/instances/actions";
+import { canRenameInstanceState, canRun, type InstanceAction } from "~/features/instances/actions";
 import { instanceKeys, instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
 import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
@@ -91,8 +91,12 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const [renaming, setRenaming] = useState(false);
   const [revokingSessions, setRevokingSessions] = useState(false);
   const revokeSessions = useApiMutation({
-    mutationFn: () => api.instances.revokeSessions({ path: { instance: instanceId } }),
-    invalidate: [instanceKeys.detail(tenant, instanceId), instanceKeys.all(tenant)],
+    mutationFn: () =>
+      api.instances.revokeSessions({
+        path: { instance: instanceId },
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
+    invalidate: [instanceKeys.all(tenant)],
     success: (res) =>
       res.status === "revoked"
         ? t("instances:actions.revokeSessions.revoked", {
@@ -108,6 +112,16 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
 
   const canViewInstances = useCan("instances.view");
   const canViewMachines = useCan("machines.view");
+  const loadedInst = query.data;
+  const loadedAdmin =
+    loadedInst !== undefined &&
+    access !== null &&
+    can(access, "project.manage", { projectId: loadedInst.project_id });
+  const canRename =
+    loadedInst !== undefined &&
+    canRenameInstanceState(loadedInst.state) &&
+    (loadedAdmin || me.user.id === loadedInst.owner_id);
+  if (renaming && !canRename) setRenaming(false);
   const loadedProject = query.data
     ? projects.data?.find((p) => p.id === query.data.project_id)
     : undefined;
@@ -169,7 +183,6 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
       canRun(s, a, admin, tenantAdmin),
     ),
   ];
-  const canRename = s !== "deleting" && s !== "purged" && (admin || me.user.id === inst.owner_id);
   const canRevokeSessions = s !== "purged" && (admin || me.user.id === inst.owner_id);
   const destructiveOverflowActions: InstanceAction[] = (["delete", "forceDelete"] as const).filter(
     (a) => canRun(s, a, admin, tenantAdmin),
@@ -500,7 +513,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         />
       ) : null}
       {ui.dialog}
-      {renaming ? (
+      {renaming && canRename ? (
         <RenameInstanceDialog tenant={tenant} instance={inst} onClose={() => setRenaming(false)} />
       ) : null}
       <ConfirmDialog

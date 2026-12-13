@@ -867,7 +867,8 @@ export function RouteGroupEditorSheet({
                           }
                         }}
                         onBlur={() => {
-                          const parsed = Number.parseInt(firstTokenDraft ?? "", 10);
+                          if (firstTokenDraft === null) return;
+                          const parsed = Number.parseInt(firstTokenDraft, 10);
                           setFirstTokenSec(
                             Number.isNaN(parsed)
                               ? 0
@@ -930,7 +931,8 @@ export function RouteGroupEditorSheet({
                           }
                         }}
                         onBlur={() => {
-                          const parsed = Number.parseInt(patienceDraft ?? "", 10);
+                          if (patienceDraft === null) return;
+                          const parsed = Number.parseInt(patienceDraft, 10);
                           setPatienceSec(
                             Number.isNaN(parsed)
                               ? 0

@@ -630,6 +630,9 @@ type InstancePlatformEgress struct {
 	LastError     string
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	LeaseOwner    pgtype.Text
+	LeaseUntil    pgtype.Timestamptz
+	LeaseVersion  int64
 }
 
 type InstanceRecovery struct {

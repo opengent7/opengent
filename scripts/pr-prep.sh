@@ -8,14 +8,17 @@
 #   5. 多架构 Runtime（3.6 GB）与受影响的平台组件镜像可在合并/手动发布时通过 make publish-changed 按需发布，不在提 PR 阶段全量构建。
 #
 # 用法：
-#   scripts/pr-prep.sh [--base REF] [--ensure-t3] [--skip-checks] [--allow-dirty] [--dry-run]
+#   scripts/pr-prep.sh [--base REF] [--ensure-t3] [--skip-checks] [--allow-dirty] [--allow-gitlink-mismatch] [--dry-run]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/t3-version.sh
+. scripts/t3-version.sh
 
 base_ref=""
 ensure_t3=0
 skip_checks=0
 allow_dirty=0
+allow_gitlink_mismatch=0
 dry_run=0
 
 while [ $# -gt 0 ]; do
@@ -24,6 +27,7 @@ while [ $# -gt 0 ]; do
     --ensure-t3) ensure_t3=1; shift ;;
     --skip-checks) skip_checks=1; shift ;;
     --allow-dirty) allow_dirty=1; shift ;;
+    --allow-gitlink-mismatch) allow_gitlink_mismatch=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -31,11 +35,28 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$allow_dirty" -ne 1 ]; then
-  dirty=$(git status --porcelain --ignore-submodules=none)
-  if [ -n "$dirty" ]; then
-    echo "pr-prep: working tree has uncommitted changes (commit/stash first, or pass --allow-dirty):" >&2
-    printf '%s\n' "$dirty" >&2
-    exit 1
+  if [ "$allow_gitlink_mismatch" -eq 1 ]; then
+    dirty=$(git status --porcelain --ignore-submodules=all)
+    if [ -n "$dirty" ]; then
+      echo "pr-prep: working tree has uncommitted changes (commit/stash first, or pass --allow-dirty):" >&2
+      printf '%s\n' "$dirty" >&2
+      exit 1
+    fi
+    if [ -d t3code ] && git -C t3code rev-parse --verify HEAD >/dev/null 2>&1; then
+      t3_dirty=$(git -C t3code status --porcelain)
+      if [ -n "$t3_dirty" ]; then
+        echo "pr-prep: t3code submodule has uncommitted changes (commit/stash first, or pass --allow-dirty):" >&2
+        printf '%s\n' "$t3_dirty" >&2
+        exit 1
+      fi
+    fi
+  else
+    dirty=$(git status --porcelain --ignore-submodules=none)
+    if [ -n "$dirty" ]; then
+      echo "pr-prep: working tree has uncommitted changes (commit/stash first, or pass --allow-dirty):" >&2
+      printf '%s\n' "$dirty" >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -63,14 +84,12 @@ need_sdk_sync=${NEED_SDK_SYNC:-0}
 need_api_compat=${NEED_API_COMPAT:-0}
 
 if [ "$need_t3" -eq 1 ]; then
-  gitlink_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
-  [ -n "$gitlink_rev" ] || { echo "pr-prep: cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
-  repo=${T3_ARTIFACT_REPO:-registry.cn-hangzhou.aliyuncs.com/opengent/t3code}
-  image="${repo}:${gitlink_rev}"
-
   preflight_flags=(--require-pushed --require-sdk-sync)
   if [ "$allow_dirty" -ne 1 ]; then
-    preflight_flags=(--require-clean "${preflight_flags[@]}" --require-gitlink-match)
+    preflight_flags=(--require-clean "${preflight_flags[@]}")
+  fi
+  if [ "$allow_gitlink_mismatch" -ne 1 ]; then
+    preflight_flags+=(--require-gitlink-match)
   fi
   if [ "$dry_run" -eq 1 ]; then
     echo "==> pr-prep: [dry-run] would run ./scripts/t3code-preflight.sh ${preflight_flags[*]}"
@@ -78,14 +97,49 @@ if [ "$need_t3" -eq 1 ]; then
     ./scripts/t3code-preflight.sh "${preflight_flags[@]}"
   fi
 
-  if [ "${T3_PUBLISH_OVERWRITE:-}" != "1" ] && { docker buildx imagetools inspect "$image" >/dev/null 2>&1 || docker manifest inspect "$image" >/dev/null 2>&1; }; then
+  # 探测、构建、发布与验收必须针对同一个目标提交（默认经 --require-gitlink-match 保证 t3code HEAD == 主仓 gitlink；
+  # 仅显式传 --allow-gitlink-mismatch 时以 t3code HEAD 为准，与 build-t3-runtime.sh / publish-t3-runtime.sh 一致）。
+  if [ -d t3code ] && git -C t3code rev-parse --verify HEAD >/dev/null 2>&1; then
+    target_sha=$(git -C t3code rev-parse HEAD)
+    target_rev=${target_sha:0:10}
+  else
+    target_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
+  fi
+  [ -n "$target_rev" ] || { echo "pr-prep: cannot resolve t3code target revision" >&2; exit 1; }
+  repo=${T3_ARTIFACT_REPO:-registry.cn-hangzhou.aliyuncs.com/opengent/t3code}
+  image="${repo}:${target_rev}"
+
+  recipe_changed=0
+  if git diff --name-only "$merge_base" HEAD -- runtime/t3/build.Dockerfile scripts/build-t3-runtime.sh scripts/publish-t3-runtime.sh | grep -q .; then
+    recipe_changed=1
+  fi
+  force_overwrite="${T3_PUBLISH_OVERWRITE:-}"
+  if [ "$recipe_changed" -eq 1 ] && [ -z "$force_overwrite" ]; then
+    force_overwrite="1"
+    echo "==> pr-prep: runtime/t3/build.Dockerfile or t3 build script changed; rebuilding & overwriting $image"
+  fi
+
+  recipe_sha=$(t3_recipe_sha)
+  skip_t3_publish=0
+  if [ "$force_overwrite" != "1" ]; then
+    if remote_recipe=$(t3_remote_artifact_recipe "$image"); then
+      if [ -z "$recipe_sha" ] || [ -z "$remote_recipe" ] || [ "$remote_recipe" = "$recipe_sha" ]; then
+        skip_t3_publish=1
+      else
+        force_overwrite="1"
+        echo "==> pr-prep: remote $image recipe $remote_recipe differs from current $recipe_sha; rebuilding & overwriting"
+      fi
+    fi
+  fi
+
+  if [ "$skip_t3_publish" -eq 1 ]; then
     echo "==> pr-prep: [skip] $image already exists in registry (0s image build/push)"
   elif [ "$dry_run" -eq 1 ]; then
-    echo "==> pr-prep: [dry-run] would build and publish missing $image (./scripts/build-t3-runtime.sh all && ./scripts/publish-t3-runtime.sh)"
+    echo "==> pr-prep: [dry-run] would build and publish $image (T3_PUBLISH_OVERWRITE=${force_overwrite:-0} ./scripts/build-t3-runtime.sh all && ./scripts/publish-t3-runtime.sh)"
   else
-    echo "==> pr-prep: $image missing in registry; building & publishing t3code archive artifact..."
+    echo "==> pr-prep: building & publishing t3code archive artifact ($image)..."
     ./scripts/build-t3-runtime.sh all
-    ./scripts/publish-t3-runtime.sh
+    T3_PUBLISH_OVERWRITE="${force_overwrite:-0}" ./scripts/publish-t3-runtime.sh
     ./scripts/t3code-preflight.sh --require-artifact
   fi
 elif [ "$need_sdk_sync" -eq 1 ]; then

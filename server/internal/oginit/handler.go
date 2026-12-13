@@ -42,6 +42,7 @@ type Agent interface {
 	NextScheduledRun(ctx context.Context) (*time.Time, error)
 	InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult
 	InstallCLI(ctx context.Context, in []ACPInstall, sync bool, env map[string]string) []ACPInstallResult
+	ListCLIOverrides(ctx context.Context) ([]string, error)
 	ScrubSubscriptions(ctx context.Context, dryRun bool, allowDrivers []string) ([]string, error)
 }
 
@@ -516,6 +517,12 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			}
 		}
 		return Response{OK: true, CLI: res}
+	case OpListCLIOverrides:
+		keys, err := s.Agent.ListCLIOverrides(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		return Response{OK: true, InstalledCLIOverrides: keys}
 	case OpStartIDE:
 		if s.IDE == nil {
 			return fail(errors.New("the IDE is not available in this runtime"))

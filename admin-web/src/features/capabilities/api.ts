@@ -41,6 +41,8 @@ export const capKeys = {
     ] as const,
 };
 
+const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant });
+
 export const marketplaceQuery = (
   tenant: string,
   params: {
@@ -64,19 +66,22 @@ export const marketplaceQuery = (
           page_token: params.pageToken || undefined,
           page_size: params.pageSize ?? 24,
         },
+        headers: tenantHeaders(tenant),
       }),
   });
 
 export const skillsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "skill", project),
-    queryFn: () => api.skills.list({ query: { project_id: project } }),
+    queryFn: () =>
+      api.skills.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
   });
 
 export const mcpQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "mcp", project),
-    queryFn: () => api.mcpServers.list({ query: { project_id: project } }),
+    queryFn: () =>
+      api.mcpServers.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
   });
 
 export type McpProxyStatusFilter = "ok" | "denied" | "upstream_error" | "failed" | "aborted";
@@ -96,37 +101,49 @@ export const mcpRequestsQuery = (
           page_token: opts?.pageToken,
           page_size: opts?.pageSize ?? 50,
         },
+        headers: tenantHeaders(tenant),
       }),
   });
 
 export const pluginsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "plugin", project),
-    queryFn: () => api.agentPlugins.list({ query: { project_id: project } }),
+    queryFn: () =>
+      api.agentPlugins.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
   });
 
 export const instructionsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "instruction", project),
-    queryFn: () => api.instructions.list({ query: { project_id: project } }),
+    queryFn: () =>
+      api.instructions.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
   });
 
 export const subagentsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "subagent", project),
-    queryFn: () => api.subagents.list({ query: { project_id: project } }),
+    queryFn: () =>
+      api.subagents.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
   });
 
 export const mcpOAuthStatusQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: capKeys.mcpOAuth(tenant, id),
-    queryFn: () => api.mcpServers.getOAuthStatus({ path: { mcp_server: id } }),
+    queryFn: () =>
+      api.mcpServers.getOAuthStatus({
+        path: { mcp_server: id },
+        headers: tenantHeaders(tenant),
+      }),
   });
 
 export const assignmentsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.assignments(tenant, project),
-    queryFn: () => api.capabilities.listAssignments({ query: { project_id: project } }),
+    queryFn: () =>
+      api.capabilities.listAssignments({
+        query: { project_id: project },
+        headers: tenantHeaders(tenant),
+      }),
   });
 
 export type GitSource = {
@@ -162,14 +179,22 @@ type RawPostFn = (
 export async function probeSkillSource(
   input:
     | {
+        tenant: string;
         kind: "git";
         scope: "tenant" | "project";
         projectId?: string;
         source: string;
         secretId?: string;
       }
-    | { kind: "zip"; scope: "tenant" | "project"; projectId?: string; file: File },
+    | {
+        tenant: string;
+        kind: "zip";
+        scope: "tenant" | "project";
+        projectId?: string;
+        file: File;
+      },
 ): Promise<ProbeSkillResponse> {
+  const headers = tenantHeaders(input.tenant);
   if (input.kind === "git") {
     return api.skills.probeSource({
       body: {
@@ -178,6 +203,7 @@ export async function probeSkillSource(
         input: input.source,
         secret_id: input.secretId || undefined,
       },
+      headers,
     });
   }
   const { data, error, response } = await (api.raw.POST as unknown as RawPostFn)("/skills:probe", {
@@ -189,7 +215,7 @@ export async function probeSkillSource(
     },
     body: input.file,
     bodySerializer: (b: unknown) => b,
-    headers: { "Content-Type": "application/zip" },
+    headers: { ...headers, "Content-Type": "application/zip" },
   });
   if (error !== undefined || !response.ok) {
     throw await OpenGentApiError.fromResponse(response, error);
@@ -200,17 +226,20 @@ export async function probeSkillSource(
 export async function batchImportSkills(
   input:
     | {
+        tenant: string;
         kind: "git";
         body: components["schemas"]["ImportSkillsRequest"];
       }
     | {
+        tenant: string;
         kind: "zip";
         file: File;
         meta: ImportSkillsZipMeta;
       },
 ): Promise<ImportSkillsResponse> {
+  const headers = tenantHeaders(input.tenant);
   if (input.kind === "git") {
-    return api.skills.batchImport({ body: input.body });
+    return api.skills.batchImport({ body: input.body, headers });
   }
   const form = new FormData();
   form.append("file", input.file);
@@ -218,6 +247,7 @@ export async function batchImportSkills(
   const { data, error, response } = await (api.raw.POST as unknown as RawPostFn)("/skills:import", {
     body: form,
     bodySerializer: (b: unknown) => b,
+    headers,
   });
   if (error !== undefined || !response.ok) {
     throw await OpenGentApiError.fromResponse(response, error);
@@ -232,14 +262,16 @@ const VERSION_PATHS = {
 
 /** zip 以 application/zip 经底层 openapi-fetch 原样发送（SDK 资源方法只发 JSON），Git 以 JSON 发送。 */
 export async function createVersion(
+  tenant: string,
   kind: "skill" | "plugin",
   id: string,
   input: PackageInput,
 ): Promise<unknown> {
+  const headers = tenantHeaders(tenant);
   if (input.kind === "git") {
     return kind === "skill"
-      ? api.skills.createVersion({ path: { skill: id }, body: input.source })
-      : api.agentPlugins.createVersion({ path: { plugin: id }, body: input.source });
+      ? api.skills.createVersion({ path: { skill: id }, body: input.source, headers })
+      : api.agentPlugins.createVersion({ path: { plugin: id }, body: input.source, headers });
   }
   const path = VERSION_PATHS[kind];
   const params = kind === "skill" ? { path: { skill: id } } : { path: { plugin: id } };
@@ -252,7 +284,7 @@ export async function createVersion(
     params,
     body: input.file,
     bodySerializer: (b: unknown) => b,
-    headers: { "Content-Type": "application/zip" },
+    headers: { ...headers, "Content-Type": "application/zip" },
   });
   if (error !== undefined || !response.ok)
     throw await OpenGentApiError.fromResponse(response, error);

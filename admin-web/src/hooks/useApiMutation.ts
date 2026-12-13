@@ -2,6 +2,7 @@ import { type QueryKey, useMutation, useQueryClient } from "@tanstack/react-quer
 
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { toast } from "~/components/ui/toast";
+import { getSessionEpoch } from "~/features/auth/session";
 import { i18n } from "~/i18n";
 
 type Options<TVars, TResult> = {
@@ -12,15 +13,19 @@ type Options<TVars, TResult> = {
   error?: (err: unknown) => string;
 };
 
-/** 写操作封装：自动提示与缓存失效；错误仍会重抛给调用方（使对话框保持打开）。 */
+/** 写操作封装：自动提示与缓存失效；写操作不离线排队，并按会话代数拦截退出/切账号后的迟到回调与缓存回填。 */
 export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TVars, TResult>) {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always",
     mutationFn: opts.mutationFn,
-    onSuccess: async (result, vars) => {
+    onMutate: () => getSessionEpoch(),
+    onSuccess: async (result, vars, epoch) => {
+      if (getSessionEpoch() !== epoch) return;
       await Promise.all(
         (opts.invalidate ?? []).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       );
+      if (getSessionEpoch() !== epoch) return;
       const success =
         typeof opts.success === "function" ? opts.success(result, vars) : opts.success;
       if (success) {
@@ -31,7 +36,8 @@ export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TV
       }
       await opts.onSuccess?.(result, vars);
     },
-    onError: (err) => {
+    onError: (err, _vars, epoch) => {
+      if (getSessionEpoch() !== epoch) return;
       const id = errorRequestId(err);
       toast.add({
         type: "error",

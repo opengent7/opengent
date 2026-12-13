@@ -284,12 +284,19 @@ $augmentedPath = if ([string]::IsNullOrWhiteSpace($currentPath)) {
     "$resolvedPythonDir;$currentPath"
 }
 
+# Always build into a brand-new empty temporary output directory so stale installers
+# from prior runs or other architectures in a caller-supplied T3CODE_DESKTOP_OUTPUT_DIR can never leak in.
+$callerOutputDir = [Environment]::GetEnvironmentVariable('T3CODE_DESKTOP_OUTPUT_DIR', 'Process')
+$runOutputDir = Join-Path ([IO.Path]::GetTempPath()) ("opengent-desktop-win-$Arch-" + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $runOutputDir -Force
+
 # Pass credentials and resolved toolchain paths to electron-builder through process environment.
 $values = @{
     CSC_LINK = $pfxPath
     CSC_KEY_PASSWORD = $password
     OPENGENT_REMOTE = '1'
     OPENGENT_WINDOWS_DEV_SIGNING = '1'
+    T3CODE_DESKTOP_OUTPUT_DIR = $runOutputDir
     PYTHON = $resolvedPython
     PATH = $augmentedPath
     # electron-builder gives these Windows-specific overrides precedence over CSC_*.
@@ -307,39 +314,69 @@ try {
     }
     & pnpm "dist:desktop:win:$Arch" --signed
     if ($LASTEXITCODE -ne 0) { throw "Windows $Arch packaging failed (exit $LASTEXITCODE)." }
-    $releaseDir = Join-Path $t3Dir 'release'
-    if (Test-Path -LiteralPath $releaseDir) {
-        $sourceStamp = @(
-            "t3code_commit=$t3Sha$(if ($isDirty) { '-dirty' } else { '' })"
-            "opengent_commit=$mainSha"
-            "arch=$Arch"
-            "allow_dirty=$($AllowDirty.IsPresent)"
-            "built_at=$([DateTime]::UtcNow.ToString('o'))"
-        ) -join "`n"
-        [IO.File]::WriteAllText((Join-Path $releaseDir "SOURCE-$Arch.txt"), "$sourceStamp`n", [Text.Encoding]::ASCII)
-        [IO.File]::WriteAllText((Join-Path $releaseDir 'SOURCE.txt'), "$sourceStamp`n", [Text.Encoding]::ASCII)
+    if (-not (Test-Path -LiteralPath $runOutputDir)) {
+        throw "Expected isolated build output directory $runOutputDir does not exist."
+    }
 
-        if (-not [string]::IsNullOrWhiteSpace($CopyToDir)) {
-            $targetDir = [IO.Path]::GetFullPath($CopyToDir)
-            $null = New-Item -ItemType Directory -Path $targetDir -Force
-            $artifactPatterns = @('*.exe', '*.msi', '*.blockmap', 'latest*.yml', 'beta*.yml', 'builder-debug.yml', 'SOURCE*.txt')
-            $copiedCount = 0
-            foreach ($pattern in $artifactPatterns) {
-                foreach ($srcFile in @(Get-ChildItem -Path (Join-Path $releaseDir $pattern) -File -ErrorAction SilentlyContinue)) {
-                    $dstPath = Join-Path $targetDir $srcFile.Name
-                    Copy-Item -LiteralPath $srcFile.FullName -Destination $dstPath -Force
-                    $dstItem = Get-Item -LiteralPath $dstPath -ErrorAction Stop
-                    if ($dstItem.Length -ne $srcFile.Length) {
-                        throw "Artifact size mismatch after copying $($srcFile.Name) to $targetDir (expected $($srcFile.Length), got $($dstItem.Length))."
-                    }
-                    $copiedCount++
-                }
-            }
-            if ($copiedCount -eq 0) {
-                throw "No release artifacts matched in $releaseDir to copy to $targetDir."
-            }
-            Write-Host "==> Copied $copiedCount release artifacts to $targetDir"
+    $installers = @(
+        Get-ChildItem -Path $runOutputDir -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in @('.exe', '.msi') }
+    )
+    if ($installers.Count -eq 0) {
+        throw "No Windows $Arch installer (.exe/.msi) was produced in $runOutputDir."
+    }
+    $archPattern = "(?i)(^|[^a-z0-9])$([Regex]::Escape($Arch))([^a-z0-9]|$)"
+    $nonMatchingInstallers = @($installers | Where-Object { $_.Name -notmatch $archPattern })
+    if ($nonMatchingInstallers.Count -gt 0) {
+        throw "Produced installers in $runOutputDir do not match target architecture ${Arch}: $($nonMatchingInstallers.Name -join ', ')"
+    }
+
+    $sourceStamp = @(
+        "t3code_commit=$t3Sha$(if ($isDirty) { '-dirty' } else { '' })"
+        "opengent_commit=$mainSha"
+        "arch=$Arch"
+        "allow_dirty=$($AllowDirty.IsPresent)"
+        "built_at=$([DateTime]::UtcNow.ToString('o'))"
+    ) -join "`n"
+    [IO.File]::WriteAllText((Join-Path $runOutputDir "SOURCE-$Arch.txt"), "$sourceStamp`n", [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText((Join-Path $runOutputDir 'SOURCE.txt'), "$sourceStamp`n", [Text.Encoding]::ASCII)
+
+    $artifactPatterns = @('*.exe', '*.msi', '*.blockmap', 'latest*.yml', 'beta*.yml', 'builder-debug.yml', 'SOURCE*.txt')
+    $destDirs = @()
+    if (-not [string]::IsNullOrWhiteSpace($callerOutputDir)) {
+        $destDirs += [IO.Path]::GetFullPath($callerOutputDir)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($CopyToDir)) {
+        $resolvedCopy = [IO.Path]::GetFullPath($CopyToDir)
+        if ($destDirs -notcontains $resolvedCopy) {
+            $destDirs += $resolvedCopy
         }
+    }
+    if ($destDirs.Count -eq 0) {
+        $destDirs += (Join-Path $t3Dir 'release')
+    }
+    foreach ($destDir in $destDirs) {
+        $null = New-Item -ItemType Directory -Path $destDir -Force
+        $copiedInstallers = 0
+        $copiedTotal = 0
+        foreach ($pattern in $artifactPatterns) {
+            foreach ($srcFile in @(Get-ChildItem -Path (Join-Path $runOutputDir $pattern) -File -ErrorAction SilentlyContinue)) {
+                $dstPath = Join-Path $destDir $srcFile.Name
+                Copy-Item -LiteralPath $srcFile.FullName -Destination $dstPath -Force
+                $dstItem = Get-Item -LiteralPath $dstPath -ErrorAction Stop
+                if ($dstItem.Length -ne $srcFile.Length) {
+                    throw "Artifact size mismatch after copying $($srcFile.Name) to $destDir (expected $($srcFile.Length), got $($dstItem.Length))."
+                }
+                if ($srcFile.Extension -in @('.exe', '.msi')) {
+                    $copiedInstallers++
+                }
+                $copiedTotal++
+            }
+        }
+        if ($copiedInstallers -eq 0) {
+            throw "No Windows $Arch installer (.exe/.msi) was copied from $runOutputDir to $destDir."
+        }
+        Write-Host "==> Copied $copiedTotal fresh release artifacts ($copiedInstallers installer(s)) to $destDir"
     }
     Write-Host "==> Finished OpenGent Windows ($Arch): t3code=$t3Sha$(if ($isDirty) { '-dirty' } else { '' }) opengent=$mainSha"
 } finally {
@@ -349,4 +386,7 @@ try {
     $values.Clear()
     $password = $null
     Pop-Location
+    if (Test-Path -LiteralPath $runOutputDir) {
+        Remove-Item -LiteralPath $runOutputDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

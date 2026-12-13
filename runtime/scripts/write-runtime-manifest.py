@@ -27,13 +27,15 @@ def fail(msg: str) -> None:
     sys.exit(1)
 
 
-def parse_args(argv: list[str]) -> tuple[str, str, str, str, dict[str, str]]:
+def parse_args(argv: list[str]) -> tuple[str, str, str, str, dict[str, str], str, list[str]]:
     if len(argv) < 5:
         fail(
-            "usage: write-runtime-manifest.py <runtime_ver> <t3_ver> <min_client> <features_csv> [--cli key=ver ...]"
+            "usage: write-runtime-manifest.py <runtime_ver> <t3_ver> <min_client> <features_csv> [--cli key=ver ...] [--variant NAME] [--cli-order k1,k2,...]"
         )
     rv, t3, min_client, features_csv = [a.strip() for a in argv[1:5]]
     clis: dict[str, str] = {}
+    variant = ""
+    cli_order: list[str] = []
     rest = argv[5:]
     i = 0
     while i < len(rest):
@@ -45,6 +47,28 @@ def parse_args(argv: list[str]) -> tuple[str, str, str, str, dict[str, str]]:
         elif rest[i].startswith("--cli="):
             pair = rest[i][len("--cli="):]
             i += 1
+        elif rest[i] == "--variant":
+            if i + 1 >= len(rest):
+                fail("--variant requires a value")
+            variant = rest[i + 1].strip()
+            i += 2
+            continue
+        elif rest[i].startswith("--variant="):
+            variant = rest[i][len("--variant="):].strip()
+            i += 1
+            continue
+        elif rest[i] == "--cli-order":
+            if i + 1 >= len(rest):
+                fail("--cli-order requires a comma-separated list")
+            raw_order = rest[i + 1].strip()
+            cli_order = [k.strip() for k in raw_order.split(",") if k.strip()]
+            i += 2
+            continue
+        elif rest[i].startswith("--cli-order="):
+            raw_order = rest[i][len("--cli-order="):].strip()
+            cli_order = [k.strip() for k in raw_order.split(",") if k.strip()]
+            i += 1
+            continue
         else:
             fail(f"unexpected argument: {rest[i]!r}")
         if "=" not in pair:
@@ -58,11 +82,16 @@ def parse_args(argv: list[str]) -> tuple[str, str, str, str, dict[str, str]]:
         if not VERSION_RE.fullmatch(ver):
             fail(f"invalid {key} version: {raw_ver!r}")
         clis[key] = ver
-    return rv, t3, min_client, features_csv, clis
+    for k in cli_order:
+        if not CLI_KEY_RE.fullmatch(k):
+            fail(f"invalid cli_order key: {k!r}")
+    if len(set(cli_order)) != len(cli_order):
+        fail(f"duplicate keys in cli_order: {cli_order!r}")
+    return rv, t3, min_client, features_csv, clis, variant, cli_order
 
 
 def main(argv: list[str]) -> None:
-    rv, t3, min_client, features_csv, clis = parse_args(argv)
+    rv, t3, min_client, features_csv, clis, variant, cli_order = parse_args(argv)
 
     if not VERSION_RE.fullmatch(rv) or rv.lower() == "latest":
         fail(f"invalid RUNTIME_VERSION: {rv!r}")
@@ -101,6 +130,10 @@ def main(argv: list[str]) -> None:
     }
     if min_client:
         doc["min_client_version"] = min_client
+    if variant:
+        doc["variant"] = variant
+    if cli_order:
+        doc["cli_order"] = cli_order
 
     with open(manifest_path, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(doc, indent=2, sort_keys=True) + "\n")

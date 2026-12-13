@@ -620,7 +620,8 @@ export function ContentRoutingEditor({
                   }
                 }}
                 onBlur={() => {
-                  const parsed = Number.parseInt(timeoutDraft ?? "", 10);
+                  if (timeoutDraft === null) return;
+                  const parsed = Number.parseInt(timeoutDraft, 10);
                   const clamped = Number.isNaN(parsed)
                     ? 3000
                     : Math.min(MAX_DECISION_TIMEOUT_MS, Math.max(MIN_DECISION_TIMEOUT_MS, parsed));

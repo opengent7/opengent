@@ -104,6 +104,42 @@ done
 echo "==> runtime image"
 docker pull -q --platform "$PLATFORM" "$RUNTIME_IMAGE" >/dev/null
 docker tag "$RUNTIME_IMAGE" "opengent/runtime:$VERSION"
+echo "==> offline runtime manifest (from image labels)"
+runtime_labels=$(docker image inspect --format '{{json .Config.Labels}}' "opengent/runtime:$VERSION")
+RUNTIME_LABELS_JSON="$runtime_labels" python3 - "$OUT/runtime-manifest.json" <<'PY'
+import json, os, sys
+out_path = sys.argv[1]
+labels = json.loads(os.environ.get("RUNTIME_LABELS_JSON") or "{}") or {}
+prefix = "io.opengent.runtime."
+schema = int(labels.get(prefix + "schema", "0") or 0)
+version = (labels.get(prefix + "version") or "").strip()
+t3_version = (labels.get(prefix + "t3_version") or "").strip()
+if schema == 1 and version and t3_version:
+    features = sorted({f.strip() for f in (labels.get(prefix + "features") or "").split(",") if f.strip()})
+    clis = {}
+    cli_prefix = prefix + "cli."
+    for k, v in labels.items():
+        if k.startswith(cli_prefix) and v:
+            clis[k[len(cli_prefix):]] = v.strip()
+    doc = {
+        "schema": schema,
+        "version": version,
+        "t3_version": t3_version,
+        "features": features,
+        "clis": dict(sorted(clis.items())),
+    }
+    min_client = (labels.get(prefix + "min_client_version") or "").strip()
+    if min_client:
+        doc["min_client_version"] = min_client
+    variant = (labels.get(prefix + "variant") or "").strip()
+    if variant:
+        doc["variant"] = variant
+    cli_order = [k.strip() for k in (labels.get(prefix + "cli_order") or "").split(",") if k.strip()]
+    if cli_order:
+        doc["cli_order"] = cli_order
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+PY
 
 echo "==> saving images"
 PLATFORM_REFS=()

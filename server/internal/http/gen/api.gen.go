@@ -20137,12 +20137,17 @@ type RuntimeFeature string
 
 // RuntimeManifest Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
 type RuntimeManifest struct {
+	// CliOrder 可选：模块化 full 镜像尾部 COPY --link CLI 层顺序，用于 D-143 离线登记后支持变体合成
+	CliOrder         *[]string             `json:"cli_order,omitempty"`
 	Clis             *map[string]string    `json:"clis,omitempty"`
 	Features         []RuntimeFeature      `json:"features"`
 	MinClientVersion *string               `json:"min_client_version,omitempty"`
 	Schema           RuntimeManifestSchema `json:"schema"`
 	T3Version        string                `json:"t3_version"`
-	Version          string                `json:"version"`
+
+	// Variant 可选：Runtime 变体标识（如 full / base / codex）
+	Variant *string `json:"variant,omitempty"`
+	Version string  `json:"version"`
 }
 
 // RuntimeManifestSchema defines model for RuntimeManifest.Schema.

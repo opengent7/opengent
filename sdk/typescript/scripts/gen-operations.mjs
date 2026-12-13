@@ -73,21 +73,47 @@ writeFileSync(`${root}src/gen/operations.ts`, out);
 // （与 Go SDK 的 operationTable.Idempotent 同一规则）。返回一次性凭据的操作与公开写操作不声明。
 const idempotencyKeyRef = "#/components/parameters/IdempotencyKey";
 const idempotent = [];
+// 契约声明了 security: [] 的公开/无会话操作：返回 401 时绝不自动刷新会话或触发 onSessionExpired。
+const publicOps = [];
+// 契约声明通过 Set-Cookie 写入或清除 __Host-og_refresh 的认证操作：统一纳入 FIFO Cookie 队列，防止跨账号覆盖 Cookie。
+const refreshCookieOps = [];
 for (const [path, item] of Object.entries(spec.paths)) {
-  for (const method of ["post", "put", "patch", "delete"]) {
+  for (const method of ["get", "post", "put", "patch", "delete"]) {
     const op = item[method];
     if (!op) continue;
+    if (Array.isArray(op.security) && op.security.length === 0) {
+      publicOps.push([method.toUpperCase(), path]);
+    }
+    const writesRefreshCookie = Object.values(op.responses ?? {}).some((resp) => {
+      const desc = resp?.headers?.["Set-Cookie"]?.description;
+      return typeof desc === "string" && desc.includes("__Host-og_refresh");
+    });
+    if (writesRefreshCookie) {
+      refreshCookieOps.push([method.toUpperCase(), path]);
+    }
+    if (method === "get") continue;
     const params = [...(op.parameters ?? []), ...(item.parameters ?? [])];
-    if (params.some((p) => p.$ref === idempotencyKeyRef)) idempotent.push([method.toUpperCase(), path]);
+    if (params.some((p) => p.$ref === idempotencyKeyRef))
+      idempotent.push([method.toUpperCase(), path]);
   }
 }
 idempotent.sort(([am, ap], [bm, bp]) => ap.localeCompare(bp) || am.localeCompare(bm));
+publicOps.sort(([am, ap], [bm, bp]) => ap.localeCompare(bp) || am.localeCompare(bm));
+refreshCookieOps.sort(([am, ap], [bm, bp]) => ap.localeCompare(bp) || am.localeCompare(bm));
 writeFileSync(
   `${root}src/gen/idempotency.ts`,
   "// 由 scripts/gen-operations.mjs 根据 server/api/openapi.yaml 生成，不要手改。\n\n" +
     "/** 契约声明了 Idempotency-Key 的写操作（方法与路径模板）：服务端只对这些请求提供幂等重放。 */\n" +
     "export const idempotentWrites: readonly (readonly [string, string])[] = [\n" +
     idempotent.map(([m, p]) => `  ["${m}", "${p}"],\n`).join("") +
+    "];\n\n" +
+    "/** 契约声明了 security: [] 的公开/无会话操作（方法与路径模板）：401 不触发会话自动刷新或 onSessionExpired。 */\n" +
+    "export const publicOperations: readonly (readonly [string, string])[] = [\n" +
+    publicOps.map(([m, p]) => `  ["${m}", "${p}"],\n`).join("") +
+    "];\n\n" +
+    "/** 契约声明通过 Set-Cookie 写入或清除 __Host-og_refresh 的认证操作（方法与路径模板）：串行化防串号。 */\n" +
+    "export const refreshCookieOperations: readonly (readonly [string, string])[] = [\n" +
+    refreshCookieOps.map(([m, p]) => `  ["${m}", "${p}"],\n`).join("") +
     "];\n",
 );
 

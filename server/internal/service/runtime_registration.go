@@ -116,13 +116,25 @@ func (s *CatalogService) RegisterRuntimeFromImage(ctx context.Context, in Regist
 		}
 	}
 
-	// 同 digest 已存在时直接幂等返回，避免无意义的网络访问。
+	// 同 digest 已存在且无需补齐缺失的 installed_clis / cli_order 时直接幂等返回，避免无意义的网络访问。
 	if existing, err := s.store.Queries().GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
-		view, verr := s.runtimeView(ctx, existing, nil)
-		if verr != nil {
-			return RegisterRuntimeResult{}, verr
+		missingMeta := isEmptyJSONObject(existing.InstalledClis) || len(existing.CliOrder) == 0
+		canBackfill := false
+		if missingMeta {
+			if in.Manifest != nil {
+				canBackfill = (isEmptyJSONObject(existing.InstalledClis) && len(in.Manifest.CLIs) > 0) ||
+					(len(existing.CliOrder) == 0 && len(in.Manifest.CLIOrder) > 0)
+			} else if s.runtimeInspector != nil {
+				canBackfill = true
+			}
 		}
-		return RegisterRuntimeResult{Runtime: view, Created: false}, nil
+		if !canBackfill {
+			view, verr := s.runtimeView(ctx, existing, nil)
+			if verr != nil {
+				return RegisterRuntimeResult{}, verr
+			}
+			return RegisterRuntimeResult{Runtime: view, Created: false}, nil
+		}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return RegisterRuntimeResult{}, fmt.Errorf("lookup runtime by image: %w", err)
 	}
@@ -168,11 +180,14 @@ func (s *CatalogService) BootstrapRuntime(ctx context.Context, in BootstrapRunti
 	}
 
 	if existing, err := s.store.Queries().GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
-		view, verr := s.runtimeView(ctx, existing, nil)
-		if verr != nil {
-			return RegisterRuntimeResult{}, verr
+		missingMeta := isEmptyJSONObject(existing.InstalledClis) || len(existing.CliOrder) == 0
+		if !missingMeta || strings.TrimSpace(in.ManifestFile) == "" {
+			view, verr := s.runtimeView(ctx, existing, nil)
+			if verr != nil {
+				return RegisterRuntimeResult{}, verr
+			}
+			return RegisterRuntimeResult{Runtime: view, Created: false}, nil
 		}
-		return RegisterRuntimeResult{Runtime: view, Created: false}, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return RegisterRuntimeResult{}, fmt.Errorf("bootstrap lookup runtime by image: %w", err)
 	}
@@ -235,6 +250,40 @@ func (s *CatalogService) persistRegisteredRuntime(
 			return err
 		}
 		if existing, err := q.GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
+			needCLIs := isEmptyJSONObject(existing.InstalledClis) && len(clis) > 0
+			needOrder := len(existing.CliOrder) == 0 && len(manifest.CLIOrder) > 0
+			if needCLIs || needOrder {
+				cliOrder := manifest.CLIOrder
+				if cliOrder == nil {
+					cliOrder = []string{}
+				}
+				updated, berr := q.BackfillRuntimeVersionManifestMetadata(ctx, sqlc.BackfillRuntimeVersionManifestMetadataParams{
+					ID:            existing.ID,
+					InstalledClis: clisRaw,
+					CliOrder:      cliOrder,
+				})
+				if berr != nil {
+					return berr
+				}
+				row, created = updated, false
+				entry := audit.Entry{
+					Action:       "backfillRuntimeManifestMetadata",
+					ResourceType: "runtime_version",
+					ResourceID:   row.ID,
+					Params: map[string]any{
+						"version":              row.Version,
+						"image":                row.ImageRef,
+						"manifest_source":      source,
+						"backfilled_clis":      needCLIs,
+						"backfilled_cli_order": needOrder,
+					},
+				}
+				if system {
+					entry.ActorType = audit.ActorSystem
+					entry.ActorID = actorID
+				}
+				return s.audit.Record(ctx, q, entry)
+			}
 			row, created = existing, false
 			return nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -368,6 +417,7 @@ func readManifestFile(path string) (domain.RuntimeManifest, error) {
 	}
 	fragDir := filepath.Join(filepath.Dir(path), "runtime.d", "cli")
 	if entries, rerr := os.ReadDir(fragDir); rerr == nil {
+		var frags []domain.RuntimeCLIFragment
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 				continue
@@ -398,11 +448,16 @@ func readManifestFile(path string) (domain.RuntimeManifest, error) {
 			if pErr != nil {
 				return domain.RuntimeManifest{}, pErr
 			}
-			if m.CLIs == nil {
-				m.CLIs = make(map[string]string, len(entries))
-			}
-			m.CLIs[frag.Key] = frag.Version
+			frags = append(frags, frag)
+		}
+		if m, err = domain.MergeRuntimeCLIFragments(m, frags); err != nil {
+			return domain.RuntimeManifest{}, err
 		}
 	}
 	return m, nil
+}
+
+func isEmptyJSONObject(raw []byte) bool {
+	s := strings.TrimSpace(string(raw))
+	return s == "" || s == "{}" || s == "null"
 }

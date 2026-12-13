@@ -16,6 +16,7 @@ import {
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { meKeys } from "~/features/auth/api";
+import { getSessionEpoch } from "~/features/auth/session";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useCurrentTenant, useMe } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -47,9 +48,14 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
     TIME_ZONES.includes(zone) || zone === FOLLOW_DEFAULT ? TIME_ZONES : [zone, ...TIME_ZONES];
   const zoneOptions = useTimeZoneOptions(zones);
   const save = useApiMutation({
-    mutationFn: () => api.me.update({ body: { timezone: zone === FOLLOW_DEFAULT ? "" : zone } }),
+    mutationFn: async () => {
+      const epoch = getSessionEpoch();
+      const next = await api.me.update({ body: { timezone: zone === FOLLOW_DEFAULT ? "" : zone } });
+      return { next, epoch };
+    },
     success: t("shell:timeZone.saved"),
-    onSuccess: (next) => {
+    onSuccess: ({ next, epoch }) => {
+      if (getSessionEpoch() !== epoch || next.user.id !== me.user.id) return;
       queryClient.setQueryData(meKeys.me(), next);
       setCurrentTimeZone(next.user.timezone, tenant?.default_timezone);
       onOpenChange(false);

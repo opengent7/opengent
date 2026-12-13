@@ -105,7 +105,23 @@ func (db *fakeEgressSyncDB) Query(_ context.Context, query string, args ...any) 
 	}
 }
 
-func (*fakeEgressSyncDB) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
+func (db *fakeEgressSyncDB) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
+	if strings.Contains(query, "-- name: GetInstance ") {
+		tenantID, _ := args[0].(string)
+		instID, _ := args[1].(string)
+		for _, inst := range db.instances {
+			if inst.tenantID == tenantID && inst.id == instID {
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = inst.id
+					*dest[1].(*string) = inst.tenantID
+					*dest[2].(*string) = inst.projectID
+					*dest[5].(*string) = inst.state
+					return nil
+				}}
+			}
+		}
+		return errRow{err: pgx.ErrNoRows}
+	}
 	return errRow{err: errors.New("unexpected query row: " + query)}
 }
 
@@ -154,7 +170,15 @@ func (r *stringTupleRows) Scan(dest ...any) error {
 	return nil
 }
 
-type fakeEgressSyncStore struct{ db *fakeEgressSyncDB }
+type fakeEgressSyncStore struct {
+	db           *fakeEgressSyncDB
+	advisoryKeys []string
+}
+
+func (s *fakeEgressSyncStore) WithAdvisoryLock(_ context.Context, lockKey string, fn func(store.SessionTxRunner) error) error {
+	s.advisoryKeys = append(s.advisoryKeys, lockKey)
+	return fn(s)
+}
 
 func (s *fakeEgressSyncStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	return fn(sqlc.New(s.db))
@@ -225,5 +249,35 @@ func TestSyncEgressRendersPolicyForReclaimingInstances(t *testing.T) {
 	}
 	if _, ok := sender.sent["ins_tunnel_archived"]; ok {
 		t.Fatal("archived instance must not receive egress policy")
+	}
+}
+
+func TestSyncTunnelInstanceEgressNowUsesAdvisoryLockAndReverifiesState(t *testing.T) {
+	db := &fakeEgressSyncDB{
+		instances: []fakeEgressInstance{
+			{id: "ins_run", tenantID: "tnt_1", projectID: "prj_1", state: string(domain.StateRunning)},
+			{id: "ins_stop", tenantID: "tnt_1", projectID: "prj_1", state: string(domain.StateStopped)},
+		},
+	}
+	st := &fakeEgressSyncStore{db: db}
+	sender := &recordingEgressSender{}
+	svc := NewEgressService(st, nil, nil, nil, sender, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc.SetPlatformRules([]domain.EgressRule{{Domain: "api.example.test", Ports: []int32{443}, Action: "allow", Platform: true}})
+
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	if err := svc.SyncTunnelInstanceEgressNow(context.Background(), "tnt_1", "prj_1", "ins_run", now); err != nil {
+		t.Fatalf("SyncTunnelInstanceEgressNow(running): %v", err)
+	}
+	if err := svc.SyncTunnelInstanceEgressNow(context.Background(), "tnt_1", "prj_1", "ins_stop", now); err != nil {
+		t.Fatalf("SyncTunnelInstanceEgressNow(stopped): %v", err)
+	}
+	if !slices.Equal(st.advisoryKeys, []string{egressSyncAdvisoryKey, egressSyncAdvisoryKey}) {
+		t.Fatalf("advisory locks = %v, want [%s %s]", st.advisoryKeys, egressSyncAdvisoryKey, egressSyncAdvisoryKey)
+	}
+	if sender.sent["ins_run"] == nil {
+		t.Fatal("expected policy delivered for running tunnel instance")
+	}
+	if sender.sent["ins_stop"] != nil {
+		t.Fatal("stopped instance must not receive immediate tunnel egress policy")
 	}
 }

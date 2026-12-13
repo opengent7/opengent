@@ -998,9 +998,15 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	}
 	if rt.D129.BodyCapture || len(piiRecords) > 0 || upstreamErrDetail != "" {
 		pl := &ModelRequestPayload{
-			PIIRecords:          piiRecords,
-			UpstreamErrorDetail: upstreamErrDetail,
-			ExpiresAt:           p.now().UTC().AddDate(0, 0, max(rt.D129.BodyCaptureRetentionDays, 1)),
+			PIIRecords:                     piiRecords,
+			UpstreamErrorDetail:            upstreamErrDetail,
+			ExpiresAt:                      p.now().UTC().AddDate(0, 0, max(rt.D129.BodyCaptureRetentionDays, 1)),
+			PlatformBodyCaptureEpoch:       rt.D129.PlatformBodyCaptureEpoch,
+			TenantBodyCaptureEpoch:         rt.D129.TenantBodyCaptureEpoch,
+			PlatformPIIAuditEpoch:          rt.D129.PlatformPIIAuditEpoch,
+			TenantPIIAuditEpoch:            rt.D129.TenantPIIAuditEpoch,
+			PlatformUpstreamErrorEchoEpoch: rt.D129.PlatformUpstreamErrorEchoEpoch,
+			TenantUpstreamErrorEchoEpoch:   rt.D129.TenantUpstreamErrorEchoEpoch,
 		}
 		if rt.D129.BodyCapture {
 			// Capture reqBody (post-PII masking when enabled) instead of unmasked raw body.

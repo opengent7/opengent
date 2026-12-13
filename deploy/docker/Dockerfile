@@ -179,8 +179,8 @@ FROM debian:bookworm-slim AS gateway-plugins
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates bubblewrap nodejs npm \
  && rm -rf /var/lib/apt/lists/* \
- && mkdir -p /var/lib/opengent/magpie-plugins /srv/opengent/downloads \
- && chown -R 65532:65532 /var/lib/opengent /srv/opengent/downloads
+ && mkdir -p /var/lib/opengent-plugins /srv/opengent/downloads \
+ && chown -R 65532:65532 /var/lib/opengent-plugins /srv/opengent/downloads
 COPY --from=bin-gateway /out/gateway /usr/local/bin/opengent-gateway
 COPY --from=web /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
@@ -190,7 +190,7 @@ COPY --from=node-install /out/install/ /opt/opengent/install/
 COPY --from=operator-chart /out/opengent-operator.tgz /opt/opengent/install/opengent-operator.tgz
 COPY --chmod=0644 deploy/scripts/install-node.sh /opt/opengent/install/install-node.sh
 COPY --chmod=0644 deploy/scripts/uninstall-node.sh /opt/opengent/install/uninstall-node.sh
-ENV OPENGENT_MODEL_GATEWAY__PLUGIN_STORAGE_DIR=/var/lib/opengent/magpie-plugins \
+ENV OPENGENT_MODEL_GATEWAY__PLUGIN_STORAGE_DIR=/var/lib/opengent-plugins \
     OPENGENT_MODEL_GATEWAY__PLUGIN_SANDBOX_MODE=bwrap
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/opengent-gateway"]

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   restore: vi.fn(),
   toastAdd: vi.fn(() => "toast"),
   toastUpdate: vi.fn(),
+  toastClose: vi.fn(),
   transfer: vi.fn(),
   waitForOperation: vi.fn(),
 }));
@@ -29,7 +30,7 @@ vi.mock("~/api/client", () => ({
 }));
 
 vi.mock("~/components/ui/toast", () => ({
-  toast: { add: mocks.toastAdd, update: mocks.toastUpdate },
+  toast: { add: mocks.toastAdd, update: mocks.toastUpdate, close: mocks.toastClose },
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -51,7 +52,12 @@ vi.mock("@opengent/sdk", async (importOriginal) => {
 
 import { dashboardKeys } from "~/features/dashboard/api";
 import { instanceKeys } from "~/features/instances/api";
-import { invalidateInstanceViews, useInstanceAction } from "~/features/instances/useInstanceAction";
+import {
+  abortActiveOperationPollers,
+  invalidateInstanceViews,
+  useBulkInstanceAction,
+  useInstanceAction,
+} from "~/features/instances/useInstanceAction";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -66,9 +72,10 @@ describe("invalidateInstanceViews", () => {
     const queryClient = new QueryClient();
     const listKey = instanceKeys.list("acme", {});
     const detailKey = instanceKeys.detail("acme", "ins_1");
+    const logsKey = instanceKeys.logs("acme", "ins_1", 200);
     const dashboardKey = dashboardKeys.instanceStats("acme");
     const usageKey = dashboardKeys.usage("acme", "Asia/Shanghai");
-    for (const key of [listKey, detailKey, dashboardKey, usageKey]) {
+    for (const key of [listKey, detailKey, logsKey, dashboardKey, usageKey]) {
       queryClient.setQueryData(key, {});
     }
 
@@ -76,6 +83,7 @@ describe("invalidateInstanceViews", () => {
 
     expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(logsKey)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(dashboardKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(usageKey)?.isInvalidated).toBe(false);
   });
@@ -94,7 +102,7 @@ describe("useInstanceAction", () => {
 
     expect(mocks.rebuild).toHaveBeenCalledWith({
       path: { instance: "ins_1" },
-      headers: { "Idempotency-Key": expect.any(String) },
+      headers: { "X-OpenGent-Tenant": "acme", "Idempotency-Key": expect.any(String) },
       body: { skip_snapshot: false, snapshot_id: undefined },
     });
     await waitFor(() => expect(mocks.toastUpdate).toHaveBeenCalled());
@@ -121,11 +129,13 @@ describe("useInstanceAction", () => {
 
     expect(mocks.restore).toHaveBeenCalledWith({
       path: { instance: "ins_1" },
-      headers: { "Idempotency-Key": expect.any(String) },
+      headers: { "X-OpenGent-Tenant": "acme", "Idempotency-Key": expect.any(String) },
     });
     expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "loading" }));
     expect(mocks.waitForOperation).toHaveBeenCalledWith(expect.any(Object), "op_restore", {
       intervalMs: 1500,
+      headers: { "X-OpenGent-Tenant": "acme" },
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -142,7 +152,7 @@ describe("useInstanceAction", () => {
     );
     expect(mocks.rebuild).toHaveBeenLastCalledWith({
       path: { instance: "ins_1" },
-      headers: { "Idempotency-Key": expect.any(String) },
+      headers: { "X-OpenGent-Tenant": "acme", "Idempotency-Key": expect.any(String) },
       body: { skip_snapshot: false, snapshot_id: "snp_1" },
     });
 
@@ -155,7 +165,7 @@ describe("useInstanceAction", () => {
     );
     expect(mocks.rebuild).toHaveBeenLastCalledWith({
       path: { instance: "ins_1" },
-      headers: { "Idempotency-Key": expect.any(String) },
+      headers: { "X-OpenGent-Tenant": "acme", "Idempotency-Key": expect.any(String) },
       body: { skip_snapshot: false, snapshot_id: "snp_1", target_id: "tgt_2" },
     });
   });
@@ -168,7 +178,7 @@ describe("useInstanceAction", () => {
     );
     expect(mocks.restore).toHaveBeenLastCalledWith({
       path: { instance: "ins_1" },
-      headers: { "Idempotency-Key": expect.any(String) },
+      headers: { "X-OpenGent-Tenant": "acme", "Idempotency-Key": expect.any(String) },
     });
 
     await act(() =>
@@ -176,7 +186,7 @@ describe("useInstanceAction", () => {
     );
     expect(mocks.restore).toHaveBeenLastCalledWith({
       path: { instance: "ins_1" },
-      headers: { "Idempotency-Key": expect.any(String) },
+      headers: { "X-OpenGent-Tenant": "acme", "Idempotency-Key": expect.any(String) },
       body: { target_id: "tgt_2" },
     });
   });
@@ -190,12 +200,14 @@ describe("useInstanceAction", () => {
 
     expect(mocks.archive).toHaveBeenCalledWith({
       path: { instance: "ins_1" },
-      headers: { "Idempotency-Key": expect.any(String) },
+      headers: { "X-OpenGent-Tenant": "acme", "Idempotency-Key": expect.any(String) },
       body: { reason: "Offboarding" },
     });
     expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "loading" }));
     expect(mocks.waitForOperation).toHaveBeenCalledWith(expect.any(Object), "op_archive", {
       intervalMs: 1500,
+      headers: { "X-OpenGent-Tenant": "acme" },
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -208,7 +220,7 @@ describe("useInstanceAction", () => {
 
     expect(mocks.transfer).toHaveBeenCalledWith({
       path: { instance: "ins_1" },
-      headers: { "Idempotency-Key": expect.any(String) },
+      headers: { "X-OpenGent-Tenant": "acme", "Idempotency-Key": expect.any(String) },
       body: { owner_id: "usr_2" },
     });
     expect(mocks.invalidateQueries).toHaveBeenCalledWith({
@@ -290,6 +302,8 @@ describe("Runtime upgrade responses", () => {
     );
     expect(mocks.waitForOperation).toHaveBeenCalledWith(expect.anything(), "op_upgrade", {
       intervalMs: 1500,
+      headers: { "X-OpenGent-Tenant": "acme" },
+      signal: expect.any(AbortSignal),
     });
     expect(mocks.toastAdd).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -304,6 +318,128 @@ describe("Runtime upgrade responses", () => {
         "toast",
         expect.objectContaining({ type: "success" }),
       ),
+    );
+  });
+
+  it("aborts active operation polling on tenant switch and distinguishes network poll failure from operation failure", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    mocks.waitForOperation.mockImplementationOnce(
+      (_client: unknown, _opId: string, opts?: { signal?: AbortSignal }) => {
+        capturedSignal = opts?.signal;
+        return new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+        });
+      },
+    );
+    const { result, rerender } = renderHook(({ tenant }) => useInstanceAction(tenant), {
+      initialProps: { tenant: "acme" },
+    });
+    await act(() => result.current("restore", { id: "ins_1", name: "Development" }));
+    expect(capturedSignal?.aborted).toBe(false);
+
+    rerender({ tenant: "beta" });
+    expect(capturedSignal?.aborted).toBe(true);
+    await waitFor(() => expect(mocks.toastClose).toHaveBeenCalledWith("toast"));
+    expect(mocks.toastUpdate).not.toHaveBeenCalled();
+
+    // Non-operation polling error surfaces as warning instead of misreporting operation failure.
+    mocks.waitForOperation.mockRejectedValueOnce(new Error("network offline"));
+    await act(() => result.current("restore", { id: "ins_2", name: "Staging" }));
+    await waitFor(() =>
+      expect(mocks.toastUpdate).toHaveBeenCalledWith(
+        "toast",
+        expect.objectContaining({ type: "warning" }),
+      ),
+    );
+  });
+
+  it("does not start polling when a late 202 response resolves after unmount or session expiry", async () => {
+    let resolveRestore: ((v: unknown) => void) | undefined;
+    mocks.restore.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const { result, unmount } = renderHook(() => useInstanceAction("acme"));
+
+    const pending = result.current("restore", { id: "ins_1", name: "Development" });
+    unmount();
+    resolveRestore?.({ operation: { id: "op_late", status: "queued" } });
+    await act(async () => {
+      await pending;
+    });
+    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+    expect(mocks.toastAdd).not.toHaveBeenCalled();
+
+    // Same for global session-expiry cancellation while POST is still in flight.
+    mocks.restore.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRestore = resolve;
+        }),
+    );
+    const hook2 = renderHook(() => useInstanceAction("acme"));
+    const pending2 = hook2.result.current("restore", { id: "ins_2", name: "Staging" });
+    abortActiveOperationPollers();
+    resolveRestore?.({ operation: { id: "op_late_2", status: "queued" } });
+    await act(async () => {
+      await pending2;
+    });
+    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+  });
+
+  it("allows two components to poll the same operation without cancelling each other", async () => {
+    const signals: AbortSignal[] = [];
+    mocks.waitForOperation.mockImplementation(
+      (_client: unknown, _opId: string, opts?: { signal?: AbortSignal }) => {
+        if (opts?.signal) signals.push(opts.signal);
+        return new Promise(() => undefined);
+      },
+    );
+    const a = renderHook(() => useInstanceAction("acme"));
+    const b = renderHook(() => useInstanceAction("acme"));
+
+    await act(() => a.result.current("restore", { id: "ins_1", name: "Development" }));
+    await act(() => b.result.current("restore", { id: "ins_1", name: "Development" }));
+
+    expect(signals).toHaveLength(2);
+    expect(signals[0]?.aborted).toBe(false);
+    expect(signals[1]?.aborted).toBe(false);
+
+    a.unmount();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    b.unmount();
+  });
+
+  it("reports unknown bulk poll outcomes separately from confirmed failures", async () => {
+    const { OpenGentOperationError } = await import("@opengent/sdk");
+    mocks.restore
+      .mockResolvedValueOnce({ operation: { id: "op_ok", status: "queued" } })
+      .mockResolvedValueOnce({ operation: { id: "op_fail", status: "queued" } })
+      .mockResolvedValueOnce({ operation: { id: "op_unknown", status: "queued" } });
+    mocks.waitForOperation
+      .mockResolvedValueOnce({ id: "op_ok", status: "succeeded" })
+      .mockRejectedValueOnce(new OpenGentOperationError("op_fail", "FAILED", "boom"))
+      .mockRejectedValueOnce(new Error("network offline"));
+
+    const { result } = renderHook(() => useBulkInstanceAction("acme"));
+    await act(() =>
+      result.current("restore", [
+        { id: "ins_1", name: "One" },
+        { id: "ins_2", name: "Two" },
+        { id: "ins_3", name: "Three" },
+      ]),
+    );
+    expect(mocks.toastUpdate).toHaveBeenCalledWith(
+      "toast",
+      expect.objectContaining({
+        type: "warning",
+        title: expect.stringMatching(/1.*1.*1/),
+      }),
     );
   });
 });

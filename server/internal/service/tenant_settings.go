@@ -357,7 +357,21 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		p.AllowModelVirtualKeys = *opt.AllowModelVirtualKeys
 	}
 	var mails []pendingNotice
+	mayDisableRetention := (opt.ModelGatewayBodyCapture != nil && !*opt.ModelGatewayBodyCapture) ||
+		(opt.ModelGatewayPIIAuditRecords != nil && !*opt.ModelGatewayPIIAuditRecords) ||
+		(opt.ModelGatewayUpstreamErrorEcho != nil && !*opt.ModelGatewayUpstreamErrorEcho)
 	v, err := s.updateSettings(ctx, "setTenantSecurityPolicy", params, func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error {
+		// 严格统一全链路锁序：PlatformD129(S) -> TenantD129(X) -> tenants 行锁(FOR UPDATE) -> llm_request_payloads，
+		// 既杜绝与 llm_usage 写入事务（PlatformD129(S) -> TenantD129(S) -> tenants FOR KEY SHARE）的 AB-BA 死锁，
+		// 又与平台全表清库（PlatformD129(X)）互斥，避免全表扫描与租户索引扫描在相同 payload 行上反序加锁死锁。
+		if mayDisableRetention {
+			if err := q.LockPlatformD129RetentionShared(ctx); err != nil {
+				return err
+			}
+			if err := q.LockTenantD129Retention(ctx, tenantID); err != nil {
+				return err
+			}
+		}
 		if err := q.LockTenantSettings(ctx, tenantID); err != nil {
 			return err
 		}
@@ -501,13 +515,23 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 			return errs.New(errs.CodeInvalidState, "instance classes below the minimum sandbox level exist").
 				WithDetails(map[string]any{"instance_classes": weaker})
 		}
-		if err := q.SetTenantSecurityPolicy(ctx, sqlc.SetTenantSecurityPolicyParams{ID: tenantID, SecurityPolicy: p.JSON()}); err != nil {
-			return err
-		}
-		// 关闭 D-129 正文/PII/错误留存开关时同步物理清除本租户已存历史字段，防止 TTL 内重开开关导致历史明文复活（D-142）。
+		// 关闭 D-129 正文/PII/错误留存开关时递增代次，再写配置与物理清除历史字段，
+		// 防止跨关闸窗口的在途流式请求在清库后重新写入历史明文（D-142）。
 		clearBody := cur.ModelGatewayBodyCapture && !p.ModelGatewayBodyCapture
 		clearPII := cur.ModelGatewayPIIAuditRecords && !p.ModelGatewayPIIAuditRecords
 		clearErr := cur.ModelGatewayUpstreamErrorEcho && !p.ModelGatewayUpstreamErrorEcho
+		if clearBody {
+			p.ModelGatewayBodyCaptureEpoch++
+		}
+		if clearPII {
+			p.ModelGatewayPIIAuditEpoch++
+		}
+		if clearErr {
+			p.ModelGatewayUpstreamErrorEchoEpoch++
+		}
+		if err := q.SetTenantSecurityPolicy(ctx, sqlc.SetTenantSecurityPolicyParams{ID: tenantID, SecurityPolicy: p.JSON()}); err != nil {
+			return err
+		}
 		if clearBody || clearPII || clearErr {
 			cleared, err := q.ClearTenantLLMRequestPayloadFields(ctx, sqlc.ClearTenantLLMRequestPayloadFieldsParams{
 				TenantID:   tenantID,

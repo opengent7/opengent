@@ -113,6 +113,32 @@ func (q *Queries) GetMembership(ctx context.Context, arg GetMembershipParams) (M
 	return i, err
 }
 
+const getMembershipForShare = `-- name: GetMembershipForShare :one
+SELECT tenant_id, user_id, role, status, last_active_at, created_at, updated_at, quota_overrides FROM memberships WHERE tenant_id = $1 AND user_id = $2 FOR SHARE
+`
+
+type GetMembershipForShareParams struct {
+	TenantID string
+	UserID   string
+}
+
+// 创建实例分享前对成员行加共享锁，与成员禁用/离职的 UPDATE memberships 串行化，防止并发创建分享逃逸离职吊销。
+func (q *Queries) GetMembershipForShare(ctx context.Context, arg GetMembershipForShareParams) (Membership, error) {
+	row := q.db.QueryRow(ctx, getMembershipForShare, arg.TenantID, arg.UserID)
+	var i Membership
+	err := row.Scan(
+		&i.TenantID,
+		&i.UserID,
+		&i.Role,
+		&i.Status,
+		&i.LastActiveAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.QuotaOverrides,
+	)
+	return i, err
+}
+
 const listMembersPage = `-- name: ListMembersPage :many
 SELECT m.user_id, m.role, m.status, m.created_at, u.email, u.name, u.last_login_at
 FROM memberships m JOIN users u ON u.id = m.user_id

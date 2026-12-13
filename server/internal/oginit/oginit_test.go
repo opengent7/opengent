@@ -143,6 +143,10 @@ func (f *fakeAgent) InstallCLI(_ context.Context, in []ACPInstall, _ bool, _ map
 	return out
 }
 
+func (f *fakeAgent) ListCLIOverrides(_ context.Context) ([]string, error) {
+	return nil, nil
+}
+
 func (f *fakeAgent) IssueSession(_ context.Context, scopes []string, ttl, label string) (string, error) {
 	switch {
 	case len(scopes) == 1 && scopes[0] == "orchestration:read":

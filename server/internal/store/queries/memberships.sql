@@ -6,6 +6,10 @@ RETURNING *;
 -- name: GetMembership :one
 SELECT * FROM memberships WHERE tenant_id = $1 AND user_id = $2;
 
+-- name: GetMembershipForShare :one
+-- 创建实例分享前对成员行加共享锁，与成员禁用/离职的 UPDATE memberships 串行化，防止并发创建分享逃逸离职吊销。
+SELECT * FROM memberships WHERE tenant_id = $1 AND user_id = $2 FOR SHARE;
+
 -- name: ListMembershipsForUser :many
 -- scope: user 登录用户列出自己所属的全部租户成员关系。
 SELECT m.*, t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status

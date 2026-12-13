@@ -189,6 +189,7 @@ function SkillCreateDialog({
   const probeGitMut = useMutation({
     mutationFn: () =>
       probeSkillSource({
+        tenant,
         kind: "git",
         scope,
         projectId,
@@ -210,7 +211,7 @@ function SkillCreateDialog({
   });
 
   const probeZipMut = useMutation({
-    mutationFn: (file: File) => probeSkillSource({ kind: "zip", scope, projectId, file }),
+    mutationFn: (file: File) => probeSkillSource({ tenant, kind: "zip", scope, projectId, file }),
     onMutate: () => {
       setZipError(null);
       setZipResults({});
@@ -244,6 +245,7 @@ function SkillCreateDialog({
       }
       const picked = gitProbe.candidates.filter((c) => gitSelected.has(c.path));
       return batchImportSkills({
+        tenant,
         kind: "git",
         body: {
           scope,
@@ -305,6 +307,7 @@ function SkillCreateDialog({
       }
       const picked = zipProbe.candidates.filter((c) => zipSelected.has(c.path));
       return batchImportSkills({
+        tenant,
         kind: "zip",
         file: zipFile,
         meta: {
@@ -367,6 +370,7 @@ function SkillCreateDialog({
           applicable_agents: agents,
           mode,
         },
+        headers: { "X-OpenGent-Tenant": tenant },
       }),
     invalidate: [capKeys.all(tenant)],
     success: (s) =>

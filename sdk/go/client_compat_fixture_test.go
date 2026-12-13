@@ -17,6 +17,13 @@ var (
 	_ gen.ClientInterfaceExtended              = (*gen.Client)(nil)
 	_ gen.ClientInterfaceExtended              = (*gen.ClientWithResponses)(nil)
 	_ gen.ClientWithResponsesInterfaceExtended = (*gen.ClientWithResponses)(nil)
+
+	// Compile-time guard: published Go SDK resource Connect methods must keep legacy no-params signatures
+	// while exposing *WithOptions variants for callers passing optional query parameters.
+	_ func(context.Context, gen.InstancePath, ...gen.RequestEditorFn) (*gen.ConnectResponse, error)                             = (*InstancesResource)(nil).Connect
+	_ func(context.Context, gen.InstancePath, *gen.ConnectInstanceParams, ...gen.RequestEditorFn) (*gen.ConnectResponse, error) = (*InstancesResource)(nil).ConnectWithOptions
+	_ func(context.Context, string, ...gen.RequestEditorFn) (*gen.ConnectResponse, error)                                       = (*BreakGlassResource)(nil).ConnectGrant
+	_ func(context.Context, string, *gen.ConnectBreakGlassGrantParams, ...gen.RequestEditorFn) (*gen.ConnectResponse, error)    = (*BreakGlassResource)(nil).ConnectGrantWithOptions
 )
 
 func TestPublishedGoClientInterfacesPreserved(t *testing.T) {

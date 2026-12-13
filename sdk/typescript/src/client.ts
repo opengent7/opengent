@@ -1,7 +1,7 @@
 import createFetchClient, { type Client } from "openapi-fetch";
 
 import { OpenGentApiError } from "./errors";
-import { idempotentWrites } from "./gen/idempotency";
+import { idempotentWrites, publicOperations, refreshCookieOperations } from "./gen/idempotency";
 import { operations } from "./gen/operations";
 import type { paths } from "./gen/schema";
 import type { Resources } from "./types";
@@ -44,22 +44,51 @@ export type ClientOptions = {
 export const API_PREFIX = "/api/v1";
 const TENANT_HEADER = "X-OpenGent-Tenant";
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
-const IDEMPOTENT_WRITES = idempotentWrites.map(([method, template]) => ({
-  method,
-  pattern: new RegExp(
-    `^${template
-      .split(/\{[^}]+\}/)
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-      .join("[^/]+")}$`,
-  ),
-}));
+
+function compileOperationMatchers(list: readonly (readonly [string, string])[]) {
+  return list.map(([method, template]) => ({
+    method,
+    pattern: new RegExp(
+      `^${template
+        .split(/\{[^}]+\}/)
+        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("[^/]+")}$`,
+    ),
+  }));
+}
+
+function apiPathOf(urlStr: string): string | undefined {
+  const { pathname } = new URL(urlStr);
+  const i = pathname.indexOf(`${API_PREFIX}/`);
+  if (i < 0) return undefined;
+  return pathname.slice(i + API_PREFIX.length);
+}
+
+/** 契约声明了 security: [] 的全部公开/无会话操作：返回 401 时绝不自动刷新会话或触发 onSessionExpired。 */
+const PUBLIC_OPERATIONS = compileOperationMatchers(publicOperations);
+const IDEMPOTENT_WRITES = compileOperationMatchers(idempotentWrites);
+/** 契约声明通过 Set-Cookie 写入或清除 __Host-og_refresh 的认证操作（含 POST 与 GET OIDC 回调）。 */
+const REFRESH_COOKIE_OPERATIONS = compileOperationMatchers(refreshCookieOperations);
+
+function isPublicOperation(req: Request): boolean {
+  const path = apiPathOf(req.url);
+  if (!path) return false;
+  const method = req.method.toUpperCase();
+  return PUBLIC_OPERATIONS.some((o) => o.method === method && o.pattern.test(path));
+}
 
 function supportsIdempotency(req: Request): boolean {
-  const { pathname } = new URL(req.url);
-  const i = pathname.indexOf(`${API_PREFIX}/`);
-  if (i < 0) return false;
-  const path = pathname.slice(i + API_PREFIX.length);
-  return IDEMPOTENT_WRITES.some((w) => w.method === req.method && w.pattern.test(path));
+  const path = apiPathOf(req.url);
+  if (!path) return false;
+  const method = req.method.toUpperCase();
+  return IDEMPOTENT_WRITES.some((w) => w.method === method && w.pattern.test(path));
+}
+
+function isRefreshCookieOperation(req: Request): boolean {
+  const path = apiPathOf(req.url);
+  if (!path) return false;
+  const method = req.method.toUpperCase();
+  return REFRESH_COOKIE_OPERATIONS.some((o) => o.method === method && o.pattern.test(path));
 }
 
 function env(name: string): string | undefined {
@@ -82,10 +111,34 @@ const sleep = (ms: number, signal?: AbortSignal | null) =>
   });
 
 /** 内部状态：令牌、租户与底层 fetch，供封装层（分页、等待、事件流）共用。 */
+/** 从无签名校验的 JWT payload 读取 sub，仅用于同会话主体防串号；真实鉴权完全由服务端负责。 */
+function jwtSubject(token: string | undefined): string | undefined {
+  if (!token) return undefined;
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return undefined;
+  try {
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+    const jsonStr = new TextDecoder().decode(bytes);
+    const payload = JSON.parse(jsonStr) as { sub?: unknown };
+    return typeof payload.sub === "string" && payload.sub.length > 0 ? payload.sub : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class Session {
-  accessToken?: string;
+  private static readonly COOKIE_LOCK_HEADER = "X-OpenGent-Internal-Cookie-Lock";
+  private _accessToken?: string;
+  private _subject?: string;
   refreshToken?: string;
+  private tokenEpoch = 0;
   private refreshing?: Promise<boolean>;
+  private refreshAbort?: AbortController;
+  private authCookieQueue: Promise<void> = Promise.resolve();
+  private activeCookieLock?: string;
+  private cookieLockSeq = 0;
   readonly baseUrl: string;
   readonly fetch: typeof fetch;
 
@@ -94,10 +147,86 @@ export class Session {
     if (!base)
       throw new Error("OpenGent baseUrl is required (option baseUrl or OPENGENT_BASE_URL)");
     this.baseUrl = base.replace(/\/+$/, "");
-    this.accessToken = options.accessToken ?? options.apiKey ?? env("OPENGENT_API_KEY");
+    this._accessToken = options.accessToken ?? options.apiKey ?? env("OPENGENT_API_KEY");
+    this._subject = jwtSubject(this._accessToken);
     this.refreshToken = options.refreshToken;
     const f = options.fetch ?? globalThis.fetch;
     this.fetch = (input, init) => f(input, init);
+  }
+
+  get accessToken(): string | undefined {
+    return this._accessToken;
+  }
+
+  set accessToken(value: string | undefined) {
+    this._accessToken = value;
+    this._subject = jwtSubject(value);
+    if (value === undefined) this.refreshToken = undefined;
+    this.invalidateSession();
+  }
+
+  get currentEpoch(): number {
+    return this.tokenEpoch;
+  }
+
+  /** 作废当前会话代数并立即中止在途自动刷新，阻止旧会话继续触发刷新或写回令牌。 */
+  invalidateSession(): number {
+    this.tokenEpoch += 1;
+    this.refreshing = undefined;
+    this.refreshAbort?.abort();
+    this.refreshAbort = undefined;
+    return this.tokenEpoch;
+  }
+
+  private nextCookieLock(): string {
+    this.cookieLockSeq += 1;
+    const c = globalThis.crypto;
+    if (typeof c?.randomUUID === "function") {
+      return `${this.cookieLockSeq}:${c.randomUUID()}`;
+    }
+    if (typeof c?.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      c.getRandomValues(bytes);
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      return `${this.cookieLockSeq}:${hex}`;
+    }
+    return `${this.cookieLockSeq}:${Math.random().toString(36).slice(2)}:${Date.now().toString(36)}`;
+  }
+
+  /**
+   * 串行执行写入共享 HttpOnly Refresh Cookie 的认证操作（含 SDK 401 自动刷新与显式登录/验证/退出/恢复），
+   * 保证不会因响应乱序导致旧 Set-Cookie 覆盖新会话 Cookie。回调参数提供内部重入锁头，供内层认证请求透传（发出前自动剥离）。
+   */
+  runCookieAuth<T>(fn: (cookieHeaders: Record<string, string>) => Promise<T>): Promise<T> {
+    return this.enqueueCookieAuth(fn, false);
+  }
+
+  private enqueueCookieAuth<T>(
+    fn: (cookieHeaders: Record<string, string>) => Promise<T>,
+    clearTokensOnAcquire: boolean,
+  ): Promise<T> {
+    const prev = this.authCookieQueue;
+    let release!: () => void;
+    this.authCookieQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return (async () => {
+      await prev;
+      let lock: string | undefined;
+      try {
+        if (clearTokensOnAcquire) {
+          this.accessToken = undefined;
+        }
+        lock = this.nextCookieLock();
+        this.activeCookieLock = lock;
+        return await fn({ [Session.COOKIE_LOCK_HEADER]: lock });
+      } finally {
+        if (lock !== undefined && this.activeCookieLock === lock) {
+          this.activeCookieLock = undefined;
+        }
+        release();
+      }
+    })();
   }
 
   tenant(): string | undefined {
@@ -107,22 +236,26 @@ export class Session {
 
   setTokens(tokens: Tokens): void {
     this.accessToken = tokens.accessToken;
-    if (tokens.refreshToken) this.refreshToken = tokens.refreshToken;
+    // 切换或设置新 accessToken 时同步覆盖/清空旧 body refreshToken，防止上一账号的 refreshToken 残留导致反向串号。
+    this.refreshToken = tokens.refreshToken;
     this.options.onTokens?.(tokens);
   }
 
-  private canRefresh(): boolean {
-    return (
-      !this.options.apiKey && (Boolean(this.refreshToken) || this.options.credentials === "include")
-    );
+  private canRefresh(usedToken: string | undefined): boolean {
+    if (this.options.apiKey) return false;
+    if (this.refreshToken) return true;
+    // 浏览器共享 HttpOnly Cookie 模式下，仅当请求发出时已持有内存 accessToken（存在会话身份）才允许 401 自动刷新；
+    // 防止未登录或切换账号过渡期发出的无令牌请求被浏览器残留/新提交 Cookie 自动刷新并冒用另一账号重放。
+    return this.options.credentials === "include" && Boolean(usedToken);
   }
 
-  /** 补充认证、租户与客户端标识。已显式设置的请求头不覆盖。 */
-  decorate(req: Request): Request {
+  /** 补充认证、租户与客户端标识。已显式设置的请求头不覆盖；tenantOverride / tokenOverride 传入时固定使用请求发起时的快照，防止重试跨租户或跨账号漂移。 */
+  decorate(req: Request, tenantOverride?: string | null, tokenOverride?: string | null): Request {
     const headers = new Headers(req.headers);
-    if (this.accessToken && !headers.has("Authorization"))
-      headers.set("Authorization", `Bearer ${this.accessToken}`);
-    const tenant = this.tenant();
+    headers.delete(Session.COOKIE_LOCK_HEADER);
+    const token = tokenOverride !== undefined ? (tokenOverride ?? undefined) : this.accessToken;
+    if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+    const tenant = tenantOverride !== undefined ? (tenantOverride ?? undefined) : this.tenant();
     if (tenant && !headers.has(TENANT_HEADER)) headers.set(TENANT_HEADER, tenant);
     // 浏览器禁止设置 User-Agent，改用自定义头标识 SDK。
     headers.set("X-OpenGent-Client", `opengent-sdk-typescript/${SDK_VERSION}`);
@@ -132,26 +265,80 @@ export class Session {
     return new Request(req, { headers, credentials: this.options.credentials ?? req.credentials });
   }
 
-  /** 发送请求：按需刷新令牌（401 时刷新一次后重试），并对幂等请求按退避重试。 */
+  /** 发送请求：写入共享 Cookie 的认证请求自动纳入 FIFO 队列并中止在途刷新；其余请求按需刷新令牌并对幂等请求按退避重试。 */
   async send(request: Request): Promise<Response> {
+    const lock = request.headers.get(Session.COOKIE_LOCK_HEADER);
+    const holdsCookieLock = lock !== null && lock === this.activeCookieLock;
+    const method = request.method.toUpperCase();
+    const apiPath = apiPathOf(request.url);
+    const isRefreshOp = method === "POST" && apiPath === operations.auth.refreshToken.path;
+    const isLogoutOp = method === "POST" && apiPath === operations.auth.logout.path;
+    if (isRefreshCookieOperation(request) && !holdsCookieLock) {
+      if (!isRefreshOp) {
+        // 进入队列前立即清空旧账号内存令牌并中止在途自动刷新，即使后续锁生成或重定向落地页失败也不会残留旧身份。
+        this.accessToken = undefined;
+      }
+      // 退出与 GET OIDC 重定向端点在等待前置操作结束拿到队列所有权后、生成锁 nonce 之前再次清空令牌，
+      // 防止前置排队 login(B) 刚写入的令牌因后续锁 nonce 生成抛错或重定向落地页失败而滞留内存。
+      const clearOnAcquire = !isRefreshOp && (isLogoutOp || method === "GET");
+      return this.enqueueCookieAuth(() => this.sendDirect(request), clearOnAcquire);
+    }
+    return this.sendDirect(request);
+  }
+
+  private async sendDirect(request: Request): Promise<Response> {
+    // 在请求首次发出前固定租户与会话代数快照，确保 5xx/网络重试与 401 刷新重试不会因中途切租户或切账号而漂移。
+    const pinnedTenant: string | null = request.headers.get(TENANT_HEADER) ?? this.tenant() ?? null;
     const idempotentSupported = supportsIdempotency(request);
+    const method = request.method.toUpperCase();
+    const apiPath = apiPathOf(request.url);
+    const isRefreshCookieOp = isRefreshCookieOperation(request);
+    const isRefreshOp = method === "POST" && apiPath === operations.auth.refreshToken.path;
     const hasAuth = Boolean(
       this.accessToken ||
-        this.options.credentials === "include" ||
-        request.headers.has("Authorization"),
+      this.options.credentials === "include" ||
+      request.headers.has("Authorization"),
     );
     const original = hasAuth ? this.withIdempotencyKey(request, idempotentSupported) : request;
-    const isRefresh = new URL(original.url).pathname.endsWith(`${API_PREFIX}/auth/refresh`);
-    const canRetryAuth = !isRefresh && this.canRefresh();
+    const hasExplicitAuth = request.headers.has("Authorization");
+    const used = this.accessToken;
+    // 调用方显式传入 Authorization、访问契约声明 security: [] 的公开接口，或 Cookie 模式下请求本身未携带 accessToken 时，
+    // 401 绝不自动刷新共享会话或触发会话过期。
+    const canRetryAuth = !isPublicOperation(original) && !hasExplicitAuth && this.canRefresh(used);
     // 第一次发送会消耗请求体，保留一份用于刷新令牌后的重试。
     const spare = canRetryAuth ? original.clone() : undefined;
-    const used = this.accessToken;
-    const res = await this.withRetry(original, idempotentSupported);
-    if (res.status !== 401 || !spare) return res;
-    if (!(await this.refresh(used))) return res;
+    const sendEpoch = this.tokenEpoch;
+    const res = await this.withRetry(
+      original,
+      idempotentSupported,
+      !isRefreshCookieOp,
+      pinnedTenant,
+      sendEpoch,
+      hasExplicitAuth ? null : (used ?? null),
+    );
+    // 非刷新 Cookie 写端点一旦收到 2xx/3xx/opaqueredirect 响应头（浏览器此时已提交 Set-Cookie），
+    // 在调用方读取响应体之前立即清空旧内存令牌，避免响应体解析抛错时残留旧账号身份。
+    if (
+      isRefreshCookieOp &&
+      !isRefreshOp &&
+      (res.type === "opaqueredirect" || (res.status >= 200 && res.status < 400))
+    ) {
+      this.accessToken = undefined;
+    }
+    if (res.status !== 401 || !spare || this.tokenEpoch !== sendEpoch) return res;
+    if (!(await this.refresh(used, sendEpoch))) return res;
+    if (this.tokenEpoch !== sendEpoch) return res;
+    const refreshedToken = this._accessToken;
     void res.body?.cancel().catch(() => undefined);
     spare.headers.delete("Authorization");
-    return this.withRetry(spare, idempotentSupported);
+    return this.withRetry(
+      spare,
+      idempotentSupported,
+      !isRefreshCookieOp,
+      pinnedTenant,
+      sendEpoch,
+      refreshedToken ?? null,
+    );
   }
 
   private withIdempotencyKey(req: Request, idempotentSupported: boolean): Request {
@@ -166,17 +353,31 @@ export class Session {
     return new Request(req, { headers });
   }
 
-  private async withRetry(req: Request, idempotentSupported: boolean): Promise<Response> {
+  private async withRetry(
+    req: Request,
+    idempotentSupported: boolean,
+    allowRetry: boolean,
+    pinnedTenant: string | null | undefined,
+    sendEpoch: number,
+    pinnedToken: string | null,
+  ): Promise<Response> {
     const { attempts = 3, baseDelayMs = 200, maxDelayMs = 5000 } = this.options.retry ?? {};
     const retryable =
-      req.method === "GET" ||
-      req.method === "HEAD" ||
-      (req.headers.has("Idempotency-Key") && idempotentSupported);
+      allowRetry &&
+      (req.method === "GET" ||
+        req.method === "HEAD" ||
+        (req.headers.has("Idempotency-Key") && idempotentSupported));
     for (let attempt = 1; ; attempt++) {
+      if (this.tokenEpoch !== sendEpoch) {
+        throw new DOMException("Session changed before request attempt", "AbortError");
+      }
       const last = !retryable || attempt >= attempts;
       try {
-        const res = await this.fetch(this.decorate(last ? req : req.clone()));
+        const res = await this.fetch(
+          this.decorate(last ? req : req.clone(), pinnedTenant, pinnedToken),
+        );
         if (last || !RETRY_STATUS.has(res.status)) return res;
+        if (this.tokenEpoch !== sendEpoch) return res;
         void res.body?.cancel().catch(() => undefined);
         const after = Number(res.headers.get("Retry-After"));
         const delayMs =
@@ -184,46 +385,90 @@ export class Session {
             ? Math.min(after, 60) * 1000
             : Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)) * (0.5 + Math.random() * 0.5);
         await sleep(delayMs, req.signal);
+        if (this.tokenEpoch !== sendEpoch) {
+          throw new DOMException("Session changed before retry", "AbortError");
+        }
       } catch (err) {
-        if (last || req.signal?.aborted) throw err;
+        if (last || req.signal?.aborted || this.tokenEpoch !== sendEpoch) throw err;
         const delayMs =
           Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1)) * (0.5 + Math.random() * 0.5);
         await sleep(delayMs, req.signal);
+        if (this.tokenEpoch !== sendEpoch) throw err;
       }
     }
   }
 
-  // 并发 401 共用单次刷新；若令牌已被其他请求更新则直接重试。
-  private refresh(used: string | undefined): Promise<boolean> {
-    if (this.accessToken && this.accessToken !== used) return Promise.resolve(true);
-    this.refreshing ??= (async () => {
-      try {
-        const body = this.refreshToken
-          ? JSON.stringify({ refresh_token: this.refreshToken })
-          : "{}";
-        const res = await this.fetch(
-          new Request(`${this.baseUrl}${API_PREFIX}/auth/refresh`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body,
-            credentials: this.options.credentials,
-          }),
-        );
-        if (!res.ok) {
-          void res.body?.cancel().catch(() => undefined);
-          if (res.status === 401 || res.status === 403) {
-            this.accessToken = undefined;
-            this.options.onSessionExpired?.();
+  // 并发 401 共用单次刷新，且与显式认证请求共用 authCookieQueue 串行化 Set-Cookie；
+  // 若会话已被外部清空/切换（tokenEpoch 变化）或跨标签页 Cookie 切换到不同用户主体（JWT sub 变化），
+  // 则绝不以新账号身份重放原账号请求，立即中止并按会话失效处理。
+  private refresh(used: string | undefined, reqEpoch: number): Promise<boolean> {
+    if (this.tokenEpoch !== reqEpoch) return Promise.resolve(false);
+    if (this._accessToken && this._accessToken !== used) return Promise.resolve(true);
+    const expectedSub = jwtSubject(used) ?? this._subject;
+    if (!this.refreshing) {
+      const p = this.runCookieAuth(async () => {
+        if (this.tokenEpoch !== reqEpoch) return false;
+        if (this._accessToken && this._accessToken !== used) return true;
+        const ac = new AbortController();
+        this.refreshAbort = ac;
+        try {
+          const body = this.refreshToken
+            ? JSON.stringify({ refresh_token: this.refreshToken })
+            : "{}";
+          const res = await this.fetch(
+            new Request(`${this.baseUrl}${API_PREFIX}/auth/refresh`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body,
+              credentials: this.options.credentials,
+              signal: ac.signal,
+            }),
+          );
+          if (this.tokenEpoch !== reqEpoch) {
+            void res.body?.cancel().catch(() => undefined);
+            return false;
           }
-          return false;
+          if (!res.ok) {
+            void res.body?.cancel().catch(() => undefined);
+            if (res.status === 401 || res.status === 403) {
+              this._accessToken = undefined;
+              this._subject = undefined;
+              this.refreshToken = undefined;
+              this.tokenEpoch += 1;
+              this.options.onSessionExpired?.();
+            }
+            return false;
+          }
+          const t = (await res.json()) as { access_token: string; refresh_token?: string };
+          if (this.tokenEpoch !== reqEpoch) return false;
+          const nextSub = jwtSubject(t.access_token);
+          if (expectedSub !== undefined && nextSub !== expectedSub) {
+            this._accessToken = undefined;
+            this._subject = undefined;
+            this.refreshToken = undefined;
+            this.tokenEpoch += 1;
+            this.options.onSessionExpired?.();
+            return false;
+          }
+          this._accessToken = t.access_token;
+          this._subject = nextSub;
+          if (t.refresh_token) this.refreshToken = t.refresh_token;
+          this.options.onTokens?.({
+            accessToken: t.access_token,
+            refreshToken: t.refresh_token,
+          });
+          return true;
+        } catch (err) {
+          if (ac.signal.aborted || this.tokenEpoch !== reqEpoch) return false;
+          throw err;
+        } finally {
+          if (this.refreshAbort === ac) this.refreshAbort = undefined;
         }
-        const t = (await res.json()) as { access_token: string; refresh_token?: string };
-        this.setTokens({ accessToken: t.access_token, refreshToken: t.refresh_token });
-        return true;
-      } finally {
-        this.refreshing = undefined;
-      }
-    })();
+      }).finally(() => {
+        if (this.refreshing === p) this.refreshing = undefined;
+      });
+      this.refreshing = p;
+    }
     return this.refreshing;
   }
 }
@@ -288,17 +533,24 @@ export function createClient(options: ClientOptions = {}): OpenGentClient {
     session,
     setTokens: (t: Tokens) => session.setTokens(t),
     async login(email: string, password: string, device?: string): Promise<Tokens> {
-      const res = (await call("post", "/auth/login", {
-        body: {
-          email,
-          password,
-          device,
-          refresh_token_delivery: options.credentials === "include" ? "cookie" : "body",
-        },
-      })) as { access_token: string; refresh_token?: string };
-      const tokens = { accessToken: res.access_token, refreshToken: res.refresh_token };
-      session.setTokens(tokens);
-      return tokens;
+      // 登录启动即清空旧内存令牌并作废旧会话代数，避免响应头已提交 Cookie 但响应体读取抛错时残留旧账号身份。
+      session.accessToken = undefined;
+      return session.runCookieAuth(async (cookieHeaders) => {
+        const res = (await call("post", operations.auth.login.path, {
+          headers: cookieHeaders,
+          body: {
+            email,
+            password,
+            device,
+            refresh_token_delivery: options.credentials === "include" ? "cookie" : "body",
+          },
+        })) as { access_token: string; refresh_token?: string };
+        const tokens = { accessToken: res.access_token, refreshToken: res.refresh_token };
+        // runCookieAuth 保证写 Cookie 认证请求严格按 FIFO 串行执行：当前请求在锁内成功更新了 Cookie，
+        // 必须同步写入内存令牌（即使后续排队登录失败返回 401，内存仍与最新生效的 Cookie 保持一致，绝不回退到旧账号）。
+        session.setTokens(tokens);
+        return tokens;
+      });
     },
   });
   return client;

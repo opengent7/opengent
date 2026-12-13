@@ -1,4 +1,23 @@
 {{- $fullname := include "opengent.fullname" . }}
+{{- $pluginsEnabled := false }}
+{{- if kindIs "bool" .Values.gateway.pluginsEnabled }}
+{{- if .Values.gateway.pluginsEnabled }}
+{{- $pluginsEnabled = true }}
+{{- end }}
+{{- else if not (kindIs "invalid" .Values.gateway.pluginsEnabled) }}
+{{- fail "gateway.pluginsEnabled must be a boolean (true or false)" }}
+{{- end }}
+{{- if kindIs "map" .Values.gateway.plugins }}
+{{- if kindIs "bool" .Values.gateway.plugins.enabled }}
+{{- if .Values.gateway.plugins.enabled }}
+{{- $pluginsEnabled = true }}
+{{- end }}
+{{- else if not (kindIs "invalid" .Values.gateway.plugins.enabled) }}
+{{- fail "gateway.plugins.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- else if not (kindIs "invalid" .Values.gateway.plugins) }}
+{{- fail "gateway.plugins must be a map or null" }}
+{{- end }}
 {{- if and (gt (int .Values.gateway.replicas) 1) (not (include "opengent.redisEnabled" .)) }}
 {{- fail "gateway.replicas > 1 requires redis (redis.url, redis.existingSecret or redis.bundled.enabled) for tunnel routing" }}
 {{- end }}
@@ -30,13 +49,24 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        {{- if $pluginsEnabled }}
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        {{- end }}
         seccompProfile:
+          {{- if and $pluginsEnabled (kindIs "map" .Values.gateway.plugins) .Values.gateway.plugins.seccompProfile }}
+          {{- toYaml .Values.gateway.plugins.seccompProfile | nindent 10 }}
+          {{- else if $pluginsEnabled }}
+          type: Unconfined
+          {{- else }}
           type: RuntimeDefault
+          {{- end }}
       initContainers:
         {{- include "opengent.waitForDatabase" (dict "root" . "mode" "role") | nindent 8 }}
       containers:
         - name: gateway
-          image: {{ include "opengent.image" (dict "root" . "name" "gateway") }}
+          image: {{ include "opengent.image" (dict "root" . "name" (ternary "gateway-plugins" "gateway" $pluginsEnabled)) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
             {{- include "opengent.platformEnv" . | nindent 12 }}
@@ -56,6 +86,10 @@ spec:
               value: /opt/opengent/install
             - name: OPENGENT_HTTP__DOWNLOADS_DIR
               value: /srv/opengent/downloads
+            {{- if $pluginsEnabled }}
+            - name: OPENGENT_MODEL_GATEWAY__PLUGIN_STORAGE_DIR
+              value: /var/lib/opengent-plugins
+            {{- end }}
             {{- if .Values.registry.enabled }}
             # 平台内置镜像仓库：/v2/ 转发到仓库 Service。
             - name: OPENGENT_HTTP__REGISTRY_URL
@@ -158,6 +192,10 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if $pluginsEnabled }}
+            - name: magpie-plugins
+              mountPath: /var/lib/opengent-plugins
+            {{- end }}
       terminationGracePeriodSeconds: {{ .Values.gateway.terminationGracePeriodSeconds | default 60 }}
       volumes:
         - name: ca
@@ -168,6 +206,10 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        {{- if $pluginsEnabled }}
+        - name: magpie-plugins
+          emptyDir: {}
+        {{- end }}
       {{- with .Values.gateway.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

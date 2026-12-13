@@ -29,6 +29,9 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 	if err != nil {
 		return BreakGlassGrantView{}, err
 	}
+	if req.GranteeID == "" || req.GranteeID == p.UserID {
+		return BreakGlassGrantView{}, invalidArgument("grantee_id", errors.New("share with another member of the project"))
+	}
 	var (
 		out    sqlc.BreakGlassGrant
 		view   BreakGlassGrantView
@@ -36,20 +39,58 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 	)
 	now := s.clock.Now()
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+		// 先无锁预读定位项目与所有者，再按固定顺序加共享锁：memberships(user_id 升序) -> project_members(user_id 升序) -> agent_instances，
+		// 既与成员禁用/移除项目的行锁严格串行（防止并发建分享逃逸离职吊销），又杜绝双向互享产生死锁。
+		peek, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
 		if err != nil {
 			return notFoundOr(err, "instance")
 		}
-		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
+		if _, err := instanceAccess(ctx, q, peek, p); err != nil {
 			return err
+		}
+		if peek.OwnerID != p.UserID {
+			return errs.New(errs.CodePermissionDenied, "only the instance owner can share the instance")
+		}
+		lockedUsers := []string{p.UserID, req.GranteeID}
+		if lockedUsers[0] > lockedUsers[1] {
+			lockedUsers[0], lockedUsers[1] = lockedUsers[1], lockedUsers[0]
+		}
+		members := make(map[string]sqlc.Membership, 2)
+		for _, uid := range lockedUsers {
+			m, merr := q.GetMembershipForShare(ctx, sqlc.GetMembershipForShareParams{TenantID: sc.TenantID, UserID: uid})
+			if errors.Is(merr, pgx.ErrNoRows) {
+				continue
+			}
+			if merr != nil {
+				return merr
+			}
+			members[uid] = m
+		}
+		projMember := make(map[string]bool, 2)
+		for _, uid := range lockedUsers {
+			_, perr := q.GetProjectMemberRoleForShare(ctx, sqlc.GetProjectMemberRoleForShareParams{
+				TenantID: sc.TenantID, ProjectID: peek.ProjectID, UserID: uid,
+			})
+			if errors.Is(perr, pgx.ErrNoRows) {
+				continue
+			}
+			if perr != nil {
+				return perr
+			}
+			projMember[uid] = true
+		}
+		inst, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: sc.TenantID, ID: instanceID})
+		if err != nil {
+			return notFoundOr(err, "instance")
 		}
 		if inst.OwnerID != p.UserID {
 			return errs.New(errs.CodePermissionDenied, "only the instance owner can share the instance")
 		}
-		if req.GranteeID == "" || req.GranteeID == p.UserID {
-			return invalidArgument("grantee_id", errors.New("share with another member of the project"))
+		ownerMem, ok := members[p.UserID]
+		if !ok || ownerMem.Status != "active" || !projMember[p.UserID] {
+			return errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 		}
-		if err := checkShareGrantee(ctx, q, inst, req.GranteeID); err != nil {
+		if err := checkShareGranteeLocked(ctx, q, inst, req.GranteeID, members[req.GranteeID], projMember[req.GranteeID]); err != nil {
 			return err
 		}
 		status, _, activated, expires := domain.BreakGlassStart(domain.BreakGlassNotify, req.DurationMinutes, now)
@@ -84,31 +125,20 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 	return view, nil
 }
 
-func checkShareGrantee(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, granteeID string) error {
+func checkShareGranteeLocked(ctx context.Context, q *sqlc.Queries, _ sqlc.AgentInstance, granteeID string, m sqlc.Membership, inProject bool) error {
 	notMember := invalidArgument("grantee_id", errors.New("the grantee must be an active member of the instance's project"))
-	m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: inst.TenantID, UserID: granteeID})
+	if m.UserID == "" || m.Status != "active" || !inProject {
+		return notMember
+	}
+	u, err := q.GetUser(ctx, granteeID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return notMember
 	}
 	if err != nil {
 		return err
 	}
-	if m.Status != "active" {
+	if u.Status != "active" || u.Kind != "human" {
 		return notMember
 	}
-	if u, err := q.GetUser(ctx, granteeID); err != nil {
-		return err
-	} else if u.Status != "active" || u.Kind != "human" {
-		return notMember
-	}
-	roles, err := q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: inst.TenantID, UserID: granteeID})
-	if err != nil {
-		return err
-	}
-	for _, r := range roles {
-		if r.ProjectID == inst.ProjectID {
-			return nil
-		}
-	}
-	return notMember
+	return nil
 }

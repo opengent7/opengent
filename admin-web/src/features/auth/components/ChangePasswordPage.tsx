@@ -24,7 +24,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { toast } from "~/components/ui/toast";
 import { meQuery } from "~/features/auth/api";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
-import { signOut } from "~/features/auth/session";
+import { signOutAndRedirect } from "~/features/auth/session";
 
 export const MIN_PASSWORD_LENGTH = 12;
 
@@ -88,11 +88,7 @@ export function ChangePasswordFormCard({ forced, inShell = false }: ChangePasswo
     }
   });
 
-  const onSignOut = async () => {
-    await signOut().catch(() => undefined);
-    queryClient.clear();
-    await navigate({ to: "/login" });
-  };
+  const onSignOut = () => signOutAndRedirect(queryClient, navigate);
 
   const { errors, isSubmitting } = form.formState;
   return (

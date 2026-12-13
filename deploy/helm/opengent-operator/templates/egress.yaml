@@ -50,11 +50,6 @@ metadata:
   labels:
     {{- include "opengent-operator.labels" . | nindent 4 }}
 spec:
-  updateStrategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
   selector:
     app.kubernetes.io/name: opengent-egress
     app.kubernetes.io/instance: {{ .Release.Name }}

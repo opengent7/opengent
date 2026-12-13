@@ -284,33 +284,83 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 		return fmt.Errorf("record model request %s: %w", e.RequestID, err)
 	}
 	// Persist optional D-129 body/PII/error preview in an independent transaction so payload failures never roll back billing.
+	// 写库前持平台/租户留存共享锁并复核当前开关与策略代次，拒绝跨关闸（含关后重开）窗口的在途请求回写历史正文（D-142）。
+	otlpBodyAllowed := false
 	if inserted && e.Payload != nil {
-		piiJSON := []byte("[]")
-		if len(e.Payload.PIIRecords) > 0 {
-			if raw, merr := json.Marshal(e.Payload.PIIRecords); merr == nil {
-				piiJSON = raw
-			}
-		}
 		expiresAt := e.Payload.ExpiresAt
 		if expiresAt.IsZero() {
 			expiresAt = e.OccurredAt.UTC().AddDate(0, 0, domain.DefaultBodyCaptureRetention)
 		}
+		txBodyAllowed := false
 		if perr := s.store.WithScope(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries) error {
+			if err := q.LockPlatformD129RetentionShared(ctx); err != nil {
+				return err
+			}
+			if err := q.LockTenantD129RetentionShared(ctx, e.TenantID); err != nil {
+				return err
+			}
+			plat, err := modelGatewaySettings(ctx, q)
+			if err != nil {
+				return err
+			}
+			secPol, err := loadSecurityPolicy(ctx, q, e.TenantID)
+			if err != nil {
+				return err
+			}
+			allowBody := plat.AllowBodyCapture && secPol.ModelGatewayBodyCapture &&
+				plat.BodyCaptureEpoch == e.Payload.PlatformBodyCaptureEpoch &&
+				secPol.ModelGatewayBodyCaptureEpoch == e.Payload.TenantBodyCaptureEpoch
+			allowPII := plat.AllowPIIAuditRecords && secPol.ModelGatewayPIIAuditRecords &&
+				plat.PIIAuditEpoch == e.Payload.PlatformPIIAuditEpoch &&
+				secPol.ModelGatewayPIIAuditEpoch == e.Payload.TenantPIIAuditEpoch
+			allowErr := plat.AllowUpstreamErrorEcho && secPol.ModelGatewayUpstreamErrorEcho &&
+				plat.UpstreamErrorEchoEpoch == e.Payload.PlatformUpstreamErrorEchoEpoch &&
+				secPol.ModelGatewayUpstreamErrorEchoEpoch == e.Payload.TenantUpstreamErrorEchoEpoch
+			txBodyAllowed = allowBody
+
+			reqBody := ""
+			respBody := ""
+			truncated := false
+			if allowBody {
+				reqBody = e.Payload.RequestBodyPreview
+				respBody = e.Payload.ResponseBodyPreview
+				truncated = e.Payload.RequestTruncated || e.Payload.ResponseTruncated
+			}
+			piiJSON := []byte("[]")
+			hasPII := false
+			if allowPII && len(e.Payload.PIIRecords) > 0 {
+				if raw, merr := json.Marshal(e.Payload.PIIRecords); merr == nil {
+					piiJSON = raw
+					hasPII = true
+				}
+			}
+			errDetail := ""
+			if allowErr {
+				errDetail = e.Payload.UpstreamErrorDetail
+			}
+			if reqBody == "" && respBody == "" && !truncated && !hasPII && errDetail == "" {
+				return nil
+			}
 			return q.UpsertLLMRequestPayload(ctx, sqlc.UpsertLLMRequestPayloadParams{
 				RequestID:           e.RequestID,
 				TenantID:            e.TenantID,
 				ProjectID:           e.ProjectID,
 				UserID:              e.UserID,
 				OccurredAt:          ts(e.OccurredAt.UTC()),
-				RequestBody:         optText(e.Payload.RequestBodyPreview),
-				ResponseBody:        optText(e.Payload.ResponseBodyPreview),
-				Truncated:           e.Payload.RequestTruncated || e.Payload.ResponseTruncated,
+				RequestBody:         optText(reqBody),
+				ResponseBody:        optText(respBody),
+				Truncated:           truncated,
 				PiiRecords:          piiJSON,
-				UpstreamErrorDetail: optText(e.Payload.UpstreamErrorDetail),
+				UpstreamErrorDetail: optText(errDetail),
 				ExpiresAt:           ts(expiresAt.UTC()),
 			})
-		}); perr != nil && s.logger != nil {
-			s.logger.WarnContext(ctx, "persist d129 llm request payload failed", "tenant_id", e.TenantID, "request_id", e.RequestID, "error", perr)
+		}); perr != nil {
+			if s.logger != nil {
+				s.logger.WarnContext(ctx, "persist d129 llm request payload failed", "tenant_id", e.TenantID, "request_id", e.RequestID, "error", perr)
+			}
+		} else {
+			// 仅在留存校验事务提交成功后才允许向 OTLP 附加正文预览。
+			otlpBodyAllowed = txBodyAllowed
 		}
 	}
 	if s.otlp != nil {
@@ -342,7 +392,7 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 			CostCurrency:     cost.Currency,
 			OccurredAt:       e.OccurredAt.UTC(),
 		}
-		if e.Payload != nil {
+		if e.Payload != nil && otlpBodyAllowed {
 			ev.RequestBodyPreview = e.Payload.RequestBodyPreview
 			ev.ResponseBodyPreview = e.Payload.ResponseBodyPreview
 		}

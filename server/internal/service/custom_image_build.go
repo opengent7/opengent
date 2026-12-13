@@ -41,6 +41,7 @@ const (
 )
 
 type variantFailState struct {
+	tenantID     string
 	attempts     int
 	firstAttempt time.Time
 	nextRetry    time.Time
@@ -57,22 +58,24 @@ type BuildEgressSource interface {
 }
 
 type ImageBuildService struct {
-	store         Store
-	audit         *audit.Recorder
-	clk           clock.Clock
-	cfg           ImageBuildConfig
-	nodes         tunnel.NodeControl
-	registry      *RegistryService
-	variants      *RuntimeVariantResolver
-	egress        BuildEgressSource
-	logger        *slog.Logger
-	tagMu         sync.Mutex
-	tagSpans      []tagSpan
-	tagCycleTop   tagCursor
-	tagPreferTail bool
-	dupAfter      dupTagCursor
-	variantFailMu sync.Mutex
-	variantFails  map[string]variantFailState
+	store             Store
+	audit             *audit.Recorder
+	clk               clock.Clock
+	cfg               ImageBuildConfig
+	nodes             tunnel.NodeControl
+	registry          *RegistryService
+	variants          *RuntimeVariantResolver
+	egress            BuildEgressSource
+	logger            *slog.Logger
+	tagMu             sync.Mutex
+	tagSpans          []tagSpan
+	tagCycleTop       tagCursor
+	tagPreferTail     bool
+	dupAfter          dupTagCursor
+	variantFailMu     sync.Mutex
+	variantFails      map[string]variantFailState
+	variantInFlight   map[string]uint64
+	variantAttemptSeq uint64
 }
 
 func NewImageBuildService(s Store, rec *audit.Recorder, clk clock.Clock, cfg ImageBuildConfig, nodes tunnel.NodeControl,
@@ -86,7 +89,7 @@ func NewImageBuildService(s Store, rec *audit.Recorder, clk clock.Clock, cfg Ima
 	}
 	return &ImageBuildService{
 		store: s, audit: rec, clk: clk, cfg: cfg, nodes: nodes, registry: registry, egress: egress, logger: logger,
-		variantFails: map[string]variantFailState{},
+		variantFails: map[string]variantFailState{}, variantInFlight: map[string]uint64{},
 	}
 }
 
@@ -110,7 +113,31 @@ func imageBuildSettings(ctx context.Context, q *sqlc.Queries) (domain.ImageBuild
 	return settings, nil
 }
 
+const imageBuildSweepAdvisoryKey = "opengent.image_build_sweep"
+
+type tryAdvisoryLockStore interface {
+	TryWithAdvisoryLock(ctx context.Context, lockKey string, fn func() error) (bool, error)
+}
+
 func (s *ImageBuildService) SweepImageBuilds(ctx context.Context, now time.Time) error {
+	// 跨队列/多副本（含滚动升级期间 periodic_fast_v1 与 image_build_v1 并存窗口）互斥调度，防止重复派发突破租户并发配额。
+	if ls, ok := s.store.(tryAdvisoryLockStore); ok {
+		acquired, err := ls.TryWithAdvisoryLock(ctx, imageBuildSweepAdvisoryKey, func() error {
+			return s.sweepImageBuildsLocked(ctx, now)
+		})
+		if err != nil {
+			return err
+		}
+		if !acquired {
+			return nil
+		}
+		return nil
+	}
+	return s.sweepImageBuildsLocked(ctx, now)
+}
+
+func (s *ImageBuildService) sweepImageBuildsLocked(ctx context.Context, now time.Time) error {
+	s.pruneVariantFails(ctx, now)
 	var (
 		settings domain.ImageBuildSettings
 		overdue  []sqlc.CustomImageBuild
@@ -512,13 +539,17 @@ func (s *ImageBuildService) expire(ctx context.Context, b sqlc.CustomImageBuild,
 	if b.BuilderNodeID.Valid {
 		s.sendCancel(ctx, b.BuilderNodeID.String, b.ID, reason)
 	}
-	return s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
 		_, err := finishImageBuild(ctx, q, s.audit, b, buildResult{Status: status, Code: code, Message: msg}, now)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	s.clearVariantFail(b.ID)
+	return nil
 }
 
 func (s *ImageBuildService) sendCancel(ctx context.Context, nodeID, buildID, reason string) {
@@ -744,7 +775,9 @@ func (s *ImageBuildService) resolveBuildVariantBase(ctx context.Context, b sqlc.
 	}
 	sel, custom, selErr := spec.SelectedProviders()
 	if selErr != nil {
-		s.failVariantBuild(ctx, b, "the revision has an invalid runtime provider selection", s.clk.Now())
+		if ferr := s.failVariantBuild(ctx, b, "the revision has an invalid runtime provider selection", s.clk.Now()); ferr != nil {
+			return "", false, fmt.Errorf("fail invalid variant build %s: %w", b.ID, ferr)
+		}
 		return "", false, nil
 	}
 	if !custom {
@@ -754,10 +787,15 @@ func (s *ImageBuildService) resolveBuildVariantBase(ctx context.Context, b sqlc.
 	if variantKey == domain.RuntimeVariantFull || b.BaseImageRef != rv.ImageRef {
 		return "", true, nil
 	}
-	var verr error
+	var (
+		attemptToken uint64
+		verr         error
+	)
 	if s.variants == nil {
 		verr = fmt.Errorf("%w: runtime variant resolver is not configured", registry.ErrRuntimeVariantsUnsupported)
 	} else {
+		attemptToken = s.beginVariantSynth(b.ID)
+		defer s.endVariantSynth(b.ID, attemptToken)
 		baseRef, verr = s.variants.ResolveOrSynthesize(ctx, rv, sel, b.Platform)
 	}
 	if verr == nil {
@@ -766,7 +804,9 @@ func (s *ImageBuildService) resolveBuildVariantBase(ctx context.Context, b sqlc.
 	}
 	failNow := s.clk.Now()
 	if isPermanentVariantSynthesisError(verr) {
-		s.failVariantBuild(ctx, b, "the selected runtime version does not support modular provider variants", failNow)
+		if ferr := s.failVariantBuild(ctx, b, "the selected runtime version does not support modular provider variants", failNow); ferr != nil {
+			return "", false, fmt.Errorf("fail permanent variant build %s: %w", b.ID, ferr)
+		}
 		return "", false, nil
 	}
 	firstAttempt := fs.firstAttempt
@@ -776,32 +816,164 @@ func (s *ImageBuildService) resolveBuildVariantBase(ctx context.Context, b sqlc.
 	attempt := fs.attempts + 1
 	maxAge := time.Duration(settings.TotalTimeoutMinutes) * time.Minute
 	if attempt >= maxVariantSynthAttempts || failNow.Sub(firstAttempt) >= maxAge {
-		s.failVariantBuild(ctx, b, "failed to prepare modular runtime variant base image after repeated attempts", failNow)
+		if ferr := s.failVariantBuild(ctx, b, "failed to prepare modular runtime variant base image after repeated attempts", failNow); ferr != nil {
+			return "", false, fmt.Errorf("fail exhausted variant build %s: %w", b.ID, ferr)
+		}
 		return "", false, nil
 	}
-	s.variantFailMu.Lock()
-	if s.variantFails == nil {
-		s.variantFails = map[string]variantFailState{}
+	nextState := variantFailState{
+		tenantID:     b.TenantID,
+		attempts:     attempt,
+		firstAttempt: firstAttempt,
+		nextRetry:    failNow.Add(variantRetryBackoff(attempt)),
 	}
-	s.variantFails[b.ID] = variantFailState{attempts: attempt, firstAttempt: firstAttempt, nextRetry: failNow.Add(variantRetryBackoff(attempt))}
-	s.variantFailMu.Unlock()
+	if _, cancelled := s.recordVariantFailIfQueued(ctx, b, attemptToken, nextState, failNow); cancelled {
+		return "", false, nil
+	}
 	return "", false, verr
 }
 
-func (s *ImageBuildService) clearVariantFail(buildID string) {
+const variantFailMaxAge = 24 * time.Hour
+
+func (s *ImageBuildService) beginVariantSynth(buildID string) uint64 {
 	s.variantFailMu.Lock()
-	delete(s.variantFails, buildID)
+	defer s.variantFailMu.Unlock()
+	if s.variantInFlight == nil {
+		s.variantInFlight = map[string]uint64{}
+	}
+	s.variantAttemptSeq++
+	token := s.variantAttemptSeq
+	s.variantInFlight[buildID] = token
+	return token
+}
+
+func (s *ImageBuildService) endVariantSynth(buildID string, token uint64) {
+	s.variantFailMu.Lock()
+	if s.variantInFlight[buildID] == token {
+		delete(s.variantInFlight, buildID)
+	}
 	s.variantFailMu.Unlock()
 }
 
-func (s *ImageBuildService) failVariantBuild(ctx context.Context, b sqlc.CustomImageBuild, msg string, now time.Time) {
-	s.clearVariantFail(b.ID)
-	_ = s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
+// recordVariantFailIfQueued 仅在数据库明确确认构建仍处于 queued 且合成期间未被本地取消清理时写入/更新退避状态；
+// 若数据库明确返回非 queued 或本地已取消则清理并返回 cancelled=true；
+// 若状态查询失败（known=false）则绝不新增条目，同时保留既有退避状态以免重置重试计数或为跨副本已取消构建泄漏记录。
+func (s *ImageBuildService) recordVariantFailIfQueued(ctx context.Context, b sqlc.CustomImageBuild, attemptToken uint64, st variantFailState, now time.Time) (recorded, cancelled bool) {
+	verifiedQueued := s.store == nil
+	if s.store != nil {
+		queued, known := s.isBuildQueued(ctx, b.TenantID, b.ID)
+		if known && !queued {
+			s.clearVariantFail(b.ID)
+			return false, true
+		}
+		verifiedQueued = known && queued
+	}
+	s.variantFailMu.Lock()
+	defer s.variantFailMu.Unlock()
+	if s.variantFails == nil {
+		s.variantFails = map[string]variantFailState{}
+	}
+	pruneVariantFailsLocked(s.variantFails, now)
+	if attemptToken != 0 && s.variantInFlight[b.ID] != attemptToken {
+		delete(s.variantFails, b.ID)
+		return false, true
+	}
+	if !verifiedQueued {
+		return false, false
+	}
+	s.variantFails[b.ID] = st
+	return true, false
+}
+
+func (s *ImageBuildService) isBuildQueued(ctx context.Context, tenantID, buildID string) (queued, known bool) {
+	if s == nil || s.store == nil || tenantID == "" || buildID == "" {
+		return false, false
+	}
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		if q == nil {
+			return nil
+		}
+		cur, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: tenantID, ID: buildID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			queued, known = false, true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		queued, known = cur.Status == domain.BuildQueued, true
+		return nil
+	}); err != nil {
+		return false, false
+	}
+	return queued, known
+}
+
+// pruneVariantFails 在每次周期 sweep 时同时清理超龄条目及已离开 queued（如其他副本取消/终止）的构建记录。
+func (s *ImageBuildService) pruneVariantFails(ctx context.Context, now time.Time) {
+	if s == nil {
+		return
+	}
+	type failRef struct {
+		buildID  string
+		tenantID string
+	}
+	s.variantFailMu.Lock()
+	pruneVariantFailsLocked(s.variantFails, now)
+	var check []failRef
+	if len(s.variantFails) > 0 {
+		check = make([]failRef, 0, len(s.variantFails))
+		for id, st := range s.variantFails {
+			if _, inFlight := s.variantInFlight[id]; inFlight {
+				continue
+			}
+			if st.tenantID != "" {
+				check = append(check, failRef{buildID: id, tenantID: st.tenantID})
+			}
+		}
+	}
+	s.variantFailMu.Unlock()
+
+	for _, ref := range check {
+		if queued, known := s.isBuildQueued(ctx, ref.tenantID, ref.buildID); known && !queued {
+			s.clearVariantFail(ref.buildID)
+		}
+	}
+}
+
+func pruneVariantFailsLocked(m map[string]variantFailState, now time.Time) {
+	for id, st := range m {
+		if !st.firstAttempt.IsZero() && now.Sub(st.firstAttempt) > variantFailMaxAge {
+			delete(m, id)
+		}
+	}
+}
+
+func (s *ImageBuildService) clearVariantFail(buildID string) {
+	if s == nil {
+		return
+	}
+	s.variantFailMu.Lock()
+	delete(s.variantFails, buildID)
+	delete(s.variantInFlight, buildID)
+	s.variantFailMu.Unlock()
+}
+
+// failVariantBuild 仅在终态写库与审计事务提交成功后才清除重试退避状态，避免写库失败被静默吞掉并重置尝试计数。
+func (s *ImageBuildService) failVariantBuild(ctx context.Context, b sqlc.CustomImageBuild, msg string, now time.Time) error {
+	if err := s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
 		_, ferr := finishImageBuild(ctx, q, s.audit, b, buildResult{
 			Status: domain.BuildFailed, Code: domain.BuildErrPrepareFailed, Message: msg,
 		}, now)
+		if errors.Is(ferr, pgx.ErrNoRows) {
+			return nil
+		}
 		return ferr
-	})
+	}); err != nil {
+		return err
+	}
+	s.clearVariantFail(b.ID)
+	return nil
 }
 
 func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, resolvedBaseRef string, node domain.BuilderNode, runtime string,
@@ -942,10 +1114,11 @@ func (s *ImageBuildService) purgeLogs(ctx context.Context, cutoff time.Time) err
 }
 
 func (s *ImageBuildService) Cancel(ctx context.Context, nodeID, buildID string) {
-	s.clearVariantFail(buildID)
-	if s != nil {
-		s.sendCancel(ctx, nodeID, buildID, "cancelled")
+	if s == nil {
+		return
 	}
+	s.clearVariantFail(buildID)
+	s.sendCancel(ctx, nodeID, buildID, "cancelled")
 }
 
 func buildMinutesUsed(ctx context.Context, q *sqlc.Queries, tenantID string, now time.Time) (int64, *int64, error) {
@@ -1190,6 +1363,8 @@ func (s *CustomImageService) CancelBuild(ctx context.Context, buildID string) (C
 	}
 	if notify != "" {
 		s.builds.Cancel(ctx, notify, buildID)
+	} else {
+		s.builds.clearVariantFail(buildID)
 	}
 	return out, nil
 }

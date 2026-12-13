@@ -1247,6 +1247,46 @@ func (q *Queries) ListModelUsageTenants(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const lockPlatformD129Retention = `-- name: LockPlatformD129Retention :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.d129_retention:platform', 0))
+`
+
+// scope: platform 平台关闭 D-129 留存开关并清库时与在途请求正文写入互斥（D-142）。
+func (q *Queries) LockPlatformD129Retention(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockPlatformD129Retention)
+	return err
+}
+
+const lockPlatformD129RetentionShared = `-- name: LockPlatformD129RetentionShared :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended('opengent.d129_retention:platform', 0))
+`
+
+// scope: platform 在途请求写入 D-129 留存正文时持共享锁，并发写入互不阻塞且与平台关闸清库严格串行。
+func (q *Queries) LockPlatformD129RetentionShared(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockPlatformD129RetentionShared)
+	return err
+}
+
+const lockTenantD129Retention = `-- name: LockTenantD129Retention :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.d129_retention:tenant:' || $1::text, 0))
+`
+
+// 租户关闭 D-129 留存开关并清库时与本租户在途请求正文写入互斥（D-142）。
+func (q *Queries) LockTenantD129Retention(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, lockTenantD129Retention, tenantID)
+	return err
+}
+
+const lockTenantD129RetentionShared = `-- name: LockTenantD129RetentionShared :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended('opengent.d129_retention:tenant:' || $1::text, 0))
+`
+
+// 在途请求写入本租户 D-129 留存正文时持共享锁，与租户关闸清库严格串行。
+func (q *Queries) LockTenantD129RetentionShared(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, lockTenantD129RetentionShared, tenantID)
+	return err
+}
+
 const markLLMAttemptsUnknown = `-- name: MarkLLMAttemptsUnknown :execrows
 UPDATE llm_attempts SET status = 'unknown', updated_at = now()
 WHERE tenant_id = $1 AND status = 'dispatching' AND started_at < $2

@@ -307,18 +307,51 @@ type ParsedHttpUrl = {
 const TRAILING_VERSION_RE = /\/v\d+(?:(?:alpha|beta)\d*)?$/i;
 const LEADING_VERSION_SEG_RE = /^\/v\d+(?:(?:alpha|beta)\d*)?(?:\/|$)/i;
 
+const DOTTED_QUAD_IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+const NUMERIC_SHORTHAND_HOST_RE = /^(?:\d+|0x[0-9a-f]+)(?:\.(?:\d+|0x[0-9a-f]+))*$/i;
+
+function extractRawHost(trimmed: string): string | null {
+  if (/[\t\r\n]/.test(trimmed)) return null;
+  // WHATWG URL treats "\" as an authority terminator for http/https just like "/", "?", and "#".
+  const m = /^https?:\/\/([^/?#\\]+)/i.exec(trimmed);
+  if (!m?.[1]) return null;
+  let authority = m[1];
+  const atIdx = authority.lastIndexOf("@");
+  if (atIdx >= 0) authority = authority.slice(atIdx + 1);
+  if (authority.startsWith("[")) {
+    const end = authority.indexOf("]");
+    return end > 0 ? authority.slice(0, end + 1) : null;
+  }
+  const colonIdx = authority.indexOf(":");
+  return colonIdx >= 0 ? authority.slice(0, colonIdx) : authority;
+}
+
+function isCompleteSyncHostname(rawHost: string, u: URL): boolean {
+  const raw = rawHost.toLowerCase();
+  const host = u.hostname.toLowerCase();
+  if (!raw || !host || raw === "." || raw.startsWith(".") || raw.endsWith(".")) {
+    return false;
+  }
+  if (host.startsWith("[")) return true;
+  if (DOTTED_QUAD_IPV4_RE.test(host) || NUMERIC_SHORTHAND_HOST_RE.test(raw)) {
+    // Whenever URL() parses the authority as IPv4 (including hex/percent-encoded/numeric shorthand like
+    // "https://192", "https://192.0x", or "https://192.0.%32"), require verbatim 4-octet dotted-quad input.
+    return DOTTED_QUAD_IPV4_RE.test(raw) && raw === host;
+  }
+  // Reject bare single-label typing prefixes like "https://a" (no dot, no explicit port, not localhost/IPv6)
+  // so blurring or cascading mid-backspace never rewrites siblings or corrupts syncBaseline.
+  return raw.includes(".") || raw === "localhost" || u.port !== "";
+}
+
 function parseHttpUrl(raw: string): ParsedHttpUrl | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
+  const rawHost = extractRawHost(trimmed);
+  if (!rawHost) return null;
   try {
     const u = new URL(trimmed);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    if (
-      !u.hostname ||
-      u.hostname === "." ||
-      u.hostname.startsWith(".") ||
-      u.hostname.endsWith(".")
-    ) {
+    if (!isCompleteSyncHostname(rawHost, u)) {
       return null;
     }
     const cleanPath = u.pathname.replace(/\/+$/, "");
@@ -423,12 +456,17 @@ export function cascadeUrlsFromBaseChange(
   baseApi: Protocol,
   nextVal: string,
 ): DraftUrls {
-  const nextUrls: DraftUrls = { ...currentUrls, [baseApi]: nextVal };
   const oldBase = parseHttpUrl(syncBaseline[baseApi]);
-  const newBase = parseHttpUrl(nextVal);
-  if (!oldBase || !newBase) {
-    return nextUrls;
+  if (!oldBase) {
+    return { ...currentUrls, [baseApi]: nextVal };
   }
+  const newBase = parseHttpUrl(nextVal);
+  if (!newBase) {
+    // Base URL cleared or incomplete mid-edit (e.g. char-by-char backspace to "https://" or ""):
+    // restore sibling URLs from syncBaseline so intermediate partial hostnames like "https://a" never stick.
+    return { ...syncBaseline, [baseApi]: nextVal };
+  }
+  const nextUrls: DraftUrls = { ...currentUrls, [baseApi]: nextVal };
   for (const key of ALL_DRAFT_URL_KEYS) {
     if (key === baseApi) continue;
     const baseSibling = syncBaseline[key];

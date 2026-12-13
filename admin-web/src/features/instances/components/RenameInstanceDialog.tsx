@@ -17,6 +17,7 @@ import {
 import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
+import { canRenameInstanceState } from "~/features/instances/actions";
 import { instanceKeys } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -33,6 +34,7 @@ export function RenameInstanceDialog({ tenant, instance, onClose }: RenameInstan
   const { t } = useTranslation(["instances", "common"]);
   const [name, setName] = useState(instance.name);
   const trimmed = name.trim();
+  const renameAllowed = canRenameInstanceState(instance.state);
   const valid = trimmed.length >= 1 && trimmed.length <= 100;
   const dirty = trimmed !== instance.name;
 
@@ -40,9 +42,10 @@ export function RenameInstanceDialog({ tenant, instance, onClose }: RenameInstan
     mutationFn: () =>
       api.instances.update({
         path: { instance: instance.id },
+        headers: { "X-OpenGent-Tenant": tenant },
         body: { name: trimmed },
       }),
-    invalidate: [instanceKeys.detail(tenant, instance.id), instanceKeys.all(tenant)],
+    invalidate: [instanceKeys.all(tenant)],
     success: (next) => t("instances:actions.rename.done", { name: next.name }),
     onSuccess: onClose,
   });
@@ -60,7 +63,7 @@ export function RenameInstanceDialog({ tenant, instance, onClose }: RenameInstan
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (dirty && valid && !save.isPending) save.mutate();
+            if (renameAllowed && dirty && valid && !save.isPending) save.mutate();
           }}
         >
           {save.error ? <ErrorAlert error={save.error} /> : null}
@@ -87,7 +90,7 @@ export function RenameInstanceDialog({ tenant, instance, onClose }: RenameInstan
             >
               {t("common:actions.cancel")}
             </Button>
-            <Button type="submit" disabled={!dirty || !valid || save.isPending}>
+            <Button type="submit" disabled={!renameAllowed || !dirty || !valid || save.isPending}>
               {save.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("common:actions.save")}
             </Button>

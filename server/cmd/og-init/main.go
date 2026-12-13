@@ -132,6 +132,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "list-cli-overrides" {
+		if err := oginit.ListCLIOverridesCommand(agentHome); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "write-files" {
 		if err := oginit.WriteFilesFromStdin(agentHome, t3Home); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
