@@ -235,6 +235,10 @@ other = "Skill security scan detected high-risk findings and tenant policy block
 other = "stdio MCP security scan detected high-risk findings and tenant policy blocks saving"
 [error.PROVIDER_PLUGIN_NOT_ALLOWED]
 other = "This provider plugin is not in the platform allowlist or provider plugins are disabled"
+[error.EPHEMERAL_ACTION_NOT_ALLOWED]
+other = "Snapshots, transfers, and durable operations are not allowed on ephemeral verification or evaluation instances"
+[error.DATA_CLEANUP_REQUIRED]
+other = "Ephemeral instance cleanup could not be verified on the provider; quota is retained until cleanup succeeds"
 
 [mail.sso_verification.subject]
 other = "Verify your OpenGent single sign-on identity"

@@ -235,6 +235,10 @@ other = "Skill 安全扫描检出高危风险，当前租户策略已阻断发�
 other = "stdio MCP 安全扫描检出高危风险，当前租户策略已阻断创建或更新"
 [error.PROVIDER_PLUGIN_NOT_ALLOWED]
 other = "该供应商插件未在平台审批白名单中，或平台/租户未开启插件接入开关"
+[error.EPHEMERAL_ACTION_NOT_ALLOWED]
+other = "临时验证或评测实例不支持快照、转移等持久化操作"
+[error.DATA_CLEANUP_REQUIRED]
+other = "未能确认底层 Provider 已清除临时实例资源，配额将保留直至清理确认完成"
 
 [mail.sso_verification.subject]
 other = "验证 OpenGent 单点登录身份"
