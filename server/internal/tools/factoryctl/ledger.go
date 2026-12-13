@@ -57,16 +57,14 @@ var (
 		// (covers http/https, postgresql/postgres, redis, 1-char and >20-char schemes, and RFC 3986 userinfo chars like `'`).
 		regexp.MustCompile(`(?i)(?:^|[^a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s?#"<>]*@`),
 	}
-	// R24 P1-04: Match the ENTIRE contiguous token after Bearer/Basic or key[:=] (including any trailing
-	// suffix glued to a quoted redaction prefix like `"***"DUMMY`, `'${TOKEN}'DUMMY`, `***'DUMMY'`, or `***''DUMMY`),
-	// while stopping cleanly before JSON closing-quote delimiters like `", ` or `"}`.
-	authSchemeSecretPattern = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+(?:"([^"]*)"([^\s,;}{]*)|'([^']*)'([^\s,;}{]*)|((?:\$\{[A-Z0-9_]+\}|[^\s"',;}{])+(?:(?:"[^"\s,;}{]*"|'[^'\s,;}{]*')[^\s,;}{]*)*))`)
+	// R25 P1-04: Match trigger prefixes for Bearer/Basic and sensitive key[:=] assignments, then parse
+	// the entire contiguous composite value with quote-aware state (`scanCompositeTokenValue`) so quoted
+	// suffixes with commas/delimiters (e.g. `***"FAKE,rest"`) and truncated unclosed quotes are caught cleanly.
+	authSchemePrefixRe = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+`)
 	// Matches exact platform credential names AND compound *_SECRET_ACCESS_KEY / *_API_KEY / *_SIGNING_KEY / *_MASTER_KEY / *_AUTH_TOKEN / *_SIGNATURE(-256) / X-*-Key / *_CREDENTIAL / code_verifier / *_PASSWORD / *_TOKEN keys.
 	sensitiveKeyCore        = `(?:og_ticket|og_gw|og_pv|__host-[a-z0-9_.-]+|_authtoken|authorization|proxy[_-]?authorization|x-[a-z0-9-]+-key|x[_-]?opengent[_-]?authorization|x[_-]?opengent[_-]?proxy[_-]?token|x[_-]?opengent[_-]?signature|(?:[a-z0-9_.-]*[_.-])?(?:password|passwd|passphrase|secret|secret[_-]?key|secretkey|secretid|secret[_-]?access[_-]?key|access[_-]?key|management[_-]?key|signing[_-]?key|master[_-]?key|encryption[_-]?key|data[_-]?key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|security[_-]?token|session[_-]?token|proxy[_-]?token|refresh[_-]?token|id[_-]?token|bearer[_-]?token|private[_-]?key|client[_-]?secret|pairing[_-]?credential|pairing[_-]?code|code[_-]?verifier|credential|token|signature(?:[_-][a-z0-9]+)?))`
-	kvSecretPattern         = regexp.MustCompile(`(?i)(?:["']?` + sensitiveKeyCore + `["']?)\s*[:=]\s*(?:"([^"]*)"([^\s,;}{&]*)|'([^']*)'([^\s,;}{&]*)|((?:\$\{[A-Z0-9_]+\}|[^\s"',;}{&])+(?:(?:"[^"\s,;}{&]*"|'[^'\s,;}{&]*')[^\s,;}{&]*)*))`)
+	kvSecretPrefixRe        = regexp.MustCompile(`(?i)(?:["']?` + sensitiveKeyCore + `["']?)\s*[:=]\s*`)
 	safeCLIFlagToken        = regexp.MustCompile(`^(?:-|--[a-z][a-z0-9_-]*|-[a-zA-Z])$`)
-	shellRedirOnlyRe        = regexp.MustCompile(`^(?:[0-9]?[<>]|&?>|[0-9]?>>|&>>|[0-9]?<>)$`)
-	shellRedirAttachedRe    = regexp.MustCompile(`^(?:(?:[0-9]?[<>]|&?>|[0-9]?>>|&>>|[0-9]?<>)[^<>(\s].*|[0-9]?[<>]&[0-9-]+)$`)
 	yamlBlockScalarHeaderRe = regexp.MustCompile(`^[|>][+-]?[1-9]?[+-]?(?:\s+#.*)?$`)
 	strictRFC3339Re         = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:[Zz]|([+-])([0-9]{2}):([0-9]{2}))$`)
 	queryParamSecretRegexp  = regexp.MustCompile(`(?i)[?&](?:` + sensitiveKeyCore + `|key|sig|auth)=([^&\s"<>]+)`)
@@ -77,6 +75,7 @@ var (
 	threadProjectPrefixRe   = regexp.MustCompile(`^thread:project:([^:]+):(.+)$`)
 	pullPathRe              = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/pull/[1-9][0-9]*/?$`)
 	commitPathRe            = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/commit/[0-9a-fA-F]{7,40}/?$`)
+	issuePathRe             = regexp.MustCompile(`^/[^/\s]+/[^/\s]+/issues/[1-9][0-9]*/?$`)
 	yamlErrLineRe           = regexp.MustCompile(`yaml: line ([0-9]+):`)
 )
 
@@ -291,6 +290,7 @@ type SelfImprovementGateDecision struct {
 
 type v1ScoreRecord struct {
 	Timestamp   string `json:"timestamp"`
+	ProjectID   string `json:"projectId"`
 	ThreadID    string `json:"threadId"`
 	Link        string `json:"link"`
 	Title       string `json:"title"`
@@ -722,6 +722,55 @@ func ensureNotSymlinkInRoot(root *os.Root, name string) error {
 	return nil
 }
 
+// validateOpenedFileSingleLink verifies on an already-opened FD (zero TOCTOU) that the file is a regular file
+// with nlink == 1 so writable ledger files and V1 backups can never alias external or source files via hard links (R25 P2-06).
+func validateOpenedFileSingleLink(f *os.File, label string) (*syscall.Stat_t, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", label, err)
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("ledger file %q must be a regular file", label)
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || sys == nil {
+		return nil, fmt.Errorf("inspect inode metadata for %s: unsupported stat type", label)
+	}
+	if uint64(sys.Nlink) > 1 {
+		return nil, fmt.Errorf("ledger file %q must not have multiple hard links (nlink=%d)", label, sys.Nlink)
+	}
+	return sys, nil
+}
+
+func validateExistingFileSingleLinkInRoot(root *os.Root, name string) error {
+	if err := ensureNotSymlinkInRoot(root, name); err != nil {
+		return err
+	}
+	f, err := root.Open(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open %s for link check: %w", name, err)
+	}
+	defer func() { _ = f.Close() }()
+	_, err = validateOpenedFileSingleLink(f, name)
+	return err
+}
+
+func allowedLiveTaskStatuses(loaded *LoadedFactory) map[string]bool {
+	allowed := map[string]bool{"completed": true, "failed": true, "interrupted": true}
+	if loaded != nil && loaded.Manifest.XOpengent != nil && len(loaded.Manifest.XOpengent.SelfImprovement.Statuses) > 0 {
+		allowed = map[string]bool{}
+		for _, s := range loaded.Manifest.XOpengent.SelfImprovement.Statuses {
+			if tr := strings.TrimSpace(s); tr != "" {
+				allowed[tr] = true
+			}
+		}
+	}
+	return allowed
+}
+
 func withLedgerLock(dir string, fn func(root *os.Root) error) error {
 	root, err := openLedgerRoot(dir, true)
 	if err != nil {
@@ -740,6 +789,9 @@ func withLedgerLock(dir string, fn func(root *os.Root) error) error {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}()
+	if _, err := validateOpenedFileSingleLink(f, lockFileName); err != nil {
+		return err
+	}
 	if err := f.Chmod(ledgerFilePerm); err != nil {
 		return fmt.Errorf("chmod lock file: %w", err)
 	}
@@ -1417,33 +1469,16 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 	if strings.Contains(s, "://") && strings.Contains(s, "@") && hardSecretPatterns[3].MatchString(s) {
 		return errors.New("payload rejected: matched plaintext secret or credential pattern")
 	}
-	extractMatchedTokenValue := func(m []string) string {
-		// Groups: [1]=dqInner, [2]=dqTrailing, [3]=sqInner, [4]=sqTrailing, [5]=unquoted.
-		if len(m) < 6 {
-			return ""
-		}
-		if m[5] != "" {
-			return strings.TrimSpace(m[5])
-		}
-		if m[2] != "" && m[2] != "'" {
-			// Quoted prefix glued to trailing non-delimiter suffix (e.g. `"***"DUMMY`) — validate full token!
-			// A lone opposite quote (`'`) is an outer wrapper closing quote (e.g. `'Bearer "***"'`); still validate m[1].
-			return strings.TrimSpace(`"` + m[1] + `"` + m[2])
-		}
-		if m[4] != "" && m[4] != `"` {
-			// Single-quoted prefix glued to trailing non-delimiter suffix (e.g. `'${TOKEN}'DUMMY`) — validate full token!
-			// A lone opposite quote (`"`) is an outer wrapper closing quote (e.g. `{"Authorization": "Bearer '${TOKEN}'"}`); still validate m[3].
-			return strings.TrimSpace(`'` + m[3] + `'` + m[4])
-		}
-		if m[1] != "" {
-			return strings.TrimSpace(m[1])
-		}
-		return strings.TrimSpace(m[3])
-	}
 	lower := strings.ToLower(s)
 	if strings.ContainsAny(s, " \t\r\n\f") && (!isASCII(s) || strings.Contains(lower, "bearer") || strings.Contains(lower, "basic")) {
-		for _, m := range authSchemeSecretPattern.FindAllStringSubmatch(s, -1) {
-			val := extractMatchedTokenValue(m)
+		for _, loc := range authSchemePrefixRe.FindAllStringIndex(s, -1) {
+			if err := consumeScanBudget(budget); err != nil {
+				return err
+			}
+			val, unclosed := scanCompositeTokenValue(s, loc[1], false)
+			if unclosed && val != "" {
+				return errors.New("payload rejected: matched truncated or unclosed authorization scheme token")
+			}
 			if val != "" && !safeRedactionValue.MatchString(val) {
 				return errors.New("payload rejected: matched plaintext authorization scheme token")
 			}
@@ -1469,10 +1504,16 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 		return err
 	}
 	if strings.ContainsAny(s, ":=") && mayContainSensitiveKeyCore(s, lower) {
-		for _, m := range kvSecretPattern.FindAllStringSubmatch(s, -1) {
-			val := extractMatchedTokenValue(m)
+		for _, loc := range kvSecretPrefixRe.FindAllStringIndex(s, -1) {
+			if err := consumeScanBudget(budget); err != nil {
+				return err
+			}
+			val, unclosed := scanCompositeTokenValue(s, loc[1], true)
+			if unclosed && val != "" {
+				return errors.New("payload rejected: matched truncated or unclosed secret assignment")
+			}
 			if strings.EqualFold(val, "Bearer") || strings.EqualFold(val, "Basic") {
-				// Checked above by authSchemeSecretPattern against the actual token following Bearer/Basic.
+				// Checked above by authSchemePrefixRe against the actual token following Bearer/Basic.
 				continue
 			}
 			if val != "" && !safeRedactionValue.MatchString(val) {
@@ -1494,10 +1535,231 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 	return nil
 }
 
+func isOuterQuoteFollowDelimiter(s string, nextIdx int, stopOnAmp bool) bool {
+	if nextIdx >= len(s) {
+		return true
+	}
+	switch s[nextIdx] {
+	case ' ', '\t', '\r', '\n', '\f', ',', ';', '}', '{', ']':
+		return true
+	case '&':
+		return stopOnAmp
+	}
+	return false
+}
+
+// scanCompositeTokenValue parses the entire contiguous token starting at pos with explicit quote state (R25 P1-04).
+// It consumes quoted segments completely (including embedded commas/delimiters/spaces), stops cleanly before outer
+// JSON/wrapper closing quotes (`", `, `"}`, `"]`, etc.), keeps `${ENV_VAR}` placeholders atomic, and reports
+// truncated/unclosed quotes so sensitive fields with unclosed non-empty values are rejected fail-closed.
+func scanCompositeTokenValue(s string, pos int, stopOnAmp bool) (string, bool) {
+	n := len(s)
+	if pos >= n {
+		return "", false
+	}
+	type tokenSeg struct {
+		quoted bool
+		raw    string
+		inner  string
+	}
+	var segs []tokenSeg
+	i := pos
+	for i < n {
+		ch := s[i]
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f' || ch == ',' || ch == ';' || ch == '}' || ch == '{' || (stopOnAmp && ch == '&') {
+			break
+		}
+		if ch == '"' || ch == '\'' {
+			// If a quote is immediately followed by an outer delimiter or EOS (e.g. `{"a":"Bearer ***"}` or
+			// `{"a":"Bearer '${TOKEN}'"}`), treat it as the outer closing quote and stop here.
+			if isOuterQuoteFollowDelimiter(s, i+1, stopOnAmp) {
+				break
+			}
+			q := ch
+			segStart := i
+			i++
+			var inner strings.Builder
+			closed := false
+			for i < n {
+				c := s[i]
+				if c == '\n' || c == '\r' {
+					break
+				}
+				if q == '"' && c == '\\' && i+1 < n {
+					inner.WriteByte(s[i+1])
+					i += 2
+					continue
+				}
+				if c == q {
+					closed = true
+					i++
+					break
+				}
+				inner.WriteByte(c)
+				i++
+			}
+			if !closed {
+				var rawAll strings.Builder
+				for _, seg := range segs {
+					rawAll.WriteString(seg.raw)
+				}
+				rawAll.WriteString(inner.String())
+				return strings.TrimSpace(rawAll.String()), true
+			}
+			segs = append(segs, tokenSeg{quoted: true, raw: s[segStart:i], inner: inner.String()})
+			continue
+		}
+		segStart := i
+		for i < n {
+			c := s[i]
+			// Keep `${ENV_VAR}` placeholders intact so `{`/`}` inside `${TOKEN}` do not split the token.
+			if c == '$' && i+1 < n && s[i+1] == '{' {
+				j := i + 2
+				for j < n && ((s[j] >= 'A' && s[j] <= 'Z') || (s[j] >= '0' && s[j] <= '9') || s[j] == '_') {
+					j++
+				}
+				if j > i+2 && j < n && s[j] == '}' {
+					i = j + 1
+					continue
+				}
+			}
+			if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == ',' || c == ';' || c == '}' || c == '{' || c == '"' || c == '\'' || (stopOnAmp && c == '&') {
+				break
+			}
+			i++
+		}
+		if i > segStart {
+			raw := s[segStart:i]
+			segs = append(segs, tokenSeg{quoted: false, raw: raw, inner: raw})
+		}
+	}
+	if len(segs) == 0 {
+		return "", false
+	}
+	if len(segs) == 1 {
+		return strings.TrimSpace(segs[0].inner), false
+	}
+	var full strings.Builder
+	for _, seg := range segs {
+		full.WriteString(seg.raw)
+	}
+	return strings.TrimSpace(full.String()), false
+}
+
 type cliParsedToken struct {
-	raw    string
-	val    string
-	quoted bool
+	raw           string
+	val           string
+	quoted        bool
+	isRedirOp     bool
+	redirConsumes bool
+}
+
+func isCLISepByte(ch byte) bool {
+	return ch == ' ' || ch == '\t' || ch == ';' || ch == '|' || ch == '&' || ch == '(' || ch == ')'
+}
+
+// isAnglePlaceholderAt returns the end index if line[pos:] starts an unquoted angle-bracket token
+// like `<secret>` or `<FAKEVAL>` (never a POSIX redirection like `<token.txt`, `<"token.txt"`, `<>`, or `<(cmd)`).
+func isAnglePlaceholderAt(line string, pos int) (int, bool) {
+	n := len(line)
+	if pos >= n || line[pos] != '<' {
+		return 0, false
+	}
+	if pos+1 >= n || line[pos+1] == '<' || line[pos+1] == '>' || line[pos+1] == '(' || line[pos+1] == '&' || isCLISepByte(line[pos+1]) {
+		return 0, false
+	}
+	j := pos + 1
+	for j < n && !isCLISepByte(line[j]) {
+		c := line[j]
+		if c == '<' || c == '"' || c == '\'' || c == '`' || c == '\\' {
+			return 0, false
+		}
+		if c == '>' {
+			// Must end the token (next char is EOS or separator) and have at least 1 char inside `<...>`.
+			if j > pos+1 && (j+1 == n || isCLISepByte(line[j+1])) {
+				return j + 1, true
+			}
+			return 0, false
+		}
+		j++
+	}
+	return 0, false
+}
+
+// scanUnquotedPOSIXRedirOp recognizes genuine unquoted POSIX file/FD redirection operators at line[pos:]
+// (e.g. `<`, `>`, `>>`, `<>`, `&>`, `&>>`, `2>`, `2>>`, `2>&1`, `>&2`, `2>&-`), while explicitly
+// excluding here-docs (`<<`), here-strings (`<<<`, `0<<<`), and process substitutions (`<(`, `>(`).
+func scanUnquotedPOSIXRedirOp(line string, pos int) (end int, consumesNext bool, ok bool) {
+	n := len(line)
+	if pos >= n {
+		return 0, false, false
+	}
+	j := pos
+	hasAmpPrefix := false
+	if line[j] == '&' {
+		if j+1 < n && line[j+1] == '>' {
+			hasAmpPrefix = true
+			j++
+		} else {
+			return 0, false, false
+		}
+	} else if line[j] >= '0' && line[j] <= '9' {
+		dStart := j
+		for j < n && j-dStart < 2 && line[j] >= '0' && line[j] <= '9' {
+			j++
+		}
+		if j >= n || (line[j] != '<' && line[j] != '>') {
+			return 0, false, false
+		}
+	}
+	if j >= n || (line[j] != '<' && line[j] != '>') {
+		return 0, false, false
+	}
+	opCh := line[j]
+	j++
+	if opCh == '<' {
+		if j < n && (line[j] == '<' || line[j] == '(') {
+			// `<<`, `<<<`, `0<<<`, `<(` — NOT safe file redirections!
+			return 0, false, false
+		}
+		if j < n && line[j] == '>' {
+			// `<>` read-write file redirection.
+			return j + 1, true, true
+		}
+		if j < n && line[j] == '&' {
+			// `<&N` or `<&-` FD duplication (only when followed by digits/`-` up to delimiter/EOS).
+			k := j + 1
+			for k < n && ((line[k] >= '0' && line[k] <= '9') || line[k] == '-') {
+				k++
+			}
+			if k > j+1 && (k == n || isCLISepByte(line[k]) || line[k] == '<' || line[k] == '>') {
+				return k, false, true
+			}
+			return 0, false, false
+		}
+		return j, true, true
+	}
+	// opCh == '>'
+	if j < n && line[j] == '(' {
+		// `>(` process substitution — NOT a safe file redirection!
+		return 0, false, false
+	}
+	if j < n && (line[j] == '>' || line[j] == '|') {
+		// `>>`, `&>>` append, or POSIX `>|` noclobber redirection.
+		return j + 1, true, true
+	}
+	if !hasAmpPrefix && j < n && line[j] == '&' {
+		k := j + 1
+		for k < n && ((line[k] >= '0' && line[k] <= '9') || line[k] == '-') {
+			k++
+		}
+		if k > j+1 && (k == n || isCLISepByte(line[k]) || line[k] == '<' || line[k] == '>') {
+			return k, false, true
+		}
+		// Bash `>&file` redirection.
+		return j + 1, true, true
+	}
+	return j, true, true
 }
 
 func tokenizeCLILine(line string) []cliParsedToken {
@@ -1505,14 +1767,35 @@ func tokenizeCLILine(line string) []cliParsedToken {
 	n := len(line)
 	i := 0
 	for i < n {
-		for i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == ';' || line[i] == '|' || line[i] == '&' || line[i] == '(' || line[i] == ')') {
+		for i < n && isCLISepByte(line[i]) {
+			// Do not swallow `&` when it starts a Bash `&>` / `&>>` redirection operator.
+			if line[i] == '&' && i+1 < n && line[i+1] == '>' {
+				break
+			}
 			i++
 		}
 		if i >= n {
 			break
 		}
+		// 1. Preserve unquoted angle-bracket placeholders (`<secret>`, `<FAKEVAL>`) as literal tokens.
+		if endAngle, isAngle := isAnglePlaceholderAt(line, i); isAngle {
+			rawTok := line[i:endAngle]
+			out = append(out, cliParsedToken{raw: rawTok, val: rawTok})
+			i = endAngle
+			continue
+		}
+		// 2. R25 P1-03: Tokenize unquoted POSIX file/FD redirection operators separately from target filenames
+		//    and from adjacent flags (`--password>out.log`, `--password</dev/null`, `<"token.txt"`).
+		if redirEnd, consumesNext, isRedir := scanUnquotedPOSIXRedirOp(line, i); isRedir {
+			rawOp := line[i:redirEnd]
+			out = append(out, cliParsedToken{raw: rawOp, val: rawOp, isRedirOp: true, redirConsumes: consumesNext})
+			i = redirEnd
+			continue
+		}
+
 		var b strings.Builder
 		quoted := false
+		endedQuoted := false
 		var quote byte
 		start := i
 		for i < n {
@@ -1525,6 +1808,7 @@ func tokenizeCLILine(line string) []cliParsedToken {
 				}
 				if ch == quote {
 					quote = 0
+					endedQuoted = true
 					i++
 					continue
 				}
@@ -1532,17 +1816,26 @@ func tokenizeCLILine(line string) []cliParsedToken {
 				i++
 				continue
 			}
-			if ch == ' ' || ch == '\t' || ch == ';' || ch == '|' || ch == '&' || ch == '(' || ch == ')' {
+			if isCLISepByte(ch) {
 				break
+			}
+			// R25 P1-03: Split before an unquoted POSIX redirection operator attached directly to a word/flag
+			// (e.g. `--password>out.log`, `--password</dev/null`), leaving the operator for the next token.
+			if ch == '<' || ch == '>' {
+				if _, _, isRedir := scanUnquotedPOSIXRedirOp(line, i); isRedir {
+					break
+				}
 			}
 			if ch == '"' || ch == '\'' || ch == '`' {
 				if ch == '"' || ch == '\'' {
 					quoted = true
 				}
+				endedQuoted = false
 				quote = ch
 				i++
 				continue
 			}
+			endedQuoted = false
 			if ch == '\\' && i+1 < n {
 				b.WriteByte(line[i+1])
 				i += 2
@@ -1557,15 +1850,24 @@ func tokenizeCLILine(line string) []cliParsedToken {
 		if innerQuoted {
 			quoted = true
 		}
-		if !quoted && !strings.HasPrefix(clean, "${") {
+		// R25 P1-02: Separate outer unquoted Markdown punctuation (`,`, `;`, `:`) and emphasis wrappers
+		// (`**`, `__`, `_`, `~~`) from inner shell-quoted flag tokens (e.g. `__tool "--password"__, FAKE`,
+		// `**tool '--password'**, FAKE`) while preserving quoted literal values!
+		if !endedQuoted && !strings.HasPrefix(clean, "${") {
 			clean = strings.TrimRight(clean, ",;")
 		}
-		// R24 P1-02: Normalize Markdown emphasis wrappers (`**`, `__`, `_`, `~~`) on flag-shaped tokens
-		// AFTER shell tokenization even when the token also used shell quotes (e.g. `__tool "--password"__ DUMMY`,
-		// `__tool --pa'ss'word__ DUMMY`, `~~tool --pa"ss"word~~ DUMMY`, `**tool '--password'** DUMMY`)!
 		if !safeRedactionValue.MatchString(clean) {
-			if trimmedLeft := strings.TrimLeft(clean, "*_~"); strings.HasPrefix(trimmedLeft, "-") {
-				clean = strings.TrimRight(trimmedLeft, "*_~")
+			cand := clean
+			if !endedQuoted {
+				cand = strings.TrimRight(cand, ",;:")
+			}
+			if trimmedLeft := strings.TrimLeft(cand, "*_~"); strings.HasPrefix(trimmedLeft, "-") {
+				trimmedRight := strings.TrimRight(trimmedLeft, "*_~")
+				if !endedQuoted {
+					trimmedRight = strings.TrimRight(trimmedRight, ",;:")
+					trimmedRight = strings.TrimRight(trimmedRight, "*_~")
+				}
+				clean = trimmedRight
 			}
 		}
 		if clean != "" {
@@ -1581,30 +1883,6 @@ func tokenizeCLILine(line string) []cliParsedToken {
 	return out
 }
 
-// isUnquotedShellRedirection classifies genuine unquoted POSIX stdio redirections (`< token.txt`, `>out.txt`,
-// `2>/dev/null`, etc.) using raw token context so quoted literals (`">DUMMY"`), structured JSON/YAML argv arrays,
-// angle-bracketed secret placeholders (`<DUMMY>`), and here-strings (`<<< DUMMY`) are NEVER exempted!
-func isUnquotedShellRedirection(tok cliParsedToken) (isRedir bool, consumesNext bool) {
-	if tok.quoted || strings.ContainsAny(tok.raw, "\"'`\\") {
-		return false, false
-	}
-	raw := strings.TrimSpace(tok.raw)
-	if raw == "" || strings.HasPrefix(raw, "<<<") {
-		return false, false
-	}
-	if shellRedirOnlyRe.MatchString(raw) {
-		return true, true
-	}
-	// Do not treat `<DUMMY>` (angle-bracket wrapped token) as a file redirection.
-	if strings.HasPrefix(raw, "<") && strings.HasSuffix(raw, ">") {
-		return false, false
-	}
-	if shellRedirAttachedRe.MatchString(raw) {
-		return true, false
-	}
-	return false, false
-}
-
 func checkCLICredentialFlags(s string, depth int, budget *int) error {
 	if depth > maxSecretScanDepth {
 		return errors.New("payload rejected: CLI inspection nesting depth exceeded")
@@ -1616,7 +1894,7 @@ func checkCLICredentialFlags(s string, depth int, budget *int) error {
 	folded = strings.ReplaceAll(folded, "\r\n", "\n")
 	folded = strings.ReplaceAll(folded, "\r", "\n")
 	for _, line := range strings.Split(folded, "\n") {
-		if !strings.Contains(line, "-") && !strings.Contains(line, "=") {
+		if !strings.Contains(line, "-") && !strings.Contains(line, "=") && !strings.Contains(line, ":") {
 			continue
 		}
 		if err := consumeScanBudget(budget); err != nil {
@@ -1626,6 +1904,9 @@ func checkCLICredentialFlags(s string, depth int, budget *int) error {
 		// Inspect every raw token for inline flags, env assignments, and nested quoted commands first
 		// so secrets can never hide inside a redirection target (e.g. `tool > "sh -c 'tool --password DUMMY'"`).
 		for _, tok := range rawTokens {
+			if tok.isRedirOp {
+				continue
+			}
 			if err := checkInlineCLIFlagSecret(tok.val); err != nil {
 				return err
 			}
@@ -1639,23 +1920,29 @@ func checkCLICredentialFlags(s string, depth int, budget *int) error {
 					}
 				}
 			}
-			// R24 P1-02: Recursively inspect quoted inner command strings (e.g. `sh -c "export PASSWORD=''DUMMY; run"`
-			// or `sh -c 'tool --password SECRET'`) for ANY credential pattern, not only commands containing '-'.
-			if strings.ContainsAny(tok.val, " \t") && tok.val != line {
+			// R24 P1-02 & R25 P1-02: Recursively inspect nested quoted command strings including
+			// semicolon/pipe/operator-separated spaceless commands (e.g. `sh -c "export;PASSWORD=''DUMMY"`,
+			// `sh -c "PASS''WORD=DUMMY"`) as well as multi-word commands!
+			if tok.val != line && (strings.ContainsAny(tok.val, " \t\r\n;|&()") || (tok.quoted && strings.ContainsAny(tok.val, "'\"`\\=:"))) {
 				if err := checkNoSecretsDepthBudget(tok.val, depth+1, budget); err != nil {
 					return err
 				}
 			}
 		}
-		// R24 P1-03: Strip genuine unquoted POSIX shell redirections (and their immediate target filenames)
-		// BEFORE scanning adjacent (flag, arg) pairs so `gh auth login --with-token < token.txt` remains safe
-		// while `tool --password >out.txt DUMMY` still sees `DUMMY` as the argument to `--password`!
+		// R24 P1-03 & R25 P1-03: Strip lexer-classified unquoted POSIX shell redirection operators (and their
+		// immediate target filename token) BEFORE scanning adjacent (flag, arg) pairs so
+		// `gh auth login --with-token <"token.txt"` and `< token.txt` remain safe while
+		// `tool --password>out.log FAKE`, `tool --password</dev/null FAKE`, and `tool --password >out.txt FAKE`
+		// all preserve `FAKE` immediately after `--password`!
 		argvTokens := make([]cliParsedToken, 0, len(rawTokens))
 		for i := 0; i < len(rawTokens); i++ {
 			tok := rawTokens[i]
-			if isRedir, consumesNext := isUnquotedShellRedirection(tok); isRedir {
-				if consumesNext && i+1 < len(rawTokens) {
-					i++
+			if tok.isRedirOp {
+				if tok.redirConsumes && i+1 < len(rawTokens) && !rawTokens[i+1].isRedirOp {
+					nextRaw := strings.TrimSpace(rawTokens[i+1].raw)
+					if !strings.HasPrefix(nextRaw, "<<") && !strings.HasPrefix(nextRaw, "<(") && !strings.HasPrefix(nextRaw, ">(") {
+						i++
+					}
 				}
 				continue
 			}
@@ -2220,10 +2507,10 @@ func looksLikeYAMLKeyOrSeqStart(line string) bool {
 func mayContainYAMLCredentialCue(s string) bool {
 	lower := strings.ToLower(s)
 	hasAnchorOrMerge := strings.Contains(s, "&") || strings.Contains(s, "*") || strings.Contains(s, "<<")
-	hasEscape := strings.Contains(s, `\u`) || strings.Contains(s, `\U`) || strings.Contains(s, `\x`)
+	hasEscapeOrFlag := strings.Contains(s, `\`) || strings.Contains(s, "--")
 	hasNameOrKey := strings.Contains(lower, "name") || strings.Contains(lower, "key")
 	hasValue := strings.Contains(lower, "value") || strings.Contains(lower, "raw")
-	return hasAnchorOrMerge || hasEscape || mayContainSensitiveKeyCore(s, lower) || (hasNameOrKey && hasValue)
+	return hasAnchorOrMerge || hasEscapeOrFlag || mayContainSensitiveKeyCore(s, lower) || (hasNameOrKey && hasValue)
 }
 
 func scanYAMLStreamWithTrim(raw string, depth int, budget *int) (bool, error) {
@@ -2367,7 +2654,8 @@ func extractContiguousYAMLSpansFromLines(lines []string) []string {
 	seqOrStructCount := 0
 	nonEmpty := 0
 	flush := func(end int) {
-		if start >= 0 && (colonCount > 0 || seqOrStructCount > 0) && nonEmpty >= 2 && len(spans) < 16 {
+		// R25 P1-01: Do NOT silently drop spans after a fixed cap; caller governs inspection with the shared fail-closed budget.
+		if start >= 0 && (colonCount > 0 || seqOrStructCount > 0) && nonEmpty >= 2 {
 			spans = append(spans, strings.Join(lines[start:end], "\n"))
 		}
 		start = -1
@@ -2403,31 +2691,96 @@ func extractContiguousYAMLSpansFromLines(lines []string) []string {
 	return spans
 }
 
-// extractMarkdownQuoteBlocks extracts each contiguous `> ...` Markdown quote block independently
-// (stripping nested `> ` prefixes) so embedded YAML mappings (`? key\n: val`), sequences, and folded
-// scalars surrounded by prose are always inspected with clean YAML document boundaries (R24 P1-01).
-func extractMarkdownQuoteBlocks(s string) []string {
-	if !strings.Contains(s, ">") {
-		return nil
+func stripMarkdownQuoteLayers(line string, maxLayers int) (string, int) {
+	cur := line
+	depth := 0
+	for maxLayers < 0 || depth < maxLayers {
+		trimmed := strings.TrimLeft(cur, " \t")
+		if !strings.HasPrefix(trimmed, ">") {
+			break
+		}
+		depth++
+		cur = trimmed[1:]
+		if strings.HasPrefix(cur, " ") || strings.HasPrefix(cur, "\t") {
+			cur = cur[1:]
+		}
 	}
+	return cur, depth
+}
+
+// extractMarkdownQuoteBlocks extracts every contiguous Markdown quote block at EVERY nesting depth k >= 1
+// (without silent truncation; callers enforce the shared fail-closed scan budget) so outer-prose + inner-quote
+// blocks (e.g. `> note\n> > tool\n> > --password\n> > SECRET`) and >32 blocks are all inspected cleanly (R25 P1-01).
+func extractMarkdownQuoteBlocks(s string) ([]string, error) {
+	if !strings.Contains(s, ">") {
+		return nil, nil
+	}
+	lines := strings.Split(s, "\n")
+	depths := make([]int, len(lines))
+	maxDepth := 0
+	for i, ln := range lines {
+		_, d := stripMarkdownQuoteLayers(ln, -1)
+		if d > maxSecretScanDepth {
+			return nil, errors.New("payload rejected: markdown blockquote nesting depth exceeds secret inspection limit")
+		}
+		depths[i] = d
+		if d > maxDepth {
+			maxDepth = d
+		}
+	}
+	if maxDepth == 0 {
+		return nil, nil
+	}
+	seen := map[string]bool{}
 	var blocks []string
+	addBlock := func(blk string) {
+		if blk != "" && !seen[blk] {
+			seen[blk] = true
+			blocks = append(blocks, blk)
+		}
+	}
+	for k := 1; k <= maxDepth; k++ {
+		var cur []string
+		flush := func() {
+			if len(cur) > 0 {
+				addBlock(strings.Join(cur, "\n"))
+			}
+			cur = nil
+		}
+		for i, ln := range lines {
+			if depths[i] >= k {
+				stripped, _ := stripMarkdownQuoteLayers(ln, k)
+				cur = append(cur, stripped)
+			} else {
+				flush()
+			}
+		}
+		flush()
+	}
+	return blocks, nil
+}
+
+// splitBlankLineParagraphs splits text on ANY blank line (including whitespace-only lines like "   \t ")
+// and returns all multi-line paragraphs without silent truncation (R25 P1-01).
+func splitBlankLineParagraphs(s string) []string {
+	lines := strings.Split(s, "\n")
+	var paras []string
 	var cur []string
 	flush := func() {
-		if len(cur) > 0 && len(blocks) < 32 {
-			blocks = append(blocks, strings.Join(cur, "\n"))
+		if len(cur) >= 2 {
+			paras = append(paras, strings.Join(cur, "\n"))
 		}
 		cur = nil
 	}
-	for _, ln := range strings.Split(s, "\n") {
-		st, had := stripMarkdownQuotePrefix(ln)
-		if had {
-			cur = append(cur, st)
-		} else {
+	for _, ln := range lines {
+		if strings.TrimSpace(ln) == "" {
 			flush()
+			continue
 		}
+		cur = append(cur, ln)
 	}
 	flush()
-	return blocks
+	return paras
 }
 
 func extractContiguousYAMLSpans(s string) []string {
@@ -2484,36 +2837,56 @@ func checkYAMLCredentialPairs(s string, depth int, budget *int) error {
 		if _, serr := scanYAMLStreamWithTrim(s, depth, budget); serr != nil {
 			return serr
 		}
-		// R23 P1-01 & R24 P1-01: Inspect EACH contiguous Markdown `> ...` quote block independently
-		// (so prose before/after a quote block never breaks YAML parsing of explicit `? key\n: val` mappings,
-		// folded scalars, or colon-free sequences inside the quote block!).
+		// R23 P1-01, R24 P1-01 & R25 P1-01: Inspect EVERY contiguous Markdown `> ...` quote block at every
+		// nesting depth (plus whitespace-blank-line paragraphs inside each quote block), governed by the shared
+		// fail-closed scan budget with zero silent block truncation!
 		if strings.Contains(s, ">") {
-			for _, qb := range extractMarkdownQuoteBlocks(s) {
+			qBlocks, qErr := extractMarkdownQuoteBlocks(s)
+			if qErr != nil {
+				return qErr
+			}
+			for _, qb := range qBlocks {
+				if err := consumeScanBudget(budget); err != nil {
+					return err
+				}
 				if _, qerr := scanYAMLStreamWithTrim(qb, depth, budget); qerr != nil {
 					return qerr
 				}
+				if strings.Contains(qb, "\n") {
+					for _, para := range splitBlankLineParagraphs(qb) {
+						if para == qb {
+							continue
+						}
+						if err := consumeScanBudget(budget); err != nil {
+							return err
+						}
+						if _, perr := scanYAMLStreamWithTrim(para, depth, budget); perr != nil {
+							return perr
+						}
+					}
+				}
 			}
 		}
-		// R24 P1-01: Also inspect blank-line-delimited multi-line paragraphs (bounded) so embedded
-		// folded scalars or explicit YAML blocks surrounded by prose without `>` are inspected cleanly.
-		if strings.Contains(s, "\n\n") {
-			checkedParas := 0
-			for _, para := range strings.Split(s, "\n\n") {
-				if checkedParas >= 32 {
-					break
-				}
-				pTrim := strings.TrimSpace(para)
-				if !strings.Contains(pTrim, "\n") {
+		// R24 P1-01 & R25 P1-01: Inspect ALL blank-line-delimited multi-line paragraphs (including whitespace-only
+		// blank lines like "   \t "), governed by the shared fail-closed budget (no silent 32-paragraph cutoff).
+		if hasNewline {
+			for _, para := range splitBlankLineParagraphs(s) {
+				if para == s {
 					continue
 				}
-				checkedParas++
-				if _, perr := scanYAMLStreamWithTrim(pTrim, depth, budget); perr != nil {
+				if err := consumeScanBudget(budget); err != nil {
+					return err
+				}
+				if _, perr := scanYAMLStreamWithTrim(para, depth, budget); perr != nil {
 					return perr
 				}
 			}
 		}
 		// Inspect Markdown fenced code blocks (``` / ~~~, including inside > blockquotes) with full YAML anchor & merge context.
 		for _, block := range extractMarkdownFencedBlocks(s) {
+			if err := consumeScanBudget(budget); err != nil {
+				return err
+			}
 			if _, berr := scanYAMLStreamWithTrim(block, depth, budget); berr != nil {
 				return berr
 			}
@@ -2521,6 +2894,9 @@ func checkYAMLCredentialPairs(s string, depth int, budget *int) error {
 		// Inspect subsequent `---` documents even if leading/trailing prose prevented decoding from offset 0.
 		if strings.Contains(s, "\n---") {
 			for idx := strings.Index(s, "\n---"); idx >= 0; {
+				if err := consumeScanBudget(budget); err != nil {
+					return err
+				}
 				seg := s[idx+1:]
 				if _, derr := scanYAMLStreamWithTrim(seg, depth, budget); derr != nil {
 					return derr
@@ -2532,9 +2908,12 @@ func checkYAMLCredentialPairs(s string, depth int, budget *int) error {
 				idx += 4 + next
 			}
 		}
-		// Inspect bounded contiguous YAML spans surrounded by leading and/or trailing prose (both raw and blockquote-stripped).
+		// Inspect contiguous YAML spans surrounded by leading and/or trailing prose (both raw and blockquote-stripped).
 		if strings.Contains(s, "\n") {
 			for _, span := range extractContiguousYAMLSpans(s) {
+				if err := consumeScanBudget(budget); err != nil {
+					return err
+				}
 				if _, perr := scanYAMLStreamWithTrim(span, depth, budget); perr != nil {
 					return perr
 				}
@@ -3061,10 +3440,30 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		} else if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "latest") {
 			return LedgerEvent{}, errors.New(`task_scored must not use synthetic runId "latest"`)
 		}
+		if !isV1Source {
+			// R25 P2-05: Enforce configured terminal statuses on live task_scored and reserve "legacy" strictly for V1 migration!
+			taskStatus := strings.TrimSpace(ev.Task.Status)
+			if strings.EqualFold(taskStatus, "legacy") {
+				return LedgerEvent{}, errors.New(`non-migration task_scored must not use reserved status "legacy"`)
+			}
+			if !allowedLiveTaskStatuses(loaded)[taskStatus] {
+				return LedgerEvent{}, fmt.Errorf("live task_scored status %q is not in configured selfImprovement.statuses", safeDiagValue(taskStatus))
+			}
+			// R25 P1-06: Require complete factory and judge attribution on every live task_scored event.
+			if ev.Factory == nil || strings.TrimSpace(ev.Factory.Digest) == "" ||
+				strings.TrimSpace(ev.Factory.JudgeDriver) == "" || strings.TrimSpace(ev.Factory.JudgeModel) == "" {
+				return LedgerEvent{}, errors.New("live task_scored requires factory.digest, factory.judgeDriver, and factory.judgeModel")
+			}
+		}
 		if len(ev.Scores) == 0 {
 			return LedgerEvent{}, errors.New("task_scored requires non-empty scores")
 		}
+		claimsCurrentFactory := !isV1Source && loaded != nil && ev.Factory != nil && strings.TrimSpace(ev.Factory.Digest) == loaded.Digest
 		for slug, sc := range ev.Scores {
+			if math.IsNaN(sc.Score) || math.IsInf(sc.Score, 0) || sc.Score < 0 || sc.Score > 1 ||
+				math.IsNaN(sc.PassingScore) || math.IsInf(sc.PassingScore, 0) || sc.PassingScore < 0 || sc.PassingScore > 1 {
+				return LedgerEvent{}, fmt.Errorf("scorer %q score/passingScore out of range [0,1]", slug)
+			}
 			expectedPassed := sc.Score >= sc.PassingScore
 			if sc.Passed != expectedPassed {
 				return LedgerEvent{}, fmt.Errorf("scorer %q passed=%v inconsistent with score=%.4f passingScore=%.4f", slug, sc.Passed, sc.Score, sc.PassingScore)
@@ -3103,32 +3502,49 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 				if sc.Applicable != expectedApplicable {
 					return LedgerEvent{}, fmt.Errorf("scorer %q applicable=%v inconsistent with frozen V1 rubric", slug, sc.Applicable)
 				}
-			} else if loaded != nil {
-				// Verify version, label, score, passingScore, and applicable consistency when rubric digest matches active scorer definition.
-				if activeSc, ok := loaded.Scorers[slug]; ok && sc.RubricDigest == activeSc.RubricDigest {
-					expectedVersion := 1
-					expectedApplicable := true
-					if activeSc.XOpengent != nil {
-						if activeSc.XOpengent.Version > 0 {
-							expectedVersion = activeSc.XOpengent.Version
+			} else {
+				if strings.TrimSpace(sc.RubricDigest) == "" || strings.TrimSpace(sc.Label) == "" || sc.Version < 1 {
+					return LedgerEvent{}, fmt.Errorf("scorer %q requires non-empty rubricDigest, label, and version >= 1", slug)
+				}
+				if loaded != nil {
+					activeSc, activeExists := loaded.Scorers[slug]
+					// R25 P1-06: Events claiming the CURRENT Factory Digest MUST bind strictly to known active
+					// scorers and exact active rubricDigest so unknown scorers or forged rubricDigest values
+					// cannot bypass rubric verification on replay!
+					if claimsCurrentFactory {
+						if !activeExists {
+							return LedgerEvent{}, fmt.Errorf("scorer %q is not defined in current factory %s", slug, loaded.Digest)
 						}
-						if slices.Contains(activeSc.XOpengent.ExcludeFromApplicable, sc.Label) {
-							expectedApplicable = false
-						}
-					}
-					var matched *ScorerLabel
-					for i := range activeSc.Labels {
-						if activeSc.Labels[i].Value == sc.Label {
-							matched = &activeSc.Labels[i]
-							break
+						if sc.RubricDigest != activeSc.RubricDigest {
+							return LedgerEvent{}, fmt.Errorf("scorer %q rubricDigest %q does not match current factory rubric %s", slug, safeDiagValue(sc.RubricDigest), activeSc.RubricDigest)
 						}
 					}
-					if matched == nil ||
-						sc.Version != expectedVersion ||
-						math.Abs(sc.Score-matched.Score) > 1e-6 ||
-						math.Abs(sc.PassingScore-activeSc.PassingScore) > 1e-6 ||
-						sc.Applicable != expectedApplicable {
-						return LedgerEvent{}, fmt.Errorf("scorer %q fields inconsistent with active rubric %s", slug, activeSc.RubricDigest)
+					// Verify version, label, score, passingScore, and applicable consistency whenever rubric digest matches active scorer definition.
+					if activeExists && sc.RubricDigest == activeSc.RubricDigest {
+						expectedVersion := 1
+						expectedApplicable := true
+						if activeSc.XOpengent != nil {
+							if activeSc.XOpengent.Version > 0 {
+								expectedVersion = activeSc.XOpengent.Version
+							}
+							if slices.Contains(activeSc.XOpengent.ExcludeFromApplicable, sc.Label) {
+								expectedApplicable = false
+							}
+						}
+						var matched *ScorerLabel
+						for i := range activeSc.Labels {
+							if activeSc.Labels[i].Value == sc.Label {
+								matched = &activeSc.Labels[i]
+								break
+							}
+						}
+						if matched == nil ||
+							sc.Version != expectedVersion ||
+							math.Abs(sc.Score-matched.Score) > 1e-6 ||
+							math.Abs(sc.PassingScore-activeSc.PassingScore) > 1e-6 ||
+							sc.Applicable != expectedApplicable {
+							return LedgerEvent{}, fmt.Errorf("scorer %q fields inconsistent with active rubric %s", slug, activeSc.RubricDigest)
+						}
 					}
 				}
 			}
@@ -3158,6 +3574,14 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "latest") {
 			return LedgerEvent{}, errors.New(`evidence_pending must not use synthetic runId "latest"`)
 		}
+		if st := strings.TrimSpace(ev.Task.Status); st != "" {
+			if strings.EqualFold(st, "legacy") {
+				return LedgerEvent{}, errors.New(`non-migration evidence_pending must not use reserved status "legacy"`)
+			}
+			if !allowedLiveTaskStatuses(loaded)[st] {
+				return LedgerEvent{}, fmt.Errorf("evidence_pending status %q is not in configured selfImprovement.statuses", safeDiagValue(st))
+			}
+		}
 	case "evidence_dismissed":
 		if isV1Source {
 			return LedgerEvent{}, errors.New("v1_migration must not emit evidence_dismissed")
@@ -3183,6 +3607,14 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "latest") {
 			return LedgerEvent{}, errors.New(`evidence_dismissed must not use synthetic runId "latest"`)
 		}
+		if st := strings.TrimSpace(ev.Task.Status); st != "" {
+			if strings.EqualFold(st, "legacy") {
+				return LedgerEvent{}, errors.New(`non-migration evidence_dismissed must not use reserved status "legacy"`)
+			}
+			if !allowedLiveTaskStatuses(loaded)[st] {
+				return LedgerEvent{}, fmt.Errorf("evidence_dismissed status %q is not in configured selfImprovement.statuses", safeDiagValue(st))
+			}
+		}
 		switch ev.DismissReason {
 		case "covered_by_v1_legacy_cutoff":
 			if !hasFinTime {
@@ -3196,7 +3628,8 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 		if ev.SupersedesEventID != "" {
 			return LedgerEvent{}, fmt.Errorf("%s must not set supersedesEventId", ev.Event)
 		}
-		if isV1Source && ev.Event != "pr_opened" && ev.Event != "pr_merged" {
+		isAllowedV1Issue := ev.Event == "finding_observed" && ev.Finding != nil && ev.Finding.RefType == "issue"
+		if isV1Source && ev.Event != "pr_opened" && ev.Event != "pr_merged" && !isAllowedV1Issue {
 			return LedgerEvent{}, fmt.Errorf("v1_migration must not emit %s", ev.Event)
 		}
 		if ev.Task != nil || len(ev.Scores) > 0 {
@@ -3877,6 +4310,10 @@ func appendLedgerEventsLocked(root *os.Root, loaded *LoadedFactory, newEvents []
 	if err != nil {
 		return 0, nil, fmt.Errorf("open %s for append: %w", eventsV2Name, err)
 	}
+	if _, err := validateOpenedFileSingleLink(f, eventsV2Name); err != nil {
+		_ = f.Close()
+		return 0, nil, err
+	}
 	if err := f.Chmod(ledgerFilePerm); err != nil {
 		_ = f.Close()
 		return 0, nil, err
@@ -3933,6 +4370,9 @@ func preflightAtomicJSONTargetLocked(root *os.Root, name string) error {
 	}
 	if st.IsDir() || !st.Mode().IsRegular() {
 		return fmt.Errorf("target %s must be a regular file (not a directory or special file)", name)
+	}
+	if err := validateExistingFileSingleLinkInRoot(root, name); err != nil {
+		return err
 	}
 	return nil
 }
@@ -4123,6 +4563,17 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		}
 		evComplete := true
 		runID := "legacy"
+		// R25 P1-07: Validate optional inline V1 record projectId against migration target AND embedded thread project prefix!
+		if recProj := strings.TrimSpace(rec.ProjectID); recProj != "" {
+			if idErr := validateIdentityComponent("projectId", recProj, true); idErr != nil {
+				parseErrs = append(parseErrs, fmt.Sprintf("line %d: %v", lineNum, idErr))
+				continue
+			}
+			if recProj != projectID {
+				parseErrs = append(parseErrs, fmt.Sprintf("line %d: record projectId does not match migration projectId", lineNum))
+				continue
+			}
+		}
 		if embProj := embeddedThreadProject(rec.ThreadID); embProj != "" && embProj != projectID {
 			parseErrs = append(parseErrs, fmt.Sprintf("line %d: threadId project prefix does not match projectId", lineNum))
 			continue
@@ -4170,8 +4621,12 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 			if u != "" {
 				rt := classifyRefURL(u)
 				evType := "pr_merged"
-				if rt == "pr" {
+				switch rt {
+				case "pr":
 					evType = "pr_opened"
+				case "issue":
+					// R25 P2-07: Map V1 issue URLs to informational finding_observed (not pr_merged) per measure.md contract!
+					evType = "finding_observed"
 				}
 				// P1-D & P1-B: Validate and canonicalize V1 remediation reference URLs!
 				if rerr := validateRefURLForFinding("v1_migration", evType, rt, u); rerr != nil {
@@ -4312,7 +4767,8 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 		case "legacy":
 			note = "migrated historical resolved task without external ref"
 		case "issue":
-			note = "migrated historical remediation issue"
+			evType = "finding_observed"
+			note = "migrated historical remediation issue (informational)"
 		}
 		ev := LedgerEvent{
 			SchemaVersion: 2,
@@ -4337,9 +4793,9 @@ func prepareV1MigrationEvents(loaded *LoadedFactory, rawV1 []byte, projectID str
 	return events, sourceCount, warnings, nil
 }
 
-// verifyExistingV1Backup checks SHA-256 of any existing backup file (used in BOTH dry-run and real write),
-// and when fixPerms is true tightens permissions via FD chmod and confirms 0600 (P1-F).
-func verifyExistingV1Backup(root *os.Root, backupName string, wantSum [32]byte, fixPerms bool) (bool, error) {
+// verifyExistingV1Backup checks single-link inode independence + SHA-256 of any existing backup file
+// (used in BOTH dry-run and real write), and when fixPerms is true tightens permissions via FD chmod and confirms 0600 (P1-F & R25 P2-06).
+func verifyExistingV1Backup(root *os.Root, backupName string, wantSum [32]byte, srcStat *syscall.Stat_t, fixPerms bool) (bool, error) {
 	if err := ensureNotSymlinkInRoot(root, backupName); err != nil {
 		return false, err
 	}
@@ -4351,6 +4807,14 @@ func verifyExistingV1Backup(root *os.Root, backupName string, wantSum [32]byte, 
 		return false, fmt.Errorf("open existing v1 backup: %w", err)
 	}
 	defer func() { _ = ef.Close() }()
+
+	bakStat, lerr := validateOpenedFileSingleLink(ef, backupName)
+	if lerr != nil {
+		return true, lerr
+	}
+	if srcStat != nil && bakStat.Dev == srcStat.Dev && bakStat.Ino == srcStat.Ino {
+		return true, fmt.Errorf("existing v1 backup %s shares inode with source %s (must be an independent copy)", backupName, v1ScoresName)
+	}
 
 	existingRaw, rerr := readAllFile(ef)
 	if rerr != nil {
@@ -4387,6 +4851,7 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 	}
 	var rawV1 []byte
 	var v1StateRaw []byte
+	var v1SrcStat *syscall.Stat_t
 	v1Found := false
 
 	readV1 := func() error {
@@ -4407,6 +4872,11 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 		}
 		if ferr != nil {
 			return ferr
+		}
+		if st, serr := f.Stat(); serr == nil {
+			if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+				v1SrcStat = sys
+			}
 		}
 		rawV1, ferr = readAllFile(f)
 		_ = f.Close()
@@ -4500,11 +4970,15 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 			return nil, rerr
 		}
 		defer func() { _ = root.Close() }()
-		// P1-F & R21 P2-11: Verify existing backup SHA-256 AND state-v2.json target writability during dry-run!
+		// P1-F, R21 P2-11 & R25 P2-06: Verify existing backup independence/SHA-256, events-v2 single-link boundary,
+		// AND state-v2.json target writability during dry-run!
 		if err := preflightAtomicJSONTargetLocked(root, stateV2Name); err != nil {
 			return nil, err
 		}
-		if _, berr := verifyExistingV1Backup(root, backupName, sum, false); berr != nil {
+		if err := validateExistingFileSingleLinkInRoot(root, eventsV2Name); err != nil {
+			return nil, err
+		}
+		if _, berr := verifyExistingV1Backup(root, backupName, sum, v1SrcStat, false); berr != nil {
 			return nil, berr
 		}
 		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
@@ -4520,6 +4994,9 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 	}
 
 	err = withLedgerLock(ledgerDir, func(root *os.Root) error {
+		if err := validateExistingFileSingleLinkInRoot(root, eventsV2Name); err != nil {
+			return err
+		}
 		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
 		if rerr != nil {
 			return rerr
@@ -4539,7 +5016,7 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 		}()
 
 		res.BackupSHA256 = "sha256:" + hex.EncodeToString(sum[:])
-		exists, berr := verifyExistingV1Backup(root, backupName, sum, true)
+		exists, berr := verifyExistingV1Backup(root, backupName, sum, v1SrcStat, true)
 		if berr != nil {
 			return berr
 		}
@@ -4648,8 +5125,16 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 	if in.CycleBaselineEvents != nil && *in.CycleBaselineEvents < 0 {
 		return nil, nil, errors.New("cycleBaselineEvents must be >= 0")
 	}
+	in.Status = strings.TrimSpace(in.Status)
 	if in.Status == "" {
 		in.Status = "completed"
+	}
+	// R25 P2-05: Enforce configured terminal statuses on live writes and reserve "legacy" strictly for V1 migration.
+	if strings.EqualFold(in.Status, "legacy") {
+		return nil, nil, errors.New(`status "legacy" is reserved for V1 migration records`)
+	}
+	if !allowedLiveTaskStatuses(loaded)[in.Status] {
+		return nil, nil, fmt.Errorf("status %q is not in configured selfImprovement.statuses", safeDiagValue(in.Status))
 	}
 	recordedAt := strings.TrimSpace(in.RecordedAt)
 	if recordedAt == "" {
@@ -5325,6 +5810,8 @@ func validateRefURLForFinding(source, event, refType, refURL string) error {
 				return validateHTTPS(pullPathRe, "PR")
 			case "commit":
 				return validateHTTPS(commitPathRe, "commit")
+			case "issue":
+				return validateHTTPS(issuePathRe, "issue")
 			default:
 				return validateHTTPS(nil, "remediation")
 			}
@@ -5426,6 +5913,7 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 			}
 			validTaskKeysByCat[cat] = s
 		}
+		coveredCatsByTaskKeys := map[string]bool{}
 		for _, tk := range findingCopy.TaskKeys {
 			parts := strings.Split(tk, "|")
 			if len(parts) != 3 {
@@ -5438,11 +5926,21 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 			for _, cat := range cats {
 				if validTaskKeysByCat[cat][tk] {
 					matchedAnyCat = true
-					break
+					coveredCatsByTaskKeys[cat] = true
 				}
 			}
 			if !matchedAnyCat {
 				return errors.New("taskKey is not an existing failed task for the specified project and categories")
+			}
+		}
+		// R25 P2-02: When explicit taskKeys are supplied on multi-category PR transitions, verify EVERY
+		// category in cats has at least one covered active failed task so the transition applies atomically
+		// across all declared categories (never half-applied on replay!).
+		if len(findingCopy.TaskKeys) > 0 && (in.Event == "pr_opened" || in.Event == "pr_merged") {
+			for _, cat := range cats {
+				if !coveredCatsByTaskKeys[cat] {
+					return fmt.Errorf("%s explicit finding.taskKeys does not cover any active failed task for category %q", in.Event, safeDiagValue(cat))
+				}
 			}
 		}
 		if in.Event == "pr_merged" && len(findingCopy.TaskKeys) > 0 {
@@ -5548,10 +6046,49 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 			}
 		}
 
+		// R25 P2-04: Distinguish a genuine idempotent retry (where baseID is STILL the latest finding event
+		// for EVERY category in cats) from a new same-second lifecycle transition (e.g. `pr_opened -> pr_closed -> pr_opened`
+		// at the same timestamp), chaining EventID to the per-category predecessor event IDs when an intervening
+		// transition has occurred!
+		latestFindingEvForCat := map[string]string{}
+		baseID := deterministicEventID("finding", in.Event, in.ProjectID, encodeCanonicalCategoriesForID(cats), findingCopy.RefURL, ts)
+		baseExists := false
+		for _, ex := range existing {
+			if ex.EventID == baseID {
+				baseExists = true
+			}
+			if ex.ProjectID != in.ProjectID || ex.Finding == nil {
+				continue
+			}
+			exCats, cerr := normalizeFindingCategories(ex.Finding)
+			if cerr != nil {
+				continue
+			}
+			for _, ec := range exCats {
+				latestFindingEvForCat[ec] = ex.EventID
+			}
+		}
+		eventID := baseID
+		if baseExists {
+			allLatestAreBase := true
+			for _, c := range cats {
+				if latestFindingEvForCat[c] != baseID {
+					allLatestAreBase = false
+					break
+				}
+			}
+			if !allLatestAreBase {
+				predPairs := make([]string, 0, len(cats)*2)
+				for _, c := range cats {
+					predPairs = append(predPairs, c, latestFindingEvForCat[c])
+				}
+				eventID = deterministicEventID("finding", in.Event, in.ProjectID, encodeCanonicalCategoriesForID(cats), findingCopy.RefURL, ts, "after:"+encodeCanonicalCategoriesForID(predPairs))
+			}
+		}
 		ev := LedgerEvent{
 			SchemaVersion: 2,
 			Event:         in.Event,
-			EventID:       deterministicEventID("finding", in.Event, in.ProjectID, encodeCanonicalCategoriesForID(cats), findingCopy.RefURL, ts),
+			EventID:       eventID,
 			RecordedAt:    ts,
 			ProjectID:     in.ProjectID,
 			Source:        "live",
@@ -5820,6 +6357,36 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 	}
 
+	// R25 P2-03: Single canonical active merged-ref selector ordered strictly by authentic `mergedAt`
+	// (with deterministic canonical refURL/refKey tie-breaker independent of append/backfill order!).
+	selectLatestMergedRef := func(c *causeTracker) (*refRecord, bool) {
+		var best *refRecord
+		for _, rk := range c.refOrder {
+			rr := c.refs[rk]
+			if rr.status != "merged" {
+				continue
+			}
+			if best == nil || rr.mergedAt.After(best.mergedAt) {
+				best = rr
+				continue
+			}
+			if rr.mergedAt.Equal(best.mergedAt) {
+				aID := rr.refURL
+				if aID == "" {
+					aID = rr.refKey
+				}
+				bID := best.refURL
+				if bID == "" {
+					bID = best.refKey
+				}
+				if aID > bID {
+					best = rr
+				}
+			}
+		}
+		return best, best != nil
+	}
+
 	// Single chronological replay: maintains live per-task scores AND freezes ref coverage strictly at event time!
 	lastImprovementRef := ""
 	for idx, ev := range filtered {
@@ -6032,7 +6599,14 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 						ct.activeRefURL = ct.refs[nextOpen].refURL
 					} else {
 						ct.status = fallbackStatus
-						if fallbackStatus == "reopened" {
+						switch fallbackStatus {
+						case "monitoring":
+							if lm, ok := selectLatestMergedRef(ct); ok {
+								ct.activeRefKey = lm.refKey
+								ct.activeRefType = lm.refType
+								ct.activeRefURL = lm.refURL
+							}
+						case "reopened":
 							ct.activeRefKey = ""
 							ct.activeRefType = ""
 							ct.activeRefURL = ""
@@ -6070,6 +6644,11 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				case "finding_observed":
 					if ct.status == "" {
 						ct.status = "observed"
+					}
+					// R25 P2-07: Preserve informational issue refs (e.g. migrated V1 issues) without creating coverage or merged state.
+					if ct.status == "observed" && ev.Finding.RefType == "issue" && canonRefURL != "" && ct.activeRefURL == "" {
+						ct.activeRefType = "issue"
+						ct.activeRefURL = canonRefURL
 					}
 					ct.lastTransitionAt = ev.RecordedAt
 
@@ -6218,20 +6797,24 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 					if ct.status != "monitoring" {
 						continue
 					}
+					// R25 P2-03: Bind verification target AND observation window strictly to the single canonical
+					// latest-by-mergedAt merged ref (100% independent of out-of-order backfill append order)!
+					latestMergedRef, hasCurMerged := selectLatestMergedRef(ct)
+					if !hasCurMerged {
+						continue
+					}
 					var matchedKey string
 					var matchedRef *refRecord
 					if canonRefURL != "" {
 						var kind refMatchKind
 						matchedKey, matchedRef, kind = findMatchingRefKey(canonRefURL)
-						if kind != refUniqueMatch || (ct.activeRefURL != "" && !sameCanonicalRef(matchedRef.refURL, ct.activeRefURL)) {
+						if kind != refUniqueMatch || matchedRef != latestMergedRef {
 							continue
 						}
 					}
 					// P2-2: Validate observation window and absence of recurrence AT THIS EXACT REPLAY POSITION AND TIMESTAMP!
 					// Invalid/premature/backdated historical verifications are ignored without mutating status or lastTransitionAt.
 					curCovered := map[string]bool{}
-					var curLatestMerged time.Time
-					hasCurMerged := false
 					for _, rk := range ct.refOrder {
 						refRec := ct.refs[rk]
 						if refRec.status == "pr_open" || refRec.status == "merged" {
@@ -6244,16 +6827,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 								curCovered[tk] = true
 							}
 						}
-						if refRec.status == "merged" {
-							if !hasCurMerged || refRec.mergedAt.After(curLatestMerged) {
-								curLatestMerged = refRec.mergedAt
-								hasCurMerged = true
-							}
-						}
 					}
-					if !hasCurMerged {
-						continue
-					}
+					curLatestMerged := latestMergedRef.mergedAt
 					hasCurRecurrence := false
 					for tk, fe := range ct.activeFailed {
 						if !curCovered[tk] && fe.confirmed && fe.time.After(curLatestMerged) {
@@ -6356,9 +6931,14 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 		return a.appendOrder - b.appendOrder
 	})
-	// P2-02b-1: Derive scoredThreads strictly from surviving effective (non-dismissed) tasks.
+	// P2-02b-1 & R25 P3-01: Derive scoredThreads strictly from surviving effective (non-dismissed) tasks;
+	// scope keys by projectId when aggregating across multiple projects to avoid cross-project threadId collisions!
 	for _, te := range ordered {
-		scoredThreads[te.rootThreadID] = te.runID
+		stKey := te.rootThreadID
+		if multiProject {
+			stKey = te.projectID + "|" + te.rootThreadID
+		}
+		scoredThreads[stKey] = te.runID
 	}
 
 	aggregateMetrics := func(slice []*taskEntry) map[string]ScorerMetrics {
@@ -6466,8 +7046,11 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		var openRefs []string
 		var mergedRefs []string
 		var everMergedRefs []string
+		latestMergedRef, hasMergedRef := selectLatestMergedRef(ct)
 		var latestMergedAt time.Time
-		hasMergedRef := false
+		if hasMergedRef {
+			latestMergedAt = latestMergedRef.mergedAt
+		}
 
 		for _, rk := range ct.refOrder {
 			rr := ct.refs[rk]
@@ -6488,14 +7071,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			if rr.everMerged && rr.refURL != "" {
 				everMergedRefs = append(everMergedRefs, rr.refURL)
 			}
-			if rr.status == "merged" {
-				if rr.refURL != "" {
-					mergedRefs = append(mergedRefs, rr.refURL)
-				}
-				if !hasMergedRef || rr.mergedAt.After(latestMergedAt) {
-					latestMergedAt = rr.mergedAt
-					hasMergedRef = true
-				}
+			if rr.status == "merged" && rr.refURL != "" {
+				mergedRefs = append(mergedRefs, rr.refURL)
 			}
 		}
 		slices.Sort(openRefs)
@@ -6531,7 +7108,8 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			}
 		}
 
-		// Derive final status from all refs: any remaining open PR keeps status=pr_open & suppresses duplicate proposals.
+		// Derive final status from all refs: any remaining open PR keeps status=pr_open & suppresses duplicate proposals;
+		// otherwise activeRefURL for monitoring/verified always aligns with selectLatestMergedRef(ct) (R25 P2-03)!
 		if len(openRefs) > 0 {
 			ct.status = "pr_open"
 			if ct.activeRefURL == "" || !slices.Contains(openRefs, ct.activeRefURL) {
@@ -6543,6 +7121,11 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		} else if ct.status == "verified" && (!hasMergedRef || !ct.hasVerifiedAt || verifiedSnapshotValid < wSize) {
 			// Final guard: only originally verified snapshot tasks count toward keeping an old verification valid.
 			ct.status = "monitoring"
+		}
+		if len(openRefs) == 0 && hasMergedRef && (ct.status == "monitoring" || ct.status == "verified") {
+			ct.activeRefKey = latestMergedRef.refKey
+			ct.activeRefType = latestMergedRef.refType
+			ct.activeRefURL = latestMergedRef.refURL
 		}
 
 		latestMergedStr := ""
@@ -7032,7 +7615,7 @@ type CandidateSelectionResult struct {
 	DeferredCount        int                    `json:"deferredCount"`
 	SkippedCount         int                    `json:"skippedCount"`
 	PendingTotal         int                    `json:"pendingTotal,omitempty"`
-	NextPendingOffset    int                    `json:"nextPendingOffset,omitempty"`
+	NextPendingOffset    int                    `json:"nextPendingOffset"`
 	PendingCycleComplete bool                   `json:"pendingCycleComplete,omitempty"`
 	AttemptedRunsDropped int                    `json:"attemptedRunsDropped,omitempty"`
 	Selected             []CandidateDecision    `json:"selected"`
@@ -7085,18 +7668,10 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 	threads := *list.Threads
 
 	batchSize := 20
-	allowedStatuses := map[string]bool{"completed": true, "failed": true, "interrupted": true}
-	if loaded != nil && loaded.Manifest.XOpengent != nil {
-		if loaded.Manifest.XOpengent.SelfImprovement.BatchSize > 0 {
-			batchSize = loaded.Manifest.XOpengent.SelfImprovement.BatchSize
-		}
-		if len(loaded.Manifest.XOpengent.SelfImprovement.Statuses) > 0 {
-			allowedStatuses = map[string]bool{}
-			for _, s := range loaded.Manifest.XOpengent.SelfImprovement.Statuses {
-				allowedStatuses[s] = true
-			}
-		}
+	if loaded != nil && loaded.Manifest.XOpengent != nil && loaded.Manifest.XOpengent.SelfImprovement.BatchSize > 0 {
+		batchSize = loaded.Manifest.XOpengent.SelfImprovement.BatchSize
 	}
+	allowedStatuses := allowedLiveTaskStatuses(loaded)
 
 	var selfMarkers []string
 	var selfTaskID string
@@ -7427,9 +8002,14 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		})
 	}
 
-	// Pre-validate EVERY input row ONCE (R24 P1-06): secret-scan ALL raw fields AND validate ALL identity
-	// aliases (`threadId`/`id`, `latestRunId`/`lastRunId`, `lastRunCompletedAt`/`completedAt`/`lastCompletedAt`)
-	// together so Pass 0, Pass 1, and Pass 2 share ONE canonical validated view per row!
+	// Pre-validate EVERY input row ONCE (R24 P1-06 & R25 P1-05): secret-scan ALL raw fields AND validate
+	// each alias (`threadId`, `id`, `latestRunId`, `lastRunId`, completion timestamps) INDEPENDENTLY so
+	// even when one alias is invalid, every valid alias's canonical ID and project ownership are preserved
+	// for Pass 0 cross-project ambiguity detection!
+	type validThreadAlias struct {
+		canonID      string
+		embeddedProj string
+	}
 	type validatedThreadRow struct {
 		src                 T3ThreadSummary
 		rawID               string
@@ -7438,6 +8018,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		rowProj             string
 		embeddedProj        string
 		altEmbeddedProj     string
+		validAliases        []validThreadAlias
 		runID               string
 		rowSchedID          string
 		rowFirstMsg         string
@@ -7477,11 +8058,27 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 		tid := strings.TrimSpace(th.ThreadID)
 		altID := strings.TrimSpace(th.ID)
+		tidValid := tid != "" && validateThreadIDCanonical("threadId", tid) == nil
+		altValid := altID != "" && validateThreadIDCanonical("id", altID) == nil
+		var c1, e1, c2, e2 string
+		if tidValid {
+			c1 = canonicalThreadID(tid)
+			e1 = embeddedThreadProject(tid)
+			if c1 != "" {
+				vr.validAliases = append(vr.validAliases, validThreadAlias{canonID: c1, embeddedProj: e1})
+			}
+		}
+		if altValid {
+			c2 = canonicalThreadID(altID)
+			e2 = embeddedThreadProject(altID)
+			if c2 != "" {
+				vr.validAliases = append(vr.validAliases, validThreadAlias{canonID: c2, embeddedProj: e2})
+			}
+		}
 		switch {
 		case tid == "" && altID == "":
 			vr.invalidIdentityCode = "missing_thread_id"
-		case (tid != "" && validateThreadIDCanonical("threadId", tid) != nil) ||
-			(altID != "" && validateThreadIDCanonical("id", altID) != nil):
+		case (tid != "" && !tidValid) || (altID != "" && !altValid):
 			vr.rawID = tid
 			if vr.rawID == "" {
 				vr.rawID = altID
@@ -7489,10 +8086,6 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			vr.canonID = canonicalThreadID(vr.rawID)
 			vr.invalidIdentityCode = "invalid_identity"
 		default:
-			c1 := canonicalThreadID(tid)
-			c2 := canonicalThreadID(altID)
-			e1 := embeddedThreadProject(tid)
-			e2 := embeddedThreadProject(altID)
 			vr.rawID = tid
 			if vr.rawID == "" {
 				vr.rawID = altID
@@ -7564,8 +8157,8 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		validatedRows = append(validatedRows, vr)
 	}
 
-	// Pass 0 (R21 P1-03, R22 P1-03/P2-15, R23 P1-03 & R24 P1-06): Discover ALL explicit AND schedule-derived
-	// project owners across ALL pre-validated rows BEFORE applying any project or envelope fallback!
+	// Pass 0 (R21 P1-03, R22 P1-03/P2-15, R23 P1-03, R24 P1-06 & R25 P1-05): Discover ALL explicit AND
+	// schedule-derived project owners across ALL valid aliases BEFORE applying any project or envelope fallback!
 	inputProjectsByCanon := map[string]map[string]bool{}
 	addInputOwner := func(canonID, proj string) {
 		if canonID == "" || proj == "" {
@@ -7584,25 +8177,27 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		return hasSelfSched && !selfTaskScheduleProjects[explicitProj]
 	}
 	for _, vr := range validatedRows {
+		hasSelfSched := selfTaskID != "" && (vr.rowSchedID == selfTaskID || matchesScheduledTaskMessageID(vr.rowFirstMsg, selfTaskID))
 		if vr.invalidIdentityCode != "" {
-			// Record any valid conflicting alias owners so bare sibling rows are quarantined as ambiguous too.
+			// R25 P1-05: Even when one alias is malformed (e.g. id="bad|alias") or conflicts, propagate ownership
+			// from EVERY independently valid alias on the row so cross-project bare siblings are ALWAYS quarantined!
 			validRowProj := ""
 			if validateIdentityComponent("projectId", vr.rowProj, false) == nil {
 				validRowProj = vr.rowProj
 			}
-			if vr.canonID != "" {
-				addInputOwner(vr.canonID, validRowProj)
-				addInputOwner(vr.canonID, vr.embeddedProj)
-				addInputOwner(vr.canonID, vr.altEmbeddedProj)
-			}
-			if vr.altCanonID != "" {
-				addInputOwner(vr.altCanonID, validRowProj)
-				addInputOwner(vr.altCanonID, vr.embeddedProj)
-				addInputOwner(vr.altCanonID, vr.altEmbeddedProj)
+			for _, va := range vr.validAliases {
+				addInputOwner(va.canonID, validRowProj)
+				addInputOwner(va.canonID, va.embeddedProj)
+				addInputOwner(va.canonID, vr.embeddedProj)
+				addInputOwner(va.canonID, vr.altEmbeddedProj)
+				if hasSelfSched {
+					for sp := range selfTaskScheduleProjects {
+						addInputOwner(va.canonID, sp)
+					}
+				}
 			}
 			continue
 		}
-		hasSelfSched := selfTaskID != "" && (vr.rowSchedID == selfTaskID || matchesScheduledTaskMessageID(vr.rowFirstMsg, selfTaskID))
 		if vr.rowProj != "" && vr.embeddedProj != "" && vr.rowProj != vr.embeddedProj {
 			addInputOwner(vr.canonID, vr.rowProj)
 			addInputOwner(vr.canonID, vr.embeddedProj)
@@ -7640,15 +8235,12 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			return explicitProj, false
 		}
 		hasSelfSched := selfTaskID != "" && (rowSchedID == selfTaskID || matchesScheduledTaskMessageID(rowFirstMsg, selfTaskID))
-		if hasSelfSched && len(selfTaskScheduleProjects) > 0 {
-			if len(selfTaskScheduleProjects) == 1 {
-				for sp := range selfTaskScheduleProjects {
-					return sp, false
-				}
-			}
-			return "", true
-		}
 		owners := map[string]bool{}
+		if hasSelfSched {
+			for sp := range selfTaskScheduleProjects {
+				owners[sp] = true
+			}
+		}
 		for p := range inputProjectsByCanon[canonID] {
 			owners[p] = true
 		}
@@ -7841,6 +8433,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		uncertainV1Reason string
 	}
 	var freshEligible []CandidateDecision
+	var freshUncertainV1 []pendingSlot
 	var pendingPool []pendingSlot
 	seenInInput := map[string]bool{}
 	for _, vr := range validatedRows {
@@ -8144,8 +8737,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 				if pendingSet[tKey] {
 					pendingPool = append(pendingPool, pendingSlot{cand: base, uncertainV1Reason: "needs_v1_cutoff_timestamp_check"})
 				} else {
-					base.NeedsRunTimestampCheck = true
-					skip("needs_v1_cutoff_timestamp_check")
+					freshUncertainV1 = append(freshUncertainV1, pendingSlot{cand: base, uncertainV1Reason: "needs_v1_cutoff_timestamp_check"})
 				}
 				continue
 			} else {
@@ -8155,8 +8747,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 					if pendingSet[tKey] {
 						pendingPool = append(pendingPool, pendingSlot{cand: base, uncertainV1Reason: "covered_by_v1_legacy_cutoff_unconfirmed:" + cutoffStr})
 					} else {
-						base.NeedsRunTimestampCheck = true
-						skip("covered_by_v1_legacy_cutoff_unconfirmed:" + cutoffStr)
+						freshUncertainV1 = append(freshUncertainV1, pendingSlot{cand: base, uncertainV1Reason: "covered_by_v1_legacy_cutoff_unconfirmed:" + cutoffStr})
 					}
 					continue
 				}
@@ -8183,7 +8774,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		return c
 	}
 
-	// R21 P1-03 invariant guard: no task attempt recommended in PendingDismissals may ever appear in Selected.
+	// R21 P1-03 invariant guard: no task attempt recommended in PendingDismissals may ever appear in Selected or enrich queues.
 	if len(recordedPendingDismiss) > 0 {
 		filteredFresh := freshEligible[:0]
 		for _, cand := range freshEligible {
@@ -8194,6 +8785,15 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 			filteredFresh = append(filteredFresh, cand)
 		}
 		freshEligible = filteredFresh
+		filteredFreshV1 := freshUncertainV1[:0]
+		for _, slot := range freshUncertainV1 {
+			if recordedPendingDismiss[taskKeyFor(slot.cand.ProjectID, slot.cand.RootThreadID, slot.cand.RunID)] {
+				res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "pending_dismissal_reconciled"))
+				continue
+			}
+			filteredFreshV1 = append(filteredFreshV1, slot)
+		}
+		freshUncertainV1 = filteredFreshV1
 		filteredPending := pendingPool[:0]
 		for _, slot := range pendingPool {
 			if recordedPendingDismiss[taskKeyFor(slot.cand.ProjectID, slot.cand.RootThreadID, slot.cand.RunID)] {
@@ -8205,6 +8805,21 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		pendingPool = filteredPending
 	}
 
+	// R25 P2-01: Count newly confirmed pending checks (e.g. a pending V1 run just enriched & confirmed pre-cutoff
+	// in this pass before being added to attemptedRuns) so completed checks NEVER slip past maxAttemptedRunsPerCycle!
+	newlyConfirmedPendingChecks := 0
+	for tk := range recordedPendingDismiss {
+		if !pendingSet[tk] {
+			continue
+		}
+		parts := strings.Split(tk, "|")
+		if len(parts) == 3 && !isAttemptedInCycle(parts[0], parts[1], parts[2]) {
+			newlyConfirmedPendingChecks++
+		}
+	}
+
+	// Unified cycle budget allocation across freshEligible -> freshUncertainV1 -> pendingPool (R25 P2-01):
+	// 1. Fresh eligible candidates (up to remainingLimit).
 	for _, cand := range freshEligible {
 		if len(res.Selected) < remainingLimit {
 			res.Selected = append(res.Selected, cand)
@@ -8214,6 +8829,28 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 	}
 
+	// 2. Fresh uncertain V1 timestamp-enrichment requests (strictly sharing remainingLimit AND per-cycle attempt budget).
+	totalEnrichEmitted := 0
+	baseAttempted := scopedCycleAttempts + newlyConfirmedPendingChecks
+	for _, slot := range freshUncertainV1 {
+		withinBatch := len(res.Selected)+totalEnrichEmitted < remainingLimit
+		withinAttemptBudget := baseAttempted+totalEnrichEmitted < maxAttemptedRunsPerCycle
+		if withinBatch && withinAttemptBudget {
+			c := clearSkippedEnrichment(slot.cand, slot.uncertainV1Reason)
+			c.NeedsRunTimestampCheck = true
+			res.Skipped = append(res.Skipped, c)
+			totalEnrichEmitted++
+		} else {
+			res.DeferredCount++
+			reason := "deferred_batch_limit"
+			if !withinAttemptBudget {
+				reason = "pending_cycle_limit_reached"
+			}
+			res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, reason))
+		}
+	}
+
+	// 3. Pending pool retries & pending uncertain V1 timestamp checks (strictly sharing remainingLimit & attempt budget).
 	if pCount := len(pendingPool); pCount > 0 {
 		res.PendingTotal = pCount
 		start := list.PendingOffset % pCount
@@ -8223,10 +8860,9 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 				attemptedPendingCount++
 			}
 		}
-		effectiveAttemptedCount := max(attemptedPendingCount, scopedCycleAttempts)
-		// R22 P2-08, R23 P2-03 & R24 P2-03: Enforce the finite per-cycle pending traversal boundary
-		// INDEPENDENTLY of changing pool membership (using max(attemptedPendingCount, scopedCycleAttempts))
-		// AND BEFORE emitting any pending selection or V1 timestamp-enrichment request!
+		effectiveAttemptedCount := max(attemptedPendingCount, scopedCycleAttempts) + newlyConfirmedPendingChecks + totalEnrichEmitted
+		// R22 P2-08, R23 P2-03, R24 P2-03 & R25 P2-01: Enforce the finite per-cycle pending traversal boundary
+		// INDEPENDENTLY of changing pool membership AND including confirmed pending checks and fresh V1 enrichments!
 		if attemptedPendingCount >= pCount || effectiveAttemptedCount >= maxAttemptedRunsPerCycle {
 			res.PendingCycleComplete = true
 			res.NextPendingOffset = start
@@ -8242,7 +8878,6 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		} else {
 			remainingPendingBudget := maxAttemptedRunsPerCycle - effectiveAttemptedCount
 			selectedOrEnrichedPending := 0
-			pendingEnrichCount := 0
 			lastAdvancedStep := -1
 			for step := range pCount {
 				slot := pendingPool[(start+step)%pCount]
@@ -8250,14 +8885,14 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 					res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "attempted_in_cycle"))
 					continue
 				}
-				withinBatch := len(res.Selected)+pendingEnrichCount < remainingLimit
+				withinBatch := len(res.Selected)+totalEnrichEmitted < remainingLimit
 				withinPendingBudget := selectedOrEnrichedPending < remainingPendingBudget
 				if withinBatch && withinPendingBudget {
 					if slot.uncertainV1Reason != "" {
 						c := clearSkippedEnrichment(slot.cand, slot.uncertainV1Reason)
 						c.NeedsRunTimestampCheck = true
 						res.Skipped = append(res.Skipped, c)
-						pendingEnrichCount++
+						totalEnrichEmitted++
 					} else {
 						res.Selected = append(res.Selected, slot.cand)
 					}
