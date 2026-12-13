@@ -29,7 +29,7 @@ import {
   CommandList,
 } from "~/components/ui/command";
 import { can, membershipHasAdminAccess } from "~/features/access/permissions";
-import { signOut } from "~/features/auth/session";
+import { signOutAndRedirect } from "~/features/auth/session";
 import {
   useCurrentAccess,
   useCurrentTenant,
@@ -343,13 +343,7 @@ export function CommandMenu() {
             <CommandItem
               value={`account ${t("common:actions.signOut")}`}
               keywords={["account", "sign", "out", "logout", "退出"]}
-              onSelect={() =>
-                run(async () => {
-                  await signOut().catch(() => undefined);
-                  queryClient.clear();
-                  await navigate({ to: "/login" });
-                })
-              }
+              onSelect={() => run(() => signOutAndRedirect(queryClient, navigate))}
             >
               <LogOutIcon />
               {t("common:actions.signOut")}

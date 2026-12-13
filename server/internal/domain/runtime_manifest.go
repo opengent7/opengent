@@ -54,6 +54,7 @@ var (
 type RuntimeCLIFragment struct {
 	Key     string `json:"key"`
 	Version string `json:"version"`
+	Order   int    `json:"order,omitempty"`
 }
 
 func ParseRuntimeCLIFragmentJSON(raw []byte) (RuntimeCLIFragment, error) {
@@ -77,7 +78,48 @@ func ParseRuntimeCLIFragmentJSON(raw []byte) (RuntimeCLIFragment, error) {
 	if err := ValidateVersion(ver); err != nil {
 		return RuntimeCLIFragment{}, fmt.Errorf("%w: cli %q version: %w", ErrInvalidRuntimeManifest, key, err)
 	}
-	return RuntimeCLIFragment{Key: key, Version: ver}, nil
+	if f.Order < 0 || f.Order > MaxRuntimeManifestCLIs {
+		return RuntimeCLIFragment{}, fmt.Errorf("%w: cli %q order %d out of range", ErrInvalidRuntimeManifest, key, f.Order)
+	}
+	return RuntimeCLIFragment{Key: key, Version: ver, Order: f.Order}, nil
+}
+
+// MergeRuntimeCLIFragments 将 runtime.d/cli/*.json 片段安全合并入基础清单：
+// 拒绝片段间或与基础清单重复的 key，在未显式声明 cli_order 且全部片段带有唯一正整数 order 时推导 cli_order，
+// 并在合并后重新执行完整 Normalize() 校验（包括上限 64 校验）。
+func MergeRuntimeCLIFragments(base RuntimeManifest, frags []RuntimeCLIFragment) (RuntimeManifest, error) {
+	out := base.Clone()
+	if len(frags) == 0 {
+		return out.Normalize()
+	}
+	if out.CLIs == nil {
+		out.CLIs = make(map[string]string, len(frags))
+	}
+	seenOrder := make(map[int]bool, len(frags))
+	allOrdered := true
+	for _, f := range frags {
+		if _, dup := out.CLIs[f.Key]; dup {
+			return RuntimeManifest{}, fmt.Errorf("%w: duplicate cli key %q", ErrInvalidRuntimeCLIKey, f.Key)
+		}
+		if len(out.CLIs) >= MaxRuntimeManifestCLIs {
+			return RuntimeManifest{}, fmt.Errorf("%w: too many CLIs (>%d)", ErrInvalidRuntimeManifest, MaxRuntimeManifestCLIs)
+		}
+		out.CLIs[f.Key] = f.Version
+		if f.Order <= 0 || seenOrder[f.Order] {
+			allOrdered = false
+		} else {
+			seenOrder[f.Order] = true
+		}
+	}
+	if len(out.CLIOrder) == 0 && allOrdered {
+		ordered := slices.Clone(frags)
+		slices.SortFunc(ordered, func(a, b RuntimeCLIFragment) int { return a.Order - b.Order })
+		out.CLIOrder = make([]string, 0, len(ordered))
+		for _, f := range ordered {
+			out.CLIOrder = append(out.CLIOrder, f.Key)
+		}
+	}
+	return out.Normalize()
 }
 
 // RuntimeManifest 描述 Runtime 镜像内置版本、支持的能力与预装 CLI（D-131、D-143）。

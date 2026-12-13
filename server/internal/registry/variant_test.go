@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -261,12 +263,19 @@ func TestSynthesizeRuntimeVariantRejectsNonModularImage(t *testing.T) {
 		domain.RuntimeLabelFeatures:            "managed_policy",
 		domain.RuntimeLabelCLIPrefix + "codex": "0.162.1",
 	})
+	lcfg, _ := legacyImg.ConfigFile()
+	lcfg = lcfg.DeepCopy()
+	lcfg.OS, lcfg.Architecture = "linux", "amd64"
+	legacyImg, err := mutate.ConfigFile(legacyImg, lcfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tag, _ := name.NewTag(u.Host+"/opengent/runtime:legacy", name.Insecure)
 	if err := remote.Write(tag, legacyImg, remote.WithTransport(srv.Client().Transport)); err != nil {
 		t.Fatal(err)
 	}
 	d, _ := legacyImg.Digest()
-	_, err := SynthesizeRuntimeVariant(t.Context(), u.Host+"/opengent/runtime@"+d.String(), "linux/amd64", []string{"codex"}, SynthesizeOptions{
+	_, err = SynthesizeRuntimeVariant(t.Context(), u.Host+"/opengent/runtime@"+d.String(), "linux/amd64", []string{"codex"}, SynthesizeOptions{
 		InspectOptions: InspectOptions{
 			Transport:            srv.Client().Transport,
 			InsecureRegistries:   []string{u.Host},
@@ -322,5 +331,207 @@ func TestSynthesizeRuntimeVariantRejectsNonModularImage(t *testing.T) {
 	})
 	if !errors.Is(err, ErrRuntimeVariantsUnsupported) {
 		t.Fatalf("ambiguous BuildKit COPY /out/ history err = %v, want %v", err, ErrRuntimeVariantsUnsupported)
+	}
+}
+
+func TestSynthesizeRuntimeVariantRejectsMismatchedArchAndOversizedConfig(t *testing.T) {
+	srv := httptest.NewServer(ggcrregistry.New())
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+
+	baseOpts := SynthesizeOptions{
+		InspectOptions: InspectOptions{
+			Transport:            srv.Client().Transport,
+			InsecureRegistries:   []string{u.Host},
+			PlatformRegistryHost: "registry.opengent.test",
+			PlatformRegistryURL:  srv.URL,
+			PlatformSigner:       testRegistrySigner(t),
+		},
+		TargetRepository: "opengent/platform/runtime-variants",
+	}
+
+	// 1. Multi-arch index whose descriptor claims linux/amd64 but underlying config is linux/arm64 must be rejected.
+	armImg, _ := buildModularFullImage(t, "arm64")
+	spoofIdx := mutate.AppendManifests(empty.Index,
+		mutate.IndexAddendum{Add: armImg, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "amd64"}}},
+	)
+	spoofTag, _ := name.NewTag(u.Host+"/opengent/runtime:spoof-index", name.Insecure)
+	if err := remote.WriteIndex(spoofTag, spoofIdx, remote.WithTransport(srv.Client().Transport)); err != nil {
+		t.Fatal(err)
+	}
+	sd, _ := spoofIdx.Digest()
+	if _, err := SynthesizeRuntimeVariant(t.Context(), u.Host+"/opengent/runtime@"+sd.String(), "linux/amd64", []string{"codex"}, baseOpts); !errors.Is(err, ErrRegistryInspect) {
+		t.Fatalf("spoofed multi-arch index err = %v, want %v", err, ErrRegistryInspect)
+	}
+
+	// 2. Single-arch image with empty OS/Architecture must be rejected.
+	noArchImg, _ := buildModularFullImage(t, "amd64")
+	ncfg, _ := noArchImg.ConfigFile()
+	ncfg = ncfg.DeepCopy()
+	ncfg.OS, ncfg.Architecture = "", ""
+	noArchImg, err := mutate.ConfigFile(noArchImg, ncfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	naTag, _ := name.NewTag(u.Host+"/opengent/runtime:no-arch", name.Insecure)
+	if err := remote.Write(naTag, noArchImg, remote.WithTransport(srv.Client().Transport)); err != nil {
+		t.Fatal(err)
+	}
+	nad, _ := noArchImg.Digest()
+	if _, err := SynthesizeRuntimeVariant(t.Context(), u.Host+"/opengent/runtime@"+nad.String(), "linux/amd64", []string{"codex"}, baseOpts); !errors.Is(err, ErrRegistryInspect) {
+		t.Fatalf("empty arch single-arch err = %v, want %v", err, ErrRegistryInspect)
+	}
+
+	// 3. Oversized config blob (> 1 MiB) must be rejected before decoding.
+	bigCfgImg, _ := buildModularFullImage(t, "amd64")
+	bcfg, _ := bigCfgImg.ConfigFile()
+	bcfg = bcfg.DeepCopy()
+	bcfg.Config.Labels["io.opengent.test.padding"] = strings.Repeat("x", maxImageConfigBytes+1024)
+	bigCfgImg, err = mutate.ConfigFile(bigCfgImg, bcfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigTag, _ := name.NewTag(u.Host+"/opengent/runtime:big-config", name.Insecure)
+	if err := remote.Write(bigTag, bigCfgImg, remote.WithTransport(srv.Client().Transport)); err != nil {
+		t.Fatal(err)
+	}
+	bd, _ := bigCfgImg.Digest()
+	if _, err := SynthesizeRuntimeVariant(t.Context(), u.Host+"/opengent/runtime@"+bd.String(), "linux/amd64", []string{"codex"}, baseOpts); !errors.Is(err, ErrRegistryInspect) {
+		t.Fatalf("oversized config blob err = %v, want %v", err, ErrRegistryInspect)
+	}
+
+	// 4. Uppercase OS/Architecture (LINUX/AMD64) must be rejected strictly (single-arch and multi-arch index).
+	upperImg, _ := buildModularFullImage(t, "amd64")
+	ucfg, _ := upperImg.ConfigFile()
+	ucfg = ucfg.DeepCopy()
+	ucfg.OS, ucfg.Architecture = "LINUX", "AMD64"
+	upperImg, err = mutate.ConfigFile(upperImg, ucfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upperTag, _ := name.NewTag(u.Host+"/opengent/runtime:upper-arch", name.Insecure)
+	if err := remote.Write(upperTag, upperImg, remote.WithTransport(srv.Client().Transport)); err != nil {
+		t.Fatal(err)
+	}
+	ud, _ := upperImg.Digest()
+	if _, err := SynthesizeRuntimeVariant(t.Context(), u.Host+"/opengent/runtime@"+ud.String(), "linux/amd64", []string{"codex"}, baseOpts); !errors.Is(err, ErrRegistryInspect) {
+		t.Fatalf("uppercase single-arch err = %v, want %v", err, ErrRegistryInspect)
+	}
+
+	amdImg, _ := buildModularFullImage(t, "amd64")
+	upperIdx := mutate.AppendManifests(empty.Index,
+		mutate.IndexAddendum{Add: amdImg, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "LINUX", Architecture: "AMD64"}}},
+	)
+	upperIdxTag, _ := name.NewTag(u.Host+"/opengent/runtime:upper-index", name.Insecure)
+	if err := remote.WriteIndex(upperIdxTag, upperIdx, remote.WithTransport(srv.Client().Transport)); err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := upperIdx.Digest()
+	if _, err := SynthesizeRuntimeVariant(t.Context(), u.Host+"/opengent/runtime@"+uid.String(), "linux/amd64", []string{"codex"}, baseOpts); !errors.Is(err, ErrRegistryInspect) {
+		t.Fatalf("uppercase index descriptor err = %v, want %v", err, ErrRegistryInspect)
+	}
+}
+
+func TestVariantMetaLimitedTransportManifestPathMatching(t *testing.T) {
+	if !isOCIManifestPath("/v2/team/runtime/manifests/sha256:abc") {
+		t.Fatal("expected standard manifest path to match")
+	}
+	if !isOCIManifestPath("/v2/team/manifests/runtime/manifests/latest") {
+		t.Fatal("expected repo containing /manifests/ manifest endpoint to match")
+	}
+	if isOCIManifestPath("/v2/team/manifests/runtime/blobs/sha256:abc") {
+		t.Fatal("repo containing /manifests/ blob path must NOT match manifest endpoint")
+	}
+	if isOCIManifestPath("/v2/manifests/sha256:abc") || isOCIManifestPath("/v2/repo/manifests/") {
+		t.Fatal("malformed manifest path must NOT match")
+	}
+
+	// Verify >4 MiB blob response succeeds in layer streaming mode even when repo name contains "/manifests/".
+	const blobSize = maxInspectResponseBytes + 128*1024
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(blobSize))
+		_, _ = w.Write(bytes.Repeat([]byte("a"), blobSize))
+	}))
+	defer srv.Close()
+
+	tr := newVariantMetaLimitedTransport(srv.Client().Transport, maxInspectResponseBytes)
+	tr.enterLayerStreaming()
+
+	blobReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/v2/team/manifests/runtime/blobs/sha256:deadbeef", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tr.RoundTrip(blobReq)
+	if err != nil {
+		t.Fatalf("layer blob in repo containing /manifests/ unexpectedly blocked: %v", err)
+	}
+	n, err := io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if err != nil || n != blobSize {
+		t.Fatalf("read layer blob = (%d, %v), want (%d, nil)", n, err, blobSize)
+	}
+
+	manifestReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/v2/team/manifests/runtime/manifests/sha256:deadbeef", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.RoundTrip(manifestReq); err == nil {
+		t.Fatal("oversized manifest response during streaming phase must still be rejected")
+	}
+}
+
+func TestVariantHistoryExactDestAndVersionLabelRequired(t *testing.T) {
+	if !matchesCLIOutLayerHistory("COPY /out-codex/ /", "codex") {
+		t.Fatal("exact COPY /out-codex/ / must match")
+	}
+	if !matchesCLIOutLayerHistory("COPY /out-codex/ / # buildkit", "codex") {
+		t.Fatal("BuildKit suffix COPY /out-codex/ / # buildkit must match")
+	}
+	for _, bad := range []string{
+		"COPY /out-codex/ /other",
+		"COPY /out-codex/ /other # buildkit",
+		"COPY /out-codex/ /extra/path",
+		"COPY /out-codex/ / # something else",
+	} {
+		if matchesCLIOutLayerHistory(bad, "codex") {
+			t.Fatalf("drifted history %q must be rejected", bad)
+		}
+	}
+
+	// Selected CLI present in cli_order but missing version label must be rejected (P3 #4).
+	srv := httptest.NewServer(ggcrregistry.New())
+	defer srv.Close()
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _ := buildModularFullImage(t, "amd64")
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = cfg.DeepCopy()
+	delete(cfg.Config.Labels, domain.RuntimeLabelCLIPrefix+"codex")
+	img, err = mutate.ConfigFile(img, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, _ := name.NewTag(u.Host+"/opengent/runtime:missing-cli-ver", name.Insecure)
+	if err := remote.Write(tag, img, remote.WithTransport(srv.Client().Transport)); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := img.Digest()
+	_, err = SynthesizeRuntimeVariant(t.Context(), u.Host+"/opengent/runtime@"+d.String(), "linux/amd64", []string{"codex"}, SynthesizeOptions{
+		InspectOptions: InspectOptions{
+			PlatformRegistryHost: "registry.opengent.test",
+			PlatformRegistryURL:  srv.URL,
+			InsecureRegistries:   []string{u.Host},
+			Transport:            srv.Client().Transport,
+			PlatformSigner:       testRegistrySigner(t),
+		},
+		TargetRepository: "opengent/platform/runtime-variants",
+	})
+	if !errors.Is(err, ErrRuntimeVariantsUnsupported) {
+		t.Fatalf("missing CLI version label err = %v, want %v", err, ErrRuntimeVariantsUnsupported)
 	}
 }

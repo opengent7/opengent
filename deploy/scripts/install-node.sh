@@ -45,6 +45,103 @@ done
 case "$MODE" in docker|ssh) ;; *) fail "unsupported mode '$MODE' (use --mode docker or --mode ssh)" ;; esac
 command -v systemctl >/dev/null || fail "systemd is required"
 
+validate_safe_arg() {
+  local label=$1 val=$2
+  case "$val" in
+    *[[:space:]]*|*\"*|*\'*|*\\*) fail "${label} contains unsafe whitespace or quote characters" ;;
+  esac
+}
+check_no_symlink_components() {
+  local label=$1 path=$2 cur="" part
+  local IFS=/
+  for part in $path; do
+    [ -n "$part" ] || continue
+    cur="${cur}/${part}"
+    [ ! -L "$cur" ] || fail "refusing symlink path component '${cur}' in ${label}: '${path}'"
+  done
+}
+normalize_safe_dir() {
+  local label=$1 raw=$2 norm="" probe="" suffix=""
+  validate_safe_arg "$label" "$raw"
+  case "$raw" in
+    /*) ;;
+    *) fail "${label} must be an absolute path: '${raw}'" ;;
+  esac
+  norm=$(printf '%s' "$raw" | sed -E 's#/+#/#g; s#/$##')
+  [ -n "$norm" ] || norm="/"
+  case "/${norm}/" in
+    */./*|*/../*) fail "${label} must not contain '.' or '..' segments: '${raw}'" ;;
+  esac
+  check_no_symlink_components "$label" "$norm"
+  probe="$norm"
+  while [ ! -e "$probe" ] && [ "$probe" != "/" ]; do
+    suffix="/$(basename "$probe")${suffix}"
+    probe="$(dirname "$probe")"
+  done
+  if [ -e "$probe" ]; then
+    command -v realpath >/dev/null 2>&1 || fail "realpath is required to validate ${label}: '${raw}'"
+    probe=$(realpath "$probe") || fail "failed to resolve ${label}: '${raw}'"
+    [ "$probe" = "/" ] && norm="${suffix:-/}" || norm="${probe}${suffix}"
+  fi
+  case "$norm" in
+    ""|"/"|"/bin"|"/boot"|"/dev"|"/etc"|"/home"|"/lib"|"/lib64"|"/media"|"/mnt"|"/opt"|"/proc"|"/root"|"/run"|"/sbin"|"/srv"|"/sys"|"/tmp"|"/usr"|"/var"|"/var/lib"|"/var/log"|"/var/run")
+      fail "refusing unsafe system directory for ${label}: '${raw}' (resolved '${norm}')"
+      ;;
+  esac
+  printf '%s' "$norm"
+}
+is_opengent_state_dir() {
+  local dir=$1 entries=""
+  [ ! -e "$dir" ] && return 0
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+  entries=$(ls -A "$dir") || return 1
+  [ -z "$entries" ] && return 0
+  # 严格匹配 nodeagent/state.go 真实节点身份文件（node.json 含 node_id，且不接受通用 ca.pem 单独充当凭证）。
+  [ -f "${dir}/node.json" ] && grep -q '"node_id"' "${dir}/node.json" 2>/dev/null
+}
+
+# 在创建目录、写 SELinux fcontext 或安装二进制之前先完成全部参数、目录与注册凭据预检。
+STATE_DIR=$(normalize_safe_dir "--state-dir" "$STATE_DIR")
+DATA_DIR=$(normalize_safe_dir "--data-dir" "$DATA_DIR")
+# 禁止 STATE_DIR 与 DATA_DIR 相同或互为父子目录，防止 --force 切换状态目录时误删 SSH 实例或 Runtime 数据。
+case "${DATA_DIR}/" in
+  "${STATE_DIR}/"*) fail "--data-dir (${DATA_DIR}) must not equal or be nested inside --state-dir (${STATE_DIR})" ;;
+esac
+case "${STATE_DIR}/" in
+  "${DATA_DIR}/"*) fail "--state-dir (${STATE_DIR}) must not be nested inside --data-dir (${DATA_DIR})" ;;
+esac
+validate_safe_arg "BIN_PATH" "$BIN_PATH"
+[ -z "${SUBNET_POOL:-}" ] || validate_safe_arg "--subnet-pool" "$SUBNET_POOL"
+[ -z "${EGRESS_IMAGE:-}" ] || validate_safe_arg "--egress-image" "$EGRESS_IMAGE"
+if [ "$FORCE" -eq 1 ]; then
+  is_opengent_state_dir "$STATE_DIR" || fail "refusing --force wipe of ${STATE_DIR}: directory does not contain an OpenGent node.json identity"
+fi
+
+NEED_REGISTER=0
+token_args=()
+if [ ! -f "${STATE_DIR}/node.json" ] || [ "$FORCE" -eq 1 ]; then
+  NEED_REGISTER=1
+  for v in ENROLL HUB SERVER_NAME CA_FP; do
+    [ -n "${!v}" ] || fail "--$(echo "$v" | tr '[:upper:]_' '[:lower:]-' | sed 's/ca-fp/ca-fingerprint/') is required"
+  done
+  if [ -n "$TOKEN_FILE" ]; then
+    [ -z "$TOKEN" ] || fail "use only one of --token or --token-file"
+    [ -f "$TOKEN_FILE" ] && [ ! -L "$TOKEN_FILE" ] && [ -r "$TOKEN_FILE" ] || fail "--token-file must be a readable regular file, not a symlink"
+    token_mode="$(stat -c '%a' "$TOKEN_FILE")"
+    [ "$token_mode" = "600" ] || [ "$token_mode" = "400" ] || fail "--token-file must have mode 0600 or 0400"
+    token_size="$(stat -c '%s' "$TOKEN_FILE")"
+    [ "$token_size" -le 4096 ] || fail "--token-file is too long (> 4096 bytes)"
+    grep -q '[^[:space:]]' "$TOKEN_FILE" || fail "--token-file is empty"
+    token_args=(--token-file "$TOKEN_FILE")
+  else
+    [ -n "$TOKEN" ] || fail "--token-file is required"
+    token_bytes="$(printf '%s' "$TOKEN" | LC_ALL=C wc -c | tr -d '[:space:]')"
+    [ "$token_bytes" -le 4096 ] || fail "--token is too long (> 4096 bytes)"
+    printf '%s' "$TOKEN" | grep -q '[^[:space:]]' || fail "--token is empty"
+    token_args=(--token "$TOKEN")
+  fi
+fi
+
 if [ "$MODE" = "ssh" ]; then
   systemd_version="$(systemctl --version | awk 'NR == 1 { print $2 }')"
   [ "${systemd_version:-0}" -ge "$MIN_SYSTEMD" ] 2>/dev/null || fail "systemd >= ${MIN_SYSTEMD} is required (found ${systemd_version:-unknown})"
@@ -169,51 +266,104 @@ if [ "$MODE" = "docker" ] && [ "$container_host" -eq 1 ]; then
   log "probe container ran on this container-based host ($virt)"
 fi
 
-validate_safe_arg() {
-  local label=$1 val=$2
-  case "$val" in
-    *[[:space:]]*|*\"*|*\'*|*\\*) fail "${label} contains unsafe whitespace or quote characters" ;;
-  esac
+backup_dir=""
+unit_backup=""
+rollback_force_swap() {
+  local reason="$1"
+  set +e
+  if [ -n "$backup_dir" ] && [ -d "$backup_dir" ]; then
+    local failed_dir unit_restore_err="" n=0
+    if failed_dir="$(mktemp -d "${STATE_DIR}.failed.XXXXXX" 2>/dev/null)"; then
+      rmdir "$failed_dir" 2>/dev/null || true
+    else
+      # 磁盘/inode 耗尽导致 mktemp 失败时挑选尚不存在的确定性同级路径，绝不覆盖或嵌入已有目录。
+      failed_dir="${STATE_DIR}.failed.$$"
+      while [ -e "$failed_dir" ] || [ -L "$failed_dir" ]; do
+        n=$((n + 1))
+        failed_dir="${STATE_DIR}.failed.$$.${n}"
+      done
+    fi
+    if [ ! -e "$failed_dir" ] && [ ! -L "$failed_dir" ] && mv "$STATE_DIR" "$failed_dir" && mv "$backup_dir" "$STATE_DIR"; then
+      rm -rf "$failed_dir"
+      if [ -n "$unit_backup" ]; then
+        if [ ! -f "$unit_backup" ]; then
+          unit_restore_err="expected unit backup ${unit_backup} is missing"
+        elif ! mv -f "$unit_backup" "$UNIT"; then
+          unit_restore_err="failed to restore ${UNIT} from ${unit_backup}"
+        elif ! systemctl daemon-reload >/dev/null 2>&1; then
+          unit_restore_err="systemctl daemon-reload failed after restoring ${UNIT}"
+        fi
+      fi
+      if [ -n "$unit_restore_err" ]; then
+        fail "CRITICAL: ${reason}; restored previous identity in ${STATE_DIR}, BUT ${unit_restore_err}; service may remain DOWN or run mismatched unit config (see: journalctl -u opengent-node -n 50)"
+      fi
+      if systemctl restart opengent-node >/dev/null 2>&1 && { sleep 2; systemctl is-active --quiet opengent-node; }; then
+        fail "${reason}; rolled back previous identity and restarted opengent-node (see: journalctl -u opengent-node -n 50)"
+      fi
+      fail "CRITICAL: ${reason}; restored previous identity in ${STATE_DIR}, BUT opengent-node failed to restart and remains DOWN (see: journalctl -u opengent-node -n 50)"
+    fi
+    fail "CRITICAL: ${reason}; automatic rollback failed, previous identity preserved at ${backup_dir}"
+  fi
+  fail "${reason}; see: journalctl -u opengent-node -n 50"
 }
-validate_safe_dir() {
-  local label=$1 val=$2
-  validate_safe_arg "$label" "$val"
-  case "$val" in
-    ""|"/"|"/var"|"/var/lib"|"/etc"|"/usr"|"/root"|"/home") fail "refusing unsafe ${label}: '${val}'" ;;
-    /*) ;;
-    *) fail "${label} must be an absolute path: '${val}'" ;;
-  esac
-}
-validate_safe_dir "--state-dir" "$STATE_DIR"
-validate_safe_dir "--data-dir" "$DATA_DIR"
-validate_safe_arg "BIN_PATH" "$BIN_PATH"
-[ -z "${SUBNET_POOL:-}" ] || validate_safe_arg "--subnet-pool" "$SUBNET_POOL"
-[ -z "${EGRESS_IMAGE:-}" ] || validate_safe_arg "--egress-image" "$EGRESS_IMAGE"
 
-if [ -f "${STATE_DIR}/node.json" ] && [ "$FORCE" -ne 1 ]; then
+if [ "$NEED_REGISTER" -eq 0 ]; then
   log "node is already registered (${STATE_DIR}/node.json); use --force to register again"
 else
-  for v in ENROLL HUB SERVER_NAME CA_FP; do
-    [ -n "${!v}" ] || fail "--$(echo "$v" | tr '[:upper:]_' '[:lower:]-' | sed 's/ca-fp/ca-fingerprint/') is required"
-  done
-  if [ -n "$TOKEN_FILE" ]; then
-    [ -z "$TOKEN" ] || fail "use only one of --token or --token-file"
-    [ -f "$TOKEN_FILE" ] && [ ! -L "$TOKEN_FILE" ] || fail "--token-file must be a regular file, not a symlink"
-    token_mode="$(stat -c '%a' "$TOKEN_FILE")"
-    [ "$token_mode" = "600" ] || [ "$token_mode" = "400" ] || fail "--token-file must have mode 0600 or 0400"
-    token_args=(--token-file "$TOKEN_FILE")
+  if [ "$FORCE" -eq 1 ] && [ -d "$STATE_DIR" ]; then
+    is_opengent_state_dir "$STATE_DIR" || fail "refusing --force wipe of ${STATE_DIR}: directory does not contain an OpenGent node.json identity"
+    # 先向同级临时目录完成新注册，再停掉旧守护进程并以同文件系统目录切换；保留备份直至新服务启动验证通过后才清理。
+    mkdir -p "$(dirname "$STATE_DIR")"
+    stage_dir="$(mktemp -d "${STATE_DIR}.stage.XXXXXX")"
+    chmod 0700 "$stage_dir"
+    if ! "$BIN_PATH" register --enroll "$ENROLL" --hub "$HUB" --server-name "$SERVER_NAME" \
+      --ca-fingerprint "$CA_FP" "${token_args[@]}" --state-dir "$stage_dir" --mode "$MODE" --data-dir "$DATA_DIR"; then
+      rm -rf "$stage_dir"
+      fail "node re-registration failed; existing node identity in ${STATE_DIR} was preserved"
+    fi
+    if systemctl list-unit-files opengent-node.service >/dev/null 2>&1 || [ -f "$UNIT" ]; then
+      if ! systemctl stop opengent-node; then
+        rm -rf "$stage_dir"
+        fail "failed to stop running opengent-node before swapping identity; existing node identity in ${STATE_DIR} was preserved"
+      fi
+      stop_state="$(systemctl show -p ActiveState --value opengent-node 2>/dev/null || true)"
+      if [ "$stop_state" != "inactive" ] && [ "$stop_state" != "failed" ]; then
+        rm -rf "$stage_dir"
+        fail "opengent-node state is '${stop_state:-unknown}' after stop; existing node identity in ${STATE_DIR} was preserved"
+      fi
+    fi
+    if [ -f "$UNIT" ]; then
+      unit_backup="$(mktemp "${UNIT}.bak.XXXXXX")"
+      if ! cp -p "$UNIT" "$unit_backup"; then
+        rm -f "$unit_backup"
+        rm -rf "$stage_dir"
+        fail "failed to back up ${UNIT}; existing node identity in ${STATE_DIR} was preserved"
+      fi
+    fi
+    backup_dir="$(mktemp -d "${STATE_DIR}.bak.XXXXXX")"
+    rmdir "$backup_dir"
+    if ! mv "$STATE_DIR" "$backup_dir"; then
+      [ -n "$unit_backup" ] && rm -f "$unit_backup"
+      rm -rf "$stage_dir"
+      fail "failed to back up ${STATE_DIR}; existing node identity was preserved"
+    fi
+    if ! mv "$stage_dir" "$STATE_DIR"; then
+      if mv "$backup_dir" "$STATE_DIR"; then
+        [ -n "$unit_backup" ] && rm -f "$unit_backup"
+        rm -rf "$stage_dir"
+        fail "failed to activate new node identity in ${STATE_DIR}; restored previous identity"
+      fi
+      fail "CRITICAL: failed to activate ${stage_dir} and failed to restore ${backup_dir} back to ${STATE_DIR}; manual recovery required from ${backup_dir}"
+    fi
   else
-    [ -n "$TOKEN" ] || fail "--token-file is required"
-    token_args=(--token "$TOKEN")
+    "$BIN_PATH" register --enroll "$ENROLL" --hub "$HUB" --server-name "$SERVER_NAME" \
+      --ca-fingerprint "$CA_FP" "${token_args[@]}" --state-dir "$STATE_DIR" --mode "$MODE" --data-dir "$DATA_DIR"
   fi
-  [ "$FORCE" -eq 1 ] && rm -rf "${STATE_DIR}"
-  "$BIN_PATH" register --enroll "$ENROLL" --hub "$HUB" --server-name "$SERVER_NAME" \
-    --ca-fingerprint "$CA_FP" "${token_args[@]}" --state-dir "$STATE_DIR" --mode "$MODE" --data-dir "$DATA_DIR"
 fi
-chmod 0700 "$STATE_DIR"
+chmod 0700 "$STATE_DIR" || rollback_force_swap "failed to set permissions on ${STATE_DIR}"
 
 if [ "$MODE" = "ssh" ]; then
-cat > "$UNIT" <<UNIT
+cat > "$UNIT" <<UNIT || rollback_force_swap "failed to write ${UNIT}"
 [Unit]
 Description=OpenGent Node Agent (SSH mode)
 Documentation=https://github.com/opengent7/opengent
@@ -232,7 +382,7 @@ LimitNOFILE=65536
 WantedBy=multi-user.target
 UNIT
 else
-cat > "$UNIT" <<UNIT
+cat > "$UNIT" <<UNIT || rollback_force_swap "failed to write ${UNIT}"
 [Unit]
 Description=OpenGent Node Agent
 Documentation=https://github.com/opengent7/opengent
@@ -252,9 +402,15 @@ LimitNOFILE=65536
 WantedBy=multi-user.target
 UNIT
 fi
-systemctl daemon-reload
-systemctl enable opengent-node >/dev/null
-systemctl restart opengent-node
-sleep 2
-systemctl is-active --quiet opengent-node || fail "opengent-node failed to start; see: journalctl -u opengent-node -n 50"
+systemctl daemon-reload || rollback_force_swap "systemctl daemon-reload failed"
+systemctl enable opengent-node >/dev/null || rollback_force_swap "systemctl enable opengent-node failed"
+if ! systemctl restart opengent-node || ! { sleep 2; systemctl is-active --quiet opengent-node; }; then
+  rollback_force_swap "opengent-node failed to start with new identity"
+fi
+if [ -n "$backup_dir" ] && [ -d "$backup_dir" ]; then
+  rm -rf "$backup_dir"
+fi
+if [ -n "$unit_backup" ] && [ -f "$unit_backup" ]; then
+  rm -f "$unit_backup"
+fi
 log "opengent-node is running; it will appear as Ready in the console shortly"

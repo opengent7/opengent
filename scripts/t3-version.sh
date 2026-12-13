@@ -17,6 +17,50 @@ resolve_t3_version() {
   fi
 }
 
+# 计算 runtime/t3/build.Dockerfile 的配方摘要，用于标识 t3code 制品镜像构建配方是否变更。
+t3_recipe_sha() {
+  if [ ! -f runtime/t3/build.Dockerfile ]; then
+    return 0
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum runtime/t3/build.Dockerfile | awk '{print $1}'
+  else
+    shasum -a 256 runtime/t3/build.Dockerfile | awk '{print $1}'
+  fi
+}
+
+# 读取远端 t3code 制品镜像的 org.opengent.t3code.recipe 标签。
+# 镜像不存在返回 1；存在返回 0 并在 stdout 输出标签值（历史无标签制品输出空行）。
+t3_remote_artifact_recipe() {
+  local img=$1
+  local raw=""
+  if raw=$(docker buildx imagetools inspect --format '{{json .Image}}' "$img" 2>/dev/null) && [ -n "$raw" ] && [ "$raw" != "null" ]; then
+    python3 -c '
+import json, sys
+data = json.loads(sys.argv[1])
+def find_label(obj):
+    if isinstance(obj, dict):
+        cfg = obj.get("config") or obj.get("Config")
+        if isinstance(cfg, dict):
+            labels = cfg.get("Labels") or cfg.get("labels")
+            if isinstance(labels, dict) and "org.opengent.t3code.recipe" in labels:
+                return str(labels["org.opengent.t3code.recipe"] or "").strip()
+        for v in obj.values():
+            got = find_label(v)
+            if got:
+                return got
+    return ""
+print(find_label(data))
+' "$raw"
+    return 0
+  fi
+  if docker buildx imagetools inspect "$img" >/dev/null 2>&1 || docker manifest inspect "$img" >/dev/null 2>&1; then
+    printf '\n'
+    return 0
+  fi
+  return 1
+}
+
 # 校验归档版本 $1 匹配 10 位修订号 $2（与 build-runtime-multiarch.sh 一致）：
 # 拒绝含其他提交 og-<rev> 标记的版本；无 og-<rev> 后缀的纯发布版本仅在 $3=1（已由 git/镜像标签证明）时通过。
 verify_t3_archive_version() {
@@ -356,9 +400,9 @@ PY
 
 verify_t3_archive_contents() {
   local dir=$1 ver=$2 rev=$3
-  verify_t3_archive_file "$dir/t3-${ver}-linux-x64.tar.gz" cli "$rev"
-  verify_t3_archive_file "$dir/t3-${ver}-linux-arm64.tar.gz" cli "$rev"
-  verify_t3_archive_file "$dir/t3-web-opengent-${ver}.tar.gz" web "$rev"
+  verify_t3_archive_file "$dir/t3-${ver}-linux-x64.tar.gz" cli "$rev" &&
+    verify_t3_archive_file "$dir/t3-${ver}-linux-arm64.tar.gz" cli "$rev" &&
+    verify_t3_archive_file "$dir/t3-web-opengent-${ver}.tar.gz" web "$rev"
 }
 
 commit_t3_archive_stage() {

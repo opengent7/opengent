@@ -394,6 +394,7 @@
   "routeDetach": {
     "title": "Will automatically detach from {count, plural, one {# route group} other {# route groups}}",
     "description": "No manual route group edits needed — affected route groups will be updated automatically upon deletion:",
+    "decisionModelCleared": "Decision model cleared",
     "impacts": {
       "republish": "Detach & republish",
       "disable": "Auto-disable",

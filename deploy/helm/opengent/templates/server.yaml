@@ -81,6 +81,14 @@ spec:
             - name: OPENGENT_TUNNEL__CREDENTIAL_ADDR
               value: {{ $fullname }}-gateway-control:8446
             {{- end }}
+            {{- if .Values.tunnel.k8sOperatorImage }}
+            - name: OPENGENT_TUNNEL__K8S_OPERATOR_IMAGE
+              value: {{ .Values.tunnel.k8sOperatorImage | quote }}
+            {{- end }}
+            {{- if .Values.tunnel.k8sEgressImage }}
+            - name: OPENGENT_TUNNEL__K8S_EGRESS_IMAGE
+              value: {{ .Values.tunnel.k8sEgressImage | quote }}
+            {{- end }}
             - name: OPENGENT_LIFECYCLE__WORKERS
               value: {{ .Values.server.lifecycle.workers | quote }}
             {{- if .Values.mail.smtpAddr }}

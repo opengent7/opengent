@@ -190,4 +190,13 @@ func TestStatusMergesRuntimeDCLIFragments(t *testing.T) {
 	if !maps.Equal(got.Manifest.CLIs, wantCLIs) {
 		t.Fatalf("clis = %v, want %v", got.Manifest.CLIs, wantCLIs)
 	}
+
+	// Duplicate CLI key across runtime.d/cli/*.json fragments must be rejected (P3 #3).
+	if err := os.WriteFile(filepath.Join(fragDir, "codex-dup.json"), []byte(`{"key":"codex","version":"0.162.2"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dupGot := testStatusWithManifestPath(t, path)
+	if dupGot.Manifest != nil || dupGot.ManifestError != ManifestErrorInvalid {
+		t.Fatalf("duplicate cli fragment = (manifest=%+v, err=%q), want (nil, %q)", dupGot.Manifest, dupGot.ManifestError, ManifestErrorInvalid)
+	}
 }

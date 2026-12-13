@@ -20145,12 +20145,17 @@ type RuntimeFeature string
 
 // RuntimeManifest Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
 type RuntimeManifest struct {
+	// CliOrder 可选：模块化 full 镜像尾部 COPY --link CLI 层顺序，用于 D-143 离线登记后支持变体合成
+	CliOrder         *[]string             `json:"cli_order,omitempty"`
 	Clis             *map[string]string    `json:"clis,omitempty"`
 	Features         []RuntimeFeature      `json:"features"`
 	MinClientVersion *string               `json:"min_client_version,omitempty"`
 	Schema           RuntimeManifestSchema `json:"schema"`
 	T3Version        string                `json:"t3_version"`
-	Version          string                `json:"version"`
+
+	// Variant 可选：Runtime 变体标识（如 full / base / codex）
+	Variant *string `json:"variant,omitempty"`
+	Version string  `json:"version"`
 }
 
 // RuntimeManifestSchema defines model for RuntimeManifest.Schema.
@@ -28878,7 +28883,7 @@ type ClientInterface interface {
 	// UpdateInstanceWithBody 重命名实例
 	//
 	// 修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
-	// 名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
+	// 名称在同一项目内同一所有者的实例中唯一；删除中、回收中、已归档与已清除的实例不能修改。
 	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
 	//
 	// Takes any type of body and a specified content type.
@@ -28889,7 +28894,7 @@ type ClientInterface interface {
 	// UpdateInstance 重命名实例
 	//
 	// 修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
-	// 名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
+	// 名称在同一项目内同一所有者的实例中唯一；删除中、回收中、已归档与已清除的实例不能修改。
 	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
 	//
 	// Takes a body of the `application/json` content type.
@@ -35851,7 +35856,7 @@ func (c *Client) GetInstance(ctx context.Context, instance InstancePath, params 
 // UpdateInstanceWithBody 重命名实例
 //
 // 修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
-// 名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
+// 名称在同一项目内同一所有者的实例中唯一；删除中、回收中、已归档与已清除的实例不能修改。
 // 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
 //
 // Takes any type of body and a specified content type.
@@ -35872,7 +35877,7 @@ func (c *Client) UpdateInstanceWithBody(ctx context.Context, instance InstancePa
 // UpdateInstance 重命名实例
 //
 // 修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
-// 名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
+// 名称在同一项目内同一所有者的实例中唯一；删除中、回收中、已归档与已清除的实例不能修改。
 // 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
 //
 // Takes a body of the `application/json` content type.
@@ -76970,7 +76975,7 @@ type ClientWithResponsesInterface interface {
 	// UpdateInstanceWithBodyWithResponse 重命名实例
 	//
 	// 修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
-	// 名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
+	// 名称在同一项目内同一所有者的实例中唯一；删除中、回收中、已归档与已清除的实例不能修改。
 	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -76981,7 +76986,7 @@ type ClientWithResponsesInterface interface {
 	// UpdateInstanceWithResponse 重命名实例
 	//
 	// 修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
-	// 名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
+	// 名称在同一项目内同一所有者的实例中唯一；删除中、回收中、已归档与已清除的实例不能修改。
 	// 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -115989,7 +115994,7 @@ func (c *ClientWithResponses) GetInstanceWithResponse(ctx context.Context, insta
 // UpdateInstanceWithBodyWithResponse 重命名实例
 //
 // 修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
-// 名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
+// 名称在同一项目内同一所有者的实例中唯一；删除中、回收中、已归档与已清除的实例不能修改。
 // 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -116006,7 +116011,7 @@ func (c *ClientWithResponses) UpdateInstanceWithBodyWithResponse(ctx context.Con
 // UpdateInstanceWithResponse 重命名实例
 //
 // 修改实例名称（需求文档 §11.4.2"实例管理"）。所有者、所在项目的项目管理员与租户管理员可以修改，其他人 `NOT_FOUND`。
-// 名称在同一项目内同一所有者的实例中唯一；删除中与已清除的实例不能修改。
+// 名称在同一项目内同一所有者的实例中唯一；删除中、回收中、已归档与已清除的实例不能修改。
 // 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`CONFLICT`（重名）、`INVALID_STATE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).

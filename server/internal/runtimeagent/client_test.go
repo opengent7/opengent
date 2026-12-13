@@ -30,6 +30,9 @@ func TestClientUsesCallerContext(t *testing.T) {
 	if timeout := client.http().Timeout; timeout != 0 {
 		t.Fatalf("client must rely on the caller context, got an internal timeout of %s", timeout)
 	}
+	if tr, ok := client.http().Transport.(*http.Transport); !ok || tr.ResponseHeaderTimeout != 0 {
+		t.Fatalf("client transport must not set global ResponseHeaderTimeout, got %v", tr.ResponseHeaderTimeout)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {

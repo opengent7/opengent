@@ -23,6 +23,8 @@ export type WaitOptions = {
   timeoutMs?: number;
   /** 轮询间隔（毫秒），默认 1 秒。 */
   intervalMs?: number;
+  /** 附加请求头（如显式固定 X-OpenGent-Tenant，防止轮询期间租户切换漂移）。 */
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 };
 
@@ -35,10 +37,15 @@ export async function waitForOperation(
   operationId: string,
   options: WaitOptions = {},
 ): Promise<Operation> {
-  const { timeoutMs = 10 * 60_000, intervalMs = 1000, signal } = options;
+  const { timeoutMs = 10 * 60_000, intervalMs = 1000, headers, signal } = options;
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const op = await client.instances.getOperation({ path: { operation: operationId }, signal });
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    const op = await client.instances.getOperation({
+      path: { operation: operationId },
+      ...(headers ? { headers } : {}),
+      signal,
+    });
     if (op.status === "succeeded") return op;
     if (op.status === "failed") {
       throw new OpenGentOperationError(

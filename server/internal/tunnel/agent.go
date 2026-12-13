@@ -41,6 +41,7 @@ var errReconnectRequested = errors.New("tunnel reconnect requested")
 func ServerOptions(tlsCfg *tls.Config) []grpc.ServerOption {
 	return []grpc.ServerOption{
 		grpc.Creds(credentials.NewTLS(tlsCfg)),
+		grpc.MaxConcurrentStreams(1024),
 		grpc.KeepaliveEnforcementPolicy(serverKeepalive),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: time.Minute, Timeout: 20 * time.Second}),
 	}
@@ -92,8 +93,9 @@ type AgentConfig struct {
 	// 保护取快照到写控制流期间与操作结果上报互斥，防旧快照覆盖操作后的新状态。
 	ReconcileGuard sync.Locker
 	Heartbeat      func() *tunnelv1.Heartbeat
-	// 测试专用：覆盖 HelloAck 整秒级心跳间隔，生产保持零值。
+	// 测试专用：覆盖 HelloAck 整秒级心跳间隔与 OpenData 拒绝钩子，生产保持零值。
 	heartbeatInterval time.Duration
+	rejectOpenDataFn  func(ctx context.Context) error
 	Handler           ControlHandler
 	Dial              Dialer
 	Backoff           Backoff
@@ -300,6 +302,7 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	if interval <= 0 {
 		interval = 15 * time.Second
 	}
+	supportsControlReject := ack.GetSupportsControlReject()
 
 	sess := &agentSession{send: make(chan outbound, sendQueueDepth), done: make(chan struct{})}
 	a.mu.Lock()
@@ -376,8 +379,53 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 			}
 		}
 	}()
-	const maxConcurrentDataOpens = 128
+	const (
+		maxConcurrentDataOpens    = 128
+		maxConcurrentControlOpens = 32
+		rejectWorkerCount         = 16
+		rejectQueueDepth          = 512
+		controlRejectQueueDepth   = 512
+		controlStreamPort         = uint32(7444)
+	)
 	openSem := make(chan struct{}, maxConcurrentDataOpens)
+	controlOpenSem := make(chan struct{}, maxConcurrentControlOpens)
+	var (
+		controlRejectCh chan *tunnelv1.OpenStream
+		rejectCh        chan *tunnelv1.OpenStream
+	)
+	if supportsControlReject {
+		// 新版控制面支持控制流快速拒绝帧：直接经既有控制流回报，不新建 OpenData 流、不受数据流控拥塞排队拖慢。
+		controlRejectCh = make(chan *tunnelv1.OpenStream, controlRejectQueueDepth)
+		bgWg.Add(1)
+		go func() {
+			defer bgWg.Done()
+			for {
+				select {
+				case req := <-controlRejectCh:
+					a.sendOpenStreamRejected(ctx, sess, req.GetStreamId(), "agent open stream busy")
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	} else {
+		// 兼容 N-1 控制面：退回受限 OpenData 错误帧。
+		rejectCh = make(chan *tunnelv1.OpenStream, rejectQueueDepth)
+		for range rejectWorkerCount {
+			bgWg.Add(1)
+			go func() {
+				defer bgWg.Done()
+				for {
+					select {
+					case req := <-rejectCh:
+						_ = a.rejectDataOpen(ctx, client, req, "agent open stream busy")
+					case <-ctx.Done():
+						return
+					}
+				}
+			}()
+		}
+	}
 	recvErr := make(chan error, 1)
 	go func() {
 		for {
@@ -387,15 +435,39 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 				return
 			}
 			if open := msg.GetOpenStream(); open != nil {
+				sem := openSem
+				limit := maxConcurrentDataOpens
+				if open.GetPort() == controlStreamPort {
+					sem = controlOpenSem
+					limit = maxConcurrentControlOpens
+				}
 				select {
-				case openSem <- struct{}{}:
-					go func(req *tunnelv1.OpenStream) {
-						defer func() { <-openSem }()
-						a.openData(ctx, client, req)
-					}(open)
+				case sem <- struct{}{}:
+					var releaseOnce sync.Once
+					release := func() { releaseOnce.Do(func() { <-sem }) }
+					go func(req *tunnelv1.OpenStream, rel func()) {
+						defer rel()
+						a.openData(ctx, sess, client, req, rel, supportsControlReject)
+					}(open, release)
 				default:
-					a.cfg.Logger.WarnContext(ctx, "dropping open stream request: concurrency limit reached",
-						"stream_id", open.GetStreamId(), "limit", maxConcurrentDataOpens)
+					a.cfg.Logger.WarnContext(ctx, "rejecting open stream request: open handshake concurrency limit reached",
+						"stream_id", open.GetStreamId(), "port", open.GetPort(), "limit", limit)
+					if supportsControlReject {
+						select {
+						case controlRejectCh <- open:
+						case <-ctx.Done():
+							return
+						default:
+							a.sendOpenStreamRejected(ctx, sess, open.GetStreamId(), "agent open stream busy")
+						}
+					} else {
+						select {
+						case rejectCh <- open:
+						case <-ctx.Done():
+							return
+						default:
+						}
+					}
 				}
 				continue
 			}
@@ -492,19 +564,32 @@ func (a *Agent) sendReconcile(ctx context.Context) {
 	}
 }
 
+const (
+	openHandshakeTimeout  = 15 * time.Second
+	rejectDataOpenTimeout = 500 * time.Millisecond
+	controlRejectTimeout  = 500 * time.Millisecond
+)
+
 // 数据流使用独立可取消 ctx，关闭或超时时取消以解除阻塞在流控上的发送。
-func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClient, open *tunnelv1.OpenStream) {
+// onHandshakeDone 在拨号及首帧交付完成后立即释放建连信号量，避免长连接（WS/预览）永久占满开流槽位；
+// 同时通过可撤销计时器限制 OpenData 与首帧发送上限，防止 gRPC 流控拥塞时长期占用握手槽位。
+func (a *Agent) openData(ctx context.Context, sess *agentSession, client tunnelv1.TunnelServiceClient, open *tunnelv1.OpenStream, onHandshakeDone func(), supportsControlReject bool) {
 	log := a.cfg.Logger.With("stream_id", open.GetStreamId(), "instance_id", open.GetInstanceId())
 	dialCtx, cancelDial := context.WithTimeout(ctx, 10*time.Second)
 	target, dialErr := a.cfg.Dial(dialCtx, open.GetInstanceId(), open.GetPort())
 	cancelDial()
 	sctx, cancel := context.WithCancel(ctx)
+	handshakeTimer := time.AfterFunc(openHandshakeTimeout, cancel)
 	stream, err := client.OpenData(sctx)
 	if err != nil {
+		handshakeTimer.Stop()
 		cancel()
 		log.WarnContext(ctx, "open data stream", "error", err)
 		if target != nil {
 			_ = target.Close()
+		}
+		if supportsControlReject {
+			a.sendOpenStreamRejected(ctx, sess, open.GetStreamId(), "agent open data stream failed")
 		}
 		return
 	}
@@ -514,12 +599,20 @@ func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClien
 		log.WarnContext(ctx, "dial instance", "port", open.GetPort(), "error", dialErr)
 	}
 	if err := stream.Send(first); err != nil {
+		handshakeTimer.Stop()
 		_ = stream.CloseSend()
 		cancel()
 		if target != nil {
 			_ = target.Close()
 		}
+		if supportsControlReject {
+			a.sendOpenStreamRejected(ctx, sess, open.GetStreamId(), "agent open data stream failed")
+		}
 		return
+	}
+	handshakeTimer.Stop()
+	if onHandshakeDone != nil {
+		onHandshakeDone()
 	}
 	if dialErr != nil {
 		// 等待 Hub 读完错误帧并正常关闭流，避免立即 cancel() 发送 RST_STREAM 冲掉错误帧导致对端挂死至超时。
@@ -531,6 +624,40 @@ func (a *Agent) openData(ctx context.Context, client tunnelv1.TunnelServiceClien
 		return
 	}
 	tunnelstream.Pipe(tunnelstream.NewConn(open.GetStreamId(), stream, cancel, func() { _ = stream.CloseSend() }), target)
+}
+
+func (a *Agent) rejectDataOpen(ctx context.Context, client tunnelv1.TunnelServiceClient, open *tunnelv1.OpenStream, reason string) bool {
+	sctx, cancel := context.WithTimeout(ctx, rejectDataOpenTimeout)
+	defer cancel()
+	if a.cfg.rejectOpenDataFn != nil {
+		if err := a.cfg.rejectOpenDataFn(sctx); err != nil {
+			return false
+		}
+	}
+	stream, err := client.OpenData(sctx)
+	if err != nil {
+		return false
+	}
+	if err := stream.Send(&tunnelv1.DataFrame{StreamId: open.GetStreamId(), Error: reason}); err != nil {
+		_ = stream.CloseSend()
+		return false
+	}
+	_ = stream.CloseSend()
+	stop := time.AfterFunc(time.Second, cancel)
+	_, _ = stream.Recv()
+	stop.Stop()
+	return true
+}
+
+func (a *Agent) sendOpenStreamRejected(ctx context.Context, sess *agentSession, streamID, reason string) {
+	if sess == nil || streamID == "" {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, controlRejectTimeout)
+	defer cancel()
+	_ = sendOn(sctx, sess, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_OpenStreamRejected{
+		OpenStreamRejected: &tunnelv1.OpenStreamRejected{StreamId: streamID, Error: reason},
+	}})
 }
 
 // 返回 true 表示证书已保存，调用方须以新身份重连。

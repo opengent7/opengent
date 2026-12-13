@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { errorMessage } from "~/api/errors";
+import { getSessionEpoch } from "~/features/auth/session";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -134,12 +135,20 @@ function CancelWaitingButton({ tenant, operation }: CancelWaitingButtonProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const cancel = useMutation({
     mutationFn: () => api.instances.cancelOperation({ path: { operation: operation.id } }),
-    onSuccess: (op) => {
+    onMutate: () => getSessionEpoch(),
+    onSuccess: (op, _vars, epoch) => {
+      if (getSessionEpoch() !== epoch) return;
       queryClient.setQueryData(operationKeys.detail(tenant, op.id), op);
       toast.add({ type: "success", title: t("operation.cancel.requested") });
     },
-    onError: (err) => toast.add({ type: "error", title: errorMessage(err) }),
-    onSettled: () => void invalidateInstanceViews(queryClient, tenant),
+    onError: (err, _vars, epoch) => {
+      if (getSessionEpoch() !== epoch) return;
+      toast.add({ type: "error", title: errorMessage(err) });
+    },
+    onSettled: (_data, _error, _vars, epoch) => {
+      if (getSessionEpoch() !== epoch) return;
+      void invalidateInstanceViews(queryClient, tenant);
+    },
   });
   if (operation.cancel_requested_at && ["pending", "running"].includes(operation.status)) {
     return (

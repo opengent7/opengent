@@ -195,6 +195,15 @@ func TestOptInSwitchesDocContract(t *testing.T) {
 		"personal_tokens_manage_model_keys":   true,
 		"audit_virtual_key_requests":          true,
 		"effort_rounding":                     true,
+		// Internal D-142 retention-fencing epochs (server-managed in JSONB, not API-exposed opt-in switches).
+		"body_capture_epoch":        true,
+		"pii_audit_epoch":           true,
+		"upstream_error_echo_epoch": true,
+	}
+	tenantInternalEpochFields := map[string]bool{
+		"model_gateway_body_capture_epoch":        true,
+		"model_gateway_pii_audit_epoch":           true,
+		"model_gateway_upstream_error_echo_epoch": true,
 	}
 	checkStructFields := func(v any, skip map[string]bool) {
 		typ := reflect.TypeOf(v)
@@ -215,7 +224,7 @@ func TestOptInSwitchesDocContract(t *testing.T) {
 		}
 	}
 	checkStructFields(mg, preD129LegacyFields)
-	checkStructFields(domain.ModelGatewayD129Switches{}, nil)
+	checkStructFields(domain.ModelGatewayD129Switches{}, tenantInternalEpochFields)
 	checkStructFields(pp, nil)
 	checkStructFields(domain.ProviderPolicySwitches{}, nil)
 }

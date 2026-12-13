@@ -31,6 +31,7 @@ type ConfirmDialogProps = {
   error?: ReactNode;
   children?: ReactNode;
   confirmLabel: string;
+  confirmDisabled?: boolean;
   destructive?: boolean;
   typeToConfirm?: string;
   onConfirm: () => Promise<unknown>;
@@ -44,6 +45,7 @@ export function ConfirmDialog({
   error,
   children,
   confirmLabel,
+  confirmDisabled,
   destructive,
   typeToConfirm,
   onConfirm,
@@ -56,7 +58,9 @@ export function ConfirmDialog({
   const [prevOpen, setPrevOpen] = useState(open);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const expected = typeToConfirm !== undefined ? normalizeConfirmText(typeToConfirm) : undefined;
-  const blocked = expected !== undefined && normalizeConfirmText(typed) !== expected;
+  const blocked =
+    Boolean(confirmDisabled) ||
+    (expected !== undefined && normalizeConfirmText(typed) !== expected);
 
   if (open !== prevOpen) {
     setPrevOpen(open);

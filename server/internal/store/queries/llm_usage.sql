@@ -380,3 +380,19 @@ WHERE request_body IS NULL
   AND response_body IS NULL
   AND pii_records = '[]'::jsonb
   AND upstream_error_detail IS NULL;
+
+-- name: LockPlatformD129Retention :exec
+-- scope: platform 平台关闭 D-129 留存开关并清库时与在途请求正文写入互斥（D-142）。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.d129_retention:platform', 0));
+
+-- name: LockPlatformD129RetentionShared :exec
+-- scope: platform 在途请求写入 D-129 留存正文时持共享锁，并发写入互不阻塞且与平台关闸清库严格串行。
+SELECT pg_advisory_xact_lock_shared(hashtextextended('opengent.d129_retention:platform', 0));
+
+-- name: LockTenantD129Retention :exec
+-- 租户关闭 D-129 留存开关并清库时与本租户在途请求正文写入互斥（D-142）。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.d129_retention:tenant:' || sqlc.arg('tenant_id')::text, 0));
+
+-- name: LockTenantD129RetentionShared :exec
+-- 在途请求写入本租户 D-129 留存正文时持共享锁，与租户关闸清库严格串行。
+SELECT pg_advisory_xact_lock_shared(hashtextextended('opengent.d129_retention:tenant:' || sqlc.arg('tenant_id')::text, 0));

@@ -45,13 +45,15 @@ stage=${_T3_STAGE_DIR:?_T3_STAGE_DIR must be provided by exec_t3_archive_writer}
 existing_dir="runtime/.build/t3-archive"
 existing_rev=$(cat "$existing_dir/.t3code-rev" 2>/dev/null || true)
 existing_ver=$(cat "$existing_dir/.t3code-version" 2>/dev/null || true)
+existing_recipe=$(cat "$existing_dir/.t3code-recipe-sha" 2>/dev/null || true)
+recipe_sha=$(if command -v sha256sum >/dev/null 2>&1; then sha256sum runtime/t3/build.Dockerfile; else shasum -a 256 runtime/t3/build.Dockerfile; fi | awk '{print $1}')
 
 stage_file() {
   local src=$1 dst=$2
   ln -f "$src" "$dst" 2>/dev/null || cp -p "$src" "$dst"
 }
 
-if [ "${T3_FORCE_REBUILD:-}" != "1" ] && [ "$existing_rev" = "$t3_rev" ] && [ "$existing_ver" = "$t3_version" ] && [ -d "$existing_dir" ]; then
+if [ "${T3_FORCE_REBUILD:-}" != "1" ] && [ "$existing_rev" = "$t3_rev" ] && [ "$existing_ver" = "$t3_version" ] && [ "$existing_recipe" = "$recipe_sha" ] && [ -d "$existing_dir" ]; then
   cache_ok=1
   [ "$want_x64" -eq 1 ] && [ ! -f "$existing_dir/t3-${t3_version}-linux-x64.tar.gz" ] && cache_ok=0
   [ "$want_arm64" -eq 1 ] && [ ! -f "$existing_dir/t3-${t3_version}-linux-arm64.tar.gz" ] && cache_ok=0
@@ -72,6 +74,7 @@ if [ "${T3_FORCE_REBUILD:-}" != "1" ] && [ "$existing_rev" = "$t3_rev" ] && [ "$
     done
     printf '%s\n' "$t3_rev" > "$stage/.t3code-rev"
     printf '%s\n' "$t3_version" > "$stage/.t3code-version"
+    printf '%s\n' "$recipe_sha" > "$stage/.t3code-recipe-sha"
     commit_t3_archive_stage "$stage"
     exit 0
   fi
@@ -85,8 +88,8 @@ docker build --target "$target" -f "$work/.opengent-build.Dockerfile" \
   ${T3_BUILD_PROXY:+--build-arg T3_BUILD_PROXY="$T3_BUILD_PROXY"} \
   --output "type=local,dest=$stage" "$work"
 
-# 同提交分次构建单架构时保留另一架构已校验归档；提交或版本变化则自动丢弃旧产物。
-if [ "$existing_rev" = "$t3_rev" ] && [ "$existing_ver" = "$t3_version" ] && [ -d "$existing_dir" ]; then
+# 同提交且同构建配方分次构建单架构时保留另一架构已校验归档；提交、版本或配方变化则自动丢弃旧产物。
+if [ "$existing_rev" = "$t3_rev" ] && [ "$existing_ver" = "$t3_version" ] && [ "$existing_recipe" = "$recipe_sha" ] && [ -d "$existing_dir" ]; then
   for sibling in "$existing_dir/t3-${t3_version}-linux-x64.tar.gz" \
                  "$existing_dir/t3-${t3_version}-linux-arm64.tar.gz" \
                  "$existing_dir/t3-web-opengent-${t3_version}.tar.gz"; do
@@ -116,4 +119,5 @@ verify_t3_archive_file "$stage/t3-web-opengent-${t3_version}.tar.gz" web "$t3_re
 
 printf '%s\n' "$t3_rev" > "$stage/.t3code-rev"
 printf '%s\n' "$t3_version" > "$stage/.t3code-version"
+printf '%s\n' "$recipe_sha" > "$stage/.t3code-recipe-sha"
 commit_t3_archive_stage "$stage"

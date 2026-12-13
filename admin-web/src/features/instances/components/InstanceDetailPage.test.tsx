@@ -84,6 +84,7 @@ function renderPage() {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return qc;
 }
 
 describe("InstanceDetailPage revokeSessions", () => {
@@ -120,7 +121,12 @@ describe("InstanceDetailPage revokeSessions", () => {
     expect(within(dialog).getByText("吊销 dev-box 内的全部会话？")).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "吊销全部会话" }));
 
-    await waitFor(() => expect(revokeSpy).toHaveBeenCalledWith({ path: { instance: "ins_1" } }));
+    await waitFor(() =>
+      expect(revokeSpy).toHaveBeenCalledWith({
+        path: { instance: "ins_1" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+      }),
+    );
   });
 
   it("renames an instance from the overflow menu", async () => {
@@ -161,8 +167,49 @@ describe("InstanceDetailPage revokeSessions", () => {
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith({
         path: { instance: "ins_1" },
+        headers: { "X-OpenGent-Tenant": "acme" },
         body: { name: "payments-api" },
       }),
     );
+  });
+
+  it("closes an open rename dialog when the instance refreshes into reclaiming or archived state", async () => {
+    const user = userEvent.setup();
+    const runningInst = {
+      id: "ins_1",
+      name: "dev-box",
+      project_id: "prj_1",
+      owner_id: "usr_1",
+      state: "running",
+      desired_state: "running",
+      instance_class: "standard-2c4g",
+      resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
+      runtime_version_id: "rt_1",
+      pinned: false,
+      created_at: "2026-10-10T08:00:00Z",
+    };
+    const getSpy = vi.spyOn(api.instances, "get").mockResolvedValue(runningInst as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+
+    const qc = renderPage();
+    expect(await screen.findByText("dev-box")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "重命名" }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+
+    // Instance refreshes into reclaiming -> open rename dialog must close immediately.
+    getSpy.mockResolvedValue({ ...runningInst, state: "reclaiming" } as never);
+    await qc.invalidateQueries();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    // Transitioning back to running later must not unexpectedly reopen the dismissed dialog.
+    getSpy.mockResolvedValue(runningInst as never);
+    await qc.invalidateQueries();
+    await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

@@ -11,6 +11,49 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acquireInstancePlatformEgressLease = `-- name: AcquireInstancePlatformEgressLease :one
+INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, lease_owner, lease_until, lease_version)
+VALUES ($1, $2, $3, $4,
+        $5, $6, 1)
+ON CONFLICT (instance_id) DO UPDATE SET
+    target_id = EXCLUDED.target_id,
+    lease_owner = EXCLUDED.lease_owner,
+    lease_until = EXCLUDED.lease_until,
+    lease_version = instance_platform_egress.lease_version + 1,
+    updated_at = now()
+WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id
+  AND (instance_platform_egress.lease_until IS NULL
+       OR instance_platform_egress.lease_until <= $7
+       OR instance_platform_egress.lease_owner = EXCLUDED.lease_owner)
+RETURNING lease_version
+`
+
+type AcquireInstancePlatformEgressLeaseParams struct {
+	InstanceID string
+	TenantID   string
+	ProjectID  string
+	TargetID   string
+	LeaseOwner pgtype.Text
+	LeaseUntil pgtype.Timestamptz
+	Now        pgtype.Timestamptz
+}
+
+// 按实例跨副本租约：仅在无租约、租约已过期或同一持有者续期时获取成功，并递增单调围栏版本号 lease_version。
+func (q *Queries) AcquireInstancePlatformEgressLease(ctx context.Context, arg AcquireInstancePlatformEgressLeaseParams) (int64, error) {
+	row := q.db.QueryRow(ctx, acquireInstancePlatformEgressLease,
+		arg.InstanceID,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.TargetID,
+		arg.LeaseOwner,
+		arg.LeaseUntil,
+		arg.Now,
+	)
+	var lease_version int64
+	err := row.Scan(&lease_version)
+	return lease_version, err
+}
+
 const countEgressRequests = `-- name: CountEgressRequests :one
 SELECT count(*) FROM egress_rule_requests
 WHERE tenant_id = $1
@@ -216,6 +259,32 @@ func (q *Queries) DeleteInstancePlatformEgress(ctx context.Context, arg DeleteIn
 	return err
 }
 
+const deleteInstancePlatformEgressFenced = `-- name: DeleteInstancePlatformEgressFenced :execrows
+DELETE FROM instance_platform_egress
+WHERE tenant_id = $1 AND instance_id = $2
+  AND lease_owner = $3 AND lease_version = $4
+`
+
+type DeleteInstancePlatformEgressFencedParams struct {
+	TenantID     string
+	InstanceID   string
+	LeaseOwner   pgtype.Text
+	LeaseVersion int64
+}
+
+func (q *Queries) DeleteInstancePlatformEgressFenced(ctx context.Context, arg DeleteInstancePlatformEgressFencedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteInstancePlatformEgressFenced,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.LeaseOwner,
+		arg.LeaseVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getEgressRule = `-- name: GetEgressRule :one
 SELECT id, tenant_id, project_id, domain, cidr, ports, action, expires_at, description, source, created_by, created_at, updated_at FROM egress_rules WHERE tenant_id = $1 AND id = $2
 `
@@ -247,7 +316,7 @@ func (q *Queries) GetEgressRule(ctx context.Context, arg GetEgressRuleParams) (E
 }
 
 const getInstancePlatformEgress = `-- name: GetInstancePlatformEgress :one
-SELECT instance_id, tenant_id, project_id, target_id, applied_policy, applied_digest, applied_at, pending_digest, pending_since, attempts, last_error, created_at, updated_at FROM instance_platform_egress WHERE tenant_id = $1 AND instance_id = $2
+SELECT instance_id, tenant_id, project_id, target_id, applied_policy, applied_digest, applied_at, pending_digest, pending_since, attempts, last_error, created_at, updated_at, lease_owner, lease_until, lease_version FROM instance_platform_egress WHERE tenant_id = $1 AND instance_id = $2
 `
 
 type GetInstancePlatformEgressParams struct {
@@ -272,6 +341,9 @@ func (q *Queries) GetInstancePlatformEgress(ctx context.Context, arg GetInstance
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LeaseOwner,
+		&i.LeaseUntil,
+		&i.LeaseVersion,
 	)
 	return i, err
 }
@@ -334,6 +406,80 @@ func (q *Queries) GetNodeInstanceForBlock(ctx context.Context, arg GetNodeInstan
 		&i.TenantID,
 		&i.ProjectID,
 		&i.OwnerID,
+	)
+	return i, err
+}
+
+const getPlatformEgressInstance = `-- name: GetPlatformEgressInstance :one
+SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
+       c.egress_mode
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.tenant_id = $1 AND i.id = $2 AND i.state = 'running'
+  AND (c.egress_mode = 'platform' OR EXISTS (SELECT 1 FROM instance_platform_egress e WHERE e.tenant_id = i.tenant_id AND e.instance_id = i.id))
+`
+
+type GetPlatformEgressInstanceParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetPlatformEgressInstanceRow struct {
+	ID            string
+	TenantID      string
+	ProjectID     string
+	TargetID      string
+	PlatformEntry string
+	EgressMode    string
+}
+
+func (q *Queries) GetPlatformEgressInstance(ctx context.Context, arg GetPlatformEgressInstanceParams) (GetPlatformEgressInstanceRow, error) {
+	row := q.db.QueryRow(ctx, getPlatformEgressInstance, arg.TenantID, arg.ID)
+	var i GetPlatformEgressInstanceRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.TargetID,
+		&i.PlatformEntry,
+		&i.EgressMode,
+	)
+	return i, err
+}
+
+const getPlatformEgressInstanceForce = `-- name: GetPlatformEgressInstanceForce :one
+SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
+       c.egress_mode
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.tenant_id = $1 AND i.id = $2 AND i.state = 'running'
+`
+
+type GetPlatformEgressInstanceForceParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetPlatformEgressInstanceForceRow struct {
+	ID            string
+	TenantID      string
+	ProjectID     string
+	TargetID      string
+	PlatformEntry string
+	EgressMode    string
+}
+
+// 重试路径（上一次提交或失效 UPSERT 失败）绕过状态行存在性过滤，确保切回 tunnel 并删行后的迟到写入仍能被强制收敛回最小策略。
+func (q *Queries) GetPlatformEgressInstanceForce(ctx context.Context, arg GetPlatformEgressInstanceForceParams) (GetPlatformEgressInstanceForceRow, error) {
+	row := q.db.QueryRow(ctx, getPlatformEgressInstanceForce, arg.TenantID, arg.ID)
+	var i GetPlatformEgressInstanceForceRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.TargetID,
+		&i.PlatformEntry,
+		&i.EgressMode,
 	)
 	return i, err
 }
@@ -401,6 +547,43 @@ func (q *Queries) InsertEgressBlock(ctx context.Context, arg InsertEgressBlockPa
 		arg.Count,
 		arg.FirstSeenAt,
 		arg.LastSeenAt,
+	)
+	return err
+}
+
+const invalidateInstancePlatformEgressOnLeaseLoss = `-- name: InvalidateInstancePlatformEgressOnLeaseLoss :exec
+INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, pending_digest, pending_since, last_error, lease_version)
+SELECT i.id, i.tenant_id, i.project_id, $1, $2, $3, $4, 1
+FROM agent_instances i
+WHERE i.tenant_id = $5 AND i.id = $6
+ON CONFLICT (instance_id) DO UPDATE SET
+    pending_digest = EXCLUDED.pending_digest,
+    pending_since = coalesce(instance_platform_egress.pending_since, EXCLUDED.pending_since),
+    last_error = EXCLUDED.last_error,
+    lease_version = instance_platform_egress.lease_version + 1,
+    updated_at = now()
+WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id
+`
+
+type InvalidateInstancePlatformEgressOnLeaseLossParams struct {
+	TargetID      string
+	PendingDigest string
+	Now           pgtype.Timestamptz
+	LastError     string
+	TenantID      string
+	InstanceID    string
+}
+
+// 迟到副本发现租约失活或提交不确定后以原子 UPSERT 递增 lease_version 并置非空 pending_digest：
+// 即使目标刚切回 tunnel 且新副本已删除状态行，只要实例仍存在也会重建未决行，迫使下一轮重新下发最小策略收敛。
+func (q *Queries) InvalidateInstancePlatformEgressOnLeaseLoss(ctx context.Context, arg InvalidateInstancePlatformEgressOnLeaseLossParams) error {
+	_, err := q.db.Exec(ctx, invalidateInstancePlatformEgressOnLeaseLoss,
+		arg.TargetID,
+		arg.PendingDigest,
+		arg.Now,
+		arg.LastError,
+		arg.TenantID,
+		arg.InstanceID,
 	)
 	return err
 }
@@ -983,6 +1166,45 @@ func (q *Queries) LockEgressRequest(ctx context.Context, arg LockEgressRequestPa
 	return i, err
 }
 
+const markInstancePlatformEgressInFlight = `-- name: MarkInstancePlatformEgressInFlight :one
+UPDATE instance_platform_egress
+SET pending_digest = $1,
+    pending_since = CASE WHEN pending_digest = '' THEN $2 ELSE coalesce(pending_since, $2) END,
+    lease_until = $3,
+    lease_version = lease_version + 1,
+    updated_at = now()
+WHERE tenant_id = $4 AND instance_id = $5
+  AND lease_owner = $6 AND lease_version = $7
+  AND lease_until > $2
+RETURNING lease_version
+`
+
+type MarkInstancePlatformEgressInFlightParams struct {
+	PendingDigest string
+	Now           pgtype.Timestamptz
+	LeaseUntil    pgtype.Timestamptz
+	TenantID      string
+	InstanceID    string
+	LeaseOwner    pgtype.Text
+	LeaseVersion  int64
+}
+
+// 远端推送前核验租约归属与围栏版本并递增值，同时写入在途 pending_digest 并续租；若租约已失活返回 no rows。
+func (q *Queries) MarkInstancePlatformEgressInFlight(ctx context.Context, arg MarkInstancePlatformEgressInFlightParams) (int64, error) {
+	row := q.db.QueryRow(ctx, markInstancePlatformEgressInFlight,
+		arg.PendingDigest,
+		arg.Now,
+		arg.LeaseUntil,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.LeaseOwner,
+		arg.LeaseVersion,
+	)
+	var lease_version int64
+	err := row.Scan(&lease_version)
+	return lease_version, err
+}
+
 const pruneEgressBlocks = `-- name: PruneEgressBlocks :execrows
 DELETE FROM egress_blocks
 WHERE ctid IN (SELECT sub.ctid FROM egress_blocks sub WHERE sub.created_at < $1 LIMIT 5000)
@@ -1030,6 +1252,51 @@ func (q *Queries) RecordInstancePlatformEgressApplied(ctx context.Context, arg R
 	return err
 }
 
+const recordInstancePlatformEgressAppliedFenced = `-- name: RecordInstancePlatformEgressAppliedFenced :execrows
+UPDATE instance_platform_egress
+SET target_id = $1,
+    applied_policy = $2,
+    applied_digest = $3,
+    applied_at = $4,
+    pending_digest = '',
+    pending_since = NULL,
+    attempts = 0,
+    last_error = '',
+    lease_version = lease_version + 1,
+    updated_at = now()
+WHERE tenant_id = $5 AND instance_id = $6
+  AND lease_owner = $7 AND lease_version = $8
+`
+
+type RecordInstancePlatformEgressAppliedFencedParams struct {
+	TargetID      string
+	AppliedPolicy []byte
+	AppliedDigest string
+	AppliedAt     pgtype.Timestamptz
+	TenantID      string
+	InstanceID    string
+	LeaseOwner    pgtype.Text
+	LeaseVersion  int64
+}
+
+// 仅在租约持有者与围栏版本均匹配时落库并清空 pending_digest；若期间有迟到写入令版本递增，返回 0 行阻止抹除未决标记。
+func (q *Queries) RecordInstancePlatformEgressAppliedFenced(ctx context.Context, arg RecordInstancePlatformEgressAppliedFencedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordInstancePlatformEgressAppliedFenced,
+		arg.TargetID,
+		arg.AppliedPolicy,
+		arg.AppliedDigest,
+		arg.AppliedAt,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.LeaseOwner,
+		arg.LeaseVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordInstancePlatformEgressFailure = `-- name: RecordInstancePlatformEgressFailure :exec
 INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, pending_digest, pending_since, attempts, last_error)
 VALUES ($1, $2, $3, $4, $5,
@@ -1062,6 +1329,62 @@ func (q *Queries) RecordInstancePlatformEgressFailure(ctx context.Context, arg R
 		arg.FailedAt,
 		arg.LastError,
 	)
+	return err
+}
+
+const recordInstancePlatformEgressFailureFenced = `-- name: RecordInstancePlatformEgressFailureFenced :execrows
+UPDATE instance_platform_egress
+SET pending_since = CASE WHEN pending_digest = $1
+                         THEN coalesce(pending_since, $2) ELSE $2 END,
+    attempts = CASE WHEN pending_digest = $1 THEN attempts + 1 ELSE 1 END,
+    pending_digest = $1,
+    last_error = $3,
+    updated_at = now()
+WHERE tenant_id = $4 AND instance_id = $5
+  AND lease_owner = $6 AND lease_version = $7
+`
+
+type RecordInstancePlatformEgressFailureFencedParams struct {
+	PendingDigest string
+	FailedAt      pgtype.Timestamptz
+	LastError     string
+	TenantID      string
+	InstanceID    string
+	LeaseOwner    pgtype.Text
+	LeaseVersion  int64
+}
+
+func (q *Queries) RecordInstancePlatformEgressFailureFenced(ctx context.Context, arg RecordInstancePlatformEgressFailureFencedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordInstancePlatformEgressFailureFenced,
+		arg.PendingDigest,
+		arg.FailedAt,
+		arg.LastError,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.LeaseOwner,
+		arg.LeaseVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const releaseInstancePlatformEgressLease = `-- name: ReleaseInstancePlatformEgressLease :exec
+UPDATE instance_platform_egress
+SET lease_owner = NULL, lease_until = NULL, updated_at = now()
+WHERE tenant_id = $1 AND instance_id = $2
+  AND lease_owner = $3
+`
+
+type ReleaseInstancePlatformEgressLeaseParams struct {
+	TenantID   string
+	InstanceID string
+	LeaseOwner pgtype.Text
+}
+
+func (q *Queries) ReleaseInstancePlatformEgressLease(ctx context.Context, arg ReleaseInstancePlatformEgressLeaseParams) error {
+	_, err := q.db.Exec(ctx, releaseInstancePlatformEgressLease, arg.TenantID, arg.InstanceID, arg.LeaseOwner)
 	return err
 }
 
@@ -1100,4 +1423,35 @@ type SetNodeEgressPolicyHashParams struct {
 func (q *Queries) SetNodeEgressPolicyHash(ctx context.Context, arg SetNodeEgressPolicyHashParams) error {
 	_, err := q.db.Exec(ctx, setNodeEgressPolicyHash, arg.TenantID, arg.ID, arg.EgressPolicyHash)
 	return err
+}
+
+const verifyInstancePlatformEgressLease = `-- name: VerifyInstancePlatformEgressLease :execrows
+UPDATE instance_platform_egress
+SET updated_at = now()
+WHERE tenant_id = $1 AND instance_id = $2
+  AND lease_owner = $3 AND lease_version = $4
+  AND lease_until > $5
+`
+
+type VerifyInstancePlatformEgressLeaseParams struct {
+	TenantID     string
+	InstanceID   string
+	LeaseOwner   pgtype.Text
+	LeaseVersion int64
+	Now          pgtype.Timestamptz
+}
+
+// 在回退停机事务内加行锁并复核租约持有者、围栏版本及未过期，防止失活副本误停已被新副本收敛的实例。
+func (q *Queries) VerifyInstancePlatformEgressLease(ctx context.Context, arg VerifyInstancePlatformEgressLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, verifyInstancePlatformEgressLease,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.LeaseOwner,
+		arg.LeaseVersion,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

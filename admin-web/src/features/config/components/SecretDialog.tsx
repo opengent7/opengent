@@ -88,12 +88,17 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
         file_name: type === "file" ? fileName || undefined : undefined,
         allowed_project_ids: scope === "tenant" ? projects : undefined,
       };
+      const headers = { "X-OpenGent-Tenant": tenant };
       return initial
         ? api.secrets.update({
             path: { secret: initial.id },
+            headers,
             body: { ...common, value: value || undefined },
           })
-        : api.secrets.create({ body: { ...common, scope, project_id: projectId, type, value } });
+        : api.secrets.create({
+            headers,
+            body: { ...common, scope, project_id: projectId, type, value },
+          });
     },
     invalidate: [configKeys.secrets(tenant), configKeys.providers(tenant)],
     success: initial

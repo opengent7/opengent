@@ -185,3 +185,150 @@ func TestOwnerRecordIsRenewedAndRestored(t *testing.T) {
 	}
 	waitOwner(t, owners, e.NodeID, a.ctlAddr)
 }
+
+func TestPeerClientsDoNotEvictActiveStream(t *testing.T) {
+	p := startPlatform(t)
+	owners := cache.NewMemory()
+	a := p.startReplica(owners)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	echo := echoListener(t)
+	dial := func(ctx context.Context, _ string, _ uint32) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", echo)
+	}
+	p.runAgent(e, a.hubAddr, dial)
+	waitFor(t, p.rec.connected, "connect to replica A")
+	waitOwner(t, owners, e.NodeID, a.ctlAddr)
+
+	clientCert, err := p.ca.IssuePlatformClient("gateway", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peers := &PeerClients{ServerName: "localhost", Cert: clientCert, CA: p.ca, IdleTTL: 40 * time.Millisecond}
+	t.Cleanup(peers.Close)
+
+	peerA, err := peers.Get(a.ctlAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := peerA.OpenStream(ctx, e.NodeID, "ins_1", 7443)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait past IdleTTL and trigger eviction sweep via a different peer address.
+	time.Sleep(80 * time.Millisecond)
+	if _, err := peers.Get("127.0.0.1:1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Active stream must remain alive and continue echoing data!
+	if _, err := conn.Write([]byte("live")); err != nil {
+		t.Fatalf("write after idle sweep failed (client prematurely evicted): %v", err)
+	}
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "live" {
+		t.Fatalf("read after idle sweep = %q, %v; want live", buf, err)
+	}
+	peers.mu.Lock()
+	_, stillPresent := peers.clients[a.ctlAddr]
+	peers.mu.Unlock()
+	if !stillPresent {
+		t.Fatal("peer client with active stream was evicted from cache")
+	}
+
+	// Once stream closes and IdleTTL elapses, next sweep must evict the idle client.
+	_ = conn.Close()
+	time.Sleep(80 * time.Millisecond)
+	if _, err := peers.Get("127.0.0.1:1"); err != nil {
+		t.Fatal(err)
+	}
+	peers.mu.Lock()
+	_, afterClosePresent := peers.clients[a.ctlAddr]
+	peers.mu.Unlock()
+	if afterClosePresent {
+		t.Fatal("idle peer client with zero active streams should have been evicted")
+	}
+}
+
+func TestPeerClientsCloseGuardsDoubleCloseAndPostCloseLease(t *testing.T) {
+	p := startPlatform(t)
+	owners := cache.NewMemory()
+	a := p.startReplica(owners)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	echo := echoListener(t)
+	dial := func(ctx context.Context, _ string, _ uint32) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", echo)
+	}
+	p.runAgent(e, a.hubAddr, dial)
+	waitFor(t, p.rec.connected, "connect to replica A")
+	waitOwner(t, owners, e.NodeID, a.ctlAddr)
+
+	clientCert, err := p.ca.IssuePlatformClient("gateway", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peers := &PeerClients{ServerName: "localhost", Cert: clientCert, CA: p.ca, IdleTTL: time.Minute}
+
+	peerA, err := peers.Get(a.ctlAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := peerA.OpenStream(ctx, e.NodeID, "ins_1", 7443)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Capture the entry before Close so we can assert single-close bookkeeping after stream release.
+	peers.mu.Lock()
+	entry := peers.clients[a.ctlAddr]
+	peers.mu.Unlock()
+	if entry == nil {
+		t.Fatal("expected cached entry for replica A")
+	}
+
+	peers.Close()
+	peers.mu.Lock()
+	if !peers.closed || !entry.closed || !entry.evicted {
+		peers.mu.Unlock()
+		t.Fatalf("after Close: peers.closed=%v entry.closed=%v entry.evicted=%v", peers.closed, entry.closed, entry.evicted)
+	}
+	peers.mu.Unlock()
+
+	// Closing the active stream after PeerClients.Close must decrement refs to 0 without double-closing.
+	_ = conn.Close()
+	peers.mu.Lock()
+	if entry.refs != 0 {
+		peers.mu.Unlock()
+		t.Fatalf("entry.refs = %d, want 0", entry.refs)
+	}
+	peers.mu.Unlock()
+
+	// Retained lease and fresh Get must reject calls after Close without recreating any client.
+	if err := peerA.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{}); !errors.Is(err, errPeerClientsClosed) {
+		t.Fatalf("retained lease Send after Close = %v, want %v", err, errPeerClientsClosed)
+	}
+	if _, err := peerA.OpenStream(ctx, e.NodeID, "ins_1", 7443); !errors.Is(err, errPeerClientsClosed) {
+		t.Fatalf("retained lease OpenStream after Close = %v, want %v", err, errPeerClientsClosed)
+	}
+	if _, err := peers.Get(a.ctlAddr); !errors.Is(err, errPeerClientsClosed) {
+		t.Fatalf("Get after Close = %v, want %v", err, errPeerClientsClosed)
+	}
+	peers.mu.Lock()
+	nClients := len(peers.clients)
+	peers.mu.Unlock()
+	if nClients != 0 {
+		t.Fatalf("PeerClients recreated %d clients after Close", nClients)
+	}
+}

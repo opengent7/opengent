@@ -140,6 +140,22 @@ WHERE i.state = 'running'
   AND (c.egress_mode = 'platform' OR EXISTS (SELECT 1 FROM instance_platform_egress e WHERE e.instance_id = i.id))
 ORDER BY i.id;
 
+-- name: GetPlatformEgressInstance :one
+SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
+       c.egress_mode
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.tenant_id = $1 AND i.id = $2 AND i.state = 'running'
+  AND (c.egress_mode = 'platform' OR EXISTS (SELECT 1 FROM instance_platform_egress e WHERE e.tenant_id = i.tenant_id AND e.instance_id = i.id));
+
+-- name: GetPlatformEgressInstanceForce :one
+-- 重试路径（上一次提交或失效 UPSERT 失败）绕过状态行存在性过滤，确保切回 tunnel 并删行后的迟到写入仍能被强制收敛回最小策略。
+SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
+       c.egress_mode
+FROM agent_instances i
+JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
+WHERE i.tenant_id = $1 AND i.id = $2 AND i.state = 'running';
+
 -- name: GetInstancePlatformEgress :one
 SELECT * FROM instance_platform_egress WHERE tenant_id = $1 AND instance_id = $2;
 
@@ -165,3 +181,94 @@ WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id;
 
 -- name: DeleteInstancePlatformEgress :exec
 DELETE FROM instance_platform_egress WHERE tenant_id = $1 AND instance_id = $2;
+
+-- name: AcquireInstancePlatformEgressLease :one
+-- 按实例跨副本租约：仅在无租约、租约已过期或同一持有者续期时获取成功，并递增单调围栏版本号 lease_version。
+INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, lease_owner, lease_until, lease_version)
+VALUES (sqlc.arg('instance_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('target_id'),
+        sqlc.arg('lease_owner'), sqlc.arg('lease_until'), 1)
+ON CONFLICT (instance_id) DO UPDATE SET
+    target_id = EXCLUDED.target_id,
+    lease_owner = EXCLUDED.lease_owner,
+    lease_until = EXCLUDED.lease_until,
+    lease_version = instance_platform_egress.lease_version + 1,
+    updated_at = now()
+WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id
+  AND (instance_platform_egress.lease_until IS NULL
+       OR instance_platform_egress.lease_until <= sqlc.arg('now')
+       OR instance_platform_egress.lease_owner = EXCLUDED.lease_owner)
+RETURNING lease_version;
+
+-- name: MarkInstancePlatformEgressInFlight :one
+-- 远端推送前核验租约归属与围栏版本并递增值，同时写入在途 pending_digest 并续租；若租约已失活返回 no rows。
+UPDATE instance_platform_egress
+SET pending_digest = sqlc.arg('pending_digest'),
+    pending_since = CASE WHEN pending_digest = '' THEN sqlc.arg('now') ELSE coalesce(pending_since, sqlc.arg('now')) END,
+    lease_until = sqlc.arg('lease_until'),
+    lease_version = lease_version + 1,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND lease_owner = sqlc.arg('lease_owner') AND lease_version = sqlc.arg('lease_version')
+  AND lease_until > sqlc.arg('now')
+RETURNING lease_version;
+
+-- name: RecordInstancePlatformEgressAppliedFenced :execrows
+-- 仅在租约持有者与围栏版本均匹配时落库并清空 pending_digest；若期间有迟到写入令版本递增，返回 0 行阻止抹除未决标记。
+UPDATE instance_platform_egress
+SET target_id = sqlc.arg('target_id'),
+    applied_policy = sqlc.arg('applied_policy'),
+    applied_digest = sqlc.arg('applied_digest'),
+    applied_at = sqlc.arg('applied_at'),
+    pending_digest = '',
+    pending_since = NULL,
+    attempts = 0,
+    last_error = '',
+    lease_version = lease_version + 1,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND lease_owner = sqlc.arg('lease_owner') AND lease_version = sqlc.arg('lease_version');
+
+-- name: DeleteInstancePlatformEgressFenced :execrows
+DELETE FROM instance_platform_egress
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND lease_owner = sqlc.arg('lease_owner') AND lease_version = sqlc.arg('lease_version');
+
+-- name: RecordInstancePlatformEgressFailureFenced :execrows
+UPDATE instance_platform_egress
+SET pending_since = CASE WHEN pending_digest = sqlc.arg('pending_digest')
+                         THEN coalesce(pending_since, sqlc.arg('failed_at')) ELSE sqlc.arg('failed_at') END,
+    attempts = CASE WHEN pending_digest = sqlc.arg('pending_digest') THEN attempts + 1 ELSE 1 END,
+    pending_digest = sqlc.arg('pending_digest'),
+    last_error = sqlc.arg('last_error'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND lease_owner = sqlc.arg('lease_owner') AND lease_version = sqlc.arg('lease_version');
+
+-- name: VerifyInstancePlatformEgressLease :execrows
+-- 在回退停机事务内加行锁并复核租约持有者、围栏版本及未过期，防止失活副本误停已被新副本收敛的实例。
+UPDATE instance_platform_egress
+SET updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND lease_owner = sqlc.arg('lease_owner') AND lease_version = sqlc.arg('lease_version')
+  AND lease_until > sqlc.arg('now');
+
+-- name: InvalidateInstancePlatformEgressOnLeaseLoss :exec
+-- 迟到副本发现租约失活或提交不确定后以原子 UPSERT 递增 lease_version 并置非空 pending_digest：
+-- 即使目标刚切回 tunnel 且新副本已删除状态行，只要实例仍存在也会重建未决行，迫使下一轮重新下发最小策略收敛。
+INSERT INTO instance_platform_egress (instance_id, tenant_id, project_id, target_id, pending_digest, pending_since, last_error, lease_version)
+SELECT i.id, i.tenant_id, i.project_id, sqlc.arg('target_id'), sqlc.arg('pending_digest'), sqlc.arg('now'), sqlc.arg('last_error'), 1
+FROM agent_instances i
+WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id')
+ON CONFLICT (instance_id) DO UPDATE SET
+    pending_digest = EXCLUDED.pending_digest,
+    pending_since = coalesce(instance_platform_egress.pending_since, EXCLUDED.pending_since),
+    last_error = EXCLUDED.last_error,
+    lease_version = instance_platform_egress.lease_version + 1,
+    updated_at = now()
+WHERE instance_platform_egress.tenant_id = EXCLUDED.tenant_id;
+
+-- name: ReleaseInstancePlatformEgressLease :exec
+UPDATE instance_platform_egress
+SET lease_owner = NULL, lease_until = NULL, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND lease_owner = sqlc.arg('lease_owner');

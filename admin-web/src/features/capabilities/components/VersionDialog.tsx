@@ -87,6 +87,7 @@ export function VersionDialog({
   const probe = useMutation({
     mutationFn: () =>
       probeSkillSource({
+        tenant,
         kind: "git",
         scope,
         projectId,
@@ -127,6 +128,7 @@ export function VersionDialog({
   const upload = useApiMutation({
     mutationFn: () =>
       createVersion(
+        tenant,
         kind,
         id,
         mode === "zip" ? { kind: "zip", file: file! } : { kind: "git", source: clean(git) },

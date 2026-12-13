@@ -33,6 +33,7 @@ const (
 	OpUnpackVolumes     = "unpack_volumes"
 	OpInstallACP        = "install_acp"
 	OpInstallCLI        = "install_cli"
+	OpListCLIOverrides  = "list_cli_overrides"
 	OpStartIDE          = "start_ide"
 	OpSyncModels        = "sync_models"
 	OpSyncPersonalLogin = "sync_personal_login"
@@ -165,24 +166,25 @@ type File struct {
 }
 
 type Response struct {
-	OK                 bool               `json:"ok"`
-	Error              string             `json:"error,omitempty"`
-	Stale              bool               `json:"stale,omitempty"`
-	Pairing            *Pairing           `json:"pairing,omitempty"`
-	Revoked            int                `json:"revoked,omitempty"`
-	Warnings           []string           `json:"warnings,omitempty"`
-	Removed            []string           `json:"removed,omitempty"`
-	Status             *Status            `json:"status,omitempty"`
-	Checks             []Check            `json:"checks,omitempty"`
-	Token              string             `json:"token,omitempty"`
-	NextScheduledRun   *time.Time         `json:"next_scheduled_run,omitempty"`
-	ACP                []ACPInstallResult `json:"acp,omitempty"`
-	CLI                []ACPInstallResult `json:"cli,omitempty"`
-	IDE                *IDEStatus         `json:"ide,omitempty"`
-	Logs               *LogTail           `json:"logs,omitempty"`
-	Drain              *DrainState        `json:"drain,omitempty"`
-	CapabilityBaseline json.RawMessage    `json:"capability_baseline,omitempty"`
-	Warm               bool               `json:"warm,omitempty"`
+	OK                    bool               `json:"ok"`
+	Error                 string             `json:"error,omitempty"`
+	Stale                 bool               `json:"stale,omitempty"`
+	Pairing               *Pairing           `json:"pairing,omitempty"`
+	Revoked               int                `json:"revoked,omitempty"`
+	Warnings              []string           `json:"warnings,omitempty"`
+	Removed               []string           `json:"removed,omitempty"`
+	Status                *Status            `json:"status,omitempty"`
+	Checks                []Check            `json:"checks,omitempty"`
+	Token                 string             `json:"token,omitempty"`
+	NextScheduledRun      *time.Time         `json:"next_scheduled_run,omitempty"`
+	ACP                   []ACPInstallResult `json:"acp,omitempty"`
+	CLI                   []ACPInstallResult `json:"cli,omitempty"`
+	InstalledCLIOverrides []string           `json:"installed_cli_overrides,omitempty"`
+	IDE                   *IDEStatus         `json:"ide,omitempty"`
+	Logs                  *LogTail           `json:"logs,omitempty"`
+	Drain                 *DrainState        `json:"drain,omitempty"`
+	CapabilityBaseline    json.RawMessage    `json:"capability_baseline,omitempty"`
+	Warm                  bool               `json:"warm,omitempty"`
 }
 
 type LogTail struct {

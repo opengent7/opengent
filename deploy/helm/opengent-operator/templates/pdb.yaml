@@ -7,7 +7,7 @@ metadata:
   labels:
     {{- include "opengent-operator.labels" . | nindent 4 }}
 spec:
-  minAvailable: {{ .Values.pdb.minAvailable | default 1 }}
+  minAvailable: {{ if or (kindIs "invalid" .Values.pdb.minAvailable) (eq (toString .Values.pdb.minAvailable) "") }}1{{ else }}{{ .Values.pdb.minAvailable }}{{ end }}
   selector:
     matchLabels:
       {{- include "opengent-operator.selector" . | nindent 6 }}

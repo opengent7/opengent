@@ -84,6 +84,7 @@ function PasswordForm({ redirectTo }: LoginFormProps) {
       const { mustChangePassword } = await signIn(values.email.trim(), values.password);
       await navigate({ to: mustChangePassword ? "/change-password" : redirectTo });
     } catch (err) {
+      if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
       setError(err);
     }
   });

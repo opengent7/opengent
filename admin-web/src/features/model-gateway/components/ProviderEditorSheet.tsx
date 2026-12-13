@@ -582,7 +582,9 @@ function NativeProviderEditor({
       setPresetUpstreamProvider(res.state.upstreamProvider);
     }
     models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-    applyDraftUrls(res.state.urls, !cascadeFromBase && isValidBaseSyncUrl(res.state.urls[baseApi]));
+    // Always commit manual sibling URL edits to syncBaseline (even when base URL is empty)
+    // so retyping the base URL later never overwrites manual sibling customizations.
+    applyDraftUrls(res.state.urls, !cascadeFromBase);
   };
 
   const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
@@ -1269,7 +1271,7 @@ function NativeProviderEditor({
                       setPresetUpstreamProvider(res.state.upstreamProvider);
                     }
                     models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-                    applyDraftUrls(res.state.urls, isValidBaseSyncUrl(res.state.urls[baseApi]));
+                    applyDraftUrls(res.state.urls, true);
                   },
                   onUrlBlur: handleUrlInputBlur,
                   defaultPlaceholderForProtocol,

@@ -194,7 +194,7 @@ func TestActiveBreakGlassRoleAndOwnerRevalidation(t *testing.T) {
 				}
 			}})
 			svc := &InstanceAccessService{store: instanceErrorStore{q: q}, clock: fixedClock(now)}
-			got, err := svc.activeBreakGlass(context.Background(), "tnt_1", "ins_1", tc.currentOwner, "usr_req")
+			got, _, err := svc.activeBreakGlass(context.Background(), "tnt_1", "ins_1", tc.currentOwner, "usr_req")
 			if err != nil {
 				t.Fatalf("activeBreakGlass err = %v", err)
 			}
@@ -210,20 +210,36 @@ func TestBreakGlassConnectRevalidation(t *testing.T) {
 	exp := now.Add(time.Hour)
 
 	cases := []struct {
-		name          string
-		kind          string
-		grantOwner    string
-		instOwner     string
-		projectStatus string
-		tenantRole    string
-		projectRole   string
-		noProjectRole bool
-		wantCode      errs.Code
+		name               string
+		kind               string
+		grantOwner         string
+		instOwner          string
+		projectStatus      string
+		tenantRole         string
+		projectRole        string
+		noProjectRole      bool
+		ownerMemberStatus  string
+		ownerNoProjectRole bool
+		wantCode           errs.Code
 	}{
 		{
 			name: "share rejected when grantee removed from project",
 			kind: domain.GrantKindShare, grantOwner: "usr_owner", instOwner: "usr_owner",
 			projectStatus: domain.ProjectActive, tenantRole: authz.Member, noProjectRole: true,
+			wantCode: errs.CodePermissionDenied,
+		},
+		{
+			name: "share rejected when owner disabled",
+			kind: domain.GrantKindShare, grantOwner: "usr_owner", instOwner: "usr_owner",
+			projectStatus: domain.ProjectActive, tenantRole: authz.Member, projectRole: authz.ProjectMember,
+			ownerMemberStatus: "disabled",
+			wantCode:          errs.CodePermissionDenied,
+		},
+		{
+			name: "share rejected when owner removed from project",
+			kind: domain.GrantKindShare, grantOwner: "usr_owner", instOwner: "usr_owner",
+			projectStatus: domain.ProjectActive, tenantRole: authz.Member, projectRole: authz.ProjectMember,
+			ownerMemberStatus: "active", ownerNoProjectRole: true,
 			wantCode: errs.CodePermissionDenied,
 		},
 		{
@@ -248,7 +264,7 @@ func TestBreakGlassConnectRevalidation(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			q := sqlc.New(mockQueryDB{queryRow: func(query string, _ ...any) pgx.Row {
+			q := sqlc.New(mockQueryDB{queryRow: func(query string, args ...any) pgx.Row {
 				switch {
 				case strings.Contains(query, "-- name: GetBreakGlassGrant "):
 					return grantRow("bgg_1", "tnt_1", "prj_1", "ins_1", tc.grantOwner, "usr_req", domain.BreakGlassActive, tc.kind, exp)
@@ -268,8 +284,24 @@ func TestBreakGlassConnectRevalidation(t *testing.T) {
 						*dest[5].(*string) = tc.projectStatus
 						return nil
 					}}
+				case strings.Contains(query, "-- name: GetMembership "):
+					status := tc.ownerMemberStatus
+					if status == "" {
+						status = "active"
+					}
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "tnt_1"
+						*dest[1].(*string) = tc.instOwner
+						*dest[2].(*string) = authz.Member
+						*dest[3].(*string) = status
+						return nil
+					}}
 				case strings.Contains(query, "-- name: GetProjectMemberRole "):
-					if tc.noProjectRole {
+					userArg, _ := args[2].(string)
+					if userArg == tc.instOwner && tc.ownerNoProjectRole {
+						return instanceErrorRow{err: pgx.ErrNoRows}
+					}
+					if userArg == "usr_req" && tc.noProjectRole {
 						return instanceErrorRow{err: pgx.ErrNoRows}
 					}
 					return funcRow{scan: func(dest ...any) error {
@@ -307,5 +339,68 @@ func TestInstanceReachableHibernatedReturnsUnavailable(t *testing.T) {
 		if got := errs.From(InstanceReachable("ins_1", st)).Code; got != errs.CodeInstanceWaking {
 			t.Fatalf("InstanceReachable(%s) = %q, want INSTANCE_WAKING", st, got)
 		}
+	}
+}
+
+func TestFinishRouteShareRequiresActiveOwnerMembership(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	exp := now.Add(time.Hour)
+
+	cases := []struct {
+		name           string
+		kind           string
+		ownerStatus    string
+		ownerInProject bool
+		wantAllowed    bool
+	}{
+		{name: "share rejected when owner disabled", kind: domain.GrantKindShare, ownerStatus: "disabled", ownerInProject: true, wantAllowed: false},
+		{name: "share rejected when owner removed from project", kind: domain.GrantKindShare, ownerStatus: "active", ownerInProject: false, wantAllowed: false},
+		{name: "share allowed when owner active in project", kind: domain.GrantKindShare, ownerStatus: "active", ownerInProject: true, wantAllowed: true},
+		{name: "admin break_glass still allowed when owner offboarded", kind: domain.GrantKindBreakGlass, ownerStatus: "disabled", ownerInProject: false, wantAllowed: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := sqlc.New(mockQueryDB{queryRow: func(query string, _ ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
+					return grantRow("bgg_1", "tnt_1", "prj_1", "ins_1", "usr_owner", "usr_req", domain.BreakGlassActive, tc.kind, exp)
+				case strings.Contains(query, "-- name: GetMembership "):
+					role := authz.Member
+					if tc.kind == domain.GrantKindBreakGlass {
+						role = authz.TenantAdmin
+					}
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "tnt_1"
+						*dest[1].(*string) = "usr_req"
+						*dest[2].(*string) = role
+						*dest[3].(*string) = "active"
+						return nil
+					}}
+				default:
+					t.Fatalf("unexpected query: %s", query)
+					return nil
+				}
+			}})
+			svc := &InstanceAccessService{store: instanceErrorStore{q: q}, clock: fixedClock(now)}
+			row := sqlc.GetInstanceRouteRow{
+				ID:               "ins_1",
+				TenantID:         "tnt_1",
+				ProjectID:        "prj_1",
+				OwnerID:          "usr_owner",
+				State:            string(domain.StateRunning),
+				TenantStatus:     "active",
+				ProjectStatus:    "active",
+				MembershipStatus: tc.ownerStatus,
+				OwnerInProject:   tc.ownerInProject,
+			}
+			_, err := svc.finishRoute(context.Background(), row, "usr_req", false)
+			if tc.wantAllowed && err != nil {
+				t.Fatalf("finishRoute() err = %v, want nil", err)
+			}
+			if !tc.wantAllowed && errs.From(err).Code != errs.CodePermissionDenied {
+				t.Fatalf("finishRoute() err = %v, want PERMISSION_DENIED", err)
+			}
+		})
 	}
 }

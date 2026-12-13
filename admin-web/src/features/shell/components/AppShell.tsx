@@ -11,6 +11,7 @@ import { SectionTabs } from "~/features/shell/components/SectionTabs";
 import { TenantViewBanner } from "~/features/shell/components/TenantViewBanner";
 import { TimeZoneDialog } from "~/features/shell/components/TimeZoneDialog";
 import { TopBar } from "~/features/shell/components/TopBar";
+import { useMe } from "~/features/shell/context";
 import { useShellStore } from "~/features/shell/store";
 import { usePreferenceSync } from "~/features/shell/usePreferenceSync";
 
@@ -22,6 +23,7 @@ function readSidebarDefaultOpen(): boolean {
 
 export function AppShell() {
   usePreferenceSync();
+  const me = useMe();
   const { t } = useTranslation("common");
   const { pathname, searchStr } = useLocation();
   const isPending = useRouterState({ select: (s) => s.status === "pending" });
@@ -32,16 +34,18 @@ export function AppShell() {
   const permissionDeniedNotice = useShellStore((s) => s.permissionDeniedNotice);
 
   useEffect(() => {
+    const store = useShellStore.getState();
+    store.setActiveUserId(me.user.id);
     const search = searchStr ?? "";
-    useShellStore.getState().recordListSearch(pathname, search);
+    store.recordListSearch(pathname, search);
     const full = `${pathname}${search}`;
     if (pathname.startsWith("/t/")) {
-      useShellStore.getState().setLastConsolePath(full);
+      store.setLastConsolePath(full);
     } else if (pathname === "/platform" || pathname.startsWith("/platform/")) {
-      useShellStore.getState().setLastConsolePath(full);
-      useShellStore.getState().setLastPlatformPath(full);
+      store.setLastConsolePath(full);
+      store.setLastPlatformPath(full);
     }
-  }, [pathname, searchStr]);
+  }, [me.user.id, pathname, searchStr]);
 
   useEffect(() => {
     if (permissionDeniedNotice > 0) {

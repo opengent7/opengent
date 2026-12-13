@@ -51,7 +51,16 @@ type ModelGatewaySettingsUpdate struct {
 
 func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in ModelGatewaySettingsUpdate) (domain.ModelGatewaySettings, error) {
 	var out domain.ModelGatewaySettings
+	mayDisableRetention := (in.AllowBodyCapture != nil && !*in.AllowBodyCapture) ||
+		(in.AllowPIIAuditRecords != nil && !*in.AllowPIIAuditRecords) ||
+		(in.AllowUpstreamErrorEcho != nil && !*in.AllowUpstreamErrorEcho)
 	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+		// 严格统一锁序：先取留存咨询锁，再取表行锁，避免与 llm_usage 留存写入（共享咨询锁 -> 外键行锁）产生反向锁序死锁。
+		if mayDisableRetention {
+			if err := q.LockPlatformD129Retention(ctx); err != nil {
+				return err
+			}
+		}
 		if err := q.LockPlatformSettings(ctx); err != nil {
 			return err
 		}
@@ -106,6 +115,19 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 		if err := next.Validate(); err != nil {
 			return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "effort_rounding"})
 		}
+		// 平台关闭 D-129 留存总闸门时递增代次并同步清库，防止跨关闸窗口的在途请求回写历史正文（D-142）。
+		clearBody := cur.AllowBodyCapture && !next.AllowBodyCapture
+		clearPII := cur.AllowPIIAuditRecords && !next.AllowPIIAuditRecords
+		clearErr := cur.AllowUpstreamErrorEcho && !next.AllowUpstreamErrorEcho
+		if clearBody {
+			next.BodyCaptureEpoch++
+		}
+		if clearPII {
+			next.PIIAuditEpoch++
+		}
+		if clearErr {
+			next.UpstreamErrorEchoEpoch++
+		}
 		raw, err := q.SetModelGatewaySettings(ctx, next.JSON())
 		if err != nil {
 			return err
@@ -114,10 +136,6 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 			return err
 		}
 		auditParams := map[string]any{"settings": next, "previous": cur}
-		// 平台关闭 D-129 留存总闸门时同步跨租户物理清除对应历史字段，防止 TTL 内重开开关复活历史明文（D-142）。
-		clearBody := cur.AllowBodyCapture && !next.AllowBodyCapture
-		clearPII := cur.AllowPIIAuditRecords && !next.AllowPIIAuditRecords
-		clearErr := cur.AllowUpstreamErrorEcho && !next.AllowUpstreamErrorEcho
 		if clearBody || clearPII || clearErr {
 			cleared, err := q.ClearAllLLMRequestPayloadFields(ctx, sqlc.ClearAllLLMRequestPayloadFieldsParams{
 				ClearBody:  clearBody,

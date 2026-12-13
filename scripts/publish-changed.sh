@@ -28,6 +28,8 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ROOT"
+# shellcheck source=scripts/t3-version.sh
+. scripts/t3-version.sh
 
 BASE_REF=""
 HEAD_REF="HEAD"
@@ -109,6 +111,11 @@ if [ -z "$VERSION_ARG" ]; then
   fi
 fi
 COMMIT_SHA=$(git rev-parse "$HEAD_REF^{commit}")
+WORKTREE_HEAD_SHA=$(git rev-parse "HEAD^{commit}")
+if [ "$DRY_RUN" -ne 1 ] && [ "$COMMIT_SHA" != "$WORKTREE_HEAD_SHA" ]; then
+  echo "publish-changed: refusing to build/publish with --head '$HEAD_REF' (${COMMIT_SHA:0:10}) != checked-out HEAD (${WORKTREE_HEAD_SHA:0:10}); checkout that commit first or pass --dry-run for planning" >&2
+  exit 2
+fi
 
 if [ -n "$BASE_REF" ] && [ "$TARGETS" = "auto" ]; then
   if base_sha=$(git rev-parse --verify --quiet "$BASE_REF^{commit}" 2>/dev/null) && [ "$base_sha" = "$COMMIT_SHA" ]; then
@@ -190,6 +197,36 @@ if [ "$PUSH" -eq 1 ] && [ -n "$ALIAS_FROM" ] && [ "${#alias_candidates[@]}" -gt 
   fi
 fi
 
+# 保障 node 构建（无论 auto 还是显式 --targets node）不引用缺失的同版本 egress 标签（无 --alias-from 补齐时自动将 egress 加入构建清单）。
+has_node=0
+has_egress=0
+for t in "${build_targets[@]+"${build_targets[@]}"}"; do
+  [ "$t" = "node" ] && has_node=1
+  [ "$t" = "egress" ] && has_egress=1
+done
+for t in "${alias_targets[@]+"${alias_targets[@]}"}"; do
+  [ "$t" = "egress" ] && has_egress=1
+done
+if [ "$has_node" -eq 1 ] && [ "$has_egress" -eq 0 ]; then
+  egress_img="${NAMESPACE}/egress:${VERSION_ARG}"
+  egress_ready=0
+  if [ "$DRY_RUN" -ne 1 ]; then
+    if [ "$PUSH" -eq 1 ]; then
+      if docker buildx imagetools inspect "$egress_img" >/dev/null 2>&1 || docker manifest inspect "$egress_img" >/dev/null 2>&1; then
+        egress_ready=1
+      fi
+    else
+      if docker image inspect "$egress_img" >/dev/null 2>&1; then
+        egress_ready=1
+      fi
+    fi
+  fi
+  if [ "$egress_ready" -eq 0 ]; then
+    echo "==> publish-changed: node requires matching $egress_img; promoting egress to build list"
+    build_targets+=("egress")
+  fi
+fi
+
 # 检查是否需要 gateway 的 T3 制品镜像
 need_gateway=0
 for t in "${build_targets[@]+"${build_targets[@]}"}"; do
@@ -213,6 +250,7 @@ fi
 
 # 1. T3 制品按需检查 / 构建 / 发布（仅当 t3-artifact 受影响，或 gateway/runtime 需要但远端缺失时）
 t3_repo="${T3_ARTIFACT_REPO:-${NAMESPACE}/t3code}"
+export T3_ARTIFACT_REPO="$t3_repo"
 t3_rev=""
 t3_artifact="no-t3-artifact"
 if [ "$need_t3" -eq 1 ] || [ "$need_gateway" -eq 1 ] || [ "$need_runtime" -eq 1 ]; then
@@ -224,11 +262,42 @@ if [ "$need_t3" -eq 1 ] || [ "$need_gateway" -eq 1 ] || [ "$need_runtime" -eq 1 
     t3_artifact="${T3_ARTIFACT:-$t3_image}"
   fi
 
+  t3_recipe_strict=0
+  if [ "$need_t3" -eq 1 ]; then
+    t3_recipe_strict=1
+  elif [ -n "$BASE_REF" ]; then
+    diff_base="$BASE_REF"
+    if [ "$USE_MERGE_BASE" -eq 1 ]; then
+      diff_base=$(git merge-base "$BASE_REF" "$HEAD_REF" 2>/dev/null || printf '%s' "$BASE_REF")
+    fi
+    if ! git rev-parse --verify --quiet "$diff_base^{commit}" >/dev/null 2>&1; then
+      # 无法解析基线提交时 fail-closed，要求严格匹配配方标签。
+      t3_recipe_strict=1
+    elif ! git diff --quiet "$diff_base" "$HEAD_REF" -- runtime/t3/build.Dockerfile 2>/dev/null; then
+      t3_recipe_strict=1
+    fi
+  else
+    # 无 --base 基线可证明 runtime/t3/build.Dockerfile 未变更时按 fail-closed 要求严格匹配配方标签。
+    t3_recipe_strict=1
+  fi
+
   if [ "$SKIP_T3" -ne 1 ]; then
+    recipe_sha=$(t3_recipe_sha)
     t3_exists=0
-    if [ "${T3_PUBLISH_OVERWRITE:-}" != "1" ]; then
-      if docker buildx imagetools inspect "$t3_image" >/dev/null 2>&1 || docker manifest inspect "$t3_image" >/dev/null 2>&1; then
-        t3_exists=1
+    t3_overwrite="${T3_PUBLISH_OVERWRITE:-}"
+    if [ "$t3_overwrite" != "1" ]; then
+      if remote_recipe=$(t3_remote_artifact_recipe "$t3_image"); then
+        if [ -z "$recipe_sha" ]; then
+          t3_exists=1
+        elif [ -n "$remote_recipe" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
+          echo "==> publish-changed: $t3_image recipe $remote_recipe differs from current $recipe_sha; rebuilding"
+          t3_overwrite="1"
+        elif [ "$t3_recipe_strict" -eq 1 ] && [ "$remote_recipe" != "$recipe_sha" ]; then
+          echo "==> publish-changed: $t3_image lacks matching recipe $recipe_sha; rebuilding"
+          t3_overwrite="1"
+        else
+          t3_exists=1
+        fi
       fi
     fi
 
@@ -236,13 +305,13 @@ if [ "$need_t3" -eq 1 ] || [ "$need_gateway" -eq 1 ] || [ "$need_runtime" -eq 1 
       echo "==> publish-changed: [skip] $t3_image already exists in registry"
     elif [ "$need_t3" -eq 1 ] || [ "$need_gateway" -eq 1 ] || [ "$need_runtime" -eq 1 ]; then
       if [ "$DRY_RUN" -eq 1 ]; then
-        echo "==> publish-changed: [dry-run] ./scripts/build-t3-runtime.sh all"
-        [ "$PUSH" -eq 1 ] && echo "==> publish-changed: [dry-run] ./scripts/publish-t3-runtime.sh"
+        echo "==> publish-changed: [dry-run] T3_ARTIFACT_REPO=$t3_repo ./scripts/build-t3-runtime.sh all"
+        [ "$PUSH" -eq 1 ] && echo "==> publish-changed: [dry-run] T3_PUBLISH_OVERWRITE=${t3_overwrite:-0} T3_ARTIFACT_REPO=$t3_repo ./scripts/publish-t3-runtime.sh"
       else
-        echo "==> publish-changed: building missing t3code artifact $t3_image..."
-        ./scripts/build-t3-runtime.sh all
+        echo "==> publish-changed: building missing/stale t3code artifact $t3_image..."
+        T3_ARTIFACT_REPO="$t3_repo" ./scripts/build-t3-runtime.sh all
         if [ "$PUSH" -eq 1 ]; then
-          ./scripts/publish-t3-runtime.sh
+          T3_PUBLISH_OVERWRITE="${t3_overwrite:-0}" T3_ARTIFACT_REPO="$t3_repo" ./scripts/publish-t3-runtime.sh
         fi
       fi
     fi
@@ -320,12 +389,12 @@ if [ "$need_runtime" -eq 1 ]; then
   [ -z "$TOKEN_FILE" ] || rt_cmd+=(--token-file "$TOKEN_FILE")
 
   if [ "$DRY_RUN" -eq 1 ]; then
-    echo "==> publish-changed: [dry-run] ./scripts/fetch-t3-runtime.sh"
+    echo "==> publish-changed: [dry-run] T3_ARTIFACT_REPO=$t3_repo ./scripts/fetch-t3-runtime.sh"
     echo "==> publish-changed: [dry-run] compile og-init & runtime-agent (${arch_list[*]})"
     echo "==> publish-changed: [dry-run] ${rt_cmd[*]}"
   else
     echo "==> publish-changed: ensuring verified local t3-archive..."
-    ./scripts/fetch-t3-runtime.sh
+    T3_REQUIRE_RECIPE_MATCH="${t3_recipe_strict:-0}" T3_ARTIFACT_REPO="$t3_repo" ./scripts/fetch-t3-runtime.sh
     echo "==> publish-changed: compiling og-init and runtime-agent (${arch_list[*]})"
     ldflags="-s -w -X github.com/opengent7/opengent/server/internal/version.Version=${VERSION_ARG} -X github.com/opengent7/opengent/server/internal/version.Commit=${COMMIT_SHA}"
     for a in "${arch_list[@]}"; do

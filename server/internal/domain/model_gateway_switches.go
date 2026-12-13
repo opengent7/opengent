@@ -171,6 +171,10 @@ type ModelGatewaySettings struct {
 	ProviderPluginAllowedSpecs []string `json:"provider_plugin_allowed_specs,omitempty"`
 	BodyCaptureMaxBytes        int      `json:"body_capture_max_bytes"`
 	BodyCaptureRetentionDays   int      `json:"body_capture_retention_days"`
+	// 内部留存策略代次（每次对应总闸门由开转关清库时单调递增），用于拒绝跨关闸窗口的在途流式请求回写历史正文（D-142）。
+	BodyCaptureEpoch       int64 `json:"body_capture_epoch,omitempty"`
+	PIIAuditEpoch          int64 `json:"pii_audit_epoch,omitempty"`
+	UpstreamErrorEchoEpoch int64 `json:"upstream_error_echo_epoch,omitempty"`
 }
 
 func DefaultModelGatewaySettings() ModelGatewaySettings {
@@ -245,30 +249,46 @@ type ModelGatewayD129Switches struct {
 	ModelGatewayPolicySystemPrompt bool `json:"model_gateway_policy_system_prompt"`
 	ModelGatewayPolicyRegex        bool `json:"model_gateway_policy_regex"`
 	ModelGatewayProviderPlugins    bool `json:"model_gateway_provider_plugins"`
+	// 内部留存策略代次（每次租户开关由开转关清库时单调递增，D-142）。
+	ModelGatewayBodyCaptureEpoch       int64 `json:"model_gateway_body_capture_epoch,omitempty"`
+	ModelGatewayPIIAuditEpoch          int64 `json:"model_gateway_pii_audit_epoch,omitempty"`
+	ModelGatewayUpstreamErrorEchoEpoch int64 `json:"model_gateway_upstream_error_echo_epoch,omitempty"`
 }
 
 // EffectiveModelGatewayD129 运行时双层合取结果（platform && tenant）。
 type EffectiveModelGatewayD129 struct {
-	BodyCapture              bool
-	PIIAuditRecords          bool
-	UpstreamErrorEcho        bool
-	PolicySystemPrompt       bool
-	PolicyRegex              bool
-	ProviderPlugins          bool
-	BodyCaptureMaxBytes      int
-	BodyCaptureRetentionDays int
+	BodyCapture                    bool
+	PIIAuditRecords                bool
+	UpstreamErrorEcho              bool
+	PolicySystemPrompt             bool
+	PolicyRegex                    bool
+	ProviderPlugins                bool
+	BodyCaptureMaxBytes            int
+	BodyCaptureRetentionDays       int
+	PlatformBodyCaptureEpoch       int64
+	TenantBodyCaptureEpoch         int64
+	PlatformPIIAuditEpoch          int64
+	TenantPIIAuditEpoch            int64
+	PlatformUpstreamErrorEchoEpoch int64
+	TenantUpstreamErrorEchoEpoch   int64
 }
 
 func ComputeEffectiveModelGatewayD129(platform ModelGatewaySettings, tenant ModelGatewayD129Switches) EffectiveModelGatewayD129 {
 	return EffectiveModelGatewayD129{
-		BodyCapture:              platform.AllowBodyCapture && tenant.ModelGatewayBodyCapture,
-		PIIAuditRecords:          platform.AllowPIIAuditRecords && tenant.ModelGatewayPIIAuditRecords,
-		UpstreamErrorEcho:        platform.AllowUpstreamErrorEcho && tenant.ModelGatewayUpstreamErrorEcho,
-		PolicySystemPrompt:       platform.AllowPolicySystemPrompt && tenant.ModelGatewayPolicySystemPrompt,
-		PolicyRegex:              platform.AllowPolicyRegex && tenant.ModelGatewayPolicyRegex,
-		ProviderPlugins:          platform.AllowProviderPlugins && tenant.ModelGatewayProviderPlugins,
-		BodyCaptureMaxBytes:      platform.EffectiveBodyCaptureMaxBytes(),
-		BodyCaptureRetentionDays: platform.EffectiveBodyCaptureRetentionDays(),
+		BodyCapture:                    platform.AllowBodyCapture && tenant.ModelGatewayBodyCapture,
+		PIIAuditRecords:                platform.AllowPIIAuditRecords && tenant.ModelGatewayPIIAuditRecords,
+		UpstreamErrorEcho:              platform.AllowUpstreamErrorEcho && tenant.ModelGatewayUpstreamErrorEcho,
+		PolicySystemPrompt:             platform.AllowPolicySystemPrompt && tenant.ModelGatewayPolicySystemPrompt,
+		PolicyRegex:                    platform.AllowPolicyRegex && tenant.ModelGatewayPolicyRegex,
+		ProviderPlugins:                platform.AllowProviderPlugins && tenant.ModelGatewayProviderPlugins,
+		BodyCaptureMaxBytes:            platform.EffectiveBodyCaptureMaxBytes(),
+		BodyCaptureRetentionDays:       platform.EffectiveBodyCaptureRetentionDays(),
+		PlatformBodyCaptureEpoch:       platform.BodyCaptureEpoch,
+		TenantBodyCaptureEpoch:         tenant.ModelGatewayBodyCaptureEpoch,
+		PlatformPIIAuditEpoch:          platform.PIIAuditEpoch,
+		TenantPIIAuditEpoch:            tenant.ModelGatewayPIIAuditEpoch,
+		PlatformUpstreamErrorEchoEpoch: platform.UpstreamErrorEchoEpoch,
+		TenantUpstreamErrorEchoEpoch:   tenant.ModelGatewayUpstreamErrorEchoEpoch,
 	}
 }
 

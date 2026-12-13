@@ -120,6 +120,7 @@ export function MarketplaceInstallDialog({
             : {}),
           ...(bindings.length > 0 ? { bindings } : {}),
         },
+        headers: { "X-OpenGent-Tenant": tenant },
       });
     },
     invalidate: [capKeys.all(tenant)],

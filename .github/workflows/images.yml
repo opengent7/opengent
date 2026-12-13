@@ -43,14 +43,20 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
-# 每个提交单独成组、不取消：main 上的每个提交都按其改动范围完成增量发布，避免按引用分组丢掉中间提交。
+# 所有会修改 latest 的主干发布与手动 tag_latest=true 统一纳入 images-main 串行队列（cancel-in-progress: false），
+# 避免并发推送或手动回标互相竞态 latest 或漏掉中间提交；不改 latest 的标签/手动触发按 ref/run_id 隔离。
 concurrency:
-  group: images-${{ github.sha }}
+  group: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.tag_latest)) && 'images-main' || format('images-{0}-{1}', github.ref, github.run_id) }}
   cancel-in-progress: false
 
 env:
   NAMESPACE: registry.cn-hangzhou.aliyuncs.com/opengent
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   plan:
@@ -63,6 +69,7 @@ jobs:
       alias_from: ${{ steps.detect.outputs.alias_from }}
       need_platform: ${{ steps.detect.outputs.need_platform }}
       need_runtime: ${{ steps.detect.outputs.need_runtime }}
+      t3_recipe_changed: ${{ steps.detect.outputs.t3_recipe_changed }}
       run_publish: ${{ steps.detect.outputs.run_publish }}
       tag_latest: ${{ steps.detect.outputs.tag_latest }}
     steps:
@@ -73,12 +80,14 @@ jobs:
         id: detect
         env:
           BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
           INPUT_TARGETS: ${{ inputs.targets }}
           INPUT_BASE_REF: ${{ inputs.base_ref }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_ALIAS_UNCHANGED: ${{ inputs.alias_unchanged }}
           INPUT_TAG_LATEST: ${{ inputs.tag_latest }}
         run: |
+          set -euo pipefail
           if [ -n "$INPUT_VERSION" ]; then
             ver="$INPUT_VERSION"
           elif [ "${GITHUB_REF_TYPE}" = tag ]; then
@@ -86,9 +95,23 @@ jobs:
           else
             ver="${GITHUB_SHA::7}"
           fi
+          # 对全部路径最终解析出的 ver 统一做单行 Docker tag 与保留标签校验（防止手动选择 refs/tags/latest 留空 version 绕过串行组直接覆盖 latest）。
+          if ! [[ "$ver" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "ERROR: invalid version tag '$ver' (must be single-line Docker tag matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$)" >&2
+            exit 1
+          fi
+          case "$(printf '%s' "$ver" | tr '[:upper:]' '[:lower:]')" in
+            latest|main|master)
+              echo "ERROR: reserved tag '$ver' is not allowed as version; use tag_latest=true to promote latest safely" >&2
+              exit 1
+              ;;
+          esac
 
           targets="auto"
           base_ref=""
+          rt_base_ref=""
+          force_platform_all="false"
+          force_runtime="false"
           alias_from=""
           tag_latest="false"
 
@@ -111,8 +134,126 @@ jobs:
             fi
             alias_from=""
           else
-            base_ref="$BEFORE_SHA"
-            alias_from="latest"
+            # 分别维护主干 platform（publish 作业）与 runtime 作业的独立成功基线，并纳入所有可能修改 latest 的手动 workflow_dispatch：
+            # 1. 若最近一次 clean main publish 之后存在失败/中止的 publish 作业，或存在任一尝试执行 Tag latest 的手动 workflow_dispatch（无论来自哪条分支、成败与否），
+            #    平台组件均 fail-closed 全量重建并重新晋升全部 latest，防止从污染或偏离主干的 latest 创建别名；
+            # 2. 若最近存在失败的 main runtime 作业，继续回溯到上一个 runtime=success 祖先计算增量（找不到则 fail-closed 重建 runtime）；
+            # 3. 历史查询任一步失败时，平台与 runtime 均 fail-closed 全量构建。
+            last_pub_ok=""
+            pub_done="false"
+            pub_dirty="false"
+            last_rt_ok=""
+            rt_done="false"
+            rt_saw_failure="false"
+            history_ok="true"
+            if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+              if runs_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs?status=completed&per_page=30" --jq '.workflow_runs[] | "\(.id) \(.run_attempt) \(.event) \(.head_branch) \(.head_sha)"'); then
+                while IFS=' ' read -r run_id run_attempt ev_name head_branch cand; do
+                  [ -n "$run_id" ] && [ -n "$run_attempt" ] && [ -n "$ev_name" ] && [ -n "$cand" ] || continue
+                  [ "$run_id" = "${GITHUB_RUN_ID:-}" ] && continue
+
+                  if [ "$ev_name" = "workflow_dispatch" ]; then
+                    if [ "$pub_done" != "true" ]; then
+                      # 查询 filter=all 聚合该 workflow run 的全部 attempt，先单独捕获 gh api 退出码防管道掩盖分页/首请求失败。
+                      if ! raw_jobs=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100"); then
+                        history_ok="false"
+                        break
+                      fi
+                      if ! all_jobs_json=$(jq -s '{jobs: [.[].jobs[]]}' <<< "$raw_jobs"); then
+                        history_ok="false"
+                        break
+                      fi
+                      any_tag_mutated=$(jq -r '[.jobs[] | select(.name == "publish") | .steps[]? | select(.name == "Tag latest (changed components only)") | select((.conclusion // "") != "skipped")] | length' <<< "$all_jobs_json")
+                      any_pub_no_tag_step=$(jq -r '[.jobs[] | select(.name == "publish") | select((.conclusion // "") == "failure" or (.conclusion // "") == "cancelled" or (.conclusion // "") == "timed_out") | select(([.steps[]? | select(.name == "Tag latest (changed components only)")] | length) == 0)] | length' <<< "$all_jobs_json")
+                      if [ "${any_tag_mutated:-0}" -gt 0 ] || [ "${any_pub_no_tag_step:-0}" -gt 0 ]; then
+                        pub_dirty="true"
+                        pub_done="true"
+                      fi
+                    fi
+                    if [ "$pub_done" = "true" ] && [ "$rt_done" = "true" ]; then
+                      break
+                    fi
+                    continue
+                  fi
+
+                  [ "$ev_name" = "push" ] && [ "$head_branch" = "main" ] || continue
+                  [ "$cand" = "$GITHUB_SHA" ] && continue
+                  git cat-file -e "${cand}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$cand" HEAD 2>/dev/null || continue
+                  if ! raw_jobs=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100"); then
+                    history_ok="false"
+                    break
+                  fi
+                  if ! all_jobs_json=$(jq -s '{jobs: [.[].jobs[]]}' <<< "$raw_jobs"); then
+                    history_ok="false"
+                    break
+                  fi
+                  plan_conc=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select(.name == "plan" and (.run_attempt // $a) == $a) | .conclusion] | first // ""' <<< "$all_jobs_json")
+                  pub_conc=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select(.name == "publish" and (.run_attempt // $a) == $a) | .conclusion] | first // ""' <<< "$all_jobs_json")
+                  rt_conc=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select(.name == "runtime" and (.run_attempt // $a) == $a) | .conclusion] | first // ""' <<< "$all_jobs_json")
+                  any_earlier_tag_mutated=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select(.name == "publish" and (.run_attempt // $a) < $a) | .steps[]? | select(.name == "Tag latest (changed components only)") | select((.conclusion // "") != "skipped")] | length' <<< "$all_jobs_json")
+                  any_pub_failed=$(jq -r '[.jobs[] | select(.name == "publish") | select((.conclusion // "") == "failure" or (.conclusion // "") == "cancelled" or (.conclusion // "") == "timed_out")] | length' <<< "$all_jobs_json")
+
+                  if [ "$pub_done" != "true" ]; then
+                    if [ "$pub_conc" = "success" ]; then
+                      last_pub_ok="$cand"
+                      pub_done="true"
+                    elif [ "$pub_conc" = "skipped" ] && [ "$plan_conc" = "success" ] && [ "${any_earlier_tag_mutated:-0}" -eq 0 ] && [ "${any_pub_failed:-0}" -eq 0 ]; then
+                      last_pub_ok="$cand"
+                      pub_done="true"
+                    elif [ "$pub_conc" = "failure" ] || [ "$pub_conc" = "cancelled" ] || [ "$pub_conc" = "timed_out" ] || [ "${any_earlier_tag_mutated:-0}" -gt 0 ] || [ "${any_pub_failed:-0}" -gt 0 ]; then
+                      # 任一 attempt 失败或曾触碰 Tag latest 都可能留下部分晋升的 latest，强制全量重建并重写全部 latest。
+                      pub_dirty="true"
+                      pub_done="true"
+                    fi
+                  fi
+
+                  if [ "$rt_done" != "true" ]; then
+                    if [ "$rt_conc" = "success" ]; then
+                      last_rt_ok="$cand"
+                      rt_done="true"
+                    elif [ "$rt_conc" = "skipped" ] && [ "$plan_conc" = "success" ] && [ "$rt_saw_failure" != "true" ]; then
+                      last_rt_ok="$cand"
+                      rt_done="true"
+                    elif [ "$rt_conc" = "failure" ] || [ "$rt_conc" = "cancelled" ] || [ "$rt_conc" = "timed_out" ]; then
+                      rt_saw_failure="true"
+                    fi
+                  fi
+
+                  if [ "$pub_done" = "true" ] && [ "$rt_done" = "true" ]; then
+                    break
+                  fi
+                done <<< "$runs_json"
+              else
+                history_ok="false"
+              fi
+            fi
+            if [ "$history_ok" != "true" ]; then
+              echo "WARNING: failed to query prior main publish/runtime job history; failing closed to full build" >&2
+              targets="all"
+              alias_from=""
+              force_runtime="true"
+            else
+              if [ "$pub_dirty" = "true" ]; then
+                echo "WARNING: detected failed/interrupted prior publish job (possible partial latest promotion); rebuilding all platform targets" >&2
+                force_platform_all="true"
+                alias_from=""
+              elif [ -n "$last_pub_ok" ]; then
+                base_ref="$last_pub_ok"
+                echo "using last clean main publish baseline: $base_ref"
+                alias_from="latest"
+              else
+                echo "no prior clean main publish ancestor found; building full platform targets"
+                force_platform_all="true"
+                alias_from=""
+              fi
+              if [ -n "$last_rt_ok" ]; then
+                rt_base_ref="$last_rt_ok"
+                echo "using last clean main runtime baseline: $rt_base_ref"
+              else
+                echo "no prior clean main runtime ancestor found; rebuilding runtime"
+                force_runtime="true"
+              fi
+            fi
             [ "${GITHUB_REF}" = "refs/heads/main" ] && tag_latest="true"
           fi
 
@@ -124,10 +265,17 @@ jobs:
           plan_env=$(scripts/detect-publish-targets.sh "${detect_args[@]}" --format env)
           eval "$plan_env"
 
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+          if [ "$force_platform_all" = "true" ] || [ "${GITHUB_REF_TYPE}" = tag ]; then
             PLATFORM_TARGETS="server gateway node egress operator relay"
             ALIAS_TARGETS=""
             NEED_PLATFORM=1
+          fi
+
+          if [ "$force_runtime" = "true" ]; then
+            NEED_RUNTIME=1
+          elif [ -n "$rt_base_ref" ] && [ "$rt_base_ref" != "$base_ref" ]; then
+            rt_env=$(scripts/detect-publish-targets.sh --head HEAD --base "$rt_base_ref" --format env)
+            NEED_RUNTIME=$(awk -F= '$1 == "NEED_RUNTIME" { print $2 }' <<< "$rt_env")
           fi
 
           run_publish="false"
@@ -137,11 +285,27 @@ jobs:
             run_publish="true"
           fi
 
+          t3_recipe_changed="false"
+          if [ -z "$base_ref" ] && [ -z "$rt_base_ref" ]; then
+            # 无任何历史基线可证明 runtime/t3/build.Dockerfile 未变更时按 fail-closed 要求严格匹配配方标签。
+            t3_recipe_changed="true"
+          else
+            for ref in "$base_ref" "$rt_base_ref"; do
+              [ -n "$ref" ] || continue
+              if ! git rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1; then
+                t3_recipe_changed="true"
+              elif ! git diff --quiet "$ref" HEAD -- runtime/t3/build.Dockerfile 2>/dev/null; then
+                t3_recipe_changed="true"
+              fi
+            done
+          fi
+
           {
             echo "platform_targets=${PLATFORM_TARGETS:-}"
             echo "alias_targets=${ALIAS_TARGETS:-}"
             echo "need_platform=$([ "${NEED_PLATFORM:-0}" = "1" ] && echo true || echo false)"
             echo "need_runtime=$([ "${NEED_RUNTIME:-0}" = "1" ] && echo true || echo false)"
+            echo "t3_recipe_changed=$t3_recipe_changed"
             echo "version=$ver"
             echo "alias_from=$alias_from"
             echo "run_publish=$run_publish"
@@ -174,13 +338,16 @@ jobs:
             read -r -a build_list <<< "$PLAN_BUILD"
           fi
           alias_list=()
+          alias_refs=()
           if [ -n "$ALIAS_FROM" ] && [ "$ALIAS_FROM" != "$VERSION" ] && [ -n "$PLAN_ALIAS" ]; then
             read -r -a candidates <<< "$PLAN_ALIAS"
             for c in "${candidates[@]}"; do
-              if docker buildx imagetools inspect "${NAMESPACE}/${c}:${ALIAS_FROM}" >/dev/null 2>&1; then
+              digest=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${NAMESPACE}/${c}:${ALIAS_FROM}" 2>/dev/null | tr -d '"' || true)
+              if [ -n "$digest" ] && [[ "$digest" == sha256:* ]]; then
                 alias_list+=("$c")
+                alias_refs+=("${c}=${NAMESPACE}/${c}@${digest}")
               else
-                echo "${NAMESPACE}/${c}:${ALIAS_FROM} missing in registry; promoting $c to build list"
+                echo "${NAMESPACE}/${c}:${ALIAS_FROM} missing or digest unresolved in registry; promoting $c to build list"
                 build_list+=("$c")
               fi
             done
@@ -201,12 +368,15 @@ jobs:
           [ "${#build_list[@]}" -gt 0 ] && build_joined="${build_list[*]}"
           alias_joined=""
           [ "${#alias_list[@]}" -gt 0 ] && alias_joined="${alias_list[*]}"
+          alias_refs_joined=""
+          [ "${#alias_refs[@]}" -gt 0 ] && alias_refs_joined="${alias_refs[*]}"
 
           echo "build targets: ${build_joined:-none}"
           echo "alias targets: ${alias_joined:-none} (from ${ALIAS_FROM:-none})"
           {
             echo "build_targets=$build_joined"
             echo "alias_targets=$alias_joined"
+            echo "alias_refs=$alias_refs_joined"
             echo "need_go=$need_go"
             echo "need_qemu=$need_qemu"
             echo "need_gateway=$need_gateway"
@@ -234,58 +404,130 @@ jobs:
           platforms: arm64
       - uses: docker/setup-buildx-action@v4
         if: steps.resolve.outputs.need_go == 'true'
-      # 一次 bake 仅构建并推送受影响组件（共享构建上下文与公共阶段）。
+      # 一次 bake 仅构建并推送受影响组件（共享构建上下文与公共阶段），并将本次产出的不可变 digest 写入 metadata 文件供 latest 晋升复用。
       - name: Build and push changed components
+        id: bake
         if: steps.resolve.outputs.need_go == 'true'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ github.sha }}
           BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
           NEED_GATEWAY: ${{ steps.resolve.outputs.need_gateway }}
+          T3_RECIPE_CHANGED: ${{ needs.plan.outputs.t3_recipe_changed }}
         run: |
+          # shellcheck source=scripts/t3-version.sh
+          . scripts/t3-version.sh
           t3_artifact="no-t3-artifact"
           if [ "$NEED_GATEWAY" = "true" ]; then
             t3_rev=$(git ls-tree HEAD t3code | awk '{print substr($3, 1, 10)}')
             [ -n "$t3_rev" ] || { echo "cannot resolve t3code gitlink at HEAD" >&2; exit 1; }
             t3_artifact="${NAMESPACE}/t3code:${t3_rev}"
-            if ! docker buildx imagetools inspect "$t3_artifact" >/dev/null 2>&1; then
+            recipe_sha=$(t3_recipe_sha)
+            if ! remote_recipe=$(t3_remote_artifact_recipe "$t3_artifact"); then
               echo "missing t3code artifact image $t3_artifact; run make t3-runtime && make t3-publish before pushing the t3code gitlink" >&2
               exit 1
             fi
+            if [ -n "$recipe_sha" ]; then
+              if [ -n "$remote_recipe" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
+                echo "stale t3code artifact $t3_artifact: recipe $remote_recipe != $recipe_sha; run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
+                exit 1
+              fi
+              if [ "$T3_RECIPE_CHANGED" = "true" ] && [ "$remote_recipe" != "$recipe_sha" ]; then
+                echo "stale t3code artifact $t3_artifact after runtime/t3/build.Dockerfile change (missing matching recipe $recipe_sha); run make t3-runtime && T3_PUBLISH_OVERWRITE=1 make t3-publish" >&2
+                exit 1
+              fi
+            fi
           fi
           read -r -a targets <<< "$BUILD_TARGETS"
+          meta_file="${RUNNER_TEMP}/bake-metadata.json"
           T3_ARTIFACT="$t3_artifact" docker buildx bake -f deploy/docker/docker-bake.hcl \
+            --metadata-file "$meta_file" \
             --set '*.cache-from=type=gha,scope=platform-images' \
             --set '*.cache-to=type=gha,mode=max,scope=platform-images' \
             --push "${targets[@]}"
-      # 服务端零上传别称未改动组件，确保 VERSION 标签集合完整。
-      - name: Fast-alias unchanged components
-        if: steps.resolve.outputs.alias_targets != ''
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          ALIAS_FROM: ${{ needs.plan.outputs.alias_from }}
-          ALIAS_TARGETS: ${{ steps.resolve.outputs.alias_targets }}
-        run: |
-          read -r -a targets <<< "$ALIAS_TARGETS"
+          built_refs=()
           for c in "${targets[@]}"; do
-            echo "aliasing ${NAMESPACE}/${c}:${VERSION} <- ${ALIAS_FROM}"
-            docker buildx imagetools create -t "${NAMESPACE}/${c}:${VERSION}" "${NAMESPACE}/${c}:${ALIAS_FROM}"
+            digest=$(jq -r --arg t "$c" '.[$t]["containerimage.digest"] // empty' "$meta_file")
+            [ -n "$digest" ] && [[ "$digest" == sha256:* ]] || { echo "failed to read built digest for $c from bake metadata" >&2; exit 1; }
+            built_refs+=("${c}=${NAMESPACE}/${c}@${digest}")
           done
-      # 仅在本提交仍是 main 最新提交时，只移动本次实际构建组件的 latest 标签（未改动组件维持原 latest 不变）。
-      - name: Tag latest (changed components only)
-        if: needs.plan.outputs.tag_latest == 'true' && steps.resolve.outputs.build_targets != ''
+          echo "built_refs=${built_refs[*]}" >> "$GITHUB_OUTPUT"
+      # 服务端零上传别称未改动组件（按 resolve 阶段锁定的不可变 digest 晋升），确保 VERSION 标签集合完整。
+      - name: Fast-alias unchanged components
+        if: steps.resolve.outputs.alias_refs != ''
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-          BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
+          ALIAS_REFS: ${{ steps.resolve.outputs.alias_refs }}
+        run: |
+          read -r -a entries <<< "$ALIAS_REFS"
+          for entry in "${entries[@]}"; do
+            c="${entry%%=*}"
+            src_ref="${entry#*=}"
+            echo "aliasing ${NAMESPACE}/${c}:${VERSION} <- ${src_ref}"
+            docker buildx imagetools create -t "${NAMESPACE}/${c}:${VERSION}" "$src_ref"
+          done
+      # 在串行 images-main 队列中，仅当确认不存在更新的主干 publish 作业已成功时，按本次 bake 输出的不可变 digest 晋升 latest（查询失败 fail-closed）。
+      - name: Tag latest (changed components only)
+        if: needs.plan.outputs.tag_latest == 'true' && steps.bake.outputs.built_refs != ''
+        env:
+          BUILT_REFS: ${{ steps.bake.outputs.built_refs }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
-            head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
-            if [ "$head" != "$GITHUB_SHA" ]; then echo "main has moved to $head; latest left alone"; exit 0; fi
+            # 按页遍历全部 completed main push 记录（每页 100 条），直到遇到当前提交或更早祖先为止，
+            # 防止连续超过 15 次跳过 publish 的提交遮蔽位于后面的较新成功发布。
+            page=1
+            stop_scan="false"
+            while [ "$stop_scan" != "true" ]; do
+              page_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs?branch=main&event=push&status=completed&per_page=100&page=${page}" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"') || {
+                echo "ERROR: failed to verify main publish order via GitHub API (page ${page}); refusing to mutate latest" >&2
+                exit 1
+              }
+              [ -n "$page_runs" ] || break
+              run_count=0
+              while IFS=' ' read -r run_id sha; do
+                [ -n "$run_id" ] && [ -n "$sha" ] || continue
+                run_count=$((run_count + 1))
+                if [ "$sha" = "$GITHUB_SHA" ]; then
+                  stop_scan="true"
+                  break
+                fi
+                cmp=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${sha}" --jq .status) || {
+                  echo "ERROR: failed to compare ${GITHUB_SHA} with ${sha}; refusing to mutate latest" >&2
+                  exit 1
+                }
+                if [ "$cmp" = "behind" ] || [ "$cmp" = "identical" ]; then
+                  stop_scan="true"
+                  break
+                fi
+                if [ "$cmp" = "ahead" ]; then
+                  # 聚合较新主干提交的全部 attempt（filter=all），防止 attempt 1 已成功晋升 latest 而 attempt 2 重跑失败时被旧提交回退覆盖。
+                  if ! raw_jobs=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=all&per_page=100"); then
+                    echo "ERROR: failed to inspect publish job history for newer run ${run_id}; refusing to mutate latest" >&2
+                    exit 1
+                  fi
+                  if ! all_jobs_json=$(jq -s '{jobs: [.[].jobs[]]}' <<< "$raw_jobs"); then
+                    echo "ERROR: failed to parse publish job history for newer run ${run_id}; refusing to mutate latest" >&2
+                    exit 1
+                  fi
+                  newer_promoted=$(jq -r '[.jobs[] | select(.name == "publish") | select((.conclusion // "") == "success" or ([.steps[]? | select(.name == "Tag latest (changed components only)") | select((.conclusion // "") != "skipped")] | length) > 0)] | length' <<< "$all_jobs_json")
+                  if [ "${newer_promoted:-0}" -gt 0 ]; then
+                    echo "newer main publish $sha (run $run_id) already succeeded or promoted latest; latest left alone"
+                    exit 0
+                  fi
+                fi
+              done <<< "$page_runs"
+              [ "$run_count" -lt 100 ] && break
+              page=$((page + 1))
+            done
           fi
-          read -r -a targets <<< "$BUILD_TARGETS"
-          for c in "${targets[@]}"; do
-            docker buildx imagetools create -t "${NAMESPACE}/${c}:latest" "${NAMESPACE}/${c}:${VERSION}"
+          read -r -a entries <<< "$BUILT_REFS"
+          for entry in "${entries[@]}"; do
+            c="${entry%%=*}"
+            src_ref="${entry#*=}"
+            echo "promoting ${NAMESPACE}/${c}:latest <- ${src_ref}"
+            docker buildx imagetools create -t "${NAMESPACE}/${c}:latest" "$src_ref"
           done
 
   runtime:
@@ -311,6 +553,8 @@ jobs:
           username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
           password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
       - name: Fetch verified T3 runtime archive
+        env:
+          T3_REQUIRE_RECIPE_MATCH: ${{ needs.plan.outputs.t3_recipe_changed == 'true' && '1' || '0' }}
         run: make t3-fetch
       - name: Build and push multi-arch Runtime image
         id: push

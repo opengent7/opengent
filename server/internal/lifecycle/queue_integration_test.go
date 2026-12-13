@@ -495,3 +495,72 @@ func TestWakeOperationWakesSnoozedJobWithoutRevivingCompletedJob(t *testing.T) {
 		t.Fatalf("completed job was revived to %q", compState)
 	}
 }
+
+func TestReenqueueOperationClearsLegacyCompletedUniqueMask(t *testing.T) {
+	ctx := context.Background()
+	db, logger := startQueueDB(t)
+	queue, _, err := NewQueue(db.Pool(), NewController(Options{Logger: logger}), 0, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a pre-upgrade V2 job inserted with River's default unique_states bitmask
+	// (which includes JobStateCompleted) and finalized as completed while the operation stayed active.
+	legacyOpts := &river.InsertOpts{
+		Queue:       QueueOperationV2,
+		MaxAttempts: 10,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:  true,
+			ByQueue: true,
+			ByState: rivertype.UniqueOptsByStateDefault(),
+		},
+	}
+	legacy, err := queue.client.Insert(ctx, OperationArgs{TenantID: "tnt_re", OperationID: "op_legacy_comp"}, legacyOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool().Exec(ctx, `UPDATE river_job SET state='completed', finalized_at=now() WHERE id=$1`, legacy.Job.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := queue.OperationJobState(ctx, nil, "tnt_re", "op_legacy_comp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Live || st.DeadCount != 1 {
+		t.Fatalf("OperationJobState after completed job = %+v, want live=false dead_count=1", st)
+	}
+
+	tx, err := db.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inserted, err := queue.ReenqueueOperation(ctx, tx, "tnt_re", "op_legacy_comp")
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !inserted {
+		t.Fatal("ReenqueueOperation was blocked by legacy completed job unique mask")
+	}
+
+	// A concurrent reenqueue while the newly inserted job is still available must deduplicate.
+	tx2, err := db.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inserted2, err := queue.ReenqueueOperation(ctx, tx2, "tnt_re", "op_legacy_comp")
+	if err != nil {
+		_ = tx2.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err := tx2.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if inserted2 {
+		t.Fatal("ReenqueueOperation must deduplicate while an active job is live")
+	}
+}

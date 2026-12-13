@@ -42,6 +42,7 @@ export function SignupVerifyPage() {
         await navigate({ to: "/t/$tenantSlug", params: { tenantSlug: result.tenant_slug } });
       }
     } catch (err) {
+      if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
       setError(err);
     } finally {
       setBusy(false);

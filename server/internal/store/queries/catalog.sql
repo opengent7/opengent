@@ -51,6 +51,23 @@ INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_
 VALUES ($1, $2, $3, $4, $5, $6, $7, sqlc.arg('features')::text[], sqlc.arg('installed_clis')::jsonb, sqlc.arg('manifest_source'), COALESCE(sqlc.arg('cli_order')::text[], '{}'::text[]))
 RETURNING *;
 
+-- name: BackfillRuntimeVersionManifestMetadata :one
+-- 仅在同 digest 已有记录缺失 installed_clis 或 cli_order 时安全补齐元数据，不覆盖已有非空字段或变更状态。
+UPDATE runtime_versions
+SET installed_clis = CASE
+        WHEN installed_clis = '{}'::jsonb AND sqlc.arg('installed_clis')::jsonb <> '{}'::jsonb
+        THEN sqlc.arg('installed_clis')::jsonb
+        ELSE installed_clis
+    END,
+    cli_order = CASE
+        WHEN COALESCE(array_length(cli_order, 1), 0) = 0 AND COALESCE(array_length(sqlc.arg('cli_order')::text[], 1), 0) > 0
+        THEN sqlc.arg('cli_order')::text[]
+        ELSE cli_order
+    END,
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
+
 -- name: GetRuntimeVersionVariant :one
 SELECT * FROM runtime_version_variants
 WHERE runtime_version_id = $1 AND variant_key = $2 AND platform = $3;

@@ -85,3 +85,30 @@ func cliOverrideInstallOf(ov adapter.CLIOverride) (oginit.ACPInstall, error) {
 	}
 	return in, nil
 }
+
+// mergePreservedCLIOverrides 在 PreserveCLIOverrides=true 时保留之前已确认的覆盖状态，
+// 仅用本次新同步结果覆盖同 key 条目，防止控制面短暂故障清空 a.cliOverrides。
+func mergePreservedCLIOverrides(prev *[]ACPAgentStatus, next []ACPAgentStatus) []ACPAgentStatus {
+	if prev == nil || len(*prev) == 0 {
+		return next
+	}
+	if len(next) == 0 {
+		out := make([]ACPAgentStatus, len(*prev))
+		copy(out, *prev)
+		return out
+	}
+	seen := make(map[string]struct{}, len(next))
+	for _, st := range next {
+		if st.Key != "" {
+			seen[st.Key] = struct{}{}
+		}
+	}
+	out := make([]ACPAgentStatus, 0, len(*prev)+len(next))
+	for _, st := range *prev {
+		if _, replaced := seen[st.Key]; !replaced {
+			out = append(out, st)
+		}
+	}
+	out = append(out, next...)
+	return out
+}

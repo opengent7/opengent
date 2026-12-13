@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -70,10 +71,12 @@ func (c *Controller) sweepIdle(ctx context.Context) error {
 	return idleErr
 }
 
-const (
-	stuckDeletingBatch          = 100
-	stuckDeletingAlertThreshold = 5
+var (
+	stuckDeletingBatch    = 100
+	stuckDeletingMaxPages = 50
 )
+
+const stuckDeletingAlertThreshold = 5
 
 func stuckDeletingBackoff(failedCount int64) time.Duration {
 	if failedCount <= 0 {
@@ -83,78 +86,227 @@ func stuckDeletingBackoff(failedCount int64) time.Duration {
 	return min(time.Minute<<shift, time.Hour)
 }
 
+func latestTimestamp(ts ...pgtype.Timestamptz) time.Time {
+	var out time.Time
+	for _, t := range ts {
+		if t.Valid && t.Time.After(out) {
+			out = t.Time
+		}
+	}
+	return out
+}
+
+func cursorAtOrAfter(aTime pgtype.Timestamptz, aID string, bTime pgtype.Timestamptz, bID pgtype.Text) bool {
+	if !bTime.Valid || !bID.Valid {
+		return false
+	}
+	if aTime.Time.After(bTime.Time) {
+		return true
+	}
+	if aTime.Time.Before(bTime.Time) {
+		return false
+	}
+	return aID >= bID.String
+}
+
 func (c *Controller) sweepStuckDeleting(ctx context.Context, now time.Time) error {
 	if c.o.Store == nil || c.queue == nil {
 		return nil
 	}
-	var candidates []sqlc.AgentInstance
-	if err := c.o.Store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		candidates, err = q.ListStuckDeletingInstances(ctx, stuckDeletingBatch)
-		return err
-	}); err != nil {
-		return fmt.Errorf("list stuck deleting instances: %w", err)
-	}
-	for _, cand := range candidates {
+	c.stuckCursorMu.Lock()
+	afterStateChangedAt := c.stuckAfterStateChangedAt
+	afterID := c.stuckAfterID
+	c.stuckCursorMu.Unlock()
+
+	defer func() {
+		c.stuckCursorMu.Lock()
+		c.stuckAfterStateChangedAt = afterStateChangedAt
+		c.stuckAfterID = afterID
+		c.stuckCursorMu.Unlock()
+	}()
+
+	initialStateChangedAt := afterStateChangedAt
+	initialID := afterID
+	startedWithCursor := afterStateChangedAt.Valid && afterID.Valid
+	wrapped := false
+	retried := 0
+
+	for page := 0; page < stuckDeletingMaxPages && retried < stuckDeletingBatch; page++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := c.tx(ctx, cand.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
-			inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: cand.TenantID, ID: cand.ID})
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && inst.State != string(domain.StateDeleting)) {
-				return nil
+		var candidates []sqlc.AgentInstance
+		if err := c.o.Store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			var err error
+			candidates, err = q.ListStuckDeletingInstances(ctx, sqlc.ListStuckDeletingInstancesParams{
+				AfterStateChangedAt: afterStateChangedAt,
+				AfterID:             afterID,
+				MaxRows:             int32(stuckDeletingBatch), //nolint:gosec // bounded small batch size
+			})
+			return err
+		}); err != nil {
+			return fmt.Errorf("list stuck deleting instances: %w", err)
+		}
+		if len(candidates) == 0 {
+			afterStateChangedAt = pgtype.Timestamptz{}
+			afterID = pgtype.Text{}
+			if startedWithCursor && !wrapped {
+				wrapped = true
+				continue
 			}
+			break
+		}
+
+		reachedWrapBoundary := false
+		stoppedMidPage := false
+		for _, cand := range candidates {
+			if wrapped && cursorAtOrAfter(cand.StateChangedAt, cand.ID, initialStateChangedAt, initialID) {
+				reachedWrapBoundary = true
+				break
+			}
+			if retried >= stuckDeletingBatch {
+				stoppedMidPage = true
+				break
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			didRetry, err := c.retryStuckDeletingInstance(ctx, cand, now)
+			afterStateChangedAt = cand.StateChangedAt
+			afterID = pgtype.Text{String: cand.ID, Valid: true}
 			if err != nil {
-				return err
+				c.o.Logger.WarnContext(ctx, "retry stuck deleting instance failed",
+					"tenant_id", cand.TenantID, "instance_id", cand.ID, "error", err)
+				continue
 			}
-			if _, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID}); err == nil {
+			if didRetry {
+				retried++
+			}
+		}
+		if reachedWrapBoundary {
+			afterStateChangedAt = pgtype.Timestamptz{}
+			afterID = pgtype.Text{}
+			break
+		}
+		if stoppedMidPage {
+			break
+		}
+		if len(candidates) < stuckDeletingBatch {
+			afterStateChangedAt = pgtype.Timestamptz{}
+			afterID = pgtype.Text{}
+			if startedWithCursor && !wrapped {
+				wrapped = true
+				continue
+			}
+			break
+		}
+	}
+	return nil
+}
+
+func (c *Controller) retryStuckDeletingInstance(ctx context.Context, cand sqlc.AgentInstance, now time.Time) (bool, error) {
+	var didRetry bool
+	err := c.tx(ctx, cand.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: cand.TenantID, ID: cand.ID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && inst.State != string(domain.StateDeleting)) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		activeOp, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		switch {
+		case err == nil:
+			if activeOp.Type != OpPurge {
 				return nil
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return err
 			}
-			failState, err := q.GetInstancePurgeFailureState(ctx, sqlc.GetInstancePurgeFailureStateParams{
+			jobState, jerr := c.queue.OperationJobState(ctx, tx, inst.TenantID, activeOp.ID)
+			if jerr != nil {
+				return jerr
+			}
+			if jobState.Live {
+				return nil
+			}
+			failState, ferr := q.GetInstancePurgeFailureState(ctx, sqlc.GetInstancePurgeFailureStateParams{
 				TenantID: inst.TenantID, InstanceID: inst.ID,
 			})
-			if err != nil {
-				return err
+			if ferr != nil {
+				return ferr
 			}
-			backoff := stuckDeletingBackoff(failState.FailedCount)
-			ref := inst.StateChangedAt
-			if failState.LastFinishedAt.Valid {
-				ref = failState.LastFinishedAt
-			}
-			if ref.Valid && now.Before(ref.Time.Add(backoff)) {
+			totalFails := failState.FailedCount + jobState.DeadCount
+			backoff := stuckDeletingBackoff(totalFails)
+			ref := latestTimestamp(
+				inst.StateChangedAt,
+				activeOp.UpdatedAt,
+				failState.LastFinishedAt,
+				pgtype.Timestamptz{Time: jobState.LastFinalizedAt, Valid: !jobState.LastFinalizedAt.IsZero()},
+			)
+			if !ref.IsZero() && now.Before(ref.Add(backoff)) {
 				return nil
 			}
-			op, _, err := Begin(ctx, q, tx, c.queue, inst, OpPurge, domain.StateDeleting, Actor{System: true}, "")
-			if errors.Is(err, domain.ErrInvalidState) || errors.Is(err, domain.ErrOperationInProgress) {
-				return nil
+			inserted, rerr := c.queue.ReenqueueOperation(ctx, tx, inst.TenantID, activeOp.ID)
+			if rerr != nil || !inserted {
+				return rerr
 			}
-			if err != nil {
-				return err
-			}
-			if failState.FailedCount >= stuckDeletingAlertThreshold {
-				c.o.Logger.ErrorContext(ctx, "retrying stuck deleting instance after repeated purge failures",
-					"tenant_id", inst.TenantID, "instance_id", inst.ID, "operation_id", op.ID, "failed_count", failState.FailedCount)
+			didRetry = true
+			if totalFails >= stuckDeletingAlertThreshold {
+				c.o.Logger.ErrorContext(ctx, "reenqueuing orphaned purge operation after repeated failures",
+					"tenant_id", inst.TenantID, "instance_id", inst.ID, "operation_id", activeOp.ID, "failed_count", totalFails)
 			} else {
-				c.o.Logger.InfoContext(ctx, "retrying stuck deleting instance",
-					"tenant_id", inst.TenantID, "instance_id", inst.ID, "operation_id", op.ID, "failed_count", failState.FailedCount)
+				c.o.Logger.InfoContext(ctx, "reenqueuing orphaned purge operation",
+					"tenant_id", inst.TenantID, "instance_id", inst.ID, "operation_id", activeOp.ID, "failed_count", totalFails)
 			}
 			if c.o.Audit != nil {
 				return c.o.Audit.Record(ctx, q, audit.Entry{
 					TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "purgeInstance",
 					ResourceType: "instance", ResourceID: inst.ID,
-					Params: map[string]any{"operation_id": op.ID, "retry": failState.FailedCount + 1},
+					Params: map[string]any{"operation_id": activeOp.ID, "retry": totalFails + 1, "reenqueued": true},
 				})
 			}
 			return nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+
+		failState, err := q.GetInstancePurgeFailureState(ctx, sqlc.GetInstancePurgeFailureStateParams{
+			TenantID: inst.TenantID, InstanceID: inst.ID,
 		})
 		if err != nil {
-			c.o.Logger.WarnContext(ctx, "retry stuck deleting instance failed",
-				"tenant_id", cand.TenantID, "instance_id", cand.ID, "error", err)
+			return err
 		}
-	}
-	return nil
+		backoff := stuckDeletingBackoff(failState.FailedCount)
+		ref := inst.StateChangedAt
+		if failState.LastFinishedAt.Valid {
+			ref = failState.LastFinishedAt
+		}
+		if ref.Valid && now.Before(ref.Time.Add(backoff)) {
+			return nil
+		}
+		op, _, err := Begin(ctx, q, tx, c.queue, inst, OpPurge, domain.StateDeleting, Actor{System: true}, "")
+		if errors.Is(err, domain.ErrInvalidState) || errors.Is(err, domain.ErrOperationInProgress) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		didRetry = true
+		if failState.FailedCount >= stuckDeletingAlertThreshold {
+			c.o.Logger.ErrorContext(ctx, "retrying stuck deleting instance after repeated purge failures",
+				"tenant_id", inst.TenantID, "instance_id", inst.ID, "operation_id", op.ID, "failed_count", failState.FailedCount)
+		} else {
+			c.o.Logger.InfoContext(ctx, "retrying stuck deleting instance",
+				"tenant_id", inst.TenantID, "instance_id", inst.ID, "operation_id", op.ID, "failed_count", failState.FailedCount)
+		}
+		if c.o.Audit != nil {
+			return c.o.Audit.Record(ctx, q, audit.Entry{
+				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "purgeInstance",
+				ResourceType: "instance", ResourceID: inst.ID,
+				Params: map[string]any{"operation_id": op.ID, "retry": failState.FailedCount + 1},
+			})
+		}
+		return nil
+	})
+	return didRetry, err
 }
 
 // 一次性配对凭据严禁写日志。

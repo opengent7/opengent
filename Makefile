@@ -249,10 +249,11 @@ UPDATE_BOOTSTRAP ?=
 REGISTER ?=
 NO_AUTO_VERIFY ?=
 OGCTL_TOKEN_FILE ?=
+unexport RUNTIME_BUILD_ARGS
 runtime-image-multiarch: ## buildx 构建 linux/amd64 + linux/arm64 Runtime 镜像；PUSH=1 推送到阿里云并输出 digest；UPDATE_BOOTSTRAP=1 同步回填 Helm/Compose 引导摘要；REGISTER=1 推送后经 ogctl 自动登记
 	$(call runtime_binaries,$(subst linux/,,$(subst $(comma), ,$(RUNTIME_PLATFORMS))))
-	RUNTIME_BUILD_ARGS='$(RUNTIME_BUILD_ARGS)' ./scripts/build-runtime-multiarch.sh --image $(RUNTIME_PUBLISH_IMAGE) --runtime-version $(VERSION) --platforms $(RUNTIME_PLATFORMS) \
-		$(if $(RUNTIME_BUILDER),--builder $(RUNTIME_BUILDER)) $(if $(filter 1,$(PUSH)),--push) \
+	RUNTIME_BUILD_ARGS='$(subst ','\'',$(value RUNTIME_BUILD_ARGS))' ./scripts/build-runtime-multiarch.sh --image "$(RUNTIME_PUBLISH_IMAGE)" --runtime-version "$(VERSION)" --platforms "$(RUNTIME_PLATFORMS)" \
+		$(if $(RUNTIME_BUILDER),--builder "$(RUNTIME_BUILDER)") $(if $(filter 1,$(PUSH)),--push) \
 		$(if $(filter 1,$(UPDATE_BOOTSTRAP)),--update-bootstrap) $(if $(filter 1,$(REGISTER)),--register) \
-		$(if $(filter 1,$(NO_AUTO_VERIFY)),--no-auto-verify) $(if $(OGCTL_TOKEN_FILE),--token-file $(OGCTL_TOKEN_FILE)) \
+		$(if $(filter 1,$(NO_AUTO_VERIFY)),--no-auto-verify) $(if $(OGCTL_TOKEN_FILE),--token-file "$(OGCTL_TOKEN_FILE)") \
 		$(if $(filter 1,$(DRY_RUN)),--dry-run)

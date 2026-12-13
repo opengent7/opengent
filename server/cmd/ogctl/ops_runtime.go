@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/opengent7/opengent/server/internal/config"
@@ -97,6 +98,40 @@ func runPlatformRuntimeRegister(c *client, env config.OGCTLEntrypoint, cat *opsC
 		m, err := domain.ParseRuntimeManifestJSON(raw)
 		if err != nil {
 			return fmt.Errorf("parse --manifest-file %s: %w", path, err)
+		}
+		if path != "-" {
+			fragDir := filepath.Join(filepath.Dir(path), "runtime.d", "cli")
+			if entries, rerr := os.ReadDir(fragDir); rerr == nil {
+				var frags []domain.RuntimeCLIFragment
+				for _, e := range entries {
+					if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+						continue
+					}
+					fp := filepath.Join(fragDir, e.Name())
+					finfo, serr := os.Stat(fp)
+					if serr != nil {
+						return fmt.Errorf("stat cli fragment %s: %w", fp, serr)
+					}
+					if !finfo.Mode().IsRegular() {
+						continue
+					}
+					if finfo.Size() > domain.MaxRuntimeCLIFragmentBytes {
+						return fmt.Errorf("cli fragment %s exceeds %d bytes", fp, domain.MaxRuntimeCLIFragmentBytes)
+					}
+					fraw, rdErr := os.ReadFile(fp) //nolint:gosec // 同目录离线清单片段
+					if rdErr != nil {
+						return fmt.Errorf("read cli fragment %s: %w", fp, rdErr)
+					}
+					frag, pErr := domain.ParseRuntimeCLIFragmentJSON(fraw)
+					if pErr != nil {
+						return fmt.Errorf("parse cli fragment %s: %w", fp, pErr)
+					}
+					frags = append(frags, frag)
+				}
+				if m, err = domain.MergeRuntimeCLIFragments(m, frags); err != nil {
+					return fmt.Errorf("merge cli fragments for %s: %w", path, err)
+				}
+			}
 		}
 		payload["manifest"] = m
 	}

@@ -8,24 +8,31 @@ SELECT pg_advisory_xact_lock(hashtextextended('opengent.pool:' || t, 0))
 FROM unnest(sqlc.arg('target_ids')::text[]) AS t ORDER BY t;
 
 -- name: InstanceUsage :one
+-- 排除平台/自定义镜像验证临时实例（runtime_verifications），避免跳过配额创建的验证实例挤占指定所有者/项目/租户的业务配额；
+-- 基础设施节点/目标容量核算由 TargetAllocation / NodeAllocation 独立统计，不受此处影响。
 SELECT
-    count(*) FILTER (WHERE state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS tenant_instances,
-    count(*) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[]))::bigint AS tenant_running,
-    coalesce(sum(cpu_millis) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_cpu_millis,
-    coalesce(sum(memory_bytes) FILTER (WHERE state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_memory_bytes,
-    coalesce(sum(disk_bytes) FILTER (WHERE state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS tenant_disk_bytes,
-    count(*) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS project_instances,
-    count(*) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('running_states')::text[]))::bigint AS project_running,
-    coalesce(sum(cpu_millis) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS project_cpu_millis,
-    coalesce(sum(memory_bytes) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS project_memory_bytes,
-    coalesce(sum(disk_bytes) FILTER (WHERE project_id = sqlc.arg('project_id') AND state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS project_disk_bytes,
-    count(*) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS member_instances,
-    count(*) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('running_states')::text[]))::bigint AS member_running,
-    coalesce(sum(cpu_millis) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS member_cpu_millis,
-    coalesce(sum(memory_bytes) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS member_memory_bytes,
-    coalesce(sum(disk_bytes) FILTER (WHERE owner_id = sqlc.arg('owner_id') AND state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS member_disk_bytes
-FROM agent_instances
-WHERE tenant_id = sqlc.arg('tenant_id');
+    count(*) FILTER (WHERE i.state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS tenant_instances,
+    count(*) FILTER (WHERE i.state = ANY(sqlc.arg('running_states')::text[]))::bigint AS tenant_running,
+    coalesce(sum(i.cpu_millis) FILTER (WHERE i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_cpu_millis,
+    coalesce(sum(i.memory_bytes) FILTER (WHERE i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS tenant_memory_bytes,
+    coalesce(sum(i.disk_bytes) FILTER (WHERE i.state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS tenant_disk_bytes,
+    count(*) FILTER (WHERE i.project_id = sqlc.arg('project_id') AND i.state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS project_instances,
+    count(*) FILTER (WHERE i.project_id = sqlc.arg('project_id') AND i.state = ANY(sqlc.arg('running_states')::text[]))::bigint AS project_running,
+    coalesce(sum(i.cpu_millis) FILTER (WHERE i.project_id = sqlc.arg('project_id') AND i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS project_cpu_millis,
+    coalesce(sum(i.memory_bytes) FILTER (WHERE i.project_id = sqlc.arg('project_id') AND i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS project_memory_bytes,
+    coalesce(sum(i.disk_bytes) FILTER (WHERE i.project_id = sqlc.arg('project_id') AND i.state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS project_disk_bytes,
+    count(*) FILTER (WHERE i.owner_id = sqlc.arg('owner_id') AND i.state = ANY(sqlc.arg('counted_states')::text[]))::bigint AS member_instances,
+    count(*) FILTER (WHERE i.owner_id = sqlc.arg('owner_id') AND i.state = ANY(sqlc.arg('running_states')::text[]))::bigint AS member_running,
+    coalesce(sum(i.cpu_millis) FILTER (WHERE i.owner_id = sqlc.arg('owner_id') AND i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS member_cpu_millis,
+    coalesce(sum(i.memory_bytes) FILTER (WHERE i.owner_id = sqlc.arg('owner_id') AND i.state = ANY(sqlc.arg('running_states')::text[])), 0)::bigint AS member_memory_bytes,
+    coalesce(sum(i.disk_bytes) FILTER (WHERE i.owner_id = sqlc.arg('owner_id') AND i.state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS member_disk_bytes
+FROM agent_instances i
+WHERE i.tenant_id = sqlc.arg('tenant_id')
+  AND NOT EXISTS (
+      SELECT 1 FROM runtime_verifications rv
+      WHERE rv.tenant_id = i.tenant_id
+        AND rv.instance_id = i.id
+  );
 
 -- name: CreateInstance :one
 INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class,
@@ -36,6 +43,10 @@ RETURNING *;
 
 -- name: GetInstance :one
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged';
+
+-- name: GetInstanceForShare :one
+-- 创建实例分享时对实例行加共享锁，与实例所有权变更及停机清理串行化。
+SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR SHARE;
 
 -- name: ListInstanceNamesByIDs :many
 SELECT id, name FROM agent_instances
@@ -721,14 +732,23 @@ CROSS JOIN LATERAL (
 ORDER BY g.tid, k.kind;
 
 -- name: ListStuckDeletingInstances :many
--- scope: platform 扫描卡在 deleting 且无活跃操作（如节点曾离线导致清除失败）的实例以补偿重试。
+-- scope: platform 按 (state_changed_at, id) 游标分页扫描卡在 deleting 的实例（含无活跃操作或活跃 purge 作业可能已被 River 丢弃的实例），
+-- 避免队首 100+ 退避中实例饿死后续可执行候选。
 SELECT i.*
 FROM agent_instances i
 WHERE i.state = 'deleting'
-  AND NOT EXISTS (
-      SELECT 1 FROM operations o
-      WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running')
+  AND (
+      NOT EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running')
+      )
+      OR EXISTS (
+          SELECT 1 FROM operations o
+          WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running') AND o.type = 'purge'
+      )
   )
+  AND (sqlc.narg('after_state_changed_at')::timestamptz IS NULL
+       OR (i.state_changed_at, i.id) > (sqlc.narg('after_state_changed_at')::timestamptz, sqlc.narg('after_id')::text))
 ORDER BY i.state_changed_at ASC, i.id ASC
 LIMIT sqlc.arg('max_rows');
 

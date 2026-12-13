@@ -246,6 +246,11 @@ func (h *openSandboxHarness) VerifyRetainedDelete(ctx context.Context, inst prov
 	if !errors.Is(deleteErr, opensandbox.ErrDataCleanupRequired) {
 		return fmt.Errorf("purge must report unsupported persistent cleanup, got %v", deleteErr)
 	}
+	if stopped, known, err := h.driver.IsStopped(ctx, h.target, inst); err != nil {
+		return fmt.Errorf("check sandbox state after purge: %w", err)
+	} else if !known || !stopped {
+		return fmt.Errorf("purge must stop running compute before reporting retained volumes (known=%t stopped=%t)", known, stopped)
+	}
 	for _, volume := range openSandboxVolumes(inst) {
 		if err := exec.CommandContext(ctx, "docker", "volume", "inspect", volume).Run(); err != nil {
 			return fmt.Errorf("purge lost volume %s: %w", volume, err)

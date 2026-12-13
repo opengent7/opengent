@@ -16,16 +16,18 @@ export const configKeys = {
   egress: (tenant: string) => [...tenantKeys.all(tenant), "egress"] as const,
 };
 
+const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant });
+
 export const instanceClassesQuery = (tenant: string) =>
   queryOptions({
     queryKey: configKeys.classes(tenant),
-    queryFn: () => api.instanceClasses.list({}),
+    queryFn: () => api.instanceClasses.list({ headers: tenantHeaders(tenant) }),
   });
 
 export const lifecyclePoliciesQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...configKeys.lifecycle(tenant), "list"],
-    queryFn: () => api.lifecyclePolicies.list({}),
+    queryFn: () => api.lifecyclePolicies.list({ headers: tenantHeaders(tenant) }),
   });
 
 export const effectivePolicyQuery = (
@@ -34,37 +36,38 @@ export const effectivePolicyQuery = (
 ) =>
   queryOptions({
     queryKey: configKeys.effective(tenant, scope),
-    queryFn: () => api.lifecyclePolicies.getEffective({ query: scope }),
+    queryFn: () =>
+      api.lifecyclePolicies.getEffective({ query: scope, headers: tenantHeaders(tenant) }),
   });
 
 export const tenantQuotaQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...configKeys.quotas(tenant), "tenant"],
-    queryFn: () => api.quotas.getTenant({}),
+    queryFn: () => api.quotas.getTenant({ headers: tenantHeaders(tenant) }),
   });
 
 export const projectQuotaQuery = (tenant: string, project: string) =>
   queryOptions({
     queryKey: [...configKeys.quotas(tenant), "project", project],
-    queryFn: () => api.quotas.getProject({ path: { project } }),
+    queryFn: () => api.quotas.getProject({ path: { project }, headers: tenantHeaders(tenant) }),
   });
 
 export const memberQuotaQuery = (tenant: string, user: string) =>
   queryOptions({
     queryKey: [...configKeys.quotas(tenant), "member", user],
-    queryFn: () => api.quotas.getMember({ path: { tenant, user } }),
+    queryFn: () => api.quotas.getMember({ path: { tenant, user }, headers: tenantHeaders(tenant) }),
   });
 
 export const providersQuery = (tenant: string) =>
   queryOptions({
     queryKey: configKeys.providers(tenant),
-    queryFn: () => api.modelProviders.list({}),
+    queryFn: () => api.modelProviders.list({ headers: tenantHeaders(tenant) }),
   });
 
 export const providerSettingsQuery = (tenant: string) =>
   queryOptions({
     queryKey: configKeys.providerSettings(tenant),
-    queryFn: () => api.modelProviders.getSettings({}),
+    queryFn: () => api.modelProviders.getSettings({ headers: tenantHeaders(tenant) }),
   });
 
 export const secretsQuery = (
@@ -73,19 +76,20 @@ export const secretsQuery = (
 ) =>
   queryOptions({
     queryKey: [...configKeys.secrets(tenant), filter],
-    queryFn: () => api.secrets.list({ query: filter }),
+    queryFn: () => api.secrets.list({ query: filter, headers: tenantHeaders(tenant) }),
   });
 
 export const egressRulesQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: [...configKeys.egress(tenant), "rules", project ?? ""],
-    queryFn: () => api.egress.listRules({ query: { project_id: project } }),
+    queryFn: () =>
+      api.egress.listRules({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
   });
 
 export const egressPresetsQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...configKeys.egress(tenant), "presets"],
-    queryFn: () => api.egress.listPresets({}),
+    queryFn: () => api.egress.listPresets({ headers: tenantHeaders(tenant) }),
   });
 
 export const egressRequestsQuery = (
@@ -96,7 +100,10 @@ export const egressRequestsQuery = (
   queryOptions({
     queryKey: [...configKeys.egress(tenant), "requests", filter, cursor],
     queryFn: () =>
-      api.egress.listRuleRequests({ query: { ...filter, page_size: 50, page_token: cursor } }),
+      api.egress.listRuleRequests({
+        query: { ...filter, page_size: 50, page_token: cursor },
+        headers: tenantHeaders(tenant),
+      }),
   });
 
 export const egressPendingCountQuery = (tenant: string) =>
@@ -105,6 +112,7 @@ export const egressPendingCountQuery = (tenant: string) =>
     queryFn: () =>
       api.egress.listRuleRequests({
         query: { status: "pending", page_size: 1, include_total: true },
+        headers: tenantHeaders(tenant),
       }),
     select: (data) => data.total ?? data.items.length,
   });
@@ -131,5 +139,6 @@ export const egressBlocksQuery = (
           page_size: 50,
           page_token: filter.cursor,
         },
+        headers: tenantHeaders(tenant),
       }),
   });

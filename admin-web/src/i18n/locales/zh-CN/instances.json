@@ -165,6 +165,7 @@
     "title": "操作详情",
     "description": "操作 {id} 的执行状态。",
     "view": "查看详情",
+    "pollFailed": "无法确认「{name}」的操作状态",
     "type": "操作类型",
     "instance": "实例",
     "created": "创建时间",
@@ -412,6 +413,8 @@
     "running": "正在对 {count} 台实例执行「{action}」…",
     "done": "已完成 {count} 台实例的「{action}」",
     "partial": "「{action}」完成：{succeeded} 台成功，{failed} 台失败",
+    "partialUnknown": "「{action}」完成：{succeeded} 台成功，{failed} 台失败，{unknown} 台状态未知",
+    "pollUnknown": "无法确认 {count} 台实例的「{action}」状态",
     "failed": "{count} 台实例「{action}」失败",
     "hibernate": {
       "title": "批量休眠 {count} 台实例？",

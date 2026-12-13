@@ -921,6 +921,7 @@ type AgentMessage struct {
 	//	*AgentMessage_ImageBuildLog
 	//	*AgentMessage_ImageBuildStatus
 	//	*AgentMessage_NodeInfo
+	//	*AgentMessage_OpenStreamRejected
 	Payload       isAgentMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1053,6 +1054,15 @@ func (x *AgentMessage) GetNodeInfo() *NodeInfo {
 	return nil
 }
 
+func (x *AgentMessage) GetOpenStreamRejected() *OpenStreamRejected {
+	if x != nil {
+		if x, ok := x.Payload.(*AgentMessage_OpenStreamRejected); ok {
+			return x.OpenStreamRejected
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Payload interface {
 	isAgentMessage_Payload()
 }
@@ -1099,6 +1109,12 @@ type AgentMessage_NodeInfo struct {
 	NodeInfo *NodeInfo `protobuf:"bytes,10,opt,name=node_info,json=nodeInfo,proto3,oneof"`
 }
 
+type AgentMessage_OpenStreamRejected struct {
+	// 节点拒绝打开数据流（例如握手并发已满且拒绝数据流饱和/不可达）时，经既有控制流直接回传失败原因，
+	// 避免 Hub 在流控拥塞时无限等待。旧版控制面忽略该消息。
+	OpenStreamRejected *OpenStreamRejected `protobuf:"bytes,11,opt,name=open_stream_rejected,json=openStreamRejected,proto3,oneof"`
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Payload() {}
 
 func (*AgentMessage_Heartbeat) isAgentMessage_Payload() {}
@@ -1119,6 +1135,60 @@ func (*AgentMessage_ImageBuildStatus) isAgentMessage_Payload() {}
 
 func (*AgentMessage_NodeInfo) isAgentMessage_Payload() {}
 
+func (*AgentMessage_OpenStreamRejected) isAgentMessage_Payload() {}
+
+type OpenStreamRejected struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StreamId      string                 `protobuf:"bytes,1,opt,name=stream_id,json=streamId,proto3" json:"stream_id,omitempty"`
+	Error         string                 `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenStreamRejected) Reset() {
+	*x = OpenStreamRejected{}
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenStreamRejected) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenStreamRejected) ProtoMessage() {}
+
+func (x *OpenStreamRejected) ProtoReflect() protoreflect.Message {
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenStreamRejected.ProtoReflect.Descriptor instead.
+func (*OpenStreamRejected) Descriptor() ([]byte, []int) {
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *OpenStreamRejected) GetStreamId() string {
+	if x != nil {
+		return x.StreamId
+	}
+	return ""
+}
+
+func (x *OpenStreamRejected) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
 // ImageBuildLog 是一次自定义镜像构建的日志分块（自定义镜像 CI3）：seq 从 0 递增，每块不超过 64 KiB。节点对日志做掩码，
 // 构建步骤本身不持有任何令牌。truncated 表示节点已达到日志上限，之后的输出被丢弃。
 type ImageBuildLog struct {
@@ -1134,7 +1204,7 @@ type ImageBuildLog struct {
 
 func (x *ImageBuildLog) Reset() {
 	*x = ImageBuildLog{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[13]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1146,7 +1216,7 @@ func (x *ImageBuildLog) String() string {
 func (*ImageBuildLog) ProtoMessage() {}
 
 func (x *ImageBuildLog) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[13]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1159,7 +1229,7 @@ func (x *ImageBuildLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageBuildLog.ProtoReflect.Descriptor instead.
 func (*ImageBuildLog) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{13}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ImageBuildLog) GetBuildId() string {
@@ -1222,7 +1292,7 @@ type ImageBuildStatus struct {
 
 func (x *ImageBuildStatus) Reset() {
 	*x = ImageBuildStatus{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[14]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1234,7 +1304,7 @@ func (x *ImageBuildStatus) String() string {
 func (*ImageBuildStatus) ProtoMessage() {}
 
 func (x *ImageBuildStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[14]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1247,7 +1317,7 @@ func (x *ImageBuildStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageBuildStatus.ProtoReflect.Descriptor instead.
 func (*ImageBuildStatus) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{14}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ImageBuildStatus) GetBuildId() string {
@@ -1339,7 +1409,7 @@ type ImageScanResult struct {
 
 func (x *ImageScanResult) Reset() {
 	*x = ImageScanResult{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[15]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1351,7 +1421,7 @@ func (x *ImageScanResult) String() string {
 func (*ImageScanResult) ProtoMessage() {}
 
 func (x *ImageScanResult) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[15]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1364,7 +1434,7 @@ func (x *ImageScanResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageScanResult.ProtoReflect.Descriptor instead.
 func (*ImageScanResult) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{15}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ImageScanResult) GetOk() bool {
@@ -1439,7 +1509,7 @@ type ImageVulnerability struct {
 
 func (x *ImageVulnerability) Reset() {
 	*x = ImageVulnerability{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[16]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1451,7 +1521,7 @@ func (x *ImageVulnerability) String() string {
 func (*ImageVulnerability) ProtoMessage() {}
 
 func (x *ImageVulnerability) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[16]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1464,7 +1534,7 @@ func (x *ImageVulnerability) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageVulnerability.ProtoReflect.Descriptor instead.
 func (*ImageVulnerability) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{16}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ImageVulnerability) GetId() string {
@@ -1549,7 +1619,7 @@ type ImageLayer struct {
 
 func (x *ImageLayer) Reset() {
 	*x = ImageLayer{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[17]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1561,7 +1631,7 @@ func (x *ImageLayer) String() string {
 func (*ImageLayer) ProtoMessage() {}
 
 func (x *ImageLayer) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[17]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1574,7 +1644,7 @@ func (x *ImageLayer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageLayer.ProtoReflect.Descriptor instead.
 func (*ImageLayer) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{17}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ImageLayer) GetDigest() string {
@@ -1609,7 +1679,7 @@ type VolumeUsage struct {
 
 func (x *VolumeUsage) Reset() {
 	*x = VolumeUsage{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[18]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1621,7 +1691,7 @@ func (x *VolumeUsage) String() string {
 func (*VolumeUsage) ProtoMessage() {}
 
 func (x *VolumeUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[18]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1634,7 +1704,7 @@ func (x *VolumeUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VolumeUsage.ProtoReflect.Descriptor instead.
 func (*VolumeUsage) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{18}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *VolumeUsage) GetAtUnix() int64 {
@@ -1663,7 +1733,7 @@ type InstanceVolumeUsage struct {
 
 func (x *InstanceVolumeUsage) Reset() {
 	*x = InstanceVolumeUsage{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[19]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1675,7 +1745,7 @@ func (x *InstanceVolumeUsage) String() string {
 func (*InstanceVolumeUsage) ProtoMessage() {}
 
 func (x *InstanceVolumeUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[19]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1688,7 +1758,7 @@ func (x *InstanceVolumeUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstanceVolumeUsage.ProtoReflect.Descriptor instead.
 func (*InstanceVolumeUsage) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{19}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *InstanceVolumeUsage) GetInstanceId() string {
@@ -1722,7 +1792,7 @@ type EgressBlocks struct {
 
 func (x *EgressBlocks) Reset() {
 	*x = EgressBlocks{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[20]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1734,7 +1804,7 @@ func (x *EgressBlocks) String() string {
 func (*EgressBlocks) ProtoMessage() {}
 
 func (x *EgressBlocks) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[20]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1747,7 +1817,7 @@ func (x *EgressBlocks) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressBlocks.ProtoReflect.Descriptor instead.
 func (*EgressBlocks) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{20}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *EgressBlocks) GetBlocks() []*EgressBlock {
@@ -1776,7 +1846,7 @@ type EgressBlock struct {
 
 func (x *EgressBlock) Reset() {
 	*x = EgressBlock{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[21]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1788,7 +1858,7 @@ func (x *EgressBlock) String() string {
 func (*EgressBlock) ProtoMessage() {}
 
 func (x *EgressBlock) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[21]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1801,7 +1871,7 @@ func (x *EgressBlock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressBlock.ProtoReflect.Descriptor instead.
 func (*EgressBlock) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{21}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *EgressBlock) GetInstanceId() string {
@@ -1876,7 +1946,7 @@ type Hello struct {
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[22]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1888,7 +1958,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[22]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1901,7 +1971,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{22}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Hello) GetNode() *NodeInfo {
@@ -1925,7 +1995,7 @@ type Heartbeat struct {
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[23]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1937,7 +2007,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[23]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1950,7 +2020,7 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{23}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Heartbeat) GetUsed() *Resources {
@@ -1995,7 +2065,7 @@ type HostFirewallStatus struct {
 
 func (x *HostFirewallStatus) Reset() {
 	*x = HostFirewallStatus{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[24]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2007,7 +2077,7 @@ func (x *HostFirewallStatus) String() string {
 func (*HostFirewallStatus) ProtoMessage() {}
 
 func (x *HostFirewallStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[24]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2020,7 +2090,7 @@ func (x *HostFirewallStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostFirewallStatus.ProtoReflect.Descriptor instead.
 func (*HostFirewallStatus) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{24}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *HostFirewallStatus) GetHealthy() bool {
@@ -2057,7 +2127,7 @@ type InstanceStatus struct {
 
 func (x *InstanceStatus) Reset() {
 	*x = InstanceStatus{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[25]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2069,7 +2139,7 @@ func (x *InstanceStatus) String() string {
 func (*InstanceStatus) ProtoMessage() {}
 
 func (x *InstanceStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[25]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2082,7 +2152,7 @@ func (x *InstanceStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstanceStatus.ProtoReflect.Descriptor instead.
 func (*InstanceStatus) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{25}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *InstanceStatus) GetInstanceId() string {
@@ -2118,7 +2188,7 @@ type OperationResult struct {
 
 func (x *OperationResult) Reset() {
 	*x = OperationResult{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[26]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2130,7 +2200,7 @@ func (x *OperationResult) String() string {
 func (*OperationResult) ProtoMessage() {}
 
 func (x *OperationResult) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[26]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2143,7 +2213,7 @@ func (x *OperationResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OperationResult.ProtoReflect.Descriptor instead.
 func (*OperationResult) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{26}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *OperationResult) GetOperationId() string {
@@ -2184,7 +2254,7 @@ type ReconcileReport struct {
 
 func (x *ReconcileReport) Reset() {
 	*x = ReconcileReport{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[27]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2196,7 +2266,7 @@ func (x *ReconcileReport) String() string {
 func (*ReconcileReport) ProtoMessage() {}
 
 func (x *ReconcileReport) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[27]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2209,7 +2279,7 @@ func (x *ReconcileReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconcileReport.ProtoReflect.Descriptor instead.
 func (*ReconcileReport) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{27}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ReconcileReport) GetInstances() []*InstanceStatus {
@@ -2239,7 +2309,7 @@ type ControlMessage struct {
 
 func (x *ControlMessage) Reset() {
 	*x = ControlMessage{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[28]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2251,7 +2321,7 @@ func (x *ControlMessage) String() string {
 func (*ControlMessage) ProtoMessage() {}
 
 func (x *ControlMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[28]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2264,7 +2334,7 @@ func (x *ControlMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ControlMessage.ProtoReflect.Descriptor instead.
 func (*ControlMessage) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{28}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ControlMessage) GetPayload() isControlMessage_Payload {
@@ -2427,7 +2497,7 @@ type NodeSettings struct {
 
 func (x *NodeSettings) Reset() {
 	*x = NodeSettings{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[29]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2439,7 +2509,7 @@ func (x *NodeSettings) String() string {
 func (*NodeSettings) ProtoMessage() {}
 
 func (x *NodeSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[29]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2452,7 +2522,7 @@ func (x *NodeSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeSettings.ProtoReflect.Descriptor instead.
 func (*NodeSettings) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{29}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *NodeSettings) GetVersion() string {
@@ -2484,7 +2554,7 @@ type NodeImageGC struct {
 
 func (x *NodeImageGC) Reset() {
 	*x = NodeImageGC{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[30]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2496,7 +2566,7 @@ func (x *NodeImageGC) String() string {
 func (*NodeImageGC) ProtoMessage() {}
 
 func (x *NodeImageGC) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[30]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2509,7 +2579,7 @@ func (x *NodeImageGC) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeImageGC.ProtoReflect.Descriptor instead.
 func (*NodeImageGC) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{30}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *NodeImageGC) GetMinIdleSeconds() int64 {
@@ -2589,7 +2659,7 @@ type RunImageBuild struct {
 
 func (x *RunImageBuild) Reset() {
 	*x = RunImageBuild{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[31]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2601,7 +2671,7 @@ func (x *RunImageBuild) String() string {
 func (*RunImageBuild) ProtoMessage() {}
 
 func (x *RunImageBuild) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[31]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2614,7 +2684,7 @@ func (x *RunImageBuild) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunImageBuild.ProtoReflect.Descriptor instead.
 func (*RunImageBuild) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{31}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *RunImageBuild) GetBuildId() string {
@@ -2786,7 +2856,7 @@ type ImageScanConfig struct {
 
 func (x *ImageScanConfig) Reset() {
 	*x = ImageScanConfig{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[32]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2798,7 +2868,7 @@ func (x *ImageScanConfig) String() string {
 func (*ImageScanConfig) ProtoMessage() {}
 
 func (x *ImageScanConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[32]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2811,7 +2881,7 @@ func (x *ImageScanConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageScanConfig.ProtoReflect.Descriptor instead.
 func (*ImageScanConfig) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{32}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ImageScanConfig) GetDbRepositories() []string {
@@ -2847,7 +2917,7 @@ type CancelImageBuild struct {
 
 func (x *CancelImageBuild) Reset() {
 	*x = CancelImageBuild{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[33]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2859,7 +2929,7 @@ func (x *CancelImageBuild) String() string {
 func (*CancelImageBuild) ProtoMessage() {}
 
 func (x *CancelImageBuild) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[33]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2872,7 +2942,7 @@ func (x *CancelImageBuild) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelImageBuild.ProtoReflect.Descriptor instead.
 func (*CancelImageBuild) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{33}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *CancelImageBuild) GetBuildId() string {
@@ -2902,7 +2972,7 @@ type EgressPolicy struct {
 
 func (x *EgressPolicy) Reset() {
 	*x = EgressPolicy{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[34]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2914,7 +2984,7 @@ func (x *EgressPolicy) String() string {
 func (*EgressPolicy) ProtoMessage() {}
 
 func (x *EgressPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[34]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2927,7 +2997,7 @@ func (x *EgressPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressPolicy.ProtoReflect.Descriptor instead.
 func (*EgressPolicy) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{34}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *EgressPolicy) GetVersion() string {
@@ -2964,7 +3034,7 @@ type EgressInstance struct {
 
 func (x *EgressInstance) Reset() {
 	*x = EgressInstance{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[35]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2976,7 +3046,7 @@ func (x *EgressInstance) String() string {
 func (*EgressInstance) ProtoMessage() {}
 
 func (x *EgressInstance) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[35]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2989,7 +3059,7 @@ func (x *EgressInstance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressInstance.ProtoReflect.Descriptor instead.
 func (*EgressInstance) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{35}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *EgressInstance) GetInstanceId() string {
@@ -3029,7 +3099,7 @@ type EgressRules struct {
 
 func (x *EgressRules) Reset() {
 	*x = EgressRules{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[36]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3041,7 +3111,7 @@ func (x *EgressRules) String() string {
 func (*EgressRules) ProtoMessage() {}
 
 func (x *EgressRules) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[36]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3054,7 +3124,7 @@ func (x *EgressRules) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressRules.ProtoReflect.Descriptor instead.
 func (*EgressRules) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{36}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *EgressRules) GetRules() []*EgressRule {
@@ -3082,7 +3152,7 @@ type EgressRule struct {
 
 func (x *EgressRule) Reset() {
 	*x = EgressRule{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[37]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3094,7 +3164,7 @@ func (x *EgressRule) String() string {
 func (*EgressRule) ProtoMessage() {}
 
 func (x *EgressRule) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[37]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3107,7 +3177,7 @@ func (x *EgressRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressRule.ProtoReflect.Descriptor instead.
 func (*EgressRule) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{37}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *EgressRule) GetDomain() string {
@@ -3156,13 +3226,15 @@ type HelloAck struct {
 	state                    protoimpl.MessageState `protogen:"open.v1"`
 	NodeId                   string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	HeartbeatIntervalSeconds int32                  `protobuf:"varint,2,opt,name=heartbeat_interval_seconds,json=heartbeatIntervalSeconds,proto3" json:"heartbeat_interval_seconds,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// 控制面支持通过控制流接收 OpenStreamRejected 快速拒绝帧，无需新建 OpenData 数据流。
+	SupportsControlReject bool `protobuf:"varint,3,opt,name=supports_control_reject,json=supportsControlReject,proto3" json:"supports_control_reject,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *HelloAck) Reset() {
 	*x = HelloAck{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[38]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3174,7 +3246,7 @@ func (x *HelloAck) String() string {
 func (*HelloAck) ProtoMessage() {}
 
 func (x *HelloAck) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[38]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3187,7 +3259,7 @@ func (x *HelloAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloAck.ProtoReflect.Descriptor instead.
 func (*HelloAck) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{38}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *HelloAck) GetNodeId() string {
@@ -3202,6 +3274,13 @@ func (x *HelloAck) GetHeartbeatIntervalSeconds() int32 {
 		return x.HeartbeatIntervalSeconds
 	}
 	return 0
+}
+
+func (x *HelloAck) GetSupportsControlReject() bool {
+	if x != nil {
+		return x.SupportsControlReject
+	}
+	return false
 }
 
 // EnsureInstance 声明实例的期望状态；节点据此幂等地创建或更新资源（B3 扩展规格字段）。
@@ -3245,7 +3324,7 @@ type EnsureInstance struct {
 
 func (x *EnsureInstance) Reset() {
 	*x = EnsureInstance{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[39]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3257,7 +3336,7 @@ func (x *EnsureInstance) String() string {
 func (*EnsureInstance) ProtoMessage() {}
 
 func (x *EnsureInstance) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[39]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3270,7 +3349,7 @@ func (x *EnsureInstance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnsureInstance.ProtoReflect.Descriptor instead.
 func (*EnsureInstance) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{39}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *EnsureInstance) GetOperationId() string {
@@ -3390,7 +3469,7 @@ type AgentPackage struct {
 
 func (x *AgentPackage) Reset() {
 	*x = AgentPackage{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[40]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3402,7 +3481,7 @@ func (x *AgentPackage) String() string {
 func (*AgentPackage) ProtoMessage() {}
 
 func (x *AgentPackage) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[40]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3415,7 +3494,7 @@ func (x *AgentPackage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPackage.ProtoReflect.Descriptor instead.
 func (*AgentPackage) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{40}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *AgentPackage) GetAgent() string {
@@ -3453,7 +3532,7 @@ type AgentPackageFile struct {
 
 func (x *AgentPackageFile) Reset() {
 	*x = AgentPackageFile{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[41]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3465,7 +3544,7 @@ func (x *AgentPackageFile) String() string {
 func (*AgentPackageFile) ProtoMessage() {}
 
 func (x *AgentPackageFile) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[41]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3478,7 +3557,7 @@ func (x *AgentPackageFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentPackageFile.ProtoReflect.Descriptor instead.
 func (*AgentPackageFile) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{41}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *AgentPackageFile) GetPlatform() string {
@@ -3524,7 +3603,7 @@ type RegistryAuth struct {
 
 func (x *RegistryAuth) Reset() {
 	*x = RegistryAuth{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[42]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3536,7 +3615,7 @@ func (x *RegistryAuth) String() string {
 func (*RegistryAuth) ProtoMessage() {}
 
 func (x *RegistryAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[42]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3549,7 +3628,7 @@ func (x *RegistryAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegistryAuth.ProtoReflect.Descriptor instead.
 func (*RegistryAuth) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{42}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *RegistryAuth) GetServer() string {
@@ -3600,7 +3679,7 @@ type StopInstance struct {
 
 func (x *StopInstance) Reset() {
 	*x = StopInstance{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[43]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3612,7 +3691,7 @@ func (x *StopInstance) String() string {
 func (*StopInstance) ProtoMessage() {}
 
 func (x *StopInstance) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[43]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3625,7 +3704,7 @@ func (x *StopInstance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopInstance.ProtoReflect.Descriptor instead.
 func (*StopInstance) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{43}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *StopInstance) GetOperationId() string {
@@ -3683,7 +3762,7 @@ type DeleteInstance struct {
 
 func (x *DeleteInstance) Reset() {
 	*x = DeleteInstance{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[44]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3695,7 +3774,7 @@ func (x *DeleteInstance) String() string {
 func (*DeleteInstance) ProtoMessage() {}
 
 func (x *DeleteInstance) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[44]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3708,7 +3787,7 @@ func (x *DeleteInstance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteInstance.ProtoReflect.Descriptor instead.
 func (*DeleteInstance) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{44}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *DeleteInstance) GetOperationId() string {
@@ -3751,7 +3830,7 @@ type OpenStream struct {
 
 func (x *OpenStream) Reset() {
 	*x = OpenStream{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[45]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3763,7 +3842,7 @@ func (x *OpenStream) String() string {
 func (*OpenStream) ProtoMessage() {}
 
 func (x *OpenStream) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[45]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3776,7 +3855,7 @@ func (x *OpenStream) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenStream.ProtoReflect.Descriptor instead.
 func (*OpenStream) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{45}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *OpenStream) GetStreamId() string {
@@ -3814,7 +3893,7 @@ type DataFrame struct {
 
 func (x *DataFrame) Reset() {
 	*x = DataFrame{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[46]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3826,7 +3905,7 @@ func (x *DataFrame) String() string {
 func (*DataFrame) ProtoMessage() {}
 
 func (x *DataFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[46]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3839,7 +3918,7 @@ func (x *DataFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataFrame.ProtoReflect.Descriptor instead.
 func (*DataFrame) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{46}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *DataFrame) GetStreamId() string {
@@ -3879,7 +3958,7 @@ type RenewCertificateRequest struct {
 
 func (x *RenewCertificateRequest) Reset() {
 	*x = RenewCertificateRequest{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[47]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3891,7 +3970,7 @@ func (x *RenewCertificateRequest) String() string {
 func (*RenewCertificateRequest) ProtoMessage() {}
 
 func (x *RenewCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[47]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3904,7 +3983,7 @@ func (x *RenewCertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewCertificateRequest.ProtoReflect.Descriptor instead.
 func (*RenewCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{47}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *RenewCertificateRequest) GetCsrDer() []byte {
@@ -3924,7 +4003,7 @@ type RenewCertificateResponse struct {
 
 func (x *RenewCertificateResponse) Reset() {
 	*x = RenewCertificateResponse{}
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[48]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3936,7 +4015,7 @@ func (x *RenewCertificateResponse) String() string {
 func (*RenewCertificateResponse) ProtoMessage() {}
 
 func (x *RenewCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tunnel_v1_tunnel_proto_msgTypes[48]
+	mi := &file_tunnel_v1_tunnel_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3949,7 +4028,7 @@ func (x *RenewCertificateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewCertificateResponse.ProtoReflect.Descriptor instead.
 func (*RenewCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{48}
+	return file_tunnel_v1_tunnel_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *RenewCertificateResponse) GetCertificateDer() []byte {
@@ -4044,7 +4123,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"cpu_millis\x18\x01 \x01(\x03R\tcpuMillis\x12!\n" +
 	"\fmemory_bytes\x18\x02 \x01(\x03R\vmemoryBytes\x12\x1d\n" +
 	"\n" +
-	"disk_bytes\x18\x03 \x01(\x03R\tdiskBytes\"\xe2\x04\n" +
+	"disk_bytes\x18\x03 \x01(\x03R\tdiskBytes\"\xb5\x05\n" +
 	"\fAgentMessage\x12(\n" +
 	"\x05hello\x18\x01 \x01(\v2\x10.tunnel.v1.HelloH\x00R\x05hello\x124\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x14.tunnel.v1.HeartbeatH\x00R\theartbeat\x123\n" +
@@ -4056,8 +4135,12 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x0fimage_build_log\x18\b \x01(\v2\x18.tunnel.v1.ImageBuildLogH\x00R\rimageBuildLog\x12K\n" +
 	"\x12image_build_status\x18\t \x01(\v2\x1b.tunnel.v1.ImageBuildStatusH\x00R\x10imageBuildStatus\x122\n" +
 	"\tnode_info\x18\n" +
-	" \x01(\v2\x13.tunnel.v1.NodeInfoH\x00R\bnodeInfoB\t\n" +
-	"\apayload\"\x8b\x01\n" +
+	" \x01(\v2\x13.tunnel.v1.NodeInfoH\x00R\bnodeInfo\x12Q\n" +
+	"\x14open_stream_rejected\x18\v \x01(\v2\x1d.tunnel.v1.OpenStreamRejectedH\x00R\x12openStreamRejectedB\t\n" +
+	"\apayload\"G\n" +
+	"\x12OpenStreamRejected\x12\x1b\n" +
+	"\tstream_id\x18\x01 \x01(\tR\bstreamId\x12\x14\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"\x8b\x01\n" +
 	"\rImageBuildLog\x12\x19\n" +
 	"\bbuild_id\x18\x01 \x01(\tR\abuildId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x10\n" +
@@ -4227,10 +4310,11 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x05ports\x18\x03 \x03(\rR\x05ports\x12\x16\n" +
 	"\x06action\x18\x04 \x01(\tR\x06action\x12&\n" +
 	"\x0fexpires_at_unix\x18\x05 \x01(\x03R\rexpiresAtUnix\x12\x1a\n" +
-	"\bplatform\x18\x06 \x01(\bR\bplatform\"a\n" +
+	"\bplatform\x18\x06 \x01(\bR\bplatform\"\x99\x01\n" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
-	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\"\xc2\x05\n" +
+	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\x126\n" +
+	"\x17supports_control_reject\x18\x03 \x01(\bR\x15supportsControlReject\"\xc2\x05\n" +
 	"\x0eEnsureInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -4324,7 +4408,7 @@ func file_tunnel_v1_tunnel_proto_rawDescGZIP() []byte {
 	return file_tunnel_v1_tunnel_proto_rawDescData
 }
 
-var file_tunnel_v1_tunnel_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
+var file_tunnel_v1_tunnel_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_tunnel_v1_tunnel_proto_goTypes = []any{
 	(*RegisterRequest)(nil),          // 0: tunnel.v1.RegisterRequest
 	(*RegisterResponse)(nil),         // 1: tunnel.v1.RegisterResponse
@@ -4339,53 +4423,54 @@ var file_tunnel_v1_tunnel_proto_goTypes = []any{
 	(*RuntimeClass)(nil),             // 10: tunnel.v1.RuntimeClass
 	(*Resources)(nil),                // 11: tunnel.v1.Resources
 	(*AgentMessage)(nil),             // 12: tunnel.v1.AgentMessage
-	(*ImageBuildLog)(nil),            // 13: tunnel.v1.ImageBuildLog
-	(*ImageBuildStatus)(nil),         // 14: tunnel.v1.ImageBuildStatus
-	(*ImageScanResult)(nil),          // 15: tunnel.v1.ImageScanResult
-	(*ImageVulnerability)(nil),       // 16: tunnel.v1.ImageVulnerability
-	(*ImageLayer)(nil),               // 17: tunnel.v1.ImageLayer
-	(*VolumeUsage)(nil),              // 18: tunnel.v1.VolumeUsage
-	(*InstanceVolumeUsage)(nil),      // 19: tunnel.v1.InstanceVolumeUsage
-	(*EgressBlocks)(nil),             // 20: tunnel.v1.EgressBlocks
-	(*EgressBlock)(nil),              // 21: tunnel.v1.EgressBlock
-	(*Hello)(nil),                    // 22: tunnel.v1.Hello
-	(*Heartbeat)(nil),                // 23: tunnel.v1.Heartbeat
-	(*HostFirewallStatus)(nil),       // 24: tunnel.v1.HostFirewallStatus
-	(*InstanceStatus)(nil),           // 25: tunnel.v1.InstanceStatus
-	(*OperationResult)(nil),          // 26: tunnel.v1.OperationResult
-	(*ReconcileReport)(nil),          // 27: tunnel.v1.ReconcileReport
-	(*ControlMessage)(nil),           // 28: tunnel.v1.ControlMessage
-	(*NodeSettings)(nil),             // 29: tunnel.v1.NodeSettings
-	(*NodeImageGC)(nil),              // 30: tunnel.v1.NodeImageGC
-	(*RunImageBuild)(nil),            // 31: tunnel.v1.RunImageBuild
-	(*ImageScanConfig)(nil),          // 32: tunnel.v1.ImageScanConfig
-	(*CancelImageBuild)(nil),         // 33: tunnel.v1.CancelImageBuild
-	(*EgressPolicy)(nil),             // 34: tunnel.v1.EgressPolicy
-	(*EgressInstance)(nil),           // 35: tunnel.v1.EgressInstance
-	(*EgressRules)(nil),              // 36: tunnel.v1.EgressRules
-	(*EgressRule)(nil),               // 37: tunnel.v1.EgressRule
-	(*HelloAck)(nil),                 // 38: tunnel.v1.HelloAck
-	(*EnsureInstance)(nil),           // 39: tunnel.v1.EnsureInstance
-	(*AgentPackage)(nil),             // 40: tunnel.v1.AgentPackage
-	(*AgentPackageFile)(nil),         // 41: tunnel.v1.AgentPackageFile
-	(*RegistryAuth)(nil),             // 42: tunnel.v1.RegistryAuth
-	(*StopInstance)(nil),             // 43: tunnel.v1.StopInstance
-	(*DeleteInstance)(nil),           // 44: tunnel.v1.DeleteInstance
-	(*OpenStream)(nil),               // 45: tunnel.v1.OpenStream
-	(*DataFrame)(nil),                // 46: tunnel.v1.DataFrame
-	(*RenewCertificateRequest)(nil),  // 47: tunnel.v1.RenewCertificateRequest
-	(*RenewCertificateResponse)(nil), // 48: tunnel.v1.RenewCertificateResponse
-	nil,                              // 49: tunnel.v1.ClusterNode.LabelsEntry
-	nil,                              // 50: tunnel.v1.EgressPolicy.PoliciesEntry
-	nil,                              // 51: tunnel.v1.EnsureInstance.EnvEntry
-	(*timestamppb.Timestamp)(nil),    // 52: google.protobuf.Timestamp
+	(*OpenStreamRejected)(nil),       // 13: tunnel.v1.OpenStreamRejected
+	(*ImageBuildLog)(nil),            // 14: tunnel.v1.ImageBuildLog
+	(*ImageBuildStatus)(nil),         // 15: tunnel.v1.ImageBuildStatus
+	(*ImageScanResult)(nil),          // 16: tunnel.v1.ImageScanResult
+	(*ImageVulnerability)(nil),       // 17: tunnel.v1.ImageVulnerability
+	(*ImageLayer)(nil),               // 18: tunnel.v1.ImageLayer
+	(*VolumeUsage)(nil),              // 19: tunnel.v1.VolumeUsage
+	(*InstanceVolumeUsage)(nil),      // 20: tunnel.v1.InstanceVolumeUsage
+	(*EgressBlocks)(nil),             // 21: tunnel.v1.EgressBlocks
+	(*EgressBlock)(nil),              // 22: tunnel.v1.EgressBlock
+	(*Hello)(nil),                    // 23: tunnel.v1.Hello
+	(*Heartbeat)(nil),                // 24: tunnel.v1.Heartbeat
+	(*HostFirewallStatus)(nil),       // 25: tunnel.v1.HostFirewallStatus
+	(*InstanceStatus)(nil),           // 26: tunnel.v1.InstanceStatus
+	(*OperationResult)(nil),          // 27: tunnel.v1.OperationResult
+	(*ReconcileReport)(nil),          // 28: tunnel.v1.ReconcileReport
+	(*ControlMessage)(nil),           // 29: tunnel.v1.ControlMessage
+	(*NodeSettings)(nil),             // 30: tunnel.v1.NodeSettings
+	(*NodeImageGC)(nil),              // 31: tunnel.v1.NodeImageGC
+	(*RunImageBuild)(nil),            // 32: tunnel.v1.RunImageBuild
+	(*ImageScanConfig)(nil),          // 33: tunnel.v1.ImageScanConfig
+	(*CancelImageBuild)(nil),         // 34: tunnel.v1.CancelImageBuild
+	(*EgressPolicy)(nil),             // 35: tunnel.v1.EgressPolicy
+	(*EgressInstance)(nil),           // 36: tunnel.v1.EgressInstance
+	(*EgressRules)(nil),              // 37: tunnel.v1.EgressRules
+	(*EgressRule)(nil),               // 38: tunnel.v1.EgressRule
+	(*HelloAck)(nil),                 // 39: tunnel.v1.HelloAck
+	(*EnsureInstance)(nil),           // 40: tunnel.v1.EnsureInstance
+	(*AgentPackage)(nil),             // 41: tunnel.v1.AgentPackage
+	(*AgentPackageFile)(nil),         // 42: tunnel.v1.AgentPackageFile
+	(*RegistryAuth)(nil),             // 43: tunnel.v1.RegistryAuth
+	(*StopInstance)(nil),             // 44: tunnel.v1.StopInstance
+	(*DeleteInstance)(nil),           // 45: tunnel.v1.DeleteInstance
+	(*OpenStream)(nil),               // 46: tunnel.v1.OpenStream
+	(*DataFrame)(nil),                // 47: tunnel.v1.DataFrame
+	(*RenewCertificateRequest)(nil),  // 48: tunnel.v1.RenewCertificateRequest
+	(*RenewCertificateResponse)(nil), // 49: tunnel.v1.RenewCertificateResponse
+	nil,                              // 50: tunnel.v1.ClusterNode.LabelsEntry
+	nil,                              // 51: tunnel.v1.EgressPolicy.PoliciesEntry
+	nil,                              // 52: tunnel.v1.EnsureInstance.EnvEntry
+	(*timestamppb.Timestamp)(nil),    // 53: google.protobuf.Timestamp
 }
 var file_tunnel_v1_tunnel_proto_depIdxs = []int32{
 	6,  // 0: tunnel.v1.RegisterRequest.node:type_name -> tunnel.v1.NodeInfo
-	52, // 1: tunnel.v1.RegisterResponse.expires_at:type_name -> google.protobuf.Timestamp
-	28, // 2: tunnel.v1.SendControlRequest.message:type_name -> tunnel.v1.ControlMessage
+	53, // 1: tunnel.v1.RegisterResponse.expires_at:type_name -> google.protobuf.Timestamp
+	29, // 2: tunnel.v1.SendControlRequest.message:type_name -> tunnel.v1.ControlMessage
 	4,  // 3: tunnel.v1.DialFrame.target:type_name -> tunnel.v1.DialTarget
-	46, // 4: tunnel.v1.DialFrame.frame:type_name -> tunnel.v1.DataFrame
+	47, // 4: tunnel.v1.DialFrame.frame:type_name -> tunnel.v1.DataFrame
 	11, // 5: tunnel.v1.NodeInfo.capacity:type_name -> tunnel.v1.Resources
 	7,  // 6: tunnel.v1.NodeInfo.cluster:type_name -> tunnel.v1.ClusterInfo
 	11, // 7: tunnel.v1.NodeInfo.external:type_name -> tunnel.v1.Resources
@@ -4393,74 +4478,75 @@ var file_tunnel_v1_tunnel_proto_depIdxs = []int32{
 	9,  // 9: tunnel.v1.ClusterInfo.storage_classes:type_name -> tunnel.v1.StorageClass
 	10, // 10: tunnel.v1.ClusterInfo.runtime_classes:type_name -> tunnel.v1.RuntimeClass
 	11, // 11: tunnel.v1.ClusterNode.allocatable:type_name -> tunnel.v1.Resources
-	49, // 12: tunnel.v1.ClusterNode.labels:type_name -> tunnel.v1.ClusterNode.LabelsEntry
+	50, // 12: tunnel.v1.ClusterNode.labels:type_name -> tunnel.v1.ClusterNode.LabelsEntry
 	11, // 13: tunnel.v1.ClusterNode.requested:type_name -> tunnel.v1.Resources
-	22, // 14: tunnel.v1.AgentMessage.hello:type_name -> tunnel.v1.Hello
-	23, // 15: tunnel.v1.AgentMessage.heartbeat:type_name -> tunnel.v1.Heartbeat
-	25, // 16: tunnel.v1.AgentMessage.status:type_name -> tunnel.v1.InstanceStatus
-	26, // 17: tunnel.v1.AgentMessage.result:type_name -> tunnel.v1.OperationResult
-	27, // 18: tunnel.v1.AgentMessage.reconcile:type_name -> tunnel.v1.ReconcileReport
-	20, // 19: tunnel.v1.AgentMessage.egress_blocks:type_name -> tunnel.v1.EgressBlocks
-	18, // 20: tunnel.v1.AgentMessage.volume_usage:type_name -> tunnel.v1.VolumeUsage
-	13, // 21: tunnel.v1.AgentMessage.image_build_log:type_name -> tunnel.v1.ImageBuildLog
-	14, // 22: tunnel.v1.AgentMessage.image_build_status:type_name -> tunnel.v1.ImageBuildStatus
+	23, // 14: tunnel.v1.AgentMessage.hello:type_name -> tunnel.v1.Hello
+	24, // 15: tunnel.v1.AgentMessage.heartbeat:type_name -> tunnel.v1.Heartbeat
+	26, // 16: tunnel.v1.AgentMessage.status:type_name -> tunnel.v1.InstanceStatus
+	27, // 17: tunnel.v1.AgentMessage.result:type_name -> tunnel.v1.OperationResult
+	28, // 18: tunnel.v1.AgentMessage.reconcile:type_name -> tunnel.v1.ReconcileReport
+	21, // 19: tunnel.v1.AgentMessage.egress_blocks:type_name -> tunnel.v1.EgressBlocks
+	19, // 20: tunnel.v1.AgentMessage.volume_usage:type_name -> tunnel.v1.VolumeUsage
+	14, // 21: tunnel.v1.AgentMessage.image_build_log:type_name -> tunnel.v1.ImageBuildLog
+	15, // 22: tunnel.v1.AgentMessage.image_build_status:type_name -> tunnel.v1.ImageBuildStatus
 	6,  // 23: tunnel.v1.AgentMessage.node_info:type_name -> tunnel.v1.NodeInfo
-	17, // 24: tunnel.v1.ImageBuildStatus.layers:type_name -> tunnel.v1.ImageLayer
-	15, // 25: tunnel.v1.ImageBuildStatus.scan:type_name -> tunnel.v1.ImageScanResult
-	16, // 26: tunnel.v1.ImageScanResult.vulnerabilities:type_name -> tunnel.v1.ImageVulnerability
-	19, // 27: tunnel.v1.VolumeUsage.instances:type_name -> tunnel.v1.InstanceVolumeUsage
-	21, // 28: tunnel.v1.EgressBlocks.blocks:type_name -> tunnel.v1.EgressBlock
-	6,  // 29: tunnel.v1.Hello.node:type_name -> tunnel.v1.NodeInfo
-	11, // 30: tunnel.v1.Heartbeat.used:type_name -> tunnel.v1.Resources
-	24, // 31: tunnel.v1.Heartbeat.host_firewall:type_name -> tunnel.v1.HostFirewallStatus
-	25, // 32: tunnel.v1.ReconcileReport.instances:type_name -> tunnel.v1.InstanceStatus
-	38, // 33: tunnel.v1.ControlMessage.hello_ack:type_name -> tunnel.v1.HelloAck
-	39, // 34: tunnel.v1.ControlMessage.ensure:type_name -> tunnel.v1.EnsureInstance
-	43, // 35: tunnel.v1.ControlMessage.stop:type_name -> tunnel.v1.StopInstance
-	44, // 36: tunnel.v1.ControlMessage.delete:type_name -> tunnel.v1.DeleteInstance
-	45, // 37: tunnel.v1.ControlMessage.open_stream:type_name -> tunnel.v1.OpenStream
-	34, // 38: tunnel.v1.ControlMessage.egress_policy:type_name -> tunnel.v1.EgressPolicy
-	31, // 39: tunnel.v1.ControlMessage.run_image_build:type_name -> tunnel.v1.RunImageBuild
-	33, // 40: tunnel.v1.ControlMessage.cancel_image_build:type_name -> tunnel.v1.CancelImageBuild
-	29, // 41: tunnel.v1.ControlMessage.node_settings:type_name -> tunnel.v1.NodeSettings
-	30, // 42: tunnel.v1.NodeSettings.image_gc:type_name -> tunnel.v1.NodeImageGC
-	42, // 43: tunnel.v1.RunImageBuild.base_auth:type_name -> tunnel.v1.RegistryAuth
-	11, // 44: tunnel.v1.RunImageBuild.limits:type_name -> tunnel.v1.Resources
-	36, // 45: tunnel.v1.RunImageBuild.egress:type_name -> tunnel.v1.EgressRules
-	32, // 46: tunnel.v1.RunImageBuild.scan:type_name -> tunnel.v1.ImageScanConfig
-	42, // 47: tunnel.v1.RunImageBuild.rescan_auth:type_name -> tunnel.v1.RegistryAuth
-	42, // 48: tunnel.v1.ImageScanConfig.db_auth:type_name -> tunnel.v1.RegistryAuth
-	35, // 49: tunnel.v1.EgressPolicy.instances:type_name -> tunnel.v1.EgressInstance
-	50, // 50: tunnel.v1.EgressPolicy.policies:type_name -> tunnel.v1.EgressPolicy.PoliciesEntry
-	37, // 51: tunnel.v1.EgressRules.rules:type_name -> tunnel.v1.EgressRule
-	11, // 52: tunnel.v1.EnsureInstance.limits:type_name -> tunnel.v1.Resources
-	51, // 53: tunnel.v1.EnsureInstance.env:type_name -> tunnel.v1.EnsureInstance.EnvEntry
-	42, // 54: tunnel.v1.EnsureInstance.registry_auth:type_name -> tunnel.v1.RegistryAuth
-	40, // 55: tunnel.v1.EnsureInstance.agent_packages:type_name -> tunnel.v1.AgentPackage
-	41, // 56: tunnel.v1.AgentPackage.files:type_name -> tunnel.v1.AgentPackageFile
-	52, // 57: tunnel.v1.RenewCertificateResponse.expires_at:type_name -> google.protobuf.Timestamp
-	36, // 58: tunnel.v1.EgressPolicy.PoliciesEntry.value:type_name -> tunnel.v1.EgressRules
-	0,  // 59: tunnel.v1.EnrollmentService.Register:input_type -> tunnel.v1.RegisterRequest
-	12, // 60: tunnel.v1.TunnelService.Connect:input_type -> tunnel.v1.AgentMessage
-	46, // 61: tunnel.v1.TunnelService.OpenData:input_type -> tunnel.v1.DataFrame
-	47, // 62: tunnel.v1.TunnelService.RenewCertificate:input_type -> tunnel.v1.RenewCertificateRequest
-	46, // 63: tunnel.v1.TunnelService.Egress:input_type -> tunnel.v1.DataFrame
-	2,  // 64: tunnel.v1.NodeControlService.SendControl:input_type -> tunnel.v1.SendControlRequest
-	2,  // 65: tunnel.v1.NodeControlService.SendControlV2:input_type -> tunnel.v1.SendControlRequest
-	5,  // 66: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
-	1,  // 67: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
-	28, // 68: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
-	46, // 69: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
-	48, // 70: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
-	46, // 71: tunnel.v1.TunnelService.Egress:output_type -> tunnel.v1.DataFrame
-	3,  // 72: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
-	3,  // 73: tunnel.v1.NodeControlService.SendControlV2:output_type -> tunnel.v1.SendControlResponse
-	46, // 74: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
-	67, // [67:75] is the sub-list for method output_type
-	59, // [59:67] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	13, // 24: tunnel.v1.AgentMessage.open_stream_rejected:type_name -> tunnel.v1.OpenStreamRejected
+	18, // 25: tunnel.v1.ImageBuildStatus.layers:type_name -> tunnel.v1.ImageLayer
+	16, // 26: tunnel.v1.ImageBuildStatus.scan:type_name -> tunnel.v1.ImageScanResult
+	17, // 27: tunnel.v1.ImageScanResult.vulnerabilities:type_name -> tunnel.v1.ImageVulnerability
+	20, // 28: tunnel.v1.VolumeUsage.instances:type_name -> tunnel.v1.InstanceVolumeUsage
+	22, // 29: tunnel.v1.EgressBlocks.blocks:type_name -> tunnel.v1.EgressBlock
+	6,  // 30: tunnel.v1.Hello.node:type_name -> tunnel.v1.NodeInfo
+	11, // 31: tunnel.v1.Heartbeat.used:type_name -> tunnel.v1.Resources
+	25, // 32: tunnel.v1.Heartbeat.host_firewall:type_name -> tunnel.v1.HostFirewallStatus
+	26, // 33: tunnel.v1.ReconcileReport.instances:type_name -> tunnel.v1.InstanceStatus
+	39, // 34: tunnel.v1.ControlMessage.hello_ack:type_name -> tunnel.v1.HelloAck
+	40, // 35: tunnel.v1.ControlMessage.ensure:type_name -> tunnel.v1.EnsureInstance
+	44, // 36: tunnel.v1.ControlMessage.stop:type_name -> tunnel.v1.StopInstance
+	45, // 37: tunnel.v1.ControlMessage.delete:type_name -> tunnel.v1.DeleteInstance
+	46, // 38: tunnel.v1.ControlMessage.open_stream:type_name -> tunnel.v1.OpenStream
+	35, // 39: tunnel.v1.ControlMessage.egress_policy:type_name -> tunnel.v1.EgressPolicy
+	32, // 40: tunnel.v1.ControlMessage.run_image_build:type_name -> tunnel.v1.RunImageBuild
+	34, // 41: tunnel.v1.ControlMessage.cancel_image_build:type_name -> tunnel.v1.CancelImageBuild
+	30, // 42: tunnel.v1.ControlMessage.node_settings:type_name -> tunnel.v1.NodeSettings
+	31, // 43: tunnel.v1.NodeSettings.image_gc:type_name -> tunnel.v1.NodeImageGC
+	43, // 44: tunnel.v1.RunImageBuild.base_auth:type_name -> tunnel.v1.RegistryAuth
+	11, // 45: tunnel.v1.RunImageBuild.limits:type_name -> tunnel.v1.Resources
+	37, // 46: tunnel.v1.RunImageBuild.egress:type_name -> tunnel.v1.EgressRules
+	33, // 47: tunnel.v1.RunImageBuild.scan:type_name -> tunnel.v1.ImageScanConfig
+	43, // 48: tunnel.v1.RunImageBuild.rescan_auth:type_name -> tunnel.v1.RegistryAuth
+	43, // 49: tunnel.v1.ImageScanConfig.db_auth:type_name -> tunnel.v1.RegistryAuth
+	36, // 50: tunnel.v1.EgressPolicy.instances:type_name -> tunnel.v1.EgressInstance
+	51, // 51: tunnel.v1.EgressPolicy.policies:type_name -> tunnel.v1.EgressPolicy.PoliciesEntry
+	38, // 52: tunnel.v1.EgressRules.rules:type_name -> tunnel.v1.EgressRule
+	11, // 53: tunnel.v1.EnsureInstance.limits:type_name -> tunnel.v1.Resources
+	52, // 54: tunnel.v1.EnsureInstance.env:type_name -> tunnel.v1.EnsureInstance.EnvEntry
+	43, // 55: tunnel.v1.EnsureInstance.registry_auth:type_name -> tunnel.v1.RegistryAuth
+	41, // 56: tunnel.v1.EnsureInstance.agent_packages:type_name -> tunnel.v1.AgentPackage
+	42, // 57: tunnel.v1.AgentPackage.files:type_name -> tunnel.v1.AgentPackageFile
+	53, // 58: tunnel.v1.RenewCertificateResponse.expires_at:type_name -> google.protobuf.Timestamp
+	37, // 59: tunnel.v1.EgressPolicy.PoliciesEntry.value:type_name -> tunnel.v1.EgressRules
+	0,  // 60: tunnel.v1.EnrollmentService.Register:input_type -> tunnel.v1.RegisterRequest
+	12, // 61: tunnel.v1.TunnelService.Connect:input_type -> tunnel.v1.AgentMessage
+	47, // 62: tunnel.v1.TunnelService.OpenData:input_type -> tunnel.v1.DataFrame
+	48, // 63: tunnel.v1.TunnelService.RenewCertificate:input_type -> tunnel.v1.RenewCertificateRequest
+	47, // 64: tunnel.v1.TunnelService.Egress:input_type -> tunnel.v1.DataFrame
+	2,  // 65: tunnel.v1.NodeControlService.SendControl:input_type -> tunnel.v1.SendControlRequest
+	2,  // 66: tunnel.v1.NodeControlService.SendControlV2:input_type -> tunnel.v1.SendControlRequest
+	5,  // 67: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
+	1,  // 68: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
+	29, // 69: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
+	47, // 70: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
+	49, // 71: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
+	47, // 72: tunnel.v1.TunnelService.Egress:output_type -> tunnel.v1.DataFrame
+	3,  // 73: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
+	3,  // 74: tunnel.v1.NodeControlService.SendControlV2:output_type -> tunnel.v1.SendControlResponse
+	47, // 75: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
+	68, // [68:76] is the sub-list for method output_type
+	60, // [60:68] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_tunnel_v1_tunnel_proto_init() }
@@ -4483,8 +4569,9 @@ func file_tunnel_v1_tunnel_proto_init() {
 		(*AgentMessage_ImageBuildLog)(nil),
 		(*AgentMessage_ImageBuildStatus)(nil),
 		(*AgentMessage_NodeInfo)(nil),
+		(*AgentMessage_OpenStreamRejected)(nil),
 	}
-	file_tunnel_v1_tunnel_proto_msgTypes[28].OneofWrappers = []any{
+	file_tunnel_v1_tunnel_proto_msgTypes[29].OneofWrappers = []any{
 		(*ControlMessage_HelloAck)(nil),
 		(*ControlMessage_Ensure)(nil),
 		(*ControlMessage_Stop)(nil),
@@ -4501,7 +4588,7 @@ func file_tunnel_v1_tunnel_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tunnel_v1_tunnel_proto_rawDesc), len(file_tunnel_v1_tunnel_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   52,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

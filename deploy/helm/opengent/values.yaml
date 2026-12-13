@@ -79,6 +79,12 @@ gateway:
   pdb:
     enabled: true
     minAvailable: 1
+  # 可选启用第三方 Magpie 供应商插件（D-134）：切换为 gateway-plugins 镜像、挂载可写 /var/lib/opengent-plugins 并放宽 seccomp 以允许 bwrap 命名空间隔离。
+  # 支持 gateway.pluginsEnabled=true（简写）或 gateway.plugins.enabled=true，并可通过 gateway.plugins.seccompProfile 指定自定义 Localhost 配置。
+  pluginsEnabled: false
+  plugins:
+    enabled: false
+    seccompProfile: {}
   # 公网中继连接器（详见 docs/runtime/ops-sandbox-target.md）；peers 为空则禁用，仅需出站连接。
   relay:
     # 每项含 name、addr（中继连接器端口 host:port）与 spkiSha256（opengent-server relay sign 输出）。
@@ -125,6 +131,9 @@ tunnel:
     enrollAddr: ""
     hubAddr: ""
     credentialAddr: ""
+  # 可选覆盖模式 B（K8s 集群目标）的 Operator 与 Egress 代理镜像（私有/离线仓库场景下必填，为空时使用平台同版本公开镜像）。
+  k8sOperatorImage: ""
+  k8sEgressImage: ""
 
 # 模型网关（挂在 Gateway 8446 凭据代换端点，详见 docs/runtime/arch-model-gateway.md）。
 # enabled=true 时要求 tunnel.credentialPublicAddr 非空；设为 false 时 /m/ 返回 404。

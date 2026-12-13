@@ -55,24 +55,39 @@ with open("runtime/.build/.t3-archive.lock", "a") as lock_file:
 PY
 
 verify_t3_archive_contents "$work/t3-archive" "$t3_version" "$t3_rev"
+recipe_sha=$(t3_recipe_sha)
+if [ -n "$recipe_sha" ] && [ -f runtime/.build/t3-archive/.t3code-recipe-sha ]; then
+  recorded_recipe=$(cat runtime/.build/t3-archive/.t3code-recipe-sha 2>/dev/null || true)
+  if [ -n "$recorded_recipe" ] && [ "$recorded_recipe" != "$recipe_sha" ]; then
+    echo "runtime/.build/t3-archive belongs to recipe $recorded_recipe, expected $recipe_sha (run make t3-runtime)" >&2
+    exit 1
+  fi
+fi
 
 if [ "${T3_PUBLISH_FORCE:-}" != "1" ] && [ "${T3_PUBLISH_OVERWRITE:-}" != "1" ]; then
-  if docker buildx imagetools inspect "$repo:$t3_rev" >/dev/null 2>&1 || docker manifest inspect "$repo:$t3_rev" >/dev/null 2>&1; then
-    echo "already published $repo:$t3_rev (set T3_PUBLISH_OVERWRITE=1 to push again)"
-    exit 0
+  if remote_recipe=$(t3_remote_artifact_recipe "$repo:$t3_rev"); then
+    if [ -z "$recipe_sha" ] || [ "$remote_recipe" = "$recipe_sha" ]; then
+      echo "already published $repo:$t3_rev (set T3_PUBLISH_OVERWRITE=1 to push again)"
+      exit 0
+    fi
+    echo "==> remote $repo:$t3_rev recipe (${remote_recipe:-<unlabelled>}) differs from current $recipe_sha; republishing"
   fi
 fi
 
 printf '%s\n' "$t3_rev" > "$work/t3-archive/.t3code-rev"
 printf '%s\n' "$t3_version" > "$work/t3-archive/.t3code-version"
+printf '%s\n' "$recipe_sha" > "$work/t3-archive/.t3code-recipe-sha"
 # 拆分为用户 Web、arm64 CLI、x64 CLI 三层：Docker push 三路并发上传（提速约 2.5–3 倍），且 Gateway 构建按需只拉 Web 层。
 cat > "$work/Dockerfile" <<'EOF'
 FROM scratch
-COPY t3-archive/.t3code-rev t3-archive/.t3code-version t3-archive/t3-web-opengent-*.tar.gz /t3-archive/
+COPY t3-archive/.t3code-rev t3-archive/.t3code-version t3-archive/.t3code-recipe-sha t3-archive/t3-web-opengent-*.tar.gz /t3-archive/
 COPY t3-archive/t3-*-linux-arm64.tar.gz /t3-archive/
 COPY t3-archive/t3-*-linux-x64.tar.gz /t3-archive/
 EOF
 # 阿里云仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。
-docker build -q --provenance=false --sbom=false --label "org.opengent.t3code.commit=$t3_sha" -t "$repo:$t3_rev" "$work" >/dev/null
+docker build -q --provenance=false --sbom=false \
+  --label "org.opengent.t3code.commit=$t3_sha" \
+  --label "org.opengent.t3code.recipe=$recipe_sha" \
+  -t "$repo:$t3_rev" "$work" >/dev/null
 docker push -q "$repo:$t3_rev"
 echo "published $repo:$t3_rev"

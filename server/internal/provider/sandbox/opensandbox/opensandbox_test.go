@@ -236,6 +236,11 @@ func TestDriverLifecycle(t *testing.T) {
 	if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}); !errors.Is(err, ErrDataCleanupRequired) || len(f.sandboxes) != 1 {
 		t.Fatalf("final purge must not claim retained volumes are gone: %v", err)
 	}
+	for _, s := range f.sandboxes {
+		if s.state != "Paused" {
+			t.Fatalf("final purge must stop running compute before reporting retained volumes, got state=%s", s.state)
+		}
+	}
 	if err := d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance, Rebuild: true}); err != nil || len(f.sandboxes) != 0 {
 		t.Fatalf("delete: %v, left %d", err, len(f.sandboxes))
 	}

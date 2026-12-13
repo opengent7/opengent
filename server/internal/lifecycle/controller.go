@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/riverqueue/river"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -158,39 +159,42 @@ type IdleSweeper interface {
 }
 
 type Controller struct {
-	o                   Options
-	nodeProvider        Provider
-	queue               *Queue
-	configMu            sync.Mutex
-	configByOp          map[string]*configEntry
-	pauseMu             sync.Mutex
-	pausedOps           map[string]time.Time
-	idle                IdleSweeper
-	sandboxSessions     SandboxSessionSweeper
-	reclaim             ReclaimSweeper
-	breakGlass          BreakGlassSweeper
-	tenantPurger        TenantPurger
-	runtimeVerification RuntimeVerificationSweeper
-	snapshotSched       SnapshotScheduler
-	runtimeRollout      RuntimeRolloutSweeper
-	egress              EgressSyncer
-	nodeSettings        NodeSettingsSyncer
-	usage               UsageRoller
-	modelSync           ModelSyncSweeper
-	providerTests       ModelProviderTestSweeper
-	backendCosts        BackendCostSweeper
-	modelGatewayOps     ModelGatewayOperator
-	alertDeliverer      AlertDeliverer
-	imageGC             ImageGCSweeper
-	imageBuild          ImageBuildSweeper
-	agentArtifacts      AgentArtifactSweeper
-	agentArtifactGC     AgentArtifactCollector
-	agentPackages       func(context.Context, sqlc.AgentInstance) ([]provider.AgentPackage, provider.AgentPackageOptions)
-	registryAuth        func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
-	caps                CapabilitySource
-	models              ModelSource
-	notifier            *notify.Notifier
-	hibernateGrace      func(context.Context, sqlc.AgentInstance) (time.Duration, error)
+	o                        Options
+	nodeProvider             Provider
+	queue                    *Queue
+	configMu                 sync.Mutex
+	configByOp               map[string]*configEntry
+	pauseMu                  sync.Mutex
+	pausedOps                map[string]time.Time
+	idle                     IdleSweeper
+	sandboxSessions          SandboxSessionSweeper
+	reclaim                  ReclaimSweeper
+	breakGlass               BreakGlassSweeper
+	tenantPurger             TenantPurger
+	runtimeVerification      RuntimeVerificationSweeper
+	snapshotSched            SnapshotScheduler
+	runtimeRollout           RuntimeRolloutSweeper
+	egress                   EgressSyncer
+	nodeSettings             NodeSettingsSyncer
+	usage                    UsageRoller
+	modelSync                ModelSyncSweeper
+	providerTests            ModelProviderTestSweeper
+	backendCosts             BackendCostSweeper
+	modelGatewayOps          ModelGatewayOperator
+	alertDeliverer           AlertDeliverer
+	imageGC                  ImageGCSweeper
+	imageBuild               ImageBuildSweeper
+	agentArtifacts           AgentArtifactSweeper
+	agentArtifactGC          AgentArtifactCollector
+	agentPackages            func(context.Context, sqlc.AgentInstance) ([]provider.AgentPackage, provider.AgentPackageOptions)
+	registryAuth             func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
+	caps                     CapabilitySource
+	models                   ModelSource
+	notifier                 *notify.Notifier
+	hibernateGrace           func(context.Context, sqlc.AgentInstance) (time.Duration, error)
+	stuckCursorMu            sync.Mutex
+	stuckAfterStateChangedAt pgtype.Timestamptz
+	stuckAfterID             pgtype.Text
 }
 
 type ModelSyncSweeper interface {
@@ -270,6 +274,24 @@ func (c *Controller) SetSnapshotStorage(s SnapshotStorage) { c.o.Snapshots = s }
 
 type EgressRetrySyncer interface {
 	SyncEgressRetry(ctx context.Context, now time.Time) (time.Duration, error)
+}
+
+// PlatformEgressSyncer 把耗时较长的外部平台原生出站策略同步（20s 级远端 API 调用）与本地节点/主动隧道出站同步拆分，
+// 使 egressSyncWorker 能在释放 egress_sync advisory lock 后再执行外部平台同步，避免阻塞 SyncTunnelInstanceEgressNow。
+type PlatformEgressSyncer interface {
+	SyncPlatformEgress(ctx context.Context, now time.Time) (time.Duration, error)
+}
+
+type PlatformEgressTarget struct {
+	TenantID   string
+	InstanceID string
+}
+
+// PlatformInstanceEgressSyncer 按实例拆分外部平台原生出站策略同步，
+// 避免全局锁或大批量串行/定宽并发导致单台慢实例拖延其余实例的 60s 收紧回退窗口。
+type PlatformInstanceEgressSyncer interface {
+	ListPlatformEgressTargets(ctx context.Context) ([]PlatformEgressTarget, error)
+	SyncPlatformEgressInstance(ctx context.Context, tenantID, instanceID string, now time.Time, force bool) (time.Duration, error)
 }
 
 func (c *Controller) SetEgressSyncer(s EgressSyncer) { c.egress = s }

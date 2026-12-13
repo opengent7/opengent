@@ -51,6 +51,10 @@ RETURNING *;
 -- name: GetProjectMemberRole :one
 SELECT role FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3;
 
+-- name: GetProjectMemberRoleForShare :one
+-- 创建实例分享前对项目成员行加共享锁，与移除项目成员的 DELETE project_members 串行化，防止并发创建分享逃逸吊销。
+SELECT role FROM project_members WHERE tenant_id = $1 AND project_id = $2 AND user_id = $3 FOR SHARE;
+
 -- name: ListMyProjectRoles :many
 SELECT project_id, role FROM project_members WHERE tenant_id = $1 AND user_id = $2;
 

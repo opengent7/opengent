@@ -154,7 +154,7 @@ func (c *Controller) syncInstanceEgressNow(ctx context.Context, inst sqlc.AgentI
 	}
 	if tunneled {
 		if ts, ok := c.egress.(TunnelInstanceEgressSyncer); ok {
-			ectx, ecancel := context.WithTimeout(ctx, 3*time.Second)
+			ectx, ecancel := context.WithTimeout(ctx, 10*time.Second)
 			if serr := ts.SyncTunnelInstanceEgressNow(ectx, inst.TenantID, inst.ProjectID, inst.ID, timeNow()); serr != nil && c.o.Logger != nil {
 				c.o.Logger.WarnContext(ctx, "pre-snapshot tunnel egress sync failed; continuing best-effort",
 					"instance_id", inst.ID, "error", serr)

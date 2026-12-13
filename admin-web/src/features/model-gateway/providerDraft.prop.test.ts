@@ -8,6 +8,7 @@ import {
   effectiveDestinationOrigins,
   EMPTY_KEY_BINDING,
   isCurrentAsyncEpoch,
+  isValidBaseSyncUrl,
   originSetsEqual,
   type ProviderDraftState,
   resolveProbeTarget,
@@ -712,6 +713,66 @@ describe("providerDraft property tests (F10)", () => {
       anthropic: "https://new.example.com",
       gemini: "https://new.example.com/v2alpha1",
       models: "https://new.example.com/v1beta1/models",
+    });
+  });
+
+  it("backspacing Base URL character-by-character to empty restores baseline sibling URLs instead of leaving partial hosts", () => {
+    const baseline: DraftUrls = {
+      chat: "https://api.openai.com/v1",
+      responses: "https://api.openai.com/v1",
+      anthropic: "https://api.openai.com",
+      gemini: "https://api.openai.com/v1beta",
+      models: "https://api.openai.com/v1/models",
+    };
+    let cur = baseline;
+    for (let i = baseline.chat.length - 1; i >= 0; i -= 1) {
+      cur = cascadeUrlsFromBaseChange(cur, baseline, "chat", baseline.chat.slice(0, i));
+    }
+    expect(cur).toEqual({
+      ...baseline,
+      chat: "",
+    });
+  });
+
+  it("rejects partial single-label and numeric-shorthand hosts like https://a and https://192 so mid-backspace blur never corrupts baseline siblings", () => {
+    expect(isValidBaseSyncUrl("https://a")).toBe(false);
+    expect(isValidBaseSyncUrl("https://api")).toBe(false);
+    expect(isValidBaseSyncUrl("https://192")).toBe(false);
+    expect(isValidBaseSyncUrl("https://192.0")).toBe(false);
+    expect(isValidBaseSyncUrl("https://192.0.2")).toBe(false);
+    expect(isValidBaseSyncUrl("https://192.0x")).toBe(false);
+    expect(isValidBaseSyncUrl("https://192.0.%32")).toBe(false);
+    expect(isValidBaseSyncUrl("https://192.0x\\@192.0.0.0")).toBe(false);
+    expect(isValidBaseSyncUrl("https://192:8443/v1")).toBe(false);
+    expect(isValidBaseSyncUrl("https://192.0.2.10/v1")).toBe(true);
+    expect(isValidBaseSyncUrl("http://localhost:8080/v1")).toBe(true);
+    expect(isValidBaseSyncUrl("http://llm-proxy:4000/v1")).toBe(true);
+    expect(isValidBaseSyncUrl("https://[::1]:8080/v1")).toBe(true);
+    expect(isValidBaseSyncUrl("https://api.openai.com/v1")).toBe(true);
+
+    const baseline: DraftUrls = {
+      chat: "https://api.openai.com/v1",
+      responses: "https://api.openai.com/v1",
+      anthropic: "https://api.openai.com",
+      gemini: "https://api.openai.com/v1beta",
+      models: "https://api.openai.com/v1/models",
+    };
+    const partial = cascadeUrlsFromBaseChange(baseline, baseline, "chat", "https://a");
+    expect(partial).toEqual({
+      ...baseline,
+      chat: "https://a",
+    });
+
+    const ipBaseline: DraftUrls = {
+      chat: "https://192.0.2.10/v1",
+      responses: "https://192.0.2.10/v1",
+      anthropic: "https://192.0.2.10",
+      gemini: "https://192.0.2.10/v1beta",
+      models: "https://192.0.2.10/v1/models",
+    };
+    expect(cascadeUrlsFromBaseChange(ipBaseline, ipBaseline, "chat", "https://192")).toEqual({
+      ...ipBaseline,
+      chat: "https://192",
     });
   });
 });

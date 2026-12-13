@@ -38,6 +38,18 @@ if [ "$TARGET" = "base" ] && { [ "$UPDATE_BOOTSTRAP" = 1 ] || [ "$REGISTER" = 1 
 fi
 case "$IMAGE" in *@*) echo "--image must be REPO:TAG (the digest is printed after the push)" >&2; exit 2 ;; esac
 case "${IMAGE##*/}" in *:*) ;; *) echo "--image must include a tag (REPO:TAG)" >&2; exit 2 ;; esac
+img_tag="${IMAGE##*:}"
+case "$(printf '%s' "$img_tag" | tr '[:upper:]' '[:lower:]')" in
+  ""|latest|main|master) echo "--image tag '$img_tag' must not be empty or reserved (latest/main/master)" >&2; exit 2 ;;
+esac
+if [ -z "$RUNTIME_VERSION" ] && [ -n "${VERSION:-}" ]; then
+  RUNTIME_VERSION=$VERSION
+fi
+if [ -n "$RUNTIME_VERSION" ]; then
+  case "$(printf '%s' "$RUNTIME_VERSION" | tr '[:upper:]' '[:lower:]')" in
+    latest|main|master) echo "--runtime-version '$RUNTIME_VERSION' must not be a reserved tag (latest/main/master)" >&2; exit 2 ;;
+  esac
+fi
 if [ "$UPDATE_BOOTSTRAP" = 1 ] && [ "$PUSH" != 1 ]; then
   echo "--update-bootstrap requires --push" >&2; exit 2
 fi
@@ -276,7 +288,13 @@ fi
 if [ -z "$RUNTIME_VERSION" ]; then
   RUNTIME_VERSION=$t3_manifest_version
 fi
-if [ "$RUNTIME_VERSION" = "latest" ] || [ "$RUNTIME_VERSION" = "LATEST" ] || ! printf '%s' "$RUNTIME_VERSION" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$'; then
+case "$(printf '%s' "$RUNTIME_VERSION" | tr '[:upper:]' '[:lower:]')" in
+  ""|latest|main|master)
+    echo "invalid runtime version: $RUNTIME_VERSION (pass --runtime-version with a valid non-reserved version)" >&2
+    exit 2
+    ;;
+esac
+if ! printf '%s' "$RUNTIME_VERSION" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$'; then
   echo "invalid runtime version: $RUNTIME_VERSION (pass --runtime-version with a valid version, not latest)" >&2
   exit 2
 fi
@@ -292,8 +310,21 @@ cmd=(docker buildx build ${builder_args[@]+"${builder_args[@]}"} --platform "$PL
   --build-arg "T3_VERSION=$t3_manifest_version"
   --build-arg "RUNTIME_VERSION=$RUNTIME_VERSION"
   --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy")
-# shellcheck disable=SC2206 # RUNTIME_BUILD_ARGS 是多个参数
-[ -z "${RUNTIME_BUILD_ARGS:-}" ] || cmd+=(${RUNTIME_BUILD_ARGS})
+if [ -n "${RUNTIME_BUILD_ARGS:-}" ]; then
+  if ! python3 -c 'import shlex, sys; shlex.split(sys.argv[1])' "$RUNTIME_BUILD_ARGS" >/dev/null 2>&1; then
+    echo "invalid RUNTIME_BUILD_ARGS: malformed shell quoting" >&2
+    exit 2
+  fi
+  extra_build_args=()
+  while IFS= read -r -d '' arg; do
+    extra_build_args+=("$arg")
+  done < <(python3 -c '
+import shlex, sys
+for tok in shlex.split(sys.argv[1]):
+    sys.stdout.write(tok + "\0")
+' "$RUNTIME_BUILD_ARGS")
+  cmd+=(${extra_build_args[@]+"${extra_build_args[@]}"})
+fi
 if [ "$PUSH" = 1 ]; then cmd+=(--push); else cmd+=(--output type=cacheonly); fi
 cmd+=("$context_dir")
 
